@@ -24,6 +24,10 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
   payloads share the space after the tag, starting at 4 rounded up to the
   largest payload alignment, and the size is rounded up to the enum's
   alignment.
+- An enum of two variants, one with nothing at run time and the other with
+  one pointer, has no tag: it is that pointer, null for the first variant.
+  A pointer is never null (`types.ptr`), so `Option<Ptr<T>>` is a nullable
+  C pointer (`trust.layout`).
 - No object is larger than `2^31 - 1` bytes.
 -/
 namespace Proverb.CoreSpec.Layout
@@ -36,6 +40,8 @@ structure Layout where
   fields : List Nat := []
   /-- The offsets of each variant's payload fields, for an enum. -/
   variants : List (List Nat) := []
+  /-- The variant stored as the null pointer, of an enum with no tag. -/
+  null : Option Nat := none
   deriving Inhabited, Repr
 
 def maxObject : Nat := 2 ^ 31 - 1
@@ -46,6 +52,35 @@ def alignUp (n a : Nat) : Except String Nat :=
   if r ≤ maxObject then pure r else throw "native layout exceeds the supported object size"
 
 def scalar (n : Nat) : Layout := { size := n, align := n }
+
+/-- Whether a value of the type has no bytes. -/
+partial def noBytes (P : IProgram) : IType → Bool
+  | .unit => true
+  | .array t n => n == 0 || noBytes P t
+  | .struct n => ((P.structs.lookup n).getD []).all (noBytes P ·.2)
+  -- a union stores no tag: it is its payloads
+  | .enum n => P.untagged.contains n &&
+    ((P.enums.lookup n).getD []).all (·.2.all (noBytes P))
+  | _ => false
+
+/-- The one type with bytes among `ts`. -/
+def soleType (P : IProgram) (ts : List IType) : Option IType :=
+  match ts.filter (!noBytes P ·) with
+  | [t] => some t
+  | _ => none
+
+/-- Whether a value of the type is one pointer, alone or in structs. -/
+partial def isPointer (P : IProgram) : IType → Bool
+  | .ptr _ => true
+  | .struct n => (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
+  | _ => false
+
+/-- The variant of an enum that is stored as the null pointer. -/
+def nullVariant (P : IProgram) (variants : List (List IType)) : Option Nat :=
+  match variants.map fun ts => (ts.all (noBytes P), (soleType P ts).any (isPointer P)) with
+  | [(true, _), (_, true)] => some 0
+  | [(_, true), (true, _)] => some 1
+  | _ => none
 
 mutual
 
@@ -83,6 +118,8 @@ partial def layout (P : IProgram) : IType → Except String Layout
     if P.untagged.contains n then
       return { size := ← alignUp unionSize unionAlign, align := unionAlign,
                variants := payloads.map (·.fields) }
+    if let some null := nullVariant P (vs.map (·.2)) then
+      return { scalar (P.word / 8) with variants := payloads.map (·.fields), null := some null }
     if unionSize == 0 then
       pure { size := 4, align := 4, variants := payloads.map (·.fields) }
     else

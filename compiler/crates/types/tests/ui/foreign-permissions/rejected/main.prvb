@@ -1,0 +1,30 @@
+use rejected::files::{Open, Seen};
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+use std::heap::Grant;
+use std::mem::Ptr;
+
+
+#[derive(!Discard)]
+struct Entry { file: Open, index: u32 }
+#[derive(!Discard)]
+enum Found { Entry(Entry), Missing }
+
+use "files.h" {
+    trusted "files_open: only `files` can say this"
+    fn files_open() -> Open;
+    trusted "files_reset: only `files` can say this"
+    fn files_reset(file: &mut Open);
+    trusted "files_find: holds one in a payload's field"
+    fn files_find(at: usize) -> (u32, Found);
+    trusted "files_seen: anyone can build this"
+    fn files_seen(seen: &mut Seen) -> Seen;
+}
+
+use "pool.h" {
+    trusted "pool_slot: a cell in the heap's books"
+    fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
+    trusted "pool_put: does not say which allocator's bytes these are"
+    fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
+        needs(@(p.loc() === a));
+}

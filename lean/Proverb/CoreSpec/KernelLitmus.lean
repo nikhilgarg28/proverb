@@ -3360,6 +3360,18 @@ def sizeCases : List TraitCase :=
    sizeCase "an enum has its tag's bytes too" (tagged u32) (bytes 8) "ok",
    sizeCase "an enum's payload is at its own alignment" (tagged u64) (bytes 16) "ok",
    sizeCase "a union has not the size of an enum with its variants" (slot u32) (tagged u32) rejected,
+   -- `Tagged` has a variant with nothing and one with `T`
+   sizeCase "a pointer or nothing is one pointer" (tagged (.ptr u8)) (.ptr u8) "ok",
+   sizeCase "a pointer at a type parameter or nothing is one pointer" (tagged (.ptr T)) (.ptr T) "ok" params,
+   sizeCase "a struct around one pointer or nothing is one pointer"
+     (tagged (.tuple [.tuple [], wrapOf (.ptr u8), snap u32])) (.ptr u8) "ok",
+   sizeCase "an integer as wide as a pointer keeps its enum's tag" (tagged u64) (.ptr u8) rejected,
+   sizeCase "two pointers keep their enum's tag" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 3)) "ok",
+   sizeCase "an enum stored as a pointer has no null left" (tagged (tagged (.ptr u8))) (.array u64 (.lit 2)) "ok",
+   sizeCase "a union's pointer keeps the tag of an enum around it" (tagged (slot (.ptr u8))) (.array u64 (.lit 2)) "ok",
+   -- a pointer would be stored with no tag, and a `u64` with one
+   sizeCase "an enum at a type parameter has no known size" (tagged T) (.tuple [u64, T]) rejected params,
+   sizeCase "an enum at a type parameter has one size" (tagged T) (tagged T) "ok" params,
    sizeCase "logical parts have no size" (snap u32) (bytes 0) "ok",
    sizeCase "a snapshot has not the size of its value" (snap u32) u32 rejected,
    sizeCase "a tuple with a snapshot has the size of its other part" (.tuple [u32, snap u32]) u32 "ok",

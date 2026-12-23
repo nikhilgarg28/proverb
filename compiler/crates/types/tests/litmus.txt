@@ -145,7 +145,8 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
-machine/birth-wrapped-grant.reject.prvb: P0216 P0200
+machine/birth-foreign-grant.reject.prvb: P0290
+machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
 machine/claim-forge.reject.prvb: P0204
 machine/claim-from-snapshot.reject.prvb: P0200
 machine/claim-other-index.reject.prvb: P0200

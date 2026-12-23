@@ -38,14 +38,10 @@ impl Emit<'_> {
         };
         let mut ty = self.p.root_ty(self.f, p.root);
         for &proj in &p.path {
-            out = match (proj, &self.p.types[ty.0]) {
-                (Proj::Deref, _) => format!("(*({out}))"),
-                (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(self.p, *s, f)),
-                (Proj::Element(ix), _) => format!("{out}.data[{}]", self.index(ix)),
-                (Proj::Payload { variant, field }, _) => {
-                    format!("({out}).payload.v{variant}.f{field}")
-                }
-                (Proj::Field(_), _) => unreachable!("verified place"),
+            out = match proj {
+                Proj::Deref => format!("(*({out}))"),
+                Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
+                Proj::Field(_) | Proj::Payload { .. } => within(self.p, out, ty, &[proj]),
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }
@@ -58,6 +54,7 @@ impl Emit<'_> {
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
+            Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(id),
             Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
@@ -157,7 +154,7 @@ impl Emit<'_> {
                 let lo = self.index(*lo);
                 let hi = self.index(*hi);
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
-                    "((void *)0)".into()
+                    "PV_NO_BYTES".into()
                 } else {
                     let data = format!("({}).data", self.place(place));
                     // Checked Core only lends immutable statics by shared reference.
@@ -249,8 +246,11 @@ impl Emit<'_> {
                     }
                 )
             }
-            Value::Enum(id, v, fields) if self.p.enums[*id].untagged => {
-                // a union stores no tag (`types.union`)
+            Value::Enum(id, v, fields)
+                if self.p.enums[*id].untagged || self.p.nullable(*id).is_some() =>
+            {
+                // a union stores no tag (`types.union`), nor does an enum
+                // stored as a nullable pointer
                 let fs = fields
                     .iter()
                     .enumerate()
@@ -288,7 +288,7 @@ impl Emit<'_> {
             }
             Value::Address(p) => {
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
-                    "((void *)0)".into()
+                    "PV_NO_BYTES".into()
                 } else if matches!(p.root, Root::Static(_)) {
                     // Checked Core only reads an immutable static through
                     // its address (a member table, for one).
@@ -315,7 +315,8 @@ impl Emit<'_> {
                 let n = format!("(((size_t)({size}) + ({a} - 1)) & ~({a} - 1))");
                 format!("({n} && {n} <= PTRDIFF_MAX ? aligned_alloc({a}, {n}) : NULL)")
             }
-            Value::EmptyPtr => "((void *)0)".into(),
+            Value::EmptyPtr => "PV_NO_BYTES".into(),
+            Value::NullPtr => "NULL".into(),
             Value::SlotMark => "pv_slot_top".into(),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
@@ -375,7 +376,7 @@ impl Emit<'_> {
                 let ty = match *scalar {
                     Operand::U32(_) => Type::U32,
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
-                    Operand::Bool(_) => Type::Bool,
+                    Operand::Bool(_) | Operand::IsPointer(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
                     Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
@@ -458,21 +459,33 @@ impl Emit<'_> {
                 self.next += 1;
                 self.line("{");
                 self.depth += 1;
-                let source = match s {
+                let (source, ty) = match s {
                     Stmt::Case(o, _) => {
                         self.line(format!(
                             "{} pv_case{tmp} = {};",
                             c_type(self.operand_ty(o)),
                             self.operand(o)
                         ));
-                        format!("pv_case{tmp}")
+                        (format!("pv_case{tmp}"), self.operand_ty(o))
                     }
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                        format!("({})", self.place(p))
+                        (format!("({})", self.place(p)), self.p.place_ty(self.f, p))
                     }
                     _ => unreachable!(),
                 };
-                self.line(format!("switch ({source}.tag) {{"));
+                let Type::Enum(id) = self.p.types[ty.0] else {
+                    unreachable!("verified case")
+                };
+                let variant = match self.p.nullable(id) {
+                    Some(n) => format!(
+                        "({}) == NULL ? {} : {}",
+                        within(self.p, source.clone(), ty, &n.path),
+                        n.null,
+                        1 - n.null
+                    ),
+                    None => format!("{source}.tag"),
+                };
+                self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
                 for arm in arms {
                     self.line(format!("case {}:", arm.variant));
@@ -489,7 +502,7 @@ impl Emit<'_> {
                                 unreachable!()
                             };
                             if self.p.zero_sized(ty) {
-                                "((void *)0)".into()
+                                "PV_NO_BYTES".into()
                             } else {
                                 format!("&({member})")
                             }

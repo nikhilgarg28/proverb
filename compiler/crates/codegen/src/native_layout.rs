@@ -7,6 +7,15 @@ pub struct Layout {
     pub align: u32,
     pub fields: Vec<u32>,
     pub variants: Vec<Vec<u32>>,
+    /// The variant stored as the null pointer, of an enum that is stored
+    /// as the pointer its other variant holds (`Program::nullable`).
+    pub null: Option<usize>,
+}
+/// The address of a value with no bytes: not null, since a pointer never
+/// is (`types.ptr`), and a multiple of every alignment. Nothing is stored
+/// there.
+pub fn no_bytes_address(p: &Program) -> u64 {
+    1 << (p.pointer_bits() - 1)
 }
 pub fn align(size: u32, alignment: u32) -> Result<u32> {
     size.checked_add(alignment - 1)
@@ -21,6 +30,7 @@ impl Layout {
             align: size,
             fields: vec![],
             variants: vec![],
+            null: None,
         }
     }
 }
@@ -108,17 +118,14 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 .ok_or("native array exceeds supported object size")? as u32;
             Layout {
                 size,
-                align: if size == 0 { 1 } else { element.align },
-                fields: vec![],
-                variants: vec![],
+                ..Layout::scalar(if size == 0 { 1 } else { element.align })
             }
         }
         // a pointer, then a `usize` length
         Type::Slice(_) => Layout {
             size: 2 * word,
-            align: word,
             fields: vec![0, word],
-            variants: vec![],
+            ..Layout::scalar(word)
         },
         Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
         Type::Enum(e) => {
@@ -131,7 +138,12 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 union_size = union_size.max(v.size);
                 l.variants.push(v.fields);
             }
-            if p.enums[e].untagged {
+            if let Some(n) = p.nullable(e) {
+                // The pointer alone, at offset 0: no field beside it has
+                // bytes.
+                (l.size, l.align) = (word, word);
+                l.null = Some(n.null);
+            } else if p.enums[e].untagged {
                 // A union stores no tag (`types.union`): its payloads
                 // start at 0.
                 l.align = union_align;
@@ -160,7 +172,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proverb_erase::{Field, Linkage, Struct};
+    use proverb_erase::{Enum, Field, Linkage, Struct, Variant};
 
     #[test]
     fn sparse_layouts_follow_only_dependencies_and_match_dense_offsets() {
@@ -262,5 +274,75 @@ mod tests {
             assert_eq!((l[2].size, l[2].align), (2 * word, word));
             assert_eq!(l[2].fields, [0, word]);
         }
+    }
+
+    #[test]
+    fn an_enum_around_one_pointer_stores_only_the_pointer() {
+        const UNIT: TypeId = TypeId(0);
+        const WORD: TypeId = TypeId(1);
+        const PTR: TypeId = TypeId(2);
+        const WRAPPED: TypeId = TypeId(3);
+        const PAIR: TypeId = TypeId(4);
+        const ENUM: TypeId = TypeId(5);
+        let structure = |fields: &[TypeId]| Struct {
+            name: String::new(),
+            linkage: Linkage::Internal,
+            copy: true,
+            discard: true,
+            has_erased_fields: false,
+            fields: fields
+                .iter()
+                .map(|&ty| Field {
+                    name: String::new(),
+                    ty,
+                })
+                .collect(),
+        };
+        let layout = |untagged, variants: &[&[TypeId]]| {
+            let p = Program {
+                types: vec![
+                    Type::Unit,
+                    Type::U32,
+                    Type::Pointer(WORD),
+                    Type::Struct(0),
+                    Type::Struct(1),
+                    Type::Enum(0),
+                ],
+                structs: vec![structure(&[UNIT, PTR, UNIT]), structure(&[PTR, WORD])],
+                enums: vec![Enum {
+                    name: String::new(),
+                    linkage: Linkage::Internal,
+                    variants: variants
+                        .iter()
+                        .map(|fields| Variant {
+                            name: String::new(),
+                            fields: fields.to_vec(),
+                        })
+                        .collect(),
+                    untagged,
+                }],
+                ..Program::default()
+            };
+            let l = layouts(&p).unwrap().swap_remove(ENUM.0);
+            (l.size, l.null)
+        };
+        let word = Program::default().pointer_bits() / 8;
+        for (variants, null) in [
+            ([&[][..], &[PTR][..]], 0),
+            ([&[PTR], &[]], 1),
+            ([&[UNIT], &[WRAPPED]], 0),
+            ([&[], &[UNIT, PTR, UNIT]], 0),
+        ] {
+            assert_eq!(layout(false, &variants), (word, Some(null)));
+        }
+        // A tag beside the payload: nothing in it says which variant it is.
+        assert_eq!(layout(false, &[&[], &[PAIR]]), (3 * word, None));
+        assert_eq!(layout(false, &[&[], &[PTR, WORD]]), (3 * word, None));
+        assert_eq!(layout(false, &[&[], &[WORD]]), (8, None));
+        assert_eq!(layout(false, &[&[PTR], &[PTR]]), (2 * word, None));
+        assert_eq!(layout(false, &[&[], &[], &[PTR]]), (2 * word, None));
+        assert_eq!(layout(false, &[&[], &[]]), (4, None));
+        // A union has no variant to tell.
+        assert_eq!(layout(true, &[&[], &[PTR]]), (word, None));
     }
 }

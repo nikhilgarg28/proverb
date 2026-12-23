@@ -409,8 +409,8 @@ fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,

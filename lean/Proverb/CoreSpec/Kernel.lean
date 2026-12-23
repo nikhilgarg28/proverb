@@ -2054,7 +2054,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let zero : KTm := .app (c "Layout.zero") max
   let scalar (k : Nat) : KTm := apps (c "Layout.scalar") [max, .nat k]
   let word := Nat.log2 (P.usize / 8)
-  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0]
+  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
   -- a struct's fields in order; a logical one takes no bytes
   let struct (ts : List KTm) : KTm :=
@@ -2077,7 +2077,8 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .float w => scalar (Nat.log2 (w / 8))
     | .bool => scalar 0
     | .char => scalar 2
-    | .ptr _ | .fnPtr .. | .externFn .. => scalar word
+    | .ptr _ => apps (c "Layout.pointer") [max, .nat word]
+    | .fnPtr .. | .externFn .. => scalar word
     | .slice _ | .str => struct [scalar word, scalar word]
     | .never | .logical _ => zero
     | .array t (.lit n) => apps (c "Layout.array") [max, go (depth - 1) t, lenTm (.lit n)]
@@ -2096,7 +2097,10 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         if isPhantomF P 64 T then zero else
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => t.subst (σ d.typeParams) id id))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
-        if d.union then whole parts else apps (c "Layout.tagged") [max, parts]
+        if d.union then whole parts else
+        match variants with
+        | [a, b] => apps (c "Layout.either") [max, a, b]
+        | _ => apps (c "Layout.tagged") [max, parts]
       | none, none => unknown
     | .any bs _ body =>
       if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then

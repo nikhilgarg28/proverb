@@ -6777,7 +6777,7 @@ pub fn emit_adt(
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 phantom: adt.phantom,
-                sealed: sealed_scope(resolved, adt),
+                sealed: sealed_scope(resolved, adt).map(|path| path.join("::")),
             })
         }
         crate::items::AdtKind::Enum | crate::items::AdtKind::Union => {
@@ -6815,7 +6815,10 @@ pub fn emit_adt(
 /// visible in its package. A field with no visibility is visible in its
 /// module here: the core checks modules, and the file rule stays with
 /// type checking (`perm.struct`).
-fn sealed_scope(resolved: &Resolved, adt: &crate::items::AdtSig) -> Option<String> {
+pub(crate) fn sealed_scope<'r>(
+    resolved: &'r Resolved,
+    adt: &crate::items::AdtSig,
+) -> Option<&'r [String]> {
     use proverb_resolve::Vis;
     let world = &resolved.world;
     let path = &world.module(world.file(adt.file).module).path;
@@ -6831,7 +6834,7 @@ fn sealed_scope(resolved: &Resolved, adt: &crate::items::AdtSig) -> Option<Strin
             Vis::Package => Some(path.len().min(1)),
         })
         .max()?;
-    Some(path[..depth.min(path.len())].join("::"))
+    Some(&path[..depth.min(path.len())])
 }
 
 /// Whether a declaration implements `Drop`.

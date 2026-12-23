@@ -34,18 +34,21 @@ impl Recipe {
 
     fn record(&mut self, cx: &Cx<'_>, t: &Ty, rt: RTy) {
         let drop = record_drop(cx, t, &rt);
+        let mut pointer = Operand::Bool(false);
         if rt.is_runtime() {
             let id = TypeId(self.types.len());
             self.types.push(rt);
             self.item
                 .init
                 .extend([Operand::SizeOf(id), Operand::AlignOf(id)]);
+            pointer = Operand::IsPointer(id);
         } else {
             self.item
                 .init
                 .extend([cx.usize_const(0), cx.usize_const(1)]);
         }
         self.address(drop);
+        self.item.init.push(pointer);
     }
 }
 

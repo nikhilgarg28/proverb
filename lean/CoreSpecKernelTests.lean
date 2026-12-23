@@ -175,7 +175,7 @@ private def systemCycle (word trial : Nat) : IRRun.M Unit := do
     let img ← IRRun.value ir ⟨#[], #[]⟩ (.ptr (.int 8 false)) op
     IRRun.asLoc (← IRRun.scalarOf img)
   let absent ← request (2 ^ word - 1)
-  unless (← get).emptyBlock == some absent.block do IRRun.stuck "expected null"
+  unless ← IRRun.isNull absent do IRRun.stuck "expected null"
   let p ← request 9
   let _ ← IRRun.readImage p 9
   match trial with
