@@ -1210,6 +1210,10 @@ pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
     lend(st, true, f)
 }
 
+/// The name an id's number is written under ([`with_ids`]), for a reader of
+/// values that has to tell it from other numbers. Formats leave it out.
+pub(super) const STORED_ID: &str = "StoredId";
+
 /// Whether ids are read and written as numbers ([`with_ids`]).
 pub fn as_ids() -> bool {
     SERDE_IDS.with(|c| c.get())
@@ -1293,7 +1297,7 @@ fn lent<R>(f: impl FnOnce(&mut Store) -> R) -> R {
 impl serde::Serialize for TmId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            return ser.serialize_u32(self.0.0);
+            return ser.serialize_newtype_struct(STORED_ID, &self.0.0);
         }
         lent(|st| unfold(st, *self)).serialize(ser)
     }
@@ -1315,7 +1319,7 @@ impl<'de> serde::Deserialize<'de> for TmId {
 impl serde::Serialize for ShapeId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            return ser.serialize_u32(self.0.0);
+            return ser.serialize_newtype_struct(STORED_ID, &self.0.0);
         }
         lent(|st| unfold_shape(st, *self)).serialize(ser)
     }

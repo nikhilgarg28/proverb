@@ -9,6 +9,7 @@
 //! logical binders and the body all stand inside the binders.
 
 use super::kernel::{Kernel, apps, c, unit_ty};
+use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
     AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, Shape, Stmt,
@@ -778,6 +779,21 @@ fn proof_positions_ok(t: &Ty) -> bool {
     proofs.windows(2).all(|w| w[0] < w[1]) && proofs.iter().all(term)
 }
 
+/// The types that a row writes that is no function's.
+pub(super) fn row_tys<'t>(p: &'t Program, table: Table, i: usize, out: &mut Vec<&'t Ty>) {
+    match table {
+        Table::Struct => collect(p.structs[i].fields.iter().map(|f| &f.1), out),
+        Table::Enum => collect(p.enums[i].variants.iter().flat_map(|v| &v.1), out),
+        Table::Trait => {
+            let members = p.traits[i].members.iter();
+            members.for_each(|m| collect(m.1.signature_types(), out))
+        }
+        Table::Impl => collect([&p.impls[i].ty], out),
+        Table::Static => collect(p.statics.get(i).map(|d| &d.ty), out),
+        _ => {}
+    }
+}
+
 /// Whether [`prepare_types`] would accept these types, with `k`'s program
 /// as it is: it has the constant of every trait value type among them.
 pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
@@ -807,19 +823,15 @@ pub(super) fn prepare_types<'p>(
     for (_, sig) in functions.admission_signatures() {
         collect(sig.signature_types(), &mut nodes);
     }
-    for d in &p.structs {
-        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
+    for (table, len) in [
+        (Table::Struct, p.structs.len()),
+        (Table::Enum, p.enums.len()),
+        (Table::Trait, p.traits.len()),
+        (Table::Impl, p.impls.len()),
+        (Table::Static, p.statics.len()),
+    ] {
+        (0..len).for_each(|i| row_tys(p, table, i, &mut nodes));
     }
-    for d in &p.enums {
-        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
-    }
-    for t in &p.traits {
-        for m in &t.members {
-            collect(m.1.signature_types(), &mut nodes);
-        }
-    }
-    collect(p.impls.iter().map(|i| &i.ty), &mut nodes);
-    collect(p.statics.iter().map(|d| &d.ty), &mut nodes);
     let empty = BodyTypes::default();
     for body in library.unwrap_or(&empty).bodies(p) {
         stmt_tys(body, &mut nodes);

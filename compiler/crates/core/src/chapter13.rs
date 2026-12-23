@@ -1917,7 +1917,9 @@ pub mod kernel;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;
+mod naming;
 pub mod print;
+mod retyped;
 pub mod terms;
 pub mod tree;
 

@@ -1134,6 +1134,11 @@ impl LibraryKernel {
         })
     }
 
+    /// How many nodes of the store are the library's.
+    pub(super) fn nodes(&self) -> u32 {
+        self.lineage.last().map_or(0, |layer| layer.counts.0)
+    }
+
     /// Return the library declarations only for an exact extension in
     /// the same store lineage. This does not check client declarations.
     pub fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {

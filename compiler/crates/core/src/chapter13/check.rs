@@ -23,6 +23,8 @@ use std::borrow::Cow;
 type TT = super::TmTree;
 use super::kernel::{Inst, Kernel, Lookups, final_name, lookup};
 use super::lookup::declared;
+use super::naming::{Naming, Row, Table};
+use super::retyped::{Retyped, Revision};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -368,6 +370,13 @@ impl BodyFills {
 
     fn is_empty(&self) -> bool {
         self.terms.is_empty() && self.splices.is_empty() && self.defines.is_empty()
+    }
+
+    pub(super) fn terms(&self) -> impl Iterator<Item = &Tm> {
+        let defines = self.defines.iter().flat_map(|e| &e.1);
+        (self.terms.iter().map(|e| &e.1))
+            .chain(self.splices.iter().flat_map(|e| &e.1))
+            .chain(defines.map(|d| &d.1))
     }
 
     fn terms_mut(&mut self) -> impl Iterator<Item = &mut Tm> {
@@ -4992,112 +5001,118 @@ fn projected_param(default: &FnSig, param: &str, types: &[(String, Ty)]) -> Opti
 /// implementations.
 fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
-    // A default body is a function over `Self: I` and the trait's
-    // parameters, then the member's own, with the member's signature.
     for t in p.traits.iter().skip(base.map_or(0, |b| b.traits.len())) {
-        need!(
-            t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
-            Rule::CheckTrait,
-            "unknown associated type marked ?Discard in {}",
-            t.name
-        );
-        need!(
-            t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
-            Rule::CheckTrait,
-            "unknown associated type marked Copy in {}",
-            t.name
-        );
-        for (m, f) in &t.defaults {
-            (|st: &mut Store| -> Chk<()> {
-                let Some(msig) = lookup(&t.members, m.as_str()) else {
-                    fail!(
-                        Rule::CheckTrait,
-                        "{} has a default for {m}, which is not a member",
-                        t.name
-                    )
-                };
-                let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }) else {
-                    fail!(Rule::CheckTrait, "no function {f}")
-                };
-                let lead = super::kernel::lead(st, t);
-                let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
-                    s.params
-                        .iter()
-                        .map(|(_, (m, t))| (*m, k.norm_ty(st, t)))
-                        .collect()
-                };
-                let ret = |st: &mut Store, s: &FnSig| match &s.ret {
-                    FnResult::Owned { ty } => Some(k.norm_ty(st, ty)),
-                    _ => None,
-                };
-                // and the trait's indices first among its logical parameters
-                let n = t.indices.len();
-                let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
-                    && fs.type_params[lead.len()..] == msig.type_params[..]
-                    && fs.type_params.iter().zip(&lead).all(|(q, r)| {
-                        q.name == r.name
-                            && q.copy == r.copy
-                            && q.maybe_linear == r.maybe_linear
-                            && q.phantom == r.phantom
-                            && r.bounds.iter().all(|b| {
-                                q.bounds.iter().any(|a| {
-                                    a.r#trait == b.r#trait
-                                        && a.args == b.args
-                                        && a.indices == b.indices
-                                })
-                            })
-                    })
-                    && fs.generic.len() == n + msig.generic.len()
-                    && fs.generic[..n] == t.indices[..]
-                    && params(st, &fs) == params(st, msig)
-                    && ret(st, &fs).is_some()
-                    && ret(st, &fs) == ret(st, msig)
-                    && fs.erased == msig.erased;
-                if !ok {
-                    fail!(
-                        Rule::CheckTrait,
-                        Cause::TraitSignature,
-                        "{f} does not have the signature of {}::{m} over Self",
-                        t.name
-                    )
-                }
-                Ok(())
-            })(st)
-            .map_err(|e| e.or_decl(f))?;
-        }
+        trait_defaults_ok(k, st, t)?;
     }
-    for t in &p.traits {
+    p.traits.iter().try_for_each(|t| trait_bounds_ok(k, st, t))
+}
+
+/// A default body is a function over `Self: I` and the trait's parameters,
+/// then the member's own, with the member's signature.
+fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    need!(
+        t.maybe_linear_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "unknown associated type marked ?Discard in {}",
+        t.name
+    );
+    need!(
+        t.copy_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "unknown associated type marked Copy in {}",
+        t.name
+    );
+    for (m, f) in &t.defaults {
         (|st: &mut Store| -> Chk<()> {
-            for (n, b) in &t.assoc_bounds {
-                need!(
-                    t.assocs.contains(n)
-                        && declared(&p.traits, &b.r#trait).is_some_and(|j| {
-                            j.params.len() == b.args.len() && j.indices.len() == b.indices.len()
-                        }),
+            let Some(msig) = lookup(&t.members, m.as_str()) else {
+                fail!(
                     Rule::CheckTrait,
-                    "invalid bound {} on {}::{n}",
-                    b.r#trait,
+                    "{} has a default for {m}, which is not a member",
                     t.name
-                );
-            }
-            for s in &t.supers {
-                if declared(&p.traits, &s.r#trait).is_none() {
-                    fail!(
-                        Rule::CheckTrait,
-                        "no trait {}, a supertrait of {}",
-                        super::print::bound(st, s),
-                        t.name
-                    )
-                }
-                if k.bound_closure(st, &s.r#trait).contains(&t.name) {
-                    fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
-                }
+                )
+            };
+            let Some(fs) = k.sig(st, &super::Callee::Fn { g: f.clone() }) else {
+                fail!(Rule::CheckTrait, "no function {f}")
+            };
+            let lead = super::kernel::lead(st, t);
+            let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
+                s.params
+                    .iter()
+                    .map(|(_, (m, t))| (*m, k.norm_ty(st, t)))
+                    .collect()
+            };
+            let ret = |st: &mut Store, s: &FnSig| match &s.ret {
+                FnResult::Owned { ty } => Some(k.norm_ty(st, ty)),
+                _ => None,
+            };
+            // and the trait's indices first among its logical parameters
+            let n = t.indices.len();
+            let ok = fs.type_params.len() == lead.len() + msig.type_params.len()
+                && fs.type_params[lead.len()..] == msig.type_params[..]
+                && fs.type_params.iter().zip(&lead).all(|(q, r)| {
+                    q.name == r.name
+                        && q.copy == r.copy
+                        && q.maybe_linear == r.maybe_linear
+                        && q.phantom == r.phantom
+                        && r.bounds.iter().all(|b| {
+                            q.bounds.iter().any(|a| {
+                                a.r#trait == b.r#trait && a.args == b.args && a.indices == b.indices
+                            })
+                        })
+                })
+                && fs.generic.len() == n + msig.generic.len()
+                && fs.generic[..n] == t.indices[..]
+                && params(st, &fs) == params(st, msig)
+                && ret(st, &fs).is_some()
+                && ret(st, &fs) == ret(st, msig)
+                && fs.erased == msig.erased;
+            if !ok {
+                fail!(
+                    Rule::CheckTrait,
+                    Cause::TraitSignature,
+                    "{f} does not have the signature of {}::{m} over Self",
+                    t.name
+                )
             }
             Ok(())
         })(st)
-        .map_err(|e| e.or_decl(&t.name))?;
+        .map_err(|e| e.or_decl(f))?;
     }
     Ok(())
+}
+
+/// The traits that one names as supertraits, or for an associated type.
+fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<()> {
+    let p = k.program;
+    (|st: &mut Store| -> Chk<()> {
+        for (n, b) in &t.assoc_bounds {
+            need!(
+                t.assocs.contains(n)
+                    && declared(&p.traits, &b.r#trait).is_some_and(|j| {
+                        j.params.len() == b.args.len() && j.indices.len() == b.indices.len()
+                    }),
+                Rule::CheckTrait,
+                "invalid bound {} on {}::{n}",
+                b.r#trait,
+                t.name
+            );
+        }
+        for s in &t.supers {
+            if declared(&p.traits, &s.r#trait).is_none() {
+                fail!(
+                    Rule::CheckTrait,
+                    "no trait {}, a supertrait of {}",
+                    super::print::bound(st, s),
+                    t.name
+                )
+            }
+            if k.bound_closure(st, &s.r#trait).contains(&t.name) {
+                fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
+            }
+        }
+        Ok(())
+    })(st)
+    .map_err(|e| e.or_decl(&t.name))
 }
 
 /// The name an error in an implementation is reported under.
@@ -6854,144 +6869,144 @@ fn bound_ok(p: &Program) -> Chk<()> {
     Ok(())
 }
 
-/// A Copy type has no cleanup: no `Drop`, not `!Discard`
-/// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
-/// `types.class.phantom`: a struct declared `Phantom` has only Phantom
-/// fields, and an enum declared `Phantom` has at most one variant, whose
-/// payloads are Phantom (two variants need a tag at run time), each under
-/// the declaration's own type parameters.
 /// `perm.struct`: an unpack or destruct of a sealed struct outside its
 /// module.
 const OPENED_SEALED: &str = "the struct is sealed: its fields are opened only in its own module";
 
-fn phantom_decls_ok(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
-    let p = k.program;
-    let bad = |name: &str, detail: &str| {
-        Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(name))
-    };
-    for d in p.structs.iter().filter(|d| d.phantom) {
-        let under = k.scoped(d.type_params.clone());
-        if !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
-            return bad(
-                &d.name,
-                "a field of a type declared Phantom has a runtime representation",
-            );
-        }
+/// `types.class.phantom`: a struct declared `Phantom` has only Phantom
+/// fields, under its own type parameters.
+fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    let under = k.scoped(d.type_params.clone());
+    if d.phantom && !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+        let detail = "a field of a type declared Phantom has a runtime representation";
+        return Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
     }
-    for d in p.enums.iter().filter(|d| d.phantom) {
-        if d.union || d.variants.len() > 1 {
-            return bad(
-                &d.name,
-                "an enum declared Phantom has more than one variant",
-            );
-        }
-        let under = k.scoped(d.type_params.clone());
-        if !d
-            .variants
+    Ok(())
+}
+
+/// `types.class.phantom`: an enum declared `Phantom` has at most one variant
+/// (two need a tag at run time), whose payloads are Phantom under its own
+/// type parameters.
+fn enum_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    if !d.phantom {
+        return Ok(());
+    }
+    let bad = |detail: &str| Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
+    if d.union || d.variants.len() > 1 {
+        return bad("an enum declared Phantom has more than one variant");
+    }
+    let under = k.scoped(d.type_params.clone());
+    if !(d.variants.iter().flat_map(|v| &v.1)).all(|t| under.phantom(st, t)) {
+        return bad("a payload of a type declared Phantom has a runtime representation");
+    }
+    Ok(())
+}
+
+const CLEANUP: &str = "a type declared Copy has cleanup";
+
+/// A Copy type has no cleanup: no `Drop`, not `!Discard`
+/// (`types.class.copy`).
+fn struct_cleanup_ok(d: &super::StructDecl) -> Chk<()> {
+    if d.copy && (!d.plain || d.linear) {
+        return Err(CoreError::new(Rule::CheckCopy, CLEANUP).in_decl(&d.name));
+    }
+    Ok(())
+}
+
+fn enum_cleanup_ok(d: &super::EnumDecl) -> Chk<()> {
+    if d.linear && d.plain {
+        return Err(
+            CoreError::new(Rule::CheckDropDef, "a linear enum cannot be plain").in_decl(&d.name),
+        );
+    }
+    if d.copy && (!d.plain || d.linear) {
+        return Err(CoreError::new(Rule::CheckCopy, CLEANUP).in_decl(&d.name));
+    }
+    Ok(())
+}
+
+/// The parts of a struct or an enum that its `drop` is checked against.
+type Dropped<'p> = (
+    &'p String,
+    &'p Vec<super::TyParam>,
+    &'p Option<String>,
+    bool,
+);
+
+fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
+    (&d.name, &d.type_params, &d.drop, d.plain)
+}
+
+fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
+    (&d.name, &d.type_params, &d.drop, d.plain)
+}
+
+/// A `Drop` implementation's `drop` (`core.check.drop-def`): a function
+/// written `fn drop(self: &mut T)` for the type at its own parameters, with
+/// the same bounds, of a type declared with cleanup (`Kernel.Program.check`).
+fn drop_ok(functions: &Functions, (name, ps, drop, plain): Dropped<'_>) -> Chk<()> {
+    let Some(f) = drop else { return Ok(()) };
+    let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
+    if plain {
+        return bad("a type with a Drop implementation is declared with no cleanup");
+    }
+    let Some(sig) = functions.ordinary_by_name(f).map(|r| r.sig) else {
+        return bad("its drop is not a function of the program");
+    };
+    let this = Ty::Named {
+        name: name.clone(),
+        args: ps
             .iter()
-            .all(|v| v.1.iter().all(|t| under.phantom(st, t)))
-        {
-            return bad(
-                &d.name,
-                "a payload of a type declared Phantom has a runtime representation",
-            );
-        }
+            .map(|q| Ty::Param {
+                name: q.name.clone(),
+            })
+            .collect(),
+        indices: vec![],
+    };
+    let unit =
+        matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
+    if &sig.type_params != ps {
+        return bad(
+            "its drop does not take the type's own type parameters, with the bounds the type declares",
+        );
+    }
+    if !(sig.drop_def
+        && sig.intrinsic.is_none()
+        && !sig.erased
+        && sig.params.len() == 1
+        && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
+        && sig.needs.is_empty()
+        && sig.gives.is_empty()
+        && unit)
+    {
+        return bad("its drop is not written `fn drop(self: &mut Self)`");
+    }
+    Ok(())
+}
+
+/// A type parameter bounded `Copy` is not `?Discard` (`types.class.copy`).
+fn params_ok(name: &str, params: &[super::TyParam]) -> Chk<()> {
+    if params.iter().any(|q| q.copy && q.maybe_linear) {
+        return Err(CoreError::new(
+            Rule::CheckCopy,
+            "a type parameter is both Copy and ?Discard",
+        )
+        .in_decl(name));
     }
     Ok(())
 }
 
 fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
-    let cleanup = |name: &str| {
-        Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
-    };
-    for d in &p.structs {
-        if d.copy && (!d.plain || d.linear) {
-            return cleanup(&d.name);
-        }
-    }
-    for d in &p.enums {
-        if d.linear && d.plain {
-            return Err(
-                CoreError::new(Rule::CheckDropDef, "a linear enum cannot be plain")
-                    .in_decl(&d.name),
-            );
-        }
-        if d.copy && (!d.plain || d.linear) {
-            return cleanup(&d.name);
-        }
-    }
-    // A `Drop` implementation's `drop` (`core.check.drop-def`): a function
-    // written `fn drop(self: &mut T)` for the type at its own parameters,
-    // with the same bounds, of a type declared with cleanup
-    // (`Kernel.Program.check`).
-    let drops = p
-        .structs
-        .iter()
-        .map(|d| (&d.name, &d.type_params, &d.drop, d.plain))
-        .chain(
-            p.enums
-                .iter()
-                .map(|d| (&d.name, &d.type_params, &d.drop, d.plain)),
-        );
-    for (name, ps, drop, plain) in drops {
-        let Some(f) = drop else { continue };
-        let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
-        if plain {
-            return bad("a type with a Drop implementation is declared with no cleanup");
-        }
-        let Some(sig) = functions.ordinary_by_name(f).map(|r| r.sig) else {
-            return bad("its drop is not a function of the program");
-        };
-        let this = Ty::Named {
-            name: name.clone(),
-            args: ps
-                .iter()
-                .map(|q| Ty::Param {
-                    name: q.name.clone(),
-                })
-                .collect(),
-            indices: vec![],
-        };
-        let unit =
-            matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems, .. } } if elems.is_empty());
-        if &sig.type_params != ps {
-            return bad(
-                "its drop does not take the type's own type parameters, with the bounds the type declares",
-            );
-        }
-        if !(sig.drop_def
-            && sig.intrinsic.is_none()
-            && !sig.erased
-            && sig.params.len() == 1
-            && sig.params.iter().all(|q| q.1 == (Mode::Mut, this.clone()))
-            && sig.needs.is_empty()
-            && sig.gives.is_empty()
-            && unit)
-        {
-            return bad("its drop is not written `fn drop(self: &mut Self)`");
-        }
-    }
+    p.structs.iter().try_for_each(struct_cleanup_ok)?;
+    p.enums.iter().try_for_each(enum_cleanup_ok)?;
+    (p.structs.iter().map(dropped_struct))
+        .chain(p.enums.iter().map(dropped_enum))
+        .try_for_each(|d| drop_ok(functions, d))?;
     // A permission record's functions have no type parameters.
-    let params = p
-        .structs
-        .iter()
-        .map(|d| (d.name.as_str(), &d.type_params))
+    (p.structs.iter().map(|d| (d.name.as_str(), &d.type_params)))
         .chain(p.enums.iter().map(|d| (d.name.as_str(), &d.type_params)))
-        .chain(
-            functions
-                .admission_signatures()
-                .map(|(n, s)| (n, &s.type_params)),
-        );
-    for (name, ps) in params {
-        if ps.iter().any(|q| q.copy && q.maybe_linear) {
-            return Err(CoreError::new(
-                Rule::CheckCopy,
-                "a type parameter is both Copy and ?Discard",
-            )
-            .in_decl(name));
-        }
-    }
-    Ok(())
+        .chain((functions.admission_signatures()).map(|(n, s)| (n, &s.type_params)))
+        .try_for_each(|(name, params)| params_ok(name, params))
 }
 
 pub fn check_program(st: &mut Store, p: &Program) -> Chk<()> {
@@ -7700,7 +7715,10 @@ fn declaration_checks(
     super::founded::finite_ok(p)?;
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
-    phantom_decls_ok(k, st)?;
+    p.structs
+        .iter()
+        .try_for_each(|d| struct_phantom_ok(k, st, d))?;
+    p.enums.iter().try_for_each(|d| enum_phantom_ok(k, st, d))?;
     let (mut retained, mut checked) = (0, 0);
     let checks = library.and_then(|lib| lib.primitive_checks(p));
     let reuse = checks
@@ -7717,54 +7735,7 @@ fn declaration_checks(
     if let Some((checks, _)) = checks {
         checks.0.get_or_init(|| p.inductives.clone());
     }
-    // `types.logical.model.replace`: a struct's own model is its definition
-    // read at its type parameters' logical variables and a snapshot, of the
-    // model type, which names no model function
-    for d in &p.structs {
-        let Some(o) = &d.own else { continue };
-        let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
-        let fns: Vec<String> = d
-            .type_params
-            .iter()
-            .map(|a| super::kernel::model_fn_name(&a.name))
-            .collect();
-        if o.ty.any_var(st, &|x| fns.iter().any(|f| f == x)) {
-            return fail("the model type names a model function");
-        }
-        let under = k.scoped(d.type_params.clone());
-        let me = Ty::Named {
-            name: d.name.clone(),
-            args: d
-                .type_params
-                .iter()
-                .map(|a| Ty::Param {
-                    name: a.name.clone(),
-                })
-                .collect(),
-            indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
-        };
-        let Some(shape) = under.shape_of_ty(st, &me) else {
-            return fail("the struct has no snapshot type");
-        };
-        let mut xs = vec![];
-        for a in &d.type_params {
-            xs.push(mk::var(st, &a.name));
-            xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
-            xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
-        }
-        xs.push(mk::var(st, "s"));
-        let f = super::kernel::c(st, &o.r#fn, &[]);
-        let read = super::kernel::apps(st, f, xs);
-        let l = [("s".to_string(), LogicalTy::Snap { s: shape })];
-        if under
-            .check(st, &l, &read, &LogicalTy::Ty { r#type: o.ty })
-            .is_err()
-        {
-            return fail(
-                "the model definition does not read the struct's snapshot into its model type",
-            );
-        }
-    }
+    p.structs.iter().try_for_each(|d| own_model_ok(k, st, d))?;
     for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
@@ -7776,6 +7747,74 @@ fn declaration_checks(
         static_ok(k, st, d)?;
     }
     Ok((retained, checked))
+}
+
+/// `types.logical.model.replace`: a struct's own model is its definition read
+/// at its type parameters' logical variables and a snapshot, of the model
+/// type, which names no model function.
+fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    let Some(o) = &d.own else { return Ok(()) };
+    let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
+    let fns: Vec<String> = d
+        .type_params
+        .iter()
+        .map(|a| super::kernel::model_fn_name(&a.name))
+        .collect();
+    if o.ty.any_var(st, &|x| fns.iter().any(|f| f == x)) {
+        return fail("the model type names a model function");
+    }
+    let under = k.scoped(d.type_params.clone());
+    let me = Ty::Named {
+        name: d.name.clone(),
+        args: d
+            .type_params
+            .iter()
+            .map(|a| Ty::Param {
+                name: a.name.clone(),
+            })
+            .collect(),
+        indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+    };
+    let Some(shape) = under.shape_of_ty(st, &me) else {
+        return fail("the struct has no snapshot type");
+    };
+    let mut xs = vec![];
+    for a in &d.type_params {
+        xs.push(mk::var(st, &a.name));
+        xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
+        xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
+    }
+    xs.push(mk::var(st, "s"));
+    let f = super::kernel::c(st, &o.r#fn, &[]);
+    let read = super::kernel::apps(st, f, xs);
+    let l = [("s".to_string(), LogicalTy::Snap { s: shape })];
+    if under
+        .check(st, &l, &read, &LogicalTy::Ty { r#type: o.ty })
+        .is_err()
+    {
+        return fail(
+            "the model definition does not read the struct's snapshot into its model type",
+        );
+    }
+    Ok(())
+}
+
+/// What the declaration of a struct owes on its own, in the order of
+/// [`declaration_checks`].
+fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    struct_cleanup_ok(d)?;
+    drop_ok(k.functions(), dropped_struct(d))?;
+    params_ok(&d.name, &d.type_params)?;
+    struct_phantom_ok(k, st, d)?;
+    own_model_ok(k, st, d)
+}
+
+/// The same for an enum.
+fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
+    enum_cleanup_ok(d)?;
+    drop_ok(k.functions(), dropped_enum(d))?;
+    params_ok(&d.name, &d.type_params)?;
+    enum_phantom_ok(k, st, d)
 }
 
 /// A function's name, its signature and whether it has a body.
@@ -7855,33 +7894,28 @@ struct RuntimeBase {
     directory: std::sync::Arc<super::functions::Directory>,
     client_jobs: usize,
     named: std::sync::OnceLock<NamedFunctions>,
+    /// Which rows name which, from the first edit of a type on.
+    naming: Option<Naming>,
 }
 
 impl RuntimeBase {
-    /// Whether nothing but functions and statics differs.
-    fn follow(&self, p: &Program) -> bool {
-        // The exhaustive pattern makes adding a Program field without
-        // deciding its role a build error.
-        macro_rules! same {
-            ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, statics: _, fns: _, $($field),+ } = p;
-                true $(&& $field == &self.program.$field)+
-            }};
+    fn revision(&self) -> Revision<'_> {
+        Revision {
+            program: &self.program,
+            definitions: &self.definitions,
         }
-        same!(
-            pointer_width,
-            inductives,
-            definitions,
-            structs,
-            enums,
-            traits,
-            impls,
-            erased_fns,
-            bound,
-            reserved,
-            scope_trait,
-            scope_trait_mut,
-        )
+    }
+
+    /// The definitions of `p`, with the constants that were made for trait
+    /// value types.
+    fn definitions(&self, p: &Program) -> crate::proof_kernel::Definitions {
+        let given = &self.program.definitions;
+        if *given == p.definitions {
+            return self.definitions.clone();
+        }
+        let mut all = p.definitions.clone();
+        all.extend(self.definitions.iter_after(given.len()).cloned());
+        all
     }
 
     /// The signature a name had.
@@ -7957,10 +7991,10 @@ impl Placement {
 }
 
 impl Session {
-    /// Check the functions alone that an edit touches, and those that read
-    /// one with another signature, when no other declaration changed. None
-    /// leaves the revision to the ordinary check, also to report what is
-    /// wrong with a declaration. The fills are those of the checked bodies.
+    /// Check the declarations alone that an edit touches, and those that lead
+    /// to one that says something else. None leaves the revision to the
+    /// ordinary check, also to report what is wrong with a declaration. The
+    /// fills are those of the checked bodies.
     fn replace_runtime(
         &mut self,
         st: &mut Store,
@@ -7969,13 +8003,47 @@ impl Session {
         library: Option<&super::kernel::LibraryKernel>,
         plan: BodySchedule<'_>,
     ) -> Option<Chk<Indexed>> {
+        // It is about the last revision until the edit is accepted.
+        let mut naming = self.runtime.as_mut()?.naming.take();
+        let result = self.replace_rows(st, p, search, library, plan, &mut naming);
+        self.runtime.as_mut()?.naming = naming;
+        result
+    }
+
+    fn replace_rows(
+        &mut self,
+        st: &mut Store,
+        p: &Program,
+        search: Option<&dyn Search>,
+        library: Option<&super::kernel::LibraryKernel>,
+        plan: BodySchedule<'_>,
+        naming: &mut Option<Naming>,
+    ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
         // The library prefix has already been checked in this store.
         let pinned = library?.prefix(st, p)?;
-        if !old.same_store(st) || !base.follow(p) {
+        if !old.same_store(st) {
             return None;
         }
+        let definitions = base.definitions(p);
+        let now = Revision {
+            program: p,
+            definitions: &definitions,
+        };
+        let retyped = Retyped::between(base.revision(), now)?;
+        if !retyped.only_after(pinned) {
+            return None;
+        }
+        let known = library?.nodes();
+        let (reached, names) = if retyped.is_empty() {
+            Default::default()
+        } else {
+            let naming = naming.get_or_insert_with(|| {
+                Naming::of(st, known, pinned, base.revision(), &old.solutions)
+            });
+            retyped.reached(naming, base.revision(), pinned)?
+        };
         let edits = base.program.bodies.client_changes(&p.bodies)?;
         if edits.first().is_some_and(|&i| i < pinned.bodies.len()) {
             return None;
@@ -7987,11 +8055,15 @@ impl Session {
             let names = last.get(i).zip(given.get(i));
             names.is_some_and(|(a, b)| a.0 == b.0)
         };
-        let directory = if signatures.is_empty() && edits.iter().all(stay) {
+        let implemented = retyped.touches(&[Table::Impl]);
+        let directory = if signatures.is_empty() && !implemented && edits.iter().all(stay) {
             base.directory.clone()
         } else {
             let (rows, bodies) = (&signatures.positions, &edits);
-            let next = base.directory.revise(&base.program, p, rows, bodies)?;
+            let mut next = base.directory.revise(&base.program, p, rows, bodies)?;
+            if implemented {
+                next.forget_implementations();
+            }
             std::sync::Arc::new(next)
         };
         let body = |name: &str| directory.positions(name)?.1;
@@ -8033,9 +8105,39 @@ impl Session {
                 }
             }
         }
-        if !signatures.is_empty() || !statics.is_empty() {
+        // The functions whose signature leads to a type that differs, and
+        // the other rows to check again, where they stand now.
+        let mut restated = vec![];
+        let mut rows: std::collections::BTreeSet<Row> = retyped.places.iter().copied().collect();
+        for &(table, i) in &reached {
+            match table {
+                Table::Fn | Table::Body => {
+                    let name = if table == Table::Fn {
+                        restated.push(i);
+                        base.program.fns.name(i)
+                    } else {
+                        &last[i].0
+                    };
+                    if let Some(b) = body(name) {
+                        checks.entry(b).or_insert(false);
+                    }
+                }
+                _ => drop(rows.insert((table, i))),
+            }
+        }
+        let read = RowChanges {
+            positions: {
+                let rows = signatures.positions.iter().chain(&restated);
+                let mut rows: Vec<_> = rows.copied().collect();
+                rows.sort_unstable();
+                rows.dedup();
+                rows
+            },
+            named: signatures.named,
+        };
+        if !read.is_empty() || !statics.is_empty() {
             for (name, reads) in &old.reads {
-                if signatures.affects(&reads.signatures) || statics.affects(&reads.statics) {
+                if read.affects(&reads.signatures) || statics.affects(&reads.statics) {
                     match body(name) {
                         Some(b) => drop(checks.entry(b).or_insert(false)),
                         // an erased function's, which has its own table
@@ -8048,16 +8150,36 @@ impl Session {
         placed.moved.retain(|(to, _)| !checks.contains_key(to));
         placed.checked.extend(checks.keys());
 
-        let named = base.named.get_or_init(|| NamedFunctions::of(p));
-        if declared.iter().any(|name| named.others.contains(*name)) {
-            return None;
+        // What names one of them reads its signature. Where another row
+        // stands than before, it is checked in any case.
+        let named = base.named.get_or_init(|| NamedFunctions::of(&base.program));
+        let restated: Vec<_> = restated
+            .iter()
+            .map(|&i| base.program.fns.name(i).as_str())
+            .collect();
+        for name in declared
+            .iter()
+            .map(|name| name.as_str())
+            .chain(restated.iter().copied())
+        {
+            let members = named.impls.get(name).into_iter().flatten();
+            rows.extend(members.map(|&i| (Table::Impl, i)));
+            if named.others.contains(name) {
+                rows.extend(naming.as_ref()?.holding(name).filter(|(table, _)| {
+                    matches!(table, Table::Struct | Table::Enum | Table::Trait)
+                }));
+            }
         }
-        let members = declared.iter().filter_map(|name| named.impls.get(*name));
-        let impls: std::collections::BTreeSet<_> = members.flatten().collect();
-        let impls: Vec<_> = impls.into_iter().map(|&i| &p.impls[i]).collect();
+        rows.retain(|&(table, i)| match table {
+            Table::Struct => i < p.structs.len(),
+            Table::Enum => i < p.enums.len(),
+            Table::Trait => i < p.traits.len(),
+            Table::Impl => i < p.impls.len(),
+            _ => true,
+        });
 
-        let added = (base.definitions != p.definitions).then(|| Program {
-            definitions: base.definitions.clone(),
+        let added = (definitions != p.definitions).then(|| Program {
+            definitions: definitions.clone(),
             ..p.clone()
         });
         let p = added.as_ref().unwrap_or(p);
@@ -8067,6 +8189,7 @@ impl Session {
             .collect();
         let erased = |name: &String| base.signature(name).is_some_and(|sig| sig.erased);
         let erased = jobs.iter().any(|b| b.sig.erased)
+            || retyped.touches(&[Table::Trait, Table::Impl])
             || declared.iter().chain(&gone).any(|name| erased(name));
         if erased {
             let all: Vec<_> = functions.jobs(Some(pinned)).collect();
@@ -8075,45 +8198,80 @@ impl Session {
                 .collect();
             erase::erased_acyclic(&p.traits, &p.impls, &all).ok()?;
         }
-        let (k, logic) = Kernel::new_over(
-            st,
-            p,
-            library,
-            Some((&old.admission, p.definitions.len())),
-            functions,
-        );
+        let logic = [Table::Inductive, Table::Definition];
+        let differs = |name: &str| names.contains(name);
+        let admission = if rows.iter().any(|(table, _)| logic.contains(table)) {
+            let (types, terms) = (&p.inductives, &p.definitions);
+            Some(old.admission.exchange(st, types, terms, &differs)?)
+        } else {
+            None
+        };
+        let admitted = admission.as_ref().unwrap_or(&old.admission);
+        let kept = Some((admitted, p.definitions.len()));
+        let (k, logic) = Kernel::new_over(st, p, library, kept, functions);
         if !logic.exact || k.admission_error().is_some() {
             return None;
         }
 
-        // What the edit declares has to be right on its own.
+        // What the edit declares has to be right on its own, and so has
+        // what leads to a type that differs.
         let new = |(&i, new): (&usize, &bool)| new.then(|| &p.bodies[i]);
-        let rows: std::collections::BTreeSet<_> = (declared.iter().copied())
+        let functions: std::collections::BTreeSet<_> = (declared.iter().copied())
             .chain(checks.iter().filter_map(new).map(|b| &b.0))
+            .map(String::as_str)
+            .chain(restated)
             .filter_map(|name| directory.positions(name))
             .collect();
         let mut nodes = vec![];
-        for &(i, _) in &rows {
+        for &(i, _) in &functions {
             super::any::collect(p.fns[i].1.signature_types(), &mut nodes);
         }
-        for (_, body) in checks.iter().filter_map(new) {
-            super::any::stmt_tys(body, &mut nodes);
+        for (&i, &new) in &checks {
+            if new || !retyped.is_empty() {
+                super::any::stmt_tys(&p.bodies[i].1, &mut nodes);
+            }
         }
-        let written = statics.positions.iter().filter_map(|&i| p.statics.get(i));
-        super::any::collect(written.clone().map(|d| &d.ty), &mut nodes);
+        rows.extend(statics.positions.iter().map(|&i| (Table::Static, i)));
+        for &(table, i) in &rows {
+            super::any::row_tys(p, table, i, &mut nodes);
+        }
         if !super::any::prepared(&k, st, &nodes) {
             return None;
         }
         let mut proved = 0;
-        for &(i, body) in &rows {
+        for &(i, body) in &functions {
             let (name, sig) = &p.fns[i];
             let row: Declared<'_> = (name, sig, body.is_some());
+            params_ok(name, &sig.type_params).ok()?;
             proved += usize::from(primitive_ok(&k, st, row, false).ok()?);
             check_tuple_signature(&k, st, sig).ok()?;
             results_ok(&k, st, row).ok()?;
         }
-        for d in written {
-            static_ok(&k, st, d).ok()?;
+        if !retyped.is_empty() {
+            let fresh = |&&(table, _): &&Row| table == Table::Impl;
+            let fresh = retyped.fresh.iter().filter(fresh);
+            super::founded::check_impls(fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            super::founded::finite_ok(p).ok()?;
+        }
+        let mut impls = vec![];
+        for &(table, i) in &rows {
+            match table {
+                Table::Struct => struct_ok(&k, st, &p.structs[i]).ok()?,
+                Table::Enum => enum_ok(&k, st, &p.enums[i]).ok()?,
+                Table::Trait => {
+                    trait_defaults_ok(&k, st, &p.traits[i]).ok()?;
+                    trait_bounds_ok(&k, st, &p.traits[i]).ok()?;
+                }
+                Table::Static => {
+                    if let Some(d) = p.statics.get(i) {
+                        static_ok(&k, st, d).ok()?;
+                    }
+                }
+                Table::Impl => impls.push(&p.impls[i]),
+                // admitted already, or not among these
+                Table::Inductive | Table::Definition => {}
+                Table::Fn | Table::Body | Table::Erased => unreachable!("not among these rows"),
+            }
         }
 
         let mut reads = Dependencies::default();
@@ -8126,14 +8284,14 @@ impl Session {
             .iter()
             .map(|(slot, terms)| (slot.name(p), terms))
             .collect();
-        let mut names = std::collections::HashSet::new();
+        let mut bodies_changed = std::collections::HashSet::new();
         for (&i, &new) in &checks {
             let (name, stmt) = &p.bodies[i];
             let before = old.solutions.remove(name);
             // A fresh judgment for the same syntax can keep its lowering
             // when all filled terms are unchanged too.
             if new || before.as_ref() != fresh.get(name.as_str()).copied() {
-                names.insert(name.clone());
+                bodies_changed.insert(name.clone());
             }
             if new {
                 old.bodies.insert(name.clone(), stmt.clone());
@@ -8144,7 +8302,7 @@ impl Session {
             old.bodies.remove(name);
             old.solutions.remove(name);
             old.reads.remove(name);
-            names.insert(name.clone());
+            bodies_changed.insert(name.clone());
         }
         old.reads.extend(reads);
         for (slot, terms) in &fills {
@@ -8154,27 +8312,57 @@ impl Session {
         old.defined = directory.defined();
         old.environment.fns = p.fns.clone();
         old.environment.statics = p.statics.clone();
+        if let Some(naming) = naming {
+            let functions = signatures.positions.iter().map(|&i| (Table::Fn, i));
+            let bodies = edits
+                .iter()
+                .chain(&placed.checked)
+                .map(|&i| (Table::Body, i));
+            let statics = statics.positions.iter().map(|&i| (Table::Static, i));
+            let types = retyped.places.iter().copied();
+            for row in types.chain(functions).chain(statics).chain(bodies) {
+                naming.update(st, known, row, now, &old.solutions);
+            }
+        }
+        let differ = definitions.names().filter(|name| differs(name)).count();
+        if let Some(admission) = admission {
+            old.admission = admission;
+        }
         let client_jobs = base.client_jobs + p.bodies.len() - base.program.bodies.len();
         self.reused = client_jobs - count;
-        self.changed = Some(Changes {
-            bodies: names,
+        // Of an edit of types, the changed bodies do not tell all.
+        self.changed = retyped.is_empty().then(|| Changes {
+            bodies: bodies_changed,
             previous_signatures: signatures.previous(|i| base.program.fns.get(i).cloned()),
             previous_statics: statics.previous(|i| base.program.statics.get(i).cloned()),
-            declarations_reused: rows.is_empty() && statics.is_empty(),
+            declarations_reused: functions.is_empty() && statics.is_empty(),
             erased_graph_reused: !erased,
         });
         self.work = AdmissionWork {
             sparse: true,
-            admission_reused: true,
-            definition_reuse: (p.definitions.len() - pinned.definitions.len(), 0),
+            admission_reused: differ == 0,
+            definition_reuse: (
+                definitions.len() - pinned.definitions.len() - differ,
+                differ,
+            ),
             primitive_reuse: (0, proved),
         };
         self.placed = Some(placed);
-        let (bodies, fns, statics) = (p.bodies.clone(), p.fns.clone(), p.statics.clone());
+        if !retyped.is_empty() {
+            old.environment = Program {
+                definitions: definitions.frozen_prefix(),
+                bodies: Default::default(),
+                ..p.clone()
+            };
+        }
+        let types = !retyped.is_empty();
+        let next = now.program.clone();
         let base = self.runtime.as_mut().expect("the base of this revision");
-        base.program.bodies = bodies;
-        base.program.fns = fns;
-        base.program.statics = statics;
+        if types {
+            base.named = Default::default();
+        }
+        base.program = next;
+        base.definitions = definitions;
         base.directory = directory.clone();
         base.client_jobs = client_jobs;
         Some(Ok((fills, directory)))
@@ -8200,11 +8388,15 @@ impl Session {
             }
         };
         revised.assert_same(&directory);
-        let kept = &self
-            .previous
-            .as_ref()
-            .expect("a checked revision")
-            .solutions;
+        let base = self.runtime.as_ref().expect("a checked revision");
+        let old = self.previous.as_ref().expect("a checked revision");
+        if let (Some(naming), Some(library)) = (&base.naming, library) {
+            let pinned = library.prefix(st, p).expect("a checked library");
+            let now = base.revision();
+            let whole = Naming::of(st, library.nodes(), pinned, now, &old.solutions);
+            naming.assert_same(&whole);
+        }
+        let kept = &old.solutions;
         assert_eq!(kept.len(), fills.len(), "the filled bodies");
         for (slot, terms) in fills {
             let name = slot.name(p);
@@ -8256,6 +8448,7 @@ fn check_program_bodies(
                 directory: functions.directory.clone(),
                 client_jobs: bodies.iter().filter(|b| !b.checked).count(),
                 named: Default::default(),
+                naming: None,
             }
         });
     // Match only after generating the trait-value declarations: a
@@ -8521,7 +8714,6 @@ fn check_local(
     let first = impls.len();
     if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
         use super::ids::{Ids, Moved};
-        use std::sync::Arc;
         let parent = std::mem::take(st).seal();
         *st = Store::over_sealed(parent.clone());
         let mut jobs = bodies;

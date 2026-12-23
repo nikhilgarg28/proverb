@@ -122,6 +122,9 @@ impl Definitions {
     pub fn push(&mut self, d: Definition) {
         self.0.push(DefinitionRef::owned(d))
     }
+    pub fn swap_remove(&mut self, i: usize) -> Definition {
+        self.0.swap_remove(i).into_owned()
+    }
     pub fn into_vec(self) -> Vec<Definition> {
         self.0.into_iter().map(DefinitionRef::into_owned).collect()
     }

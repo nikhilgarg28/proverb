@@ -15,6 +15,7 @@ pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
+use crate::layered::LayeredVec;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
@@ -271,7 +272,7 @@ struct Kernel {
     /// type, and each constructor's type and index. Worker forks read the
     /// same tables. Extending a fork detaches each index at its first
     /// write, including the provisional name for recursive fields.
-    inductives: Arc<HashMap<String, inductive::Admitted>>,
+    inductives: Arc<HashMap<String, Arc<inductive::Admitted>>>,
     inductive_types: Arc<HashMap<String, Id>>,
     ctor_of: Arc<HashMap<String, (String, usize)>>,
     /// Reserved inductive types: their constructors and recursor may not
@@ -1847,7 +1848,7 @@ impl Kernel {
 /// An immutable admitted logical environment. Normalization caches may grow,
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
-    inductives: Arc<Vec<Inductive>>,
+    inductives: Arc<LayeredVec<Inductive>>,
     definitions: Arc<Vec<DefinitionRef>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
@@ -1861,7 +1862,7 @@ pub struct CheckedLogicEnv {
 /// term/type. Returning a successful boolean does not certify later mutations
 /// of the caller's original request.
 pub struct CheckedTerm {
-    inductives: Arc<Vec<Inductive>>,
+    inductives: Arc<LayeredVec<Inductive>>,
     definitions: Arc<Vec<DefinitionRef>>,
     reserved: Arc<Vec<String>>,
     term: Term,
@@ -1973,7 +1974,7 @@ impl CheckedLogicEnv {
             env.kernel.admit(d)?;
         }
         env.kernel.lineage = env.kernel.store.lineage();
-        env.inductives = Arc::new(inductives.to_vec());
+        env.inductives = Arc::new(inductives.to_vec().into());
         env.definitions = Arc::new(definitions.into_iter().map(DefinitionRef::owned).collect());
         Ok(env)
     }
@@ -1985,7 +1986,7 @@ impl CheckedLogicEnv {
         inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
-        let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
+        let inductives: LayeredVec<Inductive> = inductives.into_iter().cloned().collect();
         let mut kernel = Kernel::default();
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
@@ -2128,6 +2129,56 @@ impl CheckedLogicEnv {
         ))
     }
 
+    /// This environment with the logical types and definitions of another
+    /// revision of its program. Those with a name that `differs` are checked,
+    /// in the order they are declared, and the others stand. The caller has
+    /// found that they name none of the former, directly or through others,
+    /// and that every type and definition that differs has such a name.
+    /// Nothing that was worked out before is kept, for it can be about them.
+    /// None when one is not admitted: only a check in full order can say why.
+    pub(crate) fn exchange(
+        &self,
+        st: &mut Store,
+        inductives: &LayeredVec<Inductive>,
+        definitions: &Definitions,
+        differs: &dyn Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let mut kernel = self.inductive_kernel();
+        kernel.reserved = self.kernel.reserved.clone();
+        kernel.definitions = self.kernel.definitions.clone();
+        kernel.checked_defs = self.kernel.checked_defs.clone();
+        for i in self.inductives.iter().filter(|i| differs(&i.name)) {
+            kernel.withdraw_inductive(i);
+        }
+        for d in self.definitions.iter().filter(|d| differs(d.name())) {
+            kernel.definitions.remove(d.name())?;
+        }
+        let mut next = Self {
+            inductives: Arc::new(inductives.clone()),
+            definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
+            kernel,
+            telescope: Context::default(),
+        };
+        next.with_store(st, |env| {
+            env.own();
+            for i in inductives.iter().filter(|i| differs(&i.name)) {
+                env.kernel.admit_inductive(i).ok()?;
+            }
+            for d in definitions.0.iter().filter(|d| differs(d.name())) {
+                env.kernel.admit_located(d, &mut None).ok()?;
+            }
+            Some(())
+        })?;
+        let same = |(a, b): (&DefinitionRef, &DefinitionRef)| !differs(b.name()) && a == b;
+        if self.definitions.len() != definitions.len()
+            || !self.definitions.iter().zip(&definitions.0).all(same)
+        {
+            next.definitions = Arc::new(definitions.0.iter().cloned().collect());
+        }
+        Some(next)
+    }
+
     /// Restore the environment just after an ordered prefix. Only syntax
     /// tables are independent of the discarded declarations. In particular
     /// even an unchanged term may now have a different type or normal form.
@@ -2249,9 +2300,10 @@ impl CheckedLogicEnv {
         // conflicting definition in declaration order, including generated
         // recursors and constructors. No term decoding is needed.
         let taken = |name: &str| self.kernel.checked_defs.contains_key(name);
-        let added = &next.inductives[self.inductives.len()..];
-        if added
+        if next
+            .inductives
             .iter()
+            .skip(self.inductives.len())
             .any(|i| next.kernel.block_names_overlap(i, taken))
         {
             for d in self.definitions.iter() {

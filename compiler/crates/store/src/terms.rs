@@ -1372,6 +1372,29 @@ impl Store {
         }
     }
 
+    /// Calls `f` on what each node of `id` names: a constant, a type or one
+    /// of its members, but no variable and no numeral. Asks `enter` before
+    /// it looks into a node, which can say no to one that it saw before.
+    pub fn names_in(&self, id: Id, enter: &mut dyn FnMut(Id) -> bool, f: &mut dyn FnMut(&str)) {
+        if !enter(id) {
+            return;
+        }
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        for (k, o) in kinds.iter().zip(n.ops) {
+            match k {
+                Op::Id(_) => self.names_in(Id(o), enter, f),
+                Op::Ids(_) => {
+                    for c in self.items(List(o)) {
+                        self.names_in(Id(c), enter, f);
+                    }
+                }
+                Op::Sym if !matches!(n.tag, tag::VAR | tag::NAT) => f(self.name(Sym(o))),
+                _ => {}
+            }
+        }
+    }
+
     /// Calls `visit` on each node of `id` in order, parts left to right
     /// before the node, as often as the node occurs in the term unfolded
     /// to a tree, skipping a node whose [`Info`] `skip` accepts and

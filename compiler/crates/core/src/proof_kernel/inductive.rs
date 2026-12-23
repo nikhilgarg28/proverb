@@ -407,14 +407,24 @@ impl Kernel {
         }
         Arc::make_mut(&mut self.inductives).insert(
             i.name.clone(),
-            Admitted {
+            Arc::new(Admitted {
                 params: i.params,
                 param_types,
                 ctors,
                 aux,
-            },
+            }),
         );
         Ok(())
+    }
+
+    /// Take an admitted type away. Nothing that stays may name it, and no
+    /// table may hold anything worked out while it was there.
+    pub(super) fn withdraw_inductive(&mut self, i: &Inductive) {
+        Arc::make_mut(&mut self.inductive_types).remove(&i.name);
+        Arc::make_mut(&mut self.inductives).remove(&i.name);
+        for c in &i.ctors {
+            Arc::make_mut(&mut self.ctor_of).remove(&c.name);
+        }
     }
 
     /// The type's constructors and the auxiliary types of its nested

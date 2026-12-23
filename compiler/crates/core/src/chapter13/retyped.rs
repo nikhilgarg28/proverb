@@ -1,0 +1,283 @@
+//! How the types, traits, implementations and logic of a revision differ
+//! from those of the last one, and which rows lead to something that does.
+
+use super::check::BodyFills;
+use super::lookup::{Named, declared};
+use super::naming::{Naming, Row, Table, found_by};
+use super::{Impl, Program};
+use crate::intern::{FxMap, FxSet};
+use crate::layered::{Keyed, LayeredVec};
+use crate::proof_kernel::Definitions;
+use proverb_store::terms::Store;
+use std::cell::Cell;
+
+/// A program with the kernel definitions that it was checked with, which
+/// can be more than its own.
+#[derive(Clone, Copy)]
+pub(super) struct Revision<'a> {
+    pub program: &'a Program,
+    pub definitions: &'a Definitions,
+}
+
+/// What differs, apart from functions and statics.
+#[derive(Default)]
+pub(super) struct Retyped<'a> {
+    /// Every position at which another row stands, also one that only moved.
+    pub places: Vec<Row>,
+    /// The rows that are new or say something else, where they stand now.
+    pub fresh: Vec<Row>,
+    /// The names of those rows, and of the ones that are gone.
+    names: Vec<&'a str>,
+    /// Those of them that are implementations, which have no names.
+    impls: Vec<&'a Impl>,
+}
+
+impl<'a> Retyped<'a> {
+    /// None when something differs that an edit does not take part in, or
+    /// the tables are not ones whose rows can be told apart by name.
+    pub fn between(old: Revision<'a>, new: Revision<'a>) -> Option<Self> {
+        let (before, now) = (old.program, new.program);
+        // The exhaustive pattern makes adding a Program field without
+        // deciding its role a build error.
+        macro_rules! same {
+            ($($field:ident),+ $(,)?) => {{
+                let Program {
+                    bodies: _, statics: _, fns: _, definitions: _, inductives: _,
+                    structs: _, enums: _, traits: _, impls: _, $($field),+
+                } = now;
+                true $(&& $field == &before.$field)+
+            }};
+        }
+        if !same!(
+            pointer_width,
+            erased_fns,
+            bound,
+            reserved,
+            scope_trait,
+            scope_trait_mut,
+        ) {
+            return None;
+        }
+        let mut edits = Self::default();
+        let (types, terms) = (&before.inductives, &old.definitions.0);
+        edits.table(Table::Inductive, types, &now.inductives, |d| &d.name)?;
+        edits.table(Table::Definition, terms, &new.definitions.0, |d| d.name())?;
+        edits.declarations(Table::Struct, &before.structs, &now.structs)?;
+        edits.declarations(Table::Enum, &before.enums, &now.enums)?;
+        edits.declarations(Table::Trait, &before.traits, &now.traits)?;
+        edits.implementations(&before.impls, &now.impls);
+        Some(edits)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty()
+    }
+
+    /// Whether every one of them stands after the library's rows.
+    pub fn only_after(&self, library: &Program) -> bool {
+        self.places.iter().all(|&(table, i)| {
+            i >= match table {
+                Table::Inductive => library.inductives.len(),
+                Table::Definition => library.definitions.len(),
+                Table::Struct => library.structs.len(),
+                Table::Enum => library.enums.len(),
+                Table::Trait => library.traits.len(),
+                Table::Impl => library.impls.len(),
+                _ => return false,
+            }
+        })
+    }
+
+    /// Whether a row of one of these tables is new, gone or another one.
+    pub fn touches(&self, tables: &[Table]) -> bool {
+        self.places.iter().any(|(table, _)| tables.contains(table))
+    }
+
+    fn table<T: Clone + Eq>(
+        &mut self,
+        table: Table,
+        old: &'a LayeredVec<T>,
+        new: &'a LayeredVec<T>,
+        name: fn(&T) -> &str,
+    ) -> Option<()> {
+        let places = new.changed_positions(old);
+        let before = places.iter().filter_map(|&i| old.get(i));
+        let mut before: FxMap<_, _> = before.map(|row| (name(row), row)).collect();
+        let mut now = FxSet::default();
+        for i in places {
+            self.places.push((table, i));
+            let Some(row) = new.get(i) else { continue };
+            let name = name(row);
+            if !now.insert(name) {
+                return None;
+            }
+            if before.remove(name) != Some(row) {
+                self.fresh.push((table, i));
+                self.names.push(name);
+            }
+        }
+        self.names.extend(before.into_keys());
+        Some(())
+    }
+
+    /// Of these, a name finds the first row that has it.
+    fn declarations<T: Named + Eq>(
+        &mut self,
+        table: Table,
+        old: &'a LayeredVec<T>,
+        new: &'a LayeredVec<T>,
+    ) -> Option<()> {
+        let from = self.fresh.len();
+        self.table(table, old, new, T::name)?;
+        let found = |&(_, i): &Row| {
+            let row = &new[i];
+            declared(new, row.name()).is_some_and(|first| std::ptr::eq(first, row))
+        };
+        self.fresh[from..].iter().all(found).then_some(())
+    }
+
+    fn implementations(&mut self, old: &'a LayeredVec<Impl>, new: &'a LayeredVec<Impl>) {
+        let places = new.changed_positions(old);
+        let mut before: FxMap<u64, Vec<&Impl>> = FxMap::default();
+        for row in places.iter().filter_map(|&i| old.get(i)) {
+            before.entry(row.key()).or_default().push(row);
+        }
+        for i in places {
+            self.places.push((Table::Impl, i));
+            let Some(row) = new.get(i) else { continue };
+            let like = before.get_mut(&row.key()).and_then(|rows| {
+                let i = rows.iter().position(|old| *old == row)?;
+                Some(rows.swap_remove(i))
+            });
+            if like.is_none() {
+                self.fresh.push((Table::Impl, i));
+                self.impls.push(row);
+            }
+        }
+        self.impls.extend(before.into_values().flatten());
+    }
+
+    /// The rows of the last revision that lead to something that differs,
+    /// and the names on the way. A function's signature that does is among
+    /// the rows, but what reads it is not. None when anything could.
+    pub fn reached<'b>(
+        &self,
+        naming: &Naming,
+        old: Revision<'b>,
+        library: &Program,
+    ) -> Option<(FxSet<Row>, FxSet<&'b str>)>
+    where
+        'a: 'b,
+    {
+        let own = |name: &str| {
+            declared(&library.structs, name).is_none()
+                && declared(&library.enums, name).is_none()
+                && declared(&library.traits, name).is_none()
+        };
+        let mut from: FxSet<&'b str> = self.names.iter().copied().collect();
+        for &row in &self.impls {
+            let name = found_by(row, &own, &|name| from.contains(name))?;
+            from.insert(name);
+        }
+        let everything = Cell::new(false);
+        let p = old.program;
+        let reached = naming.reached(from, |(table, i), known| match table {
+            Table::Inductive => Some(&p.inductives[i].name),
+            Table::Definition => Some(old.definitions.0[i].name()),
+            Table::Struct => Some(&p.structs[i].name),
+            Table::Enum => Some(&p.enums[i].name),
+            Table::Trait => Some(&p.traits[i].name),
+            Table::Static => Some(&p.statics[i].name),
+            Table::Impl => {
+                let name = found_by(&p.impls[i], &own, known);
+                everything.set(everything.get() || name.is_none());
+                name
+            }
+            // A body that is written inline is no row of its own.
+            Table::Erased => {
+                everything.set(true);
+                None
+            }
+            Table::Fn | Table::Body => None,
+        });
+        (!everything.get()).then_some(reached)
+    }
+}
+
+impl Naming {
+    /// The names in every row that is not the library's.
+    pub fn of(
+        st: &mut Store,
+        library: u32,
+        pinned: &Program,
+        now: Revision<'_>,
+        proofs: &FxMap<String, BodyFills>,
+    ) -> Self {
+        let mut naming = Self::default();
+        let p = now.program;
+        for (table, len, from) in [
+            (
+                Table::Inductive,
+                p.inductives.len(),
+                pinned.inductives.len(),
+            ),
+            (
+                Table::Definition,
+                now.definitions.len(),
+                pinned.definitions.len(),
+            ),
+            (Table::Struct, p.structs.len(), pinned.structs.len()),
+            (Table::Enum, p.enums.len(), pinned.enums.len()),
+            (Table::Trait, p.traits.len(), pinned.traits.len()),
+            (Table::Impl, p.impls.len(), pinned.impls.len()),
+            (Table::Fn, p.fns.len(), pinned.fns.len()),
+            (Table::Static, p.statics.len(), pinned.statics.len()),
+            (Table::Erased, p.erased_fns.len(), pinned.erased_fns.len()),
+            (Table::Body, p.bodies.len(), pinned.bodies.len()),
+        ] {
+            for i in from..len {
+                naming.update(st, library, (table, i), now, proofs);
+            }
+        }
+        naming
+    }
+
+    /// Note what stands at a position now.
+    pub fn update(
+        &mut self,
+        st: &mut Store,
+        library: u32,
+        at: Row,
+        now: Revision<'_>,
+        proofs: &FxMap<String, BodyFills>,
+    ) {
+        let p = now.program;
+        let (table, i) = at;
+        macro_rules! set {
+            ($rows:expr) => {
+                match $rows.get(i) {
+                    Some(row) => self.set(st, library, at, row, std::iter::empty()),
+                    None => self.remove(at),
+                }
+            };
+        }
+        match table {
+            Table::Inductive => set!(p.inductives),
+            Table::Definition => set!(now.definitions.0),
+            Table::Struct => set!(p.structs),
+            Table::Enum => set!(p.enums),
+            Table::Trait => set!(p.traits),
+            Table::Impl => set!(p.impls),
+            Table::Fn => set!(p.fns),
+            Table::Static => set!(p.statics),
+            Table::Erased => set!(p.erased_fns),
+            Table::Body => match p.bodies.get(i) {
+                Some(row) => {
+                    let found = proofs.get(&row.0).into_iter().flat_map(BodyFills::terms);
+                    self.set(st, library, at, row, found)
+                }
+                None => self.remove(at),
+            },
+        }
+    }
+}

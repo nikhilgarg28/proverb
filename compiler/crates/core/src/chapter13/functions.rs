@@ -183,6 +183,11 @@ impl Directory {
         })
     }
 
+    /// Read the implementations again: they are others now.
+    pub(super) fn forget_implementations(&mut self) {
+        self.scopes = Default::default();
+    }
+
     #[cfg(debug_assertions)]
     pub(super) fn assert_same(&self, whole: &Self) {
         fn rows(names: &Names) -> std::collections::BTreeMap<&str, Row> {
