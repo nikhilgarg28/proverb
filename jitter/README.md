@@ -89,6 +89,23 @@ worker survives between requests. Changing the executable path, timing
 mode or address-space limit starts a new worker. Keep the executable at
 that path and its environment fixed for the lifetime of the factory.
 
+For successive revisions use `ImageFactory::prepare_revision` with
+no initial roots. Call `Image::detach` on an exclusively owned image
+after the children have finished, before shutting down the old service.
+It drains promotion and returns an optional single-use `Base` with no
+compiler references. Pass this to the same factory on the same runtime.
+Implement `Revision::retained` only for inputs known to agree with
+`resolve`. Its default declines reuse.
+
+A live base must match the build and factory. Every installed function
+needs an identical input and environment. Imported functions must still
+exist. Zeroed storage, initializer layouts, relocation targets and bytes
+of materialized initializers must agree. A failed check prevents inheritance.
+A transferred template is frozen. Children link other bodies privately.
+An image can keep up to 8 MiB of private object names and bytes for
+repeated requests in that revision. None of those bytes transfer with
+the base. No operation rewrites a linked gate.
+
 The scheduler serves queued demand before queued prefetch. When every
 slot on a shard is busy, the next demand can still join an in-flight
 request for the same artifact, including a prefetch. Both callers receive

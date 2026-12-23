@@ -82,6 +82,11 @@ impl jitter::Revision for View {
             .collect())
     }
 
+    fn retained(&self, name: &str) -> Option<Function> {
+        let digest = self.0.catalog.retained_digest(name)?;
+        Function::new(name, digest.into(), self.0.environment).ok()
+    }
+
     async fn resolve(&self, name: &str) -> Result<Option<Function>> {
         let Some(item) = self.0.item(name) else {
             return Ok(None);
@@ -156,6 +161,7 @@ struct DataRecipe {
 #[derive(Default)]
 pub struct Resources {
     idle: Mutex<Option<Box<Runner>>>,
+    base: Mutex<Option<jitter::isolate::Base>>,
     pub(super) factory: Option<jitter::isolate::ImageFactory>,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
@@ -164,16 +170,19 @@ pub struct Resources {
 
 impl Drop for Resources {
     fn drop(&mut self) {
-        if let Err(e) = self.retire() {
+        if let Err(e) = self.release(false) {
             eprintln!("warning: closing Jitter image: {e:#}");
         }
     }
 }
 impl Resources {
     pub(super) fn retire(&self) -> Result<()> {
+        self.release(true)
+    }
+    fn release(&self, save: bool) -> Result<()> {
         let idle = self.idle.lock().expect("idle runner").take();
         if let Some(runner) = idle {
-            runner.close()?;
+            *self.base.lock().expect("Jitter base") = runner.close(save)?;
         }
         Ok(())
     }
@@ -240,7 +249,7 @@ impl Runner {
                 timings.mark("jitter-image-reuse");
                 return Ok(Some(*runner));
             }
-            runner.close()?;
+            runner.close(false)?;
         }
         let mut data = BTreeMap::new();
         let mut previous = std::mem::take(&mut *resources.recipes.lock().expect("data recipes"));
@@ -324,6 +333,7 @@ impl Runner {
         let program = View(compiler.clone());
         timings.mark("jitter-catalog");
         let (runtime, store) = resources.get()?;
+        let base = resources.base.lock().expect("Jitter base").take();
         let (service, image, factory_hit) = runtime.block_on(async {
             let service = Service::start(
                 jitter::Config::default(),
@@ -339,9 +349,12 @@ impl Runner {
             timings.mark("jitter-service");
             let prepared = match &resources.factory {
                 Some(factory) => factory
-                    .prepare(&pool, program, &[], &limits)
+                    .prepare_revision(&pool, program, &limits, base)
                     .await
-                    .map(|(image, reused)| (image, Some(reused))),
+                    .map(|(image, reused, work)| {
+                        timings.reuse("jitter-base", work.inherited, work.checked - work.inherited);
+                        (image, Some(reused))
+                    }),
                 None => pool
                     .prepare(program, &[], limits)
                     .await
@@ -379,12 +392,13 @@ impl Runner {
         })
     }
 
-    fn close(self) -> Result<()> {
+    fn close(self, save: bool) -> Result<Option<jitter::isolate::Base>> {
         self.runtime.block_on(async {
             // Only this runner owns the template after test workers join.
             // Wait for cancellation to release the promoter's snapshot.
             let retired = match Arc::try_unwrap(self.image) {
-                Ok(image) => image.retire().await,
+                Ok(image) if save => image.detach().await,
+                Ok(image) => image.retire().await.map(|()| None),
                 Err(_) => Err(anyhow::anyhow!(
                     "Jitter image still in use after joining workers"
                 )),
@@ -468,7 +482,7 @@ impl Runner {
         if resources.factory.is_some() && flushed.is_ok() && self.image.is_live() {
             *resources.idle.lock().expect("idle runner") = Some(Box::new(self));
         } else {
-            self.close()?;
+            self.close(false)?;
         }
         flushed?;
         Ok(())

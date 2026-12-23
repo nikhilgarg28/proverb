@@ -2404,3 +2404,74 @@ an extra 0.96 ms in Jitter and the 48-pair repeat cost an extra 2.35 ms
 essentially even. This measures the combined changes and does not
 isolate a causal effect of the probe. Retain the structural work gate
 and avoid promises about timing improvements for changed code.
+
+### M21 — production candidates and immutable Jitter bases
+
+Release Jitter builds of M20 (36646f390) and M21 with separate prepared
+sysroots and cache directories. Both use Gravel. Set PROVERB_SYSROOT for
+the candidate and use the following commands from the root.
+
+```sh
+measure_pair() {
+    name="$1"
+    shift
+    python3 perf/session.py "$candidate" --baseline "$baseline" \
+        --baseline-sysroot "$old_root" --jobs 2 "$@" > "$name.jsonl"
+    python3 perf/latency.py < "$name.jsonl"
+}
+measure_pair fresh --edit-method --fresh --functions 100 --samples 12
+measure_pair same --unchanged --functions 10000 --samples 24
+measure_pair warm100 --edit-method --ranges --functions 100 --samples 24
+measure_pair changed --edit-method --ranges --functions 10000 --samples 24
+measure_pair logic --edit-predicates --functions 201 --samples 12
+measure_pair large --edit-method --fresh --functions 1000 --samples 6
+measure_pair leaf --check-leaf --functions 10000 --samples 24
+```
+
+Client medians to first result in ms, paired delta M21 minus M20 and
+number of faster M21 requests. Sample zero warms each private store.
+Fresh and large restart the process between requests. Reads count
+logical keys, including those in batches. The last column counts
+inherited functions from a different revision. A dash means the
+request did not attempt a transfer.
+
+| Workload | Mode | M20 | M21 | Paired delta | Wins | Reads M20 → M21 | Inherited functions |
+|---|---|---:|---:|---:|---:|---:|---:|
+| fresh | aot | 256.82 | 264.84 | +2.20 | 6/12 | 410 → 212 | — |
+| fresh | jitter | 253.84 | 248.74 | -6.35 | 7/12 | 415 → 217 | 0 |
+| large | aot | 296.23 | 283.43 | -8.92 | 4/6 | 4010 → 2012 | — |
+| large | jitter | 295.76 | 281.33 | -10.04 | 3/6 | 4015 → 2017 | 0 |
+| warm100 | aot | 30.08 | 30.98 | +0.67 | 7/24 | 10 → 10 | — |
+| warm100 | jitter | 13.72 | 7.35 | -7.09 | 23/24 | 15 → 6 | 9 |
+| changed | aot | 40.19 | 48.51 | +0.61 | 10/24 | 10 → 10 | — |
+| changed | jitter | 14.56 | 7.86 | -6.64 | 22/24 | 15 → 6 | 9 |
+| leaf | aot | 39.53 | 38.93 | +0.04 | 12/24 | 8 → 8 | — |
+| leaf | jitter | 17.26 | 11.22 | -6.43 | 24/24 | 13 → 5 | 8 |
+| same | aot | 11.68 | 12.01 | +0.57 | 10/24 | 0 → 0 | — |
+| same | jitter | 3.35 | 3.63 | +0.30 | 11/24 | 0 → 0 | — |
+| logic | aot | 29.67 | 29.59 | -0.40 | 7/12 | 4 → 4 | — |
+| logic | jitter | 21.63 | 20.15 | -2.85 | 8/12 | 4 → 4 | — |
+
+Warm method edits inherited nine linked functions at both sizes. At
+10,000 functions median image preparation fell from 3.01 to 0.03 ms
+and child time from 6.20 to 2.90 ms. The first incompatible edit can
+still require a new image. Transfer visits installed bindings and selected
+data, so its cost can grow with the executed working set. The leaf run
+also spends about 5.7 ms loading the two targets without explicit ranges.
+
+Fresh Jitter at 1,000 functions used 64 read batches instead of 128.
+Median store read time fell from 12.70 to 7.96 ms. Only three of six
+restarts improved. Production and test loading and checking still total
+about 165 ms by phase medians. Both targets rebuild their environments
+and validate proofs independently. Persisting checked revisions would
+require stable term identities and validation of all proof dependencies.
+
+Unchanged Jitter reruns still read zero keys but were 0.30 ms slower
+by paired median. AOT method edits also trended slower at both sizes.
+The 10,000-function AOT difference between medians was 8.32 ms, with
+a paired median of +0.61 ms. No general startup or AOT speedup is established.
+
+The small Core control before and after measured 111.17 and 115.17 ms
+on one thread, 90.51 and 84.78 ms with automatic parallelism. An interim
+run under load measured 132.31 and 177.08 ms. These controls do not
+exercise image transfer or sibling reuse.

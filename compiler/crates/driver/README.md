@@ -602,6 +602,13 @@ prepare the embedded frontend prefix alongside loading the checked
 library. The first timing report records the combined wall time as
 `session-startup`, outside the request clock.
 
+The first load of a test target can seed its portable body directory
+from the corresponding production target. Both use the same KV item
+namespace. Each lookup checks the archive, declaration, content and
+current dependency answers, then decodes in the test namespace. The
+sibling supplies no numbered exports, source positions, signature tables
+or proof decisions. Once initialized, each target advances independently.
+
 A session keeps one idle Jitter template after flushing promotions.
 The session fixes the runtime, native options, worker count and limits.
 A hit requires the same immutable published program, the same selection,
@@ -617,6 +624,17 @@ once and never receives revision data or guest objects. `jitter-factory`
 counts those worker lookups. `jitter-plan` and `jitter-object` count
 work for this request only. Previously promoted functions can execute
 without a lookup. A one-shot invocation starts its image directly.
+
+Across different publications the old runner can detach a
+[base](../../../jitter/src/isolate/base.rs) before releasing its program.
+The next service consults only previously linked symbols in its selected
+directory. A fingerprint survives only under a verified patch with stable
+imports and an unchanged body. The new service rechecks imports, storage
+and materialized data before using the base. Otherwise the factory builds
+a new template. When some bindings survived, promotion is restricted to
+those symbols so the next edit to a volatile function can use a fresh
+child gate. `jitter-base` counts inherited and discarded bindings.
+`jitter-template` continues to count exact image hits.
 
 Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to

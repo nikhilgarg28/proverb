@@ -49,8 +49,14 @@ def check(row, workload):
         return
     if row["fresh"]:
         cache = row["cache"]
+        # The second target rechecks candidates from the first target.
+        # Count those separately from the remaining cold store hits.
+        n = row["functions"]
+        production, tests = records(row, "resident-bodies")
+        if production["hits"] or tests["hits"] != n - 1 or cache.get("read_batches", 0) > 2 * ((n + 33) // 32):
+            raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
         if cache["backend"] == "gravel" and not (
-                1 <= cache["read_batches"] <= 20 and cache["hits"] >= 3 * row["functions"]):
+                cache["read_batches"] and cache["hits"] >= 2*n - 4 and cache["reads"] <= 2*n + 24):
             raise RuntimeError(f"cold typed replay missed batching or reuse {cache}")
         return
     if row["cache"].get("read_batches", 0) and workload == "unchanged":
@@ -94,6 +100,19 @@ def check(row, workload):
             if hit:
                 budget(row, "jitter-object", (0,), "reused")
                 budget(row, "jitter-plan", (0,), "reused")
+        if workload in ("edit-static", "edit-method", "edit-body", "check-leaf"):
+            base, = records(row, "jitter-base", 1)
+            # First edit replaces a linked function. Later edits must
+            # inherit all stable callers, leaving only private misses.
+            if workload == "edit-static" or row["sample"] == 1:
+                if base["reused"]:
+                    raise RuntimeError(f"unexpected inherited bindings {base}")
+            else:
+                if base["reused"] < 1 or base["recomputed"]:
+                    raise RuntimeError(f"lost linked base {base}")
+                hits, = records(row, "jitter-object", 1)
+                if hits["reused"] + hits["recomputed"] > 1 + int(edge):
+                    raise RuntimeError(f"reloaded stable callers {hits}")
         for stage in ("jitter-object", "jitter-ir"):
             budget(row, stage, (native,))
     if workload in ("edit-body", "edit-method", "edit-width", "check-leaf",

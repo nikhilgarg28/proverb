@@ -21,6 +21,16 @@ pub(crate) struct SessionBodies {
     bodies: proverb_types::replay::ResidentBodies,
 }
 
+#[cfg(feature = "kv")]
+impl SessionBodies {
+    pub(super) fn portable_candidates(&self) -> Self {
+        Self {
+            context: self.context,
+            bodies: self.bodies.portable_candidates(),
+        }
+    }
+}
+
 pub struct TargetCache {
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
