@@ -1,7 +1,7 @@
 {
   "question": "Does a named view of an array keep its length through a call that does not state it?",
   "spec": [
-    "core.check.array-slice"
+    "core.check.alias"
   ],
   "rfc": "0106",
   "entry": "app",

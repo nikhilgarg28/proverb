@@ -1,7 +1,8 @@
 {
   "question": "Does a fact a call proves about an element of `a[..]` hold of `a`?",
   "spec": [
-    "core.check.array-slice"
+    "core.check.element",
+    "core.check.call.part"
   ],
   "rfc": "0106",
   "entry": "app",

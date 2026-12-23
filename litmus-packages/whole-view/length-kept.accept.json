@@ -1,8 +1,7 @@
 {
   "question": "Is the length of `a[..]` known after a call that does not state it?",
   "spec": [
-    "core.check.array-slice",
-    "core.dyn.steps"
+    "core.check.call.part"
   ],
   "rfc": "0106",
   "entry": "app",

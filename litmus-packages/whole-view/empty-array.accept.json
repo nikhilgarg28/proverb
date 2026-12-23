@@ -1,8 +1,7 @@
 {
   "question": "Can an array of length zero be lent whole?",
   "spec": [
-    "core.check.array-slice",
-    "core.dyn.steps"
+    "core.check.element"
   ],
   "rfc": "0106",
   "entry": "app",

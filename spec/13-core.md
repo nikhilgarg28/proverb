@@ -115,7 +115,6 @@ o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
 
 arg ::= o | &p | &mut p                     arguments
-    | &p as [T] | &mut p as [T]             an array lent as a slice (proposed, RFC 0106; core.check.array-slice)
 
 a ::= t                                       logical arguments: a term,
     | k | &k | &mut k                         a permission variable, by value or borrowed,
@@ -539,8 +538,6 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   `G(p)` is a fresh logical variable `v` of type `Snap T`
   ([core.check.call.part](#checking-statements) when `p` is a part of a
   whole place).
-- An `&p as [T]` or `&mut p as [T]` argument (proposed, RFC 0106) is
-  [core.check.array-slice](array.md).
 - No two arguments overlap unless both are `&` or `us` proves them apart
   ([core.check.apart](#checking-statements)), and no argument is used
   against a hold in force ([core.check.hold](#checking-statements)).
@@ -571,7 +568,10 @@ A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
 leaves `r` whole. Afterwards the content of `r` is its old content with the
 part replaced by the fresh variable `v`: `t{f := v}` for a field,
 `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
-composed along the path. Where, at any level of the path, the field the
+composed along the path. Proposed by RFC 0106: for a range that covers an
+array ([core.check.element](#checking-statements)), `v` has type
+`Snap [T; n]` and replaces that array's content, and the final content of
+the argument is the content the range has at `v`. Where, at any level of the path, the field the
 path goes through is mentioned by the type of a sibling field at that
 level, the part is not passed so: the struct at that level is opened first
 ([values.open.dependent](03-values-and-places.md)). Facts stated before the
@@ -595,7 +595,11 @@ An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and
 `t : @(o < len)`, where `len` is `n` for an array and the length of `p`'s
 content for a slice. Its content is the element of `p`'s content at `o`. A
 range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
-`[T]` and its content is the subsequence from `o1` to `o2`. An element or
+`[T]` and its content is the subsequence from `o1` to `o2`. Proposed by RFC
+0106: a range *covers* an array when `o1` has the value of the constant 0
+and `o2` has the value `n`, as the same constant or the same const
+parameter and not by a proof. The content of a range that covers `p` is the
+element list of `p`'s content itself. An element or
 range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
@@ -669,7 +673,9 @@ path `p` from the binding to the end of the alias's block; an alias of an
 accessor's result is a hold of the accessor call. Each index in the path is
 an immutable temporary that elaboration evaluated at the binding, so a
 later change to the variables the index was computed from does not change
-the place.
+the place. Proposed by RFC 0106: an alias of a range that covers an array is
+a hold of the array, and each use of the alias as a slice is the range of
+the held name that covers it.
 
 r[core.check.release]
 `release x -> (zs)` ends the parent hold `x` and all its yielded names;
@@ -1154,7 +1160,6 @@ The remaining forms step as follows.
 | `enter v := f(&x)` | A call |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
-| `&p as [T]` or `&mut p as [T]` (proposed, RFC 0106) | Pass the array's address and its type's length |
 | `len(&p)` | The length passed with `p` |
 | `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |

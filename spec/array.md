@@ -541,27 +541,3 @@ enclosing range's offset. On release, the slice receives the final array
 snapshot list, including after whole-array assignment. Restore any
 enclosing range with the usual splice. Erasure drops the evidence and
 preserves the location. A zero width requires no element access.
-
-## Proposed array views (RFC 0106)
-
-r[core.check.array-slice]
-The arguments `&p as [T]` and `&mut p as [T]` lend an array as a slice, to
-a parameter of type `&[T]` or `&mut [T]`. `p` is a whole place of type
-`[T; n]`, where `n` is a literal that fits `usize` or a `usize` const
-parameter. The argument's term is the slice snapshot of the element list of
-`p`'s content, with the proof that `n` fits `usize`; the program gives no
-proof. In every other respect the argument is `&p` or `&mut p`: it uses the
-place `p`, for overlap and against holds. After a call, or the release of
-an accessor call, that took `&mut p as [T]`, `p`'s content is a fresh
-variable `v : Snap [T; n]`, and the argument's final content is the slice
-snapshot of the element list of `v`. This is an argument and not a place:
-it cannot be held, yielded by an accessor, moved, copied, assigned,
-measured with `len` or projected from.
-
-Elaboration writes it for `a[..]` on an array where that is an argument. A
-name bound by `let v = &mut a[..]` or `let v = &a[..]` is a hold of `a`,
-and is converted where it is an argument. The length of either is `n`, and
-an element or range of either is that of `a`. A slice an accessor yields
-stays a range. A range with a written bound stays a range, also where it
-covers the array. In logic, `a[..]` is the slice snapshot of the element
-list of `a`.
