@@ -342,6 +342,15 @@ struct Page { bytes: [u8; 4096] }
 fn rows(p: &Page) -> &[Row; 256] { view(p) }          // Row: 16 bytes, alignment 8
 ```
 
+A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
+its address may well be a multiple of 8. `try_view` tests the address, the
+length and the bytes at run time, and gives `None` when one does not fit. What
+it gives says nothing about the address to a proof:
+
+```proverb
+pub fn try_view<B: TryFromBytes>(a: &[u8]) -> (b: Option<&B>);
+```
+
 Reusing a heap cell at another type is a `take`, a `transmute` and an
 `init` through an empty `Grant` whose size and alignment match. A single
 step for it belongs with `Grant`, after the Heap lands.
@@ -370,7 +379,7 @@ let n = u32::from_be_bytes(r.count);
 | The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
 | `bytes`, `valid` and `value` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
 | `transmute` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
-| `view`, `view_mut` and their slice forms | the same theorem at a borrowed place |
+| `view`, `view_mut`, `try_view` and their slice forms | the same theorem at a borrowed place |
 
 The members of a struct, an array and an enum are definitions built from
 those of their parts, and their laws are proved, not assumed.
@@ -381,8 +390,9 @@ A derive is one pass over the declaration's fields, done once per type. A
 layout is computed once per type and target. `bytes`, `valid` and `value`
 are sealed logic fns, generated only when a proof names them, so a call of
 `transmute` to a `FromBytes` type costs one comparison of two numbers and one
-lookup of the trait. That is an expectation and has not been measured. A program that uses none of this pays nothing. No proof
-unfolds an array byte by byte unless it asks to.
+lookup of the trait. That is an expectation and has not been measured. A
+program that uses none of this pays nothing. No proof unfolds an array byte
+by byte unless it asks to.
 
 ## Rules
 
