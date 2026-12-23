@@ -1692,6 +1692,10 @@ def lenTm : Len → KTm
   | .lit n => .nat n
   | .param x => .var x
 
+/-- What `layoutTerm` puts before a length of the type it is asked about.
+No declared name has a space. -/
+def ownLen : String := "length "
+
 /-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
 def arrayRange (E n : KTm) : KTm :=
   .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
@@ -2006,13 +2010,24 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
       | none, none => false
     | _ => false
 
-/-- A type with an array whose length is a parameter, by value or not: in a
-declaration's field nothing says yet what the length is at its indices. -/
-partial def hasOpenLen : Ty → Bool
-  | .array _ (.param _) => true
-  | .array t _ => hasOpenLen t
-  | .tuple ts _ | .named _ ts _ => ts.any hasOpenLen
-  | _ => false
+/-- A type with each array length that is a parameter renamed; none where
+`f` gives no name. -/
+partial def renameLens (f : String → Option String) : Ty → Option Ty
+  | .array t (.param n) => return .array (← renameLens f t) (.param (← f n))
+  | .array t n => return .array (← renameLens f t) n
+  | .ptr t => return .ptr (← renameLens f t)
+  | .slice t => return .slice (← renameLens f t)
+  | .tuple ts ps => return .tuple (← ts.mapM (renameLens f)) ps
+  | .named n ts is => return .named n (← ts.mapM (renameLens f)) is
+  | .fnPtr ms ts r => return .fnPtr ms (← ts.mapM (renameLens f)) (← renameLens f r)
+  | .externFn ts r => return .externFn (← ts.mapM (renameLens f)) (← renameLens f r)
+  | .assoc I N ts is => return .assoc I N (← ts.mapM (renameLens f)) is
+  | .any bs ls body => do
+    let bs ← bs.mapM fun (bounds, d) => do
+      let bounds ← bounds.mapM fun (I, ts) => return (I, ← ts.mapM (renameLens f))
+      return (bounds, d)
+    return .any bs ls (← renameLens f body)
+  | t => some t
 
 /-- The layout of a runtime type (`mach.value`), computed by the
 prelude's `Layout` definitions from the layouts of its parts, by the rule
@@ -2025,8 +2040,16 @@ of one, so a type's layout with its type parameters replaced is the
 layout of the type with them replaced. A pointer's asks nothing of its
 target, so a type that holds itself through a pointer has one. A trait
 value is its payload and the member tables of its bounds: its size is not
-computed, but two with the same bounds and one payload layout agree. -/
+computed, but two with the same bounds and one payload layout agree.
+
+The lengths of `T` are marked as its own (`ownLen`). A length met without
+the mark is an index of a declaration or an implementation on the way,
+which `T` may name too: nothing says yet what it is there, so the type has
+no layout. -/
 partial def layoutTerm (P : Program) (T : Ty) : KTm :=
+  let unknown : KTm := .unrepresented "the layout of this type"
+  let own (n : String) : Option String :=
+    if n.startsWith ownLen then some (n.drop ownLen.length).toString else none
   let max : KTm := .nat P.maxSize
   let zero : KTm := .app (c "Layout.zero") max
   let scalar (k : Nat) : KTm := apps (c "Layout.scalar") [max, .nat k]
@@ -2045,8 +2068,11 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .param a =>
       if (anyBinderDepth? a).isSome then .unrepresented "the layout of a hidden type"
       else .var (layoutName a)
-    | .assoc I N (.param a :: args) _ => .var (layoutName (assocName a (boundKey P a I args) N))
-    | .assoc .. => .unrepresented "the layout of this type"
+    | .assoc I N (.param a :: args) _ =>
+      match args.mapM (renameLens own) with
+      | some args => .var (layoutName (assocName a (boundKey P a I args) N))
+      | none => unknown
+    | .assoc .. => unknown
     | .int w _ _ => scalar (Nat.log2 ((if w == 0 then P.usize else w) / 8))
     | .float w => scalar (Nat.log2 (w / 8))
     | .bool => scalar 0
@@ -2055,25 +2081,27 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .fnPtr .. | .externFn .. => scalar word
     | .slice _ | .str => struct [scalar word, scalar word]
     | .never | .logical _ => zero
-    | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
+    | .array t (.lit n) => apps (c "Layout.array") [max, go (depth - 1) t, lenTm (.lit n)]
+    | .array t (.param n) =>
+      match own n with
+      | some n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm (.param n)]
+      | none => unknown
     | .tuple ts _ => struct (all ts)
     | .named n args _ =>
       let σ (ps : List TyParam) := (ps.map (·.name)).zip args
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        if d.fields.any (hasOpenLen ·.2) then .unrepresented "the layout of this type" else
         struct (all (d.fields.map fun f => f.2.subst (σ d.typeParams) id id))
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
-        if d.variants.any (·.2.any hasOpenLen) then .unrepresented "the layout of this type" else
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => t.subst (σ d.typeParams) id id))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
         if d.union then whole parts else
         match variants with
         | [a, b] => apps (c "Layout.either") [max, a, b]
         | _ => apps (c "Layout.tagged") [max, parts]
-      | none, none => .unrepresented "the layout of this type"
+      | none, none => unknown
     | .any bs _ body =>
       if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then
         .unrepresented "the layout of this trait value"
@@ -2081,7 +2109,9 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         let key := TypeKey.spine ktmKeys 0 (bs.map fun (bounds, _) =>
           TypeKey.spine ktmKeys 1 (bounds.map fun (I, _) => TypeKey.path ktmKeys I))
         apps (c "Layout.package") [max, key, go (depth - 1) body]
-  go fuel T
+  match renameLens (some <| ownLen ++ ·) T with
+  | some T => go fuel T
+  | none => unknown
 
 /-- The snapshot types, by `image`, and layouts: what a declaration's
 field and payload types need for their shapes. -/

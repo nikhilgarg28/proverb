@@ -25,11 +25,24 @@ structure BuildState where
   program : Proverb.Program := {}
   pending : List Dependency := []
   seen : List Dependency := []
+  /-- which generic arguments of a declaration are logical values -/
+  logicalAt : String → List Bool := fun _ => []
   deriving Inhabited
+
+private def start (w : World) : BuildState := {logicalAt := fun key =>
+  ((w.adts[key]?).map fun a => a.generics.toList.map (·.kind == .logical)).getD []}
 
 abbrev Build := StateT BuildState (Except String)
 private def require (d : Dependency) : Build Unit :=
   modify fun s => {s with pending := d :: s.pending}
+
+/-- A logical argument of a type. A parameter keeps its name. Any other term
+is an atom: selection ignores logical arguments (`gen.impl.coherence`), so
+only an implementation's own parameter matches it. -/
+private def logicalIndex (traitScope : Bool) : Ty → Proverb.Term
+  | .param i => .var (parameter traitScope i)
+  | .indexConst key => .var s!"source index {key}"
+  | _ => .var "source index"
 
 partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   match t with
@@ -65,7 +78,12 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .param i => return .param (parameter traitScope i)
   | .adt key args =>
     require (.data key)
-    return .apply (dataName key) (← args.mapM (encode traitScope)) []
+    let logical := (← get).logicalAt key
+    if logical.length != args.length then throw "source query has the wrong number of data arguments"
+    let slots := args.zip logical
+    let types ← (slots.filter (!·.2)).mapM fun (t,_) => encode traitScope t
+    let indices := (slots.filter (·.2)).map fun (t,_) => logicalIndex traitScope t
+    return .apply (dataName key) types indices
   | .assoc key member (receiver::args) =>
     require (.trait key)
     return .assoc (traitName key) (← encode traitScope receiver) (← args.mapM (encode traitScope)) [] member []
@@ -402,7 +420,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
   -- For intrinsic class queries keep the original binder numbers. A
   -- logical value never supplies a type parameter, including in the
   -- caller. A type use of its number must therefore fail well-formedness.
-  if omitDeclared then discard <| (genericBounds w scope traitScope).run {}
+  if omitDeclared then discard <| (genericBounds w scope traitScope).run (start w)
   else if scope.generics.any (·.kind == .logical) then
     throw "logical or constant parameters are not represented in this source query"
   let run : Build (Proverb.Generics.Scope × List Proverb.Ty × List Proverb.TraitApplication) := do
@@ -413,7 +431,7 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     let (ps,_) ← binders w scope.file scope.generics traitScope
     finish w
     return ({parameters := ps,bounds := requirements},args,goals)
-  let ((s,args,goals),state) ← run.run {}
+  let ((s,args,goals),state) ← run.run (start w)
   Proverb.Generics.coherent state.program.impls
   if requiresItself state.program then throw "a trait requires itself"
   -- an associated type defined against its rule is not worked out
@@ -585,7 +603,7 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
   if !hasParents then return roots
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
-  let (simple,state) ← (methodHeaders w (roots.toList.map (·.key)) []).run {}
+  let (simple,state) ← (methodHeaders w (roots.toList.map (·.key)) []).run (start w)
   unless simple do return ← closeSourceBounds w roots
   let (applications,state) ← (roots.toList.mapM (application traitScope)).run state
   let mut out := #[]
@@ -650,12 +668,12 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
   let sc : TyScope := {
     file := candidate.file, generics := candidate.generics
     selfTy := some candidate.application.receiver, traitContext := some candidate.application}
-  discard <| (genericBounds w sc false).run {}
+  discard <| (genericBounds w sc false).run (start w)
   let ps ← parameters w candidate.file candidate.generics
   let traitScope := scope.traitContext.any (fun a => a.receiver == .param 0 &&
     scope.generics[0]?.any (·.name == "Self"))
-  let (head,_) ← (encode false candidate.application.receiver).run {}
-  let (actual,_) ← (encode traitScope receiver).run {}
+  let (head,_) ← (encode false candidate.application.receiver).run (start w)
+  let (actual,_) ← (encode traitScope receiver).run (start w)
   let some m := Proverb.Generics.matchType (ps.map (·.name)) [] head actual {} |
     throw "receiver does not match"
   if !m.equalities.isEmpty then throw "unrepresented comparison index obligations"
@@ -671,7 +689,7 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
-  discard <| validate.run {}
+  discard <| validate.run (start w)
   let ps ← parameters w calleeScope.file calleeScope.generics
   let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)

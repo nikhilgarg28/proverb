@@ -31,7 +31,17 @@ use foundation::logical::{
     advance_tail,
     take_skip,
 };
-use foundation::mem::{FULL, HALF, is_full, Frac, Loc, aligned, layout_align, layout_size};
+use foundation::mem::{
+    FULL,
+    HALF,
+    is_full,
+    Frac,
+    Loc,
+    aligned,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+};
 use std::alloc::{AllocId, Allocator, Raw, System, is_pow2};
 use std::marker::Phantom;
 use std::mem::representation::{Encode, Decode};
@@ -51,7 +61,7 @@ use foundation::corp::{
     drop_block_in,
     drop_block_out,
 };
-use foundation::logical::{funext, sym};
+use foundation::logical::{funext, sym, trans};
 use foundation::option::Option;
 use foundation::typed;
 use foundation::typed::{
@@ -59,16 +69,14 @@ use foundation::typed::{
     Rec,
     cell_at,
     copyable,
+    eq_decide,
     same,
     same_refl,
     same_eq,
-    cell_at_blk,
-    cell_at_off,
-    cell_at_cell,
+    same_other,
     store,
     stored,
     store_of,
-    neighbors,
     misses_block,
     store_hits,
     take_stored,
@@ -99,7 +107,7 @@ use foundation::corp::{
     takes,
     takes_of,
 };
-use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
+use foundation::marker::{typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------
 // The Heap Corp (`heap.grant`)
@@ -107,7 +115,8 @@ use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
 
 // The Heap: the root permission to allocate (`perm.root`) and the Corp of
 // the blocks allocators give (RFC 0082 D169: one type). Its claims cover
-// whole blocks and the cells carved from them.
+// blocks, their bytes one by one, and the cells carved from them, so a
+// block may be split and its parts used for different types.
 #[attr(Lang { item: "root.heap" })]
 #[derive(Phantom)]
 pub struct Heap {
@@ -118,20 +127,31 @@ impl Fungible for Heap {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
-// How a block's bytes are used: not yet (`Raw`), or as `count` cells of
-// `size` bytes from offset 0 (`Cells(size, count)`).
+// How a byte is used: not yet (`Raw`), or under the `count` cells of `size`
+// bytes that start at `base` (`Cells(base, size, count)`).
 #[derive(Logical, Copy)]
 pub enum Carve {
     Raw,
-    Cells(Nat, Nat),
+    Cells(Loc, Nat, Nat),
 }
 
-// A block's part of a stake: none, the whole block (its size, alignment
-// and how it is cut), or a clash.
+// A block's part of a stake: none, the block's token (its size and
+// alignment), or a clash. Whoever holds the token may give the block back,
+// once every byte of it is raw again.
 #[derive(Logical, Copy)]
 pub enum BlkPart {
     Nothing,
-    Tok(Nat, Nat, Carve),
+    Tok(Nat, Nat),
+    Bad,
+}
+
+// A byte's part of a stake: none, the byte, or a clash. A byte says its
+// block's alignment, how many bytes it stands for (1, or 0 for the one claim
+// that an empty range makes) and how it is used.
+#[derive(Logical, Copy)]
+pub enum BytePart {
+    Nothing,
+    Held(Nat, Nat, Carve),
     Bad,
 }
 
@@ -166,6 +186,28 @@ impl Charter for BlkPart {
     logic fn valid_empty() -> @(Self::valid(Self::empty()));
 }
 
+impl Charter for BytePart {
+    logic fn empty() -> BytePart;
+
+    logic fn join(a: BytePart, b: BytePart) -> BytePart;
+
+    logic fn valid(a: BytePart) -> Prop;
+
+    logic fn comm(a: BytePart, b: BytePart) -> @(Self::join(a, b) === Self::join(b, a));
+
+    logic fn assoc(a: BytePart, b: BytePart, c: BytePart) -> @(
+        Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))
+    );
+
+    logic fn unit(a: BytePart) -> @(Self::join(a, Self::empty()) === a);
+
+    logic fn valid_part(a: BytePart, b: BytePart, v: @(Self::valid(Self::join(a, b)))) -> @(
+        Self::valid(a)
+    );
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty()));
+}
+
 impl Charter for CellPart {
     logic fn empty() -> CellPart;
 
@@ -188,7 +230,7 @@ impl Charter for CellPart {
     logic fn valid_empty() -> @(Self::valid(Self::empty()));
 }
 
-// The Heap's stake: a part for every block and for every cell.
+// The Heap's stake: a part for every block, every byte and every cell.
 #[derive(Logical, Copy)]
 pub struct HeapStake {
     ..,
@@ -439,6 +481,40 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     pub logic fn origin(self: Snap<Self>) -> AllocId;
 
+    // The alignment of the byte `k` past `a`: the largest power of two that
+    // divides both the block's alignment and that byte's offset in it.
+    pub logic fn align_at(self: Snap<Self>, k: Nat) -> Nat;
+
+    // `align_at` is at least any power of two that divides both `k` and
+    // the alignment of the bytes.
+    pub logic fn align_least(
+        s: Snap<Self>,
+        k: Nat,
+        d: Nat,
+        power: @(is_pow2(d)),
+        le: @(d <= Self::align(s)),
+        m: @(typed::multiple(k, d)),
+    ) -> @(d <= Self::align_at(s, k));
+
+    // The first `k` bytes, and the rest.
+    pub fn split_at(self, k: Nat) -> (b: Loc, m: Nat, l: Bytes<a, k>, r: Bytes<b, m>)
+        needs(@(0 < k && k < n))
+        gives(
+            @(b === a.byte(k) && m === n - k),
+            @(m + k === n),
+            @(l.origin() === self.origin() && r.origin() === self.origin()),
+            @(l.align() === self.align() && r.align() === self.align_at(k)),
+        );
+
+    // Bytes that follow others in one block, as one range again.
+    pub fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
+        needs(
+            @(b === a.byte(n) && l.origin() === r.origin()),
+            @(n > 0 && m > 0),
+            total: @(k === n + m),
+        )
+        gives(@(j.origin() === l.origin() && j.align() === l.align()));
+
     // A cell of `T` over the whole block.
     pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
@@ -604,6 +680,34 @@ pub fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<
 
 pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
     gives(@(g.slots() === List::Cons(c.slot(), List::Nil)));
+
+// ---------------------------------------------------------------------
+// Whole blocks, taken in and given back
+// ---------------------------------------------------------------------
+
+impl Heap {
+    // Takes in a fresh block from the allocator `from`: its bytes, and the
+    // right to give the block back.
+    pub fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> (
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    )
+        needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(ticket.direct() && ticket.issuer() === from && ticket.align() === al),
+            @(b.align() === al && b.origin() === from),
+        );
+
+    // Gives a block back, with all of its bytes, to the allocator that the
+    // receipt names.
+    pub fn release<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
+        al: Nat,
+        from: AllocId,
+        f: Fresh<a, n, al, from>,
+    )
+        needs(@(ticket.direct() && ticket.align() === b.align()))
+        gives(@(al === ticket.align() && from === ticket.issuer()));
+}
 
 // ---------------------------------------------------------------------
 // Zero-sized cells

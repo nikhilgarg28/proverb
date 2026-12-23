@@ -11,6 +11,7 @@
 
 use foundation::logical::Nat;
 use foundation::mem::{Loc, aligned};
+use foundation::corp::Fresh;
 use foundation::perm::Fungible;
 use foundation::marker::Ambient;
 use std::heap::{Bytes, Receipt};
@@ -29,6 +30,22 @@ pub struct Raw<a: Loc, n: Nat> {
     pub bytes: Bytes<a, n>,
     pub ticket: Receipt<a, n>,
     pub paired: @(ticket.align() === bytes.align()),
+}
+
+impl<a: Loc, n: Nat> Raw<a, n> {
+    // A fresh block at `p`, taken into the Heap (`Heap::adopt`).
+    pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
+        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(raw.ticket.direct() && raw.ticket.issuer() === from),
+            @(raw.bytes.align() === al && raw.bytes.origin() === from),
+        );
+
+    // The block back out of the Heap, for the allocator that its receipt
+    // names (`Heap::release`).
+    pub fn release(self) -> (al: Nat, from: AllocId, p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(@(self.ticket.direct()))
+        gives(@(p.loc() === a), @(al === self.bytes.align() && from === self.ticket.issuer()));
 }
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one

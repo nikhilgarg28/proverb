@@ -3692,6 +3692,7 @@ fn semantic_memory(
         // Only structural substitution is needed, prior to checking the
         // completed program with all its declarations.
         let context = c::Program {
+            pointer_width: Some(env.pointer_width),
             structs: p.structs.clone().after(&base.structs),
             enums: p.enums.clone().after(&base.enums),
             traits: p.traits.clone().after(&base.traits),

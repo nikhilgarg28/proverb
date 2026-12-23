@@ -45,6 +45,7 @@
 
 use crate::bytes::{Bytes, pad16, u32_at};
 use crate::fx::FxMap as HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// A term: the number of its node.
@@ -1108,14 +1109,14 @@ impl Store {
         if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
             return Id(i);
         }
-        if let Some(&i) = self.index.get(&n) {
-            return Id(i);
-        }
         let i = base + self.nodes.len() as u32;
+        match self.index.entry(n) {
+            Entry::Occupied(at) => return Id(*at.get()),
+            Entry::Vacant(at) => at.insert(i),
+        };
         let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
         self.infos.push(info);
-        self.index.insert(n, i);
         Id(i)
     }
 
