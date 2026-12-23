@@ -3,7 +3,9 @@
 **The rules of this chapter are from
 [RFC 0082](../design/rfcs/0082-machine-model.md), except that
 [RFC 0107](../design/rfcs/0107-access-through-claims.md) adds `corp.claim`,
-`ptr.borrow` and `ptr.offset` and changes `heap.grant`.** Until they are
+`ptr.borrow` and `ptr.offset` and changes `heap.grant`, and
+[RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
+and adds `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -45,13 +47,16 @@ checked program never reaches a fault, provided the contracts of its
 trusted declarations are true.
 
 r[mach.value]
-A load or a store moves a whole value. Layout is opaque:
-`size_of<T>()` and `align_of<T>()` are constants of the target. Proofs
-see them through `Layout.size` and `Layout.align` of `T`'s snapshot type,
-which unfold to `m * 2^k` and `2^k` for a pair `(k, m)` the opaque
-`Layout.of` gives: the alignment is a power of two and divides the size,
-and nothing else about a layout is known. Runtime types with the same
-snapshot type have the same layout. The
+A load or a store moves a whole value. `size_of<T>()` and `align_of<T>()`
+are constants of the target. Proofs see them through `Layout.size` and
+`Layout.align` of `T`'s layout, a pair `(k, m)`, which unfold to `m * 2^k`
+and `2^k`: the alignment is a power of two and divides the size. The
+layout is `T`'s own, not its snapshot type's. For a type with no type
+parameters it is computed, by the rule the backends lay values out with
+([mach.value.size]): two such types have provably equal sizes exactly where
+their sizes are equal. A type parameter's layout is unknown, and one type
+parameter has one layout. No proof sees the order or the offsets of a
+type's fields. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
@@ -61,6 +66,21 @@ from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
 once. No other fact
 about a type's bytes is available.
+
+r[mach.value.size]
+An integer, a float, `bool` and `char` take their width in bytes and are
+aligned to it. `Ptr<T>`, a function pointer and `usize` have the target's
+pointer width, whatever `T` is, and a slice reference is two of them. A
+logical type takes no bytes and is aligned to 1. An array of `n` elements
+takes `n` times the element's size and has its alignment, or 1 where the
+size is 0. A struct and a tuple have the size and alignment of their
+run-time fields placed in turn, each at the next multiple of its alignment,
+rounded up to the largest. A union has those of its largest and its most
+aligned variant. An enum is a `u32` tag, then its variants in one space
+aligned for all of them. Only the resulting size and alignment are known to
+a proof. The size of a trait value is not known, though it is the same for
+one payload type under one set of bounds. A type whose size does not fit
+the target's `isize` is not built.
 
 r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of
