@@ -129,19 +129,9 @@ impl Parsed {
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
-            tree: Tree {
-                slots: None,
-                body_parent: None,
-                directory: Default::default(),
-                offsets: None,
-                elems: std::sync::Arc::new(if let Some(image) = image {
-                    tree::Elements::Image {
-                        rows: image.slice_ref(nodes),
-                        flat: Default::default(),
-                    }
-                } else {
-                    tree::Elements::Live(elems)
-                }),
+            tree: match image {
+                Some(image) => Tree::image(image.slice_ref(nodes)),
+                None => Tree::new(elems),
             },
             diags: vec![],
             comments,

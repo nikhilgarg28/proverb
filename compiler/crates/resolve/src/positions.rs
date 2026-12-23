@@ -124,9 +124,13 @@ impl Items {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+    #[inline]
     pub fn get(&self, i: usize) -> Option<&Item> {
         let row = self.rows.get(i)?;
-        Some(self.positions.as_ref().map_or(row, |p| p.get(i, row)))
+        Some(match &self.positions {
+            None => row,
+            Some(positions) => positions.get(i, row),
+        })
     }
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Item> + DoubleEndedIterator {
         (0..self.rows.len()).map(|i| &self[i])
@@ -134,6 +138,7 @@ impl Items {
 }
 impl std::ops::Index<usize> for Items {
     type Output = Item;
+    #[inline]
     fn index(&self, i: usize) -> &Item {
         self.get(i).expect("item index")
     }

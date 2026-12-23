@@ -767,13 +767,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.node(parsed.tree.root(), true, None, None);
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
-        tree: Tree {
-            slots: None,
-            body_parent: None,
-            directory: Default::default(),
-            offsets: None,
-            elems: std::sync::Arc::new(crate::tree::Elements::Live(selector.elems)),
-        },
+        tree: Tree::new(selector.elems),
         diags: selector.diags,
         comments: parsed.comments,
         ordinals: Some(ordinals),

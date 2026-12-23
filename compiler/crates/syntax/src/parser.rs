@@ -581,15 +581,6 @@ impl<'a> P<'a> {
             }
         }
         debug_assert!(stack.is_empty());
-        (
-            Tree {
-                slots: None,
-                body_parent: None,
-                directory: Default::default(),
-                offsets: None,
-                elems: std::sync::Arc::new(crate::tree::Elements::Live(elems)),
-            },
-            self.diags,
-        )
+        (Tree::new(elems), self.diags)
     }
 }

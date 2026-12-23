@@ -769,6 +769,7 @@ pub(crate) fn restore(
         return None;
     }
     let mut segments = BTreeMap::<_, (String, Vec<_>)>::new();
+    let mut items = BTreeMap::<_, Vec<_>>::new();
     for module in selected.values() {
         files
             .entry(module.path.clone())
@@ -790,7 +791,6 @@ pub(crate) fn restore(
             offset
         };
         let parsed = &mut files.get_mut(path)?.1;
-        parsed.tree.append_items(&item.tree, offset);
         parsed
             .comments
             .extend(item.comments.into_iter().map(|mut s| {
@@ -798,6 +798,11 @@ pub(crate) fn restore(
                 s.end += offset;
                 s
             }));
+        items.entry(path).or_default().push((item.tree, offset));
+    }
+    for (path, items) in items {
+        let items: Vec<_> = items.iter().map(|(tree, offset)| (tree, *offset)).collect();
+        files.get_mut(path)?.1.tree.append_all(&items);
     }
     if let Some(edit) = pinned {
         for module in selected.values() {

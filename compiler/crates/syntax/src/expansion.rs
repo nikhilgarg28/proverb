@@ -288,13 +288,7 @@ pub fn expand_expressions(
         elem.next = indices[old.next as usize];
     }
     source.push_str(&text[prev as usize..]);
-    let mut tree = Tree {
-        slots: None,
-        body_parent: None,
-        directory: Default::default(),
-        offsets: None,
-        elems: std::sync::Arc::new(crate::tree::Elements::Live(elems)),
-    };
+    let mut tree = Tree::new(elems);
     if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
         return false;
     }

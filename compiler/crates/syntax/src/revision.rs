@@ -138,7 +138,7 @@ fn reparse_region<'a>(
         }
     }
     let next = start.checked_add(u32::try_from(new.tree.len() - 1).ok()?)?;
-    let mut elems = new.tree.elems[1..].to_vec();
+    let mut elems = new.tree.flat()[1..].to_vec();
     for e in &mut elems {
         e.next += start - 1;
         e.start += span.start;
@@ -230,7 +230,10 @@ mod tests {
                 },
             );
             let parsed = reparse_module_at(&text, &previous, &after, left).unwrap();
-            assert!(std::sync::Arc::ptr_eq(&base.tree.elems, &parsed.tree.elems));
+            assert!(std::sync::Arc::ptr_eq(
+                base.tree.elems.base().unwrap(),
+                parsed.tree.elems.base().unwrap()
+            ));
             let mut tree = parsed.tree.clone();
             tree.address_functions();
             assert!(std::sync::Arc::ptr_eq(

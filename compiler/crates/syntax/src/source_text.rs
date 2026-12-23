@@ -36,6 +36,9 @@ struct Generated {
 /// must agree before a physical edit also certifies the expanded text.
 #[derive(Clone)]
 pub struct SourceText {
+    /// The physical source of a file as it was read, one pointer away for
+    /// every name lookup of a clean build. An edited revision has none.
+    whole: Option<Arc<String>>,
     raw: Arc<Revision>,
     generated: Option<Arc<Generated>>,
 }
@@ -123,7 +126,18 @@ impl SourceText {
             }));
         }
     }
+    #[inline]
     pub fn slice(&self, r: Range<usize>) -> Option<&str> {
+        if let Some(whole) = &self.whole
+            && let Some(text) = whole.get(r.clone())
+        {
+            return Some(text);
+        }
+        self.slice_revision(r)
+    }
+    #[cold]
+    #[inline(never)]
+    fn slice_revision(&self, r: Range<usize>) -> Option<&str> {
         if r.start > r.end || r.end > self.len() {
             return None;
         }
@@ -186,6 +200,7 @@ impl SourceText {
             base = p.end;
         }
         Some(Self {
+            whole: None,
             raw: Arc::new(Revision {
                 original: None,
                 pieces,
@@ -199,12 +214,14 @@ impl SourceText {
 }
 impl From<String> for SourceText {
     fn from(s: String) -> Self {
+        let text = Arc::new(s);
         let piece = Piece {
-            end: s.len(),
-            text: Arc::new(s),
+            end: text.len(),
+            text: text.clone(),
             offset: 0,
         };
         Self {
+            whole: Some(text),
             raw: Arc::new(Revision {
                 original: None,
                 pieces: vec![piece],

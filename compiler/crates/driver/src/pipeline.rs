@@ -47,7 +47,7 @@ pub type Result<T> = std::result::Result<T, Failure>;
 /// Keep a live snapshot until diagnostics finish. A one-shot build can
 /// drop its resolution tables immediately and keep only the files.
 pub enum SourceFile {
-    Owned(proverb_resolve::package::File),
+    Owned(Box<proverb_resolve::package::File>),
     Live(std::sync::Arc<proverb_resolve::Resolved>, usize),
 }
 
@@ -2091,7 +2091,7 @@ fn source_files(resolved: std::sync::Arc<proverb_resolve::Resolved>) -> Vec<Sour
             .world
             .files
             .into_iter()
-            .map(SourceFile::Owned)
+            .map(|file| SourceFile::Owned(Box::new(file)))
             .collect(),
         Err(shared) => (0..shared.world.files.len())
             .map(|i| SourceFile::Live(shared.clone(), i))
