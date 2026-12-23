@@ -88,10 +88,10 @@ error[P0225]: `u32` does not satisfy `|u32, u32| -> u32` required by `each`
   --> src/main.prvb:26:14
    |
 12 | fn each(f: |u32, u32| -> u32, n: u32) -> u32 {
-   |    ---- the signature requires `u32: |u32, u32| -> u32`
+   |            ----------------- the signature requires `u32: |u32, u32| -> u32`
 ...
 26 |     let _c = each(4u32, 1u32);
    |              ^^^^^^^^^^^^^^^^ missing `u32: |u32, u32| -> u32`
-help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+help: pass a closure
 
 1 warning

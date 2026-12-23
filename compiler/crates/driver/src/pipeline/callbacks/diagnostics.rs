@@ -61,7 +61,7 @@ pub(crate) fn validate(
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
                 let stored = super::immediate::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
-                        if *lit != c.index() {
+                        if *lit != c.index() || !super::immediate::fits(checked, call, *pos, c) {
                             return false;
                         }
                         let Some(found) = super::immediate::expand(round, id, body, at, call, *pos)

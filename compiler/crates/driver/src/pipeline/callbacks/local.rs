@@ -1,7 +1,7 @@
 //! Give a directly called local closure a private single-method target.
 //! Construction remains at the let, including every alias establishing
 //! a loan. Ordinary resolution and checking run again on the entire block.
-use super::{Edit, K, Tokens, input_type, item_path};
+use super::{Edit, K, Tokens, immediate::arity, input_type, item_path};
 use proverb_resolve::{Def, Resolved};
 use proverb_syntax::quote;
 use proverb_types::{Body, Checked, View};
@@ -267,13 +267,7 @@ pub(super) fn lower(
                 loans.splice(&quote!([param] ","));
             }
         }
-        if let Some(ty) = annotation
-            && ty.children().filter(|n| n.kind() == K::Param).count()
-                != params
-                    .children()
-                    .filter(|n| n.kind() == K::ClosureParam)
-                    .count()
-        {
+        if annotation.is_some_and(|ty| arity(ty) != arity(c)) {
             return None;
         }
         let expected = context.and_then(|(_, call, pos, args)| {

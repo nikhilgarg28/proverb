@@ -222,10 +222,14 @@ impl Signature<'_> {
         let interface = made("Interface".into());
         let invoke = Tokens::invented(format!("{prefix}Invoke"), self.binding, src);
         let generic = made("Callback".into());
+        // The function's own type parameters, and those of the interface.
         let mut types = Tokens::default();
+        let mut interface_types = Tokens::default();
+        let mut interface_args = Tokens::default();
         let generics = self.item.child(K::Generics);
         let mut type_args = Tokens::default();
         if let Some(params) = generics {
+            let mentioned = self.mentioned(params);
             for param in params.children().filter(|p| !p.is_token()) {
                 if param.kind() != K::GenericParam || param.child(K::Eq).is_some() {
                     return None;
@@ -234,6 +238,10 @@ impl Signature<'_> {
                 let name = Tokens::capture(param.child(K::Ident)?, src);
                 types.splice(&quote!([decl] ","));
                 type_args.splice(&quote!([name] ","));
+                if mentioned.contains(&param.index()) {
+                    interface_types.splice(&quote!([decl] ","));
+                    interface_args.splice(&quote!([name] ","));
+                }
             }
         }
         // A closure adds anonymous type parameters that cannot be named
@@ -268,8 +276,10 @@ impl Signature<'_> {
                 facts.splice(&quote!("@(" [place] "===" [value] "),"));
                 quote!([primitive])
             } else {
-                types.splice(&quote!([ty] ","));
-                type_args.splice(&quote!([ty] ","));
+                let ty_param = quote!([ty] ",");
+                types.splice(&ty_param);
+                interface_types.splice(&ty_param);
+                interface_args.splice(&ty_param);
                 ty
             };
             places.splice(&quote!("," [place] ":" [mode] [ty]));
@@ -283,8 +293,8 @@ impl Signature<'_> {
                 quote!("<" [ts] ">")
             }
         };
-        let declarations = parameters(&types);
-        let arguments = parameters(&type_args);
+        let declarations = parameters(&interface_types);
+        let arguments = parameters(&interface_args);
         for (i, p) in self
             .ty
             .children()
@@ -364,6 +374,31 @@ impl Signature<'_> {
         Some((expanded, decl.made_for(self.param, src)))
     }
 
+    /// The type parameters that the closure type mentions, with those that
+    /// their bounds mention. The interface has no others: a parameter that
+    /// it does not need would bring its bounds, which the arguments of a
+    /// changed copy of the function may not meet.
+    fn mentioned(&self, params: Node<'_>) -> HashSet<u32> {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let mut found = HashSet::new();
+        let mut open = vec![self.ty];
+        while let Some(part) = open.pop() {
+            let first = uses.partition_point(|u| u.at < part.index());
+            for u in uses[first..].iter().take_while(|u| u.at < part.end_index()) {
+                let Def::Local(l) = u.def else { continue };
+                let param = params
+                    .children()
+                    .find(|p| p.child(K::Ident).is_some_and(|name| name.index() == l.decl));
+                if let Some(param) = param
+                    && found.insert(param.index())
+                {
+                    open.push(param);
+                }
+            }
+        }
+        found
+    }
+
     // Carry a stable literal equality as a checked precondition on both
     // functions. The call site must prove it, and only shared arguments
     // can preserve it across an arbitrary number of invocations.
@@ -421,6 +456,9 @@ impl Signature<'_> {
         let list = c.child(K::CaptureList);
         let written = super::immediate::written_args(call);
         if written.is_none() && !super::immediate::has_loans(c) {
+            return None;
+        }
+        if super::immediate::arity(self.ty) != super::immediate::arity(c) {
             return None;
         }
         let params = c.child(K::Params)?;
