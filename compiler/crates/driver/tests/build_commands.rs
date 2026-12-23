@@ -8327,6 +8327,36 @@ fn main() {}",
 }
 
 #[test]
+fn equal_snapshots_give_equal_models() {
+    let w = Workspace::new();
+    let check = |src: &str| {
+        w.write("example.prvb", src);
+        w.run(&["check", "--json", "example.prvb"])
+    };
+    for src in [
+        include_str!("../../../../litmus/logic-hole/equal-snapshots.accept.prvb"),
+        include_str!("../../../../litmus/logic-hole/equal-snapshots-known.accept.prvb"),
+        include_str!("../../../../litmus/logic-hole/equal-snapshots-declared-model.accept.prvb"),
+    ] {
+        success(check(src));
+    }
+    // The chain takes 25 of the 32 facts `linear` reads. What the snapshots
+    // say of the models would be eight more, so it is not among them until
+    // `linear` has failed without.
+    let list = |n: usize, item: &dyn Fn(usize) -> String| {
+        (0..n).map(item).collect::<Vec<_>>().join(", ")
+    };
+    let chain = format!(
+        "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
+        list(26, &|i| format!("x{i}: u32")),
+        list(8, &|i| format!("y{i}: u32")),
+        list(25, &|i| format!("@(x{i} < x{})", i + 1)),
+        list(8, &|i| format!("@(snap!(y{i}) === snap!(x{i}))")),
+    );
+    success(check(&chain));
+}
+
+#[test]
 fn chapter13_decided_examples_with_current_model_and_move_rules() {
     let w = Workspace::new();
     let check = |src: &str| {
