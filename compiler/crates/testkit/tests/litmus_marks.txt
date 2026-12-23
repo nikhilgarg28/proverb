@@ -95,6 +95,12 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
+fn-contract/let-names-no-operation.reject.prvb:11 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:12 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:13 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:14 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:15 P0201: reported
+fn-contract/let-names-no-operation.reject.prvb:16 P0201: reported
 fn-contract/let-names-too-many.reject.prvb:13 P0201: reported
 fn-contract/let-names-too-many.reject.prvb:14 P0201: reported
 fn-contract/logical-context-own-candidates.reject.prvb:4 P0230: reported
@@ -144,12 +150,23 @@ fn-contract/unprovable-postcondition.reject.prvb:5 P0312: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
+fn-result/index-own-names.reject.prvb:16 P0200: reported
+fn-result/key-beside-place.reject.prvb:7 P0211: not yet: a non-integer numeric literal
+fn-result/key-function-pointer.reject.prvb:10 P0226: wrong: reports P0200
+fn-result/key-gives-not-held.reject.prvb:8 P0224: stopped: P0200 on line 7
+fn-result/key-leaves-block.reject.prvb:8 P0224: wrong: reports P0200, P0234
+fn-result/key-left-out.reject.prvb:8 P0200: reported
+fn-result/key-of-member-left-out.reject.prvb:19 P0200: reported
+fn-result/key-of-other-call.reject.prvb:14 P0200: wrong: reported on line 8
+fn-result/key-swapped-names.reject.prvb:12 P0200: reported
+fn-result/scope-own-false-fact.reject.prvb:15 P0312: wrong: reports P0200
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/assoc-copy-and-discard-evidence-variant-2.reject.prvb:6 P0311: reported
 gen-assoc/assoc-outputs-logical-witness.reject.prvb:21 P0312: reported
 gen-assoc/copy-item-not-copy.reject.prvb:15 P0225: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
+gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: core rejects
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb:14 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
@@ -277,6 +294,8 @@ life-alive/steps-borrow-alive-variant-3.reject.prvb:13 P0321: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-2.reject.prvb:14 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-3.reject.prvb:11 P0307: reported
+life-lend/mut-lend-fact-after-block.reject.prvb:10 P0312: reported
+life-lend/mut-model-after-write.reject.prvb:9 P0312: reported
 life-lend/shared-reads-export-model-variant-2.reject.prvb:21 P0312: reported
 life-lend/shared-reads-export-model-variant-3.reject.prvb:22 P0312: reported
 life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
@@ -300,7 +319,7 @@ logic-eq/equivalence-builtin-scalars-variant-9.reject.prvb:4 P0206: reported
 logic-eq/equivalence-not-sameness-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-partial-eq-model-variant-2.reject.prvb:6 P0206: reported
 logic-eq/equivalence-selected-relation-variant-2.reject.prvb:11 P0312: reported
-logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: stopped: P0907 on line 6
+logic-eq/exact-disequality-variant-2.reject.prvb:6 P0200: wrong: reports P0312
 logic-eq/exact-disequality-variant-3.reject.prvb:10 P0312: reported
 logic-eq/exact-disequality-variant-4.reject.prvb:4 P0200: reported
 logic-facts/anonymous-facts-end-at-block-variant-2.reject.prvb:9 P0312: reported
@@ -383,6 +402,8 @@ logic-fn/helper-cycles-across-files.reject.prvb:6 P0312: reported
 logic-fn/higher-order-calls-not-cycles-variant-2.reject.prvb:4 P0300: reported
 logic-fn/higher-order-calls-not-cycles.reject.prvb:4 P0300: reported
 logic-fn/higher-order-parameter-domains.reject.prvb:4 P0200: reported
+logic-fn/lemma-by-measure-variant-2.reject.prvb:6 P0312: reported
+logic-fn/lemma-by-measure.reject.prvb:10 P0312: reported
 logic-fn/logical-body-abstract-type.reject.prvb:4 P0200: reported
 logic-fn/logical-conditionals-branch-facts-variant-2.reject.prvb:4 P0312: not yet: a rewrite where what is to be proved is not known
 logic-fn/logical-conditionals-branch-facts-variant-3.reject.prvb:4 P0200: reported
@@ -397,9 +418,12 @@ logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
 logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
-logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
+logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: wrong: reports P0312
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
+logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
+logic-hole/equal-snapshots-no-rewrite.reject.prvb:14 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
@@ -441,6 +465,8 @@ logic-kept/kept-assignments-current-values-variant-4.reject.prvb:4 P0312: report
 logic-kept/kept-assignments-current-values-variant-5.reject.prvb:4 P0200: reported
 logic-kept/kept-assignments-current-values-variant-6.reject.prvb:4 P0200: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
+logic-kept/kept-in-match-arms.reject.prvb:11 P0200: reported
+logic-kept/kept-in-range-loop.reject.prvb:7 P0312: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported
@@ -508,16 +534,27 @@ logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: report
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
 machine/birth-wrapped-grant.reject.prvb:11 P0290: wrong: reports P0100
+machine/borrow-mut-without-proof.reject.prvb:23 P0312: wrong: reports P0100
+machine/borrow-without-proof.reject.prvb:21 P0312: wrong: reports P0100
+machine/claim-assign-state.reject.prvb:21 P0313: stopped: P0103 on line 5
+machine/claim-dropped.reject.prvb:21 P0311: wrong: reports P0100
+machine/claim-duplicate.reject.prvb:21 P0310: stopped: P0103 on line 5
+machine/claim-forge.reject.prvb:21 P0204: stopped: P0103 on line 5
+machine/claim-from-snapshot.reject.prvb:22 P0200: stopped: P0103 on line 5
+machine/claim-given-back-wrong.reject.prvb:22 P0312: wrong: reports P0100
+machine/claim-other-index.reject.prvb:21 P0200: stopped: P0103 on line 5
+machine/claim-stale-after-write.reject.prvb:105 P0312: stopped: P0103 on line 5
+machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
+machine/claim-without-invariant.reject.prvb:22 P0312: wrong: reports P0100
+machine/claim-write-other-field.reject.prvb:105 P0312: stopped: P0103 on line 5
+machine/claim-wrong-stake.reject.prvb:25 P0312: wrong: reports P0100
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
-machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0100 on line 5
-machine/place-set-frame.reject.prvb:34 P0312: stopped: P0100 on line 5
-machine/place-snapshot-stake.reject.prvb:17 P0312: wrong: reports P0203
-machine/place-without-proof.reject.prvb:17 P0312: stopped: P0100 on line 5
+machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
+machine/offset-past-run.reject.prvb:24 P0312: wrong: reports P0100
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
-machine/via-mut-half.reject.prvb:14 P0225: stopped: P0103 on line 5
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a call the compiler could not resolve to a function
@@ -641,6 +678,13 @@ ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
+ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
+ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
+ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: core rejects
+ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
+ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
+ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
+ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
@@ -1069,6 +1113,7 @@ values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/drop-concrete-argument.reject.prvb:6 P0259: reported
 values-drop/drop-extra-bound.reject.prvb:6 P0259: reported
 values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
+values-drop/drop-self-overwritten-open.reject.prvb:12 P0304: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
@@ -1083,6 +1128,15 @@ values-exclusive/exclusive-field-last-value-variant-3.reject.prvb:20 P0312: repo
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: this type
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
 values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: this type
+values-fresh-field/assigned.reject.prvb:10 P0220: reported
+values-fresh-field/dependent-field.reject.prvb:10 P0200: reported
+values-fresh-field/drop-type.reject.prvb:12 P0304: reported
+values-fresh-field/fact.reject.prvb:11 P0312: reported
+values-fresh-field/lent-mut.reject.prvb:11 P0220: reported
+values-fresh-field/lent.reject.prvb:11 P0220: reported
+values-fresh-field/linear-rest.reject.prvb:11 P0311: reported
+values-fresh-field/linear-type.reject.prvb:11 P0311: reported
+values-fresh-field/permission-named.reject.prvb:12 P0201: reported
 values-hold/nested-alias-outer-used.reject.prvb:10 P0307: reported
 values-hold/release-one-shared-reader-variant-2.reject.prvb:45 P0307: reported
 values-hold/release-one-shared-reader.reject.prvb:31 P0312: reported

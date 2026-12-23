@@ -2756,10 +2756,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 binds,
                 apart,
             } => {
-                let Some(fs) = k.sig(self.st, &f.callee) else {
+                if k.sig(self.st, &f.callee).is_none() {
                     return Err(no_sig(&f.callee));
-                };
-                let s = if fs.scope_exit {
+                }
+                let s = if k.scope_exit(self.st, &f.callee) {
                     // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
                     // whose pinned place is `q`.
                     let [
@@ -2790,12 +2790,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckEnterPinned,
                         "the place is not the one pinned to this hold, or the function is not its exit"
                     );
+                    let exclusive = h.own.is_some();
+                    let Some(l) = s.lookup(x) else {
+                        fail!(Rule::Ctx, "no local {x}")
+                    };
+                    let ty = l.ty.clone();
+                    let mut unpinned = s;
+                    // What an exclusive scope lent may have been written
+                    // meanwhile.
+                    if exclusive {
+                        unpinned = self.rewritten(unpinned, x, &ty)?.0;
+                    }
                     // Only this call may move the pinned place. Its signature
                     // and logical obligations still check like any other call.
-                    let mut unpinned = s;
                     for h in unpinned.holds.iter_mut() {
                         if h.name == *x {
                             h.pinned = None;
+                            h.own = None;
                             h.exited = true;
                         }
                     }
@@ -2805,7 +2816,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let (fs, inst, s2, ws, _) = self.passes(s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none(),
+                    !self.k.scope_enter(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a function implementing Scope::enter is called only by enter"
                 );
@@ -3233,14 +3244,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fail!(Rule::CheckRelease, "{x} is not a hold in force")
         };
         need!(
-            !s.holds_on(x),
-            Rule::CheckRelease,
-            "a hold derived from this one is in force"
-        );
-        need!(
             !h.entered || h.exited,
             Rule::CheckEnterPinned,
             "the pinned permission has not been passed to exit"
+        );
+        need!(
+            !s.holds_on(x),
+            Rule::CheckRelease,
+            "a hold derived from this one is in force"
         );
         let Some(l) = s.lookup(x).cloned() else {
             fail!(Rule::Ctx, "no local {x}")
@@ -3540,8 +3551,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             // out is moved-out (`core.any.exit`)
             Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
+                // the `drop` of a type that has one takes the whole value
+                // (`values.open.owned`)
                 self.k.plain(self.st, t)
-                    || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
+                    || (!*ob
+                        && !self.k.has_drop_impl(t)
+                        && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
         }
     }
@@ -4562,7 +4577,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used) = self.passes(s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none() && !fs.scope_exit,
+                    !self.k.scope_enter(self.st, &f.callee)
+                        && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -4635,14 +4651,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     fail!(Rule::CheckEnter, "no such function")
                 };
-                let Some(exit) = &fs.scope_enter else {
-                    fail!(
-                        Rule::CheckEnter,
-                        "the function does not implement Scope::enter"
-                    )
-                };
                 need!(
-                    !fs.scope_exit && fs.results == 1,
+                    k.scope_enter(self.st, &f.callee),
+                    Rule::CheckEnter,
+                    "the function does not implement Scope::enter"
+                );
+                need!(
+                    fs.results == 1,
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
@@ -4655,10 +4670,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
+                let exclusive = matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))]);
                 need!(
-                    l.access == Access::Lent(matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))])),
+                    l.access == Access::Lent(exclusive),
                     Rule::CheckEnter,
-                    "the hold is not of mode &"
+                    "the hold is not of the mode enter takes"
                 );
                 let Content::Whole(t) = &l.content else {
                     fail!(Rule::CheckEnter, "the held place is not whole")
@@ -4674,6 +4690,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "the held place has another type"
                 );
+                let own = RPlace::root(Root::Loc(x.clone()));
+                need!(
+                    if exclusive {
+                        self.can_write(&s, &own)
+                    } else {
+                        self.can_read(&s, &own)
+                    },
+                    Rule::CheckHold,
+                    "the place {x} entered is itself held"
+                );
                 need!(
                     fs.needs.is_empty(),
                     Rule::CheckEnter,
@@ -4683,12 +4709,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckEnter, "enter yields places")
                 };
                 let n = fs.gives.len().min(1);
-                let (mut s0, inst) = self.gives(
-                    s.clone(),
-                    inst0.bind(this, *t),
-                    std::slice::from_ref(key),
-                    &fs.gives[..n],
-                )?;
+                let mut inst0 = inst0.bind(this, *t);
+                let mut held = s.clone();
+                // `enter(&mut self)` may write the place it holds
+                if exclusive {
+                    let ty = l.ty.clone();
+                    let (s1, w) = self.rewritten(held, x, &ty)?;
+                    held = s1;
+                    inst0 = inst0.bind(&final_name(this), w);
+                }
+                let (mut s0, inst) =
+                    self.gives(held, inst0, std::slice::from_ref(key), &fs.gives[..n])?;
                 need!(
                     !s0.has_name(v),
                     Rule::CheckEnter,
@@ -4730,19 +4761,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the pinned place is the result or one of its fields"
                     ),
                 }
-                let mut target = f.clone();
-                target.callee = super::Callee::Fn { g: exit.clone() };
-                target.indices.push(var(self.st, key));
+                let key_tm = var(self.st, key);
+                let Some(target) = k.exit_of(f, key_tm) else {
+                    fail!(Rule::CheckEnterPinned, "the implementation names no exit")
+                };
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
                         h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
+                        h.own = exclusive.then(|| own.clone());
                     }
                 }
                 Ok(Some((s1, rest)))
             }
         }
+    }
+
+    /// The held place `x`, of type `ty`, after a function that takes it by
+    /// `&mut` may have written it: its content is a new variable
+    /// (`State.rewritten`, `core.check.enter.exclusive`).
+    fn rewritten(&mut self, mut s: State, x: &str, ty: &Ty) -> Chk<(State, Tm)> {
+        let w = self.fresh(&s)?;
+        s.logic.push((w.clone(), self.k.snap(self.st, ty)));
+        let w = var(self.st, &w);
+        Ok((s.set_content(x, Content::Whole(w)), w))
     }
 
     /// The name a hold of an accessor call binds.
@@ -5213,10 +5256,27 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
+            // an associated type with logical parameters is a function of
+            // them
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| {
+                    let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
+                    let as_: Vec<Tm> = super::kernel::assoc_index_tys(t, n, &i.ty)
+                        .iter()
+                        .map(|a| under.model_image(st, a))
+                        .collect();
+                    let bs = lookup(&i.assoc_binders, n.as_str()).cloned().unwrap_or_default();
+                    let sigma: Vec<(String, Tm)> = bs
+                        .iter()
+                        .enumerate()
+                        .map(|(j, b)| (b.clone(), mk::bound(st, (bs.len() - 1 - j) as u32)))
+                        .collect();
+                    let u = u.subst(st, &[], &sigma);
+                    let m = under.model_image(st, &u);
+                    as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
+                })
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);
@@ -7057,14 +7117,16 @@ pub fn check_and_fill(
 
 /// [`check_and_fill`] a library that no other precedes, and keep the
 /// logic it was admitted to, so that storing the library
-/// ([`Program::stored_library`]) does not admit it again.
+/// ([`Program::stored_library`]) does not admit it again. `logic` is what
+/// elaborating the library left ([`super::kernel::Admission::logic`]).
+/// The definitions it has checked are not checked again.
 pub fn check_and_fill_library(
     st: &mut Store,
     p: &mut Program,
     search: &dyn Search,
     threads: usize,
+    mut logic: Option<CheckedLogicEnv>,
 ) -> Chk<CheckedLogicEnv> {
-    let mut logic = None;
     let fills = check_program_bodies(
         st,
         p,
@@ -7314,6 +7376,8 @@ impl Snapshot {
             statics: p.statics.clone(),
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
+            scope_trait: p.scope_trait.clone(),
+            scope_trait_mut: p.scope_trait_mut.clone(),
         };
         let bodies = p.bodies.iter().skip(prefix).cloned().collect();
         Self {
@@ -7358,6 +7422,8 @@ impl Snapshot {
             impls,
             erased_fns,
             bound,
+            scope_trait,
+            scope_trait_mut,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;
@@ -7651,6 +7717,16 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
+fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
+    use crate::proof_kernel::FailedBinding;
+    let error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
+    match e.binding {
+        None => error,
+        Some(FailedBinding::Leading(index, _)) => error.because(Cause::LogicalBinding(index)),
+        Some(FailedBinding::Nested(term)) => error.because(Cause::NestedBinding(term)),
+    }
+}
+
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
@@ -7658,7 +7734,8 @@ fn check_program_bodies(
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     session: Option<&mut Session>,
-    logic_out: Option<&mut Option<CheckedLogicEnv>>,
+    // Going in, logic to start from. Coming out, the program's.
+    kept_logic: Option<&mut Option<CheckedLogicEnv>>,
 ) -> Chk<Answers> {
     let base = match library {
         None => None,
@@ -7689,23 +7766,26 @@ fn check_program_bodies(
             .shared_prefix_len(&p.definitions);
         (&old.admission, pinned.max(shared))
     });
+    // Elaboration is not trusted to say what its logic was made from, or
+    // which definitions it only assumed.
+    let left = kept_logic.as_ref().and_then(|l| l.as_ref()).filter(|l| {
+        retained.is_none() && l.declared_after(st, p.inductives.iter(), p.reserved.iter())
+    });
+    if let Some(l) = left
+        && l.assumed() > pinned
+    {
+        super::kernel::admit_prefix(st, p, l.assumed()).map_err(unadmitted)?;
+    }
+    let retained = retained.or(left.map(|l| (l, pinned)));
     let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
     let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
-        let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
-        if let Some(binding) = e.binding {
-            use crate::proof_kernel::FailedBinding;
-            error = error.because(match binding {
-                FailedBinding::Leading(index) => Cause::LogicalBinding(index),
-                FailedBinding::Nested(term) => Cause::NestedBinding(term),
-            });
-        }
-        return Err(error);
+        return Err(unadmitted(e));
     }
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
-    if let Some(out) = logic_out {
+    if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }
     let changes = old.and_then(|old| {

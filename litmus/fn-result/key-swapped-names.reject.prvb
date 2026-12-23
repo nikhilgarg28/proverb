@@ -1,0 +1,15 @@
+//~ question: Is a contract compared by the position of the results it names?
+//~ spec: fn.result.logical, core.check.trait
+//~ rfc: 0077
+
+trait Pair {
+    fn both(&self) -> (a: u32, b: u32) gives(@(a <= b));
+}
+
+struct Range { low: u32 }
+
+impl Pair for Range {
+    fn both(&self) -> (b: u32, a: u32) gives(@(a <= b)) { (self.low, self.low) } //~ error[P0200]: the trait states first <= second
+}
+
+fn main() {}
