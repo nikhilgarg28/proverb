@@ -1,0 +1,16 @@
+{
+  "question": "Is a `Here` rejected for an associated type that is not marked `?Move`?",
+  "spec": [
+    "types.class.move"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\npub trait Job { type Place: ?Discard; }\n\npub struct Draw<t: ThreadId> { rows: u32 }\nimpl<t: ThreadId> Job for Draw<t> { type Place = Here<t>; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Place` is not marked `?Move`"
+  }
+}

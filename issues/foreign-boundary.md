@@ -28,6 +28,7 @@ be added on top by an RFC of its own.
 | I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, except where an object has to stay on one thread. A foreign object has to unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)); I12 says how |
 | I11 | How does text that ends in a zero byte cross? | **Decided 2026-12-23:** as `&CStr`, a library type, in both directions ([decision](../design/decisions/c-strings-cross-as-cstr.md)). This replaces `[u8]` with a `c_string` proof, which works for imports only |
 | I12 | How does code say that something has to stay on its thread? | **Decided 2026-12-23:** with a right, `Here<t>`, that the code which runs there borrows, and with no class of types such as `Send` or `Sync`. A foreign object that is declared without `trusted` is tied to its thread ([decision](../design/decisions/thread-bound-code-borrows-here.md)) |
+| I13 | What keeps a `Here` from reaching another thread? | The class `Move`, a default bound like `Discard` that only `Here`, `Alive` and what contains one lack, over a rule for `Here` alone with `&mut Here<t>` on each function that hands work to other threads |
 
 ## Log
 
@@ -123,3 +124,13 @@ today's compiler, with ordinary structs in place of the permission.
   `&mut Here<t>` for every call that hands what it is lent to other threads, close them.
 
 The owner agreed to that design and to a fresh review of it (19:18Z).
+
+That review (one fresh session) reported 18 findings, 4 of them ways to break the rules:
+an imported function that returns on another thread; `&mut Globals`, which says nothing
+about a callback that a library calls from its own thread; a borrowed result that carries
+a loan beyond the call; and an associated type that stands for a `Here`. It also showed
+that `&mut Here<t>` was asked of nearly every parallel function and its callers, that a
+worker could not post to the loop of another thread, and that a library with a few
+functions for any thread had to write everything out. The text answers these: a function
+returns on its thread, no root excludes anyone, `Move` (I13), and functions that may list
+the thread themselves. What it leaves is in the RFC's "What does not fit yet".

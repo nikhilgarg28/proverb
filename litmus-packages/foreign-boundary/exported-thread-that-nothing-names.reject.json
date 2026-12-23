@@ -1,0 +1,16 @@
+{
+  "question": "Is a `ThreadId` rejected on an exported function if nothing that a caller passes has it?",
+  "spec": [
+    "foreign.roots"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::ThreadId;\n\npub extern fn count<t: ThreadId>(rows: u32) -> u32 { rows }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no parameter and no `Here` says which thread `t` is"
+  }
+}

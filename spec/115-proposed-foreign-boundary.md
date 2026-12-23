@@ -263,7 +263,7 @@ an error, because foreign code cannot hold a right.
 r[foreign.callback]
 An imported function may have type parameters. Each stands only behind `&`, `&mut`
 or as the argument of `Box`, in the function's parameters and in those of its
-`extern fn` pointer types, and has no bound but `?Discard`. C sees `void *`, or
+`extern fn` pointer types, and has no bound but `?Discard` and `?Move`. C sees `void *`, or
 `const void *` for `&`. The argument for one is any type but that of a foreign
 object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
@@ -316,12 +316,12 @@ The `needs` block of a defined `extern fn` may borrow roots ([perm.root](18-prop
 with `&`, each at most once. When foreign code calls the
 function, a shared borrow of each listed root exists for the length of the call. A
 call from Proverb code is an ordinary call and discharges the block as any does.
-`Globals` may also be borrowed with `&mut` (`foreign.thread`). Any other root by `&mut`,
-a permission by value, and a proof are errors.
+A root by `&mut` or by value, any other permission, and a proof are errors.
 
 The block may also borrow the `Here` of the thread that runs the call
 (`foreign.thread.here`). A function that is exported by name may have logical parameters
-of the type `ThreadId`, in angle brackets, and no others.
+of the type `ThreadId`, in angle brackets, and no others. Each occurs in the type of a
+parameter or in that `Here`, so that a call says which thread it is.
 
 A function that is not exported by name may also borrow sealed permissions, and may
 have logical parameters for their indices. Foreign code calls such
@@ -331,12 +331,15 @@ r[foreign.roots.import]
 A Proverb function that an imported function calls, through a pointer or by name,
 counts as part of what the imported function does. So a trusted declaration
 borrows every root that such a function needs ([trust.import.roots](18-proposed-fungible-contracts.md)),
-and the `Here` of its thread if one needs it there.
-It is an error if the type of a parameter lists a right, as
+and the `Here` of its thread if one needs it there, each in the mode in which the
+function needs it or in a stronger one.
+It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
-have in its own `needs` block, in that mode or a stronger one. So a callback can use a
-permission that the import borrows. (`tick` also names the thread to which the loop is
-tied, which the import block leaves out, `foreign.thread.object`.)
+borrow. It may list another permission. If the declaration has that in its own `needs`
+block, in that mode or a stronger one, the function may call the pointer. If not, it does
+not call it, but may keep it for an imported function that has the permission. (`tick`
+also names the thread to which the loop is tied, which the import block leaves out,
+`foreign.thread.object`.)
 
 ```proverb
 import c "loop.h" {
@@ -365,24 +368,28 @@ extern fn tick<id: Nat, t: ThreadId>(c: &mut Count, of: &timer<id, t>)
 r[foreign.thread]
 Proverb code starts no thread, but the code around it may run it on several. What code
 has with `&`, a value or a right, may be in use on other threads at the same time. What
-it has with `&mut` or by value is in use nowhere else. Checked code is safe under this on
-whatever thread it runs: nothing is written through `&`, and a change of memory takes the
-whole right to it.
+it has with `&mut` or by value is in use nowhere else, except that a root never excludes
+anyone: others may have the same one. Checked code is safe under this on whatever thread
+it runs. It writes nothing through `&`, and a change of memory takes the whole right to it.
 
 A trusted function, imported or not, asserts as much of itself. It may be called on any
 thread, and at the same time as every other function, itself included, unless one of the
-two calls has with `&mut` or by value something that the other has too. A function for
-which that is false asks for more:
+two calls has with `&mut` or by value some memory, an object or a permission that the
+other has too. A number is none of these, whatever it stands for in the library. A
+function for which that is false asks for more:
 
-- with `&mut`, for what it must have alone: an object that it changes without a guard, a
-  permission, or `Globals` if its library keeps something unguarded in its globals;
-- for the `Here` of a thread, if it has to run on that one.
+- with `&mut`, for what it must have alone, such as an object that it changes without a
+  guard, or a permission for what its library keeps in its globals without one
+  (`trust.import.state`);
+- for the `Here` of a thread, with `&` if it has to run on that thread, and with `&mut` if
+  also nothing else may use what the library keeps for that thread, as while the text of
+  its last error is lent.
 
 r[foreign.thread.here]
 `std::thread::Here<t>` is the right to do what has to be done on thread `t`, a logical
 value of the type `std::thread::ThreadId`. Of two values of this type nothing is known,
 not even whether they are equal. `Here<t>` is a sealed permission (`perm.struct`). It is
-`Phantom` and `Fungible`, and neither `Copy` nor `Discard`.
+`Phantom` and `Fungible`, and not `Copy`, `Discard` or `Move` (`types.class.move`).
 
 Each thread has one `Here`, for a `t` that no other thread has while the program runs.
 What is entered from outside checked code borrows it: `main`, a test entry and a defined
@@ -409,64 +416,92 @@ pub extern fn editor_draw<t: ThreadId>(e: &mut Editor<t>) needs(&Here<t>) {    /
 }
 ```
 
-r[foreign.thread.here.lent]
-A `Here` is only ever lent. An expression that moves one, out of a place or into one, is
-an error. `&mut` of a place whose type is a `Here`, or has one as a part, is passed only
-to a parameter or an entry of `needs` that the declaration itself writes as
-`&mut Here<..>`. So a type parameter or an associated type stands for such a type only
-where it is borrowed with `&`, as `F::Needs` is in `needs(&F::Needs)`. The parts of a type
-are the types of its fields, payloads, components and elements and of what a closure
-captures, and in turn their parts.
+r[types.class.move]
+`Move` is the class of types whose values can be moved, to another place and so to
+another thread. A type has it unless its declaration says `!Move`, or a part of it
+lacks it: a field, a payload, a component, an element, or what a closure captures, also
+where that is captured by borrow. The standard library alone declares types `!Move`:
+`Here<t>`, and `Alive<k>`, with which a loan of a `Here` could be reached.
+
+A value of a type without `Move` is only ever lent. An expression that uses one by value
+is an error, whether it passes, returns, binds, stores or takes apart the value. Only the
+`enter` and the `exit` of a scope hand one over (`core.check.enter.pinned`).
+
+A type parameter, an associated type and the `Self` of a trait have `Move` unless they
+are marked `?Move`, as in `T: ?Move` and `trait Lend: ?Move`. Only a marked one can stand
+for a type without `Move`, and code uses no value of a marked one by value. The standard
+library marks `Self` in `Lend` and `Fungible`, the parameters of `Ptr`, `Ref`, `Lending`
+and `Snap`, and the associated types that say which permissions a closure, an iterator or
+a scope needs.
 
 r[foreign.thread.other]
 What a library is lent on one thread it can hand to a Proverb function that it calls on
-another. No loan of a `Here` may get there with it. So an imported function borrows
-`&mut Here<t>`, for the thread `t` that runs it, if its library may call a Proverb
-function on another thread before it returns and pass something that the imported
-function was lent. Whoever calls it then has no other loan of that `Here` in use, so
-nothing that is lent for the call leads to one. In every other call on another thread, as
-one of a callback that the library keeps, it passes no permission but a root that the
-pointer type lists.
+another, and no loan of the `Here` of the first thread may get there with it. A value of
+a type parameter leads to none unless the parameter is marked `?Move`, and a root leads to
+none. Any other permission may, as `&Alive<k>` does together with a `Ref<k, Here<t>>`. So
+an imported function borrows `&mut Here<t>`, for the thread `t` that runs it, if its
+library may pass one of these to a Proverb function on another thread while the imported
+function, or a borrowed result of it, still has the loan:
+
+- a permission that the imported function was lent, other than a root;
+- a value of a type parameter marked `?Move` that it was lent.
+
+Whoever calls such a function has no other loan of that `Here` in use. A call on a thread
+of the library that comes from no imported function, as one of a kept callback may, passes
+no permission but the roots that the pointer type lists.
 
 ```proverb
 import c "pool.h" {
     trusted "calls work with ctx and each number below n, on several threads at once, and returns when all are done"
-    fn pool_run<t: ThreadId, C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32))
-        needs(&mut Here<t>);
+    fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32));
+
+    trusted "the same, for work that uses what the caller has lent for k"
+    fn pool_scope<t: ThreadId, k: Lifetime, C: ?Discard>(
+        n: u32, ctx: &C, work: extern fn(&C, u32) needs(&Alive<k>),
+    ) needs(&Alive<k>, &mut Here<t>);
 }
 ```
 
 r[foreign.thread.object]
-The declaration of a foreign object in an import says on which threads it is used:
-
-| Declaration | The object |
-|---|---|
-| `struct window;` | is **tied to its thread**: it is made, used and ended on one |
-| `trusted "reason" struct parser;` | is made, used and ended on any |
-| `struct job<t: ThreadId>;` | is used as each function says that is declared for it |
-
-In the first form the type has a last logical parameter of the type `ThreadId` that the
-declaration does not list. Import blocks leave the argument out. Other code writes it, as
-in `window<t>`. An imported function whose signature has such a type gets a last logical
-parameter of the type `ThreadId` too, which has no name in the block. It is the argument
-of every such type in the signature, and of a `&Here<..>` that is added to its `needs`
-block and to that of each function pointer type in the signature. It is an error if the
-function lists a `ThreadId` or a `Here` itself. A struct whose functions have to say more
-is declared in the third form, to which nothing is added.
-
-In the second form, `trusted` claims that the functions declared for the struct keep to
-`foreign.thread` although none of them borrows a `Here`.
+A foreign object is **tied to its thread**: it is made, used and ended on one, unless
+`trusted "reason"` stands before its struct in the import. That claims that the functions
+declared for the struct keep to `foreign.thread` with what each of them asks for, so
+that an object of it may be made on one thread and used and ended on others.
 
 ```proverb
 import c "expat.h" {
-    trusted "a parser keeps all its state in itself"
-    pub struct XML_ParserStruct { pub done: Bool }
+    pub trusted "a parser keeps all its state in itself"
+    struct XML_ParserStruct { pub done: Bool }
 }
 ```
 
-A struct that an import declares with the fields it has in C is data, and tied to no
-thread. `Own` of one is an error unless `trusted` stands before the struct. `trusted`
-before a struct outside an import is an error.
+The type of a tied object has a last logical parameter of the type `ThreadId` that its
+declaration does not list, as in `window<t>`. So has a struct of the block with a field in
+whose type such a type occurs. An imported function whose signature has a type with such a
+parameter does one of two things:
+
+- It lists a logical parameter of the type `ThreadId`. Then it writes the argument of each
+  such type, and nothing is added. Its `needs` block says whether it has to run on that
+  thread.
+- It lists none, and leaves the arguments out. Then it gets a last logical parameter of
+  the type `ThreadId`, which has no name, as the argument of each such type. `&Here<..>`
+  of it is added as the last entry of the function's `needs` block, and of that of each
+  function pointer type in its signature.
+
+```proverb
+import c "loop.h" {
+    pub struct main_loop;
+    trusted "runs what is posted, one after the other, until loop_quit"
+    fn loop_run(l: &main_loop);                              // on the thread of the loop
+    trusted "keeps ctx and done for loop_run; a lock guards the queue"
+    fn loop_post<t: ThreadId, C>(l: &main_loop<t>, ctx: Box<C>,
+                                 done: extern fn(Box<C>) needs(&Here<t>));   // on any
+}
+```
+
+A struct that an import declares with the fields it has in C, and without such a
+parameter, is data and tied to no thread. `Own` of one is an error unless `trusted` stands
+before the struct. `trusted` before a struct outside an import is an error.
 
 ## Names in C
 
@@ -515,7 +550,7 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    `foreign.frame.shared` allows. A `Box`, and an `Own` with no other owner, overlaps no
    other argument. The caller does not use what it passed as either afterwards.
 4. **Rights.** The program may do what the borrowed roots authorize. While a call has
-   `Globals` or a `Here` with `&mut`, nothing else in the program has it. A sealed
+   a `Here` with `&mut`, nothing else in the program has it. Any other sealed
    permission is one that the import from which the call comes has in its `needs`
    block, with the same arguments. So a kept callback is not called after an index in
    its permission has changed. While the call has a permission with `&mut`, nothing else
@@ -525,9 +560,10 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    (`foreign.frame.shared`), since what stands for a type parameter may own it too.
 5. **Threads.** Promises 2 to 4 hold against every thread, and what another thread did
    to the memory, the object or what a right stands for is complete and visible before
-   the call. A function that borrows a `Here<t>` is called on thread `t`, and an argument
-   whose type has the argument `t` is one that was given out for that thread. What
-   interrupts a thread, as a signal handler does, calls no Proverb function.
+   the call. A call stays on one thread until it returns. A logical parameter `t` of the
+   type `ThreadId` is one thread for the whole call. It is the one that runs the call if
+   the function borrows `Here<t>`, and each object whose type has `t` was given out for
+   it. What interrupts a thread, as a signal handler does, calls no Proverb function.
 
 The signature says which of these a function asks for, and nothing else in the
 source does. A function whose parameters are integers, floats, `bool` and
@@ -557,10 +593,12 @@ whatever its signature is. The function:
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
 - keeps to `foreign.thread`: unless it borrows a `Here`, it may be called on any thread,
-  and at the same time as any other call that has nothing which one of the two has alone;
+  and at the same time as any other call that has nothing which one of the two must have
+  alone;
 - calls Proverb functions as `foreign.caller` says, and on another thread as
   `foreign.thread.other` says;
-- returns, or ends the process and borrows `&Abort`. It does not unwind into
+- returns, on the thread that called it, or ends the process and borrows `&Abort`. It does
+  not unwind into
   Proverb code, and no jump skips a Proverb function.
 
 A foreign object is everything that its library reaches through the pointer to it,
@@ -658,8 +696,8 @@ r[foreign.report]
 The trust report of a build ([trust.assume.report](11-trust-and-c.md)) has an entry
 for each of these:
 
-- a trusted declaration, with its reason, its prototype and types, its frame and each
-  clause of its `needs` and `gives` blocks;
+- a trusted declaration, with its reason, its prototype and types, its frame, each
+  clause of its `needs` and `gives` blocks, and whether it may be called on any thread;
 - a struct that an import declares with `trusted`, with its reason;
 - a defined `extern fn` that is exported or whose address is taken, with the promises
   of `foreign.caller` that its signature asks for;
@@ -726,14 +764,21 @@ without a visibility. In `syntax.type`, the function pointer type becomes
 ```
 
 where `needs` is allowed only after `extern fn`. In `syntax.item`, `struct` may have
-`trusted string` before it, as `fn` may (`foreign.thread.object`).
+`trusted string` before it, after the visibility, as `fn` may (`foreign.thread.object`).
+`?Move` may stand wherever `?Discard` may, and in the list of bounds after the name of a
+trait (`types.class.move`).
+
+`types.class.derive`: "`!Discard` is written there" gains ", and so is `!Move`".
+`types.class.derive.compiler`: "`Copy`, `Logical` and `!Discard` are derived by the
+compiler" becomes "`Copy`, `Logical`, `!Discard` and `!Move` are derived by the compiler".
 
 `trust.abi`: "Every input and result type qualifies as an extern type under the
 rules below (unit is allowed only as a void result)" becomes "Every parameter and
 result has a form of `foreign.value` to `foreign.result`".
 
 `trust.base`: "the trusted C declarations the program imports" gains ", with the
-frame of each, and what foreign callers promise (`foreign.caller`)".
+frame of each, what foreign callers promise (`foreign.caller`), and that an entry is lent
+the `Here` of no thread but its own (`foreign.thread.here`)".
 
 `trust.import.check` gains "with the allowances of `foreign.borrow.header`".
 
@@ -790,6 +835,11 @@ defined `extern fn` that foreign code calls has borrows of roots that
 foreign code is trusted to lend (`foreign.roots`)". "Its `needs` block may hold root
 permissions, by value, each at most once, and nothing else" gains ", except that it may
 borrow the `Here` of its thread (`foreign.thread.here`)".
+`test.permissions` gains: "It also lends the `Here` of the thread that runs the test".
+
+`mach.model`: "Memory is sequential: one thread, no atomics" gains: ". A program that
+several threads enter runs one such machine for each call. That each call may be judged
+as if it ran alone is what `foreign.thread` and `foreign.caller` promise".
 
 `static.mut.globals` gains: "`acquire` and `release` are each one atomic step. If several
 threads acquire a static at once, one of them gets it, and what a thread wrote before a
@@ -802,6 +852,6 @@ package-formats" becomes "Its encoding is `pkg.native.link`".
 absence of logical parameters and nonempty `needs`" becomes "It checks that each
 parameter and result has a form of `foreign.value` to `foreign.result`, that no
 parameter is `Phantom`, that every logical parameter of an exported function is a
-`ThreadId`, and that `needs` holds borrows of distinct roots, exclusive only for
-`Globals`, at most one borrow of a `Here`, and, unless the function is exported, of other
-sealed permissions, and nothing else".
+`ThreadId`, and that `needs` holds shared borrows of distinct roots, at most one borrow of
+a `Here`, and, unless the function is exported, borrows of other sealed permissions, and
+nothing else".

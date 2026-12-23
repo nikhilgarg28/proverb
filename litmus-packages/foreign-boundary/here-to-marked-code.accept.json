@@ -1,0 +1,12 @@
+{
+  "question": "May generic code whose parameter is marked `?Move` borrow a `Here`?",
+  "spec": [
+    "types.class.move"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nfn hold<T: ?Discard + ?Move>(x: &mut T) { }\n\npub fn relay<t: ThreadId>(h: &mut Here<t>) { hold(&mut h) }\n"
+  }
+}

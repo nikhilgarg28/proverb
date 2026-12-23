@@ -1,7 +1,7 @@
 {
-  "question": "Is a `Here` rejected behind `&mut` where the called function takes any type?",
+  "question": "Is a `Here` rejected for a type parameter that is not marked `?Move`?",
   "spec": [
-    "foreign.thread.here.lent"
+    "types.class.move"
   ],
   "rfc": "0115",
   "entry": "app",
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`put_back` takes a `&mut T`, and a `Here` is only ever lent"
+    "contains": "`T` is not marked `?Move`"
   }
 }

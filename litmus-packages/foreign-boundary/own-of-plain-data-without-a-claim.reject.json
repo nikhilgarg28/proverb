@@ -15,6 +15,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`Own<key>` needs a `trusted` before `struct key` that says why any thread can end one"
+    "contains": "`Own<key>` needs `trusted` before `struct key`, to say why any thread can end one"
   }
 }

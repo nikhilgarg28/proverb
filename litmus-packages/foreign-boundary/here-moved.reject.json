@@ -1,7 +1,7 @@
 {
   "question": "Is it rejected that a `Here` is moved out of a loan and back?",
   "spec": [
-    "foreign.thread.here.lent"
+    "types.class.move"
   ],
   "rfc": "0115",
   "entry": "app",
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a `Here` is only ever lent"
+    "contains": "`Here<t>` is not `Move`"
   }
 }

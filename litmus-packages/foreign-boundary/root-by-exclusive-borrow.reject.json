@@ -1,5 +1,5 @@
 {
-  "question": "Is a root other than `Globals` rejected with `&mut` on a defined extern function?",
+  "question": "Is a root borrowed with `&mut` rejected on a defined extern function?",
   "spec": [
     "foreign.roots"
   ],
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a defined extern function borrows `Abort` with `&`"
+    "contains": "a defined extern function borrows a root with `&`"
   }
 }

@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trusted \"a table keeps nothing outside itself\"\npub struct Table { rows: u32 }\n"
+    "app/src/lib.prvb": "pub trusted \"a table keeps nothing outside itself\"\nstruct Table { rows: u32 }\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "`trusted` before a struct awaits the parser"
