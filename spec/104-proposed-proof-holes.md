@@ -1,9 +1,9 @@
 # 104. Proposed: what a proof hole may do (RFC 0104)
 
-**Every rule in this chapter is proposed by
-[RFC 0104](../design/rfcs/0104-proof-holes.md). None is accepted or implemented.**
-If it is accepted, these rules join chapter 5 after `logic.hole`, and the
-amendments at the end are made. The choices behind them are on
+**Every rule in this chapter is from
+[RFC 0104](../design/rfcs/0104-proof-holes.md), which the owner accepted on
+2026-12-23. None is implemented yet.** When they are, these rules join chapter 5
+after `logic.hole`, and the amendments at the end are made. The choices behind them are on
 [proof-holes](../issues/proof-holes.md). A hole `_` asks for the strategy `check`
 (`logic.prove.strategy`, [chapter 101](101-proposed-proof-strategies.md)), so what
 this chapter says of a hole it says of `check`.

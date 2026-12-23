@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "is private"
+    "contains": "`Goal` is built without its field"
   }
 }
