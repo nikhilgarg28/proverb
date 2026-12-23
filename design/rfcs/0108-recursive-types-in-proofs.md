@@ -306,7 +306,7 @@ the options for each.
 
 Order of work, once accepted:
 
-1. Layouts computed from the fields (decided, being built), then `Ptr` without
+1. Layouts computed from the fields (RFC 0112, proposed), then `Ptr` without
    a parameter.
 2. The Lean model writes snapshots as named types, with corpus programs.
 3. The Rust checker and the search do the same, compared with Lean on every
