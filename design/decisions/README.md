@@ -79,6 +79,7 @@ when it is out of date.
 | [Only the programmer introduces a case split on an enum or struct value](explicit-value-cases.md) | 2026-12-19 | search, Core | — |
 | [Statement facts end with their block; tail-expression facts go where the value goes; join and exit facts scoped to the join's block](fact-scopes-at-blocks-and-joins.md) | 2026-12-15 21:12Z | ch14 | D98 |
 | [fd24ae: migrate the program; no search change, no richer primitive fact](fd24ae-migrate-program.md) | 2026-12-15 23:49Z | search | D101 |
+| [A field may be read straight off a value that is not a place: `f()?.x` means `let t = f()?; t.x`](field-read-off-a-fresh-value.md) | 2026-12-23 03:14Z | `values.place.fresh` | — |
 | [`final!(p)` through a lent enum payload: a write at a payload becomes a `cases` on the value](final-through-lent-enum-payload.md) | 2026-12-15 19:06Z | Core | D85 |
 | [Infinite-size check = declaration graph with projections; finite types (RFC 0045)](finite-types-declaration-graph.md) | 2026-12-10 | types | D42 |
 | [The first memory slice is Heap and everything below it; `Box` only as an experiment; heap borrows are named methods returning `Ref<k, T>`, and plain `&`/`&mut` stay place loans](first-memory-slice-is-heap.md) | 2026-12-18 02:41Z | `heap.grant` | D154 |
