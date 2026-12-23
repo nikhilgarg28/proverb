@@ -26,7 +26,7 @@
 //! does not have, so this kernel accepts fewer conversions on it than
 //! Lean's, never more.
 
-use super::{Context, Id, Kernel, Node, Result, Term};
+use super::{Context, Id, Kernel, Node, Reach, Result, Term};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -461,6 +461,7 @@ impl Kernel {
         };
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
+        self.types_reach = self.types_reach.max(ty.reach());
         Arc::make_mut(&mut self.inductive_types).insert(i.name.clone(), ty);
         let checked =
             self.admit_block(i, &param_types, prop.as_deref())
@@ -509,6 +510,7 @@ impl Kernel {
     /// extends.
     pub(super) fn restore_inductive(&mut self, from: &Kernel, i: &Inductive) {
         let (admitted, ty) = (&from.inductives[&i.name], from.inductive_types[&i.name]);
+        self.types_reach = self.types_reach.max(ty.reach());
         Arc::make_mut(&mut self.inductive_types).insert(i.name.clone(), ty);
         Arc::make_mut(&mut self.inductives).insert(i.name.clone(), admitted.clone());
         for c in &i.ctors {

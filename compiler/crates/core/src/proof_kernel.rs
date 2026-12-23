@@ -9,6 +9,7 @@
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
+mod memo;
 mod prelude;
 pub mod seal;
 pub mod stored;
@@ -16,6 +17,7 @@ pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
 use crate::layered::LayeredVec;
+use memo::{Memo, Reach};
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
@@ -46,7 +48,7 @@ pub enum FailedBinding {
 
 mod fork;
 mod syntax;
-use fork::{ForkMap, ForkTable};
+use fork::ForkTable;
 pub use syntax::{Definition, Term};
 mod definitions;
 pub(crate) use definitions::DefinitionRef;
@@ -207,42 +209,64 @@ struct Admitted {
     native: bool,
 }
 
+impl Reach for Admitted {
+    fn reach(&self) -> u32 {
+        self.ty.reach().max(self.value.reach())
+    }
+}
+
 /// The values of nested binders, outermost first, by number: the same
 /// values have the same number, so a table keyed by them hashes one number.
 /// Each list is a shorter one and the value after it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Values(u32);
+#[derive(Clone, Copy)]
+struct Values {
+    number: u32,
+    /// The furthest its values reach.
+    reach: u32,
+}
 
 impl Values {
-    const NONE: Values = Values(0);
+    const NONE: Values = Values {
+        number: 0,
+        reach: 0,
+    };
+}
+impl PartialEq for Values {
+    fn eq(&self, other: &Values) -> bool {
+        self.number == other.number
+    }
+}
+impl Eq for Values {}
+impl std::hash::Hash for Values {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.number.hash(h);
+    }
+}
+impl Reach for Values {
+    fn reach(&self) -> u32 {
+        self.reach
+    }
 }
 
 #[derive(Clone, Default)]
 struct ValueLists {
-    /// List `i + 1`. A number is never reused.
-    lists: ForkTable<(Values, Id)>,
-    index: ForkMap<(Values, Id), Values>,
+    /// The number of the last list made. A number is never reused.
+    last: u32,
+    index: Memo<(Values, Id), Values>,
 }
 
 impl ValueLists {
     fn push(&mut self, list: Values, value: Id) -> Values {
-        if let Some(&known) = self.index.get(&(list, value)) {
-            return known;
+        if let Some(&longer) = self.index.get(&(list, value)) {
+            return longer;
         }
-        self.lists.push((list, value));
-        let new = Values(u32::try_from(self.lists.len()).expect("fewer lists than numbers"));
-        self.index.insert((list, value), new);
-        new
-    }
-    /// Forget the lists with a value that is not `ok`: whether each list,
-    /// by number, is kept.
-    fn retain(&mut self, ok: impl Fn(&Id) -> bool) -> Vec<bool> {
-        let mut kept = vec![true];
-        for (list, value) in self.lists.iter() {
-            kept.push(kept[list.0 as usize] && ok(value));
-        }
-        self.index.retain(|_, list| kept[list.0 as usize]);
-        kept
+        self.last = (self.last.checked_add(1)).expect("fewer lists than numbers");
+        let longer = Values {
+            number: self.last,
+            reach: list.reach.max(value.reach()),
+        };
+        self.index.insert((list, value), longer);
+        longer
     }
 }
 
@@ -266,7 +290,7 @@ struct Kernel {
     // The number of outer binders needed by each term. An index of u32::MAX
     // still needs one more binder than can be represented by an index.
     required_binders: ForkTable<u64>,
-    definitions: ForkMap<String, Admitted>,
+    definitions: Memo<String, Admitted>,
     /// The definitions of a library checked when it was built
     /// ([`Kernel::admit_checked`]): admitted by name, and read in (their
     /// terms taken into `definitions`) only when first used, since a
@@ -279,35 +303,37 @@ struct Kernel {
     /// write, including the provisional name for recursive fields.
     inductives: Arc<HashMap<String, Arc<inductive::Admitted>>>,
     inductive_types: Arc<HashMap<String, Id>>,
+    /// No type in `inductive_types` reaches further.
+    types_reach: u32,
     ctor_of: Arc<HashMap<String, (String, usize)>>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
     reserved: Arc<HashSet<String>>,
-    primitive_types: ForkMap<(String, Vec<u32>), Id>,
+    primitive_types: Memo<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
-    contexts: ForkMap<(ContextId, Id, Option<Id>), ContextId>,
-    inferred: ForkMap<(ContextId, Id, bool), Id>,
-    normalized: ForkMap<(ContextId, Id), Id>,
+    contexts: Memo<(ContextId, Id, Option<Id>), ContextId>,
+    inferred: Memo<(ContextId, Id, bool), Id>,
+    normalized: Memo<(ContextId, Id), Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
     /// and along the spine), so without this the work doubles or worse with
     /// each level of nesting.
-    compared: ForkMap<(ContextId, Id, Id, bool), bool>,
+    compared: Memo<(ContextId, Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
-    comparison_normalized: ForkMap<(ContextId, Id), Id>,
+    comparison_normalized: Memo<(ContextId, Id), Id>,
     preserve_definitions: bool,
     /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
-    shifted: ForkMap<(Id, u32, u32), Id>,
+    shifted: Memo<(Id, u32, u32), Id>,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
-    instantiated: ForkMap<(Id, Values, u32), Id>,
+    instantiated: Memo<(Id, Values, u32), Id>,
     values: ValueLists,
     /// The lineage of the store the tables and caches were last filled
     /// under ([`CheckedLogicEnv::with_store`]).
@@ -324,41 +350,38 @@ impl Kernel {
         if self.contextual.len() <= n && self.names.len() <= syms as usize {
             return;
         }
-        let ok = |i: &Id| i.0 < nodes;
-        let ok_opt = |i: &Option<Id>| i.is_none_or(|i| i.0 < nodes);
         // a checked definition read in past what is kept is read in again
         // when next used
-        let checked_defs = &self.checked_defs;
-        self.definitions
-            .retain(|name, d| ok(&d.ty) && ok(&d.value) || !checked_defs.contains_key(name));
-        for (name, d) in self.definitions.iter() {
+        for name in self.definitions.past(nodes) {
             assert!(
-                ok(&d.ty) && ok(&d.value),
+                self.checked_defs.contains_key(name),
                 "the admitted definition {name} is not in the store the kernel works in"
             );
         }
-        for (name, t) in self.inductive_types.iter() {
-            assert!(
-                ok(t),
-                "the admitted inductive type {name} is not in the store the kernel works in"
-            );
+        self.definitions.forget_past(nodes);
+        if self.types_reach > nodes {
+            for (name, ty) in self.inductive_types.iter() {
+                assert!(
+                    ty.reach() <= nodes,
+                    "the admitted inductive type {name} is not in the store the kernel works in"
+                );
+            }
+            self.types_reach = nodes;
         }
         self.contextual.truncate(n);
         self.read_back.truncate(n);
         self.required_binders.truncate(n);
         self.names.truncate(syms as usize);
         self.numerals.truncate(syms as usize);
-        self.primitive_types.retain(|_, t| ok(t));
-        self.contexts.retain(|(_, t, v), _| ok(t) && ok_opt(v));
-        self.inferred.retain(|(_, t, _), u| ok(t) && ok(u));
-        self.normalized.retain(|(_, t), u| ok(t) && ok(u));
-        self.comparison_normalized
-            .retain(|(_, t), u| ok(t) && ok(u));
-        self.compared.retain(|(_, a, b, _), _| ok(a) && ok(b));
-        self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
-        let kept = self.values.retain(ok);
-        self.instantiated
-            .retain(|(t, v, _), u| ok(t) && kept[v.0 as usize] && ok(u));
+        self.primitive_types.forget_past(nodes);
+        self.contexts.forget_past(nodes);
+        self.inferred.forget_past(nodes);
+        self.normalized.forget_past(nodes);
+        self.comparison_normalized.forget_past(nodes);
+        self.compared.forget_past(nodes);
+        self.shifted.forget_past(nodes);
+        self.values.index.forget_past(nodes);
+        self.instantiated.forget_past(nodes);
     }
 
     fn bind(&mut self, context: &mut Context, domain: Id) {
@@ -371,12 +394,12 @@ impl Kernel {
     fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
         let key = (context.id(), ty, value);
         let id = match self.contexts.get(&key) {
-            Some(&known) => known,
+            Some(&id) => id,
             None => {
                 self.next_context += 1;
-                let next = ContextId(self.next_context);
-                self.contexts.insert(key, next);
-                next
+                let id = ContextId(self.next_context);
+                self.contexts.insert(key, id);
+                id
             }
         };
         context.entries.push((ty, value, id));
@@ -2069,7 +2092,6 @@ impl CheckedLogicEnv {
         k.comparison_normalized.share();
         k.shifted.share();
         k.instantiated.share();
-        k.values.lists.share();
         k.values.index.share();
     }
 
@@ -2376,6 +2398,7 @@ impl CheckedLogicEnv {
             required_binders: k.required_binders.clone(),
             inductives: k.inductives.clone(),
             inductive_types: k.inductive_types.clone(),
+            types_reach: k.types_reach,
             ctor_of: k.ctor_of.clone(),
             preserve_definitions: k.preserve_definitions,
             unfold_quotients: k.unfold_quotients,
@@ -2934,6 +2957,16 @@ impl CheckedLogicEnv {
         })
     }
 
+    /// The weak head normal form of a term under the kept telescope, which
+    /// types it.
+    pub(crate) fn whnf_id_here(&mut self, term: Id) -> Result<Id> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.infer(c, term)?;
+            k.whnf(c, term)
+        })
+    }
+
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
         self.own();
         self.in_telescope(&[], |k, c| whnf_opaque_id(k, c, term))
@@ -3479,7 +3512,8 @@ mod context_tests {
         let kept = lists.push(Values::NONE, Id(1));
         let gone = lists.push(kept, Id(9));
         let after = lists.push(gone, Id(1));
-        assert_eq!(lists.retain(|v| v.0 < 5), [true, true, false, false]);
+        lists.index.forget_past(5);
+        assert_eq!(lists.index.iter().count(), 1);
         assert!(lists.push(Values::NONE, Id(1)) == kept);
         let again = lists.push(kept, Id(9));
         assert!(again != gone && again != after);

@@ -135,10 +135,6 @@ impl<T: Clone> ForkTable<T> {
         }
     }
 
-    pub fn push(&mut self, row: T) {
-        self.own.push(row);
-    }
-
     /// Write a row. Those before it that were never written have the default.
     #[inline]
     pub fn set(&mut self, i: usize, row: T)
@@ -165,10 +161,6 @@ impl<T: Clone> ForkTable<T> {
 
     pub fn clear(&mut self) {
         *self = Self::default();
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
-        (0..self.len()).map(|i| &self[i])
     }
 
     /// Let forks made from now on read what there is.
@@ -257,14 +249,10 @@ mod tests {
                 let (table, plain) = &mut pairs[at];
                 let (i, value) = (next(16) as usize, next(100));
                 match next(8) {
-                    0..4 => {
+                    0..5 => {
                         table.set(i, value);
                         plain.resize(plain.len().max(i + 1), 0);
                         plain[i] = value;
-                    }
-                    4 => {
-                        table.push(value);
-                        plain.push(value);
                     }
                     5 => {
                         table.truncate(i);
@@ -277,7 +265,8 @@ mod tests {
                     }
                 }
                 for (table, plain) in &pairs {
-                    assert!(table.iter().eq(plain) && table.get(plain.len()).is_none());
+                    let read = (0..table.len()).map(|i| &table[i]);
+                    assert!(read.eq(plain) && table.get(plain.len()).is_none());
                 }
             }
         }
