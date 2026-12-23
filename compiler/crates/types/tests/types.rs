@@ -2276,7 +2276,10 @@ fn main() {}
                 assert_eq!(checked.errors(), 0, "{msg}");
             } else {
                 assert_eq!(checked.errors(), 1, "{msg}");
-                assert!(msg.contains("P0200") && msg.contains("found `Grant<u32, a, HALF>`"), "{msg}");
+                assert!(
+                    msg.contains("P0200") && msg.contains("found `Grant<u32, a, HALF>`"),
+                    "{msg}"
+                );
             }
         }
     }

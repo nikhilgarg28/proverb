@@ -781,6 +781,26 @@ Checked main.prvb
     );
 }
 
+/// A proposition of a type uses the trait its method call goes through,
+/// and the library's own imports are never reported to a user.
+#[test]
+fn a_trait_used_only_in_a_type_is_no_unused_import() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "\
+use std::alloc::{Allocator, System};
+use std::clone::Clone;
+pub struct Known { pub same: @(System::id() === System::id()) }
+fn main() -> u32 { 0 }
+",
+    );
+    let file = w.0.join("main.prvb").display().to_string();
+    let out = text(&success(w.run(&["check", &file])));
+    assert_eq!(out.matches("[W0001]").count(), 1, "{out}");
+    assert!(out.contains("`Clone` is imported and never used"), "{out}");
+}
+
 /// A crate with a module that has no implementation is checked, and is not
 /// built, even when the build reuses the front end its check stored
 /// (`mod.spec.complete`).
@@ -9336,8 +9356,16 @@ fn main() {}
             "{ Born { _seal: () } }",
             "the field `_seal` of `Born` is visible only",
         ),
-        ("-> Born<K, a", "-> Born<L, a", "found `Born<K, a, n, al, i>`"),
-        ("-> Born<K, a", "-> Born<K, b", "found `Born<K, a, n, al, i>`"),
+        (
+            "-> Born<K, a",
+            "-> Born<L, a",
+            "found `Born<K, a, n, al, i>`",
+        ),
+        (
+            "-> Born<K, a",
+            "-> Born<K, b",
+            "found `Born<K, a, n, al, i>`",
+        ),
         (
             "-> Fresh<a, n, al, i>",
             "-> Fresh<a, n, al, j>",

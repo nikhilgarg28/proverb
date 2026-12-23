@@ -32,7 +32,7 @@ use foundation::logical::{
     take_skip,
 };
 use foundation::mem::{FULL, HALF, is_full, Frac, Loc, aligned, layout_align, layout_size};
-use std::alloc::{AllocId, Raw, System, is_pow2};
+use std::alloc::{AllocId, Allocator, Raw, System, is_pow2};
 use std::marker::Phantom;
 use std::mem::representation::{Encode, Decode};
 use std::perm::{Charter, Fungible};
