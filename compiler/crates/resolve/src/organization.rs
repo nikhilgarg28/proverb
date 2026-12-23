@@ -2,11 +2,13 @@
 
 use crate::source::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
-use proverb_syntax::{Kind, Node, Parsed, Span, parse_module};
+use proverb_syntax::tree::TokenEdit;
+use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, Tree, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// The std build script and the resolver must select exactly the same files.
 pub fn standard_configuration(test: bool) -> Configuration {
@@ -49,7 +51,9 @@ impl ModuleInput {
 }
 
 /// The two blocks of a module with a spec (`mod.spec`).
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+)]
 pub enum BlockKind {
     Spec,
     Implementation,
@@ -76,6 +80,19 @@ pub enum Unloaded {
     SameFile,
 }
 
+/// One module of a crate as it was selected: a file, or a module that is
+/// written inside one. A session gives the same one again while nothing of
+/// it changes, so that a later stage can tell without looking inside.
+#[derive(Clone)]
+pub struct FileInput {
+    /// where it stands, as a message shows it
+    pub path: String,
+    pub text: SourceText,
+    /// the declarations of the module, without those of other modules
+    pub parsed: Parsed,
+    pub module: ModuleInput,
+}
+
 #[derive(Clone)]
 pub struct OrganizedCrate {
     pub source: PackageSource,
@@ -83,49 +100,286 @@ pub struct OrganizedCrate {
     pub modules: Vec<ModuleInput>,
 }
 
-/// A physical root can reuse its selected syntax. External modules are
-/// always rediscovered before reusing the root in a multi-file package. Paths
-/// and package boundaries are still checked by Loader::file on every read.
-/// A tree from a different configuration is never substituted.
-#[derive(Default)]
-pub struct RootProjection {
-    prior: Option<Projection>,
-    leaves: BTreeMap<PathBuf, Leaf>,
-    external_hits: usize,
-    external_misses: usize,
-    reused: bool,
+impl OrganizedCrate {
+    fn of(name: &str, standard: bool, rows: Vec<Arc<FileInput>>) -> Self {
+        let mut out = Self {
+            source: PackageSource {
+                layout: Default::default(),
+                name: name.into(),
+                standard,
+                shown_under: String::new(),
+                files: Vec::with_capacity(rows.len()),
+            },
+            parsed: Vec::with_capacity(rows.len()),
+            modules: Vec::with_capacity(rows.len()),
+        };
+        for row in rows {
+            let row = Arc::unwrap_or_clone(row);
+            out.source.files.push((row.path, row.text));
+            out.parsed.push(row.parsed);
+            out.modules.push(row.module);
+        }
+        out
+    }
 }
 
-// Only clean external files with no selected module declarations.
-// Keep exactly one generation. Visibility inside a leaf depends on its
-// logical path, while its parent supplies the current declaration span.
-struct Leaf {
-    logical: Vec<String>,
-    text: proverb_syntax::SourceText,
-    raw: proverb_syntax::Tree,
-    configuration: Configuration,
+/// Where the loader gets its answers: the file system, texts in memory, or
+/// what a session remembers of either.
+pub trait Sources {
+    /// The path without links, if something stands there.
+    fn canonical(&mut self, path: &Path) -> io::Result<PathBuf>;
+    fn exists(&mut self, path: &Path) -> io::Result<bool>;
+    /// The text of a file, by its path without links. Every question of one
+    /// load about a file has the same answer.
+    fn read(&mut self, file: &Path) -> io::Result<SourceText>;
+    /// The tree of this text of this file. Two texts share nodes only
+    /// through the functions of `proverb_syntax` that parse a text again.
+    fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed;
+    /// A number that is another one once `canonical` or `exists` answers
+    /// something else than before. None if nobody watches for that.
+    fn answers(&mut self) -> Option<u64> {
+        None
+    }
+}
+
+/// The file system as it is now.
+pub struct FileSystem<P> {
+    texts: BTreeMap<PathBuf, SourceText>,
+    parse: P,
+}
+
+impl<P: FnMut(&Path, &SourceText) -> Parsed> FileSystem<P> {
+    pub fn new(parse: P) -> Self {
+        let texts = BTreeMap::new();
+        Self { texts, parse }
+    }
+}
+
+impl<P: FnMut(&Path, &SourceText) -> Parsed> Sources for FileSystem<P> {
+    fn canonical(&mut self, path: &Path) -> io::Result<PathBuf> {
+        path.canonicalize()
+    }
+    fn exists(&mut self, path: &Path) -> io::Result<bool> {
+        path.try_exists()
+    }
+    fn read(&mut self, file: &Path) -> io::Result<SourceText> {
+        if let Some(text) = self.texts.get(file) {
+            return Ok(text.clone());
+        }
+        let text = SourceText::from(fs::read_to_string(file)?);
+        self.texts.insert(file.to_owned(), text.clone());
+        Ok(text)
+    }
+    fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed {
+        (self.parse)(file, text)
+    }
+}
+
+/// Texts in memory, by their paths.
+struct Embedded<P> {
+    texts: BTreeMap<PathBuf, String>,
+    parse: P,
+}
+
+impl<P: FnMut(&Path, &SourceText) -> Parsed> Sources for Embedded<P> {
+    fn canonical(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let mut canonical = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir if canonical.pop() => {}
+                Component::ParentDir => {
+                    return Err(invalid("module file is outside its package"));
+                }
+                component => canonical.push(component),
+            }
+        }
+        let missing = || format!("no module source at {}", path.display());
+        (self.texts.contains_key(&canonical))
+            .then_some(canonical)
+            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, missing()))
+    }
+    fn exists(&mut self, path: &Path) -> io::Result<bool> {
+        match self.canonical(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+    fn read(&mut self, file: &Path) -> io::Result<SourceText> {
+        Ok(self.texts[file].clone().into())
+    }
+    fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed {
+        (self.parse)(file, text)
+    }
+}
+
+/// A module as a file writes it, before any other file is looked at.
+#[derive(Clone)]
+struct Block {
+    /// its declarations, without those of other modules
     parsed: Parsed,
+    /// The modules that it declares, in the order they are loaded: plain
+    /// modules and specs first, so that an implementation is paired with a
+    /// spec written after it.
+    declares: Vec<Declared>,
+    /// What is wrong with the module, or with the declaration after these.
+    error: Option<String>,
 }
 
-struct Projection {
-    // Keep declarations for rediscovery even though module_items strips them.
-    external: Option<Parsed>,
-    raw: proverb_syntax::Tree,
-    configuration: Configuration,
-    module: ModuleInput,
-    parsed: Parsed,
+#[derive(Clone)]
+struct Declared {
+    name: String,
+    name_at: Span,
+    visibility: Vis,
+    kind: Option<BlockKind>,
+    /// what `#[path]` says
+    path: Option<PathBuf>,
+    /// the module, if its items are written here
+    inline: Option<Block>,
 }
 
-/// The selection of `raw`, from the selection `parsed` of `old`, when `raw`
-/// is a revision of `old` inside one function.
-fn follow(
-    old: &proverb_syntax::Tree,
-    raw: &proverb_syntax::Tree,
-    parsed: &Parsed,
-) -> Option<Parsed> {
+impl Block {
+    /// The module whose items are the children of `items`, in a file whose
+    /// selection is `whole`.
+    fn of(
+        whole: &Parsed,
+        items: Node<'_>,
+        text: &SourceText,
+        file: &Path,
+        logical: &[String],
+    ) -> Self {
+        let top = items.kind() == Kind::File;
+        let mut block = Self {
+            parsed: Parsed {
+                tree: whole.tree.module_items(items),
+                diags: if top { whole.diags.clone() } else { vec![] },
+                comments: vec![],
+                ordinals: whole.ordinals.clone(),
+            },
+            declares: vec![],
+            error: None,
+        };
+        if whole.diags.is_empty() {
+            block.error = block.declare(whole, items, text, file, logical).err();
+        }
+        block
+    }
+
+    fn declare(
+        &mut self,
+        whole: &Parsed,
+        items: Node<'_>,
+        text: &SourceText,
+        file: &Path,
+        logical: &[String],
+    ) -> Result<(), String> {
+        for modifier in self.parsed.tree.all().filter(|n| n.kind() == Kind::Vis) {
+            module_visibility(modifier, text, logical, file)?;
+        }
+        let declarations = items
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::ModItem | Kind::SpecModItem))
+            .chain(items.children().filter(|n| n.kind() == Kind::ImplModItem));
+        for declaration in declarations {
+            // the name is the last word before the body or `;`
+            let names = declaration.children().filter(|n| n.kind() == Kind::Ident);
+            let Some(name) = names.last() else {
+                continue;
+            };
+            let visibility = declaration
+                .child(Kind::Vis)
+                .map(|modifier| module_visibility(modifier, text, logical, file))
+                .transpose()?
+                .unwrap_or(Vis::File);
+            let path = path_attribute(declaration, text)?;
+            let inline = declaration.child(Kind::ItemList).map(|items| {
+                let child = child(logical, name.text(text));
+                Self::of(whole, items, text, file, &child)
+            });
+            self.declares.push(Declared {
+                name: name.text(text).into(),
+                name_at: name.span(),
+                visibility,
+                kind: match declaration.kind() {
+                    Kind::SpecModItem => Some(BlockKind::Spec),
+                    Kind::ImplModItem => Some(BlockKind::Implementation),
+                    _ => None,
+                },
+                path,
+                inline,
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether both declare the same modules from the same files, wherever
+    /// the declarations stand. Not for one with an error or with a spec:
+    /// whether a block of it is loaded depends on others.
+    fn declares_same(&self, other: &Self) -> bool {
+        self.error.is_none()
+            && other.error.is_none()
+            && self.declares.len() == other.declares.len()
+            && self.declares.iter().zip(&other.declares).all(|(a, b)| {
+                (a.kind, b.kind) == (None, None)
+                    && (&a.name, a.visibility, &a.path) == (&b.name, b.visibility, &b.path)
+                    && match (&a.inline, &b.inline) {
+                        (Some(a), Some(b)) => a.declares_same(b),
+                        (a, b) => a.is_none() && b.is_none(),
+                    }
+            })
+    }
+}
+
+fn child(logical: &[String], name: &str) -> Vec<String> {
+    let mut path = Vec::with_capacity(logical.len() + 1);
+    path.extend_from_slice(logical);
+    path.push(name.into());
+    path
+}
+
+/// A file selected for a configuration.
+struct Selection {
+    /// with the declarations of modules
+    whole: Parsed,
+    block: Block,
+}
+
+impl Selection {
+    fn of(raw: Parsed, text: &SourceText, cfg: &Configuration, file: &Path, at: &[String]) -> Self {
+        let mut whole = select(raw, text, cfg);
+        whole.comments = vec![];
+        let block = Block::of(&whole, whole.tree.root(), text, file, at);
+        Self { whole, block }
+    }
+
+    /// The selection of `raw`, from this one of `old`, when `raw` is a
+    /// revision of `old` inside one function.
+    fn follow(&self, old: &Tree, raw: &Tree) -> Option<Self> {
+        let mut block = self.block.clone();
+        if block.declares.iter().any(|d| d.inline.is_some()) {
+            return None;
+        }
+        let (whole, edit) = follow(old, raw, &self.whole)?;
+        block.parsed = if self.whole.tree.shares_layout(&block.parsed.tree) {
+            whole.clone()
+        } else {
+            follow(old, raw, &block.parsed)?.0
+        };
+        if let Some(edit) = edit {
+            for declared in &mut block.declares {
+                declared.name_at = edit.span(declared.name_at);
+            }
+        }
+        Some(Self { whole, block })
+    }
+}
+
+/// `follow` for one tree of a selection, and the edit unless nothing moved.
+fn follow(old: &Tree, raw: &Tree, parsed: &Parsed) -> Option<(Parsed, Option<TokenEdit>)> {
     let mut parsed = parsed.clone();
     if old.shares_layout(raw) {
-        return Some(parsed);
+        return Some((parsed, None));
     }
     let (edit, tree) = if let Some(edit) = raw.edit_since(old) {
         (edit, parsed.tree.project_edit(edit))
@@ -135,446 +389,464 @@ fn follow(
     };
     parsed.tree = tree?;
     if let Some(ordinals) = &mut parsed.ordinals {
-        for (start, _) in std::sync::Arc::make_mut(ordinals) {
+        for (start, _) in Arc::make_mut(ordinals) {
             *start = edit.span(Span::new(*start, *start)).start;
         }
     }
-    Some(parsed)
+    Some((parsed, Some(edit)))
 }
 
-impl Projection {
-    fn advance(&mut self, raw: &proverb_syntax::Tree) -> bool {
-        if self.raw.shares_layout(raw) {
-            return true;
-        }
-        let Some(parsed) = follow(&self.raw, raw, &self.parsed) else {
-            return false;
+/// A file that a declaration names, or the root.
+#[derive(Clone)]
+struct Loaded {
+    canonical: PathBuf,
+    path: PathBuf,
+    logical: Vec<String>,
+    kind: Option<BlockKind>,
+    text: SourceText,
+    raw: Tree,
+    selection: Arc<Selection>,
+    /// The places in the crate of the modules that it writes.
+    rows: Vec<usize>,
+}
+
+impl Loaded {
+    /// This file with another text. Whether the last selection was followed.
+    fn revise(
+        &self,
+        text: SourceText,
+        cfg: &Configuration,
+        sources: &mut dyn Sources,
+    ) -> (Self, bool) {
+        let raw = sources.parse(&self.canonical, &text);
+        let mut next = Self {
+            raw: raw.tree.clone(),
+            text,
+            ..self.clone()
         };
-        if let Some(items) = &self.external {
-            let Some(items) = follow(&self.raw, raw, items) else {
-                return false;
-            };
-            self.external = Some(items);
+        let plain = raw.diags.is_empty() && raw.ordinals.is_none();
+        let followed = plain.then(|| self.selection.follow(&self.raw, &raw.tree));
+        if let Some(selection) = followed.flatten() {
+            debug_assert!({
+                let fresh = select(raw.clone(), &next.text, cfg);
+                let whole = &selection.whole;
+                whole.tree.same_layout(&fresh.tree) && whole.ordinals == fresh.ordinals
+            });
+            next.selection = Arc::new(selection);
+            return (next, true);
         }
-        self.parsed = parsed;
-        self.raw = raw.clone();
-        true
+        let selection = Selection::of(raw, &next.text, cfg, &self.path, &self.logical);
+        next.selection = Arc::new(selection);
+        (next, false)
+    }
+
+    /// Only the root of a single-file package may carry a manifest.
+    fn has_manifest(&self) -> bool {
+        let items = self.selection.whole.tree.root().children();
+        items.into_iter().any(|n| n.kind() == Kind::Frontmatter)
+    }
+
+    /// Put its modules in place of those of `old`, which declares the same.
+    fn replace(&self, old: &Self, rows: &mut Rows) {
+        let mut places = self.rows.iter().copied();
+        let blocks = [&old.selection.block, &self.selection.block];
+        let rows = Arc::make_mut(rows).as_mut_slice();
+        self.replace_block(blocks, &mut places, rows);
+        debug_assert!(places.next().is_none());
+    }
+
+    fn replace_block(
+        &self,
+        [old, new]: [&Block; 2],
+        places: &mut impl Iterator<Item = usize>,
+        rows: &mut [Arc<FileInput>],
+    ) {
+        let at = places.next().expect("a module has a place");
+        rows[at] = Arc::new(FileInput {
+            path: rows[at].path.clone(),
+            text: self.text.clone(),
+            parsed: new.parsed.clone(),
+            module: rows[at].module.clone(),
+        });
+        let moved = |(a, b): (&Declared, &Declared)| a.name_at != b.name_at;
+        if old.declares.iter().zip(&new.declares).any(moved) {
+            // They stand in the order of their declarations.
+            let mut names = new.declares.iter().map(|d| d.name_at);
+            for row in &mut rows[at + 1..] {
+                if row.module.declared_in.is_some_and(|(by, _)| by == at) {
+                    let name = names.next().expect("one module for each declaration");
+                    Arc::make_mut(row).module.declared_in = Some((at, name));
+                }
+            }
+        }
+        for (old, new) in old.declares.iter().zip(&new.declares) {
+            if let (Some(old), Some(new)) = (&old.inline, &new.inline) {
+                self.replace_block([old, new], places, rows);
+            }
+        }
     }
 }
 
-impl RootProjection {
-    /// Reused and recomputed external file projections on the last read.
-    pub fn external_work(&self) -> (usize, usize) {
-        (self.external_hits, self.external_misses)
+/// The last clean revision of a crate, and the files it was loaded from.
+struct Last {
+    package: PathBuf,
+    root: PathBuf,
+    configuration: Configuration,
+    answers: Option<u64>,
+    files: Vec<Loaded>,
+    rows: Rows,
+}
+
+/// The modules of a crate. Each comes after the one that declares it.
+pub type Rows = Arc<Vec<Arc<FileInput>>>;
+
+/// How the files of the last load came to be.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Work {
+    /// The root is the same or was edited inside one function.
+    pub root: bool,
+    /// The other files that are the same, and those that are not.
+    pub same: usize,
+    pub changed: usize,
+}
+
+impl Work {
+    fn count(&mut self, file: &Loaded, same: bool, followed: bool) {
+        if file.logical.is_empty() {
+            self.root = same || followed;
+        } else if same {
+            self.same += 1;
+        } else {
+            self.changed += 1;
+        }
     }
 
-    pub fn reused(&self) -> bool {
-        self.reused
+    pub fn files(&self) -> usize {
+        1 + self.same + self.changed
+    }
+}
+
+/// A crate that is loaded again and again. While the file system gives the
+/// same answers about the paths of its modules, a load looks only at the
+/// texts, and replaces the modules of the files whose text is another one.
+#[derive(Default)]
+pub struct CrateSession {
+    last: Option<Last>,
+    work: Work,
+}
+
+impl CrateSession {
+    pub fn work(&self) -> Work {
+        self.work
     }
 
-    /// The parser must pair each raw tree with its exact source. Share
-    /// arrays between distinct texts only through syntax::reparse_module,
-    /// which preserves them solely for integer expression edits.
-    pub fn read(
+    /// Load the crate in the directory `package` whose root is the file
+    /// `root` there.
+    pub fn load(
         &mut self,
         package: &Path,
         root: &Path,
-        name: &str,
         cfg: &Configuration,
-        mut parse: impl FnMut(&Path, &str) -> Parsed,
-    ) -> io::Result<OrganizedCrate> {
-        self.read_with(
+        sources: &mut dyn Sources,
+    ) -> io::Result<Rows> {
+        self.work = Work::default();
+        let package = package.canonicalize()?;
+        let answers = sources.answers();
+        let same = |last: &&mut Last| {
+            last.package == package && last.root == root && last.configuration == *cfg
+        };
+        let mut last = self.last.as_mut().filter(same);
+        if let Some(last) = &mut last
+            && answers.is_some()
+            && last.answers == answers
+            && let Some((rows, work)) = last.replace(sources)
+        {
+            self.work = work;
+            return Ok(rows);
+        }
+        let last = last.map(|last| &*last);
+        let mut loader = Loader::new(sources, package, cfg, false, last);
+        loader.root(root)?;
+        let Loader {
             package,
-            root,
-            name,
-            cfg,
-            |path| fs::read_to_string(path).map(Into::into),
-            |path, text| parse(path, text),
-        )
-    }
-
-    /// Read a request's source snapshot after the ordinary path checks.
-    pub fn read_with(
-        &mut self,
-        package: &Path,
-        root: &Path,
-        name: &str,
-        cfg: &Configuration,
-        mut read: impl FnMut(&Path) -> io::Result<proverb_syntax::SourceText>,
-        mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
-    ) -> io::Result<OrganizedCrate> {
-        self.reused = false;
-        self.external_hits = 0;
-        self.external_misses = 0;
-        load(
-            package.canonicalize()?,
-            root,
-            name,
-            None,
-            cfg,
-            &mut parse,
-            false,
-            Some(self),
-            Some(&mut read),
-        )
+            files,
+            rows,
+            work,
+            ..
+        } = loader;
+        self.work = work;
+        let rows = Arc::new(rows);
+        // The last revision without errors is the one that the next one is
+        // compared with.
+        if rows.iter().all(|row| row.parsed.diags.is_empty()) {
+            self.last = Some(Last {
+                package,
+                root: root.to_owned(),
+                configuration: cfg.clone(),
+                answers,
+                files,
+                rows: rows.clone(),
+            });
+        }
+        Ok(rows)
     }
 }
 
-type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<proverb_syntax::SourceText>;
+impl Last {
+    /// The crate with the texts that its files have now. None if it has to
+    /// be loaded in full: a file is gone or declares other modules.
+    fn replace(&mut self, sources: &mut dyn Sources) -> Option<(Rows, Work)> {
+        let mut work = Work::default();
+        let mut changed = Vec::new();
+        for (i, file) in self.files.iter().enumerate() {
+            let text = sources.read(&file.canonical).ok()?;
+            if text.same(&file.text) {
+                work.count(file, true, false);
+                continue;
+            }
+            let (next, followed) = file.revise(text, &self.configuration, sources);
+            work.count(file, false, followed);
+            let [old, new] = [file, &next].map(|file| &file.selection.block);
+            if !old.declares_same(new) || next.has_manifest() {
+                return None;
+            }
+            changed.push((i, next));
+        }
+        // Only what is clean is the last revision for the next load.
+        let clean = |(_, file): &(_, Loaded)| file.selection.whole.diags.is_empty();
+        let (clean, broken): (Vec<_>, Vec<_>) = changed.into_iter().partition(clean);
+        for (i, file) in clean {
+            file.replace(&self.files[i], &mut self.rows);
+            self.files[i] = file;
+        }
+        let mut rows = self.rows.clone();
+        for (i, file) in broken {
+            file.replace(&self.files[i], &mut rows);
+        }
+        Some((rows, work))
+    }
+}
 
 struct Loader<'a> {
-    read: Option<SourceReader<'a>>,
-    projection: Option<&'a mut RootProjection>,
-    prior_leaves: BTreeMap<PathBuf, Leaf>,
+    sources: &'a mut dyn Sources,
     package: PathBuf,
-    embedded: Option<BTreeMap<PathBuf, String>>,
     configuration: &'a Configuration,
-    out: OrganizedCrate,
+    /// A single-file package (`pkg.script.modules`): its root is the only
+    /// file, and the only one that may carry an embedded manifest.
+    single_file: bool,
+    /// The files of the last load by module, for those that are the same.
+    last: BTreeMap<(&'a [String], Option<BlockKind>), &'a Loaded>,
+    last_rows: &'a [Arc<FileInput>],
+    files: Vec<Loaded>,
+    rows: Vec<Arc<FileInput>>,
+    work: Work,
     ancestors: Vec<PathBuf>,
+    /// the directories that were looked at for a nested package
+    directories: BTreeSet<PathBuf>,
     definitions: BTreeSet<Vec<String>>,
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
-    texts: BTreeMap<PathBuf, proverb_syntax::SourceText>,
-    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
-    /// the entry declaring the module whose items are loaded next, and the
-    /// module's name there
-    declaring: Option<(usize, Span)>,
-    /// A single-file package (`pkg.script.modules`): its root is the only
-    /// file, and the only one that may carry an embedded manifest.
-    single_file: bool,
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, message.into())
 }
 
-impl Loader<'_> {
-    fn canonical_file(&self, file: &Path) -> io::Result<PathBuf> {
-        if let Some(embedded) = &self.embedded {
-            let mut canonical = PathBuf::new();
-            for component in file.components() {
-                match component {
-                    std::path::Component::CurDir => {}
-                    std::path::Component::ParentDir => {
-                        if !canonical.pop() {
-                            return Err(invalid("module file is outside its package"));
-                        }
-                    }
-                    component => canonical.push(component),
-                }
-            }
-            if !canonical.starts_with(&self.package) {
-                return Err(invalid("module file is outside its package"));
-            }
-            return embedded
-                .contains_key(&canonical)
-                .then_some(canonical)
-                .ok_or_else(|| {
-                    io::Error::new(
-                        ErrorKind::NotFound,
-                        format!("no module source at {}", file.display()),
-                    )
-                });
+impl<'a> Loader<'a> {
+    fn new(
+        sources: &'a mut dyn Sources,
+        package: PathBuf,
+        configuration: &'a Configuration,
+        single_file: bool,
+        last: Option<&'a Last>,
+    ) -> Self {
+        let files = last.map_or(&[][..], |last| &last.files);
+        Self {
+            sources,
+            package,
+            configuration,
+            single_file,
+            last: (files.iter())
+                .map(|file| ((&file.logical[..], file.kind), file))
+                .collect(),
+            last_rows: last.map_or(&[], |last| &last.rows),
+            files: Vec::with_capacity(files.len()),
+            rows: Vec::with_capacity(files.len()),
+            work: Work::default(),
+            ancestors: vec![],
+            directories: BTreeSet::new(),
+            definitions: BTreeSet::new(),
+            blocks: BTreeMap::new(),
         }
-        let canonical = file.canonicalize()?;
+    }
+
+    fn root(&mut self, root: &Path) -> io::Result<()> {
+        let root = self.package.join(root);
+        let directory = root
+            .parent()
+            .ok_or_else(|| invalid("crate root has no parent"))?;
+        let canonical = self.canonical(&root)?;
+        let module = ModuleInput {
+            logical_path: vec![],
+            physical_path: root.clone(),
+            visibility: Vis::Public,
+            declared_in: None,
+            block: None,
+        };
+        self.file(canonical, directory, module)
+    }
+
+    /// The file at a path without links, which must be inside this package.
+    fn canonical(&mut self, file: &Path) -> io::Result<PathBuf> {
+        let canonical = self.sources.canonical(file)?;
         let relative = canonical.strip_prefix(&self.package).map_err(|_| {
             invalid(format!(
                 "module source is outside its package: {}",
                 file.display()
             ))
         })?;
+        let directory = relative.parent().expect("a file is in a directory");
+        if self.directories.contains(directory) {
+            return Ok(canonical);
+        }
         let mut ancestor = self.package.clone();
-        for part in relative.parent().into_iter().flat_map(Path::components) {
+        for part in directory.components() {
             ancestor.push(part);
-            if ancestor.join("Proverb.toml").exists() {
+            if self.sources.exists(&ancestor.join("Proverb.toml"))? {
                 return Err(invalid(format!(
                     "module file {} crosses a nested package",
                     file.display()
                 )));
             }
         }
+        self.directories.insert(directory.to_owned());
         Ok(canonical)
     }
 
+    /// Load the file that writes `module`.
     fn file(
         &mut self,
-        file: &Path,
+        canonical: PathBuf,
         child_dir: &Path,
-        logical: Vec<String>,
-        visibility: Vis,
-        block: Option<SpecBlock>,
+        module: ModuleInput,
     ) -> io::Result<()> {
-        let canonical = self.canonical_file(file)?;
+        let path = module.physical_path.clone();
         if self.ancestors.contains(&canonical) {
             return Err(invalid(format!(
                 "recursive module inclusion of {}",
-                file.display()
+                path.display()
             )));
         }
-        let text = match self.texts.get(&canonical) {
-            Some(text) => text.clone(),
+        let text = self.sources.read(&canonical)?;
+        let kind = module.block.as_ref().map(|b| b.kind);
+        let last = self.last.get(&(&module.logical_path[..], kind));
+        let last = last.filter(|last| last.canonical == canonical && last.path == path);
+        let (loaded, same, followed) = match last {
+            Some(last) if last.text == text => ((*last).clone(), true, false),
+            Some(last) => {
+                let (next, followed) = last.revise(text, self.configuration, self.sources);
+                (next, false, followed)
+            }
             None => {
-                let text = match &self.embedded {
-                    Some(files) => files[&canonical].clone().into(),
-                    None => match &mut self.read {
-                        Some(read) => read(&canonical)?,
-                        None => fs::read_to_string(&canonical)?.into(),
-                    },
+                let raw = self.sources.parse(&canonical, &text);
+                let tree = raw.tree.clone();
+                let logical = module.logical_path.clone();
+                let selection = Selection::of(raw, &text, self.configuration, &path, &logical);
+                let loaded = Loaded {
+                    canonical: canonical.clone(),
+                    path,
+                    logical,
+                    kind,
+                    text,
+                    raw: tree,
+                    selection: Arc::new(selection),
+                    rows: vec![],
                 };
-                self.texts.insert(canonical.clone(), text.clone());
-                text
+                (loaded, false, false)
             }
         };
-        let raw = (self.parse)(&canonical, &text);
-        let root = logical.is_empty() && self.ancestors.is_empty() && raw.diags.is_empty();
-        // Rediscover paths and read the current source before consulting
-        // previous selection. A shared layout alone permits token edits.
-        let external = !self.ancestors.is_empty() && block.is_none() && self.projection.is_some();
-        let cacheable = external && raw.diags.is_empty() && raw.ordinals.is_none();
-        if external && let Some(session) = &mut self.projection {
-            if cacheable
-                && let Some((path, mut old)) = self.prior_leaves.remove_entry(file)
-                && old.logical == logical
-                && old.configuration == *self.configuration
-                && let Some(parsed) = follow(&old.raw, &raw.tree, &old.parsed)
-            {
-                debug_assert!({
-                    let fresh = select(raw.clone(), &text, self.configuration);
-                    parsed.tree.same_layout(&fresh.tree) && parsed.ordinals == fresh.ordinals
-                });
-                if old.text == text {
-                    session.external_hits += 1;
-                } else {
-                    session.external_misses += 1;
-                }
-                (old.raw, old.text) = (raw.tree, text.clone());
-                old.parsed = parsed.clone();
-                session.leaves.insert(path, old);
-                self.register(&logical, file, &text, visibility, None)?;
-                self.out.parsed.push(parsed);
-                return Ok(());
-            }
-            session.external_misses += 1;
-        }
-        let mut selected = None;
-        if root
-            && let Some(session) = &mut self.projection
-            && let Some(old) = &mut session.prior
-            && old.module.physical_path == file
-            && old.configuration == *self.configuration
-            && old.advance(&raw.tree)
-        {
-            if let Some(items) = &old.external {
-                selected = Some(items.clone());
-            } else {
-                self.out
-                    .source
-                    .files
-                    .push((file.display().to_string(), text));
-                self.out.modules.push(old.module.clone());
-                self.out.parsed.push(old.parsed.clone());
-                session.reused = true;
-                return Ok(());
-            }
-        }
-        let layout = raw.tree.clone();
-        let reused = selected.is_some();
-        let parsed = selected.unwrap_or_else(|| select(raw, &text, self.configuration));
-        let embedded_manifest = parsed
-            .tree
-            .root()
-            .children()
-            .any(|n| n.kind() == Kind::Frontmatter);
-        if embedded_manifest && !(self.single_file && logical.is_empty()) {
+        if !(self.single_file && loaded.logical.is_empty()) && loaded.has_manifest() {
             return Err(invalid(format!(
                 "{}: an embedded manifest is read only at the top of a single-file package; \
                  this file belongs to a package with a Proverb.toml",
-                file.display()
+                loaded.path.display()
             )));
         }
-        let entry = self.out.modules.len();
+        self.work.count(&loaded, same, followed);
+        let selection = loaded.selection.clone();
+        let mut writer = Writer {
+            file: self.files.len(),
+            last: loaded.rows.clone().into_iter(),
+        };
+        self.files.push(Loaded {
+            rows: vec![],
+            ..loaded
+        });
         self.ancestors.push(canonical);
-        let result = self.items(
-            &text,
-            &parsed,
-            parsed.tree.root(),
-            file,
-            child_dir,
-            logical,
-            visibility,
-            true,
-            block,
-        );
+        let result = self.module(&mut writer, &selection.block, child_dir, module);
         self.ancestors.pop();
-        if cacheable
-            && result.is_ok()
-            && parsed.diags.is_empty()
-            && self.out.modules.len() == entry + 1
-            && parsed
-                .tree
-                .root()
-                .children()
-                .all(|n| !n.kind().is_module_declaration())
-            && let Some(session) = &mut self.projection
-        {
-            session.leaves.insert(
-                file.to_owned(),
-                Leaf {
-                    logical: self.out.modules[entry].logical_path.clone(),
-                    text,
-                    raw: layout.clone(),
-                    configuration: self.configuration.clone(),
-                    parsed: self.out.parsed[entry].clone(),
-                },
-            );
-        }
-        if root && let Some(session) = &mut self.projection {
-            // Selection strips module declarations. Preserve the body edit
-            // on that selected root only after ordinary file discovery.
-            // Never project across an inline module or a spec block.
-            let modules = || {
-                parsed
-                    .tree
-                    .root()
-                    .children()
-                    .filter(|n| n.kind().is_module_declaration())
-            };
-            let external = self.out.modules.len() > 1;
-            let eligible = result.is_ok()
-                && parsed.diags.is_empty()
-                && modules()
-                    .all(|m| m.kind() == Kind::ModItem && m.child(Kind::ItemList).is_none())
-                && (external || modules().count() == 0);
-            if eligible
-                && external
-                && let Some(old) = &mut session.prior
-                && reused
-                && old.module == self.out.modules[0]
-            {
-                self.out.parsed[0] = old.parsed.clone();
-                session.reused = true;
-                return result;
-            }
-            session.prior = eligible.then(|| Projection {
-                external: external.then_some(parsed),
-                raw: layout,
-                configuration: self.configuration.clone(),
-                parsed: self.out.parsed[0].clone(),
-                module: self.out.modules[0].clone(),
-            });
-        }
         result
     }
 
-    // Apply discovery constraints and attach current parent metadata
-    // even when the selected leaf has already been validated.
-    fn register(
+    /// Enter a module that a file writes. Its row is the last one if both
+    /// are the same.
+    fn enter(
         &mut self,
-        logical: &[String],
-        file: &Path,
-        text: &proverb_syntax::SourceText,
-        visibility: Vis,
-        block: Option<SpecBlock>,
-    ) -> io::Result<usize> {
+        writer: &mut Writer,
+        module: ModuleInput,
+        parsed: Option<&Parsed>,
+    ) -> usize {
+        let file = &mut self.files[writer.file];
+        let last = writer.last.next().map(|at| &self.last_rows[at]);
+        let same = |row: &&Arc<FileInput>| {
+            row.module == module
+                && row.text.same(&file.text)
+                && parsed.is_none_or(|parsed| {
+                    parsed.diags.is_empty() && row.parsed.tree.shares_layout(&parsed.tree)
+                })
+        };
+        let row = last.filter(same).cloned().unwrap_or_else(|| {
+            Arc::new(FileInput {
+                path: file.path.display().to_string(),
+                text: file.text.clone(),
+                parsed: parsed.cloned().unwrap_or_else(|| parse_module("")),
+                module,
+            })
+        });
+        let at = self.rows.len();
+        file.rows.push(at);
+        self.rows.push(row);
+        at
+    }
+
+    /// Load a module that a file writes, and those that it declares.
+    fn module(
+        &mut self,
+        writer: &mut Writer,
+        block: &Block,
+        child_dir: &Path,
+        module: ModuleInput,
+    ) -> io::Result<()> {
+        let file = module.physical_path.clone();
+        let logical = module.logical_path.clone();
         if logical.len() >= 256 {
             return Err(invalid("module nesting exceeds 255 levels"));
         }
         // the blocks of a module with a spec are paired, and reported, by
         // `mod.spec`; a plain module is declared once
-        if block.is_none() && !self.definitions.insert(logical.to_vec()) {
+        if module.block.is_none() && !self.definitions.insert(logical.clone()) {
             return Err(invalid(format!(
                 "module {} is declared twice",
                 logical.join("::")
             )));
         }
-        self.out
-            .source
-            .files
-            .push((file.display().to_string(), text.clone()));
-        let entry = self.out.modules.len();
-        let declared_in = self.declaring.take();
-        self.out.modules.push(ModuleInput {
-            logical_path: logical.to_vec(),
-            physical_path: file.to_path_buf(),
-            visibility,
-            declared_in,
-            block,
-        });
-        Ok(entry)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn items(
-        &mut self,
-        text: &proverb_syntax::SourceText,
-        parsed: &Parsed,
-        items: Node<'_>,
-        file: &Path,
-        child_dir: &Path,
-        logical: Vec<String>,
-        visibility: Vis,
-        include_diagnostics: bool,
-        block: Option<SpecBlock>,
-    ) -> io::Result<()> {
-        let entry = self.register(&logical, file, text, visibility, block)?;
-        let tree = parsed.tree.module_items(items);
-        if parsed.diags.is_empty() {
-            for modifier in tree.all().filter(|n| n.kind() == Kind::Vis) {
-                module_visibility(modifier, text, &logical, file)?;
-            }
-        }
-        self.out.parsed.push(Parsed {
-            tree,
-            diags: if include_diagnostics {
-                parsed.diags.clone()
-            } else {
-                vec![]
-            },
-            comments: vec![],
-            ordinals: parsed.ordinals.clone(),
-        });
-        if !parsed.diags.is_empty() {
-            return Ok(());
-        }
-        // Plain modules and specs first, so that an implementation is
-        // paired with a spec written after it.
-        let declarations = items
-            .children()
-            .filter(|n| matches!(n.kind(), Kind::ModItem | Kind::SpecModItem))
-            .chain(items.children().filter(|n| n.kind() == Kind::ImplModItem));
-        for declaration in declarations {
-            // the name is the last word before the body or `;`
-            let Some(name_node) = declaration
-                .children()
-                .filter(|n| n.kind() == Kind::Ident)
-                .last()
-            else {
-                continue;
-            };
-            let name = name_node.text(text);
-            let mut child = logical.clone();
-            child.push(name.into());
-            let visibility = declaration
-                .child(Kind::Vis)
-                .map(|modifier| module_visibility(modifier, text, &logical, file))
-                .transpose()?
-                .unwrap_or(Vis::File);
-            let path = path_attribute(declaration, text)?;
-            let body = declaration.child(Kind::ItemList);
-            let kind = match declaration.kind() {
-                Kind::SpecModItem => Some(BlockKind::Spec),
-                Kind::ImplModItem => Some(BlockKind::Implementation),
-                _ => None,
-            };
-            self.declaring = Some((entry, name_node.span()));
-            let mut block = kind.map(|kind| SpecBlock {
-                kind,
-                declared_in: entry,
-                name_at: name_node.span(),
-                unloaded: None,
-            });
-            if self.single_file && (path.is_some() || body.is_none()) {
+        let top = self.files[writer.file].logical == logical;
+        let entry = self.enter(writer, module, Some(&block.parsed));
+        for declared in &block.declares {
+            let name = &declared.name;
+            let child = child(&logical, name);
+            if self.single_file && (declared.path.is_some() || declared.inline.is_none()) {
                 return Err(invalid(format!(
                     "{}: module `{name}` would load another file, but a single-file package \
                      is one file; write `mod {name} {{ .. }}` here, or make it a package with \
@@ -582,114 +854,101 @@ impl Loader<'_> {
                     file.display()
                 )));
             }
-            if let Some(body) = body {
-                let dir = match path {
-                    Some(path) => {
-                        let base = if items.kind() == Kind::File {
-                            file.parent().expect("module file has a parent")
-                        } else {
-                            child_dir
+            // what `#[path]` is relative to
+            let base = match top {
+                true => file.parent().expect("module file has a parent"),
+                false => child_dir,
+            };
+            let (source, directory) = if let Some(path) = &declared.path {
+                let source = base.join(path);
+                match declared.inline {
+                    Some(_) => (None, source),
+                    None => {
+                        let missing = |error: io::Error| match error.kind() {
+                            ErrorKind::NotFound => {
+                                invalid(format!("module path does not exist: {}", source.display()))
+                            }
+                            _ => error,
                         };
-                        base.join(path)
-                    }
-                    None => child_dir.join(name),
-                };
-                if let Some(b) = &mut block {
-                    b.unloaded = self.pair(&child, b.kind, None);
-                    if b.unloaded.is_some() {
-                        self.unloaded(file, text, child, visibility, block);
-                        continue;
+                        let canonical = self.canonical(&source).map_err(missing)?;
+                        let directory = source.parent().expect("module file has a parent");
+                        (Some((canonical, source.clone())), directory.to_owned())
                     }
                 }
-                self.items(
-                    text, parsed, body, file, &dir, child, visibility, false, block,
-                )?;
-            } else if let Some(path) = path {
-                let dir = if items.kind() == Kind::File {
-                    file.parent().expect("module file has a parent")
-                } else {
-                    child_dir
-                };
-                let source = dir.join(path);
-                if let Err(error) = self.canonical_file(&source) {
-                    if error.kind() == ErrorKind::NotFound {
-                        return Err(invalid(format!(
-                            "module path does not exist: {}",
-                            source.display()
-                        )));
-                    }
-                    return Err(error);
-                }
-                if let Some(b) = &mut block {
-                    let canonical = self.canonical_file(&source)?;
-                    b.unloaded = self.pair(&child, b.kind, Some(canonical));
-                    if b.unloaded.is_some() {
-                        self.unloaded(file, text, child, visibility, block);
-                        continue;
-                    }
-                }
-                self.file(
-                    &source,
-                    source.parent().expect("module file has a parent"),
-                    child,
-                    visibility,
-                    block,
-                )?;
             } else {
-                let flat = child_dir.join(format!("{name}.prvb"));
-                let dir = child_dir.join(name);
-                let nested = dir.join("mod.prvb");
-                let exists = |path: &Path| {
-                    if self.embedded.is_none() {
-                        return path.try_exists();
-                    }
-                    match self.canonical_file(path) {
-                        Ok(_) => Ok(true),
-                        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
-                        Err(error) => Err(error),
+                let directory = child_dir.join(name);
+                let source = match declared.inline {
+                    Some(_) => None,
+                    None => {
+                        let source = self.beside(child_dir, &directory, name)?;
+                        Some((self.canonical(&source)?, source))
                     }
                 };
-                let source = match (exists(&flat)?, exists(&nested)?) {
-                    (true, false) => flat,
-                    (false, true) => nested,
-                    (false, false) => {
-                        return Err(invalid(format!(
-                            "module `{name}` has no source at {} or {}",
-                            flat.display(),
-                            nested.display()
-                        )));
-                    }
-                    (true, true) => {
-                        return Err(invalid(format!(
-                            "module `{name}` has two sources at {} and {}",
-                            flat.display(),
-                            nested.display()
-                        )));
-                    }
-                };
-                if let Some(b) = &mut block {
-                    let canonical = self.canonical_file(&source)?;
-                    b.unloaded = self.pair(&child, b.kind, Some(canonical));
-                    if b.unloaded.is_some() {
-                        self.unloaded(file, text, child, visibility, block);
-                        continue;
-                    }
-                }
-                self.file(&source, &dir, child, visibility, block)?;
+                (source, directory)
+            };
+            let block = declared.kind.map(|kind| SpecBlock {
+                kind,
+                declared_in: entry,
+                name_at: declared.name_at,
+                unloaded: self.pair(&child, kind, source.as_ref().map(|(at, _)| at)),
+            });
+            let unloaded = block.as_ref().is_some_and(|b| b.unloaded.is_some());
+            let (canonical, physical_path) = match source {
+                Some((canonical, source)) if !unloaded => (Some(canonical), source),
+                _ => (None, file.clone()),
+            };
+            let module = ModuleInput {
+                logical_path: child,
+                physical_path,
+                visibility: declared.visibility,
+                declared_in: Some((entry, declared.name_at)),
+                block,
+            };
+            if unloaded {
+                // An entry with no items, so that its declaration can be
+                // reported.
+                self.enter(writer, module, None);
+            } else if let Some(inline) = &declared.inline {
+                self.module(writer, inline, &directory, module)?;
+            } else {
+                let canonical = canonical.expect("a module has a source");
+                self.file(canonical, &directory, module)?;
             }
         }
-        Ok(())
+        match &block.error {
+            Some(error) => Err(invalid(error)),
+            None => Ok(()),
+        }
     }
-}
 
-impl Loader<'_> {
+    /// The one file that `mod name;` stands for.
+    fn beside(&mut self, child_dir: &Path, directory: &Path, name: &str) -> io::Result<PathBuf> {
+        let flat = child_dir.join(format!("{name}.prvb"));
+        let nested = directory.join("mod.prvb");
+        let found = (self.sources.exists(&flat)?, self.sources.exists(&nested)?);
+        match found {
+            (true, false) => Ok(flat),
+            (false, true) => Ok(nested),
+            (false, false) => Err(invalid(format!(
+                "module `{name}` has no source at {} or {}",
+                flat.display(),
+                nested.display()
+            ))),
+            (true, true) => Err(invalid(format!(
+                "module `{name}` has two sources at {} and {}",
+                flat.display(),
+                nested.display()
+            ))),
+        }
+    }
+
     /// Pair a block of a module with a spec with the blocks already loaded
     /// for it, and say why it is not loaded, if it is not (`mod.spec`).
     fn pair(
         &mut self,
         logical: &[String],
         kind: BlockKind,
-        loaded: Option<PathBuf>,
+        loaded: Option<&PathBuf>,
     ) -> Option<Unloaded> {
         let blocks = self.blocks.entry(logical.to_vec()).or_default();
         let unloaded = match kind {
@@ -701,9 +960,7 @@ impl Loader<'_> {
                     Some(_) if blocks.iter().any(|(k, _)| *k == BlockKind::Implementation) => {
                         Some(Unloaded::SecondImplementation)
                     }
-                    Some((_, spec_file))
-                        if loaded.is_some() && spec_file.as_ref() == loaded.as_ref() =>
-                    {
+                    Some((_, spec_file)) if loaded.is_some() && spec_file.as_ref() == loaded => {
                         Some(Unloaded::SameFile)
                     }
                     Some(_) => None,
@@ -711,39 +968,16 @@ impl Loader<'_> {
             }
         };
         if unloaded.is_none() {
-            blocks.push((kind, loaded));
+            blocks.push((kind, loaded.cloned()));
         }
         unloaded
     }
+}
 
-    /// An entry for a block whose items are not loaded, so that its
-    /// declaration can be reported.
-    fn unloaded(
-        &mut self,
-        file: &Path,
-        text: &str,
-        logical: Vec<String>,
-        visibility: Vis,
-        block: Option<SpecBlock>,
-    ) {
-        self.out
-            .source
-            .files
-            .push((file.display().to_string(), text.into()));
-        self.out.parsed.push(Parsed {
-            diags: vec![],
-            comments: vec![],
-            ..proverb_syntax::parse_module("")
-        });
-        let declared_in = block.as_ref().map(|b| (b.declared_in, b.name_at));
-        self.out.modules.push(ModuleInput {
-            logical_path: logical,
-            physical_path: file.to_path_buf(),
-            visibility,
-            declared_in,
-            block,
-        });
-    }
+/// The file whose modules are entered, and where the last load had them.
+struct Writer {
+    file: usize,
+    last: std::vec::IntoIter<usize>,
 }
 
 fn module_visibility(
@@ -751,20 +985,17 @@ fn module_visibility(
     text: &str,
     logical: &[String],
     file: &Path,
-) -> io::Result<Vis> {
+) -> Result<Vis, String> {
     Vis::in_module(modifier, text, logical).ok_or_else(|| {
-        invalid(format!(
+        format!(
             "{}: visibility restriction must name an ancestor: {}",
             file.display(),
             modifier.text(text)
-        ))
+        )
     })
 }
 
-fn path_attribute(
-    item: Node<'_>,
-    text: &proverb_syntax::SourceText,
-) -> io::Result<Option<PathBuf>> {
+fn path_attribute(item: Node<'_>, text: &SourceText) -> Result<Option<PathBuf>, String> {
     let mut path = None;
     for attr in item.children().filter(|n| n.kind() == Kind::Attr) {
         let parts = attr.children().collect::<Vec<_>>();
@@ -772,18 +1003,33 @@ fn path_attribute(
             continue;
         }
         let [_, eq, value] = parts.as_slice() else {
-            return Err(invalid("expected #[path = \"file\"]"));
+            return Err("expected #[path = \"file\"]".into());
         };
         if eq.kind() != Kind::Eq || value.kind() != Kind::Str || path.is_some() {
-            return Err(invalid("expected one path attribute with a string literal"));
+            return Err("expected one path attribute with a string literal".into());
         }
-        let value = PathBuf::from(decode_string(value.text(text)).map_err(invalid)?);
+        let value = PathBuf::from(decode_string(value.text(text))?);
         if value.is_absolute() {
-            return Err(invalid("a module path must be relative"));
+            return Err("a module path must be relative".into());
         }
         path = Some(value);
     }
     Ok(path)
+}
+
+/// Load the crate once.
+fn load(
+    package: PathBuf,
+    root: &Path,
+    name: &str,
+    cfg: &Configuration,
+    single_file: bool,
+    standard: bool,
+    sources: &mut dyn Sources,
+) -> io::Result<OrganizedCrate> {
+    let mut loader = Loader::new(sources, package, cfg, single_file, None);
+    loader.root(root)?;
+    Ok(OrganizedCrate::of(name, standard, loader.rows))
 }
 
 pub fn read_crate(
@@ -800,19 +1046,11 @@ pub fn read_crate_with_parser(
     root: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
+    parse: impl FnMut(&Path, &SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
-    load(
-        package.canonicalize()?,
-        root,
-        name,
-        None,
-        cfg,
-        &mut parse,
-        false,
-        None,
-        None,
-    )
+    let mut sources = FileSystem::new(parse);
+    let package = package.canonicalize()?;
+    load(package, root, name, cfg, false, false, &mut sources)
 }
 
 /// Read the one-file crate of a single-file package (`pkg.script`), whose
@@ -821,23 +1059,15 @@ pub fn read_script_with_parser(
     file: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
+    parse: impl FnMut(&Path, &SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     let file = file.canonicalize()?;
     let (Some(package), Some(root)) = (file.parent(), file.file_name()) else {
         return Err(invalid("a single-file package names a file"));
     };
-    load(
-        package.to_path_buf(),
-        Path::new(root),
-        name,
-        None,
-        cfg,
-        &mut parse,
-        true,
-        None,
-        None,
-    )
+    let (package, root) = (package.to_owned(), Path::new(root));
+    let mut sources = FileSystem::new(parse);
+    load(package, root, name, cfg, true, false, &mut sources)
 }
 
 /// Read a one-file crate named `name` from `text` alone, as a single-file
@@ -851,21 +1081,12 @@ pub fn read_embedded_script(
 ) -> io::Result<OrganizedCrate> {
     let package = PathBuf::from(name);
     let root = Path::new("main.prvb");
-    let embedded = BTreeMap::from([(package.join(root), text.to_string())]);
-    let mut out = load(
-        package,
-        root,
-        name,
-        Some(embedded),
-        cfg,
-        &mut |_, text| parse_module(text),
-        true,
-        None,
-        None,
-    )?;
+    let mut sources = Embedded {
+        texts: BTreeMap::from([(package.join(root), text.to_string())]),
+        parse: |_: &Path, text: &SourceText| parse_module(text),
+    };
     // read from memory, but not the library
-    out.source.standard = false;
-    Ok(out)
+    load(package, root, name, cfg, true, false, &mut sources)
 }
 
 /// Read a standard library from its source texts, given by path relative to
@@ -875,81 +1096,24 @@ pub fn read_embedded_script(
 pub(crate) fn read_embedded_standard(
     name: &str,
     package: PathBuf,
-    sources: Vec<(String, String)>,
+    texts: Vec<(String, String)>,
     parsed: Vec<Parsed>,
     cfg: &Configuration,
 ) -> io::Result<OrganizedCrate> {
-    let mut ready: BTreeMap<_, _> = sources
+    let mut ready: BTreeMap<_, _> = texts
         .iter()
         .map(|(path, _)| package.join(path))
         .zip(parsed)
         .collect();
-    let embedded = sources
-        .into_iter()
-        .map(|(path, text)| (package.join(path), text))
-        .collect();
-    load(
-        package,
-        Path::new("lib.prvb"),
-        name,
-        Some(embedded),
-        cfg,
-        &mut |path, text| ready.remove(path).unwrap_or_else(|| parse_module(text)),
-        false,
-        None,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn load<'a>(
-    package: PathBuf,
-    root: &Path,
-    name: &str,
-    embedded: Option<BTreeMap<PathBuf, String>>,
-    cfg: &'a Configuration,
-    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
-    single_file: bool,
-    mut projection: Option<&'a mut RootProjection>,
-    read: Option<SourceReader<'a>>,
-) -> io::Result<OrganizedCrate> {
-    let root = package.join(root);
-    let mut loader = Loader {
-        read,
-        prior_leaves: projection
-            .as_mut()
-            .map(|p| std::mem::take(&mut p.leaves))
-            .unwrap_or_default(),
-        projection,
-        package,
-        configuration: cfg,
-        out: OrganizedCrate {
-            source: PackageSource {
-                layout: Default::default(),
-                name: name.into(),
-                standard: embedded.is_some(),
-                shown_under: String::new(),
-                files: vec![],
-            },
-            parsed: vec![],
-            modules: vec![],
+    let mut sources = Embedded {
+        texts: texts
+            .into_iter()
+            .map(|(path, text)| (package.join(path), text))
+            .collect(),
+        parse: |path: &Path, text: &SourceText| {
+            ready.remove(path).unwrap_or_else(|| parse_module(text))
         },
-        embedded,
-        ancestors: vec![],
-        definitions: BTreeSet::new(),
-        blocks: BTreeMap::new(),
-        declaring: None,
-        texts: BTreeMap::new(),
-        parse,
-        single_file,
     };
-    loader.file(
-        &root,
-        root.parent()
-            .ok_or_else(|| invalid("crate root has no parent"))?,
-        vec![],
-        Vis::Public,
-        None,
-    )?;
-    Ok(loader.out)
+    let root = Path::new("lib.prvb");
+    load(package, root, name, cfg, false, true, &mut sources)
 }

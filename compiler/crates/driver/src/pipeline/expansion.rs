@@ -1,16 +1,19 @@
 //! Expand callback literals before a target is resolved. A session keeps the
 //! last expansion and follows edits that cannot change it.
-use super::{Options, ResolverInputs, Timings, callbacks};
+use super::{Options, Timings, callbacks};
 use crate::pipeline::{Failure, Result};
-use crate::testing::ReportWrapper;
+use crate::testing::FileWrappers;
+use proverb_resolve::Inputs;
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 mod splice;
 
 pub(super) enum Expanded {
     /// No callback literal is left to expand. The inputs are not resolved.
-    Ready(ResolverInputs),
+    Ready(Inputs),
     /// A callback is invalid. The diagnostics are in this resolution.
     Rejected(Box<proverb_resolve::Resolved>),
 }
@@ -24,31 +27,33 @@ pub(super) struct ExpansionSession(Option<Expansion>);
 
 #[derive(Clone)]
 struct Expansion {
-    from: ResolverInputs,
-    from_wrappers: Vec<Vec<ReportWrapper>>,
-    to: ResolverInputs,
-    to_wrappers: Vec<Vec<ReportWrapper>>,
+    from: Inputs,
+    from_wrappers: Arc<Vec<FileWrappers>>,
+    to: Inputs,
+    to_wrappers: Arc<Vec<FileWrappers>>,
     trace: Trace,
 }
+
+/// Where each declaration of a file that was rewritten started and where it
+/// starts now, and last where its source ended. The generated items follow.
+type Places = Arc<Vec<(u32, u32)>>;
 
 /// What an edit is compared with, to tell that it leaves an expansion alone.
 #[derive(Clone, Default)]
 pub(super) struct Trace {
-    /// For each file that was rewritten, where each of its declarations
-    /// started and where it starts now, and last where its source ended.
-    /// The generated items follow.
-    places: Vec<Option<Vec<(u32, u32)>>>,
+    /// Those of each file that was rewritten.
+    places: Vec<Option<Places>>,
     /// The names of functions whose callers are rewritten with them, or
     /// whose bodies are copied.
-    names: HashSet<String>,
+    names: Arc<HashSet<String>>,
     /// What each import alias can stand for, by the names in its path.
-    aliases: HashMap<String, HashSet<String>>,
+    aliases: Arc<HashMap<String, HashSet<String>>>,
 }
 
 impl Trace {
     pub(super) fn name(&mut self, name: &str) {
         if !self.names.contains(name) {
-            self.names.insert(name.to_owned());
+            Arc::make_mut(&mut self.names).insert(name.to_owned());
         }
     }
 
@@ -65,7 +70,8 @@ impl Trace {
     }
 
     /// Record the import aliases of a file.
-    fn alias(&mut self, parsed: &Parsed, text: &SourceText) {
+    fn alias(&mut self, file: &FileInput) {
+        let (parsed, text) = (&file.parsed, &file.text);
         let uses = parsed.tree.root().children();
         let uses = uses.filter(|n| n.kind() == Kind::UseItem);
         let renames = |n: &Node<'_>| n.kind() == Kind::UseTree && n.child(Kind::As).is_some();
@@ -73,7 +79,8 @@ impl Trace {
             let names = tree.children().filter(|n| n.kind() == Kind::Ident);
             let mut names = names.map(|n| n.text(text).to_owned()).collect::<Vec<_>>();
             if let Some(alias) = names.pop() {
-                self.aliases.entry(alias).or_default().extend(names);
+                let aliases = Arc::make_mut(&mut self.aliases);
+                aliases.entry(alias).or_default().extend(names);
             }
         }
     }
@@ -86,13 +93,15 @@ impl Trace {
         self.places[slot].get_or_insert_with(|| {
             let items = tree.root().children().flat_map(splice::declarations);
             let starts = items.map(|n| n.span().start).chain([len as u32]);
-            starts.map(|at| (at, at)).collect()
+            Arc::new(starts.map(|at| (at, at)).collect())
         });
     }
 
     pub(super) fn moved(&mut self, slot: usize, translate: &dyn Fn(u32) -> u32) {
-        for (_, at) in self.places[slot].iter_mut().flatten() {
-            *at = translate(*at);
+        if let Some(places) = &mut self.places[slot] {
+            for (_, at) in Arc::make_mut(places) {
+                *at = translate(*at);
+            }
         }
     }
 
@@ -131,42 +140,51 @@ struct Edited<'a> {
     changes: splice::Changes<'a>,
 }
 
-/// One file of the next expansion.
-struct Update {
-    slot: usize,
-    parsed: Parsed,
-    text: SourceText,
-    wrappers: Vec<ReportWrapper>,
-    places: Option<Vec<(u32, u32)>>,
+/// What an edit makes of the last expansion.
+#[derive(Default)]
+struct Step {
+    /// The files that are other ones, by their slots. None for one that no
+    /// expansion rewrites: it is as in the source.
+    files: Vec<(usize, Option<Rewritten>)>,
+    /// Those of them in which declarations changed.
+    declared: Vec<usize>,
 }
 
-impl ResolverInputs {
-    fn texts(&self) -> impl Iterator<Item = &SourceText> {
-        let files = self.sources.iter().flat_map(|s| &s.files);
-        files.map(|(_, text)| text)
+struct Rewritten {
+    parsed: Parsed,
+    text: SourceText,
+    wrappers: FileWrappers,
+    places: Places,
+}
+
+impl<'a> From<&'a Arc<FileInput>> for splice::File<'a> {
+    fn from(file: &'a Arc<FileInput>) -> Self {
+        let (parsed, text) = (&file.parsed, &file.text);
+        Self { parsed, text }
     }
 }
 
 impl Expansion {
     /// Follow edits to the inputs. A function that writes a callback comes
     /// back as it is in the source, for another expansion of the result.
-    fn advance(&self, inputs: &ResolverInputs, wrappers: &[Vec<ReportWrapper>]) -> Option<Self> {
-        if !self.from.same_packages(inputs) {
+    fn follow(&self, inputs: &Inputs, wrappers: &[FileWrappers]) -> Option<Step> {
+        if !self.from.same_places(inputs) || self.from_wrappers.len() != wrappers.len() {
             return None;
         }
-        let mut updates = Vec::new();
+        let mut step = Step::default();
         let mut changed = Vec::new();
-        let texts = self.from.texts().zip(inputs.texts()).zip(self.to.texts());
-        for (slot, ((old_text, new_text), to_text)) in texts.enumerate() {
-            let (old, new) = (&self.from.parsed[slot], &inputs.parsed[slot]);
-            if old_text == new_text && same_parse(old, new) {
+        for (slot, (old, new)) in self.from.files.iter().zip(&*inputs.files).enumerate() {
+            if Arc::ptr_eq(old, new) || old.text == new.text && same_parse(&old.parsed, &new.parsed)
+            {
+                if self.from_wrappers.get(slot) != wrappers.get(slot) {
+                    return None;
+                }
                 continue;
             }
-            let file = |parsed, text| splice::File { parsed, text };
-            let to = file(&self.to.parsed[slot], to_text);
-            let (old, new) = (file(old, old_text), file(new, new_text));
-            if let Some(update) = self.edit(slot, old, new, to.text, wrappers) {
-                updates.push(update);
+            let to = splice::File::from(&self.to.files[slot]);
+            let (old, new) = (splice::File::from(old), splice::File::from(new));
+            if let Some(file) = self.edit(slot, old, new, to.text) {
+                step.files.push((slot, file));
                 continue;
             }
             changed.push(Edited {
@@ -177,60 +195,70 @@ impl Expansion {
                 changes: splice::Changes::between(&self.trace, old, new)?,
             });
         }
-        if !self.unread(inputs, &changed)? {
+        if !changed.is_empty() && !self.unread(inputs, &changed)? {
             return None;
         }
         for file in &changed {
-            let (slot, new) = (file.slot, file.new);
-            let wrappers = wrappers.get(slot).map_or(&[][..], Vec::as_slice);
-            let places = self.trace.places.get(slot).and_then(Option::as_ref);
-            updates.push(match places {
-                Some(places) => splice::splice(file, places, wrappers)?,
-                None => Update {
-                    slot,
-                    parsed: new.parsed.clone(),
-                    text: new.text.clone(),
-                    wrappers: wrappers.to_vec(),
-                    places: None,
-                },
-            });
-        }
-        let mut next = self.clone();
-        for file in &changed {
-            next.trace.alias(file.new.parsed, file.new.text);
-        }
-        (next.from, next.from_wrappers) = (inputs.clone(), wrappers.to_vec());
-        next.to.organization.clone_from(&inputs.organization);
-        updates.sort_unstable_by_key(|u| u.slot);
-        let mut updates = updates.into_iter().peekable();
-        let ResolverInputs {
-            sources, parsed, ..
-        } = &mut next.to;
-        let texts = sources.iter_mut().flat_map(|s| &mut s.files);
-        for (slot, (_, text)) in texts.enumerate() {
-            let Some(update) = updates.next_if(|u| u.slot == slot) else {
-                continue;
+            let wrappers = wrappers.get(file.slot).map_or(&[][..], |file| file);
+            let places = self.trace.places.get(file.slot).and_then(Option::as_ref);
+            let rewritten = match places {
+                Some(places) => Some(splice::splice(file, places, wrappers)?),
+                None => None,
             };
-            (parsed[slot], *text) = (update.parsed, update.text);
-            if let Some(wrappers) = next.to_wrappers.get_mut(slot) {
-                *wrappers = update.wrappers;
-            }
-            if let Some(places) = next.trace.places.get_mut(slot) {
-                *places = update.places;
+            step.files.push((file.slot, rewritten));
+            step.declared.push(file.slot);
+        }
+        Some(step)
+    }
+
+    /// Whether a function that writes a callback is back.
+    fn is_open(&self, inputs: &Inputs, step: &Step) -> bool {
+        step.files.iter().any(|(slot, file)| match file {
+            Some(file) => file.parsed.tree.has_callbacks(),
+            None => inputs.files[*slot].parsed.tree.has_callbacks(),
+        })
+    }
+
+    fn take(&mut self, step: Step, inputs: &Inputs, wrappers: &Arc<Vec<FileWrappers>>) {
+        for slot in step.declared {
+            self.trace.alias(&inputs.files[slot]);
+        }
+        let to = Arc::make_mut(&mut self.to.files).as_mut_slice();
+        for (slot, (old, new)) in self.from.files.iter().zip(&*inputs.files).enumerate() {
+            if Arc::ptr_eq(old, new) {
+            } else if self.trace.places.get(slot).is_none_or(Option::is_none) {
+                to[slot] = new.clone();
+            } else if old.module != new.module {
+                Arc::make_mut(&mut to[slot]).module = new.module.clone();
             }
         }
-        Some(next)
+        if !step.files.is_empty() && !wrappers.is_empty() {
+            let to = Arc::make_mut(&mut self.to_wrappers).as_mut_slice();
+            for (slot, file) in &step.files {
+                to[*slot] = match file {
+                    Some(file) => file.wrappers.clone(),
+                    None => wrappers[*slot].clone(),
+                };
+            }
+        }
+        for (slot, file) in step.files {
+            let Some(file) = file else { continue };
+            let row = Arc::make_mut(&mut to[slot]);
+            (row.parsed, row.text) = (file.parsed, file.text);
+            self.trace.places[slot] = Some(file.places);
+        }
+        (self.from, self.from_wrappers) = (inputs.clone(), wrappers.clone());
     }
 
     /// Whether no function that expansion reads names anything that changed.
-    fn unread(&self, inputs: &ResolverInputs, changed: &[Edited<'_>]) -> Option<bool> {
+    fn unread(&self, inputs: &Inputs, changed: &[Edited<'_>]) -> Option<bool> {
         let names: HashSet<&str> = (changed.iter())
             .flat_map(|file| file.changes.names.iter().copied())
             .collect();
         let part = |c: char| c.is_alphanumeric() || c == '_';
-        for (slot, source) in inputs.texts().enumerate() {
+        for (slot, file) in inputs.files.iter().enumerate() {
+            let (source, tree) = (&file.text, &file.parsed.tree);
             let text: &str = source;
-            let tree = &inputs.parsed[slot].tree;
             let written = changed.iter().find(|file| file.slot == slot);
             for name in &names {
                 for (at, _) in text.match_indices(name) {
@@ -270,8 +298,7 @@ impl Expansion {
         old: splice::File<'_>,
         new: splice::File<'_>,
         to_text: &SourceText,
-        wrappers: &[Vec<ReportWrapper>],
-    ) -> Option<Update> {
+    ) -> Option<Option<Rewritten>> {
         let (old, old_text) = (old.parsed, old.text);
         let (new, new_text) = (new.parsed, new.text);
         let edit = new_text.change_since(old_text)?;
@@ -291,15 +318,9 @@ impl Expansion {
             return None;
         }
         let Some(places) = self.trace.places.get(slot).and_then(Option::as_ref) else {
-            return Some(Update {
-                slot,
-                parsed: new.clone(),
-                text: new_text.clone(),
-                wrappers: wrappers.get(slot).cloned().unwrap_or_default(),
-                places: None,
-            });
+            return Some(None);
         };
-        let mut to = self.to.parsed[slot].clone();
+        let mut to = self.to.files[slot].parsed.clone();
         let mut wrappers = self.to_wrappers.get(slot).cloned().unwrap_or_default();
         let mut places = places.clone();
         let next = places.partition_point(|&(start, _)| start <= at);
@@ -326,27 +347,28 @@ impl Expansion {
                 }
             };
             let body = tree.body_since(&to.tree);
-            for wrapper in &mut wrappers {
-                wrapper.project(token, body);
+            if !wrappers.is_empty() {
+                for wrapper in Arc::make_mut(&mut wrappers) {
+                    wrapper.project(token, body);
+                }
             }
             if let Some(ordinals) = &mut to.ordinals {
-                for (start, _) in std::sync::Arc::make_mut(ordinals) {
+                for (start, _) in Arc::make_mut(ordinals) {
                     *start = token.span(proverb_syntax::Span::new(*start, *start)).start;
                 }
             }
             to.tree = tree;
-            for (from, to) in &mut places[next..] {
+            for (from, to) in &mut Arc::make_mut(&mut places)[next..] {
                 *from = u32::try_from(i64::from(*from) + grown).ok()?;
                 *to = u32::try_from(i64::from(*to) + grown).ok()?;
             }
         }
-        Some(Update {
-            slot,
+        Some(Some(Rewritten {
             parsed: to,
             text,
             wrappers,
-            places: Some(places),
-        })
+            places,
+        }))
     }
 }
 
@@ -357,104 +379,67 @@ fn same_parse(a: &Parsed, b: &Parsed) -> bool {
         && b.diags.is_empty()
 }
 
-impl ResolverInputs {
-    /// Whether the packages have the same files, modules and edges. Where a
-    /// module is declared may have moved.
-    fn same_packages(&self, other: &Self) -> bool {
-        use proverb_resolve::package::Layout;
-        self.sources.len() == other.sources.len()
-            && self.parsed.len() == other.parsed.len()
-            && self.edges == other.edges
-            && self.organization.len() == other.organization.len()
-            && (self.organization.iter().zip(&other.organization)).all(|(a, b)| match (a, b) {
-                (Some(a), Some(b)) => a.same_place(b),
-                (a, b) => a.is_none() && b.is_none(),
-            })
-            && self.sources.iter().zip(&other.sources).all(|(a, b)| {
-                matches!((&a.layout, &b.layout), (Layout::Root, Layout::Root))
-                    && a.name == b.name
-                    && a.standard == b.standard
-                    && a.shown_under == b.shown_under
-                    && a.files.len() == b.files.len()
-                    && (a.files.iter().zip(&b.files)).all(|((a, _), (b, _))| a == b)
-            })
-    }
-
-    /// Whether every file, module and edge is the one `other` has. An
-    /// unedited file normally shares its text and tree with the last request.
-    fn same(&self, other: &Self) -> bool {
-        let texts = |inputs: &Self| {
-            let files = inputs.sources.iter().flat_map(|s| &s.files);
-            files.map(|(_, text)| text.clone()).collect::<Vec<_>>()
-        };
-        self.same_packages(other)
-            && self.organization == other.organization
-            && texts(self) == texts(other)
-            && (self.parsed.iter().zip(&other.parsed)).all(|(a, b)| same_parse(a, b))
-    }
-}
-
 impl ExpansionSession {
     /// Expand beside the shipped library, or follow the last expansion.
     pub(super) fn expand(
         &mut self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        inputs: ResolverInputs,
-        wrappers: &mut Vec<Vec<ReportWrapper>>,
+        inputs: Inputs,
+        wrappers: &mut Arc<Vec<FileWrappers>>,
         timings: &mut Timings,
     ) -> Result<Expanded> {
-        if !requires_expansion(&inputs.parsed) {
+        if !requires_expansion(&inputs.files) {
             self.0 = None;
             return Ok(Expanded::Ready(inputs));
         }
-        let last = self.0.as_ref().and_then(|last| {
-            if last.from_wrappers == *wrappers && last.from.same(&inputs) {
-                return Some(last.clone());
-            }
-            last.advance(&inputs, wrappers)
-        });
-        if let Some(mut last) = last {
+        if let Some(last) = &mut self.0
+            && let Some(step) = last.follow(&inputs, wrappers)
+        {
             // Only the functions that changed have callbacks left. The rest
             // is as a whole expansion of the new inputs would leave it.
-            let whole = !requires_expansion(&last.to.parsed);
-            timings.reuse("callback-expansion", 1, usize::from(!whole));
-            if !whole {
+            let open = last.is_open(&inputs, &step);
+            timings.reuse("callback-expansion", 1, usize::from(open));
+            if open {
+                let mut next = last.clone();
+                next.take(step, &inputs, wrappers);
                 let expanded = expand_callbacks(
                     options,
                     Some(prefix),
-                    last.to,
-                    &mut last.to_wrappers,
-                    &mut last.trace,
+                    next.to.clone(),
+                    Arc::make_mut(&mut next.to_wrappers).as_mut_slice(),
+                    &mut next.trace,
                 )?;
                 match expanded {
-                    Expanded::Ready(to) if !requires_expansion(&to.parsed) => last.to = to,
+                    Expanded::Ready(to) if !requires_expansion(&to.files) => next.to = to,
                     // The callback is not valid yet. A later edit of it
                     // follows the last expansion that was complete.
                     expanded => {
-                        *wrappers = last.to_wrappers;
+                        *wrappers = next.to_wrappers;
                         return Ok(expanded);
                     }
                 }
+                *last = next;
+            } else {
+                last.take(step, &inputs, wrappers);
             }
             // Debug builds repeat every expansion that they reuse.
             if options.verify_incremental || cfg!(debug_assertions) {
-                last.verify(options, prefix, inputs, wrappers.clone())?;
+                last.verify(options, prefix, inputs, wrappers.to_vec())?;
             }
             wrappers.clone_from(&last.to_wrappers);
-            let inputs = last.to.clone();
-            self.0 = Some(last);
-            return Ok(Expanded::Ready(inputs));
+            return Ok(Expanded::Ready(last.to.clone()));
         }
         timings.reuse("callback-expansion", 0, 1);
         let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
         let mut trace = Trace::default();
-        let expanded = expand_callbacks(options, Some(prefix), inputs, wrappers, &mut trace)?;
+        let bridges = Arc::make_mut(wrappers).as_mut_slice();
+        let expanded = expand_callbacks(options, Some(prefix), inputs, bridges, &mut trace)?;
         if let Expanded::Ready(to) = &expanded
-            && !requires_expansion(&to.parsed)
+            && !requires_expansion(&to.files)
         {
-            for (parsed, text) in from.parsed.iter().zip(from.texts()) {
-                trace.alias(parsed, text);
+            for file in &*from.files {
+                trace.alias(file);
             }
             self.0 = Some(Expansion {
                 from,
@@ -473,8 +458,8 @@ impl Expansion {
         &self,
         options: &Options,
         prefix: &proverb_sysroot::Prefix,
-        inputs: ResolverInputs,
-        mut wrappers: Vec<Vec<ReportWrapper>>,
+        inputs: Inputs,
+        mut wrappers: Vec<FileWrappers>,
     ) -> Result<()> {
         let trace = &mut Trace::default();
         let fresh = expand_callbacks(options, Some(prefix), inputs, &mut wrappers, trace)?;
@@ -482,12 +467,12 @@ impl Expansion {
         let Expanded::Ready(fresh) = fresh else {
             return Err(Failure::mismatch("callback expansion"));
         };
-        if requires_expansion(&fresh.parsed) {
+        if requires_expansion(&fresh.files) {
             return Ok(());
         }
-        let same = wrappers == self.to_wrappers
-            && (fresh.texts().zip(self.to.texts()).enumerate()).all(|(slot, texts)| {
-                let parsed = (&fresh.parsed[slot], &self.to.parsed[slot]);
+        let same = wrappers == *self.to_wrappers
+            && (fresh.files.iter().zip(&*self.to.files).enumerate()).all(|(slot, (a, b))| {
+                let (texts, parsed) = ((&a.text, &b.text), (&a.parsed, &b.parsed));
                 let source = |trace: &Trace| {
                     let places = trace.places.get(slot).and_then(Option::as_ref);
                     places.map(|places| places.last().map_or(0, |&(_, end)| end))
@@ -534,8 +519,8 @@ fn outline<'a>(parsed: &Parsed, text: &'a SourceText, end: u32) -> impl PartialE
     (&text[0..end as usize], source, generated)
 }
 
-fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
-    parsed.iter().any(|p| p.tree.has_callbacks())
+fn requires_expansion(files: &[Arc<FileInput>]) -> bool {
+    files.iter().any(|file| file.parsed.tree.has_callbacks())
 }
 
 /// Lower callback literals of packages with manifests to ordinary items,
@@ -543,29 +528,23 @@ fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
 pub(super) fn expand_callbacks(
     options: &Options,
     prefix: Option<&proverb_sysroot::Prefix>,
-    mut inputs: ResolverInputs,
-    wrappers: &mut [Vec<ReportWrapper>],
+    mut inputs: Inputs,
+    wrappers: &mut [FileWrappers],
     trace: &mut Trace,
 ) -> Result<Expanded> {
-    let clients = inputs.parsed.len();
-    let packages = inputs.sources.len();
+    let clients = inputs.files.len();
     if prefix.is_none() {
-        super::add_manifest_std(
-            options,
-            &mut inputs.sources,
-            &mut inputs.parsed,
-            &mut inputs.organization,
-        )?;
+        super::add_manifest_std(options, &mut inputs)?;
     }
     // Infer contextual callback signatures from ordinary calls. This pass
     // never admits code. Resolve and check the expanded package as usual.
     // An earlier callback may determine the input of a later one through
     // an associated output. Bindings and closure-typed parameters acquire
     // their call signatures before the literals become concrete records.
-    let first = inputs.parsed.len() - clients;
-    let first_package = inputs.sources.len() - packages;
-    while requires_expansion(&inputs.parsed[first..]) {
-        let mut provisional = inputs.clone().resolve(prefix, options.threads);
+    let first = inputs.files.len() - clients;
+    while requires_expansion(&inputs.files[first..]) {
+        let std = prefix.map(|p| &p.resolved);
+        let mut provisional = inputs.clone().resolve(std, options.threads);
         if provisional.errors() != 0 {
             break;
         }
@@ -587,14 +566,8 @@ pub(super) fn expand_callbacks(
             checked: &checked,
             names: &names,
         };
-        if !callbacks::lower(
-            round,
-            &mut inputs.sources[first_package..],
-            &mut inputs.parsed[first..],
-            wrappers,
-            immediate,
-            trace,
-        ) {
+        let files = Arc::make_mut(&mut inputs.files).as_mut_slice();
+        if !callbacks::lower(round, &mut files[first..], wrappers, immediate, trace) {
             break;
         }
     }

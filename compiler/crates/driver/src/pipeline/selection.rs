@@ -1,7 +1,9 @@
 //! The linked runner depends on the spelling of every selected item.
 //! Keep that key identical for live and one-shot builds. A shared layout
 //! certifies structure only, so also compare the exact covered bytes.
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::{SourceText, Span, Tree};
+use std::sync::Arc;
 
 const GROUP: usize = 128;
 
@@ -43,6 +45,8 @@ impl Group {
 
 #[derive(Default)]
 pub(super) struct SelectedFile {
+    /// the file, and the key of all that it says
+    last: Option<(Arc<FileInput>, blake3::Hash)>,
     layout: Option<Tree>,
     source: SourceText,
     groups: Vec<Group>,
@@ -53,12 +57,31 @@ impl SelectedFile {
         self.groups.len()
     }
 
-    pub(super) fn update(
-        &mut self,
-        tree: &Tree,
-        text: &SourceText,
-        output: &mut blake3::Hasher,
-    ) -> usize {
+    /// The key of the next revision, and how many groups were read for it.
+    pub(super) fn update(&mut self, file: &Arc<FileInput>) -> (blake3::Hash, usize) {
+        if let Some((last, key)) = &self.last
+            && Arc::ptr_eq(last, file)
+        {
+            return (*key, 0);
+        }
+        let mut hash = blake3::Hasher::new();
+        let module = &file.module;
+        crate::cache::encode(
+            &mut hash,
+            &(
+                &file.path,
+                &module.logical_path,
+                module.physical_path.as_os_str().as_encoded_bytes(),
+                format_args!("{:?}", module.visibility).to_string(),
+            ),
+        );
+        let reads = self.regroup(&file.parsed.tree, &file.text, &mut hash);
+        let key = hash.finalize();
+        self.last = Some((file.clone(), key));
+        (key, reads)
+    }
+
+    fn regroup(&mut self, tree: &Tree, text: &SourceText, output: &mut blake3::Hasher) -> usize {
         let body = self.layout.as_ref().and_then(|old| tree.body_since(old));
         let edit = self
             .layout
@@ -132,7 +155,7 @@ mod tests {
         let mut source = SourceText::from(text.clone());
         let mut parsed = parse_module(&text);
         let mut selected = SelectedFile::default();
-        selected.update(&parsed.tree, &source, &mut blake3::Hasher::new());
+        selected.regroup(&parsed.tree, &source, &mut blake3::Hasher::new());
         for (old, new) in [
             ("8u32", "S::b()"),
             ("299u32", "7u32"),
@@ -145,9 +168,9 @@ mod tests {
             parsed = proverb_syntax::reparse_revision(&source, &parsed, &changed).unwrap();
             text.replace_range(range, new);
             let mut warm = blake3::Hasher::new();
-            assert_eq!(selected.update(&parsed.tree, &changed, &mut warm), 1);
+            assert_eq!(selected.regroup(&parsed.tree, &changed, &mut warm), 1);
             let mut fresh = blake3::Hasher::new();
-            SelectedFile::default().update(
+            SelectedFile::default().regroup(
                 &parse_module(&text).tree,
                 &text.clone().into(),
                 &mut fresh,
@@ -167,7 +190,7 @@ mod tests {
         let mut index = SelectedFile::default();
         let mut initial = blake3::Hasher::new();
         assert_eq!(
-            index.update(&parsed.tree, &before.clone().into(), &mut initial),
+            index.regroup(&parsed.tree, &before.clone().into(), &mut initial),
             3
         );
         let mut prior = initial.finalize();
@@ -189,11 +212,11 @@ mod tests {
             }
             let mut warm = blake3::Hasher::new();
             assert_eq!(
-                index.update(&parsed.tree, &before.clone().into(), &mut warm),
+                index.regroup(&parsed.tree, &before.clone().into(), &mut warm),
                 reads
             );
             let mut fresh = blake3::Hasher::new();
-            SelectedFile::default().update(
+            SelectedFile::default().regroup(
                 &parse_module(&before).tree,
                 &before.clone().into(),
                 &mut fresh,

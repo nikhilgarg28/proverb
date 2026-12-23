@@ -126,7 +126,7 @@ type FileItems = Vec<(usize, Vec<ItemId>)>;
 
 /// The last revision, less what an edit changes in place.
 pub(super) struct Last<'a> {
-    pub(super) sources: &'a [Source],
+    pub(super) sources: &'a [Arc<Source>],
     pub(super) items: &'a [Vec<ItemId>],
     pub(super) import_uses: &'a [u32],
     pub(super) names: &'a [FileNames],
@@ -138,7 +138,7 @@ pub(super) struct Edit<'a> {
     world: &'a mut World,
     first: usize,
     last: Last<'a>,
-    given: &'a [Source],
+    given: &'a [Arc<Source>],
     threads: usize,
     /// Where the declaration of each item stood when its row was written.
     anchors: Arc<Vec<u32>>,
@@ -174,7 +174,7 @@ impl<'a> Edit<'a> {
     pub(super) fn new(
         world: &'a mut World,
         last: Last<'a>,
-        given: &'a [Source],
+        given: &'a [Arc<Source>],
         anchors: Arc<Vec<u32>>,
         threads: usize,
     ) -> Self {

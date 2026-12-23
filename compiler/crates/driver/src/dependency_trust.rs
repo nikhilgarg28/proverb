@@ -3,10 +3,10 @@
 use crate::manifest::Resolution;
 use crate::package_graph::Reachable;
 use crate::pipeline::{Failure, Result};
-use proverb_resolve::organization::OrganizedCrate;
-use proverb_syntax::{Kind, Parsed, SourceText};
+use proverb_resolve::organization::FileInput;
+use proverb_syntax::Kind;
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub struct Declaration {
@@ -15,22 +15,15 @@ pub struct Declaration {
 }
 
 impl Declaration {
-    pub fn first(input: &OrganizedCrate) -> Option<Self> {
-        let texts = input.source.files.iter();
-        let mut files = input.parsed.iter().zip(texts).zip(&input.modules);
-        files
-            .find_map(|((parsed, (_, text)), module)| Self::of(&module.physical_path, text, parsed))
-    }
-
     /// The first one in a file.
-    pub fn of(file: &Path, text: &SourceText, parsed: &Parsed) -> Option<Self> {
-        parsed.tree.all().find_map(|node| {
+    pub fn of(file: &FileInput) -> Option<Self> {
+        file.parsed.tree.all().find_map(|node| {
             if node.kind() != Kind::FnItem || node.child(Kind::TrustedNote).is_none() {
                 return None;
             }
             Some(Self {
-                function: node.child(Kind::Ident)?.text(text).into(),
-                file: file.to_owned(),
+                function: node.child(Kind::Ident)?.text(&file.text).into(),
+                file: file.module.physical_path.clone(),
             })
         })
     }

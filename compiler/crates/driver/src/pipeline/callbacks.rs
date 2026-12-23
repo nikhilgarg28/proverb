@@ -1,8 +1,9 @@
 //! Expand callback literals using provisional
 //! type information. Only the second, ordinary check can admit generated code.
-use proverb_resolve::{Def, FileId, PackageSource, Resolved, captures};
+use proverb_resolve::organization::FileInput;
+use proverb_resolve::{Def, FileId, Resolved, captures};
 use proverb_syntax::{
-    Kind as K, Node, Parsed,
+    Kind as K, Node,
     diag::Invented,
     expansion::{Input, Tokens, expand_expressions},
     quote,
@@ -11,6 +12,7 @@ use proverb_types::{
     Body, BodyCall, Checked, FnId, FnSig, Generic, GenericKind, Kind, Mode, Sigs, View,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub(super) mod diagnostics;
 pub(super) mod immediate;
@@ -910,9 +912,8 @@ pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnI
 /// reads a function that the round also changes.
 pub(super) fn lower(
     round: Round<'_>,
-    sources: &mut [PackageSource],
-    parsed: &mut [Parsed],
-    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
+    files: &mut [Arc<FileInput>],
+    wrappers: &mut [crate::testing::FileWrappers],
     immediate: Vec<immediate::Expansion>,
     trace: &mut super::expansion::Trace,
 ) -> bool {
@@ -920,11 +921,11 @@ pub(super) fn lower(
         resolved, checked, ..
     } = round;
     let mut changed = false;
-    let start = resolved.world.files.len() - parsed.len();
+    let start = resolved.world.files.len() - files.len();
     let slot = |file: FileId| file.0 as usize - start;
     let readers =
         || bodies(checked).filter(|(_, f, _)| f.file.0 as usize >= start && !f.logic && !f.erase);
-    let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
+    let mut edits: Vec<Vec<Edit>> = (0..files.len()).map(|_| Vec::new()).collect();
     let mut busy = HashSet::new();
     for (id, f, body) in readers() {
         let tree = &resolved.world.file(f.file).parsed.tree;
@@ -1003,15 +1004,14 @@ pub(super) fn lower(
             }
         }
     }
-    let files = sources.iter_mut().flat_map(|s| s.files.iter_mut());
-    for (slot, ((p, (_, text)), changes)) in parsed.iter_mut().zip(files).zip(edits).enumerate() {
+    for (slot, (file, changes)) in files.iter_mut().zip(edits).enumerate() {
         // Expand inner callbacks before wrapping a call that contains them.
         let mut changes = changes;
         changes.sort_by_key(|e| e.0);
         let mut next = u32::MAX;
         changes.reverse();
         changes.retain(|e| {
-            if p.tree.node(e.0).end_index() > next {
+            if file.parsed.tree.node(e.0).end_index() > next {
                 return false;
             }
             next = e.0;
@@ -1021,12 +1021,13 @@ pub(super) fn lower(
         if changes.is_empty() {
             continue;
         }
-        trace.begin(slot, &p.tree, text.len());
+        trace.begin(slot, &file.parsed.tree, file.text.len());
+        let FileInput { parsed, text, .. } = Arc::make_mut(file);
         let file = (start + slot) as u32;
-        changed |= expand_expressions(p, text, file, changes, |indices, translate| {
+        changed |= expand_expressions(parsed, text, file, changes, |indices, translate| {
             trace.moved(slot, translate);
             if let Some(tests) = wrappers.get_mut(slot) {
-                for test in tests {
+                for test in Arc::make_mut(tests) {
                     test.remap(indices, translate);
                 }
             }

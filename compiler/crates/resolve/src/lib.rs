@@ -15,6 +15,8 @@ pub mod codes;
 mod comparison_derives;
 mod exposure;
 mod image;
+mod inputs;
+pub use inputs::{CrateInput, Inputs};
 mod uses;
 pub use uses::Uses;
 mod imports;

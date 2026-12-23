@@ -1,0 +1,286 @@
+//! The texts and the trees of a session's files, for all of its targets.
+use super::Timings;
+use super::disk::{Paths, Seen};
+use crate::restart::archive::Archive;
+use proverb_resolve::organization::Sources;
+use proverb_syntax::{Parsed, SourceText};
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Raw parses have no target configuration, ordinals or generated wrappers.
+/// During a pinned edit the test frontend consults the source archive while
+/// production publishes its base. Never hold this lock across a worker join.
+#[derive(Default, Clone)]
+pub(crate) struct ModuleParses(Arc<Mutex<ModuleInputs>>);
+
+#[derive(Default)]
+struct ModuleInputs {
+    archives: Vec<(Arc<Archive>, Vec<SourceText>)>,
+    pinned: Option<Arc<SourceEdit>>,
+    base: Option<String>,
+    paths: Paths,
+    /// The files that the last request read, by their paths without links.
+    modules: HashMap<PathBuf, Module>,
+    // Set only for the current request. The next plain run reloads disk.
+    edit: Option<(PathBuf, SourceText)>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SourceEdit {
+    pub base: usize,
+    pub snapshot: Option<String>,
+    pub path: PathBuf,
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+}
+
+struct Module {
+    /// How the file was when it was read. None for a text from elsewhere.
+    seen: Option<Seen>,
+    text: SourceText,
+    /// the tree of `text`, once somebody asked for it
+    parsed: Option<Parsed>,
+    /// The last revision without errors. The next one is read as an edit
+    /// of it.
+    clean: Option<(SourceText, Parsed)>,
+    /// Only the parts of the file that a restart needed.
+    partial: bool,
+    /// The current request has read the file, and keeps what it found.
+    used: bool,
+}
+
+impl Module {
+    fn new(text: SourceText, seen: Option<Seen>) -> Self {
+        Self {
+            seen,
+            text,
+            parsed: None,
+            clean: None,
+            partial: false,
+            used: true,
+        }
+    }
+
+    fn take(&mut self, text: SourceText, seen: Option<Seen>) {
+        if !text.same(&self.text) {
+            self.parsed = None;
+            self.text = text;
+        }
+        (self.seen, self.used) = (seen, true);
+    }
+}
+
+impl ModuleParses {
+    pub(crate) fn measure(&self, timings: &mut Timings) {
+        for (archive, sources) in self.0.lock().unwrap().archives.drain(..) {
+            timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
+        }
+    }
+
+    pub(crate) fn pinned(&self) -> bool {
+        self.0.lock().unwrap().pinned.is_some()
+    }
+
+    /// The edit of a saved revision that this request asks for.
+    pub(super) fn pin(&self) -> Option<Arc<SourceEdit>> {
+        self.0.lock().unwrap().pinned.clone()
+    }
+
+    pub(crate) fn published(&self, id: Option<String>, test: bool) {
+        let mut state = self.0.lock().unwrap();
+        if !test || state.base == id {
+            state.base = id;
+        } else {
+            state.base = None;
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<String> {
+        self.0.lock().unwrap().base.clone()
+    }
+
+    /// The archive that another target of this request was restored from.
+    pub(super) fn archive(&self) -> Option<Arc<Archive>> {
+        let state = self.0.lock().unwrap();
+        state.archives.first().map(|(archive, _)| archive.clone())
+    }
+
+    /// Take the files that a restart read from an archive.
+    pub(super) fn restored(
+        &self,
+        archive: Arc<Archive>,
+        files: impl IntoIterator<Item = (PathBuf, (SourceText, Parsed))>,
+    ) {
+        let mut state = self.0.lock().unwrap();
+        let mut texts = Vec::new();
+        for (path, (text, parsed)) in files {
+            texts.push(text.clone());
+            let module = Module {
+                parsed: Some(parsed),
+                partial: true,
+                ..Module::new(text, None)
+            };
+            state.modules.insert(path, module);
+        }
+        if state.pinned.is_some() {
+            state.archives.push((archive, texts));
+        }
+    }
+
+    pub(crate) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
+        let path = edit.path.canonicalize().ok()?;
+        let mut state = self.0.lock().unwrap();
+        if let Some(id) = &edit.snapshot {
+            if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
+                return None;
+            }
+            edit.path = path;
+            state.pinned = Some(Arc::new(edit));
+            return Some(());
+        }
+        let old = state.modules.get(&path)?;
+        let range = edit.start..edit.end;
+        let next = if old.partial {
+            let text = old.text.physical()?;
+            let parsed = proverb_syntax::parse_direct_captures(text);
+            SourceText::from(text).splice(&parsed.tree, range, &edit.text)?
+        } else {
+            let parsed = old.parsed.as_ref().filter(|p| p.diags.is_empty())?;
+            old.text.splice(&parsed.tree, range, &edit.text)?
+        };
+        state.edit = Some((path, next));
+        Some(())
+    }
+
+    /// The text of a file, which stays the same for the whole request.
+    pub(super) fn source(&self, file: &Path) -> io::Result<SourceText> {
+        let state = &mut *self.0.lock().unwrap();
+        let edited = (state.edit.as_ref()).filter(|(path, _)| path == file);
+        // An edit of a part is an edit of the whole file.
+        let module = state.modules.get_mut(file);
+        let module = module.filter(|m| !m.partial || m.used && edited.is_none());
+        let Some(module) = module else {
+            let (text, seen) = match edited {
+                Some((_, text)) => (text.clone(), None),
+                None => {
+                    let seen = Seen::now(file)?;
+                    (std::fs::read_to_string(file)?.into(), Some(seen))
+                }
+            };
+            let module = Module::new(text.clone(), seen);
+            state.modules.insert(file.to_owned(), module);
+            return Ok(text);
+        };
+        if let Some((_, text)) = edited {
+            module.take(text.clone(), None);
+        } else if !module.used {
+            let now = Seen::now(file)?;
+            if (module.seen.as_ref()).is_some_and(|seen| seen.same(&now)) {
+                module.used = true;
+            } else {
+                let text = std::fs::read_to_string(file)?;
+                let text = match &module.clean {
+                    _ if *module.text == *text => module.text.clone(),
+                    Some((clean, parsed)) => clean.reread(&parsed.tree, text),
+                    None => text.into(),
+                };
+                module.take(text, Some(now));
+            }
+        }
+        Ok(module.text.clone())
+    }
+
+    /// The tree of a text that `source` gave, and whether nothing was
+    /// parsed for it. `splices` counts those parsed as a revision of the
+    /// last one.
+    pub(super) fn read(
+        &self,
+        root: &Path,
+        file: &Path,
+        text: &SourceText,
+        splices: &mut usize,
+    ) -> (Parsed, bool) {
+        let mut state = self.0.lock().unwrap();
+        let module = state.modules.get_mut(file).expect("its text was read");
+        if std::mem::take(&mut module.partial) {
+            // A restart decodes only the parts that its target uses.
+            module.parsed = None;
+        }
+        if module.text.same(text)
+            && let Some(parsed) = &module.parsed
+        {
+            return (parsed.clone(), true);
+        }
+        let again = module.clean.as_ref().and_then(|(old, parsed)| {
+            if old.same(text) {
+                Some((parsed.clone(), true))
+            } else if text.change_since(old).is_some() {
+                Some((proverb_syntax::reparse_revision(old, parsed, text)?, false))
+            } else {
+                Some((proverb_syntax::reparse_module(old, parsed, text)?, false))
+            }
+        });
+        *splices += usize::from(again.as_ref().is_some_and(|(_, same)| !same));
+        let (parsed, hit) = again.unwrap_or_else(|| crate::cache::parse(root, file, text));
+        if parsed.diags.is_empty() {
+            module.clean = Some((text.clone(), parsed.clone()));
+        }
+        module.parsed = Some(parsed.clone());
+        (parsed, hit)
+    }
+
+    /// Whether the files that this request read from the file system are
+    /// there as they were read.
+    pub(super) fn verify(&self) -> bool {
+        let state = self.0.lock().unwrap();
+        let read = state
+            .modules
+            .iter()
+            .filter(|(_, m)| m.used && m.seen.is_some());
+        let same = |(path, module): (&PathBuf, &Module)| {
+            std::fs::read_to_string(path).is_ok_and(|text| *text == *module.text)
+        };
+        state.paths.verify() && read.into_iter().all(same)
+    }
+
+    pub(crate) fn finish(&self, discard: bool) {
+        let mut state = self.0.lock().unwrap();
+        state.edit = None;
+        state.base = None;
+        state.pinned = None;
+        state.paths.finish();
+        (state.modules).retain(|_, module| !discard && std::mem::take(&mut module.used));
+    }
+}
+
+/// The files of one package, as the loader asks for them.
+pub(super) struct PackageFiles<'a, P> {
+    pub(super) files: &'a ModuleParses,
+    /// the directory of the package, without links
+    pub(super) package: &'a Path,
+    pub(super) parse: P,
+}
+
+impl<P: FnMut(&Path, &SourceText) -> Parsed> Sources for PackageFiles<'_, P> {
+    fn canonical(&mut self, path: &Path) -> io::Result<PathBuf> {
+        let mut state = self.files.0.lock().unwrap();
+        state.paths.canonical(self.package, path)
+    }
+    fn exists(&mut self, path: &Path) -> io::Result<bool> {
+        let mut state = self.files.0.lock().unwrap();
+        state.paths.exists(self.package, path)
+    }
+    fn read(&mut self, file: &Path) -> io::Result<SourceText> {
+        self.files.source(file)
+    }
+    fn parse(&mut self, file: &Path, text: &SourceText) -> Parsed {
+        (self.parse)(file, text)
+    }
+    fn answers(&mut self) -> Option<u64> {
+        Some(self.files.0.lock().unwrap().paths.revision())
+    }
+}

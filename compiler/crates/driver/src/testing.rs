@@ -8,6 +8,7 @@ use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_erase::chapter13::LibraryInstances;
 use proverb_resolve::Resolved;
+use proverb_resolve::organization::FileInput;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
@@ -18,6 +19,7 @@ pub(crate) const ROOTS_HELP: &str =
     "List each required root once by value in `needs`. Construct other resources in the test.";
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
 #[path = "testing_artifacts.rs"]
 mod artifacts;
 #[path = "testing_projection.rs"]
@@ -76,9 +78,6 @@ impl ReportWrapper {
         }
     }
 
-    pub(super) fn address(&mut self, tree: &proverb_syntax::Tree) {
-        self.declaration = tree.address(self.declaration);
-    }
     pub(super) fn project(
         &mut self,
         edit: proverb_syntax::tree::TokenEdit,
@@ -93,25 +92,18 @@ impl ReportWrapper {
     }
 }
 
+/// The bridges of one file. Its tree says where they are.
+pub type FileWrappers = Arc<Vec<ReportWrapper>>;
+
 /// Checked test bridges belong to the selected crate, which can be std
 /// itself when the only client is the process harness.
 #[derive(Clone, Default)]
 pub struct ReportWrappers {
-    standard: bool,
-    pub files: Vec<Vec<ReportWrapper>>,
+    pub standard: bool,
+    pub files: Arc<Vec<FileWrappers>>,
 }
 
 impl ReportWrappers {
-    pub(crate) fn of(
-        input: &proverb_resolve::organization::OrganizedCrate,
-        files: Vec<Vec<ReportWrapper>>,
-    ) -> Self {
-        Self {
-            standard: input.source.standard,
-            files,
-        }
-    }
-
     fn package(&self, world: &proverb_resolve::World) -> proverb_resolve::PackageId {
         if self.standard {
             world.std.expect("test --std loaded the standard library")
@@ -132,38 +124,35 @@ impl ReportWrappers {
         let last = world.files.iter().rposition(own);
         move |file| {
             let place = file.checked_sub(first?)?;
-            (Some(file) <= last).then(|| self.files.get(place).map_or(&[][..], Vec::as_slice))
+            (Some(file) <= last).then(|| self.files.get(place).map_or(&[][..], |file| file))
         }
     }
 }
 
-pub(super) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
+pub(crate) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
 
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
-    input: &mut proverb_resolve::organization::OrganizedCrate,
-) -> Result<ReportWrappers> {
+    package: &str,
+    files: &mut [Arc<FileInput>],
+) -> Result<Vec<FileWrappers>> {
     let mut used = std::collections::HashSet::new();
-    for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
-        for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
-            let name = token.text(text);
+    for file in &*files {
+        let tokens = file.parsed.tree.all();
+        for token in tokens.filter(|node| node.kind() == Kind::Ident) {
+            let name = token.text(&file.text);
             if name.starts_with(BRIDGE_PREFIX) {
                 used.insert(name.to_owned());
             }
         }
     }
-    let files = (input.source.files.iter_mut())
-        .zip(&mut input.parsed)
-        .zip(&input.modules);
-    let files = files.map(|(((_, text), parsed), module)| {
-        let module = (input.source.name.as_str(), &module.logical_path[..]);
-        add_file_wrappers(module, text, parsed, &mut used)
+    let files = files.iter_mut().map(|file| {
+        let file = Arc::make_mut(file);
+        let module = (package, &file.module.logical_path[..]);
+        add_file_wrappers(module, &mut file.text, &mut file.parsed, &mut used).map(Arc::new)
     });
-    Ok(ReportWrappers {
-        standard: input.source.standard,
-        files: files.collect::<Result<_>>()?,
-    })
+    files.collect()
 }
 
 /// Add the wrappers of the tests in one file after its source. The file is
@@ -367,7 +356,9 @@ fn discover_in(
             return Err(fail("a test must be a module-level function"));
         };
         let signature = &checked.sigs.fns[id.0 as usize];
-        let report = wrappers.iter().find(|w| w.declaration == node.index());
+        // The session addresses the declarations of its files.
+        let own = |w: &&ReportWrapper| file.parsed.tree.address(w.declaration) == node.index();
+        let report = wrappers.iter().find(own);
         if signature.logic
             || node.child(Kind::Extern).is_some()
             || !signature.params.is_empty()
@@ -461,15 +452,21 @@ impl HarnessOptions {
             .iter()
             .enumerate()
             .filter(|(_, f)| world.module(f.module).package == wrappers.package(world));
-        for ((i, file), wrappers) in files.zip(&wrappers.files) {
+        let mut name = String::new();
+        for ((i, file), wrappers) in files.zip(&*wrappers.files) {
             let module = world.module(file.module);
             let file_id = proverb_resolve::FileId(i as u32);
-            for wrapper in wrappers {
-                let name = test_name(&module.path, &wrapper.test_name);
+            for wrapper in &**wrappers {
+                name.clear();
+                for part in &module.path[1..] {
+                    name.push_str(part);
+                    name.push_str("::");
+                }
+                name.push_str(&wrapper.test_name);
                 if !self.matches_name(&name) {
                     continue;
                 }
-                roots.push((file_id, wrapper.declaration));
+                roots.push((file_id, file.parsed.tree.address(wrapper.declaration)));
                 // Execution enters through the generated report function.
                 // Give it its own ticket under its actual declaration key.
                 if let Some(bridge) = module.names.get(&wrapper.name).and_then(|ids| {

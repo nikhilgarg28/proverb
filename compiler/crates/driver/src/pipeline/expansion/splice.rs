@@ -2,7 +2,7 @@
 //! The declarations that stay keep their expansion. A function that changed
 //! goes back to its source, and the items generated for it are dropped.
 //! Expanding the result again then has only that function to do.
-use super::{Edited, Trace, Update};
+use super::{Edited, Rewritten, Trace};
 use crate::pipeline::callbacks;
 use crate::testing::ReportWrapper;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, expansion::Assembly, identity};
@@ -449,7 +449,7 @@ pub(super) fn splice(
     file: &Edited<'_>,
     places: &[(u32, u32)],
     wrappers: &[ReportWrapper],
-) -> Option<Update> {
+) -> Option<Rewritten> {
     let (new, to, changes) = (file.new, file.to, &file.changes);
     let mut splicer = Splicer {
         old: file.old,
@@ -493,10 +493,9 @@ pub(super) fn splice(
             let test = splicer.pieces.iter().find(|p| p.new.index() == test)?;
             Some(wrapper.placed(test.index, splicer.piece(bridge)?.from_new))
         })
-        .collect::<Option<_>>()?;
+        .collect::<Option<Vec<_>>>()?;
     let (tree, text, map) = splicer.out.finish();
-    Some(Update {
-        slot: file.slot,
+    Some(Rewritten {
         parsed: Parsed {
             tree,
             diags: Vec::new(),
@@ -504,8 +503,8 @@ pub(super) fn splice(
             ordinals,
         },
         text: new.text.rewritten(text, map),
-        wrappers,
-        places: Some(splicer.places),
+        wrappers: wrappers.into(),
+        places: splicer.places.into(),
     })
 }
 

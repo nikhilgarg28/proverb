@@ -1,7 +1,7 @@
 //! A live session resolves only the functions an edit changed. In debug
 //! builds the session itself compares each such result with a fresh one.
 use proverb_resolve::organization::read_crate;
-use proverb_resolve::{CrateEdges, FileId, ResolutionSession, Resolved, StdPrefix};
+use proverb_resolve::{CrateEdges, FileId, Inputs, ResolutionSession, Resolved, StdPrefix};
 use proverb_syntax::configuration::{Atom, Configuration};
 use std::{fs, path::Path, path::PathBuf, sync::Arc};
 
@@ -39,9 +39,10 @@ impl Crate {
             library: true,
             ..Default::default()
         };
-        let modules = read.modules.into_iter().map(Some).collect();
-        let sources = vec![read.source];
-        (self.session).resolve(&self.std, sources, read.parsed, modules, vec![edges], 1)
+        let mut inputs = Inputs::default();
+        inputs.push("root".into(), read.into_rows().1.into());
+        inputs.edges.push(edges);
+        self.session.resolve(&self.std, inputs, 1)
     }
 }
 

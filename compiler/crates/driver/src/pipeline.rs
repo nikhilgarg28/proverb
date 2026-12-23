@@ -1,15 +1,23 @@
 mod callbacks;
+mod crates;
+mod disk;
 mod expansion;
 mod per_file;
 mod selection;
+mod sources;
 use crate::{build_options::Options, timings::Timings};
+use crates::{BridgedCrate, LiveCrate};
 use expansion::{Expanded, ExpansionSession, Trace, expand_callbacks};
 pub(crate) use per_file::PerFile;
-use proverb_resolve::package::File;
+use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
+use proverb_resolve::{Inputs, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
+use sources::PackageFiles;
+pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub struct Failure {
     pub code: u16,
@@ -547,338 +555,34 @@ fn only_small_projections_collapse_pass_pools() {
 
 struct ManifestSources {
     restored_declarations: Option<usize>,
-    sources: Vec<proverb_resolve::PackageSource>,
-    parsed: Vec<proverb_syntax::Parsed>,
-    organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    crates: Inputs,
     inputs: Vec<PathBuf>,
     report_wrappers: crate::testing::ReportWrappers,
 }
 
-/// Raw parses have no target configuration, ordinals or generated wrappers.
-/// During a pinned edit the test frontend consults the source archive while
-/// production publishes its base. Never hold this lock across a worker join.
-/// Keep only the most recent text per path visited in the current request.
-#[derive(Default, Clone)]
-pub(super) struct ModuleParses(std::sync::Arc<std::sync::Mutex<ModuleInputs>>);
-#[derive(Default)]
-struct ModuleInputs {
-    archives: Vec<(
-        std::sync::Arc<crate::restart::archive::Archive>,
-        Vec<proverb_syntax::SourceText>,
-    )>,
-    pinned: Option<std::sync::Arc<SourceEdit>>,
-    base: Option<String>,
-    modules: std::collections::BTreeMap<PathBuf, RawModule>,
-    // Set only for the current request. The next plain run reloads disk.
-    edit: Option<(PathBuf, proverb_syntax::SourceText)>,
+/// The files of a crate that a restart restored a part of. The package is
+/// checked again as it is on disk, against the revisions that were compared.
+struct Restored<'a> {
+    order: std::slice::Iter<'a, PathBuf>,
+    files: &'a crate::restart::Files,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SourceEdit {
-    pub base: usize,
-    snapshot: Option<String>,
-    pub path: PathBuf,
-    pub start: usize,
-    pub end: usize,
-    pub text: String,
-}
-
-struct RawModule {
-    partial: bool,
-    text: proverb_syntax::SourceText,
-    parsed: proverb_syntax::Parsed,
-    used: bool,
-}
-impl ModuleParses {
-    pub(super) fn measure(&self, timings: &mut Timings) {
-        for (archive, sources) in self.0.lock().unwrap().archives.drain(..) {
-            timings.stages.push(serde_json::json!({"stage":"snapshot-source","ms":0.0,"read_bytes":archive.bytes_read(),"total_bytes":archive.len,"flattened":sources.iter().filter(|s|s.physical_loaded()).count()}));
-        }
+impl Sources for Restored<'_> {
+    fn canonical(&mut self, path: &Path) -> std::io::Result<PathBuf> {
+        path.canonicalize()
     }
-    pub(super) fn pinned(&self) -> bool {
-        self.0.lock().unwrap().pinned.is_some()
+    fn exists(&mut self, path: &Path) -> std::io::Result<bool> {
+        path.try_exists()
     }
-    pub(super) fn published(&self, id: Option<String>, test: bool) {
-        let mut state = self.0.lock().unwrap();
-        if !test || state.base == id {
-            state.base = id;
-        } else {
-            state.base = None;
+    fn read(&mut self, file: &Path) -> std::io::Result<proverb_syntax::SourceText> {
+        if self.order.next().map(PathBuf::as_path) != Some(file) {
+            return Err(std::io::ErrorKind::InvalidData.into());
         }
+        let text = self.files.get(file).map(|(text, _)| text.clone());
+        text.ok_or(std::io::ErrorKind::NotFound.into())
     }
-    pub(super) fn snapshot(&self) -> Option<String> {
-        self.0.lock().unwrap().base.clone()
-    }
-    pub(super) fn replace(&self, mut edit: SourceEdit) -> Option<()> {
-        let path = edit.path.canonicalize().ok()?;
-        let mut state = self.0.lock().unwrap();
-        if let Some(id) = &edit.snapshot {
-            if edit.base != 0 || blake3::Hash::from_hex(id).is_err() {
-                return None;
-            }
-            edit.path = path;
-            state.pinned = Some(std::sync::Arc::new(edit));
-            return Some(());
-        }
-        let old = state.modules.get(&path)?;
-        let next = if old.partial {
-            let text = old.text.physical()?;
-            let parsed = proverb_syntax::parse_direct_captures(text);
-            proverb_syntax::SourceText::from(text).splice(
-                &parsed.tree,
-                edit.start..edit.end,
-                &edit.text,
-            )?
-        } else {
-            old.text
-                .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?
-        };
-        state.edit = Some((path, next));
-        Some(())
-    }
-
-    fn source(&self, file: &Path) -> std::io::Result<proverb_syntax::SourceText> {
-        let state = self.0.lock().unwrap();
-        if let Some((path, text)) = &state.edit
-            && file == path
-        {
-            return Ok(text.clone());
-        }
-        if let Some(raw) = state.modules.get(file)
-            && raw.used
-        {
-            return Ok(raw.text.clone());
-        }
-        let now = std::fs::read_to_string(file)?;
-        Ok(match state.modules.get(file) {
-            Some(old) if !old.partial => old.text.reread(&old.parsed.tree, now),
-            _ => now.into(),
-        })
-    }
-
-    pub(super) fn finish(&self, discard: bool) {
-        let mut state = self.0.lock().unwrap();
-        state.edit = None;
-        state.base = None;
-        state.pinned = None;
-        state
-            .modules
-            .retain(|_, module| !discard && std::mem::take(&mut module.used));
-    }
-    fn read(
-        &self,
-        root: &Path,
-        file: &Path,
-        text: &proverb_syntax::SourceText,
-        splices: &mut usize,
-    ) -> (proverb_syntax::Parsed, bool) {
-        let mut state = self.0.lock().unwrap();
-        let modules = &mut state.modules;
-        let mut old = modules.get_mut(file).filter(|m| !m.partial);
-        if let Some(previous) = &mut old
-            && (previous.text.same(text)
-                || (text.change_since(&previous.text).is_none() && previous.text == *text))
-        {
-            previous.used = true;
-            return (previous.parsed.clone(), true);
-        }
-        let (parsed, hit) = match old.and_then(|m| {
-            if text.change_since(&m.text).is_some() {
-                proverb_syntax::reparse_revision(&m.text, &m.parsed, text)
-            } else {
-                proverb_syntax::reparse_module(&m.text, &m.parsed, text)
-            }
-        }) {
-            Some(parsed) => {
-                *splices += 1;
-                (parsed, false)
-            }
-            None => crate::cache::parse(root, file, text),
-        };
-        if parsed.diags.is_empty() {
-            modules.insert(
-                file.to_owned(),
-                RawModule {
-                    partial: false,
-                    text: text.to_owned(),
-                    parsed: parsed.clone(),
-                    used: true,
-                },
-            );
-        }
-        (parsed, hit)
-    }
-}
-
-#[derive(Default)]
-struct RootSource {
-    projection: proverb_resolve::organization::RootProjection,
-    metadata: Option<RootMetadata>,
-}
-
-/// What the driver adds to a package's files or reads from each. It keeps
-/// this for a file that is the same or that changed inside one function.
-struct RootMetadata {
-    name: String,
-    tests: bool,
-    files: Vec<FileMetadata>,
-}
-
-/// One file as it was selected, and with the test bridges after it.
-struct FileMetadata {
-    logical_path: Vec<String>,
-    physical_path: PathBuf,
-    trusted: Option<crate::dependency_trust::Declaration>,
-    layout: proverb_syntax::Tree,
-    suffix: String,
-    tree: proverb_syntax::Tree,
-    wrappers: Vec<crate::testing::ReportWrapper>,
-}
-
-impl FileMetadata {
-    fn read(
-        package: &str,
-        module: &proverb_resolve::organization::ModuleInput,
-        tests: bool,
-        text: &proverb_syntax::SourceText,
-        parsed: &proverb_syntax::Parsed,
-    ) -> Result<Self> {
-        let (mut whole, mut bridged) = (text.clone(), parsed.clone());
-        let wrappers = if tests {
-            let module = (package, &module.logical_path[..]);
-            crate::testing::add_file_wrappers(
-                module,
-                &mut whole,
-                &mut bridged,
-                &mut Default::default(),
-            )?
-        } else {
-            vec![]
-        };
-        Ok(Self {
-            logical_path: module.logical_path.clone(),
-            physical_path: module.physical_path.clone(),
-            trusted: crate::dependency_trust::Declaration::of(&module.physical_path, text, parsed),
-            layout: parsed.tree.clone(),
-            suffix: whole.as_str()[text.len()..].to_owned(),
-            tree: bridged.tree,
-            wrappers,
-        })
-    }
-
-    /// Follow an edit inside one function. A tree records none that adds or
-    /// removes a declaration or an attribute.
-    fn advance(
-        &mut self,
-        layout: &proverb_syntax::Tree,
-        text: &proverb_syntax::SourceText,
-    ) -> bool {
-        if self.layout.shares_layout(layout) {
-            return true;
-        }
-        let body = layout.body_since(&self.layout);
-        let edit = layout.edit_since(&self.layout);
-        let Some(edit) = edit.or_else(|| body.map(|b| b.bytes())) else {
-            return false;
-        };
-        let projected = if body.is_some() {
-            if text
-                .slice(edit.old().start as usize..edit.end() as usize)
-                .is_none_or(|s| s.contains(crate::testing::BRIDGE_PREFIX))
-            {
-                return false;
-            }
-            layout.project_body(&self.layout, &self.tree)
-        } else {
-            self.tree.project_edit(edit)
-        };
-        let Some(tree) = projected else { return false };
-        self.tree = tree;
-        for wrapper in &mut self.wrappers {
-            wrapper.project(edit, body);
-        }
-        self.layout = layout.clone();
-        true
-    }
-}
-
-impl RootSource {
-    /// Find the first trusted declaration, and add the wrappers of tests.
-    fn metadata(
-        &mut self,
-        input: &mut proverb_resolve::organization::OrganizedCrate,
-        tests: bool,
-        wrappers: &mut crate::testing::ReportWrappers,
-    ) -> Result<Option<crate::dependency_trust::Declaration>> {
-        let old = self.metadata.take();
-        let old = old.filter(|old| old.name == input.source.name && old.tests == tests);
-        let Some(files) = Self::files(old, input, tests)? else {
-            let trusted = crate::dependency_trust::Declaration::first(input);
-            if tests {
-                *wrappers = crate::testing::add_report_wrappers(input)?;
-            }
-            return Ok(trusted);
-        };
-        if tests {
-            let own = input.parsed.iter_mut().zip(&mut input.source.files);
-            for (file, (parsed, (_, text))) in files.iter().zip(own) {
-                text.append_generated(&file.suffix);
-                parsed.tree = file.tree.clone();
-            }
-            let all = files.iter().map(|f| f.wrappers.clone()).collect();
-            *wrappers = crate::testing::ReportWrappers::of(input, all);
-        }
-        let trusted = files.iter().find_map(|f| f.trusted.clone());
-        self.metadata = Some(RootMetadata {
-            name: input.source.name.clone(),
-            tests,
-            files,
-        });
-        Ok(trusted)
-    }
-
-    /// Each file alone. None if some file has an error, or a name of the
-    /// source or of two tests clashes with a wrapper's.
-    fn files(
-        old: Option<RootMetadata>,
-        input: &proverb_resolve::organization::OrganizedCrate,
-        tests: bool,
-    ) -> Result<Option<Vec<FileMetadata>>> {
-        let mut old: std::collections::VecDeque<_> =
-            old.map_or_else(Default::default, |old| old.files.into());
-        let mut files = Vec::with_capacity(input.modules.len());
-        let mut renamed = false;
-        let texts = input.source.files.iter();
-        for (module, (parsed, (_, text))) in
-            input.modules.iter().zip(input.parsed.iter().zip(texts))
-        {
-            if !parsed.diags.is_empty() {
-                return Ok(None);
-            }
-            // Files keep their order, so one that is new or gone aside the
-            // same one comes next.
-            let same = |file: &FileMetadata| {
-                (&file.logical_path, &file.physical_path)
-                    == (&module.logical_path, &module.physical_path)
-            };
-            let kept = old.iter().position(same).and_then(|at| old.remove(at));
-            if let Some(mut kept) = kept
-                && kept.advance(&parsed.tree, text)
-            {
-                files.push(kept);
-                continue;
-            }
-            if text.contains(crate::testing::BRIDGE_PREFIX) {
-                return Ok(None);
-            }
-            let file = FileMetadata::read(&input.source.name, module, tests, text, parsed)?;
-            renamed |= !file.wrappers.is_empty();
-            files.push(file);
-        }
-        let mut names = std::collections::HashSet::new();
-        let mut all = files.iter().flat_map(|f| &f.wrappers);
-        Ok((!renamed || all.all(|w| names.insert(w.name()))).then_some(files))
+    fn parse(&mut self, file: &Path, _: &proverb_syntax::SourceText) -> proverb_syntax::Parsed {
+        self.files[file].1.clone()
     }
 }
 
@@ -891,23 +595,25 @@ fn read_manifest_sources(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
 ) -> Result<ManifestSources> {
-    let mut organization = Vec::new();
-    let mut parsed = Vec::new();
-    let mut sources = Vec::new();
+    let mut crates = Inputs {
+        edges: graph.edges.clone(),
+        ..Default::default()
+    };
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
-    let pinned = live
-        .as_ref()
-        .and_then(|s| s.modules.0.lock().unwrap().pinned.clone());
+    let pinned = live.as_ref().and_then(|s| s.modules.pin());
     let mut restored_declarations = None;
     let mut projections = 0;
     let mut external = (0, 0);
     if let Some(state) = &mut live {
-        state.roots.resize_with(graph.units.len(), Default::default);
+        state
+            .crates
+            .resize_with(graph.units.len(), Default::default);
     }
     let mut splices = 0;
     let mut mismatch = false;
+    let mut stale = false;
     let mut parse_reused = 0;
     let mut parse_recomputed = 0;
     let mut trusted = Vec::with_capacity(graph.units.len());
@@ -922,7 +628,7 @@ fn read_manifest_sources(
         let mut root = live
             .as_deref_mut()
             .filter(|_| !script)
-            .map(|s| &mut s.roots[index]);
+            .map(|s| &mut s.crates[index]);
         let restart = cache
             .take()
             .filter(|_| {
@@ -933,19 +639,16 @@ fn read_manifest_sources(
                     && !options.core
                     && options.trust_report.is_none()
                     && !script
-                    && root.as_ref().is_none_or(|r| r.metadata.is_none())
+                    && root.as_ref().is_none_or(|r| r.is_new())
             })
             .and_then(|(c, consumer)| Some((c.component_key(options, consumer)?, c)));
-        let sibling = raw.as_ref().and_then(|r| {
-            r.0.lock()
-                .unwrap()
-                .archives
-                .first()
-                .map(|(archive, _)| archive.clone())
-        });
+        let sibling = raw.as_ref().and_then(|raw| raw.archive());
         let mut work = None;
+        let mut loaded = None::<Work>;
+        let parsed_before = parse_recomputed;
+        let reused_before = parse_reused;
         let mut builder = crate::restart::Builder::default();
-        let mut crate_input = timings
+        let files = timings
             .measure("load-modules", || {
                 if let Some((key, cache)) = &restart
                     && let Some(record) = cache.components(*key,pinned.as_ref().and_then(|e|e.snapshot.as_deref()),sibling.as_ref())
@@ -961,49 +664,21 @@ fn read_manifest_sources(
                             .ok()
                     })
                 {
-                    // Re-run normal package boundary, module visibility and
-                    // topology checks against the exact revisions we compared.
-                    let mut fresh = proverb_resolve::organization::RootProjection::default();
-                    let mut order=slice.order.iter();
-                    let projected = fresh.read_with(
+                    let mut restored = Restored { order: slice.order.iter(), files: &slice.files };
+                    let loaded = CrateSession::default().load(
                         dir,
                         &selected.root,
-                        &selected.name,
                         &selected.configuration,
-                        |path| {
-                            if order.next().map(PathBuf::as_path)!=Some(path){
-                               return Err(std::io::ErrorKind::InvalidData.into())
-                            }
-                            slice
-                                .files
-                                .get(path)
-                                .map(|(text, _)| text.clone())
-                                .ok_or(std::io::ErrorKind::NotFound.into())
-                        },
-                        |path, _| slice.files[path].1.clone(),
+                        &mut restored,
                     );
-                    if let Ok(input) = projected
-                        && input.modules.len() == slice.files.len()
+                    if let Ok(files) = loaded
+                        && files.len() == slice.files.len()
                     {
                         work = Some((slice.omitted, slice.restored, record.clone(), slice.lookups,slice.name_probes,slice.available,slice.decoded));
                         if let Some(raw) = &raw {
-                            let mut state = raw.0.lock().unwrap();
-                            if pinned.is_some() {
-                                state.archives.push((record,slice.files.values().map(|(t,_)|t.clone()).collect()));
-                            }
-                            for (path, (text, parsed)) in slice.files {
-                                state.modules.insert(
-                                    path,
-                                    RawModule {
-                                        partial: true,
-                                        used: true,
-                                        text,
-                                        parsed,
-                                    },
-                                );
-                            }
+                            raw.restored(record, slice.files);
                         }
-                        return Ok(input);
+                        return Ok(files);
                     }
                 }
                 if pinned.is_some(){
@@ -1031,40 +706,35 @@ fn read_manifest_sources(
                     parsed
                 };
                 if script {
-                    proverb_resolve::organization::read_script_with_parser(
+                    let loaded = proverb_resolve::organization::read_script_with_parser(
                         &selected.manifest,
                         &selected.name,
                         &selected.configuration,
                         parse,
-                    )
-                } else if let Some(state) = &mut root {
-                    let mut fresh = proverb_resolve::organization::RootProjection::default();
-                    let projection = if options.verify_incremental {
-                        &mut fresh
-                    } else {
-                        &mut state.projection
-                    };
-                    let input = projection.read_with(
-                        dir,
-                        &selected.root,
-                        &selected.name,
-                        &selected.configuration,
-                        |path| raw.as_ref().unwrap().source(path),
-                        parse,
                     );
-                    let (hits, misses) = projection.external_work();
-                    external.0 += hits;
-                    external.1 += misses;
-                    input
-                } else {
-                    proverb_resolve::organization::read_crate_with_parser(
-                        dir,
-                        &selected.root,
-                        &selected.name,
-                        &selected.configuration,
-                        parse,
-                    )
+                    return loaded.map(|loaded| loaded.into_rows().1.into());
                 }
+                let mut fresh = CrateSession::default();
+                let mut load = |session: &mut CrateSession, sources: &mut dyn Sources| {
+                    let (root, cfg) = (&selected.root, &selected.configuration);
+                    let files = session.load(dir, root, cfg, sources);
+                    // The second load of a verifying session is not counted.
+                    loaded.get_or_insert(session.work());
+                    files
+                };
+                let (Some(live), Some(files)) = (&mut root, &raw) else {
+                    return load(&mut fresh, &mut FileSystem::new(parse));
+                };
+                let package = &dir.canonicalize()?;
+                let sources = &mut PackageFiles { files, package, parse };
+                let rows = load(&mut live.session, sources)?;
+                if !options.verify_incremental {
+                    return Ok(rows);
+                }
+                // Go on with trees that share nothing with the last revision.
+                let again = load(&mut fresh, sources)?;
+                stale |= !files.verify() || !same_files(&rows, &again);
+                Ok(again)
             })
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         if let Some((omitted, restored, record, lookups, name_probes, available, decoded)) = work {
@@ -1077,42 +747,51 @@ fn read_manifest_sources(
             timings
                 .stages
                 .push(serde_json::json!({"stage":"checked-components","ms":0.0,
-                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":crate_input.modules.len(),"available_modules":available,"module_records":decoded}));
+                "omitted":omitted,"restored":restored,"pass_threads":projection_threads(options.threads,restored_declarations),"record_bytes":record.bytes_read(),"shared_bytes":record.shared_bytes(),"paged":pinned.is_some(),"interface_lookups":lookups,"name_probes":name_probes,"modules":files.len(),"available_modules":available,"module_records":decoded}));
         } else if let Some((key, cache)) = restart
-            && builder.0.len() == crate_input.modules.len()
+            && builder.0.len() == files.len()
         {
             cache.component_builder = Some(crate::restart::Plan {
                 key,
                 builder,
-                parents: crate_input.modules.iter().map(|m| m.declared_in).collect(),
+                parents: files.iter().map(|file| file.module.declared_in).collect(),
             });
         }
+        if let Some(loaded) = loaded {
+            projections += usize::from(loaded.root);
+            external.0 += loaded.same;
+            external.1 += loaded.changed;
+            // Nobody asks again for the tree of a file that is the same.
+            let parsed = parse_recomputed - parsed_before;
+            parse_reused = reused_before + loaded.files().saturating_sub(parsed);
+        }
         let tests = index == 0 && options.test_build;
-        if let Some(state) = root.filter(|_| !options.verify_incremental) {
-            projections += usize::from(state.projection.reused());
-            trusted.push(state.metadata(&mut crate_input, tests, &mut report_wrappers)?);
-        } else {
-            trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
-            if tests {
-                report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
-            }
+        let bridged = match root.filter(|_| !options.verify_incremental) {
+            Some(live) => live.bridge(&selected.name, files, tests),
+            None => BridgedCrate::read(&selected.name, files, tests),
+        }?;
+        if tests {
+            report_wrappers.files = bridged.wrappers;
         }
-        if index != 0 {
-            // Aliases govern user lookup. The index keeps same-named local
-            // instances distinct for generated names within this build.
-            crate_input.source.name = format!("{}#{}", crate_input.source.name, index);
-        }
+        trusted.push(bridged.trusted);
         inputs.extend(
-            crate_input
-                .modules
+            bridged
+                .files
                 .iter()
-                .map(|module| module.physical_path.clone()),
+                .map(|file| file.module.physical_path.clone()),
         );
         inputs.extend(selected.workspace_manifest.iter().cloned());
         inputs.push(selected.manifest.clone());
-        organization.extend(crate_input.modules.into_iter().map(Some));
-        parsed.extend(crate_input.parsed);
-        sources.push(crate_input.source);
+        // Aliases govern user lookup. The index keeps same-named local
+        // instances distinct for generated names within this build.
+        let name = match index {
+            0 => selected.name.clone(),
+            index => format!("{}#{index}", selected.name),
+        };
+        crates.push(name, bridged.files);
+    }
+    if stale {
+        return Err(Failure::mismatch("module tree"));
     }
     if mismatch {
         return Err(Failure::mismatch("module parse"));
@@ -1134,47 +813,38 @@ fn read_manifest_sources(
     protected.extend(inputs.iter().cloned());
     Ok(ManifestSources {
         restored_declarations,
-        sources,
-        parsed,
-        organization,
+        crates,
         inputs,
         report_wrappers,
     })
+}
+
+/// Whether both loads of a crate found the same.
+fn same_files(a: &Rows, b: &Rows) -> bool {
+    let same = |(a, b): (&Arc<FileInput>, &Arc<FileInput>)| {
+        (&a.path, &a.text) == (&b.path, &b.text)
+            && a.module == b.module
+            && a.parsed.diags == b.parsed.diags
+            && a.parsed.ordinals == b.parsed.ordinals
+            && a.parsed.tree.same_layout(&b.parsed.tree)
+    };
+    a.len() == b.len() && a.iter().zip(&**b).all(same)
 }
 
 /// Add the standard library before the packages: the compiler's own, or
 /// the source directory that `--std` names, and before it the compiler's
 /// foundation crate. Loaded first, its ids are the
 /// same in every program (`proverb_resolve::with_std_for_target`).
-fn add_manifest_std(
-    options: &Options,
-    sources: &mut Vec<proverb_resolve::PackageSource>,
-    parsed: &mut Vec<proverb_syntax::Parsed>,
-    organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
-) -> Result<()> {
+fn add_manifest_std(options: &Options, crates: &mut Inputs) -> Result<()> {
     let standard = match &options.standard {
         Some(directory) => proverb_resolve::organized_standard_at(directory, options.target)
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
-    prepend_libraries(standard, sources, parsed, organization);
-    Ok(())
-}
-
-fn prepend_libraries(
-    standard: proverb_resolve::organization::OrganizedCrate,
-    sources: &mut Vec<proverb_resolve::PackageSource>,
-    parsed: &mut Vec<proverb_syntax::Parsed>,
-    organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
-) {
-    organization.splice(0..0, standard.modules.into_iter().map(Some));
-    parsed.splice(0..0, standard.parsed);
-    sources.insert(0, standard.source);
+    crates.prepend(standard.into_rows());
     // the crate below it, first of all (RFC 0082)
-    let foundation = proverb_resolve::organized_foundation();
-    organization.splice(0..0, foundation.modules.into_iter().map(Some));
-    parsed.splice(0..0, foundation.parsed);
-    sources.insert(0, foundation.source);
+    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    Ok(())
 }
 
 /// Inspect a replacement library without a client crate.
@@ -1195,37 +865,24 @@ fn load_standard(
             "select a package or single .prvb file",
         ));
     }
-    let (mut sources, mut parsed, mut modules) = (Vec::new(), Vec::new(), Vec::new());
+    let mut crates = Inputs::default();
     let directory = options.standard.as_ref().unwrap();
-    let mut library =
+    let (library, mut files) =
         proverb_resolve::configured_standard_at(directory, options.target, options.test_build)
-            .map_err(|e| Failure::io(directory, e))?;
+            .map_err(|e| Failure::io(directory, e))?
+            .into_rows();
     if options.test_build {
-        *wrappers = crate::testing::add_report_wrappers(&mut library)?;
+        wrappers.standard = true;
+        wrappers.files = crate::testing::add_report_wrappers(&library.name, &mut files)?.into();
         // The process harness has no Proverb files. Keep std in its normal
         // library role for declaration admission and Core elaboration.
-        sources.push(proverb_resolve::PackageSource {
-            layout: Default::default(),
-            name: "proverb_test_harness".into(),
-            standard: false,
-            shown_under: String::new(),
-            files: Vec::new(),
-        });
+        crates.push("proverb_test_harness".into(), Rows::default());
     }
-    prepend_libraries(library, &mut sources, &mut parsed, &mut modules);
-    let inputs = sources
-        .iter()
-        .filter(|p| p.name == "std")
-        .flat_map(|p| {
-            p.files
-                .iter()
-                .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
-        })
-        .collect();
-    Ok((
-        proverb_resolve::resolve_organized(sources, parsed, modules, Vec::new(), options.threads),
-        inputs,
-    ))
+    let under = PathBuf::from(&library.shown_under);
+    let inputs = files.iter().map(|file| under.join(&file.path)).collect();
+    crates.prepend((library, files));
+    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    Ok((crates.resolve(None, options.threads), inputs))
 }
 
 /// The shipped library's prefix for packages with manifests, unless
@@ -1240,55 +897,13 @@ fn manifest_prefix(
         .then(|| timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)))
 }
 
-/// Complete source inputs of the ordinary resolver.
-#[derive(Clone)]
-struct ResolverInputs {
-    sources: Vec<proverb_resolve::PackageSource>,
-    parsed: Vec<proverb_syntax::Parsed>,
-    organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
-    edges: Vec<proverb_resolve::CrateEdges>,
-}
-
-impl ResolverInputs {
-    /// Resolve after the library's `prefix`, or with a library already
-    /// among the sources.
-    fn resolve(
-        self,
-        prefix: Option<&proverb_sysroot::Prefix>,
-        threads: usize,
-    ) -> proverb_resolve::Resolved {
-        match prefix {
-            Some(prefix) => proverb_resolve::resolve_organized_beside(
-                &prefix.resolved,
-                self.sources,
-                self.parsed,
-                self.organization,
-                self.edges,
-                threads,
-            ),
-            None => proverb_resolve::resolve_organized(
-                self.sources,
-                self.parsed,
-                self.organization,
-                self.edges,
-                threads,
-            ),
-        }
-    }
-}
-
 pub fn resolve_manifest(
     options: &Options,
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
     let graph = package.graph.reachable(package.root);
     let mut timings = Timings::new();
-    let ManifestSources {
-        sources,
-        parsed,
-        organization,
-        ..
-    } = read_manifest_sources(
+    let ManifestSources { crates, .. } = read_manifest_sources(
         None,
         None,
         options,
@@ -1298,21 +913,17 @@ pub fn resolve_manifest(
         &mut Vec::new(),
     )?;
     let prefix = manifest_prefix(options, &mut timings);
-    let inputs = ResolverInputs {
-        sources,
-        parsed,
-        organization,
-        edges: graph.edges,
-    };
     Ok(
         match expand_callbacks(
             options,
             prefix.as_deref(),
-            inputs,
+            crates,
             &mut [],
             &mut Trace::default(),
         )? {
-            Expanded::Ready(inputs) => inputs.resolve(prefix.as_deref(), options.threads),
+            Expanded::Ready(inputs) => {
+                inputs.resolve(prefix.as_deref().map(|p| &p.resolved), options.threads)
+            }
             Expanded::Rejected(resolved) => *resolved,
         },
     )
@@ -1332,7 +943,7 @@ pub fn load(
 pub struct FrontendSession {
     validation: proverb_types::typed_out::DeclarationSession,
     pub(super) modules: ModuleParses,
-    roots: Vec<RootSource>,
+    crates: Vec<LiveCrate>,
     selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
     discovery: crate::testing::Tests,
@@ -1466,9 +1077,7 @@ pub fn load_in(
             });
         }
         let ManifestSources {
-            sources,
-            parsed,
-            organization,
+            crates,
             inputs,
             restored_declarations: restored,
             report_wrappers: wrappers,
@@ -1490,8 +1099,9 @@ pub fn load_in(
         restored_declarations = restored;
         pass_threads = projection_threads(options.threads, restored);
         report_wrappers = wrappers;
-        cacheable_sources =
-            cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty());
+        cacheable_sources = cache.is_some()
+            && !options.types
+            && crates.files.iter().all(|f| f.parsed.diags.is_empty());
         // Only a test target can consume a linked runner.
         if cacheable_sources && options.test_build {
             let (key, hits, reads) = timings.measure("selected-source-key", || {
@@ -1499,32 +1109,24 @@ pub fn load_in(
                 let selected = session
                     .as_mut()
                     .map_or(&mut scratch, |(_, state)| &mut state.selected);
-                selected_source_key(&sources, &parsed, &organization, selected)
+                selected_source_key(&crates, selected)
             });
             timings.reuse("selected-source-groups", hits, reads);
             frontend_key = Some(key);
         }
         prefix = manifest_prefix(options, timings);
-        let inputs_before = ResolverInputs {
-            sources,
-            parsed,
-            organization,
-            edges: graph.edges,
-        };
         let start = std::time::Instant::now();
         let ready = match (session.as_mut(), prefix.as_deref()) {
-            (Some((_, state)), Some(std)) => state.expansion.expand(
-                options,
-                std,
-                inputs_before,
-                &mut report_wrappers.files,
-                timings,
-            ),
+            (Some((_, state)), Some(std)) => {
+                state
+                    .expansion
+                    .expand(options, std, crates, &mut report_wrappers.files, timings)
+            }
             (_, prefix) => expand_callbacks(
                 options,
                 prefix,
-                inputs_before,
-                &mut report_wrappers.files,
+                crates,
+                Arc::make_mut(&mut report_wrappers.files).as_mut_slice(),
                 &mut Trace::default(),
             ),
         }?;
@@ -1536,26 +1138,12 @@ pub fn load_in(
             (Expanded::Ready(inputs), Some((_, state)), Some(std)) => {
                 let again = options.verify_incremental.then(|| inputs.clone());
                 let (resolved, reused) = timings.measure("resolve", || {
-                    state.resolution.resolve(
-                        &std.resolved,
-                        inputs.sources,
-                        inputs.parsed,
-                        inputs.organization,
-                        inputs.edges,
-                        pass_threads,
-                    )
+                    (state.resolution).resolve(&std.resolved, inputs, pass_threads)
                 });
                 if let Some(mut inputs) = again {
-                    state.resolution.address(&mut inputs.parsed);
-                    let fresh = || inputs.resolve(Some(std), 1);
+                    state.resolution.address(&mut inputs);
+                    let fresh = || inputs.resolve(Some(&std.resolved), 1);
                     independent = Some(timings.measure("verify-resolution", fresh));
-                }
-                // The session addresses the declarations of its files.
-                let (files, wrappers) = (&resolved.world.files, &mut report_wrappers.files);
-                for (file, wrappers) in files.iter().rev().zip(wrappers.iter_mut().rev()) {
-                    for wrapper in wrappers {
-                        wrapper.address(&file.parsed.tree);
-                    }
                 }
                 timings.reuse(
                     "resolved-environment",
@@ -1573,9 +1161,11 @@ pub fn load_in(
                 }
                 resolved
             }
-            (Expanded::Ready(inputs), _, prefix) => std::sync::Arc::new(
-                timings.measure("resolve", || inputs.resolve(prefix, options.threads)),
-            ),
+            (Expanded::Ready(inputs), _, prefix) => {
+                std::sync::Arc::new(timings.measure("resolve", || {
+                    inputs.resolve(prefix.map(|p| &p.resolved), options.threads)
+                }))
+            }
         };
         (resolved, inputs)
     } else {
@@ -2183,40 +1773,25 @@ fn refuse_incomplete(
     Err(Failure::reported())
 }
 
+/// What every selected file says, by its groups of declarations, and how
+/// many groups are the same and were read. Live and one-shot builds find
+/// the same key.
 fn selected_source_key(
-    sources: &[proverb_resolve::PackageSource],
-    parsed: &[proverb_syntax::Parsed],
-    modules: &[Option<proverb_resolve::organization::ModuleInput>],
+    crates: &Inputs,
     selected: &mut Vec<selection::SelectedFile>,
 ) -> ([u8; 32], usize, usize) {
     use crate::cache::encode;
     let mut hash = blake3::Hasher::new();
-    selected.resize_with(parsed.len(), Default::default);
+    selected.resize_with(crates.files.len(), Default::default);
     let (mut hits, mut reads) = (0, 0);
-    let mut files = parsed.iter().zip(modules).zip(selected);
-    for source in sources {
-        encode(
-            &mut hash,
-            &(&source.name, &source.shown_under, source.files.len()),
-        );
-        for (path, text) in &source.files {
-            let ((parsed, module), groups) =
-                files.next().expect("module input has a selected tree");
-            let module = module
-                .as_ref()
-                .expect("manifest source has a module identity");
-            encode(
-                &mut hash,
-                &(
-                    path,
-                    &module.logical_path,
-                    module.physical_path.as_os_str().as_encoded_bytes(),
-                    format_args!("{:?}", module.visibility).to_string(),
-                ),
-            );
-            let work = groups.update(&parsed.tree, text, &mut hash);
+    let mut files = crates.files.iter().zip(selected);
+    for input in &crates.crates {
+        encode(&mut hash, &(&input.name, &input.shown_under, input.files));
+        for (file, selected) in files.by_ref().take(input.files) {
+            let (key, work) = selected.update(file);
+            hash.update(key.as_bytes());
             reads += work;
-            hits += groups.len() - work;
+            hits += selected.len() - work;
         }
     }
     (*hash.finalize().as_bytes(), hits, reads)

@@ -440,7 +440,11 @@ fn declared(input: &ModuleInput, first: u32) -> Option<(FileId, Span)> {
 impl World {
     /// Take where each module of the files from `first` on is declared now.
     /// They are the same modules as before, in the same files.
-    pub(crate) fn place_modules(&mut self, first: usize, modules: &[Option<ModuleInput>]) {
+    pub(crate) fn place_modules<'a>(
+        &mut self,
+        first: usize,
+        modules: impl Iterator<Item = &'a ModuleInput>,
+    ) {
         // the files of a package stand together
         let mut package = None;
         for (id, input) in (first as u32..).map(FileId).zip(modules) {
@@ -450,7 +454,6 @@ impl World {
                 _ => id.0,
             };
             package = Some((own, entries));
-            let Some(input) = input else { continue };
             if let Some(declared) = declared(input, entries) {
                 self.declared_in.insert(id, declared);
             }

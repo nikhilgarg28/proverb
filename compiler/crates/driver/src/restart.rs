@@ -41,7 +41,8 @@ fn supported(parsed: &Parsed, text: &str) -> bool {
         })
 }
 
-type Inputs = BTreeMap<PathBuf, (SourceText, Parsed)>;
+/// Each file with its text and its tree.
+pub(crate) type Files = BTreeMap<PathBuf, (SourceText, Parsed)>;
 
 #[derive(Serialize, Deserialize)]
 struct Module {
@@ -415,7 +416,7 @@ impl Builder {
 }
 
 pub(crate) struct Projection {
-    pub files: Inputs,
+    pub files: Files,
     pub order: Vec<PathBuf>,
     pub restored: usize,
     pub omitted: usize,
@@ -626,7 +627,7 @@ pub(crate) fn restore(
 ) -> Option<Projection> {
     let index = Index::decode(record)?;
     let dir = &index.dir;
-    let mut files = Inputs::new();
+    let mut files = Files::new();
     let mut edit = None;
     let mut selected = BTreeMap::new();
     let range = if let Some(e) = pinned {

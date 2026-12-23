@@ -8,11 +8,11 @@
 mod edit;
 
 use super::{
-    CrateEdges, Def, FileId, FileNames, PackageSource, Parsed, Resolved, StdPrefix, TraitImport,
-    organization::ModuleInput, resolve,
+    Def, FileId, FileNames, Inputs, Parsed, Resolved, StdPrefix, TraitImport,
+    organization::FileInput, resolve,
 };
 use proverb_syntax::hash::{FastMap, FastSet};
-use proverb_syntax::{Change, Expansion, Kind, Node, SourceText, Span, Tree, expansion::Assembly};
+use proverb_syntax::{Change, Expansion, Kind, Node, Span, Tree, expansion::Assembly};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -275,31 +275,19 @@ impl Resolved {
 #[derive(Default)]
 pub struct ResolutionSession(Option<Snapshot>);
 
-struct Inputs {
-    packages: Vec<(String, String, usize)>,
-    modules: Vec<Option<ModuleInput>>,
-    edges: Vec<CrateEdges>,
-}
-
-impl Inputs {
-    fn same_places(&self, other: &Self) -> bool {
-        self.packages == other.packages
-            && self.edges == other.edges
-            && self.modules.len() == other.modules.len()
-            && (self.modules.iter().zip(&other.modules)).all(|pair| match pair {
-                (Some(a), Some(b)) => a.same_place(b),
-                (a, b) => a.is_none() && b.is_none(),
-            })
-    }
-}
-
-/// A file as it was given, before derives add to it, with the addresses
-/// it has in the world.
+/// A file as it was given, before derives add to it.
 struct Source {
-    path: String,
-    text: SourceText,
+    given: Arc<FileInput>,
+    /// that of `given`, with the addresses it has in the world
     parsed: Parsed,
     mentions: Arc<edit::Mentions>,
+}
+
+impl std::ops::Deref for Source {
+    type Target = FileInput;
+    fn deref(&self) -> &FileInput {
+        &self.given
+    }
 }
 
 struct Snapshot {
@@ -307,7 +295,7 @@ struct Snapshot {
     anchors: Arc<Vec<u32>>,
     prefix: Arc<()>,
     inputs: Inputs,
-    sources: Vec<Source>,
+    sources: Vec<Arc<Source>>,
     /// The items of each source, in the order of the text.
     items: Vec<Vec<super::ItemId>>,
     /// How many imports there were when every name was resolved.
@@ -320,12 +308,13 @@ struct Snapshot {
 impl ResolutionSession {
     /// Give the files of the revision resolved last the addresses that they
     /// have in it, to compare with a resolution that knows nothing of it.
-    pub fn address(&self, parsed: &mut [Parsed]) {
+    pub fn address(&self, inputs: &mut Inputs) {
         let sources = self.0.as_ref().map_or(&[][..], |last| &last.sources);
-        for (i, file) in parsed.iter_mut().enumerate() {
+        for (i, file) in Arc::make_mut(&mut inputs.files).iter_mut().enumerate() {
+            let tree = &mut Arc::make_mut(file).parsed.tree;
             let source = sources.get(i);
-            if source.is_none_or(|s| file.tree.number_as(&s.parsed.tree).is_none()) {
-                file.tree.address_functions();
+            if source.is_none_or(|s| tree.number_as(&s.parsed.tree).is_none()) {
+                tree.address_functions();
             }
         }
     }
@@ -334,76 +323,32 @@ impl ResolutionSession {
     pub fn resolve(
         &mut self,
         std: &StdPrefix,
-        sources: Vec<PackageSource>,
-        parsed: Vec<Parsed>,
-        modules: Vec<Option<ModuleInput>>,
-        edges: Vec<CrateEdges>,
+        inputs: Inputs,
         threads: usize,
     ) -> (Arc<Resolved>, bool) {
-        assert!(sources.iter().all(|s| !s.standard));
-        let inputs = Inputs {
-            packages: sources
-                .iter()
-                .map(|s| (s.name.clone(), s.shown_under.clone(), s.files.len()))
-                .collect(),
-            modules,
-            edges,
-        };
-        let mut given: Vec<_> = sources
-            .iter()
-            .flat_map(|s| {
-                s.files
-                    .iter()
-                    .map(move |(path, text)| (&s.shown_under, path, text))
-            })
-            .zip(parsed)
-            .map(|((under, path, text), parsed)| Source {
-                path: match under.as_str() {
-                    "" => path.clone(),
-                    under => format!("{under}/{path}"),
-                },
-                text: text.clone(),
-                parsed,
-                mentions: Arc::default(),
-            })
-            .collect();
+        assert!(inputs.crates.iter().all(|c| !c.standard));
         let last = self.0.as_mut();
         let mut last = last.filter(|s| Arc::ptr_eq(&std.identity, &s.prefix));
-        let changes = last.as_ref().and_then(|s| s.compare(&inputs, &mut given));
-        let mentions = super::in_parallel(given.len(), threads, |i| {
-            let old = last.as_ref().and_then(|last| last.sources.get(i));
-            let new = &given[i];
-            let same = |old: &&Source| {
-                old.parsed.tree.shares_nodes(&new.parsed.tree) && old.text.same(&new.text)
-            };
-            match old.filter(same) {
-                Some(old) => old.mentions.clone(),
-                None => Arc::new(edit::Mentions::of(&new.parsed.tree, &new.text)),
-            }
-        });
-        for (file, mentions) in given.iter_mut().zip(mentions) {
-            file.mentions = mentions;
-            file.parsed.tree.address_functions();
-        }
+        let (given, changes) = Snapshot::sources(last.as_deref(), &inputs, threads);
         let followed = match (&mut last, &changes) {
             (Some(last), Some(changes)) => {
-                last.advance(&inputs, &given, changes).is_some()
-                    || last.follow(&inputs, &given, changes, threads).is_some()
+                last.advance(&given, changes).is_some()
+                    || last.follow(&given, changes, threads).is_some()
             }
             _ => false,
         };
         let whole = |last: Option<&super::World>| {
+            let (sources, _, modules, edges) = inputs.clone().into_parts();
             let parsed = given.iter().map(|file| file.parsed.clone()).collect();
-            let (modules, edges) = (inputs.modules.clone(), inputs.edges.clone());
-            super::resolve_after(std, sources.clone(), parsed, modules, edges, threads, last)
+            super::resolve_after(std, sources, parsed, modules, edges, threads, last)
         };
         if let Some(snapshot) = last.as_mut().filter(|_| followed) {
+            snapshot.place_modules(&inputs);
             if cfg!(debug_assertions) {
                 let first = snapshot.resolved.world.files.len() - given.len();
                 snapshot.resolved.assert_same(first, &whole(None));
             }
-            snapshot.sources = given;
-            snapshot.inputs = inputs;
+            (snapshot.sources, snapshot.inputs) = (given, inputs);
             return (snapshot.resolved.clone(), true);
         }
         let last = last.filter(|last| last.is_dense());
@@ -477,18 +422,77 @@ struct Names {
 }
 
 impl Snapshot {
-    /// Give the declarations of `given` the addresses that they have here,
-    /// and tell what changed in each file. None if these are other files.
-    fn compare(&self, inputs: &Inputs, given: &mut [Source]) -> Option<Vec<Change>> {
-        if !self.inputs.same_places(inputs) || self.sources.len() != given.len() {
-            return None;
-        }
-        (self.sources.iter().zip(given))
-            .map(|(old, new)| {
-                let change = (new.parsed.tree).follow(&old.parsed.tree, &old.text, &new.text)?;
-                (old.path == new.path).then_some(change)
+    /// The files of `inputs`, with the addresses that their declarations
+    /// have in the last revision, and what changed in each. None in place
+    /// of the changes if these are other files, or if one cannot be followed.
+    fn sources(
+        last: Option<&Self>,
+        inputs: &Inputs,
+        threads: usize,
+    ) -> (Vec<Arc<Source>>, Option<Vec<Change>>) {
+        let old = last.map_or(&[][..], |last| &last.sources);
+        let same = last.is_some_and(|last| last.inputs.same_places(inputs));
+        // A file that is new or gone moves the others.
+        let places: FastMap<_, _> = (old.iter().enumerate())
+            .filter(|_| !same)
+            .map(|(i, old)| (Arc::as_ptr(&old.given), i))
+            .collect();
+        let kept = |i: usize| {
+            let file = &inputs.files[i];
+            let at = if same {
+                i
+            } else {
+                *places.get(&Arc::as_ptr(file))?
+            };
+            old.get(at).filter(|old| Arc::ptr_eq(&old.given, file))
+        };
+        let new: Vec<_> = (0..inputs.files.len())
+            .filter(|&i| kept(i).is_none())
+            .collect();
+        let mentions = super::in_parallel(new.len(), threads, |n| {
+            let file = &inputs.files[new[n]];
+            let same = |old: &&Arc<Source>| {
+                old.parsed.tree.shares_nodes(&file.parsed.tree) && old.text.same(&file.text)
+            };
+            match old.get(new[n]).filter(same) {
+                Some(old) => old.mentions.clone(),
+                None => Arc::new(edit::Mentions::of(&file.parsed.tree, &file.text)),
+            }
+        });
+        let mut changes = same.then(|| vec![Change::default(); inputs.files.len()]);
+        let mut mentions = mentions.into_iter();
+        let given = (inputs.files.iter().enumerate()).map(|(i, file)| {
+            if let Some(kept) = kept(i) {
+                return kept.clone();
+            }
+            let mut parsed = file.parsed.clone();
+            if let Some(found) = &mut changes {
+                let old = &old[i];
+                match (parsed.tree).follow(&old.parsed.tree, &old.text, &file.text) {
+                    Some(change) => found[i] = change,
+                    None => changes = None,
+                }
+            }
+            parsed.tree.address_functions();
+            Arc::new(Source {
+                given: file.clone(),
+                parsed,
+                mentions: mentions.next().expect("one for each new file"),
             })
-            .collect()
+        });
+        (given.collect(), changes)
+    }
+
+    /// Take where each module of the revision that was followed is declared.
+    fn place_modules(&mut self, inputs: &Inputs) {
+        let mut files = self.inputs.files.iter().zip(&*inputs.files);
+        if files.all(|(a, b)| Arc::ptr_eq(a, b) || a.module == b.module) {
+            return;
+        }
+        let resolved = Arc::get_mut(&mut self.resolved).expect("it was followed in place");
+        let first = resolved.world.files.len() - inputs.files.len();
+        let modules = inputs.files.iter().map(|file| &file.module);
+        resolved.world.place_modules(first, modules);
     }
 
     /// Whether most numbers of items and imports are those of ones that are
@@ -523,13 +527,7 @@ impl Snapshot {
 
     /// Advance to the revision `given`, whatever differs. None, with nothing
     /// changed, if it has an error, or something that this does not follow.
-    fn follow(
-        &mut self,
-        inputs: &Inputs,
-        given: &[Source],
-        changes: &[Change],
-        threads: usize,
-    ) -> Option<()> {
+    fn follow(&mut self, given: &[Arc<Source>], changes: &[Change], threads: usize) -> Option<()> {
         if !self.is_dense() {
             return None;
         }
@@ -560,7 +558,6 @@ impl Snapshot {
         for (i, ids) in items {
             self.items[i] = ids;
         }
-        resolved.world.place_modules(first, &inputs.modules);
         let imports = resolved.world.imports.places.len();
         self.import_uses.resize(imports, 0);
         for (&leaf, &uses) in &found.import_uses {
@@ -594,8 +591,8 @@ impl Snapshot {
     /// Advance to the revision `given`. None, with nothing changed, if the
     /// declarations are not the same, or if a changed body changes what is
     /// reported somewhere else.
-    fn advance(&mut self, inputs: &Inputs, given: &[Source], changes: &[Change]) -> Option<()> {
-        let same = |((old, new), change): ((&Source, &Source), &Change)| {
+    fn advance(&mut self, given: &[Arc<Source>], changes: &[Change]) -> Option<()> {
+        let same = |((old, new), change): ((&Arc<Source>, &Arc<Source>), &Change)| {
             change.keeps_declarations()
                 && new.parsed.diags.is_empty()
                 && same_ordinals(&old.parsed, &new.parsed, change)
@@ -655,7 +652,6 @@ impl Snapshot {
             names.used_imports = new.used_imports;
             names.import_uses = new.import_uses;
         }
-        resolved.world.place_modules(first, &inputs.modules);
         let moved: Arc<[_]> = (revisions.iter())
             .filter(|(_, r)| r.change.moves())
             .map(|(id, r)| (*id, r.change.clone()))
