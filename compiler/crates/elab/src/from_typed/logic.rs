@@ -8761,8 +8761,11 @@ impl Types<'_> {
         }
         let snapshot = self.snapshot_type(node, a)?;
         // a run-time parameter's open associated type: the three variables
-        // Core's scope gives it (`Kernel.scopeContext`)
-        if let (t::Ty::Assoc { args, .. }, c::TmTree::Var { x }) = (self.d.ty(a), &snapshot)
+        // Core's scope gives it (`Kernel.scopeContext`). Its model,
+        // `ModelOf<T>`, is one variable: a logical type, its own model.
+        if let (t::Ty::Assoc { r#trait, args, .. }, c::TmTree::Var { x }) =
+            (self.d.ty(a), &snapshot)
+            && self.d.path_of(*r#trait) != super::MODEL
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
             return Ok([

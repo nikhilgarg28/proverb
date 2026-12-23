@@ -301,6 +301,10 @@ struct Kernel {
     // mode. Definition environments extend immutably; admitted names never change.
     contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
     inferred: HashMap<(ContextId, Id, bool), Id>,
+    /// The types [`Kernel::type_of`] read off checked terms, keyed as
+    /// `inferred` is. Apart from it, since these say nothing about whether
+    /// the term checks.
+    types: HashMap<(ContextId, Id, bool), Id>,
     normalized: HashMap<(ContextId, Id), Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
@@ -360,6 +364,7 @@ impl Kernel {
         self.primitive_types.retain(|_, t| ok(t));
         self.contexts.retain(|(_, t, v), _| ok(t) && ok_opt(v));
         self.inferred.retain(|(_, t, _), u| ok(t) && ok(u));
+        self.types.retain(|(_, t, _), u| ok(t) && ok(u));
         self.normalized.retain(|(_, t), u| ok(t) && ok(u));
         self.comparison_normalized
             .retain(|(_, t), u| ok(t) && ok(u));
@@ -813,9 +818,18 @@ impl Kernel {
         let mut memo = HashMap::default();
         self.put_values(e, &expanded, k, 0, &mut memo)
     }
-    /// `e` at `depth` binders below the innermost of `k` lets whose values,
-    /// outermost first, are `values` (free of those lets): each name
-    /// replaced by its value, outer indices lowered by `k`.
+    /// `e`, under the bodies of nested functions taking `args` (outermost
+    /// first), applied to them, in one pass over `e`.
+    fn instantiate(&mut self, e: Id, args: &[Id]) -> Result<Id> {
+        if let [a] = args {
+            return self.subst(e, *a, 0);
+        }
+        let k = u32::try_from(args.len()).map_err(|_| "binder index overflow")?;
+        self.put_values(e, args, k, 0, &mut HashMap::default())
+    }
+    /// `e` at `depth` binders below the innermost of `k` binders whose
+    /// values, outermost first, are `values` (free of those binders): each
+    /// name replaced by its value, outer indices lowered by `k`.
     fn put_values(
         &mut self,
         e: Id,
@@ -903,7 +917,14 @@ impl Kernel {
         let mut value = e;
         loop {
             let next = match self.node(value) {
-                Node::Let(_, v, b) => Some(self.subst(b, v, 0)?),
+                Node::Let(..) => {
+                    let (mut values, mut body) = (vec![], value);
+                    while let Node::Let(_, v, b) = self.node(body) {
+                        values.push(v);
+                        body = b;
+                    }
+                    Some(self.instantiate_lets(body, &values)?)
+                }
                 Node::Bound(i) => match context.entry(i) {
                     Some((_, Some(v))) => Some(self.shift(v, i + 1, 0)?),
                     _ => None,
@@ -981,6 +1002,20 @@ impl Kernel {
         let Node::App(f, a) = self.node(value) else {
             return Ok(None);
         };
+        // A function of several arguments takes all of them in one pass.
+        let (head, args) = self.spine(value);
+        let mut body = self.whnf(context, head)?;
+        let mut taken = 0;
+        while taken < args.len()
+            && let Node::Lam(_, b) = self.node(body)
+        {
+            body = b;
+            taken += 1;
+        }
+        if taken > 0 {
+            let applied = self.instantiate(body, &args[..taken])?;
+            return Ok(Some(self.apps(applied, &args[taken..])));
+        }
         let f = self.whnf(context, f)?;
         if let Node::Lam(_, b) = self.node(f) {
             return Ok(Some(self.subst(b, a, 0)?));
@@ -1442,8 +1477,78 @@ impl Kernel {
         };
         Ok(out)
     }
+    /// The type [`Kernel::infer`] gives `e`, a term that checks, read off
+    /// without checking its parts again. Reduction keeps the type of a
+    /// term, so conversion, which starts from checked terms, asks here:
+    /// a term it unfolds may hold large proofs that a check would walk.
+    fn type_of(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        let key = (context.id(), e, self.preserve_definitions);
+        if let Some(&ty) = self.inferred.get(&key).or_else(|| self.types.get(&key)) {
+            return Ok(ty);
+        }
+        let ty = match self.node(e) {
+            Node::Sort(_) | Node::Bound(_) | Node::Constant(..) | Node::Nat(_) => {
+                return self.infer(context, e);
+            }
+            Node::App(..) => {
+                let (head, args) = self.spine(e);
+                let mut ty = self.type_of(context, head)?;
+                // `ty` is under the binders of the arguments from `put` on
+                let mut put = 0;
+                for i in 0..args.len() {
+                    if !matches!(self.node(ty), Node::Pi(..)) {
+                        ty = self.instantiate(ty, &args[put..i])?;
+                        ty = self.whnf(context, ty)?;
+                        put = i;
+                    }
+                    let Node::Pi(_, body) = self.node(ty) else {
+                        return Err("application of a non-function".into());
+                    };
+                    ty = body;
+                }
+                self.instantiate(ty, &args[put..])?
+            }
+            Node::Lam(domain, body) => {
+                self.bind(context, domain);
+                let bt = self.type_of(context, body);
+                context.pop();
+                self.intern(Node::Pi(domain, bt?))
+            }
+            Node::Pi(domain, body) => {
+                let u = self.level_of(context, domain)?;
+                self.bind(context, domain);
+                let v = self.level_of(context, body);
+                context.pop();
+                let v = v?;
+                self.intern(Node::Sort(if v == 0 { 0 } else { u.max(v) }))
+            }
+            Node::Let(..) => {
+                let (mut values, mut body) = (vec![], e);
+                while let Node::Let(ty, value, b) = self.node(body) {
+                    self.bind_let(context, ty, value);
+                    values.push(value);
+                    body = b;
+                }
+                let bt = self.type_of(context, body);
+                for _ in &values {
+                    context.pop();
+                }
+                self.instantiate_lets(bt?, &values)?
+            }
+        };
+        self.types.insert(key, ty);
+        Ok(ty)
+    }
     fn sort_of(&mut self, context: &mut Context, e: Id) -> Result<u32> {
         let ty = self.infer(context, e)?;
+        self.level(context, ty)
+    }
+    /// [`Kernel::sort_of`] a type that checks.
+    fn level_of(&mut self, context: &mut Context, e: Id) -> Result<u32> {
+        let ty = self.type_of(context, e)?;
+        self.level(context, ty)
+    }
+    fn level(&mut self, context: &mut Context, ty: Id) -> Result<u32> {
         let ty = self.whnf(context, ty)?;
         match self.node(ty) {
             Node::Sort(u) => Ok(u),
@@ -1632,16 +1737,16 @@ impl Kernel {
         }
         // Proof irrelevance only after establishing that both values have the
         // same proposition as their type. Prop itself is not a proposition.
-        let at = self.infer(context, a)?;
-        if self.sort_of(context, at)? == 0 {
-            let bt = self.infer(context, b)?;
+        let at = self.type_of(context, a)?;
+        if self.level_of(context, at)? == 0 {
+            let bt = self.type_of(context, b)?;
             if self.equal(context, at, bt)? {
                 return Ok(true);
             }
         }
         let at_reduced = self.whnf(context, at)?;
         if matches!(self.node(at_reduced), Node::Constant(n, _) if n == "PUnit") {
-            let bt = self.infer(context, b)?;
+            let bt = self.type_of(context, b)?;
             return self.equal(context, at, bt);
         }
         // The eta rule for the fixed dependent-pair record. Check the
@@ -1653,7 +1758,7 @@ impl Kernel {
         let b_pair = matches!(self.node(b_head),Node::Constant(n,_) if n == "PSigma.mk")
             && b_fields.len() == 4;
         if a_pair {
-            let bt = self.infer(context, b)?;
+            let bt = self.type_of(context, b)?;
             if !self.equal(context, at, bt)? {
                 return Ok(false);
             }
@@ -1673,7 +1778,7 @@ impl Kernel {
         }
         // Function eta, with a fresh binder and capture-avoiding lifting.
         if let Node::Lam(domain, body) = na {
-            let bt = self.infer(context, b)?;
+            let bt = self.type_of(context, b)?;
             let bt = self.whnf(context, bt)?;
             if let Node::Pi(other, _) = self.node(bt) {
                 if !self.equal(context, domain, other)? {
@@ -2083,6 +2188,7 @@ impl CheckedLogicEnv {
             kernel.primitive_types = k.primitive_types.clone();
             kernel.contexts = k.contexts.clone();
             kernel.inferred = k.inferred.clone();
+            kernel.types = k.types.clone();
             kernel.normalized = k.normalized.clone();
             kernel.comparison_normalized = k.comparison_normalized.clone();
             kernel.compared = k.compared.clone();

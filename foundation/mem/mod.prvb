@@ -31,7 +31,9 @@ pub logic fn layout_align_pow<T: ?Discard>() -> @(layout_align<T>() === pow(2, l
 }
 
 // `T`'s size is a whole number of its alignments: the alignment divides it.
-pub logic fn layout_size_mul<T: ?Discard>() -> @(layout_size<T>() === layout_count<T>() * layout_align<T>()) {
+pub logic fn layout_size_mul<T: ?Discard>() -> @(
+    layout_size<T>() === layout_count<T>() * layout_align<T>()
+) {
     prove!(layout_size<T>() === layout_count<T>() * layout_align<T>())
 }
 
@@ -42,7 +44,9 @@ pub logic fn is_pow2(n: Nat) -> Prop {
 
 // Every power of two is one.
 pub logic fn pow2_is_pow2(k: Nat) -> @(is_pow2(pow(2, k))) {
-    rewrite is_pow2(pow(2, k)) => unfold!(is_pow2(pow(2, k))) by prove!(is_pow2(pow(2, k)) === unfold!(is_pow2(pow(2, k))));
+    rewrite is_pow2(pow(2, k))
+        => unfold!(is_pow2(pow(2, k)))
+        by prove!(is_pow2(pow(2, k)) === unfold!(is_pow2(pow(2, k))));
     |h: @(forall |j: Nat| pow(2, k) !== pow(2, j))| {
         let all: @(forall |j: Nat| pow(2, k) !== pow(2, j)) = h;
         let d: @(pow(2, k) !== pow(2, k)) = all(k);
@@ -79,22 +83,31 @@ pub struct Frac {
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.addr() === p.addr()`.
 impl<T: ?Discard> Ptr<T> {
-    pub logic fn loc(self) -> Loc { .. }
+    pub logic fn loc(self) -> Loc {
+        ..
+    }
 
-    pub logic fn addr(self) -> Addr { self.loc().addr() }
+    pub logic fn addr(self) -> Addr {
+        self.loc().addr()
+    }
 }
 
 // The whole of a cell. The design writes it as the literal `1`; until
 // `Frac` has numerals it is this logical constant (`const.logical`).
 pub const FULL: Frac = Frac { num: 1, den: 1 };
+
 // Either independently readable share produced by Heap.halves.
 pub const HALF: Frac = Frac { num: 1, den: 2 };
 
 // Test the fraction without exposing Heap’s private choice of side.
-pub logic fn is_full(f: Frac) -> bool { decide!(f.num === f.den) }
+pub logic fn is_full(f: Frac) -> bool {
+    decide!(f.num === f.den)
+}
 
 // `a` is aligned to `al` (RFC 0082 `mach.model`).
-pub logic fn aligned(a: Loc, al: Nat) -> Prop { .. }
+pub logic fn aligned(a: Loc, al: Nat) -> Prop {
+    ..
+}
 
 // The range-based add method lives alongside via_at in std::heap.
 // Its offset proof needs the bound and the stake of the borrowed run.

@@ -260,6 +260,7 @@ pub enum Cause {
     /// A struct opened outside the module that may see all its fields.
     SealedOpen,
     OverlappingResults,
+    HeldResult,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),

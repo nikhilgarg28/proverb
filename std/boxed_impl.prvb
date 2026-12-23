@@ -9,7 +9,23 @@ use std::alloc::Raw;
 use foundation::corp::{self, Claim, State};
 use foundation::logical;
 use foundation::typed::copyable;
-use std::heap::{Bytes, Grant, HeapStake, Receipt, Slot, Spent, cell_of, cell_reads, cell_writes, filled, filled_is, init, take, nothing, forget_nothing};
+use std::heap::{
+    Bytes,
+    Grant,
+    HeapStake,
+    Receipt,
+    Slot,
+    Spent,
+    cell_of,
+    cell_reads,
+    cell_writes,
+    filled,
+    filled_is,
+    init,
+    take,
+    nothing,
+    forget_nothing,
+};
 use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::ops::abort;
 
@@ -21,9 +37,13 @@ struct Full<T: ?Discard> {
 }
 
 impl<T: ?Discard> State<HeapStake, Loc> for Full<T> {
-    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { a === a }
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        a === a
+    }
 
-    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<T>(a, filled<T>(self.value)) }
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake {
+        cell_of<T>(a, filled<T>(self.value))
+    }
 }
 
 impl<T: ?Discard> Full<T> {
@@ -33,7 +53,9 @@ impl<T: ?Discard> Full<T> {
     }
 }
 
-logic fn full<T: ?Discard>(v: Snap<T>) -> Snap<Full<T>> { Full { value: v } }
+logic fn full<T: ?Discard>(v: Snap<T>) -> Snap<Full<T>> {
+    Full { value: v }
+}
 
 logic fn full_is<T: ?Discard>(v: Snap<T>) -> @(full<T>(v).value === v) {
     rewrite full<T>(v) => unfold!(full<T>(v));
@@ -44,18 +66,24 @@ logic fn full_values<T: ?Discard>() -> @(forall |v: Snap<T>| full<T>(v).value ==
     |v: Snap<T>| full_is<T>(v)
 }
 
-logic fn full_reads<T: ?Discard>(c: Snap<Full<T>>, a: Loc)
-    -> @(corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(c, a, a, c.value))
-{
+logic fn full_reads<T: ?Discard>(c: Snap<Full<T>>, a: Loc) -> @(
+    corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(c, a, a, c.value)
+) {
     cell_reads<T>(a, c.value)
 }
 
-logic fn full_writes<T: ?Discard>(c: Snap<Full<T>>, a: Loc)
-    -> @(corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(c, a, a, c.value, |v: Snap<T>| full<T>(v)))
-{
-    corp::may_write_of<T, HeapStake, Heap, Loc, Full<T>>(c, a, a, c.value, |v: Snap<T>| full<T>(v),
+logic fn full_writes<T: ?Discard>(c: Snap<Full<T>>, a: Loc) -> @(
+    corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(c, a, a, c.value, |v: Snap<T>| full<T>(v))
+) {
+    corp::may_write_of<T, HeapStake, Heap, Loc, Full<T>>(
+        c,
+        a,
+        a,
+        c.value,
+        |v: Snap<T>| full<T>(v),
         |v: Snap<T>| Full::good(full<T>(v), a),
-        |v: Snap<T>| cell_writes<T>(a, c.value, v))
+        |v: Snap<T>| cell_writes<T>(a, c.value, v),
+    )
 }
 
 // The claim to a cell just filled, and the cell back.
@@ -67,32 +95,57 @@ fn seal<T: ?Discard, a: Loc>(g: Grant<T, a, FULL>, v: Snap<T>) -> (c: Claim<Heap
     let h = g.into_holding(filled<T>(v));
     let state = full<T>(v);
     let is = full_is<T>(v);
-    let c = corp::claim<HeapStake, Heap, Loc, Full<T>, {cell_of<T>(a, filled<T>(v))}, a>(h, state) # (Full::good(state, a), _);
+    let c = corp::claim<
+        HeapStake,
+        Heap,
+        Loc,
+        Full<T>,
+        {
+            cell_of<T>(a, filled<T>(v))
+        },
+        a,
+    >(h, state)
+        # (Full::good(state, a), _);
     let kept: @(c.state === state) = _;
     let shown: @(c.state.value === v) = value_of_state<T>(c.state, v, kept);
     c
 }
 
-logic fn value_of_state<T: ?Discard>(c: Snap<Full<T>>, v: Snap<T>, e: @(c === full<T>(v))) -> @(c.value === v) {
+logic fn value_of_state<T: ?Discard>(c: Snap<Full<T>>, v: Snap<T>, e: @(c === full<T>(v))) -> @(
+    c.value === v
+) {
     rewrite c => full<T>(v) by e;
     full_is<T>(v)
 }
 
-fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (g: Grant<T, a, FULL>)
+fn unseal<T: ?Discard, a: Loc>(c: Claim<Heap, Loc, Full<T>, a>, v: Snap<T>) -> (
+    g: Grant<T, a, FULL>,
+)
     needs(@(c.state.value === v))
     gives(@(g.slot() === Slot::Init(v)))
 {
-    let stake: @(Full::stake(c.state, a) === cell_of<T>(a, filled<T>(v))) = stake_of<T>(c.state, a, v, _);
-    let h = corp::holding<HeapStake, Heap, Loc, Full<T>, {cell_of<T>(a, filled<T>(v))}, a>(c) # (stake);
+    let stake: @(Full::stake(c.state, a) === cell_of<T>(a, filled<T>(v))) =
+        stake_of<T>(c.state, a, v, _);
+    let h = corp::holding<
+        HeapStake,
+        Heap,
+        Loc,
+        Full<T>,
+        {
+            cell_of<T>(a, filled<T>(v))
+        },
+        a,
+    >(c)
+        # (stake);
     let g = Grant::from_holding(filled<T>(v), h);
     let at: @(g.slot() === filled<T>(v)) = _;
     let shown: @(g.slot() === Slot::Init(v)) = logical::trans(at, filled_is<T>(v));
     g
 }
 
-logic fn stake_of<T: ?Discard>(c: Snap<Full<T>>, a: Loc, v: Snap<T>, e: @(c.value === v))
-    -> @(Full::stake(c, a) === cell_of<T>(a, filled<T>(v)))
-{
+logic fn stake_of<T: ?Discard>(c: Snap<Full<T>>, a: Loc, v: Snap<T>, e: @(c.value === v)) -> @(
+    Full::stake(c, a) === cell_of<T>(a, filled<T>(v))
+) {
     rewrite v => c.value by logical::sym(e);
     _
 }
@@ -125,9 +178,13 @@ struct Box<T: ?Discard, A: Allocator = Global> {
 
 impl<T: ?Discard, A: Allocator> Box<T, A> {
     // the value its cell holds
-    logic fn value(self: Snap<Self>) -> Snap<T> { self.cell.state.value }
+    logic fn value(self: Snap<Self>) -> Snap<T> {
+        self.cell.state.value
+    }
 
-    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.state.value === v)) -> @(Self::value(b) === v) {
+    logic fn value_is(b: Snap<Self>, v: Snap<T>, e: @(b.cell.state.value === v)) -> @(
+        Self::value(b) === v
+    ) {
         rewrite Self::value(b) => unfold!(Self::value(b));
         e
     }
@@ -163,8 +220,11 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
     // Initialize a whole allocation at its own indices. Both allocator
     // paths transfer the same resources to this operation.
     fn initialize(x: T, a: Loc, n: Nat, block: Raw<a, n>) -> (b: Self)
-        needs(@(n === layout_size<T>()), @(layout_align<T>() <= block.bytes.align()),
-            @(block.ticket.issuer() === A::id()))
+        needs(
+            @(n === layout_size<T>()),
+            @(layout_align<T>() <= block.bytes.align()),
+            @(block.ticket.issuer() === A::id()),
+        )
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
         let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;
@@ -174,7 +234,18 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let v: Snap<T> = snap!(x);
         let grant = init(ptr, grant, x);
-        let b = Box { ptr, a, at, cell: seal(grant, v), n, sized: _, rest, carved: _, ticket, from: _ };
+        let b = Box {
+            ptr,
+            a,
+            at,
+            cell: seal(grant, v),
+            n,
+            sized: _,
+            rest,
+            carved: _,
+            ticket,
+            from: _,
+        };
         let holds = Self::value_is(snap!(b), v, _);
         b
     }
@@ -190,13 +261,32 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
 
     fn get(&self) -> (e: &T) gives(@(snap!(e) === Self::value(snap!(self)))) {
         let v = Self::value(snap!(self));
-        let ok: @(corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.ptr.loc(), v)) = {
-            let at_a: @(corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.a, v)) =
+        let ok: @(
+            corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(
+                self.cell.state,
+                self.a,
+                self.ptr.loc(),
+                v,
+            )
+        ) = {
+            let at_a: @(
+                corp::may_read<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.a, v)
+            ) =
                 full_reads<T>(self.cell.state, self.a);
             rewrite self.ptr.loc() => self.a by self.at;
             _
         };
-        let out = &corp::borrow<T, HeapStake, Heap, Loc, Full<T>, {self.a}>(self.ptr, &self.cell, v) # (ok);
+        let out = &corp::borrow<
+            T,
+            HeapStake,
+            Heap,
+            Loc,
+            Full<T>,
+            {
+                self.a
+            },
+        >(self.ptr, &self.cell, v)
+            # (ok);
         out
     }
 
@@ -207,15 +297,46 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         )
     {
         let v = Self::value(snap!(self));
-        let ok: @(corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.ptr.loc(), v, |x: Snap<T>| full<T>(x))) = {
-            let at_a: @(corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(self.cell.state, self.a, self.a, v, |x: Snap<T>| full<T>(x))) =
+        let ok: @(
+            corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(
+                self.cell.state,
+                self.a,
+                self.ptr.loc(),
+                v,
+                |x: Snap<T>| full<T>(x),
+            )
+        ) = {
+            let at_a: @(
+                corp::may_write<T, HeapStake, Heap, Loc, Full<T>>(
+                    self.cell.state,
+                    self.a,
+                    self.a,
+                    v,
+                    |x: Snap<T>| full<T>(x),
+                )
+            ) =
                 full_writes<T>(self.cell.state, self.a);
             rewrite self.ptr.loc() => self.a by self.at;
             _
         };
         let after: @(forall |x: Snap<T>| full<T>(x).value === x) = full_values<T>();
-        let out = &mut corp::borrow_mut<T, HeapStake, Heap, Loc, Full<T>, {self.a}>(self.ptr, &mut self.cell, v,
-            |x: Snap<T>| full<T>(x), |s: Snap<Full<T>>, x: Snap<T>| s.value === x) # (ok, after);
+        let out = &mut corp::borrow_mut<
+            T,
+            HeapStake,
+            Heap,
+            Loc,
+            Full<T>,
+            {
+                self.a
+            },
+        >(
+            self.ptr,
+            &mut self.cell,
+            v,
+            |x: Snap<T>| full<T>(x),
+            |s: Snap<Full<T>>, x: Snap<T>| s.value === x,
+        )
+            # (ok, after);
         out
     }
 
@@ -231,7 +352,19 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let (x, grant) = take(ptr, grant);
         let taken: @(held === Slot::Init(snap!(x))) = _;
         let holds: @(snap!(x) === v) = _;
-        let storage = VacantBox { ptr, a, at, grant, empty: _, n, sized, rest, carved, ticket, from };
+        let storage = VacantBox {
+            ptr,
+            a,
+            at,
+            grant,
+            empty: _,
+            n,
+            sized,
+            rest,
+            carved,
+            ticket,
+            from,
+        };
         (x, storage)
     }
 }
@@ -267,7 +400,19 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
         needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
         gives(@(Box::value(snap!(b)) === snap!(x)))
     {
-        let VacantBox { ptr: old, a, at: before, grant, empty, n, sized, rest, carved, ticket, from } = self;
+        let VacantBox {
+            ptr: old,
+            a,
+            at: before,
+            grant,
+            empty,
+            n,
+            sized,
+            rest,
+            carved,
+            ticket,
+            from,
+        } = self;
         let g = grant.retype_empty<U>();
         let ptr: Ptr<U> = old.cast();
         let at = same_loc(ptr.loc(), old.loc(), a, _, before);
@@ -278,7 +423,18 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
         let prior: @(rest.size() === layout_size<T>()) = _;
         let after: @(rest.size() === layout_size<U>()) = logical::trans(prior, width);
         let cut: @(rest.size() === layout_size<U>() && rest.count() === 1) = _;
-        let b: Box<U, A> = Box { ptr, a, at, cell: seal(grant, v), n, sized: size, rest, carved: cut, ticket, from };
+        let b: Box<U, A> = Box {
+            ptr,
+            a,
+            at,
+            cell: seal(grant, v),
+            n,
+            sized: size,
+            rest,
+            carved: cut,
+            ticket,
+            from,
+        };
         let holds = Box::value_is(snap!(b), v, _);
         b
     }
@@ -297,7 +453,7 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
 }
 
 fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
-    b: Box<T, A>
+    b: Box<T, A>,
 ) -> (out: Box<U, A>)
     needs(
         valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
@@ -310,8 +466,7 @@ fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A:
     let (input, storage) = b.into_parts();
     let src = snap!(input);
     let before: @(snap!(input) === old) = _;
-    let legal = logical::subst(logical::sym(before),
-        |x: Snap<T>| U::accepts(T::encoded(x)), valid);
+    let legal = logical::subst(logical::sym(before), |x: Snap<T>| U::accepts(T::encoded(x)), valid);
     let y = std::mem::representation::convert<R, T, U>(input) # (legal);
     let same: @(U::encoded(snap!(y)) === T::encoded(src)) = _;
     let dst = snap!(y);
