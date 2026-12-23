@@ -508,21 +508,6 @@ impl<'s> Scope<'s> {
     }
 }
 
-/// Visit the constants in a field type until the predicate succeeds.
-fn any_const(t: &c::TmTree, found: &mut impl FnMut(&str) -> bool) -> bool {
-    match t {
-        c::TmTree::Const { name, .. } => found(name),
-        c::TmTree::App { f, a } => any_const(f, found) || any_const(a, found),
-        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            any_const(domain, found) || any_const(body, found)
-        }
-        c::TmTree::LetE { ty, value, body } => {
-            any_const(ty, found) || any_const(value, found) || any_const(body, found)
-        }
-        _ => false,
-    }
-}
-
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
 fn shape_type(s: c::ShapeTree) -> c::TmTree {
@@ -1246,7 +1231,7 @@ impl Types<'_> {
             let nf = fields.len();
             if fields
                 .iter()
-                .any(|(_, ty)| *ty != whole_decl && any_const(ty, &mut |name| name == path))
+                .any(|(_, ty)| *ty != whole_decl && ty.any_const(&mut |name| name == path))
             {
                 return unsupported(e.node, "a recursive field under another type in logic");
             }
@@ -7057,7 +7042,7 @@ fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) 
         pending[i] += usize::from(omitted.contains(&model.name));
         for (_, fields) in &model.ctors {
             for (_, ty) in fields {
-                any_const(ty, &mut |name| {
+                ty.any_const(&mut |name| {
                     if let Some(&j) = index.get(name) {
                         users[j].push(i);
                         pending[i] += 1;

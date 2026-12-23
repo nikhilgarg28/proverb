@@ -51,6 +51,7 @@ gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
+gen-assoc/index-arguments-are-identity.reject.prvb: P0200
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200

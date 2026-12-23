@@ -1,0 +1,15 @@
+{
+  "question": "May a proposition refer to itself under !?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Odd(n: Nat) {\n    Flip => { !Odd(n) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Odd` cannot appear under `!` in the condition of `Odd::Flip`"
+  }
+}

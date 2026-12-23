@@ -709,17 +709,15 @@ fn body_has_hole(t: &c::TmTree) -> bool {
 /// The constants `t` names.
 pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
     let mut out = std::collections::BTreeSet::new();
-    let mut todo = vec![t];
-    while let Some(t) = todo.pop() {
-        if let c::TmTree::Const { name, .. } = t {
-            out.insert(name.as_str());
-        }
-        parts(t, &mut todo);
-    }
+    t.any_const(&mut |name| {
+        out.insert(name);
+        false
+    });
     out
 }
 
-/// Push the terms directly in `t`.
+/// Push the terms directly in `t`. A shape in it is a type, which has no
+/// hole.
 fn parts<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
     match t {
         c::TmTree::App { f, a } => out.extend([&**f, &**a]),
