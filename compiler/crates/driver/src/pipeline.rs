@@ -957,7 +957,6 @@ pub fn load_in(
         .lang_item("start")
         .and_then(|item| checked.sigs.fn_of_item.get(&item))
         .map(|&id| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
-    let width = options.target.pointer_width.bits();
     // An override was resolved and type checked together with the
     // user package. Elaborate those same trees, including their bodies.
     // Only the built-in library has a reusable checked prefix.
@@ -1028,7 +1027,7 @@ pub fn load_in(
             replay.as_deref_mut(),
         )
         .map_err(OverrideError::Source),
-        None => chapter13_override(st, &resolved, &checked, width),
+        None => chapter13_override(st, &resolved, &checked),
     });
     let elaborated = match elaborated {
         Ok(p) => Ok(p),

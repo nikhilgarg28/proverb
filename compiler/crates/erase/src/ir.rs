@@ -216,6 +216,10 @@ impl Program {
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
     }
+    /// How the target aligns scalars.
+    pub fn scalar_align(&self) -> proverb_target::ScalarAlign {
+        self.target.map(|t| t.scalar_align).unwrap_or_default()
+    }
     /// The IR type of `usize`: `u32` on a 32-bit target, as every `u32` is.
     pub fn usize_type(&self) -> Type {
         match self.pointer_bits() {

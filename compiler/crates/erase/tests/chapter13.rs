@@ -141,8 +141,8 @@ fn every_accepted_program_erases_to_verified_ir() {
             Specialization::Threshold(3),
         ]) {
             let result = (|| -> Result<(), String> {
-                let plan = Erasure::new(&checked, proverb_target::Target::LITTLE_64, policy)
-                    .map_err(|e| e.to_string())?;
+                let plan =
+                    Erasure::new(&checked, checked.target(), policy).map_err(|e| e.to_string())?;
                 let eager = verify_units(plan.collect(1).map_err(|e| e.to_string())?, totals)?;
                 if let Selection::Missing(binding) = &eager {
                     totals.missing.push(format!("{binding}\t{name}"));
@@ -203,11 +203,10 @@ fn every_accepted_program_erases_to_verified_ir() {
 fn erasure_does_not_depend_on_the_thread_count() {
     for (mut st, name, program) in programs() {
         let checked = Checked13::new(&mut st, &program).unwrap();
-        let one = erase(&checked, proverb_target::Target::LITTLE_64, 1)
-            .map(|p| serde_json::to_string(&p).unwrap());
+        let one = erase(&checked, checked.target(), 1).map(|p| serde_json::to_string(&p).unwrap());
         for _ in 0..3 {
-            let many = erase(&checked, proverb_target::Target::LITTLE_64, 8)
-                .map(|p| serde_json::to_string(&p).unwrap());
+            let many =
+                erase(&checked, checked.target(), 8).map(|p| serde_json::to_string(&p).unwrap());
             assert_eq!(one, many, "{name}");
         }
     }
@@ -462,15 +461,19 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
     assert!(Arc::ptr_eq(&last, restored.ir()));
-    let other = Target {
+    let narrow = Target {
         pointer_width: PointerWidth::W32,
         ..target
     };
-    assert!(
-        session
+    let mut packed = target;
+    packed.scalar_align.u128 = 8;
+    for (other, why) in [(narrow, "pointer width"), (packed, "alignment of scalars")] {
+        let error = session
             .update(&mut st, &p, other, AlwaysSpecialize, 1)
-            .is_err()
-    );
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(why), "{error}");
+    }
     let recovered = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();

@@ -7,6 +7,7 @@ description = "The core calculus of Proverb: its serialized form and its checker
 
 [dependencies]
 proverb-layered = { path = "../layered" }
+proverb-target = { path = "../target_config" }
 proverb-unify = { path = "../unify" }
 proverb-work = { path = "../work" }
 proverb-store = { path = "../store" }

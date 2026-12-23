@@ -140,6 +140,20 @@ impl<'p> Checked13<'p> {
         self.program
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
