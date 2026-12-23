@@ -55,6 +55,17 @@ fn integer_methods_use_declared_signatures() {
     assert!(errors("fn f(x: u8) -> u8 { x.leading_zeros() }").contains("P0200"));
 }
 
+/// `std::integers` gives each slice of integers a `count` of its own; a call
+/// takes the one for its receiver's elements (`mod.method.clash`).
+#[test]
+fn slice_methods_are_found_by_their_element() {
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u16) }").is_empty());
+    assert!(errors("fn f(xs: &[i64]) -> usize { xs.count(-7i64) }").is_empty());
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u8) }").contains("P0200"));
+    assert!(errors("fn f(xs: &[bool]) -> usize { xs.count(true) }").contains("P0203"));
+    assert!(errors("fn f(xs: &[u32]) -> u64 { xs.wrapping_sum() }").contains("P0203"));
+}
+
 #[test]
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;

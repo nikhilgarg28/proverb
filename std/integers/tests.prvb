@@ -1,0 +1,57 @@
+use std::test::{TestResult, expect};
+
+// Sizes on both sides of one and two blocks of 128.
+fn counts(n: usize) -> bool
+    needs(@(n <= 300))
+{
+    let mut bytes = [0u8; 300];
+    let mut words = [0i64; 300];
+    let mut i = 0usize;
+    let mut hits = 0usize;
+    let mut sum = 0u64;
+    while i < n {
+        if i % 3 == 0 {
+            bytes[i] = 255;
+            words[i] = -1;
+            hits = hits.wrapping_add(1);
+            sum = sum.wrapping_add(255);
+        }
+        i = i + 1;
+    }
+    let part = &bytes[0..n];
+    let wide = &words[0..n];
+    part.count(255) == hits
+        && part.count(0) == n.wrapping_sub(hits)
+        && part.count(7) == 0
+        && part.wrapping_sum() == sum
+        && wide.count(-1) == hits
+}
+
+#[test]
+fn blocks_leave_no_element_out() -> TestResult {
+    expect(
+        counts(0)
+            && counts(1)
+            && counts(127)
+            && counts(128)
+            && counts(129)
+            && counts(256)
+            && counts(300),
+    )
+}
+
+// Every element is the greatest one, so a block's count and sum are the
+// greatest that they can be.
+#[test]
+fn a_whole_block_fits_its_counter() -> TestResult {
+    let bytes = [255u8; 384];
+    let words = [65535u16; 384];
+    let signed = [-128i8; 384];
+    expect(
+        bytes[..].count(255) == 384
+            && bytes[..].wrapping_sum() == 97920
+            && words[..].count(65535) == 384
+            && words[..].wrapping_sum() == 25165440
+            && signed[..].count(-128) == 384,
+    )
+}

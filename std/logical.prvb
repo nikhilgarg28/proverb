@@ -47,6 +47,35 @@ impl Equiv for Int {}
 
 impl Equiv for bool {}
 
+// Sameness that evaluation decides (`gen.std.decidable-eq`, RFC 0113).
+pub trait DecidableEq: Logical {
+    logic fn same(a: Self, b: Self) -> bool;
+
+    logic fn decides(a: Self, b: Self) -> @(Self::same(a, b) === true <==> a === b);
+}
+
+impl DecidableEq for Nat {
+    logic fn same(a: Nat, b: Nat) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Nat, b: Nat) -> @(<Nat as DecidableEq>::same(a, b) === true <==> a === b) {
+        rewrite <Nat as DecidableEq>::same(a, b) => unfold!(<Nat as DecidableEq>::same(a, b));
+        _
+    }
+}
+
+impl DecidableEq for Int {
+    logic fn same(a: Int, b: Int) -> bool {
+        decide!(a === b)
+    }
+
+    logic fn decides(a: Int, b: Int) -> @(<Int as DecidableEq>::same(a, b) === true <==> a === b) {
+        rewrite <Int as DecidableEq>::same(a, b) => unfold!(<Int as DecidableEq>::same(a, b));
+        _
+    }
+}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).
@@ -1268,6 +1297,186 @@ pub logic fn join_at_split<X: Logical + Copy>(
 ) -> @(join_at(take_list(i, xs), read_at(xs, i, h), drop_list(i + 1, take_list(n, xs))) === xs) {
     rewrite n => length(xs) by sym(size);
     roundtrip(xs, i, h)
+}
+
+// The sum of `f` over the elements of `xs`.
+pub logic fn total<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => f(x) + total(rest, f),
+    }
+}
+
+// How many elements of `xs` are `x`.
+pub logic fn occurrences<T: DecidableEq + Copy>(xs: List<T>, x: T) -> Nat {
+    total(xs, |v: T| one_if(T::same(v, x)))
+}
+
+logic fn one_if(b: bool) -> Nat {
+    if b { 1 } else { 0 }
+}
+
+// A loop over `xs` sums its first `i` elements, `take_list(i, xs)`. The
+// next lemmas say what that sum is before the first element, after one
+// more, and at the end; those on `occurrences` say the same of a count.
+// `xs` is a generic parameter, where a call can also name a slice.
+pub logic fn total_none<T: Logical + Copy, xs: List<T>>(f: T -> Nat) -> @(
+    total(take_list(0, xs), f) === 0
+) {
+    total_empty(xs, f)
+}
+
+pub logic fn total_next<T: Logical + Copy, xs: List<T>>(f: T -> Nat, i: Nat, h: @(i < length(xs))) -> @(
+    total(take_list(i + 1, xs), f) === total(take_list(i, xs), f) + f(read_at(xs, i, h))
+) {
+    total_step(xs, f, i)(h)
+}
+
+pub logic fn total_all<T: Logical + Copy, xs: List<T>>(f: T -> Nat, n: Nat, e: @(n === length(xs))) -> @(
+    total(take_list(n, xs), f) === total(xs, f)
+) {
+    rewrite n => length(xs) by e;
+    congr(take_whole(xs), |ys: List<T>| total(ys, f))
+}
+
+pub logic fn occurrences_none<T: DecidableEq + Copy, xs: List<T>, x: T>() -> @(
+    occurrences(take_list(0, xs), x) === 0
+) {
+    rewrite occurrences(take_list(0, xs), x) => unfold!(occurrences(take_list(0, xs), x));
+    total_none<T, xs>(|v: T| one_if(T::same(v, x)))
+}
+
+pub logic fn occurrences_next<T: DecidableEq + Copy, xs: List<T>, x: T>(
+    i: Nat,
+    h: @(i < length(xs)),
+    same: @(read_at(xs, i, h) === x),
+) -> @(occurrences(take_list(i + 1, xs), x) === occurrences(take_list(i, xs), x) + 1) {
+    rewrite occurrences(take_list(i + 1, xs), x) => unfold!(occurrences(take_list(i + 1, xs), x));
+    rewrite occurrences(take_list(i, xs), x) => unfold!(occurrences(take_list(i, xs), x));
+    adds(
+        total_next<T, xs>(|v: T| one_if(T::same(v, x)), i, h),
+        one_if_same(read_at(xs, i, h), x, same),
+    )
+}
+
+pub logic fn occurrences_skip<T: DecidableEq + Copy, xs: List<T>, x: T>(
+    i: Nat,
+    h: @(i < length(xs)),
+    other: @(!(read_at(xs, i, h) === x)),
+) -> @(occurrences(take_list(i + 1, xs), x) === occurrences(take_list(i, xs), x)) {
+    rewrite occurrences(take_list(i + 1, xs), x) => unfold!(occurrences(take_list(i + 1, xs), x));
+    rewrite occurrences(take_list(i, xs), x) => unfold!(occurrences(take_list(i, xs), x));
+    let sum = adds(
+        total_next<T, xs>(|v: T| one_if(T::same(v, x)), i, h),
+        zero_if_other(read_at(xs, i, h), x, other),
+    );
+    _
+}
+
+pub logic fn occurrences_all<T: DecidableEq + Copy, xs: List<T>, x: T>(
+    n: Nat,
+    e: @(n === length(xs)),
+) -> @(occurrences(take_list(n, xs), x) === occurrences(xs, x)) {
+    rewrite occurrences(take_list(n, xs), x) => unfold!(occurrences(take_list(n, xs), x));
+    rewrite occurrences(xs, x) => unfold!(occurrences(xs, x));
+    total_all<T, xs>(|v: T| one_if(T::same(v, x)), n, e)
+}
+
+logic fn adds<a: Nat, b: Nat, c: Nat, k: Nat>(sum: @(a === b + c), is: @(c === k)) -> @(a === b + k) {
+    _
+}
+
+logic fn one_if_same<T: DecidableEq + Copy>(v: T, x: T, e: @(v === x)) -> @(one_if(T::same(v, x)) === 1) {
+    let decided = T::decides(v, x);
+    let yes: @(T::same(v, x) === true) = _;
+    rewrite T::same(v, x) => true by yes;
+    rewrite one_if(true) => unfold!(one_if(true));
+    _
+}
+
+logic fn zero_if_other<T: DecidableEq + Copy>(v: T, x: T, e: @(!(v === x))) -> @(one_if(T::same(v, x)) === 0) {
+    let decided = T::decides(v, x);
+    zero_if(T::same(v, x), _)
+}
+
+logic fn zero_if(b: bool, e: @(!(b === true))) -> @(one_if(b) === 0) {
+    rewrite one_if(b) => unfold!(one_if(b));
+    if b { unreachable(_) } else { _ }
+}
+
+logic fn take_zero<T: Logical + Copy>(xs: List<T>) -> @(take_list(0, xs) === List::Nil) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, _rest) => _,
+    }
+}
+
+logic fn total_empty<T: Logical + Copy>(xs: List<T>, f: T -> Nat) -> @(
+    total(take_list(0, xs), f) === 0
+) {
+    trans(congr(take_zero(xs), |ys: List<T>| total(ys, f)), total_nil(f))
+}
+
+logic fn total_nil<T: Logical + Copy>(f: T -> Nat) -> @(total(List::Nil, f) === 0) {
+    rewrite total(List::Nil, f) => unfold!(total(List::Nil, f));
+    _
+}
+
+logic fn total_cons<T: Logical + Copy>(x: T, rest: List<T>, f: T -> Nat) -> @(
+    total(List::Cons(x, rest), f) === f(x) + total(rest, f)
+) {
+    rewrite total(List::Cons(x, rest), f) => unfold!(total(List::Cons(x, rest), f));
+    _
+}
+
+// The sum of a first part that starts with `x`, which adds `v`.
+logic fn total_first<v: Nat, a: Nat, one: Nat, none: Nat>(
+    sum: @(one === v + a),
+    empty: @(a === 0),
+    before: @(none === 0),
+) -> @(one === none + v) {
+    _
+}
+
+logic fn total_later<v: Nat, a: Nat, a_next: Nat, b: Nat, b_next: Nat, c: Nat>(
+    longer: @(a_next === v + a),
+    shorter: @(b_next === v + b),
+    rest: @(a === b + c),
+) -> @(a_next === b_next + c) {
+    _
+}
+
+logic fn total_step<T: Logical + Copy>(xs: List<T>, f: T -> Nat, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        total(take_list(i + 1, xs), f) === total(take_list(i, xs), f) + f(read_at(xs, i, h))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            unreachable(_)
+        },
+        List::Cons(x, rest) => index_cases(
+            |n: Nat| forall |h: @(n < length(List::Cons(x, rest)))|
+                total(take_list(n + 1, List::Cons(x, rest)), f)
+                    === total(take_list(n, List::Cons(x, rest)), f)
+                        + f(read_at(List::Cons(x, rest), n, h)),
+            i,
+            |_h| total_first(
+                total_cons(x, take_list(0, rest), f),
+                total_empty(rest, f),
+                total_empty(List::Cons(x, rest), f),
+            ),
+            |n, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let fits: @(n < length(rest)) = _;
+                total_later(
+                    total_cons(x, take_list(n + 1, rest), f),
+                    total_cons(x, take_list(n, rest), f),
+                    total_step(rest, f, n)(fits),
+                )
+            },
+        ),
+    }
 }
 
 use std::logical::ModelOf as LogicalModel;

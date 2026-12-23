@@ -1,0 +1,251 @@
+// The bodies of `api.prvb`. `body.prvb` is made from this file by
+// `cargo xtask std`: the lines after `//#each` once for each integer type,
+// with the placeholders of `prim.template`.
+
+use std::logical::{
+    List,
+    Model,
+    ModelOf,
+    congr,
+    length,
+    occurrences_all,
+    occurrences_next,
+    occurrences_none,
+    occurrences_skip,
+    project_length,
+    project_read,
+    read_at,
+    snapshots,
+    subst,
+    sym,
+    take_list,
+    total_all,
+    total_next,
+    total_none,
+    trans,
+};
+
+
+#[cfg(test)]
+mod tests;
+
+// The model of a slice is a list as long as the slice.
+fn sized<T: Copy + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
+    let _e = project_length(snapshots<T>(snap!(s)), |x: Snap<T>| T::model(x));
+}
+
+// Its elements are the models of the elements.
+fn element<T: Copy + Model>(s: &[T], i: usize)
+    needs(@(i < s.len()))
+    gives(@(forall |h: @(i < length<ModelOf<T>>(s))| read_at<ModelOf<T>>(s, i, h) === s[i]))
+{
+    let read = project_read(snapshots<T>(snap!(s)), |x: Snap<T>| T::model(x), model!(i));
+    let _e: @(forall |h: @(i < length<ModelOf<T>>(s))| read_at<ModelOf<T>>(s, i, h) === s[i]) =
+        |h| read(_, h);
+}
+
+// The end of the block that starts at `start`: 128 elements on, or `len`.
+// 128 is a multiple of the elements any vector holds, so a whole block
+// leaves none over.
+fn block_end(start: usize, len: usize) -> (end: usize)
+    needs(@(start < len))
+    gives(@(start < end), @(end <= len), @(end <= start + 128))
+{
+    let left = len - start;
+    let _rest: @(left + start === len) = _;
+    if left > 128 { start + 128 } else { len }
+}
+//#each
+
+impl [{T}] {
+    fn count(&self, x: {T}) -> (n: usize) gives(@(n === occurrences(self, x))) {
+        count_{T}(&self, x)
+    }
+#summed
+
+    fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64))) {
+        wrapping_sum_{T}(&self)
+    }
+#end
+}
+
+#narrow
+// The count of a block fits a number as wide as the elements.
+fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))) {
+    let _ # size = sized(&xs);
+    let _size: @(length<{M}>(xs) === xs.len()) = size;
+    let mut n = 0usize;
+    let mut start = 0usize;
+    let mut within: @(n <= start && start <= xs.len()) = _;
+    let _none = occurrences_none<{M}, xs, x>();
+    let mut so_far: @(occurrences(take_list<{M}>(start, xs), x) === n) = _;
+    while start < xs.len() {
+        let end = block_end(start, xs.len());
+        let part = count_part_{T}(&xs, x, start, end);
+        n = n + part as usize;
+        start = end;
+        within = _;
+        so_far = _;
+    }
+    let all: @(occurrences(take_list<{M}>(start, xs), x) === occurrences(xs, x)) =
+        occurrences_all<{M}, xs, x>(model!(start), prove!(start === length<{M}>(xs)));
+    let _done: @(n === occurrences(xs, x)) = trans(sym(so_far), all);
+    n
+}
+
+#end
+#broad
+// Elements this wide leave no more room in a vector than the count.
+fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))) {
+    let _ # size = sized(&xs);
+    let _size: @(length<{M}>(xs) === xs.len()) = size;
+    let _none = occurrences_none<{M}, xs, x>();
+    let _all = occurrences_all<{M}, xs, x>(model!(xs.len()), _);
+    count_part_{T}(&xs, x, 0, xs.len())
+}
+
+#end
+// How many of the elements from `from` up to `end` are `x`.
+fn count_part_{T}(xs: &[{T}], x: {T}, from: usize, end: usize) -> (n: {COUNT})
+    needs(
+        @(from <= end),
+        @(end <= xs.len()),
+#narrow
+        @(end <= from + 128),
+#end
+    )
+    gives(
+        @(from + n <= end),
+        @(
+            occurrences(take_list<{M}>(end, xs), x)
+                === occurrences(take_list<{M}>(from, xs), x) + n
+        ),
+    )
+{
+    let _ # size = sized(&xs);
+    let _size: @(length<{M}>(xs) === xs.len()) = size;
+    let mut n = 0{COUNT};
+    let mut i = from;
+    let mut below: @(i <= end) = _;
+    let mut room: @(from + n <= i) = _;
+    let mut so_far: @(
+        occurrences(take_list<{M}>(i, xs), x)
+            === occurrences(take_list<{M}>(from, xs), x) + n
+    ) = _;
+    while i < end {
+        let _ # read = element(&xs, i);
+        let h: @(i < length<{M}>(xs)) = _;
+        let here: @(read_at<{M}>(xs, i, h) === xs[i]) = read(h);
+        if xs[i] == x {
+            let same: @(xs[i] === x) = _;
+            let more = occurrences_next<{M}, xs, x>(model!(i), h, trans(here, same));
+            let next: @(
+                occurrences(take_list<{M}>(i + 1, xs), x)
+                    === occurrences(take_list<{M}>(from, xs), x) + (n + 1)
+            ) =
+                trans(more, congr(so_far, |k: Nat| k + 1));
+            n = n + 1;
+            i = i + 1;
+            below = _;
+            room = _;
+            so_far = next;
+        } else {
+            let other: @(!(xs[i] === x)) = _;
+            let same = occurrences_skip<{M}, xs, x>(
+                model!(i),
+                h,
+                subst(sym(here), |v: {M}| !(v === x), other),
+            );
+            let next: @(
+                occurrences(take_list<{M}>(i + 1, xs), x)
+                    === occurrences(take_list<{M}>(from, xs), x) + n
+            ) =
+                trans(same, so_far);
+            i = i + 1;
+            below = _;
+            room = _;
+            so_far = next;
+        }
+    }
+    let _done: @(
+        occurrences(take_list<{M}>(end, xs), x)
+            === occurrences(take_list<{M}>(from, xs), x) + n
+    ) =
+        subst(
+            prove!(i === end),
+            |k: Nat| occurrences(take_list<{M}>(k, xs), x)
+                === occurrences(take_list<{M}>(from, xs), x) + n,
+            so_far,
+        );
+    n
+}
+#summed
+
+fn wrapping_sum_{T}(xs: &[{T}]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
+    let _ # size = sized(&xs);
+    let _size: @(length<Nat>(xs) === xs.len()) = size;
+    let mut s = 0u64;
+    let mut start = 0usize;
+    let mut within: @(start <= xs.len()) = _;
+    let _none = total_none<Nat, xs>(|v: Nat| v);
+    let mut so_far: @(s === total(take_list<Nat>(start, xs), |v: Nat| v) % pow2(64)) = _;
+    while start < xs.len() {
+        let end = block_end(start, xs.len());
+        let part = sum_part_{T}(&xs, start, end);
+        s = s.wrapping_add(part as u64);
+        start = end;
+        within = _;
+        so_far = _;
+    }
+    let _all = total_all<Nat, xs>(|v: Nat| v, model!(start), _);
+    s
+}
+
+// The sum of the elements from `from` up to `end`, in a number twice as
+// wide as they are: 128 of them fit.
+fn sum_part_{T}(xs: &[{T}], from: usize, end: usize) -> (s: {DOUBLE})
+    needs(@(from <= end), @(end <= xs.len()), @(end <= from + 128))
+    gives(
+        @(
+            total(take_list<Nat>(end, xs), |v: Nat| v)
+                === total(take_list<Nat>(from, xs), |v: Nat| v) + s
+        ),
+    )
+{
+    let _ # size = sized(&xs);
+    let _size: @(length<Nat>(xs) === xs.len()) = size;
+    let mut s = 0{DOUBLE};
+    let mut i = from;
+    let mut within: @(i <= end && s + {MAX} * from <= {MAX} * i) = _;
+    let mut so_far: @(
+        total(take_list<Nat>(i, xs), |v: Nat| v)
+            === total(take_list<Nat>(from, xs), |v: Nat| v) + s
+    ) = _;
+    while i < end {
+        let _ # read = element(&xs, i);
+        let h: @(i < length<Nat>(xs)) = _;
+        let v = xs[i];
+        let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
+        let _more = total_next<Nat, xs>(|v: Nat| v, model!(i), h);
+        let next: @(
+            total(take_list<Nat>(i + 1, xs), |v: Nat| v)
+                === total(take_list<Nat>(from, xs), |v: Nat| v) + (s + v)
+        ) = _;
+        s = s + v as {DOUBLE};
+        i = i + 1;
+        within = _;
+        so_far = next;
+    }
+    let _done: @(
+        total(take_list<Nat>(end, xs), |v: Nat| v)
+            === total(take_list<Nat>(from, xs), |v: Nat| v) + s
+    ) =
+        subst(
+            prove!(i === end),
+            |k: Nat| total(take_list<Nat>(k, xs), |v: Nat| v)
+                === total(take_list<Nat>(from, xs), |v: Nat| v) + s,
+            so_far,
+        );
+    s
+}
+#end

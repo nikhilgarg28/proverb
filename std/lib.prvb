@@ -31,6 +31,12 @@ pub mod fmt;
 
 pub mod hash;
 
+#[path = "integers/api.prvb"]
+pub spec mod integers;
+
+#[path = "integers/body.prvb"]
+impl mod integers;
+
 #[path = "iter/api.prvb"]
 pub spec mod iter;
 
