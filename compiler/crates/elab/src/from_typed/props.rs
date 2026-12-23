@@ -104,7 +104,7 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty).map_err(|e| {
+            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
                 let form = "a condition whose proofs stand under this form";
                 super::unfilled(e, self.file, self.node, &self.holes, form).in_file(self.file)
             })?;

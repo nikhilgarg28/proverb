@@ -1,0 +1,19 @@
+//~ question: Does evaluation decide the equality of values built from constructors?
+//~ spec: logic.decide.known
+//~ rfc: 0113
+use std::logical::{DecidableEq, List};
+
+#[derive(Logical, Copy, DecidableEq)]
+enum Color { Red, Green, Blue }
+
+logic fn cost(c: Color) -> Nat { if decide!(c === Color::Red) { 1 } else { 2 } }
+
+logic fn red() -> @(cost(Color::Red) === 1) {
+    rewrite cost(Color::Red) => unfold!(cost(Color::Red));
+    _
+}
+logic fn lists() -> @(decide!(List::Cons(1, List::Nil) === List::Cons(2, List::Nil)) === false) {
+    prove!(decide!(List::Cons(1, List::Nil) === List::Cons(2, List::Nil)) === false) by compute
+}
+
+fn main() {}

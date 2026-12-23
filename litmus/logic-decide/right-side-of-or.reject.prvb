@@ -1,0 +1,11 @@
+//~ question: Does the right side of a decided `||` know the left side holds?
+//~ spec: logic.decide, logic.facts.flow
+
+use std::logical::{List, len};
+
+// It knows that `i < len(l)` is false.
+logic fn in_or_zero(l: List<Nat>, i: Nat) -> bool {
+    decide!(i < len(l) || l[i] === 0) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}

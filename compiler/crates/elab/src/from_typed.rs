@@ -34,6 +34,8 @@ mod arrays;
 mod binding;
 mod common;
 mod conditions;
+mod decisions;
+mod equations;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -1355,8 +1357,9 @@ pub struct LogicDef {
     /// prelude definition it names (`logic_lang_item`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
-    /// Parameter telescope, including generic binders and proof arguments.
-    arity: usize,
+    /// The names of its parameters, including generic binders and proof
+    /// arguments.
+    parameters: Vec<String>,
     /// For structural recursion the one-step equation refolds the
     /// recursive calls. Its evidence needs the equality of functions.
     recursive: bool,
@@ -1484,6 +1487,8 @@ pub struct Unproved {
     /// The fn whose `needs` it is; empty for a proof written as `_` or
     /// asked for by `prove!`.
     pub callee: String,
+    /// What the search says of its failure, if anything.
+    pub why: Option<String>,
 }
 
 impl Unproved {
@@ -1491,6 +1496,10 @@ impl Unproved {
 
     /// How the user can give the proof themselves.
     pub fn help(&self) -> String {
+        if let Some(why) = &self.why {
+            let (first, rest) = why.split_at(why.chars().next().map_or(0, char::len_utf8));
+            return format!("{}{rest}.", first.to_uppercase());
+        }
         if self.callee.is_empty() {
             return "Establish the fact with `needs` or an `if` around it, or write its proof."
                 .to_string();
@@ -1860,7 +1869,7 @@ fn elaborate_with_reads(
                 let (result, arity) = if def.recursive {
                     (def.level, 0)
                 } else {
-                    (u32::from(def.level != 0), def.arity)
+                    (u32::from(def.level != 0), def.parameters.len())
                 };
                 let ds = proverb_core::proof_kernel::unfold::definition(
                     &definition,
@@ -3123,7 +3132,7 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = holes::fill(k.view(), st, &def.value).map_err(|e| {
+        let value = holes::fill(k.view(), st, &def.value, &def.parameters).map_err(|e| {
             if let holes::Unfilled::Unproved { l, .. } = &e
                 && let Some(failed) = holes::misstated(k.view(), st, l)
                 && let Some(error) = sources.failed_annotation(&name, &failed)
@@ -3268,6 +3277,11 @@ fn unfilled(
     };
     let hole = holes.iter().find(|h| h.id == id);
     let node = hole.map_or(node, |h| h.node);
+    let unproved = |why| {
+        let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
+        let e = Unproved { file, callee, why };
+        error(node, "a proof", Some(e.into()), false)
+    };
     match why {
         Some(Why::Strategy(e)) => {
             let e = SourceError {
@@ -3282,15 +3296,8 @@ fn unfilled(
             construct: String::from(what).into(),
             ..error(node, "", None, true)
         },
-        Some(Why::Note(_)) | None => {
-            let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
-            error(
-                node,
-                "a proof",
-                Some(Unproved { file, callee }.into()),
-                false,
-            )
-        }
+        Some(Why::Note(note)) => unproved(Some(note.into())),
+        None => unproved(None),
     }
 }
 
