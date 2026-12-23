@@ -16,6 +16,11 @@ only the current rules; the history lives here.
   None is taken for a name of the trait's member (`core.check.trait`), and a
   Core signature binds each name once (`core.syntax.functions`).
 
+### Equal snapshots give equal models (RFC 0110, accepted, being built)
+
+- From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
+  Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
+
 ### Memory is reached through a claim (RFC 0107, accepted, being built)
 
 - Before, a permission lent memory by implementing `Place` or `PlaceMut`

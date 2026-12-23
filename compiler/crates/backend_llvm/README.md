@@ -51,6 +51,11 @@ Only named exports have external linkage; ordinary functions and private
 extern adapters are internal. The C backend renders the common public header.
 Internal representations make no public ABI stability promise.
 
+`[x; N]` is a loop that stores one element at a time. LLVM turns it into a
+memset or vector stores, and unrolls a short one.
+
+A release build lowers only the functions and statics that the executable's
+entry and the named exports reach. Development lowers every function.
 Text lowering runs in parallel per function with deterministic assembly order.
 A single LLVM module permits optimization across private functions. Each
 emission owns a separate context and target machine; only API pointers and
