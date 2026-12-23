@@ -64,7 +64,7 @@ fn walk(store: &Interner, sigs: &Sigs, t: Ty, place: Place, f: &mut impl FnMut(T
             walk(store, sigs, a, Place::Function, f);
             walk(store, sigs, b, Place::Function, f);
         }
-        Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             for &arg in store.global_list(l) {
                 walk(store, sigs, arg, inner(place), f);
             }

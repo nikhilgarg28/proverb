@@ -1,7 +1,8 @@
 # May a proof be given a statement that differs only in a `Nat` conversion?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's decision of 2026-12-23, option 1
 - **Rules:** `logic.fn.lemma`, `logic.prop`
 
 ## Question
@@ -52,3 +53,9 @@ let stated: @(0 <= m - 1) = _;
 
 Two reported programs had such a `let`. They were refused for another
 reason first, which is corrected.
+
+### 2026-12-23, thread "Fix proofs by recursion"
+
+The owner chose option 1: the `let` stays refused. This is what the
+compiler does, and the error points at the call. Recorded as
+[written-proof-has-exactly-its-stated-proposition](../design/decisions/written-proof-has-exactly-its-stated-proposition.md).
