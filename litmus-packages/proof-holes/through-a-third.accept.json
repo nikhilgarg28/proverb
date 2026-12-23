@@ -1,0 +1,14 @@
+{
+  "question": "Does a hole prove an equation through a third value that two facts share?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.principle",
+    "logic.eq.use"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\n\nlogic fn chain(a: List<Nat>, b: List<Nat>, c: List<Nat>, h: @(a === b), k: @(b === c)) -> @(a === c) { _ }\nlogic fn meet(a: List<Nat>, b: List<Nat>, c: List<Nat>, h: @(a === b), k: @(c === b)) -> @(a === c) { _ }\n"
+  }
+}
