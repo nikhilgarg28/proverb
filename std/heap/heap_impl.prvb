@@ -150,7 +150,7 @@ logic fn take_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, old: Snap<T>, at
     let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
     rewrite cell_of<T>(a, slot) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(old, copyable<T>())))) by full;
     rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
-    Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), old, copyable<T>())
+    Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, old, copyable<T>())
 }
 
 logic fn store_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, v: Snap<T>, at: @(slot === Slot::Init(v)))
@@ -342,7 +342,7 @@ fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant
     };
     let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
     let ok: @(takes<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, copyable<T>(), cell_of<T>(a, Slot::Uninit))) = {
-        let c = Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>());
+        let c = Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>());
         rewrite p.loc() => a;
         rewrite cell_of<T>(a, slot) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
         rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
@@ -431,6 +431,7 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
 // keep putting the term for `a` in place of `a` inside it.
 struct Bytes<a: Loc, n: Nat> {
     al: Nat,
+    power: @(is_pow2(al)),
     from: AllocId,
     at: @(same(cell_at(a.addr().blk, n, 0), a) === true),
     claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>,
@@ -439,6 +440,7 @@ struct Bytes<a: Loc, n: Nat> {
 // What a cell made from `Bytes` leaves: the rest of the block's token.
 struct Spent<a: Loc, n: Nat> {
     al: Nat,
+    power: @(is_pow2(al)),
     from: AllocId,
     // the carve: `cnt` cells of `sz` bytes, filling the block.
     sz: Nat,
@@ -475,13 +477,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, from, at, claim } = self;
+        let Bytes { al, power, from, at, claim } = self;
+        let shape = Bytes::parts(s0);
         let link: @(from === s0.from && al === s0.al) = _;
         let start: @(cell_at(a.addr().blk, n, 0) === a) = same_eq(cell_at(a.addr().blk, n, 0), a, at);
         let cut = Holding::exchange(
             claim,
             hjoin(one_cell(cell_at(a.addr().blk, n, 0), CellSides::whole(n, layout_align<T>(), Option::None)), hspent(a.addr().blk, n, al, n, 1)),
-            carve_exchange(a.addr().blk, n, al, layout_align<T>()),
+            carve_exchange(a.addr().blk, n, al, layout_align<T>(),
+                typed::block_alignment<T>(al, power, _), stride_of<T>(n, _)),
         );
         let size: @(layout_size<T>() === n) = _;
         let empty: @(cell_of<T>(a, emptied<T>()) === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
@@ -499,7 +503,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let slot: Snap<Slot<T>> = emptied<T>();
         let none: @(slot === Slot::Uninit) = prove!(emptied<T>() === unfold!(emptied<T>()));
         let one: @(n * 1 === n) = _;
-        let rest = Spent { al, from, sz: n, cnt: 1, fits: one, at, claim: left };
+        let rest = Spent { al, power, from, sz: n, cnt: 1, fits: one, at, claim: left };
         let o: @(rest.origin() === from && rest.align() === al) = Spent::parts(snap!(rest));
         let c: @(rest.size() === n && rest.count() === 1) = Spent::carve(snap!(rest));
         let c1: @(rest.size() === n) = _;
@@ -537,7 +541,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let r0 = snap!(rest);
         let g0 = snap!(g);
         let Grant { side: _side, slot, claim: cell } = g;
-        let Spent { al, from, sz, cnt, fits, at, claim: left } = rest;
+        let Spent { al, power, from, sz, cnt, fits, at, claim: left } = rest;
         let link: @(from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt && slot === g0.slot) = _;
         let c: @(Spent::size(r0) === r0.sz && Spent::count(r0) === r0.cnt) = Spent::carve(r0);
         let k1: @(r0.sz === layout_size<T>()) = _;
@@ -586,7 +590,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             hspent(a.addr().blk, n, r0.al, n, 1))) = stake_trans(jt2, whole);
         let ok = restore_joined(j, a.addr().blk, n, r0.al, layout_align<T>(), joined);
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
-        let b = Bytes { al, from, at, claim };
+        let b = Bytes { al, power, from, at, claim };
         let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
         let p0: @(Spent::origin(r0) === r0.from && Spent::align(r0) === r0.al) = Spent::parts(r0);
         let f2: @(b.origin() === from) = _;
@@ -616,7 +620,8 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, from, at, claim } = self;
+        let Bytes { al, power, from, at, claim } = self;
+        let shape = Bytes::parts(s0);
         let link: @(from === s0.from && al === s0.al) = _;
         let start = same_eq(cell_at(a.addr().blk, n, 0), a, at);
         let fits: @(layout_size<T>() * total === n) = {
@@ -630,11 +635,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let cut = Holding::exchange(
             claim,
             hjoin(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total)),
-            carve_run_exchange<T>(a, a.addr().blk, n, al, total, slots, start, fits, length, empty),
+            carve_run_exchange<T>(a, a.addr().blk, n, al, total, slots, typed::block_alignment<T>(al, power, _), start, fits, length, empty),
         );
         let whole = HeapStake::join_is(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total));
         let (cells, left) = Holding::split(run_of<T>(a, slots), hspent(a.addr().blk, n, al, layout_size<T>(), total), cut);
-        let rest = Spent { al, from, sz: layout_size<T>(), cnt: total, fits, at, claim: left };
+        let rest = Spent { al, power, from, sz: layout_size<T>(), cnt: total, fits, at, claim: left };
         let o: @(rest.origin() === from && rest.align() === al) = Spent::parts(snap!(rest));
         let c: @(rest.size() === layout_size<T>() && rest.count() === total) = Spent::carve(snap!(rest));
         let p0: @(Bytes::origin(s0) === s0.from && Bytes::align(s0) === s0.al) = Bytes::parts(s0);
@@ -669,7 +674,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let r0 = snap!(rest);
         let g0 = snap!(g);
         let Grants { slots, count: length, sides: _marks, side_count: _length, claim: cells } = g;
-        let Spent { al, from, sz, cnt, fits, at, claim: left } = rest;
+        let Spent { al, power, from, sz, cnt, fits, at, claim: left } = rest;
         let link: @(from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt && slots === g0.slots) = _;
         let c = Spent::carve(r0);
         let size: @(r0.sz === layout_size<T>()) = _;
@@ -685,7 +690,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let ok = restore_run_exchange<T>(j, a, a.addr().blk, n, r0.al, r0.sz, r0.cnt, total, g0.slots,
             start, size, number, len0, empty, joined);
         let claim = Holding::exchange(both, hborn(a.addr().blk, n, r0.al), ok);
-        let b = Bytes { al, from, at, claim };
+        let b = Bytes { al, power, from, at, claim };
         let o: @(b.origin() === from && b.align() === al) = Bytes::parts(snap!(b));
         let p0: @(Spent::origin(r0) === r0.from && Spent::align(r0) === r0.al) = Spent::parts(r0);
         let f2: @(b.origin() === from) = _;
@@ -1225,7 +1230,7 @@ fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>
     let eq = as_alignment_eq(align);
     let (a, p, born, claim) = birth_empty(al);
     let at: @(same(cell_at(a.addr().blk, 0, 0), a) === true) = _;
-    let b: Bytes<a, 0> = Bytes { al, from: origin, at, claim };
+    let b: Bytes<a, 0> = Bytes { al, power: _, from: origin, at, claim };
     let facts = Bytes::parts(snap!(b));
     let ticket: Receipt<a, 0> = Receipt { owner: origin, backing: 0, al, born };
     let issue = Receipt::synthetic(snap!(ticket), _);
@@ -1249,7 +1254,7 @@ fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@
         _
     };
     let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
-    let Bytes { al: original, from: _from, at, claim } = b;
+    let Bytes { al: original, power: _power, from: _from, at, claim } = b;
     let exact: @(original === al) = _;
     let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
     retire_empty(a.addr().blk, n, al, born, claim) # (_, raw_clean(a.addr().blk, n, al))
@@ -2936,10 +2941,20 @@ logic fn live_as(blocks: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat) -> Prop 
     }
 }
 
-// `sz` bytes at `l` are inside a live block.
-logic fn fits_at(blocks: Nat -> Option<Block>, l: Loc, sz: Nat) -> Prop {
+// A whole or fractional cell carries its alignment even if the
+// block token itself is in the frame.
+logic fn stride_of<T: ?Discard>(n: Nat, e: @(layout_size<T>() === n))
+    -> @(forall |j: Nat| typed::multiple(j * n, layout_align<T>()))
+{
+    rewrite n => layout_size<T>() by sym(e);
+    |j: Nat| typed::offset_multiple<T>(j)
+}
+
+// The guard includes the block alignment as well as the offset.
+logic fn fits_at(blocks: Nat -> Option<Block>, l: Loc, sz: Nat, al: Nat) -> Prop {
     match blocks(l.addr().blk) {
-        Option::Some(b) => b.live === true && l.addr().off + sz <= b.size,
+        Option::Some(b) => b.live === true && l.addr().off + sz <= b.size
+            && typed::multiple(l.addr().off, al) && typed::block_aligned(b.align, al),
         Option::None => true === false,
     }
 }
@@ -2993,18 +3008,26 @@ logic fn cell_end(k: Nat, count: Nat, sz: Nat, h: @(k < count))
     _
 }
 
-logic fn carved_bound(l: Loc, i: Nat, sz: Nat, count: Nat, n: Nat,
-    h: @(carved(l, i, sz, count)), size: @(sz * count === n))
-    -> @(l.addr().off + sz <= n)
+logic fn carved_offset(l: Loc, i: Nat, sz: Nat, count: Nat, h: @(carved(l, i, sz, count)))
+    -> @(l.addr().off === l.cell() * sz)
 {
     rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
     let at: @(l === cell_at(i, sz, l.cell())) = _;
-    let index: @(l.cell() < count) = _;
     let off: @(l.addr().off === l.cell() * sz) = {
         let real: @(cell_at(i, sz, l.cell()).addr().off === l.cell() * sz) = cell_at_off(i, sz, l.cell());
         rewrite cell_at(i, sz, l.cell()) => l by sym(at);
         real
     };
+    off
+}
+
+logic fn carved_bound(l: Loc, i: Nat, sz: Nat, count: Nat, n: Nat,
+    h: @(carved(l, i, sz, count)), size: @(sz * count === n))
+    -> @(l.addr().off + sz <= n)
+{
+    let off = carved_offset(l, i, sz, count, h);
+    rewrite carved(l, i, sz, count) => unfold!(carved(l, i, sz, count));
+    let index: @(l.cell() < count) = _;
     rewrite l.addr().off => l.cell() * sz by off;
     rewrite n => sz * count by flip(sz * count, n, size);
     cell_end(l.cell(), count, sz, index)
@@ -3033,7 +3056,7 @@ logic fn blk_ok(v: View, cells: Loc -> CellSides, i: Nat, p: BlkPart) -> Prop {
 logic fn piece_ok(v: View, l: Loc, p: CellPart) -> Prop {
     match p {
         CellPart::Nothing => true === true,
-        CellPart::Whole(sz, _al, s) => fits_at(v.blocks, l, sz) && (v.recs)(l) === s,
+        CellPart::Whole(sz, al, s) => fits_at(v.blocks, l, sz, al) && (v.recs)(l) === s,
         CellPart::Bad => true === false,
     }
 }
@@ -3061,7 +3084,7 @@ impl CellSides {
     }
 
     logic fn whole_ok(v: View, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
-        fits: @(fits_at(v.blocks, l, sz)), rec: @((v.recs)(l) === r))
+        fits: @(fits_at(v.blocks, l, sz, al)), rec: @((v.recs)(l) === r))
         -> @(cell_ok(v, l, Self::whole(sz, al, r)))
     {
         rewrite cell_ok(v, l, Self::whole(sz, al, r)) => unfold!(cell_ok(v, l, Self::whole(sz, al, r)));
@@ -3072,7 +3095,7 @@ impl CellSides {
 
     logic fn observe(v: View, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
         h: @(cell_ok(v, l, Self::whole(sz, al, r))))
-        -> @(fits_at(v.blocks, l, sz) && (v.recs)(l) === r)
+        -> @(fits_at(v.blocks, l, sz, al) && (v.recs)(l) === r)
     {
         rewrite cell_ok(v, l, Self::whole(sz, al, r)) => unfold!(cell_ok(v, l, Self::whole(sz, al, r)));
         rewrite Self::whole(sz, al, r) => unfold!(Self::whole(sz, al, r));
@@ -3082,7 +3105,7 @@ impl CellSides {
 
     logic fn observe_first(v: View, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
         h: @(cell_ok(v, l, Self::first(CellPart::Whole(sz, al, r)))))
-        -> @(fits_at(v.blocks, l, sz) && (v.recs)(l) === r)
+        -> @(fits_at(v.blocks, l, sz, al) && (v.recs)(l) === r)
     {
         rewrite cell_ok(v, l, Self::first(CellPart::Whole(sz, al, r))) => unfold!(cell_ok(v, l, Self::first(CellPart::Whole(sz, al, r))));
         rewrite Self::first(CellPart::Whole(sz, al, r)) => unfold!(Self::first(CellPart::Whole(sz, al, r)));
@@ -3092,7 +3115,7 @@ impl CellSides {
 
     logic fn observe_second(v: View, l: Loc, sz: Nat, al: Nat, r: Option<Rec>,
         h: @(cell_ok(v, l, Self::second(CellPart::Whole(sz, al, r)))))
-        -> @(fits_at(v.blocks, l, sz) && (v.recs)(l) === r)
+        -> @(fits_at(v.blocks, l, sz, al) && (v.recs)(l) === r)
     {
         rewrite cell_ok(v, l, Self::second(CellPart::Whole(sz, al, r))) => unfold!(cell_ok(v, l, Self::second(CellPart::Whole(sz, al, r))));
         rewrite Self::second(CellPart::Whole(sz, al, r)) => unfold!(Self::second(CellPart::Whole(sz, al, r)));
@@ -3436,12 +3459,12 @@ logic fn carve_moved(r1: Loc -> Option<Rec>, r2: Loc -> Option<Rec>, c: Loc -> C
     }
 }
 // No live block: nothing fits and nothing is live there.
-logic fn fits_none(blocks: Nat -> Option<Block>, l: Loc, sz: Nat, e: @(blocks(l.addr().blk) === Option::None))
-    -> @(fits_at(blocks, l, sz) ==> true === false)
+logic fn fits_none(blocks: Nat -> Option<Block>, l: Loc, sz: Nat, al: Nat, e: @(blocks(l.addr().blk) === Option::None))
+    -> @(fits_at(blocks, l, sz, al) ==> true === false)
 {
-    |f: @(fits_at(blocks, l, sz))| {
-        let f2: @(fits_at(blocks, l, sz)) = f;
-        rewrite fits_at(blocks, l, sz) => unfold!(fits_at(blocks, l, sz)) by prove!(fits_at(blocks, l, sz) === unfold!(fits_at(blocks, l, sz)));
+    |f: @(fits_at(blocks, l, sz, al))| {
+        let f2: @(fits_at(blocks, l, sz, al)) = f;
+        rewrite fits_at(blocks, l, sz, al) => unfold!(fits_at(blocks, l, sz, al)) by prove!(fits_at(blocks, l, sz, al) === unfold!(fits_at(blocks, l, sz, al)));
         rewrite blocks(l.addr().blk) => Option::None by e;
         let bad: @(true === false) = f2;
         unreachable(_)
@@ -3473,13 +3496,13 @@ logic fn live_eq(b1: Nat -> Option<Block>, b2: Nat -> Option<Block>, i: Nat, n: 
     }
 }
 
-logic fn fits_eq(b1: Nat -> Option<Block>, b2: Nat -> Option<Block>, l: Loc, sz: Nat, e: @(b1(l.addr().blk) === b2(l.addr().blk)))
-    -> @(fits_at(b1, l, sz) ==> fits_at(b2, l, sz))
+logic fn fits_eq(b1: Nat -> Option<Block>, b2: Nat -> Option<Block>, l: Loc, sz: Nat, al: Nat, e: @(b1(l.addr().blk) === b2(l.addr().blk)))
+    -> @(fits_at(b1, l, sz, al) ==> fits_at(b2, l, sz, al))
 {
-    |f: @(fits_at(b1, l, sz))| {
-        let f2: @(fits_at(b1, l, sz)) = f;
-        rewrite fits_at(b1, l, sz) => unfold!(fits_at(b1, l, sz)) by prove!(fits_at(b1, l, sz) === unfold!(fits_at(b1, l, sz)));
-        rewrite fits_at(b2, l, sz) => unfold!(fits_at(b2, l, sz)) by prove!(fits_at(b2, l, sz) === unfold!(fits_at(b2, l, sz)));
+    |f: @(fits_at(b1, l, sz, al))| {
+        let f2: @(fits_at(b1, l, sz, al)) = f;
+        rewrite fits_at(b1, l, sz, al) => unfold!(fits_at(b1, l, sz, al)) by prove!(fits_at(b1, l, sz, al) === unfold!(fits_at(b1, l, sz, al)));
+        rewrite fits_at(b2, l, sz, al) => unfold!(fits_at(b2, l, sz, al)) by prove!(fits_at(b2, l, sz, al) === unfold!(fits_at(b2, l, sz, al)));
         rewrite b1(l.addr().blk) => b2(l.addr().blk) by e;
         f2
     }
@@ -3502,9 +3525,9 @@ impl CellPart {
             CellPart::Nothing => |h: @(piece_ok(v, l, CellPart::Nothing))| _,
             CellPart::Whole(sz, al, s) => |h: @(piece_ok(v, l, CellPart::Whole(sz, al, s)))| {
                 let k: @(piece_ok(v, l, CellPart::Whole(sz, al, s))) = h;
-                rewrite piece_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz) && (v.recs)(l) === s) by prove!(piece_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(v, l, CellPart::Whole(sz, al, s))));
-                let f: @(fits_at(v.blocks, l, sz)) = _;
-                let g: @(fits_at(v.blocks, l, sz) ==> true === false) = fits_none(v.blocks, l, sz, e);
+                rewrite piece_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz, al) && (v.recs)(l) === s) by prove!(piece_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(v, l, CellPart::Whole(sz, al, s))));
+                let f: @(fits_at(v.blocks, l, sz, al)) = _;
+                let g: @(fits_at(v.blocks, l, sz, al) ==> true === false) = fits_none(v.blocks, l, sz, al, e);
                 let bad: @(true === false) = g(f);
                 unreachable(_)
             },
@@ -3528,12 +3551,12 @@ impl CellPart {
             },
             CellPart::Whole(sz, al, s) => |h: @(piece_ok(v, l, CellPart::Whole(sz, al, s)))| {
                 let k: @(piece_ok(v, l, CellPart::Whole(sz, al, s))) = h;
-                rewrite piece_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz) && (v.recs)(l) === s) by prove!(piece_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(v, l, CellPart::Whole(sz, al, s))));
-                rewrite piece_ok(w, l, CellPart::Whole(sz, al, s)) => (fits_at(w.blocks, l, sz) && (w.recs)(l) === s) by prove!(piece_ok(w, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(w, l, CellPart::Whole(sz, al, s))));
-                let f: @(fits_at(v.blocks, l, sz)) = _;
+                rewrite piece_ok(v, l, CellPart::Whole(sz, al, s)) => (fits_at(v.blocks, l, sz, al) && (v.recs)(l) === s) by prove!(piece_ok(v, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(v, l, CellPart::Whole(sz, al, s))));
+                rewrite piece_ok(w, l, CellPart::Whole(sz, al, s)) => (fits_at(w.blocks, l, sz, al) && (w.recs)(l) === s) by prove!(piece_ok(w, l, CellPart::Whole(sz, al, s)) === unfold!(piece_ok(w, l, CellPart::Whole(sz, al, s))));
+                let f: @(fits_at(v.blocks, l, sz, al)) = _;
                 let r: @((v.recs)(l) === s) = _;
-                let t: @(fits_at(v.blocks, l, sz) ==> fits_at(w.blocks, l, sz)) = fits_eq(v.blocks, w.blocks, l, sz, eb);
-                let fw: @(fits_at(w.blocks, l, sz)) = t(f);
+                let t: @(fits_at(v.blocks, l, sz, al) ==> fits_at(w.blocks, l, sz, al)) = fits_eq(v.blocks, w.blocks, l, sz, al, eb);
+                let fw: @(fits_at(w.blocks, l, sz, al)) = t(f);
                 rewrite (v.recs)(l) => (w.recs)(l) by er;
                 _
             },
@@ -4155,14 +4178,20 @@ logic fn blk_frame(v: View, c0: Loc -> CellSides, c1: Loc -> CellSides, k: Nat, 
 }
 
 // The end of the cell, including a zero-sized cell, is within the block.
-logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat, off: Nat, sz: Nat, bound: @(off + sz <= n))
+logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat, off: Nat, sz: Nat, bound: @(off + sz <= n),
+    alt: Nat, offset: @(typed::multiple(off, alt)), adequate: @(typed::block_aligned(al, alt)))
     -> @((match ob { Option::Some(b) => b.live === true && b.size === n && b.align === al, Option::None => true === false })
-        ==> (match ob { Option::Some(b) => b.live === true && off + sz <= b.size, Option::None => true === false }))
+        ==> (match ob { Option::Some(b) => b.live === true && off + sz <= b.size && typed::multiple(off, alt) && typed::block_aligned(b.align, alt), Option::None => true === false }))
 {
     match ob {
         Option::Some(bk) => |f: @(bk.live === true && bk.size === n && bk.align === al)| {
             let f2: @(bk.live === true && bk.size === n && bk.align === al) = f;
-            let g: @(bk.live === true && off + sz <= bk.size) = _;
+            let ea: @(bk.align === al) = _;
+            let align: @(typed::block_aligned(bk.align, alt)) = {
+                rewrite bk.align => al by ea;
+                adequate
+            };
+            let g: @(bk.live === true && off + sz <= bk.size && typed::multiple(off, alt) && typed::block_aligned(bk.align, alt)) = _;
             g
         },
         Option::None => |f: @(true === false)| {
@@ -4173,20 +4202,22 @@ logic fn live_fits_of(ob: Option<Block>, n: Nat, al: Nat, off: Nat, sz: Nat, bou
 }
 
 logic fn live_fits(blocks: Nat -> Option<Block>, i: Nat, n: Nat, al: Nat, l: Loc,
-    b: @(l.addr().blk === i), sz: Nat, bound: @(l.addr().off + sz <= n), h: @(live_as(blocks, i, n, al)))
-    -> @(fits_at(blocks, l, sz))
+    b: @(l.addr().blk === i), sz: Nat, bound: @(l.addr().off + sz <= n), alt: Nat, offset: @(typed::multiple(l.addr().off, alt)),
+    adequate: @(typed::block_aligned(al, alt)), h: @(live_as(blocks, i, n, al)))
+    -> @(fits_at(blocks, l, sz, alt))
 {
     let h2: @(live_as(blocks, i, n, al)) = h;
     rewrite live_as(blocks, i, n, al) => unfold!(live_as(blocks, i, n, al)) by prove!(live_as(blocks, i, n, al) === unfold!(live_as(blocks, i, n, al)));
-    rewrite fits_at(blocks, l, sz) => unfold!(fits_at(blocks, l, sz)) by prove!(fits_at(blocks, l, sz) === unfold!(fits_at(blocks, l, sz)));
+    rewrite fits_at(blocks, l, sz, alt) => unfold!(fits_at(blocks, l, sz, alt)) by prove!(fits_at(blocks, l, sz, alt) === unfold!(fits_at(blocks, l, sz, alt)));
     rewrite l.addr().blk => i by b;
-    live_fits_of(blocks(i), n, al, l.addr().off, sz, bound)(h2)
+    live_fits_of(blocks(i), n, al, l.addr().off, sz, bound, alt, offset, adequate)(h2)
 }
 
 // Carve an arbitrary run. Its pointwise description is the entire
 // interface to the list proof, including a run of length zero.
 logic fn hcarve(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
     sz: Nat, cnt: Nat, r: HeapStake, fits: @(sz * cnt === n),
+    adequate: @(typed::block_aligned(al, alt)), stride: @(forall |j: Nat| typed::multiple(j * sz, alt)),
     blocks: @(forall |k: Nat| (r.blk)(k) === BlkPart::Nothing),
     hit: @(forall |l: Loc| carved(l, i, sz, cnt) ==> (r.cell)(l) === CellSides::whole(sz, alt, Option::None)),
     miss: @(forall |l: Loc| !carved(l, i, sz, cnt) ==> (r.cell)(l) === CellSides::nothing()),
@@ -4350,7 +4381,12 @@ logic fn hcarve(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
             let here = carved_block(l, i, sz, cnt, t);
             let bound = carved_bound(l, i, sz, cnt, n, t, fits);
             let old: @(no_rec(v.recs, l) && (hjoin(hborn(i, n, al), rest).cell)(l) === CellSides::nothing()) = raw(l)(here);
-            let ok = live_fits(v.blocks, i, n, al, l, here, sz, bound, live);
+            let offset: @(typed::multiple(l.addr().off, alt)) = {
+                let position = carved_offset(l, i, sz, cnt, t);
+                rewrite l.addr().off => l.cell() * sz by position;
+                stride(l.cell())
+            };
+            let ok = live_fits(v.blocks, i, n, al, l, here, sz, bound, alt, offset, adequate, live);
             rewrite (hjoin(r, hjoin(hspent(i, n, al, sz, cnt), rest)).cell)(l) => CellSides::whole(sz, alt, Option::None) by xat(l)(t);
             rewrite no_rec(v.recs, l) => unfold!(no_rec(v.recs, l));
             CellSides::whole_ok(v, l, sz, alt, Option::None, ok, _)
@@ -4395,11 +4431,12 @@ logic fn single_miss(i: Nat, n: Nat, p: CellSides, l: Loc, d: @(!carved(l, i, n,
 
 // Specialize the range proof to the single Grant representation.
 logic fn hcarve_one(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
+    adequate: @(typed::block_aligned(al, alt)), stride: @(forall |j: Nat| typed::multiple(j * n, alt)),
     h: @(hbooks(v, hjoin(hborn(i, n, al), rest))))
     -> @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))))
 {
     let p = CellSides::whole(n, alt, Option::None);
-    hcarve(v, rest, i, n, al, alt, n, 1, one_cell(cell_at(i, n, 0), p), _,
+    hcarve(v, rest, i, n, al, alt, n, 1, one_cell(cell_at(i, n, 0), p), _, adequate, stride,
         |k: Nat| one_cell_blk(cell_at(i, n, 0), p, k),
         |l: Loc| |t: @(carved(l, i, n, 1))| single_hit(i, n, p, l, t),
         |l: Loc| |d: @(!carved(l, i, n, 1))| single_miss(i, n, p, l, d), h)
@@ -4640,8 +4677,8 @@ logic fn piece_swap(v: View, w: View, l: Loc, q: CellPart, eb: @(w.blocks === v.
         },
         CellPart::Whole(z, al2, r2) => |h: @(piece_ok(v, l, CellPart::Whole(z, al2, r2)))| {
             let k: @(piece_ok(v, l, CellPart::Whole(z, al2, r2))) = h;
-            rewrite piece_ok(v, l, CellPart::Whole(z, al2, r2)) => (fits_at(v.blocks, l, z) && (v.recs)(l) === r2) by prove!(piece_ok(v, l, CellPart::Whole(z, al2, r2)) === unfold!(piece_ok(v, l, CellPart::Whole(z, al2, r2))));
-            rewrite piece_ok(w, l, CellPart::Whole(z, al2, r2)) => (fits_at(w.blocks, l, z) && (w.recs)(l) === r2) by prove!(piece_ok(w, l, CellPart::Whole(z, al2, r2)) === unfold!(piece_ok(w, l, CellPart::Whole(z, al2, r2))));
+            rewrite piece_ok(v, l, CellPart::Whole(z, al2, r2)) => (fits_at(v.blocks, l, z, al2) && (v.recs)(l) === r2) by prove!(piece_ok(v, l, CellPart::Whole(z, al2, r2)) === unfold!(piece_ok(v, l, CellPart::Whole(z, al2, r2))));
+            rewrite piece_ok(w, l, CellPart::Whole(z, al2, r2)) => (fits_at(w.blocks, l, z, al2) && (w.recs)(l) === r2) by prove!(piece_ok(w, l, CellPart::Whole(z, al2, r2)) === unfold!(piece_ok(w, l, CellPart::Whole(z, al2, r2))));
             rewrite w.blocks => v.blocks by eb;
             rewrite (w.recs)(l) => (v.recs)(l) by el;
             _
@@ -4785,9 +4822,9 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
     let hx: @(CellSides::whole(sz, al, s0) !== CellSides::nothing()) = CellSides::occupied(sz, al, s0);
     // what the old books say of `a`
     let ca: @(cell_ok(v, a, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(a))) = c0(a);
-    let fa: @(fits_at(v.blocks, a, sz)) = {
+    let fa: @(fits_at(v.blocks, a, sz, al)) = {
         rewrite (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(a) => CellSides::whole(sz, al, s0) by j0a;
-        let observed: @(fits_at(v.blocks, a, sz) && (v.recs)(a) === s0) = CellSides::observe(v, a, sz, al, s0, _);
+        let observed: @(fits_at(v.blocks, a, sz, al) && (v.recs)(a) === s0) = CellSides::observe(v, a, sz, al, s0, _);
         _
     };
     rewrite hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) => (hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) && (forall |l: Loc| (w.blocks)(l.addr().blk) === Option::None ==> no_rec(w.recs, l)) && (forall |k: Nat| blk_ok(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).blk)(k))) && (forall |l: Loc| cell_ok(w, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest).cell)(l)))) by prove!(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest)) === unfold!(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))));
@@ -4821,7 +4858,7 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
             rewrite w.blocks => v.blocks by eb;
             if same(a, l) {
                 let t: @(same(a, l) === true) = _;
-                let z: @(true === false) = fits_none_at(v.blocks, a, l, sz, t, fa, e2);
+                let z: @(true === false) = fits_none_at(v.blocks, a, l, sz, al, t, fa, e2);
                 unreachable(_)
             } else {
                 let d: @(same(a, l) === false) = _;
@@ -4855,12 +4892,12 @@ logic fn swap_books(v: View, w: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>,
 // `a`.
 logic fn cell_here(v: View, w: View, a: Loc, l: Loc, t: @(same(a, l) === true), sz: Nat, al: Nat, s1: Option<Rec>,
     c1: Loc -> CellSides, j1a: @(c1(a) === CellSides::whole(sz, al, s1)),
-    eb: @(w.blocks === v.blocks), ea: @((w.recs)(a) === s1), fa: @(fits_at(v.blocks, a, sz)))
+    eb: @(w.blocks === v.blocks), ea: @((w.recs)(a) === s1), fa: @(fits_at(v.blocks, a, sz, al)))
     -> @(cell_ok(w, l, c1(l)))
 {
     rewrite l => a by flip(a, l, same_eq(a, l, t));
     rewrite c1(a) => CellSides::whole(sz, al, s1) by j1a;
-    let fits: @(fits_at(w.blocks, a, sz)) = {
+    let fits: @(fits_at(w.blocks, a, sz, al)) = {
         rewrite w.blocks => v.blocks by eb;
         fa
     };
@@ -4868,18 +4905,18 @@ logic fn cell_here(v: View, w: View, a: Loc, l: Loc, t: @(same(a, l) === true), 
 }
 
 // No block that has none there holds the cell at `a`.
-logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, t: @(same(a, l) === true),
-    f: @(fits_at(bl, a, sz)), e: @(bl(l.addr().blk) === Option::None)) -> @(true === false)
+logic fn fits_none_at(bl: Nat -> Option<Block>, a: Loc, l: Loc, sz: Nat, al: Nat, t: @(same(a, l) === true),
+    f: @(fits_at(bl, a, sz, al)), e: @(bl(l.addr().blk) === Option::None)) -> @(true === false)
 {
     let e2: @(bl(l.addr().blk) === Option::None) = e;
-    let f2: @(fits_at(bl, a, sz)) = f;
+    let f2: @(fits_at(bl, a, sz, al)) = f;
     rewrite l => a by flip(a, l, same_eq(a, l, t));
-    fits_none(bl, a, sz, e2)(f2)
+    fits_none(bl, a, sz, al, e2)(f2)
 }
 
 // What the books say of the cell a stake holds whole.
 logic fn cell_facts(v: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, rest: HeapStake, hb: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))))
-    -> @(fits_at(v.blocks, a, sz) && (v.recs)(a) === s0)
+    -> @(fits_at(v.blocks, a, sz, al) && (v.recs)(a) === s0)
 {
     let hb2: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))) = hb;
     rewrite hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) => (hvalid(hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) && (forall |l: Loc| (v.blocks)(l.addr().blk) === Option::None ==> no_rec(v.recs, l)) && (forall |k: Nat| blk_ok(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell, k, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).blk)(k))) && (forall |l: Loc| cell_ok(v, l, (hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest).cell)(l)))) by prove!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest)) === unfold!(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))));
@@ -4893,24 +4930,51 @@ logic fn cell_facts(v: View, a: Loc, sz: Nat, al: Nat, s0: Option<Rec>, rest: He
 }
 
 // A cell its Corp's view holds is in the Corp's own block.
-logic fn fits_own(m: Mem, t: TypeId, a: Loc, sz: Nat, g: @((m.tags)(a.addr().blk) === t), f: @(fits_at(view(m, t).blocks, a, sz)))
-    -> @(fits_at(m.raw.blocks, a, sz))
+logic fn fits_own(m: Mem, t: TypeId, a: Loc, sz: Nat, al: Nat, g: @((m.tags)(a.addr().blk) === t), f: @(fits_at(view(m, t).blocks, a, sz, al)))
+    -> @(fits_at(m.raw.blocks, a, sz, al))
 {
-    let f2: @(fits_at(view(m, t).blocks, a, sz)) = f;
-    rewrite fits_at(view(m, t).blocks, a, sz) => match (view(m, t).blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(view(m, t).blocks, a, sz) === unfold!(fits_at(view(m, t).blocks, a, sz)));
-    rewrite fits_at(m.raw.blocks, a, sz) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz) === unfold!(fits_at(m.raw.blocks, a, sz)));
+    let f2: @(fits_at(view(m, t).blocks, a, sz, al)) = f;
+    rewrite fits_at(view(m, t).blocks, a, sz, al) => match (view(m, t).blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false } by prove!(fits_at(view(m, t).blocks, a, sz, al) === unfold!(fits_at(view(m, t).blocks, a, sz, al)));
+    rewrite fits_at(m.raw.blocks, a, sz, al) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz, al) === unfold!(fits_at(m.raw.blocks, a, sz, al)));
     rewrite (view(m, t).blocks)(a.addr().blk) => (m.raw.blocks)(a.addr().blk) by view_blocks_own(m, t, a.addr().blk, g);
     f2
 }
 
-// A cell in a live block is alive.
-logic fn fits_alive_at(m: Mem, a: Loc, sz: Nat, ob: Option<Block>)
-    -> @((m.raw.blocks)(a.addr().blk) === ob ==> (match ob { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false }) ==> alive(m, a) === true)
+// Expose the same guard to the typed machine and its extent to Ptr::add.
+logic fn typed_fit<T: Logical + Copy>(m: Mem, a: Loc, sz: Nat, al: Nat,
+    width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()),
+    f: @(fits_at(m.raw.blocks, a, sz, al))) -> @(typed::fits<T>(m, a))
+{
+    let h: @(unfold!(fits_at(m.raw.blocks, a, sz, al))) = f;
+    rewrite sz => layout_size<T>() by width;
+    rewrite al => layout_align<T>() by align;
+    typed::fits_of<T>(m, a, h)
+}
+
+logic fn extent_of_fit(ob: Option<Block>, off: Nat, sz: Nat, al: Nat)
+    -> @((match ob { Option::Some(b) => b.live === true && off + sz <= b.size
+        && typed::multiple(off, al) && typed::block_aligned(b.align, al), Option::None => true === false })
+        ==> (match ob { Option::Some(b) => b.live === true && off + sz <= b.size, Option::None => true === false }))
 {
     match ob {
-        Option::Some(b) => |e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b))| |k: @(b.live === true && a.addr().off + sz <= b.size)| {
+        Option::Some(b) => |h: @(b.live === true && off + sz <= b.size
+            && typed::multiple(off, al) && typed::block_aligned(b.align, al))| {
+            let facts: @(b.live === true && off + sz <= b.size
+                && typed::multiple(off, al) && typed::block_aligned(b.align, al)) = h;
+            _
+        },
+        Option::None => |h: @(true === false)| h,
+    }
+}
+
+// A cell in a live block is alive.
+logic fn fits_alive_at(m: Mem, a: Loc, sz: Nat, al: Nat, ob: Option<Block>)
+    -> @((m.raw.blocks)(a.addr().blk) === ob ==> (match ob { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false }) ==> alive(m, a) === true)
+{
+    match ob {
+        Option::Some(b) => |e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b))| |k: @(b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al))| {
             let e2: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)) = e;
-            let k2: @(b.live === true && a.addr().off + sz <= b.size) = k;
+            let k2: @(b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al)) = k;
             let lv: @(b.live === true) = _;
             alive_of(m, a, b, e2, lv)
         },
@@ -4921,10 +4985,10 @@ logic fn fits_alive_at(m: Mem, a: Loc, sz: Nat, ob: Option<Block>)
     }
 }
 
-logic fn fits_alive(m: Mem, a: Loc, sz: Nat, f: @(fits_at(m.raw.blocks, a, sz))) -> @(alive(m, a) === true) {
-    let f2: @(fits_at(m.raw.blocks, a, sz)) = f;
-    rewrite fits_at(m.raw.blocks, a, sz) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size, Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz) === unfold!(fits_at(m.raw.blocks, a, sz)));
-    fits_alive_at(m, a, sz, (m.raw.blocks)(a.addr().blk))(prove!((m.raw.blocks)(a.addr().blk) === (m.raw.blocks)(a.addr().blk)))(f2)
+logic fn fits_alive(m: Mem, a: Loc, sz: Nat, al: Nat, f: @(fits_at(m.raw.blocks, a, sz, al))) -> @(alive(m, a) === true) {
+    let f2: @(fits_at(m.raw.blocks, a, sz, al)) = f;
+    rewrite fits_at(m.raw.blocks, a, sz, al) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz, al) === unfold!(fits_at(m.raw.blocks, a, sz, al)));
+    fits_alive_at(m, a, sz, al, (m.raw.blocks)(a.addr().blk))(prove!((m.raw.blocks)(a.addr().blk) === (m.raw.blocks)(a.addr().blk)))(f2)
 }
 
 // `Some` is one to one.
@@ -4983,12 +5047,12 @@ impl Heap {
         let h2: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))) = h;
         rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::None)), rest);
         rewrite <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) => hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) by prove!(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) === unfold!(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))));
-        let cf: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz) && (view(m, typeid<Heap>()).recs)(a) === Option::None) = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::None, rest, h2);
-        let fa: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz)) = _;
+        let cf: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz, al) && (view(m, typeid<Heap>()).recs)(a) === Option::None) = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::None, rest, h2);
+        let fa: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz, al)) = _;
         let ra: @((view(m, typeid<Heap>()).recs)(a) === Option::None) = _;
         if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
             let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
-            let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, fits_own(m, typeid<Heap>(), a, sz, g, fa));
+            let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, al, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
             rewrite (view(m, typeid<Heap>()).recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
             let st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))) = store_fresh(m, a, v, cp, al1, ra);
             let some: @(matches!(store(m, a, v, cp), Option::Some(_))) = {
@@ -5001,7 +5065,7 @@ impl Heap {
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
             let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) = view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
-            let z: @(true === false) = fits_none(view(m, typeid<Heap>()).blocks, a, sz, n)(fa);
+            let z: @(true === false) = fits_none(view(m, typeid<Heap>()).blocks, a, sz, al, n)(fa);
             unreachable(_)
         }
     }
@@ -5017,7 +5081,7 @@ impl Heap {
 
 impl Heap {
     // One step of a take from a full cell.
-    logic fn cell_take_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
+    logic fn cell_take_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()), v: T, cp: bool, m: Mem, rest: HeapStake,
         h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))))
         -> @((m.tags)(a.addr().blk) === typeid<Heap>()
             && typed::take(m, a, v, cp, with_rec(m, a, Option::None))
@@ -5026,14 +5090,14 @@ impl Heap {
         let h2: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))) = h;
         rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
         rewrite <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) => hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) by prove!(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) === unfold!(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))));
-        let cf: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz) && (view(m, typeid<Heap>()).recs)(a) === Option::Some(rec_of(v, cp))) = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), rest, h2);
-        let fa: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz)) = _;
+        let cf: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz, al) && (view(m, typeid<Heap>()).recs)(a) === Option::Some(rec_of(v, cp))) = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), rest, h2);
+        let fa: @(fits_at(view(m, typeid<Heap>()).blocks, a, sz, al)) = _;
         let ra: @((view(m, typeid<Heap>()).recs)(a) === Option::Some(rec_of(v, cp))) = _;
         if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
             let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
-            let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, fits_own(m, typeid<Heap>(), a, sz, g, fa));
+            let fit = typed_fit<T>(m, a, sz, al, width, align, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
             rewrite (view(m, typeid<Heap>()).recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
-            let st = take_stored(m, a, v, cp, al1, ra);
+            let st = take_stored(m, a, v, cp, fit, ra);
             rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::None)), rest);
             rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) => hbooks(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::None), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))));
             let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::None), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
@@ -5044,24 +5108,25 @@ impl Heap {
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
             let n: @((view(m, typeid<Heap>()).blocks)(a.addr().blk) === Option::None) = view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
-            let z: @(true === false) = fits_none(view(m, typeid<Heap>()).blocks, a, sz, n)(fa);
+            let z: @(true === false) = fits_none(view(m, typeid<Heap>()).blocks, a, sz, al, n)(fa);
             unreachable(_)
         }
     }
 
     // The Heap lets a take empty a full cell, giving its value.
-    logic fn cell_takes<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
+    logic fn cell_takes<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()), v: T, cp: bool)
         -> @(takes<Heap, T>(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, cp, one_cell(a, CellSides::whole(sz, al, Option::None))))
     {
         takes_of<Heap, T>(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), a, v, cp, one_cell(a, CellSides::whole(sz, al, Option::None)),
-            |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))| Heap::cell_take_step(a, sz, al, v, cp, m, rest, h))
+            |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))| Heap::cell_take_step(a, sz, al, width, align, v, cp, m, rest, h))
     }
 }
 
 // Cutting a fresh block into one empty cell of all its bytes is a Heap
 // exchange: its books accept the cell and the rest of the token wherever
 // they accepted the block born whole.
-logic fn carve_exchange(i: Nat, n: Nat, al: Nat, alt: Nat)
+logic fn carve_exchange(i: Nat, n: Nat, al: Nat, alt: Nat,
+    adequate: @(typed::block_aligned(al, alt)), stride: @(forall |j: Nat| typed::multiple(j * n, alt)))
     -> @(exchanges<Heap>(hborn(i, n, al), hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hspent(i, n, al, n, 1))))
 {
     // The Heap's books and its stake's join are `hbooks` and `hjoin` by
@@ -5069,7 +5134,7 @@ logic fn carve_exchange(i: Nat, n: Nat, al: Nat, alt: Nat)
     exchanges_by<Heap>(hborn(i, n, al), hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hspent(i, n, al, n, 1)),
     |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hborn(i, n, al), rest)))| {
         let g: @(hbooks(v, hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))))
-            = hcarve_one(v, rest, i, n, al, alt, h);
+            = hcarve_one(v, rest, i, n, al, alt, adequate, stride, h);
         let g2: @(hbooks(v, hjoin(hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), rest))) = {
             rewrite hjoin(hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hspent(i, n, al, n, 1)), rest)
                 => hjoin(one_cell(cell_at(i, n, 0), CellSides::whole(n, alt, Option::None)), hjoin(hspent(i, n, al, n, 1), rest))
@@ -5083,6 +5148,7 @@ logic fn carve_exchange(i: Nat, n: Nat, al: Nat, alt: Nat)
 // The range form preserves the exact allocation origin and all unrelated
 // cells and tokens. The block token in Spent remains separate.
 logic fn carve_run_exchange<T: ?Discard>(a: Loc, i: Nat, n: Nat, al: Nat, count: Nat, slots: List<Snap<Slot<T>>>,
+    adequate: @(typed::block_aligned(al, layout_align<T>())),
     base: @(cell_at(i, n, 0) === a), size: @(layout_size<T>() * count === n),
     length: @(len(slots) === count), empty: @(every_is(slots, emptied<T>())))
     -> @(exchanges<Heap>(hborn(i, n, al), hjoin(run_of<T>(a, slots), hspent(i, n, al, layout_size<T>(), count))))
@@ -5099,6 +5165,7 @@ logic fn carve_run_exchange<T: ?Discard>(a: Loc, i: Nat, n: Nat, al: Nat, count:
         |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hborn(i, n, al), rest)))| {
             let new_books: @(hbooks(v, hjoin(r, hjoin(token, rest)))) =
                 hcarve(v, rest, i, n, al, layout_align<T>(), layout_size<T>(), len(slots), r, fits,
+                    adequate, |j: Nat| typed::offset_multiple<T>(j),
                     |k: Nat| run_blocks<T>(cell_at(i, n, 0), slots, k),
                     |l: Loc| |inside: @(carved(l, i, layout_size<T>(), len(slots)))| run_hit<T>(i, n, slots, l, empty, inside),
                     |l: Loc| |outside: @(!carved(l, i, layout_size<T>(), len(slots)))| run_miss<T>(i, n, slots, l, outside),
@@ -5209,7 +5276,7 @@ logic fn hrestore(v: View, rest: HeapStake, i: Nat, n: Nat, al: Nat, alt: Nat,
             rewrite (hjoin(hspent(i, n, al, sz, cnt), rest).cell)(l) => CellSides::nothing() by alone(l)(t);
             rewrite <CellSides as Charter>::join((r.cell)(l), CellSides::nothing()) => (r.cell)(l) by CellSides::join_nothing((r.cell)(l));
             rewrite (r.cell)(l) => CellSides::whole(sz, alt, Option::None) by hit(l)(t);
-            let observed: @(fits_at(v.blocks, l, sz) && (v.recs)(l) === Option::None) =
+            let observed: @(fits_at(v.blocks, l, sz, alt) && (v.recs)(l) === Option::None) =
                 CellSides::observe(v, l, sz, alt, Option::None, _);
             rewrite no_rec(v.recs, l) => unfold!(no_rec(v.recs, l));
             _
@@ -5455,6 +5522,13 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
     }
 }
 
+logic fn same_power(al: Nat, requested: Nat, eq: @(al === requested), p: @(is_pow2(requested)))
+    -> @(is_pow2(al))
+{
+    rewrite al => requested by eq;
+    p
+}
+
 fn system_alloc(size: usize, align: usize) -> Option<(
     a: Loc, n: Nat, raw: Raw<a, n>,
     h: @(n === size && aligned(a, align) && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
@@ -5467,7 +5541,8 @@ fn system_alloc(size: usize, align: usize) -> Option<(
             let at: @(same(cell_at(a.addr().blk, n, 0), a) === true) = _;
             let (born, claim) = adopt_system(a, n, al, fresh);
             let origin = <System as Allocator>::id();
-            let bytes: Bytes<a, n> = Bytes { al, from: origin, at, claim };
+            let power = same_power(al, align, _, _);
+            let bytes: Bytes<a, n> = Bytes { al, power, from: origin, at, claim };
             let facts = Bytes::parts(snap!(bytes));
             let ticket: Receipt<a, n> = Receipt { owner: origin, backing: 1, al, born };
             let issue = Receipt::issued(snap!(ticket), _);
@@ -5497,7 +5572,7 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issue
         _
     };
     let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
-    let Bytes { al: original, from: _from, at, claim } = bytes;
+    let Bytes { al: original, power: _power, from: _from, at, claim } = bytes;
     let exact: @(original === al) = _;
     let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
     let f = release_system(a, n, al, born, claim) # (_, at, raw_clean(a.addr().blk, n, al));
@@ -5546,9 +5621,9 @@ logic fn one_cell_join(a: Loc, x: CellSides, y: CellSides, z: CellSides,
 
 // Read from the observation justified by this side, even if the frame
 // contains the other side. The read does not change any records.
-logic fn observed_read<T: Logical + Copy>(a: Loc, sz: Nat, v: T, cp: bool, p: CellSides,
+logic fn observed_read<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()), v: T, cp: bool, p: CellSides,
     see: @(forall |w: View| cell_ok(w, a, p) ==>
-        fits_at(w.blocks, a, sz) && (w.recs)(a) === Option::Some(rec_of(v, cp))))
+        fits_at(w.blocks, a, sz, al) && (w.recs)(a) === Option::Some(rec_of(v, cp))))
     -> @(corp::reads<Heap, T>(one_cell(a, p), a, v, cp))
 {
     let x = one_cell(a, p);
@@ -5561,19 +5636,19 @@ logic fn observed_read<T: Logical + Copy>(a: Loc, sz: Nat, v: T, cp: bool, p: Ce
             let cells: @(forall |l: Loc| cell_ok(w, l, (x.cell)(l))) = _;
             let here: @(cell_ok(w, a, (x.cell)(a))) = cells(a);
             rewrite (x.cell)(a) => p by one_cell_at(a, p);
-            let observed: @(fits_at(w.blocks, a, sz) && (w.recs)(a) === Option::Some(rec_of(v, cp))) = see(w)(_);
-            let fa: @(fits_at(w.blocks, a, sz)) = _;
+            let observed: @(fits_at(w.blocks, a, sz, al) && (w.recs)(a) === Option::Some(rec_of(v, cp))) = see(w)(_);
+            let fa: @(fits_at(w.blocks, a, sz, al)) = _;
             let ra: @((w.recs)(a) === Option::Some(rec_of(v, cp))) = _;
             if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
                 let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
-                let live: @(alive(m, a) === true) = fits_alive(m, a, sz, fits_own(m, typeid<Heap>(), a, sz, g, fa));
+                let fit = typed_fit<T>(m, a, sz, al, width, align, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
                 rewrite (w.recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
-                let step = take_stored(m, a, v, cp, live, ra);
+                let step = take_stored(m, a, v, cp, fit, ra);
                 _
             } else {
                 let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
                 let n: @((w.blocks)(a.addr().blk) === Option::None) = view_blocks_other(m, typeid<Heap>(), a.addr().blk, d);
-                let z: @(true === false) = fits_none(w.blocks, a, sz, n)(fa);
+                let z: @(true === false) = fits_none(w.blocks, a, sz, al, n)(fa);
                 unreachable(_)
             }
         })
@@ -5595,7 +5670,7 @@ logic fn portion<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Side) -> 
 
 logic fn part_sees(w: View, a: Loc, sz: Nat, al: Nat, r: Option<Rec>, f: Frac, side: Side,
     h: @(cell_ok(w, a, part(sz, al, r, f, side))))
-    -> @(fits_at(w.blocks, a, sz) && (w.recs)(a) === r)
+    -> @(fits_at(w.blocks, a, sz, al) && (w.recs)(a) === r)
 {
     rewrite part(sz, al, r, f, side) => unfold!(part(sz, al, r, f, side));
     if is_full(f) {
@@ -5629,7 +5704,7 @@ logic fn portion_reads<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Sid
         _
     };
     rewrite portion<T>(a, s, f, side) => one_cell(a, p) by eq;
-    observed_read<Snap<T>>(a, sz, old, copyable<T>(), p,
+    observed_read<Snap<T>>(a, sz, al, _, _, old, copyable<T>(), p,
         |w: View| |h: @(cell_ok(w, a, p))| part_sees(w, a, sz, al, r, f, side, h))
 }
 
@@ -6029,8 +6104,8 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
             let here: @(cell_ok(w, a, (x.cell)(a))) = cells(a);
             rewrite (x.cell)(a) => p by one_cell_at(a, p);
             let facts = part_sees(w, a, sz, al, r, f, side, _);
-            let fits: @(fits_at(w.blocks, a, sz)) = _;
-            let extent: @(unfold!(fits_at(w.blocks, a, sz))) = fits;
-            corp::contains_of(w, a, sz, extent)
+            let fits: @(fits_at(w.blocks, a, sz, al)) = _;
+            let extent: @(unfold!(fits_at(w.blocks, a, sz, al))) = fits;
+            corp::contains_of(w, a, sz, extent_of_fit((w.blocks)(a.addr().blk), a.addr().off, sz, al)(extent))
         })
 }

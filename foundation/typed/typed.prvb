@@ -3,8 +3,8 @@
 // one ghost record per location: the logical part of the value stored
 // there. Ghost records erase; they have no bytes and no run-time cost.
 // While layouts are opaque (D167) a record holds the whole value, so the
-// copy-load relation checks the live block's extent and alignment as well
-// as the exact record. The take and store rules still need that migration.
+// load and take relations check the live block's extent and alignment as
+// well as the exact record. Store still needs that migration.
 
 use foundation::logical::{Nat, add_mul, succ_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, TypeId};
@@ -263,6 +263,21 @@ pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
     fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
 }
 
+// A Corp establishes the guard from the selected block. Its local
+// cell size and alignment have to be those of the snapshot being read.
+pub logic fn fits_of<T: Logical + Copy>(m: Mem, a: Loc,
+    h: @(match (m.raw.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+            && multiple(a.addr().off, layout_align<T>()) && block_aligned(b.align, layout_align<T>()),
+        Option::None => true === false,
+    })) -> @(fits<T>(m, a))
+{
+    rewrite fits<T>(m, a) => unfold!(fits<T>(m, a));
+    rewrite fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
+        => unfold!(fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>()));
+    h
+}
+
 // A zero-byte write replaces only its own cell. A positive-width write
 // clears zero-sized records in the written byte range too (D147).
 pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
@@ -319,7 +334,14 @@ pub logic fn store<T: Logical + Copy>(m: Mem, a: Loc, v: T, copyable: bool) -> O
 // A take additionally clears the record. The caller must establish
 // the observation, never supply a default value on a mismatched read.
 pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem) -> Prop {
-    alive(m, a) === true && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
+    fits<T>(m, a) && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
+}
+
+pub logic fn take_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
+    h: @(take(m, a, v, cp, after))) -> @(fits<T>(m, a))
+{
+    let ok: @(unfold!(take(m, a, v, cp, after))) = h;
+    _
 }
 
 pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
@@ -519,9 +541,9 @@ pub logic fn store_fresh<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
     _
 }
 
-// A take is justified by a live location and its exact typed record.
+// A take is justified by a fitting location and its exact typed record.
 pub logic fn take_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
-    al: @(alive(m, a) === true), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
+    fit: @(fits<T>(m, a)), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
     -> @(take(m, a, v, cp, with_rec(m, a, Option::None)))
 {
     let out = with_rec(m, a, Option::None);
