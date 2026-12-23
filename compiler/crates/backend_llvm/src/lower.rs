@@ -8,6 +8,11 @@ use proverb_codegen::{
 };
 use proverb_erase::*;
 use std::collections::HashMap;
+/// On every function. `probe-stack` makes a function with a frame of a page or
+/// more touch each page of it in order, so that a stack overflow always faults
+/// on the guard page and never lands beyond it.
+const ATTRIBUTES: &str = "\"frame-pointer\"=\"all\" \"probe-stack\"=\"inline-asm\"";
+
 #[derive(Clone)]
 struct Val {
     ty: TypeId,
@@ -1127,7 +1132,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
             self.abi.ret(),
             self.allocas,
             self.body

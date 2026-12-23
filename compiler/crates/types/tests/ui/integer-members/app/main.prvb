@@ -1,0 +1,23 @@
+// A function that an integer type does not have (`fn.method`), by each way
+// to call one.
+
+trait Double { fn double(self) -> Self; }
+
+impl Double for u32 {
+    fn double(self) -> u32 { 2 }
+}
+
+fn by_path() -> u32 { u32::nothing(3) }
+
+fn by_path_of_another_width() -> i64 { i64::nothing() }
+
+fn by_value(k: u32) -> u32 { k.nothing() }
+
+// a member of a trait that only another integer type implements
+fn of_another_integer(k: u8) -> u8 { u8::double(k) }
+
+// one that it has
+fn of_a_trait(k: u32) -> u32 { u32::double(k) }
+
+// the argument is still checked, and the call's type is not a second error
+fn in_a_sum() -> u32 { u32::nothing(1u8.nothing()) + 1 }
