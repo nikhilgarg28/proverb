@@ -26,11 +26,11 @@ use std::rc::Rc;
 
 /// How a field type refers to the preceding fields of its record.
 #[derive(Clone, Copy)]
-enum FieldScope {
+enum FieldScope<'a> {
     Named,
-    // Remaining shape depth for model readers under field binders.
+    // Where the walk stands, for model readers under field binders.
     // Composing an already shaped model only needs the field types.
-    Bound(Option<u32>),
+    Bound(Option<&'a Within<'a>>),
     Snapshot(Tm),
 }
 
@@ -1002,6 +1002,45 @@ fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
 }
 
 const FUEL: u32 = 64;
+
+/// Where a walk from a type into the types of its fields stands
+/// (`Within`): how much deeper it may go, and the structs and enums whose
+/// fields it is in. A type met again in its own fields has no snapshot type.
+struct Within<'a> {
+    fuel: u32,
+    inside: Option<(&'a Ty, &'a Within<'a>)>,
+}
+
+impl<'a> Within<'a> {
+    const TOP: Within<'static> = Within {
+        fuel: FUEL,
+        inside: None,
+    };
+
+    /// One level further, in the same declaration.
+    fn deeper(&self) -> Within<'a> {
+        Within {
+            fuel: self.fuel.saturating_sub(1),
+            inside: self.inside,
+        }
+    }
+
+    /// Into the fields of the struct or enum `t`, unless the walk is in
+    /// them already.
+    fn fields_of(&'a self, t: &'a Ty) -> Option<Within<'a>> {
+        let mut at = self.inside;
+        while let Some((u, outer)) = at {
+            if u == t {
+                return None;
+            }
+            at = outer.inside;
+        }
+        Some(Within {
+            inside: Some((t, self)),
+            ..self.deeper()
+        })
+    }
+}
 
 /// Why a program's logical declarations are not admitted: the definition
 /// that is not, when it is one (empty for the inductive types), and why.
@@ -3048,7 +3087,7 @@ impl<'p> Kernel<'p> {
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
-        scope: FieldScope,
+        scope: FieldScope<'_>,
     ) -> Option<Vec<(String, Ty)>> {
         let sigma: Vec<(String, Ty)> = d
             .type_params
@@ -3077,14 +3116,14 @@ impl<'p> Kernel<'p> {
             // An opened field can call a generic logic function in its
             // index. Supply the actual model function, even when the
             // caller has a parameter with the same name as the formal.
-            let depth = match scope {
-                FieldScope::Bound(depth) => depth,
-                _ => Some(FUEL),
+            let at = match scope {
+                FieldScope::Bound(at) => at,
+                _ => Some(&Within::TOP),
             };
-            if let Some(depth) = depth {
+            if let Some(at) = at {
                 let reader = model_fn_name(a);
                 if d.fields.iter().any(|(_, ty)| ty.mentions(st, &reader)) {
-                    s.push((reader, self.model_fn_fuel(st, FUEL, depth, t)));
+                    s.push((reader, self.model_fn_within(st, &Within::TOP, at, t)));
                 }
             }
         }
@@ -3162,7 +3201,8 @@ impl<'p> Kernel<'p> {
         )
     }
 
-    fn shape_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Shape> {
+    fn shape_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Shape> {
+        let next = &at.deeper();
         let scalar = |st: &mut Store, t: Tm| Some(mk::scalar(st, t));
         match t {
             // Bit equality observes all payloads, including signed zero.
@@ -3196,11 +3236,11 @@ impl<'p> Kernel<'p> {
             // a pointer names its target's model type, its snapshot type
             // where it has no model: a logic fn's type parameter stands for
             // the model, so `Ptr<T>` is one type in logic and in a field
-            Ty::Ptr { target } if fuel > 0 => {
-                let inner = match self.model_of_ty_fuel(st, fuel - 1, target) {
+            Ty::Ptr { target } if at.fuel > 0 => {
+                let inner = match self.model_within(st, next, target) {
                     Some(m) => m,
                     None => {
-                        let inner = self.shape_of_ty_fuel(st, fuel - 1, target);
+                        let inner = self.shape_within(st, next, target);
                         Shape::as_type(st, inner)
                     }
                 };
@@ -3211,10 +3251,10 @@ impl<'p> Kernel<'p> {
             // the telescope of its elements: element `i`, already under the
             // binders of the elements before it, is not moved; a proof's
             // snapshot is the proof (`types.tuple.dependent`)
-            Ty::Tuple { elems, proofs } if fuel > 0 => {
+            Ty::Tuple { elems, proofs } if at.fuel > 0 => {
                 let mut fields = Vec::with_capacity(elems.len());
                 for (i, u) in elems.iter().enumerate() {
-                    let s = self.shape_of_ty_fuel(st, fuel - 1, u)?;
+                    let s = self.shape_within(st, next, u)?;
                     let s = match st.shape_view(s) {
                         ShapeView::Scalar { r#type } if proofs.contains(&i) => {
                             st.shape(ShapeView::Proof { prop: r#type })
@@ -3229,9 +3269,10 @@ impl<'p> Kernel<'p> {
                 name,
                 args,
                 indices,
-            } if fuel > 0 => {
+            } if at.fuel > 0 => {
+                let next = &at.fields_of(t)?;
                 let image = |st: &mut Store, t: &Ty| {
-                    let s = self.shape_of_ty_fuel(st, fuel - 1, t);
+                    let s = self.shape_within(st, next, t);
                     Shape::as_type(st, s)
                 };
                 if let Some(e) = self.program.enums.iter().find(|d| &d.name == name) {
@@ -3240,7 +3281,7 @@ impl<'p> Kernel<'p> {
                     for (v, us) in &vs {
                         let ps = us
                             .iter()
-                            .map(|u| self.shape_of_ty_fuel(st, fuel - 1, u))
+                            .map(|u| self.shape_within(st, next, u))
                             .collect::<Option<Vec<_>>>()?;
                         let p = positional(st, &format!("{name}::{v}"), ps);
                         variants.push((v.clone(), p));
@@ -3248,7 +3289,7 @@ impl<'p> Kernel<'p> {
                     return Some(mk::enum_shape(st, name, &variants));
                 }
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                let model = |st: &mut Store, t: &Ty| match self.model_of_ty_fuel(st, fuel - 1, t) {
+                let model = |st: &mut Store, t: &Ty| match self.model_within(st, next, t) {
                     Some(m) => m,
                     None => image(st, t),
                 };
@@ -3260,12 +3301,12 @@ impl<'p> Kernel<'p> {
                     d,
                     args,
                     indices,
-                    FieldScope::Bound(Some(fuel - 1)),
+                    FieldScope::Bound(Some(next)),
                 )?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
-                        let s = self.shape_of_ty_fuel(st, fuel - 1, t)?;
+                        let s = self.shape_within(st, next, t)?;
                         Some((
                             f.clone(),
                             match st.shape_view(s) {
@@ -3279,7 +3320,7 @@ impl<'p> Kernel<'p> {
                     .collect::<Option<Vec<_>>>()?;
                 Some(mk::record_shape(st, name, &shapes))
             }
-            Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(st, t) {
+            Ty::Assoc { .. } if at.fuel > 0 => match self.norm_ty(st, t) {
                 Ty::Assoc {
                     r#trait,
                     name,
@@ -3295,32 +3336,32 @@ impl<'p> Kernel<'p> {
                     }
                     _ => None,
                 },
-                u => self.shape_of_ty_fuel(st, fuel - 1, &u),
+                u => self.shape_within(st, next, &u),
             },
             // RFC 0031: a slice's contents are a list of its elements'
             // snapshots with the proof that its length fits `usize`, an
             // array's that list with the proof of its length
-            Ty::Str if fuel > 0 => {
+            Ty::Str if at.fuel > 0 => {
                 let byte = int_ty(st, 8, false);
                 let text = slice_ty(st, self.usize(), byte);
                 scalar(st, text)
             }
-            Ty::Slice { elem } if fuel > 0 => {
-                let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+            Ty::Slice { elem } if at.fuel > 0 => {
+                let e = self.shape_within(st, next, elem)?;
                 let e = Shape::as_type(st, Some(e));
                 let l = slice_ty(st, self.usize(), e);
                 scalar(st, l)
             }
-            Ty::Array { elem, len } if fuel > 0 => {
-                let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+            Ty::Array { elem, len } if at.fuel > 0 => {
+                let e = self.shape_within(st, next, elem)?;
                 let e = Shape::as_type(st, Some(e));
                 let n = self.len_of(st, len);
                 let a = array_ty(st, e, n);
                 scalar(st, a)
             }
-            Ty::Any { .. } if t.is_logical() || fuel > 0 => {
+            Ty::Any { .. } if t.is_logical() || at.fuel > 0 => {
                 self.any_shape(st, t, &|st: &mut Store, h: &Ty| {
-                    let s = self.shape_of_ty_fuel(st, fuel.saturating_sub(1), h);
+                    let s = self.shape_within(st, next, h);
                     Shape::as_type(st, s)
                 })
             }
@@ -3330,15 +3371,15 @@ impl<'p> Kernel<'p> {
 
     /// The snapshot type of a runtime type, where it is represented.
     pub fn shape_of_ty(&self, st: &mut Store, t: &Ty) -> Option<Shape> {
-        self.shape_of_ty_fuel(st, FUEL, t)
+        self.shape_within(st, &Within::TOP, t)
     }
 
     pub(crate) fn image(&self, st: &mut Store, t: &Ty) -> Tm {
-        self.image_at(st, FUEL, t)
+        self.image_within(st, &Within::TOP, t)
     }
 
-    fn image_at(&self, st: &mut Store, depth: u32, t: &Ty) -> Tm {
-        let s = self.shape_of_ty_fuel(st, depth, t);
+    fn image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
+        let s = self.shape_within(st, at, t);
         Shape::as_type(st, s)
     }
 
@@ -3350,10 +3391,11 @@ impl<'p> Kernel<'p> {
     /// stands for itself: a run-time parameter's model is not yet a
     /// variable of its own.
     pub fn model_of_ty(&self, st: &mut Store, t: &Ty) -> Option<Tm> {
-        self.model_of_ty_fuel(st, FUEL, t)
+        self.model_within(st, &Within::TOP, t)
     }
 
-    fn model_of_ty_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Option<Tm> {
+    fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
+        let next = &at.deeper();
         match t {
             Ty::Char => Some(c(st, "Nat", &[])),
             Ty::Float { width } => Some(int_ty(st, *width, false)),
@@ -3364,7 +3406,7 @@ impl<'p> Kernel<'p> {
                 ty: LogicalTy::Ty { r#type },
             } => Some(*r#type),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
-            Ty::Named { name, args, .. } if fuel > 0 => {
+            Ty::Named { name, args, .. } if at.fuel > 0 => {
                 // a struct's own model, at its type arguments' snapshot and
                 // model types (`types.logical.model.replace`)
                 if let Some(d) = self.program.structs.iter().find(|d| &d.name == name)
@@ -3372,9 +3414,9 @@ impl<'p> Kernel<'p> {
                 {
                     let mut sigma = vec![];
                     for (a, u) in d.type_params.iter().zip(args) {
-                        let s = self.shape_of_ty_fuel(st, fuel - 1, u);
+                        let s = self.shape_within(st, next, u);
                         let image = Shape::as_type(st, s);
-                        let m = match self.model_of_ty_fuel(st, fuel - 1, u) {
+                        let m = match self.model_within(st, next, u) {
                             Some(m) => m,
                             None => image,
                         };
@@ -3401,14 +3443,14 @@ impl<'p> Kernel<'p> {
                 // (`types.logical.model.structural`)
                 let mut parts = vec![];
                 for u in args {
-                    let s = self.shape_of_ty_fuel(st, fuel - 1, u);
+                    let s = self.shape_within(st, next, u);
                     parts.push(Shape::as_type(st, s));
-                    parts.push(self.model_of_ty_fuel(st, fuel - 1, u)?);
+                    parts.push(self.model_within(st, next, u)?);
                 }
                 let f = c(st, &m, &[]);
                 Some(apps(st, f, parts))
             }
-            Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(st, t) {
+            Ty::Assoc { .. } if at.fuel > 0 => match self.norm_ty(st, t) {
                 Ty::Assoc {
                     r#trait,
                     name,
@@ -3423,7 +3465,7 @@ impl<'p> Kernel<'p> {
                     }
                     _ => None,
                 },
-                u => self.model_of_ty_fuel(st, fuel - 1, &u),
+                u => self.model_within(st, next, &u),
             },
             // a tuple's is the tuple of its components' models, each a
             // component's snapshot type where it has no model of its own,
@@ -3431,18 +3473,18 @@ impl<'p> Kernel<'p> {
             // none where no component has one, or where one mentions a
             // component before it, the tuple then being seen by its
             // snapshot type (`types.tuple.dependent`)
-            Ty::Tuple { elems, proofs } if fuel > 0 => {
+            Ty::Tuple { elems, proofs } if at.fuel > 0 => {
                 let kept: Vec<usize> = (0..elems.len()).filter(|i| !proofs.contains(i)).collect();
                 let ms: Vec<Option<Tm>> = kept
                     .iter()
-                    .map(|&i| self.model_of_ty_fuel(st, fuel - 1, &elems[i]))
+                    .map(|&i| self.model_within(st, next, &elems[i]))
                     .collect();
                 if ms.iter().all(Option::is_none) {
                     return None;
                 }
                 let mut parts = vec![];
                 for (&i, m) in kept.iter().zip(ms) {
-                    let s = self.shape_of_ty_fuel(st, fuel - 1, &elems[i]);
+                    let s = self.shape_within(st, next, &elems[i]);
                     if s.is_some_and(|s| super::terms::shape_bound_below(st, s, i as u32, 0)) {
                         return None;
                     }
@@ -3467,15 +3509,15 @@ impl<'p> Kernel<'p> {
             }
             // an array's or a slice's is the list of its elements' models
             // (`types.logical.model.structural`)
-            Ty::Str if fuel > 0 => {
+            Ty::Str if at.fuel > 0 => {
                 let byte = c(st, "Nat", &[]);
                 Some(list_ty(st, byte))
             }
-            Ty::Array { elem, .. } | Ty::Slice { elem } if fuel > 0 => {
-                let m = match self.model_of_ty_fuel(st, fuel - 1, elem) {
+            Ty::Array { elem, .. } | Ty::Slice { elem } if at.fuel > 0 => {
+                let m = match self.model_within(st, next, elem) {
                     Some(m) => m,
                     None => {
-                        let s = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+                        let s = self.shape_within(st, next, elem)?;
                         Shape::as_type(st, Some(s))
                     }
                 };
@@ -3489,13 +3531,13 @@ impl<'p> Kernel<'p> {
     /// declaration names no model, or that holds one, is seen by its
     /// snapshot type.
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
-        self.model_image_at(st, FUEL, t)
+        self.model_image_within(st, &Within::TOP, t)
     }
 
-    fn model_image_at(&self, st: &mut Store, depth: u32, t: &Ty) -> Tm {
-        match self.model_of_ty_fuel(st, depth, t) {
+    fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
+        match self.model_within(st, at, t) {
             Some(m) => m,
-            None => self.image_at(st, depth, t),
+            None => self.image_within(st, at, t),
         }
     }
 
@@ -3504,7 +3546,7 @@ impl<'p> Kernel<'p> {
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
     pub(super) fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
-        self.model_fn_fuel(st, FUEL, FUEL, t)
+        self.model_fn_within(st, &Within::TOP, &Within::TOP, t)
     }
 
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
@@ -3522,7 +3564,13 @@ impl<'p> Kernel<'p> {
                 || args.iter().any(|u| self.has_own_arg(fuel - 1, u)))
     }
 
-    fn composed_model(&self, st: &mut Store, fuel: u32, depth: u32, ty: &Ty) -> Option<Tm> {
+    fn composed_model(
+        &self,
+        st: &mut Store,
+        walk: &Within<'_>,
+        at: &Within<'_>,
+        ty: &Ty,
+    ) -> Option<Tm> {
         let Ty::Named {
             name,
             args,
@@ -3534,32 +3582,32 @@ impl<'p> Kernel<'p> {
         if !args.iter().any(|u| self.has_own_arg(FUEL, u)) {
             return None;
         }
-        let s = self.shape_of_ty_fuel(st, depth, ty)?;
+        let s = self.shape_within(st, at, ty)?;
         let domain = mk::shape_ty(st, s);
         // Match the paired parameters of model_of_ty, even for a
         // concrete argument with a custom snapshot conversion.
         let mut args_m = Vec::with_capacity(2 * args.len());
         for u in args {
-            let shape = self.shape_of_ty_fuel(st, depth, u);
+            let shape = self.shape_within(st, at, u);
             args_m.push(Shape::as_type(st, shape));
-            args_m.push(self.model_of_ty_fuel(st, depth, u)?);
+            args_m.push(self.model_within(st, at, u)?);
         }
         let value = mk::bound(st, 0);
-        let image = |st: &mut Store, u: &Ty| self.image_at(st, depth, u);
+        let image = |st: &mut Store, u: &Ty| self.image_within(st, at, u);
         let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
             let m = e.model.as_ref()?;
             let mut arms = vec![];
             for (v, us) in self.variants_at(st, &image, e, args)? {
                 let mut parts = args_m.clone();
                 for (i, u) in us.iter().rev().enumerate().rev() {
-                    let f = self.model_fn_fuel(st, fuel, depth, u);
+                    let f = self.model_fn_within(st, walk, at, u);
                     let x = mk::bound(st, i as u32);
                     parts.push(app(st, f, x));
                 }
                 let ctor = c(st, &format!("{m}.{v}"), &[]);
                 let mut arm = apps(st, ctor, parts);
                 for u in us.iter().rev() {
-                    let dom = self.image_at(st, depth, u);
+                    let dom = self.image_within(st, at, u);
                     arm = mk::lam(st, dom, arm);
                 }
                 arms.push(arm);
@@ -3571,7 +3619,7 @@ impl<'p> Kernel<'p> {
         } else {
             let d = self.program.structs.iter().find(|d| d.name == *name)?;
             let m = d.model.as_ref()?;
-            let model = |st: &mut Store, u: &Ty| self.model_image_at(st, depth, u);
+            let model = |st: &mut Store, u: &Ty| self.model_image_within(st, at, u);
             let bound = fields_bound(st, d);
             let fields = self.fields_at(
                 st,
@@ -3584,7 +3632,7 @@ impl<'p> Kernel<'p> {
             )?;
             let mut parts = args_m;
             for (name, u) in fields {
-                let f = self.model_fn_fuel(st, fuel, depth, &u);
+                let f = self.model_fn_within(st, walk, at, &u);
                 let x = mk::field(st, value, &name);
                 parts.push(app(st, f, x));
             }
@@ -3594,20 +3642,20 @@ impl<'p> Kernel<'p> {
         Some(mk::lam(st, domain, body))
     }
 
-    fn model_fn_fuel(&self, st: &mut Store, fuel: u32, depth: u32, t: &Ty) -> Tm {
+    fn model_fn_within(&self, st: &mut Store, walk: &Within<'_>, at: &Within<'_>, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
         let seq = |st: &mut Store, u: &Ty, xs: Tm| {
-            let body = match (fuel, self.model_of_ty_fuel(st, depth, u)) {
-                (1.., Some(m)) => {
-                    let e = self.image_at(st, depth, u);
-                    let f = self.model_fn_fuel(st, fuel - 1, depth, u);
+            let body = match self.model_within(st, at, u) {
+                Some(m) if walk.fuel > 0 => {
+                    let e = self.image_within(st, at, u);
+                    let f = self.model_fn_within(st, &walk.deeper(), at, u);
                     list_map(st, e, m, f, xs)
                 }
                 _ => xs,
             };
-            let domain = self.image_at(st, depth, t);
+            let domain = self.image_within(st, at, t);
             mk::lam(st, domain, body)
         };
         match self.norm_ty(st, t) {
@@ -3619,7 +3667,7 @@ impl<'p> Kernel<'p> {
                 );
             }
             Ty::Array { elem, len } => {
-                let e = self.image_at(st, depth, &elem);
+                let e = self.image_within(st, at, &elem);
                 let n = self.len_of(st, &len);
                 let b0 = mk::bound(st, 0);
                 let xs = array_list(st, e, n, b0);
@@ -3638,7 +3686,7 @@ impl<'p> Kernel<'p> {
                 return seq(st, &byte, xs);
             }
             Ty::Slice { elem } => {
-                let e = self.image_at(st, depth, &elem);
+                let e = self.image_within(st, at, &elem);
                 let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
@@ -3665,42 +3713,46 @@ impl<'p> Kernel<'p> {
             // a struct's own model: its definition at the type arguments'
             // logical variables, applied to the snapshot
             // (`types.logical.model.replace`)
-            Ty::Named { name, args, .. } if fuel > 0 => {
-                if let Some(d) = self.program.structs.iter().find(|d| d.name == name)
+            ref ty @ Ty::Named {
+                ref name, ref args, ..
+            } if walk.fuel > 0 => {
+                if let Some(d) = self.program.structs.iter().find(|d| d.name == *name)
                     && let Some(o) = &d.own
                 {
                     let mut xs = vec![];
-                    for (_, u) in d.type_params.iter().zip(&args) {
-                        xs.push(self.image_at(st, depth, u));
-                        xs.push(self.model_image_at(st, depth, u));
-                        xs.push(self.model_fn_fuel(st, fuel - 1, depth, u));
+                    for (_, u) in d.type_params.iter().zip(args) {
+                        xs.push(self.image_within(st, at, u));
+                        xs.push(self.model_image_within(st, at, u));
+                        xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
                     }
                     xs.push(mk::bound(st, 0));
                     let f = c(st, &o.r#fn, &[]);
                     let body = apps(st, f, xs);
-                    let domain = match self.shape_of_ty_fuel(st, depth, t) {
+                    let domain = match self.shape_within(st, at, t) {
                         Some(s) => mk::shape_ty(st, s),
-                        None => self.image_at(st, depth, t),
+                        None => self.image_within(st, at, t),
                     };
                     return mk::lam(st, domain, body);
                 }
-                let normalized = self.norm_ty(st, t);
-                if let Some(f) = self.composed_model(st, fuel - 1, depth, &normalized) {
+                // the model of a type met in its own fields is not composed
+                if let Some(walk) = walk.fields_of(ty)
+                    && let Some(f) = self.composed_model(st, &walk, at, ty)
+                {
                     return f;
                 }
             }
             _ => {}
         }
         let b0 = mk::bound(st, 0);
-        let body = match self.model_of_ty_fuel(st, depth, t) {
+        let body = match self.model_within(st, at, t) {
             Some(r) => mk::model(st, b0, r),
             None => b0,
         };
         // the binder's domain is the snapshot type as a shape, so that the
         // model reads it (`KTm.shape?`)
-        let domain = match self.shape_of_ty_fuel(st, depth, t) {
+        let domain = match self.shape_within(st, at, t) {
             Some(s) => mk::shape_ty(st, s),
-            None => self.image_at(st, depth, t),
+            None => self.image_within(st, at, t),
         };
         mk::lam(st, domain, body)
     }
@@ -3905,6 +3957,18 @@ impl<'p> Kernel<'p> {
             Ok(env) => env.with_store(st, f),
             Err(e) => Err(e.why.clone()),
         }
+    }
+
+    /// Whether `t` mentions a variable of `l` whose type the logic does not
+    /// represent, such as a value of a type that contains itself. Such a
+    /// variable is not bound, and nothing about it can be proved.
+    pub fn mentions_unrepresented(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> bool {
+        let names = self.under(st, l, |_, names, _, _| Ok(names.to_vec()));
+        names.is_ok_and(|names| {
+            t.any_var(st, &|x| {
+                l.iter().any(|(y, _)| y == x) && !names.iter().any(|y| y == x)
+            })
+        })
     }
 
     /// Run `f` with the proof kernel's kept telescope set to the scope's

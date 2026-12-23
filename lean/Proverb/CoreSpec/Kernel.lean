@@ -1788,7 +1788,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     if bindings.any (fun
       | .logical A => A.anyVar (· == x)
       | _ => false)
-    then some (x, Shape.asType (shapeOfTy P fuel T))
+    then some (x, Shape.asType (shapeWithin P [] fuel T))
     else none
 
 /-- The types an implementation's parameters take for the receiver and
@@ -1997,14 +1997,15 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
 
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
-model `fun x => model x : M`, and any other the identity. -/
-partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) : Nat → Ty → KTm
+model `fun x => model x : M`, and any other the identity. The model of a
+type met in its own fields, those of `inside`, is not composed. -/
+partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) (inside : List Ty) : Nat → Ty → KTm
   | k, T =>
   -- an array's or a slice's: its list, each element mapped to its model,
   -- or the list itself where an element is its own model (RFC 0031)
   let seq (U : Ty) (xs : KTm) : KTm :=
     match k, model U with
-    | k + 1, some M => .lam (imageWith shape T) (listMap (imageWith shape U) M (modelFnWith P shape model k U) xs)
+    | k + 1, some M => .lam (imageWith shape T) (listMap (imageWith shape U) M (modelFnWith P shape model inside k U) xs)
     | _, _ => .lam (imageWith shape T) xs
   match normTy P T with
   | .char => .lam charTy (charModel (.bound 0))
@@ -2021,12 +2022,14 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     -- variables, applied to the snapshot (`types.logical.model.replace`)
     | k + 1, some d@{ own := some o, .. } =>
       let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
-        [imageWith shape U, modelWith shape model U, modelFnWith P shape model k U]
+        [imageWith shape U, modelWith shape model U, modelFnWith P shape model inside k U]
       let dom := match shape T' with
         | some s => .shapeTy s
         | none => imageWith shape T'
       .lam dom (apps (c o.fn) (args ++ [.bound 0]))
-    | k + 1, _ => (composedModel P shape model (modelFnWith P shape model k) T').getD (structural T')
+    | k + 1, _ =>
+      if inside.contains T' then structural T' else
+      (composedModel P shape model (modelFnWith P shape model (T' :: inside) k) T').getD (structural T')
     | _, _ => structural T'
   | T' => structural T'
   where
@@ -2040,10 +2043,11 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
     | some R => .lam dom (.model (.bound 0) R)
     | none => .lam dom (.bound 0)
 
-/-- The snapshot type of a runtime type, where it is represented. The fuel
-bounds the nesting of structs; a recursive struct has no snapshot type
-here. -/
-partial def shapeOfTy (P : Program) : Nat → Ty → Option Shape
+/-- The snapshot type of a runtime type, where it is represented. The walk
+is in the fields of the types `inside`: a type met again in its own fields
+has no snapshot type, so neither has a recursive struct or enum. The fuel
+bounds the nesting of structs. -/
+partial def shapeWithin (P : Program) (inside : List Ty) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
   | _, .char => some (.scalar charTy)
   | _, .tuple [] .. => some (.scalar unitTy)
@@ -2057,29 +2061,31 @@ partial def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   -- `Ptr<T>` is one type in logic and in a field
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" [])
-      ((modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T)))))
+      ((modelWithin P inside fuel T).getD (Shape.asType (shapeWithin P inside fuel T)))))
   -- the telescope of its elements: element `i`, already under the binders
   -- of the elements before it, is not moved; a proof's snapshot is the
   -- proof (`types.tuple.dependent`)
   | fuel + 1, .tuple Us ps => do
-    let shapes ← Us.mapM (shapeOfTy P fuel)
+    let shapes ← Us.mapM (shapeWithin P inside fuel)
     let proofAt (i : Nat) : Shape → Shape
       | .scalar A => if ps.contains i then .proof A else .scalar A
       | s => s
     some (.record "()" (.ofList (shapes.mapIdx fun i s => (toString i, proofAt i s))))
-  | fuel + 1, .named n ts is => do
+  | fuel + 1, T@(.named n ts is) => do
+    guard !(inside.contains T)
+    let inside := T :: inside
     if let some e := P.enums.find? (·.name == n) then
-      let vs ← e.variantsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts
+      let vs ← e.variantsAt P (fun T => Shape.asType (shapeWithin P inside fuel T)) ts
       let shapes ← vs.mapM fun v => do
-        let ps ← v.2.mapM (shapeOfTy P fuel)
+        let ps ← v.2.mapM (shapeWithin P inside fuel)
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
-    let shape := shapeOfTy P fuel
-    let model := modelOfTy P fuel
+    let shape := shapeWithin P inside fuel
+    let model := modelWithin P inside fuel
     let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) ts is
-      (bound := true) (readModel := some (modelFnWith P shape model Kernel.fuel))
-    let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s =>
+      (bound := true) (readModel := some (modelFnWith P shape model [] Kernel.fuel))
+    let shapes ← fields.mapM fun f => (shapeWithin P inside fuel f.2).map fun s =>
       (f.1, match s with
         | .scalar A => if d.proofs.contains f.1 then .proof A else s
         | s => s)
@@ -2089,7 +2095,7 @@ partial def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     | .assoc I N (.param a :: args) _ =>
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a (boundKey P a I args) N))) else none
     | .assoc .. => none
-    | T => shapeOfTy P fuel T
+    | T => shapeWithin P inside fuel T
   -- RFC 0031: a slice's contents are a list of its elements' snapshots with
   -- the proof that its length fits `usize`, an array's that list with the
   -- proof of its length
@@ -2097,10 +2103,10 @@ partial def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   -- stays distinct so this cannot confer mutable slice operations.
   | _ + 1, .str => some (.scalar (sliceTy P.usize (intTy 8 false)))
   | fuel + 1, .slice T => do
-    let s ← shapeOfTy P fuel T
+    let s ← shapeWithin P inside fuel T
     some (.scalar (sliceTy P.usize (Shape.asType (some s))))
   | fuel + 1, .array T n => do
-    let s ← shapeOfTy P fuel T
+    let s ← shapeWithin P inside fuel T
     some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
   -- a logical trait value is a Phantom value: its snapshot is `()`.
   | _, .any _ _ (.logical _) => some (.scalar unitTy)
@@ -2108,7 +2114,7 @@ partial def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   -- snapshot types of the parts it abstracts.
   | fuel + 1, T@(.any ..) => do
     let (skeleton, holes) ← anySkeleton (normTy P T)
-    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeOfTy P fuel H))))
+    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeWithin P inside fuel H))))
   | _, _ => none
 
 /-- The model type of a runtime type (`types.logical.model.structural`),
@@ -2117,7 +2123,7 @@ and a logical type are their own, a permission's is `()`, a struct or enum's is 
 its declaration names as its model at each type argument's snapshot type
 and model type. A type
 parameter's, and an associated type's of one, is its model variable. -/
-partial def modelOfTy (P : Program) : Nat → Ty → Option KTm
+partial def modelWithin (P : Program) (inside : List Ty) : Nat → Ty → Option KTm
   | _, .char => some (c "Nat")
   | _, .float w => some (intTy w false)
   | _, .bool => some boolTy
@@ -2131,8 +2137,8 @@ partial def modelOfTy (P : Program) : Nat → Ty → Option KTm
     if let some o := (P.structs.find? (·.name == n)).bind (·.own) then
       let d ← P.structs.find? (·.name == n)
       let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
-        let I := Shape.asType (shapeOfTy P fuel T)
-        pure [(a.name, I), (modelName a.name, (modelOfTy P fuel T).getD I)]
+        let I := Shape.asType (shapeWithin P inside fuel T)
+        pure [(a.name, I), (modelName a.name, (modelWithin P inside fuel T).getD I)]
       return o.ty.subst σ
     -- a struct's or enum's model, at each type argument's snapshot type
     -- and model type: a snapshot field names the one, any other field
@@ -2140,14 +2146,14 @@ partial def modelOfTy (P : Program) : Nat → Ty → Option KTm
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
     let args ← ts.flatMapM fun T => do
-      pure [Shape.asType (shapeOfTy P fuel T), ← modelOfTy P fuel T]
+      pure [Shape.asType (shapeWithin P inside fuel T), ← modelWithin P inside fuel T]
     some (apps (c m) args)
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
     | .assoc I N (.param a :: args) _ =>
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a (boundKey P a I args) N))) else none
     | .assoc .. => none
-    | T => modelOfTy P fuel T
+    | T => modelWithin P inside fuel T
   -- a tuple's is the tuple of its components' models, each a component's
   -- snapshot type where it has no model of its own, its proofs left out,
   -- each component named by its position; none where no component has
@@ -2155,10 +2161,10 @@ partial def modelOfTy (P : Program) : Nat → Ty → Option KTm
   -- being seen by its snapshot type (`types.tuple.dependent`)
   | fuel + 1, .tuple Us ps => do
     let kept := (List.range Us.length).filter (!ps.contains ·)
-    let ms := kept.map fun i => modelOfTy P fuel (Us.getD i .never)
+    let ms := kept.map fun i => modelWithin P inside fuel (Us.getD i .never)
     if ms.all Option.isNone then none
     let parts ← (kept.zip ms).mapM fun (i, m) => do
-      let s := shapeOfTy P fuel (Us.getD i .never)
+      let s := shapeWithin P inside fuel (Us.getD i .never)
       if s.any (·.boundBelow i 0) then none
       let r := m.getD (Shape.asType s)
       if r.boundBelow i 0 then none
@@ -2168,10 +2174,16 @@ partial def modelOfTy (P : Program) : Nat → Ty → Option KTm
   -- (`types.logical.model.structural`)
   | _ + 1, .str => some (listTy (c "Nat"))
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
-    let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
+    let M ← (modelWithin P inside fuel T) <|> ((shapeWithin P inside fuel T).map fun s => Shape.asType (some s))
     some (listTy M)
   | _, _ => none
 end
+
+/-- The snapshot type of a runtime type, from outside it. -/
+def shapeOfTy (P : Program) : Nat → Ty → Option Shape := shapeWithin P []
+
+/-- The model type of a runtime type, from outside it. -/
+def modelOfTy (P : Program) : Nat → Ty → Option KTm := modelWithin P []
 
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
   (implAt P recv I args).map (·.1)
@@ -2186,7 +2198,7 @@ type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   (modelOfTy P fuel T).getD (image P T)
 
-def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel)
+def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 
 def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 

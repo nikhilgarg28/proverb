@@ -365,6 +365,12 @@ impl c::check::Search for ProofSearch {
         let l = visible(l);
         match solve_id(self.plans(), id, kernel, st, &l, a) {
             Ok(p) => return Ok(p),
+            Err(_) if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) => {
+                return Err(Some(
+                    "the compiler does not support facts about values of this type yet, such as a type that contains itself"
+                        .into(),
+                ));
+            }
             Err(Some(why)) => return Err(Some(why.reason())),
             Err(None) if super::holes::is_written(id) => return Err(None),
             Err(None) => {}
