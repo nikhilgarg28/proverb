@@ -2025,3 +2025,68 @@ In the small cold control the Chapter 13 checker took 102.57 → 99.01 ms
 with one worker and 78.98 → 74.46 ms with default workers. Erasure took
 3.61 → 3.56 and 2.81 → 2.08 ms respectively. These wall times do not
 measure the CI instruction budget.
+
+### M14 — shared syntax layouts across width edits
+
+Release builds with Jitter, two workers, separate warmed sysroots on
+one machine. Compared #326 at 876f23bfe with f1bd85044. Ten warm edit
+pairs per size per mode, alternating the first compiler. Times are
+milliseconds from sending a request until the filtered test's report.
+The report code must equal the current literal. Cold is one opening
+request, and p95 is the maximum of ten edits. Range is a separate run
+on the candidate, sending the same edits in memory.
+
+| Functions | Path | Fixed median | Moving median | Range median | Moving p95 | Moving cold | Moving peak KiB |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 32.88 → 31.67 | 37.39 → 30.68 | 33.14 | 49.93 → 50.47 | 302 → 228 | 131172 → 128388 |
+| 100 | jitter | 16.26 → 19.10 | 26.56 → 20.33 | 13.89 | 41.56 → 53.27 | 675 → 254 | 132912 → 129032 |
+| 1000 | aot | 30.33 → 31.35 | 48.68 → 31.39 | 31.39 | 67.33 → 40.02 | 299 → 289 | 156004 → 148784 |
+| 1000 | jitter | 15.60 → 15.96 | 32.96 → 16.44 | 15.27 | 47.52 → 20.59 | 292 → 469 | 157768 → 149068 |
+| 10000 | aot | 37.45 → 38.82 | 167.35 → 42.37 | 39.78 | 287.62 → 183.36 | 1893 → 1277 | 405424 → 356116 |
+| 10000 | jitter | 20.71 → 19.92 | 155.02 → 19.62 | 19.65 | 393.48 → 39.43 | 1688 → 1877 | 409876 → 355940 |
+
+The candidate won all ten moving pairs per mode at 10,000 functions.
+Jitter resolution across production and test took 26.13 → 0.65 ms
+and the selected runner key took 0.68 → 0.05 ms. Signature movement
+was outside the typecheck timer in this comparison. The repeat below
+records it separately. The fixed-width comparison was mixed, including
+16.26 → 19.10 ms on Jitter at 100 functions and 37.45 → 38.82 ms on
+AOT at 10,000. Jitter cold start was slower at 1,000 and 10,000.
+The large moving AOT sample includes a 183 ms outlier.
+
+A second run at d5654275f used 30 warm requests per cell without
+a baseline process. The two latency columns show median / p95.
+Stage medians are for the moving workload, summed across targets
+within a request. The last column includes module loading, resolution,
+signature position updates, typing, the selected source key, Chapter 13
+frontend and Chapter 13 checking. It excludes other driver work,
+storage, code generation, linking and execution.
+
+| Functions | Path | Fixed | Moving | Resolve | Signature positions | Typecheck | Selected stages |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 32.93 / 89.02 | 35.58 / 78.63 | 0.03 | 0.02 | 0.35 | 1.71 |
+| 100 | jitter | 16.09 / 19.39 | 17.25 / 23.59 | 0.02 | 0.02 | 0.29 | 1.52 |
+| 1000 | aot | 33.83 / 41.41 | 31.91 / 36.59 | 0.07 | 0.07 | 0.25 | 1.43 |
+| 1000 | jitter | 16.84 / 162.07 | 15.58 / 26.40 | 0.07 | 0.07 | 0.24 | 1.36 |
+| 10000 | aot | 41.86 / 55.46 | 41.99 / 56.61 | 0.61 | 0.50 | 0.38 | 3.10 |
+| 10000 | jitter | 19.61 / 23.20 | 21.10 / 29.07 | 0.60 | 0.49 | 0.36 | 3.09 |
+
+Both edit shapes required one body job per target and one rehashed
+source group. The new moving gate rejects the previous compiler.
+Each of 27 mutations increasing a visit, group or admission count also
+failed. Separately, both modes passed 70 mixed edits and eight moving
+edits each via disk and byte ranges with fresh comparison enabled.
+Comparison mode bypasses some reuse. Ordinary runs checked each
+program result with reuse enabled.
+
+The moving case changes the width of an integer in the first function
+of a function-only module. The remaining growth includes updating
+absolute name and signature spans, copying and comparing source bytes,
+and folding group digests. AOT also links a runner. Edits changing
+bindings or syntax shape and files with other declaration kinds can
+require broader work.
+
+The full package generator exhausted local space. The small control
+recorded one-worker Chapter 13 time 187.50 → 220.98 ms and default-worker
+179.42 → 118.58 ms with other compilation active. These samples do not
+establish an instruction-count change.

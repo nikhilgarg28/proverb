@@ -83,6 +83,23 @@ struct Projection {
     parsed: Parsed,
 }
 
+impl Projection {
+    fn advance(&mut self, raw: &proverb_syntax::Tree) -> bool {
+        if self.raw.shares_layout(raw) {
+            return true;
+        }
+        let Some(edit) = raw.edit_since(&self.raw) else {
+            return false;
+        };
+        let Some(tree) = self.parsed.tree.project_edit(edit) else {
+            return false;
+        };
+        self.raw = raw.clone();
+        self.parsed.tree = tree;
+        true
+    }
+}
+
 impl RootProjection {
     pub fn reused(&self) -> bool {
         self.reused
@@ -97,6 +114,26 @@ impl RootProjection {
         root: &Path,
         name: &str,
         cfg: &Configuration,
+        parse: impl FnMut(&Path, &str) -> Parsed,
+    ) -> io::Result<OrganizedCrate> {
+        self.read_with(
+            package,
+            root,
+            name,
+            cfg,
+            |path| fs::read_to_string(path),
+            parse,
+        )
+    }
+
+    /// Read a request's source snapshot after the ordinary path checks.
+    pub fn read_with(
+        &mut self,
+        package: &Path,
+        root: &Path,
+        name: &str,
+        cfg: &Configuration,
+        mut read: impl FnMut(&Path) -> io::Result<String>,
         mut parse: impl FnMut(&Path, &str) -> Parsed,
     ) -> io::Result<OrganizedCrate> {
         self.reused = false;
@@ -109,11 +146,15 @@ impl RootProjection {
             &mut parse,
             false,
             Some(self),
+            Some(&mut read),
         )
     }
 }
 
+type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<String>;
+
 struct Loader<'a> {
+    read: Option<SourceReader<'a>>,
     projection: Option<&'a mut RootProjection>,
     package: PathBuf,
     embedded: Option<BTreeMap<PathBuf, String>>,
@@ -206,7 +247,10 @@ impl Loader<'_> {
             None => {
                 let text = match &self.embedded {
                     Some(files) => files[&canonical].clone(),
-                    None => fs::read_to_string(&canonical)?,
+                    None => match &mut self.read {
+                        Some(read) => read(&canonical)?,
+                        None => fs::read_to_string(&canonical)?,
+                    },
                 };
                 self.texts.insert(canonical.clone(), text.clone());
                 text
@@ -216,10 +260,10 @@ impl Loader<'_> {
         let root = logical.is_empty() && self.ancestors.is_empty() && raw.diags.is_empty();
         if root
             && let Some(session) = &mut self.projection
-            && let Some(old) = &session.prior
+            && let Some(old) = &mut session.prior
             && old.module.physical_path == file
             && old.configuration == *self.configuration
-            && old.raw.shares_layout(&raw.tree)
+            && old.advance(&raw.tree)
         {
             self.out
                 .source
@@ -604,6 +648,7 @@ pub fn read_crate_with_parser(
         &mut parse,
         false,
         None,
+        None,
     )
 }
 
@@ -628,6 +673,7 @@ pub fn read_script_with_parser(
         &mut parse,
         true,
         None,
+        None,
     )
 }
 
@@ -651,6 +697,7 @@ pub fn read_embedded_script(
         cfg,
         &mut |_, text| parse_module(text),
         true,
+        None,
         None,
     )?;
     // read from memory, but not the library
@@ -679,22 +726,25 @@ pub(crate) fn read_embedded_standard(
         &mut |_, text| parse_module(text),
         false,
         None,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn load(
+fn load<'a>(
     package: PathBuf,
     root: &Path,
     name: &str,
     embedded: Option<BTreeMap<PathBuf, String>>,
-    cfg: &Configuration,
-    parse: &mut dyn FnMut(&Path, &str) -> Parsed,
+    cfg: &'a Configuration,
+    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
     single_file: bool,
-    projection: Option<&mut RootProjection>,
+    projection: Option<&'a mut RootProjection>,
+    read: Option<SourceReader<'a>>,
 ) -> io::Result<OrganizedCrate> {
     let root = package.join(root);
     let mut loader = Loader {
+        read,
         projection,
         package,
         configuration: cfg,

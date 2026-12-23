@@ -910,7 +910,16 @@ granularity and the second target reads that same raw revision.
 To exercise byte position changes run
 `python3 perf/session.py /path/to/proverb --edit-width --functions 10000 --samples 10 --jobs 2`.
 This alternately grows and shrinks an integer in the first function.
-Every following source position moves. Inspect `resident-bodies` for
-`relocated_exports` alongside `visited`. A single typing job can still
-require validation of all the other exports. The same-width work gates
-do not apply to this workload.
+Every following source position moves. This workload applies the fixed-width
+work gates and checks the number of relocated exports. Add `--ranges` to
+send the replacement from the previous revision in memory. The default
+reads the new file from disk. Both runs include the runtime result check.
+The gates count body work and reuse. They do not bound file copies, span
+updates, source hashing or linking time.
+
+The linked runner key uses groups of 128 selected declarations per file.
+`selected-source-groups` reports retained and rehashed groups for the
+test target. A stable layout permits comparing each covered range with
+the previous source. Groups containing a displaced token are always
+rehashed. The digest includes every group in order for both one-shot
+and live builds. Both leaf gates require one rehashed group.

@@ -29,8 +29,8 @@ def launch(stack, compiler, root, jobs, jitter, sysroot, verify):
     return process
 
 
-def request(process, revision, start, expected, jitter):
-    print("run", file=process.stdin, flush=True)
+def request(process, revision, start, expected, jitter, command="run"):
+    print(command, file=process.stdin, flush=True)
     report = None
     for line in process.stdout:
         now = time.perf_counter_ns()
@@ -86,19 +86,15 @@ def check_mixed_replay(row):
 
 
 def check_width_replay(row):
-    """Moving byte offsets permits node reuse but requires fresh position metadata."""
+    """A byte displacement must meet the same work budget as a fixed-width edit."""
+    check_leaf_replay(row)
     if not row["sample"]:
         return
     n = row["functions"]
     bodies = [(s["visited"], s["relocated_exports"], s["declarations_reused"])
               for s in row["stages"] if s["stage"] == "resident-bodies"]
-    if bodies != [(1, n - 2, False), (1, n, False)]:
+    if bodies != [(1, n - 2, True), (1, n, True)]:
         raise RuntimeError(f"sample {row['sample']} unexpected relocation counts {bodies}")
-    for stage in ("interface-revisions", "typed-export", "elaborated-decl",
-                  "checked-body", "erased-instance"):
-        counts = [s["recomputed"] for s in row["stages"] if s["stage"] == stage]
-        if counts != [1, 1]:
-            raise RuntimeError(f"sample {row['sample']} {stage} expected [1, 1], got {counts}")
 
 
 def check_leaf_replay(row):
@@ -108,6 +104,7 @@ def check_leaf_replay(row):
     n = row["functions"]
     for stage, expected in [
         ("module-revisions", [(0, 1), (1, 0)]),
+        ("selected-source-groups", [(n // 128, 1)]),
         ("root-projections", [(1, 0), (1, 0)]),
         ("interface-revisions", [(1, 0), (1, 0)]),
         ("source-bridge-index", [(1, 0), (1, 0)]),
@@ -254,12 +251,18 @@ def measure(args, root, jitter, compiler, sysroot=None):
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
-            if not args.unchanged or i == 0:
+            command = "run"
+            if args.ranges and i:
+                offset = len("fn leaf() -> u32 { ")
+                command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
+                                                 end=offset + len(str(previous)), text=str(value)))
+            elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
+            previous = value
             start = time.perf_counter_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
-            row = request(process, 1 if args.fresh else i+1, start, value, jitter)
+            row = request(process, 1 if args.fresh else i+1, start, value, jitter, command)
             row.update(mode=mode, fresh=args.fresh, functions=args.functions,
                        jobs=args.jobs, sample=i, expected=value, untaken=args.untaken)
             if args.callbacks:
@@ -276,6 +279,7 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["edit_mixed"] = True
             if args.edit_width:
                 row["edit_width"] = True
+                row["ranges"] = args.ranges
             if args.edit_many:
                 row["edit_many"] = True
             if args.call_chain:
@@ -360,6 +364,8 @@ def main():
     parser.add_argument("--functions", type=int, default=10000)
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--ranges", action="store_true",
+                        help="supply the width change as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--edit-width", action="store_true",
                           help="grow and shrink a leaf before all other functions")
@@ -402,6 +408,8 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
+    if args.ranges and (args.fresh or not args.edit_width or args.baseline):
+        parser.error("--ranges needs --edit-width and one live compiler")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):

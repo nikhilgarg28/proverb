@@ -20,7 +20,7 @@ pub mod organization;
 pub mod package;
 mod resolve;
 mod session;
-pub use session::{BodyRevision, DeclarationEpoch, ResolutionSession};
+pub use session::{BodyRevision, DeclarationEpoch, Displacement, ResolutionSession};
 mod source;
 mod specs;
 

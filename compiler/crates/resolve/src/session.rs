@@ -3,7 +3,7 @@
 //! The value of a literal in a function body is a body-checking input.
 
 use super::{CrateEdges, PackageSource, Parsed, Resolved, StdPrefix, organization::ModuleInput};
-use proverb_syntax::Kind;
+use proverb_syntax::{Kind, Span};
 use std::sync::Arc;
 
 /// Process-local identity of numbered declarations and bindings. This
@@ -17,16 +17,49 @@ impl DeclarationEpoch {
     }
 }
 
+/// A validated edit between two consecutive layouts. Positions outside
+/// the replacement are translated by anchoring the suffix to its new start.
+/// Only declaration spans outside the changed token may be projected.
+#[derive(Clone, Copy, Debug)]
+pub struct Displacement {
+    file: super::FileId,
+    old: Span,
+    end: u32,
+}
+
+impl Displacement {
+    pub fn file(self) -> super::FileId {
+        self.file
+    }
+
+    pub fn project(self, span: Span) -> Option<Span> {
+        let translate = |p: u32| {
+            if p <= self.old.start {
+                Some(p)
+            } else {
+                p.checked_sub(self.old.end)?.checked_add(self.end)
+            }
+        };
+        Some(Span::new(translate(span.start)?, translate(span.end)?))
+    }
+}
+
 /// Bounded change history. Retain the previous identity, never the
 /// previous syntax or the chain of earlier revisions.
 #[derive(Clone)]
 pub struct BodyRevision {
     relocated: bool,
+    movement: Option<(DeclarationEpoch, Displacement)>,
     id: Arc<()>,
     parent: Option<Arc<()>>,
     edits: Arc<[(super::FileId, u32)]>,
 }
 impl BodyRevision {
+    pub fn displacement(&self, from: &DeclarationEpoch) -> Option<Displacement> {
+        let (epoch, change) = self.movement.as_ref()?;
+        epoch.same(from).then_some(*change)
+    }
+
     pub fn positions_changed(&self) -> bool {
         self.relocated
     }
@@ -83,6 +116,7 @@ impl ResolutionSession {
         };
         let start = std.resolved().world.files.len();
         let mut edits = Vec::new();
+        let mut movement = None;
         if let Some(snapshot) = &mut self.0
             && Arc::ptr_eq(&std.identity, &snapshot.prefix)
             && snapshot.inputs == inputs
@@ -105,12 +139,46 @@ impl ResolutionSession {
                     } else {
                         format!("{under}/{path}")
                     };
-                    file.path == shown
-                        && compatible(&file.parsed, &file.text, tree, text, |node| {
-                            edits.push((super::FileId((start + i) as u32), node))
-                        })
+                    if file.path != shown {
+                        return false;
+                    }
+                    let id = super::FileId((start + i) as u32);
+                    if file.text.len() == text.len() {
+                        return compatible(&file.parsed, &file.text, tree, text, |node| {
+                            edits.push((id, node))
+                        });
+                    }
+                    // Only a function-only module has all its stored header
+                    // positions covered here. Other layouts use fresh resolution.
+                    if movement.is_some() || !movable(old, id) {
+                        return false;
+                    }
+                    let Some((node, token, end)) =
+                        shifted_integer(&file.parsed, &file.text, tree, text)
+                    else {
+                        return false;
+                    };
+                    movement = Some(Displacement {
+                        file: id,
+                        old: token,
+                        end,
+                    });
+                    edits.push((id, node));
+                    true
                 })
         {
+            // Commit only after validating every input, including later files.
+            let movement = movement.map(|change| {
+                for item in &mut old.world.items {
+                    if item.file == change.file {
+                        item.name_span = change
+                            .project(item.name_span)
+                            .expect("function name outside body");
+                    }
+                }
+                let prior = old.epoch.replace(DeclarationEpoch(Arc::new(()))).unwrap();
+                (prior, change)
+            });
             for ((file, (_, text)), tree) in old.world.files[start..]
                 .iter_mut()
                 .zip(sources.into_iter().flat_map(|s| s.files))
@@ -123,7 +191,8 @@ impl ResolutionSession {
                 id: Arc::new(()),
                 parent: old.revision.as_ref().map(|r| r.id.clone()),
                 edits: edits.into(),
-                relocated: false,
+                relocated: movement.is_some(),
+                movement,
             });
             return (snapshot.resolved.clone(), true);
         }
@@ -156,6 +225,7 @@ impl ResolutionSession {
                         parent: None,
                         edits: Arc::default(),
                         relocated: false,
+                        movement: None,
                     }),
             );
             resolved.epoch = Some(DeclarationEpoch(Arc::new(())));
@@ -220,7 +290,7 @@ fn shifted_parent(
         if edit.is_some() {
             return None;
         }
-        let node = shifted_integer(&a.parsed, &a.text, &b.parsed, &b.text)?;
+        let (node, _, _) = shifted_integer(&a.parsed, &a.text, &b.parsed, &b.text)?;
         edit = Some((super::FileId(i as u32), node));
     }
     Some(BodyRevision {
@@ -228,10 +298,41 @@ fn shifted_parent(
         parent: Some(old.resolved.revision.as_ref()?.id.clone()),
         edits: Arc::from([edit?]),
         relocated: true,
+        movement: None,
     })
 }
 
-fn shifted_integer(old: &Parsed, before: &str, new: &Parsed, after: &str) -> Option<u32> {
+fn movable(resolved: &Resolved, file: super::FileId) -> bool {
+    let names = &resolved.files[file.0 as usize];
+    names.block_traits.is_empty()
+        && names.trait_imports.is_empty()
+        && names.signature_uses.is_empty()
+        && !resolved.trait_imports.iter().any(|t| t.file == file)
+        && !resolved.world.spec_blocks.contains_key(&file)
+        && !resolved
+            .world
+            .declared_in
+            .values()
+            .any(|(parent, _)| *parent == file)
+        && resolved
+            .world
+            .file(file)
+            .parsed
+            .tree
+            .root()
+            .children()
+            .all(|n| n.kind() == Kind::FnItem)
+}
+
+fn shifted_integer(
+    old: &Parsed,
+    before: &str,
+    new: &Parsed,
+    after: &str,
+) -> Option<(u32, Span, u32)> {
+    if old.ordinals != new.ordinals || !old.diags.is_empty() || !new.diags.is_empty() {
+        return None;
+    }
     if before.len() == after.len() || old.tree.len() != new.tree.len() {
         return None;
     }
@@ -269,6 +370,16 @@ fn shifted_integer(old: &Parsed, before: &str, new: &Parsed, after: &str) -> Opt
             pos.checked_sub(a.end)?.checked_add(b.end)
         }
     };
+    // On a direct projection the parser already checked every changed
+    // edge. Still compare both source slices, since the resolver may have
+    // skipped an intermediate revision with the same physical layout.
+    if new
+        .tree
+        .edit_since(&old.tree)
+        .is_some_and(|edit| edit.old() == a && edit.end() == b.end)
+    {
+        return Some((item.index(), a, b.end));
+    }
     if !old.tree.all().zip(new.tree.all()).all(|(x, y)| {
         x.kind() == y.kind()
             && x.end_index() == y.end_index()
@@ -277,7 +388,7 @@ fn shifted_integer(old: &Parsed, before: &str, new: &Parsed, after: &str) -> Opt
     }) {
         return None;
     }
-    Some(item.index())
+    Some((item.index(), a, b.end))
 }
 
 fn compatible(

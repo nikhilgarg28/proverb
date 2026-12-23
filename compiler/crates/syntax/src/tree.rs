@@ -9,6 +9,7 @@
 
 use crate::diag::Span;
 use crate::kind::Kind;
+use std::sync::{Arc, OnceLock, Weak};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Elem {
@@ -21,7 +22,50 @@ pub struct Elem {
 
 #[derive(Clone)]
 pub struct Tree {
-    pub(crate) elems: std::sync::Arc<Vec<Elem>>,
+    pub(crate) elems: Arc<Vec<Elem>>,
+    pub(crate) offsets: Option<Arc<Offsets>>,
+}
+
+/// The byte boundary after one edited integer token in consecutive layouts.
+#[derive(Clone, Copy, Debug)]
+pub struct TokenEdit {
+    pub(crate) old: Span,
+    pub(crate) end: u32,
+}
+
+impl TokenEdit {
+    pub fn old(self) -> Span {
+        self.old
+    }
+    pub fn end(self) -> u32 {
+        self.end
+    }
+    fn map(self, p: u32) -> u32 {
+        if p < self.old.end {
+            p
+        } else {
+            p - self.old.end + self.end
+        }
+    }
+    pub fn span(self, span: Span) -> Span {
+        Span::new(self.map(span.start), self.map(span.end))
+    }
+}
+
+/// A small bounded map from the immutable array to the current text.
+/// Keep only a weak reference to the immediate predecessor. Repeated
+/// edits of the same literal collapse into one translation.
+pub(crate) struct Offsets {
+    parent: Option<Weak<Offsets>>,
+    last: TokenEdit,
+    changes: Vec<TokenEdit>,
+    flat: OnceLock<Vec<Elem>>,
+}
+
+impl Offsets {
+    fn map(&self, p: u32) -> u32 {
+        self.changes.iter().fold(p, |p, edit| edit.map(p))
+    }
 }
 
 /// A node or token of a tree.
@@ -35,7 +79,76 @@ impl Tree {
     /// Equal token kinds, nesting and source offsets by construction.
     /// Token text lives in the source file, outside this shared array.
     pub fn shares_layout(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.elems, &other.elems)
+        Arc::ptr_eq(&self.elems, &other.elems)
+            && match (&self.offsets, &other.offsets) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+
+    pub fn edit_since(&self, old: &Self) -> Option<TokenEdit> {
+        let offsets = self.offsets.as_ref()?;
+        if !Arc::ptr_eq(&self.elems, &old.elems) {
+            return None;
+        }
+        match (&offsets.parent, &old.offsets) {
+            (None, None) => Some(offsets.last),
+            (Some(p), Some(o)) if p.as_ptr() == Arc::as_ptr(o) => Some(offsets.last),
+            _ => None,
+        }
+    }
+
+    /// Apply the same physical change to a projection of the same source.
+    /// The caller checks configuration and generated suffix identity.
+    pub fn project_edit(&self, edit: TokenEdit) -> Option<Self> {
+        let mut changes = self
+            .offsets
+            .as_ref()
+            .map(|m| m.changes.clone())
+            .unwrap_or_default();
+        if let Some(last) = changes.last_mut()
+            && last.old.start == edit.old.start
+            && last.end == edit.old.end
+        {
+            last.end = edit.end;
+        } else {
+            if changes.len() >= 16 {
+                return None;
+            }
+            changes.push(edit);
+        }
+        let end = self.root().span().end;
+        if end >= edit.old.end {
+            (end - edit.old.end).checked_add(edit.end)?;
+        }
+        Some(Self {
+            elems: self.elems.clone(),
+            offsets: Some(Arc::new(Offsets {
+                parent: self.offsets.as_ref().map(Arc::downgrade),
+                last: edit,
+                changes,
+                flat: OnceLock::new(),
+            })),
+        })
+    }
+
+    /// Bulk consumers (serialization, formatting and structural rewrites)
+    /// require contiguous elements. Ordinary node reads translate on demand.
+    pub(crate) fn flat(&self) -> &[Elem] {
+        let Some(map) = &self.offsets else {
+            return &self.elems;
+        };
+        map.flat.get_or_init(|| {
+            self.elems
+                .iter()
+                .map(|e| Elem {
+                    start: map.map(e.start),
+                    end: map.map(e.end),
+                    ..*e
+                })
+                .collect()
+        })
     }
 
     /// The node for the whole file.
@@ -63,7 +176,7 @@ impl Tree {
 
     /// Every token, in order.
     pub fn tokens(&self) -> impl Iterator<Item = &Elem> {
-        self.elems.iter().filter(|e| e.kind.is_token())
+        self.flat().iter().filter(|e| e.kind.is_token())
     }
 
     /// Every node and token, in order.
@@ -86,6 +199,7 @@ impl Tree {
         }
         elems[0].next = elems.len() as u32;
         Tree {
+            offsets: None,
             elems: elems.into(),
         }
     }
@@ -94,14 +208,18 @@ impl Tree {
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
         let base = self.elems.len() as u32 - 1;
+        if self.offsets.is_some() {
+            self.elems = Arc::new(self.flat().to_vec());
+            self.offsets = None;
+        }
         let elems = std::sync::Arc::make_mut(&mut self.elems);
-        elems.extend(suffix.elems[1..].iter().map(|elem| Elem {
+        elems.extend(suffix.flat()[1..].iter().map(|elem| Elem {
             start: elem.start + offset,
             end: elem.end + offset,
             next: elem.next + base,
             ..*elem
         }));
-        elems[0].end = suffix.elems[0].end + offset;
+        elems[0].end = suffix.flat()[0].end + offset;
         elems[0].next = elems.len() as u32;
     }
 
@@ -111,7 +229,7 @@ impl Tree {
         let mut out = String::new();
         // the ends of the nodes we are inside
         let mut open: Vec<u32> = Vec::new();
-        for (i, e) in self.elems.iter().enumerate() {
+        for (i, e) in self.flat().iter().enumerate() {
             while open.last().is_some_and(|end| *end <= i as u32) {
                 open.pop();
             }
@@ -147,7 +265,7 @@ impl<'t> Node<'t> {
     }
 
     pub(crate) fn elements(self) -> &'t [Elem] {
-        &self.tree.elems[self.index as usize..self.end_index() as usize]
+        &self.tree.flat()[self.index as usize..self.end_index() as usize]
     }
 
     /// Copy this entire subtree while preserving source positions. The
@@ -170,7 +288,11 @@ impl<'t> Node<'t> {
     }
 
     pub fn span(self) -> Span {
-        Span::new(self.elem().start, self.elem().end)
+        let e = self.elem();
+        match &self.tree.offsets {
+            None => Span::new(e.start, e.end),
+            Some(m) => Span::new(m.map(e.start), m.map(e.end)),
+        }
     }
 
     pub fn is_token(self) -> bool {
@@ -208,7 +330,8 @@ impl<'t> Node<'t> {
     }
 
     pub fn text(self, source: &'t str) -> &'t str {
-        &source[self.elem().start as usize..self.elem().end as usize]
+        let span = self.span();
+        &source[span.start as usize..span.end as usize]
     }
 
     /// Declarations whose nearest enclosing declaration is this node

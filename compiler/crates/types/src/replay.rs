@@ -221,6 +221,49 @@ impl Candidate {
 }
 
 impl ResidentBodies {
+    /// Advance a uniquely owned signature table across a validated change
+    /// of layout. Leave shared snapshots and disk shards in their old layout.
+    /// A failure discards the private table, never a partially updated result.
+    pub fn project_positions(&mut self, resolved: &Resolved) {
+        let Some(saved) = self.declarations.as_ref() else {
+            return;
+        };
+        let Some(source) = resolved.body_revision() else {
+            return;
+        };
+        let Some(change) = source.displacement(&saved.epoch) else {
+            return;
+        };
+        let Some(base) = self.snapshot.as_ref() else {
+            return;
+        };
+        if source.changes_since(&base.source).is_none()
+            || base.files.iter().any(|f| !f.locals.is_empty())
+            || !saved.sigs.diags.is_empty()
+        {
+            return;
+        }
+        let Some(mut saved) = self.declarations.take() else {
+            return;
+        };
+        let Some(sigs) = std::sync::Arc::get_mut(&mut saved.sigs) else {
+            self.declarations = Some(saved);
+            return;
+        };
+        if sigs.project_positions(change).is_none() {
+            self.snapshot = None;
+            return;
+        }
+        let file = change.file();
+        // Units contain declaration identities and node ranges only.
+        // The portable shard hash also covers physical positions.
+        std::sync::Arc::make_mut(&mut saved.revisions).signature_files[file.0 as usize].take();
+        self.signatures.remove(&file);
+        saved.epoch = resolved.declaration_epoch().unwrap().clone();
+        self.declarations = Some(saved);
+        self.namespace = None;
+    }
+
     pub(crate) fn fork(&self) -> Self {
         Self {
             entries: self.entries.clone(),
@@ -339,12 +382,13 @@ impl Reuse {
     }
 }
 
+#[derive(Clone)]
 pub struct Revisions {
     signature_files: Vec<std::sync::OnceLock<Revision>>,
     bodies: Revision,
     standard: Vec<bool>,
     pub(crate) identities: std::sync::Arc<Identities>,
-    pub(crate) units: Units,
+    pub(crate) units: std::sync::Arc<Units>,
     /// the standard library's texts by path (`Dep::Std`)
     pub(crate) std: Revision,
     /// each module's own trait imports, by identity
@@ -868,7 +912,7 @@ impl Revisions {
             bodies: finish(environment),
             standard,
             identities,
-            units,
+            units: units.into(),
             std: finish(std),
             module_traits: world.modules.iter().map(|_| Default::default()).collect(),
         }

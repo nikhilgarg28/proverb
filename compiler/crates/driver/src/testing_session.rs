@@ -38,9 +38,20 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
     for (i, line) in io::stdin().lines().enumerate() {
         match line.as_deref() {
             Ok("run") => {}
-            Ok(_) => {
-                eprintln!("error: send one `run` line per test request or close standard input");
-                return ExitCode::from(2);
+            Ok(line) => {
+                let edit = line
+                    .strip_prefix("run ")
+                    .and_then(|json| serde_json::from_str::<pipeline::SourceEdit>(json).ok());
+                if edit
+                    .filter(|edit| edit.base == i)
+                    .and_then(|edit| live.modules.replace(edit))
+                    .is_none()
+                {
+                    eprintln!(
+                        "error: send `run` or replace a UTF-8 byte range of a module from revision {i}"
+                    );
+                    return ExitCode::from(2);
+                }
             }
             Err(e) => {
                 eprintln!("error: cannot read the next test request: {e}");

@@ -6,15 +6,24 @@ use crate::{Kind, Parsed, Tree, parse_module};
 /// Try a single top-level function edit. The caller pairs a raw module
 /// parse with its exact source. Selection and expansion must run afterwards.
 pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed> {
+    let first = before
+        .bytes()
+        .zip(after.bytes())
+        .position(|(a, b)| a != b)?;
+    reparse_module_at(before, old, after, first)
+}
+
+/// Reparse from a known replacement boundary. Check the prefix even if
+/// the producer already constructed the new revision from its parent.
+pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) -> Option<Parsed> {
+    if before.as_bytes().get(..first)? != after.as_bytes().get(..first)? {
+        return None;
+    }
     if old.ordinals.is_some() || !old.diags.is_empty() || old.tree.is_empty() {
         return None;
     }
     let delta =
         i64::from(u32::try_from(after.len()).ok()?) - i64::from(u32::try_from(before.len()).ok()?);
-    let first = before
-        .bytes()
-        .zip(after.bytes())
-        .position(|(a, b)| a != b)?;
     let item = old
         .tree
         .root()
@@ -45,34 +54,49 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
     }
     let start = item.index();
     let stop = item.end_index();
-    // Keep the exact array only for an edit confined to an integer
-    // expression. This excludes attributes, names and configuration
-    // predicates. The fresh parse checks lexical boundaries and grouping.
-    if delta == 0
+    // Validate a literal replacement against a fresh function parse.
+    // Compare source outside the token as well as every extent and edge
+    // inside the declaration. The suffix was checked above.
+    let integer = (body_node.index()..body_node.end_index()).find_map(|i| {
+        let node = old.tree.node(i);
+        if node.kind() != Kind::Lit {
+            return None;
+        }
+        let token = node.child(Kind::Int)?.span();
+        let new_end = shift(token.end)?;
+        ((token.start as usize) <= first
+            && first <= token.end as usize
+            && new_end > token.start
+            && before.get(token.end as usize..span.end as usize)?
+                == after.get(new_end as usize..end)?)
+        .then_some(crate::tree::TokenEdit {
+            old: token,
+            end: new_end,
+        })
+    });
+    if let Some(edit) = integer
         && new.tree.len() - 1 == (stop - start) as usize
-        && item
-            .elements()
-            .iter()
-            .zip(replacement.elements())
-            .all(|(a, b)| {
-                a.kind == b.kind
-                    && a.start - span.start == b.start
-                    && a.end - span.start == b.end
-                    && a.next - start == b.next - 1
-            })
-        && (body_node.index()..body_node.end_index()).any(|i| {
-            let node = old.tree.node(i);
-            node.kind() == Kind::Lit
-                && node.child(Kind::Int).is_some_and(|token| {
-                    let token = token.span();
-                    token.start as usize <= first
-                        && first < token.end as usize
-                        && before.as_bytes()[token.end as usize..end]
-                            == after.as_bytes()[token.end as usize..end]
-                })
+        && (start..stop).all(|i| {
+            let a = old.tree.node(i);
+            let b = new.tree.node(i - start + 1);
+            let moved = edit.span(a.span());
+            a.kind() == b.kind()
+                && moved.start - span.start == b.span().start
+                && moved.end - span.start == b.span().end
+                && a.end_index() - start == b.end_index() - 1
         })
     {
-        return Some(old.clone());
+        if delta == 0 {
+            return Some(old.clone());
+        }
+        if let Some(tree) = old.tree.project_edit(edit) {
+            return Some(Parsed {
+                tree,
+                comments: old.comments.iter().map(|&s| edit.span(s)).collect(),
+                diags: Vec::new(),
+                ordinals: None,
+            });
+        }
     }
     let len = old
         .tree
@@ -80,7 +104,7 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
         .checked_sub((stop - start) as usize)?
         .checked_add(new.tree.len() - 1)?;
     let mut elems = Vec::with_capacity(len);
-    elems.extend_from_slice(&old.tree.elems[..start as usize]);
+    elems.extend_from_slice(&old.tree.flat()[..start as usize]);
     elems[0].end = shift(elems[0].end)?;
     elems[0].next = u32::try_from(len).ok()?;
     elems.extend_from_slice(&new.tree.elems[1..]);
@@ -90,7 +114,7 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
         e.end += span.start;
     }
     let next = elems.len() as u32;
-    for mut e in old.tree.elems[stop as usize..].iter().copied() {
+    for mut e in old.tree.flat()[stop as usize..].iter().copied() {
         e.next = next + (e.next - stop);
         e.start = shift(e.start)?;
         e.end = shift(e.end)?;
@@ -115,6 +139,7 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
     }
     Some(Parsed {
         tree: Tree {
+            offsets: None,
             elems: elems.into(),
         },
         comments,
@@ -126,6 +151,43 @@ pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shifted_layout_survives_alternating_edits_and_structural_fallback() {
+        let mut source = "// α\nfn a() -> u32 { 1u32 } // β\nfn b() -> u32 { 2u32 }".to_owned();
+        let base = parse_module(&source);
+        let mut prior = base.clone();
+        for i in 0..40 {
+            let offset = if i % 2 == 0 {
+                source.find("{ ").unwrap()
+            } else {
+                source.rfind("{ ").unwrap()
+            } + 2;
+            let end = offset + source[offset..].find("u32").unwrap();
+            let value = if i % 4 < 2 { "12345" } else { "8" };
+            let mut next = source.clone();
+            next.replace_range(offset..end, value);
+            let parsed = reparse_module_at(&source, &prior, &next, offset).unwrap();
+            if i == 0 {
+                assert!(parsed.tree.edit_since(&prior.tree).is_some());
+                assert!(!parsed.tree.shares_layout(&prior.tree));
+            }
+            let fresh = parse_module(&next);
+            assert_eq!(parsed.tree.dump(&next), fresh.tree.dump(&next));
+            assert_eq!(parsed.encode_clean(), fresh.encode_clean());
+            assert_eq!(
+                parsed.tree.all().map(|n| n.span()).collect::<Vec<_>>(),
+                fresh.tree.all().map(|n| n.span()).collect::<Vec<_>>()
+            );
+            prior = parsed;
+            source = next;
+        }
+        let next = source.replacen("8u32", "8u32 + 1u32", 1);
+        let parsed = reparse_module(&source, &prior, &next).unwrap();
+        assert_eq!(parsed.encode_clean(), parse_module(&next).encode_clean());
+        assert!(parsed.tree.edit_since(&prior.tree).is_none());
+        assert!(reparse_module_at(&source, &prior, &next, source.len()).is_none());
+    }
+
     #[test]
     fn share_layout_only_for_a_stable_integer_expression() {
         let text = "fn f(n: u32) -> u32 { n + 12u32 }";

@@ -727,11 +727,18 @@ fn run(
     let has_errors =
         |files: &[FileTypes]| files.iter().flat_map(|f| &f.diags).any(|d| !d.is_warning());
     let emit = export && !has_errors(&files);
-    let namespace = prior.filter(|_| emit).and(table.as_ref()).map(|table| {
-        saved
-            .and_then(|_| prior?.namespace)
-            .unwrap_or_else(|| table.export_namespace(resolved, &sigs))
-    });
+    // After projection only the direct, checked parent can supply exports.
+    // Do not compute a file-wide portable key just to run the sparse path.
+    let namespace = prior
+        .filter(|_| emit)
+        .and(table.as_ref())
+        .and_then(|table| {
+            if saved.is_some() {
+                prior?.namespace
+            } else {
+                Some(table.export_namespace(resolved, &sigs))
+            }
+        });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
@@ -1020,10 +1027,14 @@ fn run(
         let source = resolved.body_revision()?;
         let current = current.as_ref()?;
         let shifted = source.positions_changed();
-        let old = if shifted { prior? } else { previous? };
+        let old = if shifted || parent.is_some() {
+            prior?
+        } else {
+            previous?
+        };
         let base = old.snapshot.as_ref()?;
         let edits = source.changes_since(&base.source)?;
-        if shifted {
+        if shifted && saved.is_none() {
             // Keep fresh file signatures and absolute diagnostics. Typed
             // trees refer to syntax by node number. Recheck the identity,
             // content and dependency answers of every retained export.
@@ -1161,7 +1172,8 @@ fn run(
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
         next.entries = vec![None; count].into();
-        next.namespace = namespace;
+        next.namespace = namespace
+            .or_else(|| emit.then(|| table.as_ref().unwrap().export_namespace(resolved, &sigs)));
         next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {

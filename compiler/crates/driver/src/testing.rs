@@ -54,6 +54,12 @@ impl ReportWrapper {
         self.report_start = translate(self.report_start);
         self.span = Span::new(translate(self.span.start), translate(self.span.end));
     }
+
+    pub(super) fn project(&mut self, edit: proverb_syntax::tree::TokenEdit) {
+        let relative = self.report_start - self.span.start;
+        self.span = edit.span(self.span);
+        self.report_start = self.span.start + relative;
+    }
 }
 
 /// Checked test bridges belong to the selected crate, which can be std

@@ -7012,12 +7012,21 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
         }
         let shifted = i != 2;
         let stages = done["stages"].as_array().unwrap();
-        let meta = if shifted { (0, 1) } else { (1, 0) };
-        assert_eq!(revision_counts(stages, "interface-revisions"), [meta; 2]);
+        for name in [
+            "root-projections",
+            "resolved-environment",
+            "interface-revisions",
+        ] {
+            assert_eq!(
+                revision_counts(stages, name),
+                [(1, 0); 2],
+                "{name} at {value}"
+            );
+        }
         assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
         assert_eq!(revision_counts(stages, "elaborated-decl"), [(1, 1), (3, 1)]);
         for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
-            assert_eq!(stage["declarations_reused"], !shifted);
+            assert_eq!(stage["declarations_reused"], true);
             assert_eq!(stage["visited"], 1);
             assert_eq!(stage["relocated_exports"].as_u64().unwrap() > 0, shifted);
         }
@@ -7527,10 +7536,85 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
     }
 }
 
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"ranges\"\n");
+    let source =
+        "// β\nfn leaf() -> u32 { 7u32 } #[test] fn report() -> Result<(),u32> { Err(leaf()) }";
+    w.write("src/lib.prvb", source);
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
+    let start = source.find("7u32").unwrap();
+    let edit = |base: usize, width: usize, text: &str| {
+        format!(
+            "run {}",
+            serde_json::json!({
+                "base":base,"path":"src/lib.prvb","start":start,"end":start+width,"text":text
+            })
+        )
+    };
+    for (line, code) in [
+        ("run".to_string(), 7),
+        (edit(1, 1, "123"), 123),
+        (edit(2, 3, "86"), 86),
+        ("run".to_string(), 7),
+    ] {
+        let (events, _) = request(&line);
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], code);
+        assert_eq!(
+            fs::read_to_string(w.0.join("src/lib.prvb")).unwrap(),
+            source
+        );
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"ranges\"\n");
+    w.write("src/lib.prvb", "// β\n#[test] fn report() {}");
+    for (base, start, end) in [(0, 3, 5), (1, 4, 5), (1, 6, 5), (1, 0, 999)] {
+        let mut child = w
+            .command(&["test", "--session", "report"])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let edit = json!({"base":base,"path":"src/lib.prvb","start":start,"end":end,"text":"x"});
+        writeln!(child.stdin.take().unwrap(), "run\nrun {edit}").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        let events = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(events.matches("revision-complete").count(), 1, "{events}");
+        assert!(events.contains("finished"), "{events}");
+    }
+}
+
 fn live_session(
-    mut command: Command,
+    command: Command,
     log: PathBuf,
 ) -> (std::process::Child, impl FnMut() -> (Vec<Value>, Value)) {
+    let (child, mut request) = live_requests(command, log);
+    (child, move || request("run"))
+}
+
+fn live_requests(
+    mut command: Command,
+    log: PathBuf,
+) -> (std::process::Child, impl FnMut(&str) -> (Vec<Value>, Value)) {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
     let mut child = command
@@ -7541,8 +7625,8 @@ fn live_session(
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let request = move || {
-        writeln!(input, "run").unwrap();
+    let request = move |line: &str| {
+        writeln!(input, "{line}").unwrap();
         let mut events = Vec::new();
         let done = loop {
             let line = lines

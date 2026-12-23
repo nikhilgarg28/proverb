@@ -203,6 +203,7 @@ pub fn expand_expressions(
     edits.sort_by_key(|e| e.0);
     let mut source = String::new();
     let mut suffix = Tokens::default();
+    let original = parsed.tree.flat();
     let mut elems = Vec::new();
     let mut shifts = vec![(0, 0i64)];
     let mut indices = vec![0; parsed.tree.len() + 1];
@@ -215,7 +216,7 @@ pub fn expand_expressions(
         let node = parsed.tree.node(i as u32);
         let Some((_, mut replacement, decl)) = edits.next_if(|e| e.0 == i as u32) else {
             retained.push(i);
-            elems.push(parsed.tree.elems[i]);
+            elems.push(original[i]);
             i += 1;
             continue;
         };
@@ -258,7 +259,7 @@ pub fn expand_expressions(
             return false;
         }
         let base = elems.len() as u32;
-        for mut elem in expr.elems.iter().copied() {
+        for mut elem in expr.flat().iter().copied() {
             elem.next += base;
             elem.start += source.len() as u32;
             elem.end += source.len() as u32;
@@ -280,7 +281,7 @@ pub fn expand_expressions(
         (i64::from(at) + shifts[k - 1].1) as u32
     };
     for i in retained {
-        let old = parsed.tree.elems[i];
+        let old = original[i];
         let elem = &mut elems[indices[i] as usize];
         elem.start = translate(old.start);
         elem.end = translate(old.end);
@@ -288,6 +289,7 @@ pub fn expand_expressions(
     }
     source.push_str(&text[prev as usize..]);
     let mut tree = Tree {
+        offsets: None,
         elems: elems.into(),
     };
     if suffix.append_in_mode(&mut tree, &mut source, true).is_err() {
