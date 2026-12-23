@@ -1,5 +1,5 @@
-//~ question: Is it enough that one of two paths holds the permission at the end of the block?
-//~ spec: ops.using.deed
+//~ question: Is it enough that one of two paths holds the permission where they meet?
+//~ spec: ops.using.deed, values.open.join
 //~ rfc: 0109
 
 use std::lifetime::Scope;
@@ -32,9 +32,9 @@ fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go 
 
 fn bad(g: &Gate, stop: bool) -> u32 {
     using<k> g as x {
-        if stop { let ended = end<k>(true); }
+        if stop { let ended = end<k>(true); } //~ error[P0311]: a linear value is there on only one of the two paths
         x
-    } //~ error[P0316]: the exit has no permission where `stop` holds
+    }
 }
 
 fn main() {}

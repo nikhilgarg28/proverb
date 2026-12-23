@@ -1,13 +1,20 @@
-//~ question: Is a scope's share rejected when it is hidden in a value that could leave the block?
+//~ question: May a block end when its permission left it inside a struct?
 //~ spec: ops.using.deed, core.check.enter.pinned
+//~ rfc: 0109
 
-use std::lifetime::{Alive, Lifetime, Ref};
+use std::lifetime::{Alive, Lend, Lifetime};
+use std::perm::Abort;
 
-struct Stash<k: Lifetime> { r: Ref<k, Set<u32>>, a: Alive(k) }
+#[derive(!Discard)]
+struct Stash<k: Lifetime> { a: Alive<k> }
 
-fn bad(set: &Set<u32>) {
-    using<k> set.lend() as r {
-        let s = Stash { r, a: take Alive(k) };
-    } //~ error[P0316]: the exit has no share while `s` holds it
+fn stash<k: Lifetime>() -> Stash<k> needs(a: Alive<k>) { Stash { a } }
+fn sink<k: Lifetime>(s: Stash<k>) needs(&Abort) { abort!() }
+
+fn bad(n: &u32) needs(&Abort) {
+    using<k> n.lend() as r {
+        sink<k>(stash<k>());
+    } //~ error[P0316]: the exit has no permission, which went away inside the struct
 }
-//~ if-run: s could carry a reference and a live share past the end of the hold on set
+
+fn main() {}

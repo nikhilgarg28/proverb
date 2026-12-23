@@ -25,8 +25,8 @@ A block of stack memory can be lent to an allocator through `using`. The
 scope's `Held<a>` is the permission to memory nobody has used yet:
 
 ```
-using block as p {              // owns Fresh<a, N, ALIGN, STACK>
-    arena.adopt(p);             // uses Fresh up: the memory is the arena's
+using<a> block as p {           // the block's place holds Fresh<a, N, ALIGN, STACK>
+    let arena = Arena::adopt(p);    // uses it up: the memory is the arena's
     let x = arena.alloc(7u32);
     ..
     arena.release();            // gives a Fresh<a, N, ALIGN, STACK> back
@@ -44,7 +44,7 @@ The same rule rejects a helper that takes the permission and gives it back:
 fn relay<k: Lifetime>() needs(a: Alive<k>) gives(Alive<k>) { }
 
 using<k> set.lend() as r {
-    relay();                    // error today
+    relay<k>();                 // error today
     r.len()
 }
 ```
@@ -56,41 +56,50 @@ permission through calls. It turns out not to need to.
 
 ### In the source
 
-The permission `enter` gives is owned by the block, like a permission a
-function receives through `needs`. The block may lend it, pass it by value,
-put it in a value, or take it apart where its type allows.
+The block keeps the permission `enter` gives in a place of its own, which
+has no name. Passing the permission by value leaves the place empty. While
+it is empty, a permission of the type `Held<k>` that a call in the block
+gives, and that the source does not name, goes into it.
 
 At every exit of the block (its end, and every `return`, `break`,
-`continue` and `?` that leaves it), the inserted `exit` takes one
-permission of the type `Held<k>`, with this block's key `k`. It is one the
-block itself holds: the one `enter` gave, or one received since in the
-block's body. A permission held from outside the block is never taken for
-it. If the block holds none there, the program is rejected at that exit,
-with the call that used the last one up:
+`continue` and `?` that leaves it), the inserted `exit` consumes what is in
+the place. If the place is empty, it consumes a permission of that type
+that a local of the block holds. If there is none, the program is rejected
+at that exit, with the call that used the last one up:
 
 ```
 using<k> set.lend() as r {
-    end<k>();                   // uses it up
-    if set.is_empty() { return 0; }   // error: the exit has no Alive<k>
+    if end<k>() { return 0; }   // error: the exit has no Alive<k>
     ..
 }
 ```
 
-If the block holds several of the type, any may be taken, since they cannot
-be told apart: `Held` is `Fungible` for every scope (`ops.using`).
+So `relay<k>()` above empties the place and fills it again, and the
+programmer writes nothing for it.
 
-At a place where paths meet, the usual rule for owned permissions applies:
-the block holds a `Held<k>` afterwards if every path that arrives does,
-whichever each of them holds. The same is true at the head of a loop. A path
-that arrives without one is an error only if the block needs it later, which
-it does, since every way out of the block passes an exit.
+**Branches and loops need no rule of their own.** The place is an ordinary
+owned place, so `values.open.join` applies: where paths meet, a permission
+that is not `Discard` is there on every path or on none. `if again {
+relay<k>(); }` is accepted, since the place is full on both paths, though
+with different permissions. A permission used up on one path only is the
+usual error where the paths meet.
 
-For a head of several places the permission is a tuple with one component
-for each. The components are separate permissions: one may be used up and
-received again while the others stay, and each component's `exit` takes one
-of its own type.
+This is more generous than what a function body allows for a permission
+it names in `needs`: `try_it && check(own)` stays rejected
+(`litmus/perm-record/short-circuit-permission-change.reject.prvb`), because
+there the one that comes back has no place to go. Giving unnamed `needs`
+entries such a place too is a separate question.
 
-A `ScopeMut` block follows the same rule.
+**Several places.** A head of several places has one place for each
+component, filled and emptied on its own. When a call gives a permission
+and several empty places have its type, which needs `Held` not to mention
+the key, the innermost block's is filled first. An inner block can then end
+up with the permission of the block around it, after a call that took it
+from there. That is sound, since the outer block is rejected at its own
+exit (`deed-same-type-outer.reject`). An `exit` itself never takes a
+permission from outside its block.
+
+A `ScopeMut` block follows the same rules.
 
 ### In the core
 
@@ -111,8 +120,10 @@ Three facts carried the old rule, and each still holds.
 
 1. *`exit` runs once on every path.* `release x` requires that `x` was
    exited, `exit` requires that it was not, and no hold is in force at a
-   `return` (`core.check.hold.exit`). None of these mention where the
-   permission is.
+   `return`. What `G` records of a hold now says whether it was exited, and
+   all of it must agree where paths meet (`core.check.hold.exit`). The
+   Lean model and the compiler compare it already; the text did not say so,
+   and relied on the pinned place never crossing a jump.
 2. *`exit` gets what its contract asks for.* Its `needs(Held<k>)` is
    checked as for any call. `Held` is `Fungible`, so a contract cannot tell
    two permissions of one type apart, and `exit` can rely on nothing beyond
@@ -121,29 +132,55 @@ Three facts carried the old rule, and each still holds.
    permission: `exit` and `release` end it, and nothing else does.
 
 The key need not be new for this. Two entries of a scope whose key is a
-`Nat` may both give `Held<3>`, and each block may end up passing the other's
-to its `exit`. Each contract is met by either, and as many permissions are
-taken as were given.
+`Nat` may both give `Held<3>`, and each block may pass the other's to its
+`exit`: each contract is met by either.
 
-A permission that leaves the block in a value takes nothing with it: the
-block then cannot reach an exit, so the program is rejected. A lending
-scope's `Alive<k>` in particular cannot outlive the hold it stands for.
+For a lending scope the key is new at each entry and only `enter` gives an
+`Alive<k>`, so a block whose `Alive<k>` is gone for good cannot reach an
+exit.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.using.deed` | `litmus/ops-using/deed-through-helper.accept.prvb`, `litmus/ops-using/deed-back-on-each-path.accept.prvb`, `litmus/ops-using/deed-back-in-loop.accept.prvb`, `litmus/ops-using/deed-of-one-component.accept.prvb`, `litmus/ops-using/deed-issued-again.accept.prvb`, `litmus/ops-using/deed-gone-at-return.reject.prvb`, `litmus/ops-using/deed-gone-at-try.reject.prvb`, `litmus/ops-using/deed-gone-on-one-path.reject.prvb`, `litmus/ops-using/deed-of-outer-block.reject.prvb`, `litmus/ops-using/using-deed-ended.reject.prvb` |
+| `ops.using.deed` | `litmus/ops-using/deed-through-helper.accept.prvb`, `litmus/ops-using/deed-back-on-each-path.accept.prvb`, `litmus/ops-using/deed-back-in-loop.accept.prvb`, `litmus/ops-using/deed-back-named.accept.prvb`, `litmus/ops-using/deed-back-exclusive.accept.prvb`, `litmus/ops-using/deed-of-one-component.accept.prvb`, `litmus/ops-using/deed-issued-again.accept.prvb`, `litmus/ops-using/deed-gone-at-return.reject.prvb`, `litmus/ops-using/deed-gone-at-break.reject.prvb`, `litmus/ops-using/deed-gone-at-try.reject.prvb`, `litmus/ops-using/deed-gone-on-one-path.reject.prvb`, `litmus/ops-using/deed-of-outer-block.reject.prvb`, `litmus/ops-using/deed-same-type-outer.reject.prvb`, `litmus/ops-using/using-deed-ended.reject.prvb` |
 | `core.check.enter.pinned` | `litmus/ops-using/deed-through-helper.accept.prvb`, `litmus/ops-using/deed-in-struct-and-back.accept.prvb`, `litmus/ops-using/deed-hidden-in-struct.reject.prvb` |
+| `core.check.enter.tuple` | `litmus/ops-using/deed-of-one-component.accept.prvb` |
+| `perm.tuple` | `litmus/ops-using/deed-of-one-component.accept.prvb` |
+| `core.ctx.content` | `litmus/ops-using/deed-gone-on-one-path.reject.prvb` |
+| `core.check.hold.exit` | `litmus/ops-using/deed-gone-on-one-path.reject.prvb` |
+| `core.check.release` | `litmus/ops-using/using-deed-ended.reject.prvb` |
+| `core.sound.trusted` | `litmus/ops-using/deed-issued-again.accept.prvb` |
+| `elab.hold` | `litmus/ops-using/deed-back-named.accept.prvb`, `litmus/ops-using/deed-gone-at-return.reject.prvb` |
 
 `core.check.enter.pinned` keeps its name, so that older records still
 resolve, though nothing is pinned any more.
 
-One verdict changes. `deed-to-helper.reject` becomes
+One verdict in the source corpus changes. `deed-to-helper.reject` becomes
 `deed-through-helper.accept`: the helper gives the permission back.
 `deed-hidden-in-struct` and `using-deed-ended` are still rejected, now at the
-end of the block, where the `exit` has no permission, and not at the
-statement that moves it.
+end of the block, where the `exit` has no permission. Both are rewritten:
+they had other errors, which hid the one they are about.
+
+In the core corpus four `scope-pins` cases are about the pinned place. "An
+ordinary call moves the pinned place", "the pinned place is moved before the
+exit" and "the exit moves another part of the result" are still rejected,
+under other rules. "The pinned place is not a part of the result" loses its
+meaning and goes. The build adds cases where `exit` is passed another
+permission of the type, and where paths disagree on whether a hold was
+exited.
+
+## Reworded rules
+
+Their text no longer says "pinned"; their meaning is unchanged.
+
+| Rule |
+|---|
+| `elab.table` |
+| `ops.try.join` |
+| `elab.capture.environment` |
+| `elab.receiver.exit` |
+| `std.iter.needs` |
 
 ## Interactions
 
@@ -182,5 +219,9 @@ None for the owner beyond acceptance. The questions settled while writing
 are in [the issue](../../issues/using-permission-back.md).
 
 Implementation order: the Lean core rule and its cases, the Rust core with
-the differential comparison, then elaboration, which picks the permission at
-each exit and reports a path that lacks one. The examples above are run then.
+the differential comparison, then elaboration, which keeps the block's
+place as a core local and reports an exit that finds nothing to take.
+
+The examples with `Alive` need the general `using` of RFC 0087 (#307). Those
+that implement `Scope` themselves, and name a key that is a `Nat`, need
+RFC 0077 as well (#485). The build is stacked on both, and runs them all.

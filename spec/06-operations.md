@@ -510,13 +510,27 @@ pushed to an outer place, or captured by a closure that outlives it.
 Without `<K>` the key has no name in the source.
 
 r[ops.using.deed]
-The permission `enter` gives, `Held<k>`, is owned by the block, as a
-function owns a permission it `needs`: it may be lent, passed by value or
-put in a value. Every inserted `exit` consumes one permission of that type
-which the block holds there: the one `enter` gave, or one its body has
-received since. One held from outside the block is never taken for it. A
-block that holds none at some exit is rejected at that exit. For a head of
-several places this holds for each component on its own.
+The permission `enter` gives, `Held<k>`, is kept in a place of the block
+that has no name. It may be lent, passed by value or put in a value like
+any owned permission; passing it by value leaves the place empty. While the
+place is empty, a permission of its type that a call in the block gives,
+and that the source does not name, is put in it. Where several such places
+are empty, the innermost block's is filled first, and of one head's the
+leftmost.
+
+Every inserted `exit` consumes the permission in its block's place. If the
+place is empty there, it consumes instead one that a local declared in the
+block holds, found by exact type as for a call. This happens before the
+block's locals are dropped. A block that has neither at some exit is
+rejected at that exit. An `exit` never takes a permission from an
+enclosing block's place or from a local declared outside the block.
+
+Where control-flow paths meet and at the head of a loop, the place follows
+[values.open.join](03-values.md) like any owned place: a permission that is
+not `Discard` is there on every path or on none.
+
+A head of several places has one such place for each component, and each
+`exit` consumes its own component's.
 
 r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in

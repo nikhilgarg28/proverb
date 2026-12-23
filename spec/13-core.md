@@ -329,6 +329,9 @@ c ::= t                 whole: t is a term of type Snap T describing the value
 
 `G` also records each hold in force: its name, the place or the accessor
 arguments it holds, and the mode ([core.check.hold](#checking-statements)).
+For a hold a scope was entered through it records the `exit` function and
+its key, and whether that function has been called
+([core.check.enter.pinned](#checking-statements)).
 
 A place is *whole* when its content is a term.
 
@@ -697,8 +700,8 @@ that was entered has been exited
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
-[core.check.accessor.pass](#checking-statements) allows. The holds in force
-are part of the state that must agree across the jumps to one join point
+[core.check.accessor.pass](#checking-statements) allows. The holds in force,
+with everything `G` records of each, are part of the state that must agree across the jumps to one join point
 and the `continue`s of one loop ([core.check.join](#checking-statements)):
 a hold may span a merge or an iteration, and is released on every path.
 
