@@ -472,7 +472,7 @@ impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
             let first: @(
                 self.source.pos <= length(xs) ==> drop_list(self.source.pos, xs) === model!(empty)
             ) =
-                |h| unreachable(_);
+                |_h| unreachable(_);
             let second: @(
                 length(xs) < self.source.pos ==> drop_list(length(xs), xs) === model!(empty)
             ) =
@@ -485,7 +485,7 @@ impl<k: Lifetime, T: ?Discard> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
         ) =
             |_h| _;
         let second: @(length(xs) < self.source.pos ==> drop_list(length(xs), xs) === model!(rest)) =
-            |h| unreachable(_);
+            |_h| unreachable(_);
         rest # (first, second)
     }
 }

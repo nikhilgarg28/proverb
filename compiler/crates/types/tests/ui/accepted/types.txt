@@ -5604,14 +5604,14 @@ std/array/array.prvb:
   470:17 last: @(..)
   471:30 i: usize
   472:17 first: @(..)
-  475:18 h: _
+  475:18 _h: _
   476:17 second: @(..)
   479:18 _h: _
   482:13 rest: Ref<k, [T]>
   483:13 first: @(..)
   486:14 _h: _
   487:13 second: @(..)
-  488:14 h: _
+  488:14 _h: _
   504:20 self: Ref<k, [T]>
   504:26 width: usize
   505:9 it: Iter<Scoped<k, Ref<k, [T]>, Views<k, Ref<k, [T]>>>, Ref<k, [T]>>
