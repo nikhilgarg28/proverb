@@ -2210,7 +2210,7 @@ logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
 
 #[test]
 fn a_projected_slice_uses_its_own_model_in_an_associated_call() {
-    for (input, errors) in [("ModelOf<[T]>", 0), ("ModelOf<T>", 1)] {
+    for (input, errors) in [("ModelOf<[T]>", 0), ("ModelOf<u32>", 1)] {
         let source = r#"
 use std::logical::ModelOf;
 trait Part<T: ?Discard> {
