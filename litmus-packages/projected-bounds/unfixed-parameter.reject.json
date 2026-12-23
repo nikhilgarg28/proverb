@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "does not name"
+    "contains": "names `X`"
   }
 }

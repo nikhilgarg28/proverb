@@ -523,7 +523,13 @@ fn definition(
         Kind::Associated(tr, member, l) => {
             let goal = list(store, l);
             let shown = crate::show_in(reader, store, generics, value);
-            if goal.iter().any(|t| names_associated(store, *t)) {
+            // a parameter that only a binding fixes stands for one
+            let bound = fixed(store, imp);
+            if goal.iter().any(|t| names_associated(store, *t))
+                || params(store, generics, &goal)
+                    .iter()
+                    .any(|&p| bound.iter().any(|&(i, _)| i as usize == p))
+            {
                 return Some(
                     Diagnostic::new(
                         codes::UNFOUNDED_QUERY,
