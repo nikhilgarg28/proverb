@@ -1508,6 +1508,9 @@ pub struct Program {
     /// Width in bits. Headerless legacy inputs use the 64-bit model.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub pointer_width: Option<u32>,
+    /// How the target aligns scalars (`Kernel.ScalarAlign`).
+    #[serde(default, skip_serializing_if = "terms::omit_natural")]
+    pub scalar_align: proverb_target::ScalarAlign,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -1634,6 +1637,7 @@ impl Program {
         }
         Some(Program {
             pointer_width: self.pointer_width,
+            scalar_align: self.scalar_align,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self
                 .definitions
@@ -1670,7 +1674,9 @@ impl Program {
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {
-        (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+        // a base that names no width, as the prelude, is for every target
+        (base.pointer_width.is_none()
+            || (self.pointer_width == base.pointer_width && self.scalar_align == base.scalar_align))
             && self.inductives.starts_with(&base.inductives)
             && self.definitions.starts_with(&base.definitions)
             && self.structs.starts_with(&base.structs)
@@ -1702,6 +1708,7 @@ impl Program {
     pub fn after(self, prelude: &Program) -> Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
+            scalar_align: self.scalar_align,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             structs: self.structs.after(&prelude.structs),

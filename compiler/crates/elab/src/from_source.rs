@@ -150,8 +150,8 @@ pub struct Stop {
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
-/// local types), for a target whose pointers are `pointer_width` bits, with
-/// where each function's statements come from in the source.
+/// local types), for the target it was checked for, with where each
+/// function's statements come from in the source.
 ///
 /// All declarations, including the standard library, must elaborate.
 /// The program's terms are in `st`, a store over the prelude's ([`c::new_store`]).
@@ -159,11 +159,10 @@ pub fn chapter13_program(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     whole_program(
         st,
-        pointer_width,
+        checked.sigs.target,
         own_trees(resolved, checked)?,
         std_trees(resolved, checked)?,
     )
@@ -171,11 +170,11 @@ pub fn chapter13_program(
 
 fn whole_program(
     st: &mut Store,
-    pointer_width: u32,
+    target: proverb_target::Target,
     mut decls: Vec<proverb_typed::TypedDecl>,
     std: Vec<proverb_typed::TypedDecl>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let source = Env::empty(pointer_width).source(&decls);
+    let source = Env::on(target).source(&decls);
     decls.extend(std);
     let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
@@ -326,9 +325,8 @@ fn checked_library(
     ),
     String,
 > {
-    let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::of(st, pointer_width, &std);
+    let env = Env::on(checked.sigs.target).with(st, &std);
     let render = |(file, diagnostic): (u32, proverb_syntax::Diagnostic)| {
         let f = &resolved.world.files[file as usize];
         let source = f.source();
@@ -385,15 +383,15 @@ pub fn chapter13_override(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
-    pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), OverrideError> {
+    let target = checked.sigs.target;
     let own = own_trees(resolved, checked)?;
     let std = std_trees(resolved, checked)?;
     if own.is_empty() || !std.iter().any(|d| hidden_body(resolved, d)) {
-        let (p, origins) = whole_program(st, pointer_width, own, std)?;
+        let (p, origins) = whole_program(st, target, own, std)?;
         return Ok((p.after(c::prelude()), origins));
     }
-    let mut env = Env::of(st, pointer_width, &std);
+    let mut env = Env::on(target).with(st, &std);
     let (p, mut origins) =
         elaborate_program_with_origins(st, &env, &std).map_err(elaboration_stop)?;
     let mut full = p.after(c::prelude());

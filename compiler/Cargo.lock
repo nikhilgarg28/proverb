@@ -1020,6 +1020,7 @@ dependencies = [
  "num-traits",
  "proverb-layered",
  "proverb-store",
+ "proverb-target",
  "proverb-unify",
  "proverb-work",
  "serde",
@@ -1209,6 +1210,7 @@ dependencies = [
  "proverb-target",
  "proverb-types",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

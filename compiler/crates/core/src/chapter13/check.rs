@@ -7297,6 +7297,11 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         Rule::SyntaxDecls,
         "unsupported pointer width"
     );
+    need!(
+        p.scalar_align.valid(p.pointer_width.unwrap_or(64)),
+        Rule::SyntaxDecls,
+        "unsupported scalar alignment"
+    );
     let functions = Functions::new(p);
     if let Some(name) = &functions.duplicate {
         return Err(
@@ -7502,6 +7507,7 @@ impl Snapshot {
         // to skip comparisons of a shared prefix.
         let environment = Program {
             pointer_width: p.pointer_width,
+            scalar_align: p.scalar_align,
             inductives: p.inductives.clone(),
             definitions: p.definitions.frozen_prefix(),
             structs: p.structs.clone(),
@@ -7552,6 +7558,7 @@ impl Snapshot {
         }
         if !same_environment!(
             pointer_width,
+            scalar_align,
             structs,
             enums,
             traits,

@@ -362,7 +362,7 @@ fn canonical(
 ) -> Result<(J, Program), String> {
     use proverb_erase::chapter13::erase_with;
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
-    let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
+    let ir = erase_with(checked, checked.target(), policy, 1).map_err(located)?;
     Ok((Canon { p: &ir }.program()?, ir))
 }
 

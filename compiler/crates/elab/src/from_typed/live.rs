@@ -48,10 +48,10 @@ impl ElaborationCache {
         target: proverb_target::Target,
         cache: Option<(&dyn proverb_types::replay::SourceCache, bool)>,
     ) -> (Exported, proverb_types::SourceReuse) {
-        let old = self
-            .previous
-            .as_ref()
-            .filter(|old| old.env.pointer_width == target.pointer_width.bits());
+        let old = self.previous.as_ref().filter(|old| {
+            old.env.pointer_width == target.pointer_width.bits()
+                && old.env.scalar_align == target.scalar_align
+        });
         let slots = OnceLock::new();
         let (checked, reuse) = proverb_types::ExportRequests {
             ready: &|slot, tree| {
@@ -684,7 +684,7 @@ mod tests {
         let independent = Arc::new((*first).clone());
         let mut cache = ElaborationCache::default();
         let mut st = c::new_store();
-        let env = Env::empty(target.pointer_width.bits());
+        let env = Env::on(target);
         for (tree, hits) in [(&first, 0), (&first, 1), (&independent, 1)] {
             deliver(
                 &mut st,
@@ -962,7 +962,7 @@ mod tests {
             &mut st,
             &original,
             exported,
-            &Env::empty(target.pointer_width.bits()),
+            &Env::on(target),
             c::prelude(),
             1.into(),
             Some(&mut cache),
@@ -1013,7 +1013,7 @@ mod tests {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
         let prefix = TypesPrefix::new(&std, 1);
-        let env = Env::empty(target.pointer_width.bits());
+        let env = Env::on(target);
         let mut st = c::new_store();
         let mut cache = ElaborationCache::default();
         for (value, callee, workers) in [(1, "a", 1), (2, "b", 1), (3, "a", 4)] {

@@ -26,7 +26,7 @@ use proverb_core::chapter13 as c;
 use proverb_store::Bytes;
 use proverb_store::container::{self, Header, kind};
 use proverb_store::terms::{Frozen, Store};
-use proverb_target::{CModel, Endian, PointerWidth, Target};
+use proverb_target::{CModel, Endian, PointerWidth, ScalarAlign, Target};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write as _;
@@ -186,8 +186,14 @@ fn file(dir: &Path, target: Target) -> PathBuf {
         let sign = if target.c.char_signed { "s" } else { "u" };
         c = format!("-c{sign}{}", target.c.long.bits());
     }
+    // The alignment of scalars, too, is named only when it is not their size.
+    let mut align = String::new();
+    if target.scalar_align != ScalarAlign::NATURAL {
+        let ScalarAlign { u64, u128, f64 } = target.scalar_align;
+        align = format!("-a{u64}.{u128}.{f64}");
+    }
     dir.join(format!(
-        "std-{}-{order}{c}.core",
+        "std-{}-{order}{c}{align}.core",
         target.pointer_width.bits()
     ))
 }
@@ -465,6 +471,18 @@ mod tests {
         let n = bad.len();
         bad[n / 2] ^= 0x55;
         let _ = decode(Bytes::from(bad), library.target);
+    }
+
+    /// Two targets that differ only in how they align scalars have two
+    /// libraries, since proofs know the sizes that follow from it.
+    #[test]
+    fn the_alignment_of_scalars_names_the_stored_library() {
+        let [linux, windows] = ["i686-unknown-linux-gnu", "i686-pc-windows-msvc"]
+            .map(|triple| Target::from_triple(triple).unwrap());
+        assert_eq!(linux.c, windows.c);
+        let name = |t| file(Path::new("."), t);
+        assert_eq!(name(windows), Path::new("./std-32-le.core"));
+        assert_eq!(name(linux), Path::new("./std-32-le-a4.16.4.core"));
     }
 
     /// The stored bytes do not depend on how many workers made them.
