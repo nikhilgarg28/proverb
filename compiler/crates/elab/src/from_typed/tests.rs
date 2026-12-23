@@ -2868,6 +2868,68 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
     assert!(e.to_string().contains("language item"), "{e}");
 }
 
+/// The type of a lemma names the prelude's definition too, though every
+/// type is lowered before the definitions of its round. The search compares
+/// terms as they are written, so it would not match the two names.
+#[test]
+fn a_lemmas_type_names_an_elided_logic_fns_language_item() {
+    use c::tree as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let prop = b.prop();
+    let n = b.local("n", nat);
+    let call = |b: &mut B| {
+        let arg = b.lvar(n);
+        let item = b.path("std::logical::pow2");
+        b.logic(
+            nat,
+            Role::Term,
+            K::Call {
+                callee: t::Callee {
+                    outputs: vec![],
+                    item,
+                    types: vec![],
+                    logical: vec![],
+                    impls: vec![],
+                    agree: Vec::new(),
+                },
+                args: vec![arg],
+                needs: vec![],
+            },
+        )
+    };
+    let (l, r) = (call(&mut b), call(&mut b));
+    let same = b.op(prop, t::LogicOp::StrictEq, vec![l, r]);
+    let ty = b.proof_of(same);
+    let h = b.local("h", ty);
+    let given = b.lvar(h);
+    let body = b.block(ty, vec![], Some(given));
+    let mut lemma = b.func(
+        "app::lemma",
+        vec![(n, t::Mode::Val), (h, t::Mode::Val)],
+        ty,
+        body,
+    );
+    let t::DeclKind::Fn(f) = lemma.kind else {
+        unreachable!()
+    };
+    lemma.kind = t::DeclKind::LogicFn(f);
+    let decls = [lemma, logic_fn("std::logical::pow2", Some("pow2"))];
+    let env = env(&decls);
+    let same = |n| {
+        let call = k::app(k::c("pow2", &[]), k::bound(n));
+        k::eq(k::c("Nat", &[]), call.clone(), call)
+    };
+    let pi = |domain, body| c::TmTree::Pi {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    };
+    assert_eq!(
+        env.logic_types.get("app::lemma").expect("lowered").concrete,
+        pi(k::c("Nat", &[]), pi(same(0), same(1)))
+    );
+}
+
 /// `fn get(a: [u32; 4], i: usize) -> u32 needs h: @(i < bound) { a[i] }`.
 fn get_elem(bound: u64) -> t::TypedDecl {
     let mut b = B::default();
