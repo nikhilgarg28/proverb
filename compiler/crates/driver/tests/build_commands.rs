@@ -9222,19 +9222,19 @@ logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
 }
 
 logic fn checked_layout<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v)))
-    -> @(fits<Snap<T>>(m, a))
+    -> @(fits<T>(m, a))
 {
     load_fits(m, a, v, h)
 }
 
 logic fn checked_take<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, out: Mem,
-    h: @(take(m, a, v, cp, out))) -> @(fits<Snap<T>>(m, a))
+    h: @(take(m, a, v, cp, out))) -> @(fits<T>(m, a))
 {
     take_fits(m, a, v, cp, out, h)
 }
 
 logic fn checked_store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, out: Mem,
-    h: @(store(m, a, v, cp, out))) -> @(fits<Snap<T>>(m, a))
+    h: @(store(m, a, v, cp, out))) -> @(fits<T>(m, a))
 {
     store_fits(m, a, v, cp, out, h)
 }

@@ -1,0 +1,21 @@
+//~ question: May an implementation name its index as the trait's member names a parameter?
+//~ spec: core.check.trait, core.syntax.functions
+//~ rfc: 0077
+
+struct Tag<n: Nat> { v: u32 }
+
+trait Keep {
+    type Kept;
+    fn keep<n: Nat>(&self, tag: Tag<n>) -> (kept: Self::Kept, tag: Tag<n>);
+}
+
+struct Store<n: Nat> { v: u32 }
+
+impl<n: Nat> Keep for Store<n> {
+    type Kept = Tag<n>;
+    fn keep<m: Nat>(&self, tag: Tag<m>) -> (kept: Tag<n>, tag: Tag<m>) {
+        (Tag { v: self.v }, tag)
+    }
+}
+
+fn main() {}

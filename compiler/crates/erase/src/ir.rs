@@ -216,6 +216,10 @@ impl Program {
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
     }
+    /// How the target aligns scalars.
+    pub fn scalar_align(&self) -> proverb_target::ScalarAlign {
+        self.target.map(|t| t.scalar_align).unwrap_or_default()
+    }
     /// The IR type of `usize`: `u32` on a 32-bit target, as every `u32` is.
     pub fn usize_type(&self) -> Type {
         match self.pointer_bits() {
@@ -316,6 +320,9 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// Whether a value of a concrete type is one pointer and nothing else
+    /// ([`Program::is_pointer`]), as a `bool`.
+    IsPointer(TypeId),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Arg {
@@ -419,6 +426,9 @@ pub enum Value {
     TryAlloc(Operand, Operand),
     /// Test the raw result before constructing the success variant.
     IsNull(Operand),
+    /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
+    /// of an enum stored as a pointer ([`Program::nullable`]).
+    NullPtr,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Arm {
@@ -508,7 +518,9 @@ macro_rules! globals {
                 match o {
                     Operand::Function(id) => visit(GlobalRef::Function(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                        visit(GlobalRef::Type(t))
+                    }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
                     | Operand::Char(_) | Operand::Unit => Ok(()),
                 }
@@ -562,7 +574,7 @@ macro_rules! globals {
                         Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
-                        Value::EmptyPtr | Value::SlotMark | Value::Load(_) => {}
+                        Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
                     }
                 }
                 Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
@@ -630,6 +642,7 @@ impl Stmt {
                 | Value::Range(..)
                 | Value::Len(..)
                 | Value::EmptyPtr
+                | Value::NullPtr
                 | Value::SlotMark => {}
             },
             Stmt::If(o, ..)
@@ -746,20 +759,95 @@ impl Program {
         let mut path = vec![];
         let mut t = ty;
         while let Type::Struct(s) = self.types[t.0] {
-            let mut live = self.structs[s]
-                .fields
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| !self.zero_sized(f.ty));
-            let (i, f) = live.next()?;
-            if live.next().is_some() || path.len() > self.structs.len() {
+            let (i, field) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))?;
+            if path.len() > self.structs.len() {
                 return None;
             }
             path.push(Proj::Field(i));
-            t = f.ty;
+            t = field;
         }
         Some((path, t))
     }
+    /// The one field that is not zero-sized, with its position.
+    fn sole_field(&self, fields: impl Iterator<Item = TypeId>) -> Option<(usize, TypeId)> {
+        let mut live = fields.enumerate().filter(|&(_, t)| !self.zero_sized(t));
+        let sole = live.next()?;
+        live.next().is_none().then_some(sole)
+    }
+    /// Whether a value of the type is one pointer and nothing else: a
+    /// pointer, alone or in structs whose other fields have no bytes.
+    pub fn is_pointer(&self, ty: TypeId) -> bool {
+        self.sole_payload(ty)
+            .is_some_and(|(_, t)| matches!(self.types[t.0], Type::Pointer(_)))
+    }
+    /// How an enum of two variants is stored when one has no runtime
+    /// payload and the other's runtime payload is one pointer: as that
+    /// pointer, which is null for the variant without one. A pointer is
+    /// never null (`types.ptr`), so no tag is needed, and `Option<Ptr<T>>`
+    /// is a nullable C pointer (`trust.layout`).
+    pub fn nullable(&self, e: usize) -> Option<Nullable> {
+        let Enum {
+            variants,
+            untagged: false,
+            ..
+        } = &self.enums[e]
+        else {
+            return None;
+        };
+        let [a, b] = variants.as_slice() else {
+            return None;
+        };
+        let holds_nothing = |v: &Variant| v.fields.iter().all(|&t| self.zero_sized(t));
+        let (null, variant) = match (holds_nothing(a), holds_nothing(b)) {
+            (true, false) => (0, 1),
+            (false, true) => (1, 0),
+            _ => return None,
+        };
+        let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
+        let (rest, pointer) = self.sole_payload(held)?;
+        if !matches!(self.types[pointer.0], Type::Pointer(_)) {
+            return None;
+        }
+        let mut path = vec![Proj::Payload { variant, field }];
+        path.extend(rest);
+        Some(Nullable {
+            null,
+            path,
+            pointer,
+        })
+    }
+    /// The value C sees for a parameter or result of type `ty` of an
+    /// imported function, and the path to it (`trust.import.types`): a
+    /// tuple with one part that has a runtime form is that part, and an
+    /// enum stored as a nullable pointer is that pointer. A struct that an
+    /// import block declares is itself a C type.
+    pub fn c_value(&self, ty: TypeId) -> (Vec<Proj>, TypeId) {
+        if let Type::Enum(e) = self.types[ty.0]
+            && let Some(n) = self.nullable(e)
+        {
+            return (n.path, n.pointer);
+        }
+        if let Type::Struct(s) = self.types[ty.0]
+            && self.structs[s].linkage.is_internal()
+            && let Some((i, field)) = self.sole_field(self.structs[s].fields.iter().map(|f| f.ty))
+        {
+            let (rest, t) = self.c_value(field);
+            let mut path = vec![Proj::Field(i)];
+            path.extend(rest);
+            return (path, t);
+        }
+        (vec![], ty)
+    }
+}
+
+/// An enum stored as a pointer (`Program::nullable`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nullable {
+    /// The variant stored as the null pointer.
+    pub null: usize,
+    /// From the enum to the pointer, which starts at offset 0.
+    pub path: Vec<Proj>,
+    pub pointer: TypeId,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

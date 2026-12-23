@@ -1,0 +1,54 @@
+error[P0100]: nothing named `Missing` is in scope
+ --> app/main.prvb:8:6
+  |
+8 | impl Missing for Seven {
+  |      ^^^^^^^ not found
+
+error[P0100]: nothing named `Absent` is in scope
+  --> app/main.prvb:42:9
+   |
+42 | impl<T> Absent<T> for Pair<T> {
+   |         ^^^^^^ not found
+
+error[P0200]: expected `bool`, found `Seven`
+  --> app/main.prvb:58:29
+   |
+58 | fn wrong_result() -> bool { Seven::make(3) }
+   |                      ---- the function returns `bool`
+   |                             ^^^^^^^^^^^^^^ this is `Seven`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:60:44
+   |
+ 9 |     fn make(now: u32) -> Seven { Seven { now: now } }
+   |                  --- the parameter `now` is `u32`
+...
+60 | fn wrong_argument() -> Seven { Seven::make(true) }
+   |                                            ^^^^ this is `bool`
+
+error[P0219]: `Seven` has 2 methods named `both`
+  --> app/main.prvb:71:45
+   |
+17 |     fn both(&self) -> u32 { 1 }
+   |        ---- from the implementation of `Missing`
+...
+25 |     fn both(&self) -> u32;
+   |        ---- from the implementation of `Known`
+...
+71 | fn ambiguous_by_value(s: &Seven) -> u32 { s.both() }
+   |                                             ^^^^ which one is meant is not known
+help: write a fully qualified call naming the receiver type and the intended trait application
+
+error[P0219]: `Seven` has 2 methods named `both`
+  --> app/main.prvb:73:49
+   |
+17 |     fn both(&self) -> u32 { 1 }
+   |        ---- from the implementation of `Missing`
+...
+25 |     fn both(&self) -> u32;
+   |        ---- from the implementation of `Known`
+...
+73 | fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&s) }
+   |                                                 ^^^^ which one is meant is not known
+help: write a fully qualified call naming the receiver type and the intended trait application
+

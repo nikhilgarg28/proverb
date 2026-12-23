@@ -49,6 +49,7 @@ pub struct Asset<C: ?Discard + Charter> {
 // trusted functions below. Dropping one gives up the claim, which is safe
 // (RFC 0080 D25).
 #[derive(Phantom)]
+#[attr(Lang { item: "share" })]
 pub struct Share<C: ?Discard + Charter, asset: Asset<C>, stake: C> {
     _seal: (),
 }

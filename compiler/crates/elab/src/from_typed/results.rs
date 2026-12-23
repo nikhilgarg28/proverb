@@ -188,7 +188,8 @@ impl Types<'_> {
             Some(Split { tuple: None, .. }) => Some(0),
         };
         let parts = match layout {
-            None => 1,
+            // several named parts are a tuple of them, one is itself
+            None => f.result_parts.len().max(1),
             Some(Split {
                 tuple: Some((ty, _)),
                 ..
@@ -528,10 +529,11 @@ impl Body<'_> {
             return Ok(());
         }
         // the parts' types: the callee's declared result's where only its
-        // declaration gives them ([`Self::dependent_call`]), else the
+        // declaration gives them ([`Types::has_open_part`]), else the
         // pattern's
+        let open = data.iter().any(|p| self.tys.has_open_part(p.ty));
         let declared = match &e.kind {
-            t::ExprKind::Call { callee, .. } if self.dependent_call(e) => {
+            t::ExprKind::Call { callee, .. } if open && self.dependent_call(e) => {
                 Some(self.dependent_result(e.node, callee, &r)?)
             }
             _ => None,
@@ -635,14 +637,7 @@ impl Body<'_> {
         if t::is_evidence(&self.tys.d.tys, part.ty) {
             return self.bind_output(local, e);
         }
-        let x = self.local(local);
-        let ty = self.body_ty(part.node, part.ty)?;
-        let r = self.rval_with_result(e, None)?;
-        if !self.ended() {
-            self.declare(x.clone(), ty);
-            self.write_at(e.node, c::Place::Loc { x }, r);
-        }
-        Ok(())
+        self.bind_parts(pat.node, &[part], None, e)
     }
 
     /// `let r = f(..)` where `f`'s result begins with logical results that
@@ -671,9 +666,9 @@ impl Body<'_> {
         };
         let checked: Vec<usize> = (k..elems.len()).filter(|i| proofs.contains(i)).collect();
         let data: Vec<usize> = (k..elems.len()).filter(|i| !proofs.contains(i)).collect();
-        // as `let (a, .., r) = f(..)` takes it apart: one run-time part, or
-        // several with one proof about them
-        if data.is_empty() || checked.len() > 1 || (data.len() > 1 && checked.is_empty()) {
+        // as `let (a, .., r) = f(..)` takes it apart: run-time parts and at
+        // most one proof about them
+        if data.is_empty() || checked.len() > 1 {
             return unsupported(node, "a dependent result of this shape bound as one value");
         }
         let proof = checked.first().map(|_| self.fresh("given"));

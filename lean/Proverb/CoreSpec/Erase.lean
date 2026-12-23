@@ -76,8 +76,9 @@ inductive RTy where
   associated type. -/
   | table (trait : String)
   /-- A type record, a type argument's witness in the shared ABI: its size,
-  its alignment, its drop `fn(*u8 record, *u8 value)` and the records of `n`
-  type arguments (issues/witness-table-dictionaries.md, R1). -/
+  its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is one
+  pointer (`IOperand.isPointer`) and the records of `n` type arguments
+  (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
   deriving BEq, Inhabited
 
@@ -232,6 +233,9 @@ inductive IOperand where
   | sizeOf (t : IType)
   /-- The alignment in bytes of a concrete type, a `u64`. -/
   | alignOf (t : IType)
+  /-- Whether a value of a concrete type is one pointer and nothing else
+  (`CoreSpec.Layout.isPointer`), a `bool`. -/
+  | isPointer (t : IType)
   deriving Inhabited
 
 inductive IArg where
@@ -293,6 +297,8 @@ inductive IValue where
   | emptyPtr
   | tryAlloc (size align : IOperand)
   | isNull (ptr : IOperand)
+  /-- The null pointer, which no source `Ptr` is (`types.ptr`). -/
+  | nullPtr
   /-- A pointer as a pointer of another type. -/
   | pointerCast (o : IOperand) (t : IType)
   deriving Inhabited
@@ -335,6 +341,8 @@ structure IFunction where
 structure IProgram where
   /-- The width in bits of the target's pointers and `usize`. -/
   word : Nat := 64
+  /-- How the target aligns scalars. -/
+  scalarAlign : Kernel.ScalarAlign := {}
   /-- The runtime statics in declaration order: name, storage, initializer. -/
   statics : List (String × IType × List IOperand)
   structs : List (String × List (String × IType))
@@ -494,6 +502,15 @@ structure Instance where
   key : String
   kind : Kind := .inst
 
+/-- An enum that is one pointer and has no tag at some type arguments. -/
+structure Nullable where
+  /-- Whether it is, at this body's. -/
+  holds : IOperand
+  /-- If so, the variant stored as the null pointer, and the other. -/
+  null : IOperand
+  other : IOperand
+  deriving Inhabited
+
 /-- The layout of a dynamic type, as operands computed on entry. -/
 structure DynLayout where
   size : IOperand
@@ -502,6 +519,8 @@ structure DynLayout where
   fields : List (Option IOperand) := []
   /-- The offsets of each variant's payload fields, for an enum. -/
   variants : List (List (Option IOperand)) := []
+  /-- When and how an enum has no tag (`CoreSpec.Layout.nullVariant`). -/
+  nullable : Option Nullable := none
   deriving Inhabited
 
 /-- The state of a shared body (`body/shared.rs`). -/
@@ -524,6 +543,9 @@ structure Shared where
   prologue : Array IStmt := #[]
   /-- The layouts computed so far, by `tyKey`. -/
   layouts : List (String × DynLayout) := []
+  /-- Whether each dynamic type asked about so far is one pointer, by
+  `tyKey`: a `bool`, or none for one that never is. -/
+  pointers : List (String × Option IOperand) := []
   /-- The runtime result of a body whose result is concrete. -/
   result : RTy
 
@@ -1079,7 +1101,8 @@ partial def itype : RTy → RM (Option IType)
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       for a in (← liftM (traitDecl P I)).assocs do
         let word := wordIType (← get).word
-        fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop)]
+        fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop),
+          (s!"{a}.pointer", .bool)]
       setStruct name fields
     pure (some (.struct name))
   | t@(.record n) => do
@@ -1088,7 +1111,7 @@ partial def itype : RTy → RM (Option IType)
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       let word := wordIType (← get).word
-      let mut fields := [("size", word), ("align", word), ("drop", drop)]
+      let mut fields := [("size", word), ("align", word), ("drop", drop), ("pointer", .bool)]
       if n > 0 then fields := fields ++ [("args", ← needed (← itype (.array bytePtr n)))]
       setStruct name fields
     pure (some (.struct name))
@@ -1134,6 +1157,23 @@ def maxE (a b : IOperand) : FxM IOperand := do
   entry (.ite (.read ⟨less, []⟩) (.assign ⟨t, []⟩ (.use b)) (.assign ⟨t, []⟩ (.use a)))
   pure (.read ⟨t, []⟩)
 
+/-- `yes` where `c` holds and `no` elsewhere, set on entry. -/
+def selectE (c yes no : IOperand) (rt : RTy) : FxM IOperand := do
+  let t ← temp rt
+  entry (.ite c (.assign ⟨t, []⟩ (.use yes)) (.assign ⟨t, []⟩ (.use no)))
+  pure (.read ⟨t, []⟩)
+
+/-- `a` where `size` is `n`, and false elsewhere. -/
+def whenSize (size n a : IOperand) : FxM IOperand := do
+  let is ← temp .bool
+  entry (.assign ⟨is, []⟩ (.prim .eq .checked size n))
+  selectE (.read ⟨is, []⟩) a (.bool false) .bool
+
+/-- `a` or `b`. -/
+def eitherE : Option IOperand → Option IOperand → FxM (Option IOperand)
+  | some a, some b => do pure (some (← selectE a (.bool true) b .bool))
+  | a, b => pure (a.or b)
+
 /-- The IR type of a runtime type, kept for the program's type table. -/
 def typeOf (rt : RTy) : FxM IType := do
   modify fun fx => { fx with used := fx.used.push rt }
@@ -1147,7 +1187,7 @@ def layoutOf (t : Kernel.Ty) : FxM (Option DynLayout) := do
 
 /-- The member table of the bound `I` of the type parameter `p`, and the
 position in it of the entries of its associated type `name`: its size, its
-alignment and the drop entry of its record. -/
+alignment, the drop entry of its record and whether it is one pointer. -/
 def assocEntry (p I name : String) (args : List Kernel.Ty) : FxM (Nat × Nat) := do
   let some table := (← sh).tables.lookup (p, I, args)
     | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
@@ -1155,9 +1195,91 @@ def assocEntry (p I name : String) (args : List Kernel.Ty) : FxM (Nat × Nat) :=
   let d ← liftM (traitDecl P I)
   let some i := d.assocs.findIdx? (· == name)
     | throw (EraseError.of (unsupported "an associated type its trait does not declare"))
-  pure (table, members.length + 3 * i)
+  pure (table, members.length + 4 * i)
+
+/-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
+def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
+  let t ← temp rt
+  entry (.assign ⟨t, []⟩ (.use (.read p)))
+  pure (.read ⟨t, []⟩)
+
+/-- The type record at the byte pointer `r`: its place's path. -/
+def entryRecord (r : IOperand) : FxM Nat := do
+  let rp ← temp (.ptr (.record 0))
+  let it ← typeOf P (.ptr (.record 0))
+  entry (.assign ⟨rp, []⟩ (.pointerCast r it))
+  pure rp
+
+/-- Whether a value of the type has a runtime form, whatever its size. -/
+def hasForm (t : Kernel.Ty) : FxM Bool := do
+  if ← isDyn t then pure true else pure (← rtyM P t).isRuntime
 
 mutual
+
+/-- Whether a value of the type is one pointer and nothing else
+(`CoreSpec.Layout.isPointer`). -/
+partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
+  if !(← isDyn t) then
+    let rt ← rtyM P t
+    if !rt.isRuntime then return none
+    return some (.isPointer (← typeOf P rt))
+  if let some f := (← sh).pointers.lookup (tyKey t) then return f
+  let f ← match t with
+    | .param n => do
+      let some r := (← sh).records.lookup n
+        | throw (EraseError.of (unsupported "a type parameter of another function"))
+      let rp ← entryRecord P (.read ⟨r, []⟩)
+      some <$> entryRead ⟨rp, [.deref, .field 3]⟩ .bool
+    | .assoc I name (.param p :: args) _ => do
+      let (table, off) ← assocEntry P p I name args
+      some <$> entryRead ⟨table, [.deref, .field (off + 3)]⟩ .bool
+    | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
+    | .ptr _ => pure (some (.bool true))
+    | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
+    | .named n _ _ =>
+      if P.structs.any (·.name == n) then do
+        let fs ← liftM (structFields P t)
+        solePointer (fs.map (·.2)) (Prod.fst <$> witness t)
+      else pure none
+    | _ => pure none
+  modifySh fun s => { s with pointers := s.pointers ++ [(tyKey t, f)] }
+  pure f
+
+/-- Whether fields of these types, of this size together, are one pointer
+and nothing else: one of them is, and the others have no bytes. -/
+partial def solePointer (ts : List Kernel.Ty) (size : FxM IOperand) : FxM (Option IOperand) := do
+  let ts ← ts.filterM (hasForm P)
+  let mut any := none
+  for t in ts do
+    any ← eitherE any (← pointer t)
+  let some one := any | return none
+  if ts.length ≤ 1 then return some one
+  let size ← size
+  let word ← typeOf P bytePtr
+  some <$> whenSize size (.sizeOf word) one
+
+/-- When an enum with these payloads, of these sizes, has no tag: one
+payload has no bytes and the other is one pointer. -/
+partial def nullable : List (List Kernel.Ty × IOperand) → FxM (Option Nullable)
+  | [a, b] => do
+    let emptyBeside (empty other : List Kernel.Ty × IOperand) : FxM (Option IOperand) := do
+      let some p ← solePointer other.1 (pure other.2) | return none
+      if ← empty.1.anyM (hasForm P) then some <$> whenSize empty.2 (← wordC 0) p
+      else return some p
+    let first ← emptyBeside a b
+    let second ← emptyBeside b a
+    let u32t : RTy := .int 32 false
+    let (null, other) ← match first, second with
+      | none, none => return none
+      | some _, none => pure (IOperand.u32 0, IOperand.u32 1)
+      | none, some _ => pure (IOperand.u32 1, IOperand.u32 0)
+      | some f, some _ => do
+        let null ← selectE f (.u32 0) (.u32 1) u32t
+        let other ← selectE f (.u32 1) (.u32 0) u32t
+        pure (null, other)
+    let some holds ← eitherE first second | return none
+    return some { holds, null, other }
+  | _ => pure none
 
 /-- The size and alignment of a type: constants for a concrete one. -/
 partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
@@ -1212,8 +1334,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         let fs ← liftM (structFields P t)
         tupleLayout (fs.map (·.2))
       else if P.enums.any (·.name == n) then do
+        let types := (← liftM (enumVariants P t)).map (·.2)
         let mut payloads := []
-        for (_, ts) in ← liftM (enumVariants P t) do
+        for ts in types do
           payloads := payloads ++ [← tupleLayout ts]
         let mut unionSize ← wordC 0
         let mut unionAlign ← wordC 1
@@ -1236,6 +1359,15 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         entry (.ite (.read ⟨empty, []⟩)
           (.block [.assign ⟨size, []⟩ (.use (← wordC 4)), .assign ⟨al, []⟩ (.use (← wordC 4))])
           (.block [.assign ⟨size, []⟩ (.use filled), .assign ⟨al, []⟩ (.use align)]))
+        let nullable ← nullable (types.zip (payloads.map (·.size)))
+        let (size, align, start) ← match nullable with
+          | none => pure (IOperand.read ⟨size, []⟩, IOperand.read ⟨al, []⟩, start)
+          | some n => do
+            let it ← typeOf P bytePtr
+            let size ← selectE n.holds (.sizeOf it) (.read ⟨size, []⟩) (← wordR)
+            let align ← selectE n.holds (.alignOf it) (.read ⟨al, []⟩) (← wordR)
+            let start ← selectE n.holds (← wordC 0) start (← wordR)
+            pure (size, align, start)
         let mut variants := []
         for p in payloads do
           let mut offs := []
@@ -1244,7 +1376,7 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
               | some off => do pure (some (← addE off start))
               | none => pure none]
           variants := variants ++ [offs]
-        pure { size := .read ⟨size, []⟩, align := .read ⟨al, []⟩, variants }
+        pure { size, align, variants, nullable }
       else throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
     | _ => throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
   modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
@@ -1339,12 +1471,6 @@ def entryTable (b : Kernel.Bound) (u : Kernel.Ty) : FxM IOperand := do
       pure (IValue.address ⟨.static ((Table.members b).staticName rt), []⟩)
   entryByteCast P v (.table b.trait)
 
-/-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
-def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
-  let t ← temp rt
-  entry (.assign ⟨t, []⟩ (.use (.read p)))
-  pure (.read ⟨t, []⟩)
-
 /-- The drop entry of the record of the dynamic type `t`, not a type
 parameter: none for a plain type; an associated type's from its bound's
 member table; for a struct, enum or tuple, the shared glue of its
@@ -1368,9 +1494,7 @@ def recordDropDyn (t : Kernel.Ty) : FxM IOperand := do
 /-- The size and alignment of type parameter `p`, loaded on entry from its
 record, the byte pointer in `r`. -/
 def loadWitness (p : String) (r : Nat) : FxM Unit := do
-  let rp ← temp (.ptr (.record 0))
-  let it ← typeOf P (.ptr (.record 0))
-  entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨r, []⟩) it))
+  let rp ← entryRecord P (.read ⟨r, []⟩)
   let size ← entryU64 (.use (.read ⟨rp, [.deref, .field 0]⟩))
   let align ← entryU64 (.use (.read ⟨rp, [.deref, .field 1]⟩))
   modifySh fun s => { s with params := s.params ++ [(p, size, align)] }
@@ -1405,12 +1529,14 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
         for b in boundRefs P p do
           recs := recs ++ [← entryTable P (boundAt P b s) u]
       let drop ← recordDropDyn P t
+      let one := (← pointer P t).getD (.bool false)
       let n := recs.length
       let rec ← temp (.record n)
       entry (.assign ⟨rec, [.field 0]⟩ (.use size))
       entry (.assign ⟨rec, [.field 1]⟩ (.use align))
       entry (.assign ⟨rec, [.field 2]⟩ (.use drop))
-      if n > 0 then entry (.assign ⟨rec, [.field 3]⟩ (.array recs))
+      entry (.assign ⟨rec, [.field 3]⟩ (.use one))
+      if n > 0 then entry (.assign ⟨rec, [.field 4]⟩ (.array recs))
       entryByteCast P (.address ⟨rec, []⟩) (.record n)
   modifySh fun s => { s with built := s.built ++ [(tyKey t, o)] }
   pure o
@@ -1491,13 +1617,35 @@ def dynPayloadField (l : Nat) (t : Kernel.Ty) (v j : Nat) : LM PlaceL := do
   | none => pure (.erased ft)
   | some off => dynPart P l off ft
 
-/-- The tag of the dynamic enum whose address is in `l`, read into a
-temporary. -/
-def dynTag (l : Nat) : LM Nat := do
+/-- The variant of the dynamic enum whose address is in `l`, read into a
+temporary: its tag or, where it has none, whether it is the null pointer. -/
+def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
   let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-  let tag ← liftM (temp (.int 32 false))
-  emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
-  pure tag
+  let v ← liftM (temp (.int 32 false))
+  let set := fun o => IStmt.assign ⟨v, []⟩ (.use o)
+  let tag := set (.read ⟨tagPtr, [.deref]⟩)
+  match ly.nullable with
+  | none => emit tag
+  | some n => do
+    let pointer ← offsetL l (← liftM (wordC 0)) bytePtr
+    let isNull ← liftM (temp .bool)
+    emit (.ite n.holds
+      (.block [.assign ⟨isNull, []⟩ (.isNull (.read ⟨pointer, [.deref]⟩)),
+        .ite (.read ⟨isNull, []⟩) (set n.null) (set n.other)])
+      tag)
+  pure v
+
+/-- Say that the dynamic enum whose address is in `l` holds variant `v`,
+whose payload is written after: by its tag or, where it has none, by the
+null pointer, which the payload of the other variant replaces. -/
+def writeTag (l : Nat) (ly : DynLayout) (v : Nat) : LM Unit := do
+  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
+  let tag := IStmt.assign ⟨tagPtr, [.deref]⟩ (.use (.u32 v))
+  match ly.nullable with
+  | none => emit tag
+  | some n => do
+    let pointer ← offsetL l (← liftM (wordC 0)) bytePtr
+    emit (.ite n.holds (.assign ⟨pointer, [.deref]⟩ .nullPtr) tag)
 
 /-- The arms of a case on `tag`, which are exhaustive (`core.check.case`):
 the last is the `else` of a test of each other's tag. -/
@@ -2320,12 +2468,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
       let fs ← liftE (structFields P t)
       return .block (← dropParts P x (fs.map (·.2)) ly.fields)
     let vs ← liftE (enumVariants P t)
-    let head : LM Nat := do
-      let tagPtr ← offsetL x (← liftM (wordC 0)) (.int 32 false)
-      let tag ← liftM (temp (.int 32 false))
-      emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
-      pure tag
-    let (tag, pre) ← liftM (head.run #[])
+    let (tag, pre) ← liftM ((dynTag x ly).run #[])
     let mut arms := []
     for ((_, ts), vi) in vs.zipIdx do
       arms := arms ++ [(vi, IStmt.block (← dropParts P x ts ly.variants[vi]!))]
@@ -2646,10 +2789,8 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let union := match t with
       | .named n _ _ => P.enums.any fun d => d.name == n && d.union
       | _ => false
-    unless union do
-      let tag ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-      emit (.assign ⟨tag, [.deref]⟩ (.use (.u32 vi)))
     let ly ← liftM (layout P t)
+    unless union do writeTag l ly vi
     for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o
   | .tuple elems .. => do
@@ -3078,7 +3219,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     LM Unit := do
   let vs ← liftE (enumVariants P t)
   let ly ← liftM (layout P t)
-  let tag ← dynTag l
+  let tag ← dynTag l ly
   let saved ← names
   let mut lowered := []
   for ((v, xs, body), i) in arms.zipIdx do
@@ -3105,7 +3246,7 @@ reaching the payload through `p` (`core.syntax.case-place`). -/
 partial def casePlaceDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Stmt KTm KTy)) :
     LM Unit := do
   let vs ← liftE (enumVariants P t)
-  let tag ← dynTag l
+  let tag ← dynTag l (← liftM (layout P t))
   let saved ← names
   let mut lowered := []
   for ((v, body), i) in arms.zipIdx do
@@ -3290,7 +3431,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
     entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     for (p, i) in names.zipIdx do
       let r ← newLocal s!"{p}.record" bytePtr
-      entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 3, .element (.literal i)]⟩)))
+      entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 4, .element (.literal i)]⟩)))
       modifySh fun s => { s with records := s.records ++ [(p, r)] }
       loadWitness P p r
     -- The member tables of the declared bounds, after the records.
@@ -3298,7 +3439,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
       let tp : RTy := .ptr (.table b.trait)
       let tid ← typeOf P tp
       let l ← newLocal s!"{p}.{b.trait}" tp
-      let ent ← entryRead ⟨rp, [.deref, .field 3, .element (.literal (n + j))]⟩ bytePtr
+      let ent ← entryRead ⟨rp, [.deref, .field 4, .element (.literal (n + j))]⟩ bytePtr
       entry (.assign ⟨l, []⟩ (.pointerCast ent tid))
       modifySh fun s => { s with tables := s.tables ++ [((p, b.trait, b.args), l)] }
     let (work, pre) ← (glueDyn P x t).run #[]
@@ -3608,8 +3749,9 @@ def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Instance :=
 /-- Every runtime function with no type parameters, and every instance
 they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
-def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
-    (word : Nat := 64) : Except EraseError IProgram := do
+def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
+    Except EraseError IProgram := do
+  let word := P.usize
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty || hasOpenLength sig then continue
@@ -3686,12 +3828,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
   for (name, k, t, entries) in tables do
     let conv : RM (IType × List IOperand) := do
       let .members b := k | do
-        -- `{ size, align, drop }` (`RTy.record 0`).
+        -- `{ size, align, drop, pointer }` (`RTy.record 0`).
         let ty ← needed (← itype P (.record 0))
-        let (size, align) := match ← itype P (← liftM (rty P t)) with
-          | some it => (IOperand.sizeOf it, IOperand.alignOf it)
-          | none => (usizeC word 0, usizeC word 1)
-        pure (ty, [size, align, .function entries[0]!])
+        let (size, align, pointer) := match ← itype P (← liftM (rty P t)) with
+          | some it => (IOperand.sizeOf it, IOperand.alignOf it, IOperand.isPointer it)
+          | none => (usizeC word 0, usizeC word 1, .bool false)
+        pure (ty, [size, align, .function entries[0]!, pointer])
       let I := b.trait
       let ty ← needed (← itype P (.table I))
       let assocs := (← liftM (traitDecl P I)).assocs
@@ -3700,14 +3842,14 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
       for (a, drop) in assocs.zip (entries.drop members) do
         let aty := normTy P (.assoc I a (t :: b.args) [])
         match ← itype P (← liftM (rty P aty)) with
-        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop]
-        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop]
+        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop, .isPointer it]
+        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop, .bool false]
       pure (ty, init)
     let ((ty, init), r) ← conv.run reg
     reg := r
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { word, statics, structs := byName reg.structs, enums := byName reg.enums
+  pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
@@ -3755,6 +3897,7 @@ def IOperand.json : IOperand → Json
   | .unit => "unit"
   | .sizeOf t => tagged "sizeOf" t.json
   | .alignOf t => tagged "alignOf" t.json
+  | .isPointer t => tagged "isPointer" t.json
 
 def IArg.json : IArg → Json
   | .value o => tagged "value" o.json
@@ -3787,6 +3930,7 @@ def IValue.json : IValue → Json
   | .emptyPtr => "emptyPtr"
   | .tryAlloc n a => tagged "tryAlloc" (arr [n.json, a.json])
   | .isNull p => tagged "isNull" p.json
+  | .nullPtr => "nullPtr"
   | .pointerCast o t => tagged "pointerCast" (arr [o.json, t.json])
 
 partial def IStmt.json : IStmt → Json

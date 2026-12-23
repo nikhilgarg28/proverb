@@ -436,48 +436,48 @@ foundation/corp/corp.prvb:
   1264:17 v: View
   1265:21 rest: <K as Corp>::Stake
   1267:33 l: Loc
-  1283:13 a: Fresh<at, n, al, from>, held by `&`
-  1283:23 b: Fresh<at, n, al, from>, held by `&`
-  1324:5 x: <K as Corp>::Stake
-  1325:5 a: Loc
-  1326:5 v: Snap<T>
-  1327:5 cp: bool
-  1328:5 frame: <K as Corp>::Stake
-  1329:5 ok: @(..)
-  1331:9 access: @(..)
-  1332:17 m: Mem
-  1333:21 rest: <K as Corp>::Stake
-  1345:10 m: Mem
-  1345:19 rest: <K as Corp>::Stake
-  1346:13 h: @(..)
-  1356:17 prior: @(..)
-  1447:3 x: Snap<G>
-  1447:15 i: I
-  1447:21 a: Loc
-  1447:29 old: Snap<T>
-  1447:43 next: Snap<T> -> Snap<G>
-  1448:13 v: Snap<T>
-  1459:3 x: Snap<G>
-  1459:15 i: I
-  1459:21 a: Loc
-  1459:29 v: Snap<T>
-  1521:5 x: Snap<G>
-  1522:5 i: I
-  1523:5 a: Loc
-  1524:5 v: Snap<T>
-  1525:5 ok: @(..)
-  1538:5 x: Snap<G>
-  1539:5 i: I
-  1540:5 a: Loc
-  1541:5 old: Snap<T>
-  1542:5 next: Snap<T> -> Snap<G>
-  1543:5 good: @(..)
-  1543:21 v: Snap<T>
-  1544:5 ok: @(..)
-  1545:17 v: Snap<T>
-  1551:6 v: Snap<T>
-  1552:13 g: @(..)
-  1553:13 w: @(..)
+  1284:13 a: Fresh<at, n, al, from>, held by `&`
+  1284:23 b: Fresh<at, n, al, from>, held by `&`
+  1325:5 x: <K as Corp>::Stake
+  1326:5 a: Loc
+  1327:5 v: Snap<T>
+  1328:5 cp: bool
+  1329:5 frame: <K as Corp>::Stake
+  1330:5 ok: @(..)
+  1332:9 access: @(..)
+  1333:17 m: Mem
+  1334:21 rest: <K as Corp>::Stake
+  1346:10 m: Mem
+  1346:19 rest: <K as Corp>::Stake
+  1347:13 h: @(..)
+  1357:17 prior: @(..)
+  1448:3 x: Snap<G>
+  1448:15 i: I
+  1448:21 a: Loc
+  1448:29 old: Snap<T>
+  1448:43 next: Snap<T> -> Snap<G>
+  1449:13 v: Snap<T>
+  1460:3 x: Snap<G>
+  1460:15 i: I
+  1460:21 a: Loc
+  1460:29 v: Snap<T>
+  1522:5 x: Snap<G>
+  1523:5 i: I
+  1524:5 a: Loc
+  1525:5 v: Snap<T>
+  1526:5 ok: @(..)
+  1539:5 x: Snap<G>
+  1540:5 i: I
+  1541:5 a: Loc
+  1542:5 old: Snap<T>
+  1543:5 next: Snap<T> -> Snap<G>
+  1544:5 good: @(..)
+  1544:21 v: Snap<T>
+  1545:5 ok: @(..)
+  1546:17 v: Snap<T>
+  1552:6 v: Snap<T>
+  1553:13 g: @(..)
+  1554:13 w: @(..)
 foundation/logical/mod.prvb:
   27:20 a: Nat
   27:28 b: Nat
@@ -1870,8 +1870,8 @@ foundation/option/option.prvb:
 foundation/perm/perm.prvb:
   15:13 a: (), held by `&`
   15:23 b: (), held by `&`
-  57:13 a: Share<C, asset, stake>, held by `&`
-  57:23 b: Share<C, asset, stake>, held by `&`
+  58:13 a: Share<C, asset, stake>, held by `&`
+  58:23 b: Share<C, asset, stake>, held by `&`
 foundation/logical/tuple.prvb:
   10:20 a: ()
   10:29 b: ()

@@ -1372,11 +1372,39 @@ inductive BoundDecl where
   | trait (d : TraitDecl)
   deriving Inhabited
 
+/-- The alignments in bytes that differ between targets: a 64-bit integer's,
+a 128-bit integer's and a 64-bit float's, as the target's C compiler places
+them (`mach.value`). Every other scalar is aligned to its size. -/
+structure ScalarAlign where
+  u64 : Nat := 8
+  u128 : Nat := 16
+  f64 : Nat := 8
+  deriving BEq, Repr
+
+instance : Inhabited ScalarAlign := ⟨{}⟩
+
+/-- The alignment of an integer of `w` bits. -/
+def ScalarAlign.int (a : ScalarAlign) (w : Nat) : Nat :=
+  if w == 64 then a.u64 else if w == 128 then a.u128 else w / 8
+
+/-- The alignment of a float of `w` bits. -/
+def ScalarAlign.float (a : ScalarAlign) (w : Nat) : Nat :=
+  if w == 64 then a.f64 else w / 8
+
+/-- Each alignment is a power of two and at most the scalar's size, so that
+it divides the size. A `usize` is aligned as a pointer, and the run-time
+program has one type for it and the integer of its width. -/
+def ScalarAlign.valid (a : ScalarAlign) (pointerWidth : Nat) : Bool :=
+  let fits (align size : Nat) := align.isPowerOfTwo && align ≤ size
+  fits a.u64 8 && fits a.u128 16 && fits a.f64 8 && a.int pointerWidth == pointerWidth / 8
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
   /-- A missing header denotes the original 64-bit corpus. -/
   pointerWidth? : Option Nat := none
+  /-- How the target aligns scalars. -/
+  scalarAlign : ScalarAlign := {}
   /-- The standard library's declarations bound to the prelude's by
   language item (`core.check.bound`): each prelude inductive's name, with
   the library's declaration of it as elaboration lowered it. -/
@@ -2061,9 +2089,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     if n.startsWith ownLen then some (n.drop ownLen.length).toString else none
   let max : KTm := .nat P.maxSize
   let zero : KTm := .app (c "Layout.zero") max
-  let scalar (k : Nat) : KTm := apps (c "Layout.scalar") [max, .nat k]
-  let word := Nat.log2 (P.usize / 8)
-  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0]
+  -- of a size and alignment in bytes; both are powers of two
+  let scalar (size align : Nat) : KTm :=
+    if size == align then apps (c "Layout.scalar") [max, .nat (Nat.log2 size)]
+    else apps (c "Layout.make") [max, .nat (Nat.log2 align), .nat (size / align)]
+  let word := scalar (P.usize / 8) (P.usize / 8)
+  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
   -- a struct's fields in order; a logical one takes no bytes
   let struct (ts : List KTm) : KTm :=
@@ -2082,12 +2113,13 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
       | some args => .var (layoutName (assocName a (boundKey P a I args) N))
       | none => unknown
     | .assoc .. => unknown
-    | .int w _ _ => scalar (Nat.log2 ((if w == 0 then P.usize else w) / 8))
-    | .float w => scalar (Nat.log2 (w / 8))
-    | .bool => scalar 0
-    | .char => scalar 2
-    | .ptr _ | .fnPtr .. | .externFn .. => scalar word
-    | .slice _ | .str => struct [scalar word, scalar word]
+    | .int w _ size => if w == 0 || size then word else scalar (w / 8) (P.scalarAlign.int w)
+    | .float w => scalar (w / 8) (P.scalarAlign.float w)
+    | .bool => scalar 1 1
+    | .char => scalar 4 4
+    | .ptr _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
+    | .fnPtr .. | .externFn .. => word
+    | .slice _ | .str => struct [word, word]
     | .never | .logical _ => zero
     | .array t (.lit n) => apps (c "Layout.array") [max, go (depth - 1) t, lenTm (.lit n)]
     | .array t (.param n) =>
@@ -2105,7 +2137,10 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         if isPhantomF P 64 T then zero else
         let variants := d.variants.map fun v => struct (all (v.2.map fun t => t.subst (σ d.typeParams) id id))
         let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
-        if d.union then whole parts else apps (c "Layout.tagged") [max, parts]
+        if d.union then whole parts else
+        match variants with
+        | [a, b] => apps (c "Layout.either") [max, a, b]
+        | _ => apps (c "Layout.tagged") [max, parts]
       | none, none => unknown
     | .any bs _ body =>
       if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then
@@ -4080,6 +4115,8 @@ functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
   unless P.usize == 32 || P.usize == 64 do
     throw { rule := "core.syntax.decls", detail := "unsupported pointer width" }
+  unless P.scalarAlign.valid P.usize do
+    throw { rule := "core.syntax.decls", detail := "unsupported scalar alignment" }
   -- A lookup must have one answer, independent of serialization order.
   let mut seen : Std.HashSet String := {}
   for (name, _) in P.sigs do

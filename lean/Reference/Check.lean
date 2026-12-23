@@ -3936,17 +3936,16 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unknownArgs n
               return .error
           let (own,legacy) := match receiver with
-            | .adt key _ => (((w.methods[key]?).getD #[]), #[])
+            | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
           let candidates ← concreteMembers receiver (f.text last) own legacy true
-          let here := (← read).fi
-          let candidates := match receiver with
-            | .adt .. => preferInherent w here true candidates
-            | _ => candidates
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp #[receiver]
+          if candidates.isEmpty && unknownTraitMaySupply w receiver then
+            unknownArgs n
+            return .unknown
           if candidates.size != 1 then
             report (if candidates.isEmpty then "P0203" else "P0219") last
             unknownArgs n
@@ -3978,11 +3977,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unsupported "integer conversion method declarations await the conversion/generic work"
               unknownArgs n
               return .unknown
+            if !["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
+              report "P0203" last
+              unknownArgs n
+              return .error
         let owner ← match ← nameOf toks[toks.size - 2]! with
-          | .item key =>
-            -- The method table is keyed by the type representation, while
-            -- resolution gives us the declaration behind this path.
-            pure (some (if isLang w (.item key) "share" then "Share" else key))
+          | .item key => pure (some key)
           | .selfType => match (← read).sig.owner with
             | some (.adt k _) => pure (some k)
             | _ => pure none
@@ -3996,7 +3996,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           -- a member of a trait the type implements
           if let some a := w.adts[key]? then
             let receiver := Ty.adt key (← a.generics.toList.mapM fun _ => fresh)
-            let candidates ← concreteMembers receiver name #[] #[]
+            let candidates ← concreteMembers receiver name #[] ((w.ifaceMethods[key]?).getD #[])
             if candidates.size == 1 then
               return ← associatedConcreteCall n last receiver candidates[0]! exp
             if let some i := oneTraitMember w candidates then
@@ -4022,7 +4022,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                     let v := name.drop 8
                     a.variants.any (·.1 == v) || (a.kind == "StructItem" && v == a.name)
                   else false))
-              if !sizeMember && !["lend", "lend_mut", "acquire", "release"].contains name then
+              if !sizeMember && !unknownTraitMaySupply w receiver &&
+                  !["lend", "lend_mut", "acquire", "release"].contains name then
                 report "P0203" last
                 unknownArgs n
                 return .error
@@ -4112,14 +4113,22 @@ none, trait methods take precedence over inaccessible inherent ones
 without a receiver. -/
 partial def preferInherent (w : World) (fi : Nat) (associated : Bool)
     (cands : Array (Nat × Option Nat)) : Array (Nat × Option Nat) :=
-  let inherent := fun (c : Nat × Option Nat) =>
-    c.2.isNone && (w.fns[c.1]!.owner.isSome && w.fns[c.1]!.implementedTrait.isNone)
+  let inherent := fun (c : Nat × Option Nat) => c.2.isNone && !w.fns[c.1]!.implementsTrait
   let visibleInherent := fun (c : Nat × Option Nat) =>
     let sig := w.fns[c.1]!
     inherent c && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
   if cands.any visibleInherent then cands.filter visibleInherent
   else if cands.any (!inherent ·) then cands.filter (!inherent ·)
   else cands
+
+/-- An implementation of a trait that the program does not have may supply
+any member, by a default body that nothing shows. The trait's name is the
+mistake, and a call of such a member is not a second one. -/
+partial def unknownTraitMaySupply (w : World) (receiver : Ty) : Bool :=
+  match receiver with
+  | .adt key _ => ((w.ifaceReceivers[key]?).getD #[]).any fun (h, members) =>
+      members.isNone && receiverMayMatch w h receiver
+  | _ => false
 
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
@@ -4131,7 +4140,8 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   let mut out := #[]
   for i in own ++ legacy do
     let sig := w.fns[i]!
-    if sig.implementedTrait.any w.traitMembers.contains then continue
+    -- the trait's own declaration, below, stands for these
+    if sig.implementedTrait.isSome then continue
     if sig.name == name && sig.owner.all (fun h => receiverMayMatch w h actual) then
       out := out.push (i,none)
   for j in [:w.instances.size] do
@@ -4139,13 +4149,7 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     if !receiverMayMatch w inst.application.receiver actual then continue
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
       if w.fns[i]!.name == name then out := out.push (i,some j)
-  let fi := (← read).fi
-  let ownVisible := out.filter fun (i, j) =>
-    let sig := w.fns[i]!
-    j.isNone && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
-  if !ownVisible.isEmpty then return ownVisible
-  let traits := out.filter (·.2.isSome)
-  return if traits.isEmpty then out else traits
+  return preferInherent w (← read).fi associated out
 
 /-- A type path fixes the implementation receiver without supplying a value
 receiver; any `self` parameter remains an explicit first call argument. -/
@@ -4319,7 +4323,6 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let actual ← zonk rt
     let candidates ← concreteMembers actual name
       ((w.methods[a.key]?).getD #[]) ((w.ifaceMethods[a.key]?).getD #[])
-    let candidates := preferInherent w (← read).fi false candidates
     if let some i := oneTraitMember w candidates then
       return ← concreteCall n recv rt (i, none) exp
     if candidates.size > 1 then
@@ -4333,6 +4336,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       if ["lend", "lend_mut", "acquire", "release"].contains name then
         unsupported "universal place-method signatures are not represented"
         return .unknown
+      if unknownTraitMaySupply w actual then return .unknown
       if ((w.ifaceReceivers[a.key]?).getD #[]).any (fun (h,members) =>
           receiverMayMatch w h actual && members.all (·.contains name)) then
         unsupported "applicable trait default/member dispatch is not compared yet"
@@ -5372,7 +5376,7 @@ def unusedLocals : B Unit := do
   let tf := w.files[s.file]!
   if tf.standard then return
   let f := tf.src
-  let fixed := s.traitOwner.isSome || s.implementedTrait.isSome
+  let fixed := s.traitOwner.isSome || s.implementsTrait
   let mut used : Std.HashSet Nat := {}
   for tok in [s.node:f.elems[s.node]!.next] do
     if let some (.loc d _) := tf.names[tok]? then
@@ -5434,6 +5438,17 @@ partial def impliedWhereBounds : B Unit := do
       else implied := implied.push app
   modify fun st => { st with implied }
 
+/-- The first place of a result that has both places and values: a result is
+one or the other, or a tuple all of one of them (`fn.accessor.one`). -/
+def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
+  let result ← f.child decl "Ret"
+  let parts ← match f.child result "NamedRet" with
+    | some named => some (((f.nodes named).filter (f.kind · == "Param")).filterMap fun p =>
+        (f.nodes p).find? (isType <| f.kind ·))
+    | none => (f.child result "TupleType").map f.nodes
+  if parts.all (f.kind · == "RefType") then none
+  parts.find? (f.kind · == "RefType")
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -5448,6 +5463,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       return .error "typed share bodies are checked by the Core reference"
     logicBody := true
   let props := signaturePropositions f w.files[s.file]!.names s.node
+  if let some place := mixedResult f s.node then
+    return .ok { errors := #[("P0211", f.line place)] }
   if runtime.isNone && props.isEmpty then none
   let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext }
   if unsupportedShortAssociated w sc s.node then
@@ -5633,7 +5650,7 @@ def checkStruct (w : World) (tb : Founded.Tables) (a : Adt) : Option (Except Str
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6642,6 +6659,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       out := out.modify s.file fun r => { r with skipped := r.skipped.push skipped }
       continue
     out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
+    for at_ in foreignPermissions w sc s do
+      out := out.modify s.file fun r => {r with errors := r.errors.push ("P0290", f.line at_)}
     -- the errors of the types the signature writes
     let written := ((f.child s.node "Params").map (fun ps => (f.nodes ps).flatMap (f.nodes ·))).getD #[] ++
       ((f.child s.node "Ret").map (fun r => (f.nodes r) ++

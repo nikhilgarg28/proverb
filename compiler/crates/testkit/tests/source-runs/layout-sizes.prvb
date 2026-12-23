@@ -10,9 +10,12 @@ struct Nested { p: Padded, q: u16, r: (u8, u64) }
 struct Empty {}
 struct Marked<T> { v: T, seen: Snap<T> }
 struct Link { v: u32, next: Ptr<Link> }
+struct Id<T> { seen: Snap<T>, at: (Ptr<T>, ()) }
 enum Color { Red, Green, Blue }
 enum Shape { Dot, Circle(u8), Rect(u32, u64) }
 enum Small { One(u8), Two(u8, u16) }
+enum Place { At(Ptr<u8>), Unknown(()) }
+enum Ends { None, One(Ptr<u8>), Two(Ptr<u8>, Ptr<u8>) }
 
 fn sized<T>(size: usize, align: usize) -> bool
     needs(@(size === layout_size<T>() && align === layout_align<T>()))
@@ -36,6 +39,8 @@ fn main() -> u32 {
     if !sized<Option<Snap<u64>>>(4, 4) { return 13; }
     if !sized<[Option<(u8, Color)>; 3]>(36, 4) { return 14; }
     if !same_as_usize<Link>() { return 15; }
+    if !pointer_or_nothing<Link>() { return 16; }
+    if !tagged_pointers<Link>() { return 17; }
     42
 }
 
@@ -44,4 +49,27 @@ fn main() -> u32 {
 fn same_as_usize<T>() -> bool {
     let whole: @(layout_size<Ptr<T>>() === layout_size<usize>()) = _;
     size_of<Ptr<T>>() == size_of<usize>()
+}
+
+// An enum of one pointer or nothing is that pointer, which is null for
+// nothing.
+fn pointer_or_nothing<T>() -> bool {
+    let bare: @(layout_size<Option<Ptr<T>>>() === layout_size<usize>()) = _;
+    let wrapped: @(layout_size<Option<Id<T>>>() === layout_size<usize>()) = _;
+    let place: @(layout_size<Place>() === layout_size<usize>()) = _;
+    size_of<Option<Ptr<T>>>() == size_of<usize>()
+        && size_of<Option<Id<T>>>() == size_of<usize>()
+        && size_of<Place>() == size_of<usize>()
+        && align_of<Option<Ptr<T>>>() == align_of<usize>()
+}
+
+// Every other enum around a pointer has a tag: one with a second pointer or
+// a third variant, and one around an enum that uses null already.
+fn tagged_pointers<T>() -> bool {
+    let twice: @(layout_size<Option<Option<Ptr<T>>>>() === layout_size<(usize, usize)>()) = _;
+    let two: @(layout_size<Option<(Ptr<T>, Ptr<T>)>>() === layout_size<[usize; 3]>()) = _;
+    let three: @(layout_size<Ends>() === layout_size<[usize; 3]>()) = _;
+    size_of<Option<Option<Ptr<T>>>>() == size_of<(usize, usize)>()
+        && size_of<Option<(Ptr<T>, Ptr<T>)>>() == size_of<[usize; 3]>()
+        && size_of<Ends>() == size_of<[usize; 3]>()
 }

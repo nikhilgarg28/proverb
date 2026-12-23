@@ -65,8 +65,9 @@ pub enum RTy {
     /// of the shared ABI (`body::thunk_abi`).
     Table(String),
     /// A type record, a type argument's witness in the shared ABI: its size,
-    /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
-    /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
+    /// its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is
+    /// one pointer (`Operand::IsPointer`) and the records of `n` type
+    /// arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
     /// Concrete payload and the ordered member tables per hidden type.
     Package(Box<RTy>, Vec<Vec<String>>),

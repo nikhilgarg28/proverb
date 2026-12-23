@@ -885,6 +885,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.where_requirements(clause, &f.bounds);
     }
     fcx.signature_arguments();
+    fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -2506,6 +2507,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
+    }
+
+    /// A result is a value or a place, or a tuple all of one of them
+    /// (`fn.accessor.one`).
+    fn result_modes(&mut self, decl: Node<'r>) {
+        let Some(result) = decl.child(K::Ret) else {
+            return;
+        };
+        let parts: Vec<Node<'r>> = match (result.child(K::NamedRet), result.child(K::TupleType)) {
+            (Some(named), _) => named
+                .children()
+                .filter(|c| c.kind() == K::Param)
+                .filter_map(|p| p.children().find(|c| is_type_node(c.kind())))
+                .collect(),
+            (None, Some(tuple)) => tuple.children().filter(|c| !c.is_token()).collect(),
+            (None, None) => return,
+        };
+        let places = parts.iter().filter(|p| p.kind() == K::RefType).count();
+        if places == 0 || places == parts.len() {
+            return;
+        }
+        let Some(place) = parts.iter().find(|p| p.kind() == K::RefType) else {
+            return;
+        };
+        self.report(
+            Diagnostic::new(
+                codes::BORROW_AS_VALUE,
+                "a function returns values or places, not both",
+                place.span(),
+                "a place, beside a value",
+            )
+            .help("return the value from a second function, or the part by value"),
+        );
     }
 
     /// The logical code of the signature: each proposition, with the

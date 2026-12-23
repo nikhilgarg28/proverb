@@ -1551,6 +1551,130 @@ fn trusted_returns_require_the_same_root_by_value() {
 }
 
 #[test]
+fn trusted_declarations_leave_other_modules_permissions_alone() {
+    let source = |items: &str, sig: &str| {
+        format!(
+            "use foundation::corp::{{AllocId, Claim, Corp, Fresh, Holding}}; \
+             use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
+             use std::heap::Grant; use std::mem::Ptr; \
+             const POOL: AllocId = AllocId::named(1); {items} \
+             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+        )
+    };
+    let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
+    let block = "#[derive(!Discard)] struct Block<a: Loc, k: AllocId> { f: Fresh<a, 64, 8, k> }";
+    let live = "#[derive(Phantom, !Discard)] pub struct Live { _seal: () }";
+    let gives = |name: &str| format!("cannot give `{name}`");
+    let changes = |name: &str| format!("cannot change `{name}`");
+    let open = |name: &str| format!("`{name}` can be any allocator");
+    let cases = [
+        // given, at any depth and in either place a result is written
+        (
+            "",
+            "() -> (a: Loc, g: Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() gives(Grant<u32, a, 1>)",
+            Some(gives("Grant")),
+        ),
+        (
+            slot,
+            "() -> Option<(a: Loc, s: Slot<a>)>",
+            Some(gives("Grant")),
+        ),
+        (slot, "<a: Loc>() -> [Slot<a>; 2]", Some(gives("Grant"))),
+        (
+            "",
+            "<S: Charter, K: Corp<Stake = S>, x: S>() -> Holding<S, K, x>",
+            Some(gives("Holding")),
+        ),
+        (
+            "",
+            "<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I>() -> Claim<K, I, G, i>",
+            Some(gives("Claim")),
+        ),
+        // changed
+        (
+            "",
+            "<a: Loc>(g: &mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(&mut Grant<u32, a, 1>)",
+            Some(changes("Grant")),
+        ),
+        (
+            "",
+            "<a: Loc>(f: &mut Fresh<a, 64, 8, POOL>)",
+            Some(changes("Fresh")),
+        ),
+        // taken, by a declaration that does not say whose it was
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: Fresh<a, 64, 8, from>)",
+            Some(open("from")),
+        ),
+        (
+            block,
+            "<a: Loc, from: AllocId>(f: Option<Block<a, from>>)",
+            Some(open("from")),
+        ),
+        (
+            "",
+            "<a: Loc>() needs(Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            Some("is not a named constant".to_string()),
+        ),
+        // new memory, from any allocator
+        ("", "() -> Option<(a: Loc, f: Fresh<a, 64, 8, POOL>)>", None),
+        (
+            "",
+            "() -> (a: Loc, f: Fresh<a, 64, 8, {AllocId::named(1)}>)",
+            None,
+        ),
+        // back to the one it names
+        ("", "<a: Loc>(f: Fresh<a, 64, 8, POOL>)", None),
+        (block, "<a: Loc>(f: Option<Block<a, POOL>>)", None),
+        // lent, or taken and not given back
+        (
+            "",
+            "<a: Loc, from: AllocId>(f: &Fresh<a, 64, 8, from>)",
+            None,
+        ),
+        ("", "<a: Loc>(g: &Grant<u32, a, 1>)", None),
+        ("", "<a: Loc>(g: Grant<u32, a, 1>)", None),
+        // a claim at an asset, and the module's own permission
+        (
+            "",
+            "<C: Charter, l: Asset<C>, x: C>() -> Share<C, l, x>",
+            None,
+        ),
+        (live, "(f: &mut Live) -> (g: Live)", None),
+        // a pointer to a permission, or its value in logic, holds none
+        (
+            "struct Slots<a: Loc> { p: Ptr<Grant<u32, a, 1>>, n: Snap<Grant<u32, a, 1>> }",
+            "<a: Loc>() -> Slots<a>",
+            None,
+        ),
+    ];
+    for (items, sig, error) in cases {
+        let text = source(items, sig);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{sig}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        let Some(what) = error else {
+            assert_eq!(checked.errors(), 0, "{sig}: {report}");
+            continue;
+        };
+        // a contract entry that is not `Fungible` has an error of its own
+        assert_eq!(report.matches("error[P0290]").count(), 1, "{sig}: {report}");
+        assert!(report.contains(&what), "{sig}: {report}");
+    }
+}
+
+#[test]
 fn associated_permissions_require_the_interfaces_fungible_bound() {
     let source = r#"trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }"#;
     let std = "use std::perm::Fungible;";

@@ -140,6 +140,20 @@ impl<'p> Checked13<'p> {
         self.program
     }
 
+    /// The target the program was checked for, little-endian and with the
+    /// pointer-sized C model, which Core does not state.
+    pub fn target(&self) -> proverb_target::Target {
+        use proverb_target::{Endian, PointerWidth, Target};
+        let width = match self.program.pointer_width {
+            Some(32) => PointerWidth::W32,
+            _ => PointerWidth::W64,
+        };
+        Target {
+            scalar_align: self.program.scalar_align,
+            ..Target::new(width, Endian::Little)
+        }
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st
@@ -409,8 +423,8 @@ fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -
 }
 
 /// The runtime members of a trait, in declaration order: the first entries
-/// of its member table. A size and an alignment per associated type follow
-/// them.
+/// of its member table. The words of a type record follow them for each
+/// associated type.
 pub(crate) fn runtime_members<'p>(
     cx: &Cx<'p>,
     r#trait: &str,

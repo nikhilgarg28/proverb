@@ -103,6 +103,10 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 pub const DROP_HEAD: Code = Code(259);
 /// RFC 0090 `fn.contract.ambient`: the caller cannot construct this entry.
 pub const INVALID_AMBIENT: Code = Code(282);
+/// RFC 0082 `env.birth`, RFC 0090 `env.fresh`: a trusted declaration that
+/// gives or changes another module's permission, or takes a block without
+/// naming its allocator
+pub const FOREIGN_PERMISSION: Code = Code(290);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -184,4 +188,5 @@ pub const ALL: &[Code] = &[
     DROP_HEAD,
     INVALID_AMBIENT,
     TRY_CARRIER,
+    FOREIGN_PERMISSION,
 ];

@@ -187,8 +187,8 @@ def free (l : Loc) : M Unit := do
 /-! ## The machine's memory (RFC 0082)
 
 The byte size and alignment of a type, by the backends' rule
-(`CoreSpec.Layout`) at 64-bit pointers, for the memory operations' bounds
-and alignment. -/
+(`CoreSpec.Layout`) at the program's target, for the memory operations'
+bounds and alignment. -/
 
 def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 
@@ -206,11 +206,11 @@ partial def bytesTuple (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop 
 
 /-- The byte size and alignment of a value of a sized type. -/
 partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat)
-  | .int w .. => pure (w / 8, w / 8)
+  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
   | .bool => pure (1, 1)
   | .char => pure (4, 4)
-  | .float w => pure (w / 8, w / 8)
-  | .ptr _ | .fnPtr .. | .externFn .. => pure (8, 8)
+  | .float w => pure (w / 8, P.scalarAlign.float w)
+  | .ptr _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
   | .array T (Len.lit n) => do
     let (s, a) ← bytesOf P T
     pure (n * s, if n * s == 0 then 1 else a)

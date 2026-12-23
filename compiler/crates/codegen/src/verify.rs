@@ -497,6 +497,12 @@ impl Verify<'_> {
                 }
                 self.ty(self.p.usize_type())
             }
+            Operand::IsPointer(t) => {
+                if t.0 >= self.p.types.len() {
+                    return Err(format!("unknown type {}", t.0));
+                }
+                self.ty(Type::Bool)
+            }
         }
     }
     /// `usize` of the program's target: sizes, alignments, byte counts
@@ -775,9 +781,11 @@ impl Verify<'_> {
                 }
                 Ok(expected)
             }
-            Value::EmptyPtr => {
+            Value::EmptyPtr | Value::NullPtr => {
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
-                    return Err("an empty pointer requires an object pointer destination".into());
+                    return Err(
+                        "an empty or null pointer requires an object pointer destination".into(),
+                    );
                 }
                 Ok(expected)
             }

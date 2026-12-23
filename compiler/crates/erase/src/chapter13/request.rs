@@ -103,6 +103,11 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different pointer width",
             ));
         }
+        if checked.program.scalar_align != target.scalar_align {
+            return Err(unsupported(
+                "a program checked for a different alignment of scalars",
+            ));
+        }
         let (prior, rows) = match prior {
             Some((graph, rows, edits)) => (
                 Some((graph, edits)),

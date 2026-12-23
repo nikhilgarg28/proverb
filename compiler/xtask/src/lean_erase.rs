@@ -125,6 +125,7 @@ impl Canon<'_> {
             Operand::Unit => json!("unit"),
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
+            Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
         })
     }
 
@@ -201,6 +202,8 @@ impl Canon<'_> {
             Value::Offset(a, b) => tagged("offset", json!([self.operand(a)?, self.operand(b)?])),
             Value::Slot(a, b) => tagged("slot", json!([self.operand(a)?, self.operand(b)?])),
             Value::SlotMark => json!("slotMark"),
+            Value::IsNull(o) => tagged("isNull", self.operand(o)?),
+            Value::NullPtr => json!("nullPtr"),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }
@@ -359,7 +362,7 @@ fn canonical(
 ) -> Result<(J, Program), String> {
     use proverb_erase::chapter13::erase_with;
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
-    let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
+    let ir = erase_with(checked, checked.target(), policy, 1).map_err(located)?;
     Ok((Canon { p: &ir }.program()?, ir))
 }
 

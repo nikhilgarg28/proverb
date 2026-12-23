@@ -20,6 +20,8 @@ const DEPTH: u32 = 64;
 pub trait Declarations<'d> {
     /// The target's pointer width.
     fn width(&self) -> u32;
+    /// How the target aligns scalars.
+    fn scalar_align(&self) -> proverb_target::ScalarAlign;
     fn r#struct(&self, name: &str) -> Option<&'d StructDecl>;
     fn r#enum(&self, name: &str) -> Option<&'d EnumDecl>;
     /// `t` with its associated types resolved where they are known.
@@ -67,25 +69,56 @@ fn own_len(n: &str) -> Option<String> {
 }
 
 /// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
+/// `pointer` says that a value is one pointer and nothing else: an enum of
+/// it or nothing stores no tag.
 #[derive(Clone)]
 enum Layout {
-    Known { log: u32, count: u128 },
+    Known {
+        log: u32,
+        count: u128,
+        pointer: bool,
+    },
     Open(Tm),
 }
 
-/// Parts being placed (`Layout.Parts`): the bytes used so far and the
-/// exponent of the largest alignment, or a term for them.
+/// Parts being placed (`Layout.Parts`): the bytes used so far, the exponent
+/// of the largest alignment and whether they are one pointer and nothing
+/// else, or a term for them.
 enum Parts {
-    Known { bytes: u128, log: u32 },
+    Known {
+        bytes: u128,
+        log: u32,
+        pointer: bool,
+    },
     Open(Tm),
 }
 
 impl Layout {
-    const ZERO: Layout = Layout::Known { log: 0, count: 0 };
+    const ZERO: Layout = Layout::Known {
+        log: 0,
+        count: 0,
+        pointer: false,
+    };
+
+    /// `Layout.marked`.
+    fn marked(self, pointer: bool) -> Layout {
+        match self {
+            Layout::Known { log, count, .. } => Layout::Known {
+                log,
+                count,
+                pointer,
+            },
+            l => l,
+        }
+    }
 }
 
 impl Parts {
-    const NONE: Parts = Parts::Known { bytes: 0, log: 0 };
+    const NONE: Parts = Parts::Known {
+        bytes: 0,
+        log: 0,
+        pointer: false,
+    };
 }
 
 /// How many times `2^log` covers `bytes`.
@@ -107,16 +140,31 @@ impl Rule {
 
     fn term(self, l: Layout) -> Tm {
         match l {
-            Layout::Known { count: 0, log: 0 } => self.call("Layout.zero", []),
-            Layout::Known { log, count } => self.call("Layout.make", [nat(log.into()), nat(count)]),
+            Layout::Known {
+                count: 0, log: 0, ..
+            } => self.call("Layout.zero", []),
+            Layout::Known {
+                log, pointer: true, ..
+            } => self.call("Layout.pointer", [nat(log.into())]),
+            Layout::Known { log, count, .. } => {
+                self.call("Layout.make", [nat(log.into()), nat(count)])
+            }
             Layout::Open(t) => t,
         }
     }
 
     fn parts(self, p: Parts) -> Tm {
         match p {
-            Parts::Known { bytes, log } => {
-                apps(c("Layout.placed", &[]), [nat(bytes), nat(log.into())])
+            Parts::Known {
+                bytes,
+                log,
+                pointer,
+            } => {
+                let pointer = c(if pointer { "Bool.true" } else { "Bool.false" }, &[]);
+                apps(
+                    c("Layout.placed", &[]),
+                    [nat(bytes), nat(log.into()), pointer],
+                )
             }
             Parts::Open(t) => t,
         }
@@ -127,21 +175,31 @@ impl Rule {
         let max = max_size(self.0);
         let fits = 1u128 << log <= max + 1 && count.checked_mul(1 << log).is_some_and(|n| n <= max);
         match fits {
-            true => Layout::Known { log, count },
+            true => Layout::Known {
+                log,
+                count,
+                pointer: false,
+            },
             false => Layout::ZERO,
         }
     }
 
-    /// A value of `bits`, as large as it is aligned.
-    fn scalar(self, bits: u32) -> Layout {
-        self.make((bits / 8).ilog2(), 1)
+    /// A value of `bits` aligned to `align` bytes, which divide its size
+    /// (`ScalarAlign.valid`).
+    fn scalar(self, bits: u32, align: u32) -> Layout {
+        self.make(align.ilog2(), u128::from(bits / 8 / align))
+    }
+
+    /// A pointer or a `usize`.
+    fn word(self) -> Layout {
+        self.scalar(self.0, self.0 / 8)
     }
 
     /// None for a length that is not the asked type's own.
     fn array(self, l: Layout, n: &Len) -> Option<Layout> {
         let n = match (&l, n) {
             (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Some(Layout::ZERO),
-            (Layout::Known { log, count }, Len::Lit { n }) => {
+            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
                 return Some(match count.checked_mul(u128::from(*n)) {
                     Some(0) | None => Layout::ZERO,
                     Some(count) => self.make(*log, count),
@@ -158,9 +216,25 @@ impl Rule {
 
     fn field(self, p: Parts, l: Layout) -> Parts {
         match (p, l) {
-            (Parts::Known { bytes, log: k }, Layout::Known { log, count }) => Parts::Known {
+            (
+                Parts::Known {
+                    bytes,
+                    log: k,
+                    pointer: before,
+                },
+                Layout::Known {
+                    log,
+                    count,
+                    pointer,
+                },
+            ) => Parts::Known {
                 bytes: (units(bytes, log) + count) << log,
                 log: k.max(log),
+                pointer: match (bytes, count) {
+                    (_, 0) => before,
+                    (0, _) => pointer,
+                    _ => false,
+                },
             },
             (p, l) => Parts::Open(self.call("Layout.field", [self.parts(p), self.term(l)])),
         }
@@ -168,17 +242,24 @@ impl Rule {
 
     fn variant(self, p: Parts, l: Layout) -> Parts {
         match (p, l) {
-            (Parts::Known { bytes, log: k }, Layout::Known { log, count }) => Parts::Known {
-                bytes: bytes.max(count << log),
-                log: k.max(log),
-            },
+            (Parts::Known { bytes, log: k, .. }, Layout::Known { log, count, .. }) => {
+                Parts::Known {
+                    bytes: bytes.max(count << log),
+                    log: k.max(log),
+                    pointer: false,
+                }
+            }
             (p, l) => Parts::Open(self.call("Layout.variant", [self.parts(p), self.term(l)])),
         }
     }
 
     fn whole(self, p: Parts) -> Layout {
         match p {
-            Parts::Known { bytes, log } => self.make(log, units(bytes, log)),
+            Parts::Known {
+                bytes,
+                log,
+                pointer,
+            } => self.make(log, units(bytes, log)).marked(pointer),
             p => Layout::Open(self.call("Layout.whole", [self.parts(p)])),
         }
     }
@@ -186,12 +267,32 @@ impl Rule {
     /// The variants after a `u32` tag, at 4 rounded up to their alignment.
     fn tagged(self, p: Parts) -> Layout {
         match p {
-            Parts::Known { bytes: 0, .. } => self.scalar(32),
-            Parts::Known { bytes, log } => {
+            Parts::Known { bytes: 0, .. } => self.scalar(32, 4),
+            Parts::Known { bytes, log, .. } => {
                 let align = log.max(2);
                 self.make(align, units((units(4, log) << log) + bytes, align))
             }
             p => Layout::Open(self.call("Layout.tagged", [self.parts(p)])),
+        }
+    }
+
+    /// An enum of two variants: the pointer alone where one variant is a
+    /// pointer and the other has no bytes, which is stored as null.
+    fn either(self, a: Layout, b: Layout) -> Layout {
+        let known = |l: &Layout| match *l {
+            Layout::Known { count, pointer, .. } => Some((count == 0, pointer)),
+            Layout::Open(_) => None,
+        };
+        match (known(&a), known(&b)) {
+            (Some((_, true)), Some((true, _))) => a.marked(false),
+            (Some((true, _)), Some((_, true))) => b.marked(false),
+            (Some(_), Some(_)) => {
+                let parts = [a, b]
+                    .into_iter()
+                    .fold(Parts::NONE, |p, l| self.variant(p, l));
+                self.tagged(parts)
+            }
+            _ => Layout::Open(self.call("Layout.either", [self.term(a), self.term(b)])),
         }
     }
 
@@ -206,8 +307,8 @@ impl Rule {
 
 fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
-    let w = d.width();
-    let rule = Rule(w);
+    let rule = Rule(d.width());
+    let align = d.scalar_align();
     // the run-time fields in order, of the type arguments `types` where they
     // are a declaration's; a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
@@ -232,12 +333,14 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
         t @ (Ty::Param { .. } | Ty::Assoc { .. }) => {
             Layout::Open(d.open(&t.rename_lens(&own_len)?)?)
         }
-        Ty::Int { width: 0, .. } => rule.scalar(w),
-        Ty::Int { width, .. } | Ty::Float { width } => rule.scalar(width),
-        Ty::Bool => rule.scalar(8),
-        Ty::Char => rule.scalar(32),
-        Ty::Ptr { .. } | Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.scalar(w),
-        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.scalar(w), rule.scalar(w)]),
+        Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => rule.word(),
+        Ty::Int { width, .. } => rule.scalar(width, align.int(width)),
+        Ty::Float { width } => rule.scalar(width, align.float(width)),
+        Ty::Bool => rule.scalar(8, 1),
+        Ty::Char => rule.scalar(32, 4),
+        Ty::Ptr { .. } => rule.word().marked(true),
+        Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
+        Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Array { elem, len } => {
             let l = of(d, depth, *elem)?;
@@ -262,11 +365,19 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
                 return Some(Layout::ZERO);
             }
             let types = types(&e.type_params);
-            let mut parts = Parts::NONE;
-            for (_, ts) in &e.variants {
-                let l = fields(d, depth, ts, Some(&types))?;
-                parts = rule.variant(parts, l);
+            let mut variants = e
+                .variants
+                .iter()
+                .map(|(_, ts)| fields(d, depth, ts, Some(&types)))
+                .collect::<Option<Vec<_>>>()?;
+            if !e.union && variants.len() == 2 {
+                let b = variants.pop().expect("two variants");
+                let a = variants.pop().expect("two variants");
+                return Some(rule.either(a, b));
             }
+            let parts = variants
+                .into_iter()
+                .fold(Parts::NONE, |p, l| rule.variant(p, l));
             match e.union {
                 true => rule.whole(parts),
                 false => rule.tagged(parts),

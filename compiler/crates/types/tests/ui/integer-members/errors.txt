@@ -1,0 +1,36 @@
+error[P0203]: `u32` has no method `nothing`
+  --> app/main.prvb:10:28
+   |
+10 | fn by_path() -> u32 { u32::nothing(3) }
+   |                            ^^^^^^^ no such method
+
+error[P0203]: `i64` has no method `nothing`
+  --> app/main.prvb:12:45
+   |
+12 | fn by_path_of_another_width() -> i64 { i64::nothing() }
+   |                                             ^^^^^^^ no such method
+
+error[P0203]: `u32` has no method `nothing`
+  --> app/main.prvb:14:32
+   |
+14 | fn by_value(k: u32) -> u32 { k.nothing() }
+   |                                ^^^^^^^ no such method
+
+error[P0203]: `u8` has no method `double`
+  --> app/main.prvb:17:42
+   |
+17 | fn of_another_integer(k: u8) -> u8 { u8::double(k) }
+   |                                          ^^^^^^ no such method
+
+error[P0203]: `u32` has no method `nothing`
+  --> app/main.prvb:23:29
+   |
+23 | fn in_a_sum() -> u32 { u32::nothing(1u8.nothing()) + 1 }
+   |                             ^^^^^^^ no such method
+
+error[P0203]: `u8` has no method `nothing`
+  --> app/main.prvb:23:41
+   |
+23 | fn in_a_sum() -> u32 { u32::nothing(1u8.nothing()) + 1 }
+   |                                         ^^^^^^^ no such method
+

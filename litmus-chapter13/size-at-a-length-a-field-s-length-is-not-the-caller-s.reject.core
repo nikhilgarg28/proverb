@@ -81,7 +81,7 @@ fn equal(x: usize, y: usize; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (res
     return (true)
 }
 
-fn main<; n: Nat>() -> (result: val bool) {
+fn main<; n: Nat>(p: [u8; n]) -> (result: val bool) {
     var a: usize;
     a := size_of<Hold<; 5>>();
     var b: usize;

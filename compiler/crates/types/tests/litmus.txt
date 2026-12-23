@@ -35,6 +35,19 @@ fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
+fn-result/index-own-names.reject.prvb: P0200
+fn-result/key-beside-place.reject.prvb: P0211
+fn-result/key-bound-by-tuple.accept.prvb: P0200
+fn-result/key-function-pointer.reject.prvb: P0200
+fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0200
+fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0200
+fn-result/key-left-out.reject.prvb: P0200
+fn-result/key-of-later-call.accept.prvb: P0200
+fn-result/key-of-member-left-out.reject.prvb: P0200
+fn-result/key-of-other-call.reject.prvb: P0200 P0200
+fn-result/key-own-names.accept.prvb: P0201
+fn-result/scope-own-false-fact.reject.prvb: P0225
+fn-result/scope-own-key.accept.prvb: P0225
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
@@ -145,7 +158,8 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
-machine/birth-wrapped-grant.reject.prvb: P0216 P0200
+machine/birth-foreign-grant.reject.prvb: P0290
+machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
 machine/claim-forge.reject.prvb: P0204
 machine/claim-from-snapshot.reject.prvb: P0200
 machine/claim-other-index.reject.prvb: P0200
