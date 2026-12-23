@@ -158,19 +158,46 @@ def run : IO Unit := do
     ((Queries.checkRequirements w scope #[] [(.param 0,true,true)] #[]).toOption == some (some (.copy 0)))
   assertThat "default Discard remains available for an ordinary parameter"
     ((Queries.checkRequirements w scope #[] [(.param 0,false,true)] #[]).toOption == some none)
-  let dropImpl := node "ImplItem" [tok "Impl" "impl",node "Generics" [node "GenericParam" [tok "Ident" "D"]],
-    ty "Drop",tok "For" "for",applied "Wrap" [ty "bool"],node "ItemList" []]
-  -- Drop is resolved as a language item. Build the implementation
-  -- table with the trait present, then register its key as in std.
-  let dropTrait := node "TraitItem" [tok "Trait" "trait", tok "Ident" "Drop", node "ItemList" []]
-  let (dropWorld,_,dropWrap) := world [dropTrait, dropImpl]
-  let file := dropWorld.files[0]!
-  let drop := keyOf file (file.src.nodes 0)[6]!
-  let dropWorld := {dropWorld with lang := dropWorld.lang.insert "drop" drop}
-  assertThat "custom Drop is an explicit unsupported query, not missing Discard"
-    (match Queries.checkRequirements dropWorld plainScope #[] [(.adt dropWrap [.bool],false,true)] #[] with
-      | .error "unrepresented Drop implementation" => true
-      | _ => false)
+  -- `values.drop.discharges`: a type that implements `Drop` is `Discard`
+  -- though its field is linear, and is not without the implementation
+  let share := node "StructItem" [tok "Struct" "struct",tok "Ident" "Share",
+    node "Bounds" [node "Bound" [tok "Bang" "!",ty "Discard"]],node "FieldList" []]
+  let auto := node "StructItem" [tok "Struct" "struct",tok "Ident" "Auto",
+    node "FieldList" [node "Field" [tok "Ident" "share",ty "Share"]]]
+  let dropTrait := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Drop",node "ItemList" []]
+  let dropImpl := node "ImplItem" [tok "Impl" "impl",ty "Drop",tok "For" "for",ty "Auto",node "ItemList" []]
+  let discards (extra : List Tree) : Except String (Option Queries.RequirementFailure) := Id.run do
+    let f := named (sourceFile ([dropTrait,share,auto] ++ extra)) "Discard" (.builtin "marker" "Discard")
+    let ds := f.src.nodes 0
+    let w := prepare (build #[f])
+    let w := {w with lang := w.lang.insert "drop" (keyOf f ds[0]!)}
+    return Queries.checkRequirements w plainScope #[] [(.adt (keyOf f ds[2]!) [],false,true)] #[]
+  assertThat "a linear field makes a type without Drop linear"
+    ((discards []).toOption == some (some (.discard 0)))
+  assertThat "a type that implements Drop is Discard whatever its fields are"
+    ((discards [dropImpl]).toOption == some none)
+  -- a proof field asks nothing; a `where` clause asks its bounds
+  let small := node "StructItem" [tok "Struct" "struct",tok "Ident" "Small",
+    node "FieldList" [node "Field" [tok "Ident" "n",ty "u32"],
+      node "Field" [tok "Ident" "h",node "ProofType" [tok "At" "@",ty "True"]]]]
+  let tag := node "TraitItem" [tok "Trait" "trait",tok "Ident" "Tag",node "ItemList" []]
+  let tagImpl := node "ImplItem" [tok "Impl" "impl",ty "Tag",tok "For" "for",ty "u32",node "ItemList" []]
+  let tagged := node "StructItem" [tok "Struct" "struct",tok "Ident" "Tagged",
+    node "Generics" [node "GenericParam" [tok "Ident" "T"]],
+    node "WhereClause" [tok "Where" "where",node "WherePred" [ty "T",node "Bounds" [node "Bound" [ty "Tag"]]]],
+    node "FieldList" [node "Field" [tok "Ident" "t",ty "T"]]]
+  let f := sourceFile [small,tag,tagImpl,tagged]
+  let ds := f.src.nodes 0
+  let p := (f.src.nodes ((f.src.child ds[3]! "Generics").getD 0))[0]!
+  let f := named f "T" (.loc ((f.src.child p "Ident").getD 0) "generic")
+  let w := prepare (build #[f])
+  let discard (t : Ty) := Queries.checkRequirements w plainScope #[] [(t,false,true)] #[]
+  assertThat "a proof field leaves its struct Discard"
+    ((discard (.adt (keyOf f ds[0]!) [])).toOption == some none)
+  assertThat "a type meeting its where clause is a type"
+    ((discard (.adt (keyOf f ds[3]!) [.int "u32"])).toOption == some none)
+  assertThat "a type not meeting its where clause is refused"
+    ((discard (.adt (keyOf f ds[3]!) [.bool])).toOption != some none)
   IO.println "Source generic query adapter regressions passed"
 
 #eval run

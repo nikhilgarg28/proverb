@@ -22,7 +22,6 @@ perm.charter	proved	Ledger.lean Charter
 perm.invariant	proved	Ledger.lean step_inv
 perm.rules	proved	Ledger.lean step_inv, validate
 perm.rules.validate-two	proved	Ledger.lean validate_two
-mem.trusted	proved	Memory.lean alloc_ok, init_ok, read_ok, take_ok, free_ok (one-cell blocks)
 ops.split	modelled	Check.lean evalR (division)
 ops.assert	modelled	Check.lean checkStmt
 logic.prove	modelled	Check.lean checkStmt

@@ -1,0 +1,13 @@
+{
+  "question": "May a bound fix a parameter the implemented type does not name to an associated type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; fn first(&self) -> Self::Item; }\ntrait Show { fn show(&self) -> u32; }\n\nstruct Wrap<I> { source: I }\nimpl<X: Show, I: Source<Item = X>> Show for Wrap<I> {\n    fn show(&self) -> u32 { self.source.first().show() }\n}\n\nstruct Digit {}\nimpl Show for Digit { fn show(&self) -> u32 { 7 } }\nstruct Digits {}\nimpl Source for Digits {\n    type Item = Digit;\n    fn first(&self) -> Digit { Digit {} }\n}\n\nfn f(w: &Wrap<Digits>) -> u32 { w.show() }\n"
+  }
+}

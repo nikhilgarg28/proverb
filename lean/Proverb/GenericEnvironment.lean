@@ -204,7 +204,7 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
       let fields ← d.definition.fields.mapM fun (_,u) => classes p s seen (subst ts ls u)
       return {
         copy := d.definition.copy && fields.all (·.copy)
-        discard := !d.definition.linear && fields.all (·.discard)
+        discard := !d.definition.linear && (d.definition.drops || fields.all (·.discard))
         plain := d.definition.plain && !d.definition.linear && fields.all (·.plain) }
     if let some d := p.genericEnums.find? (·.definition.name == n) then
       if args.length != d.parameters.length || indices.length != d.indices.length then

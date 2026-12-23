@@ -1,0 +1,16 @@
+{
+  "question": "Is an explicit proof about an operand with no name in logic still rejected?",
+  "spec": [
+    "ops.by.operands"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small() -> (r: u32) gives(@(r < 10)) { 7u32 }\n\nfn next(h: @(1 < 2)) -> u32 { small() + 1u32 by h }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "bind"
+  }
+}
