@@ -298,6 +298,20 @@ fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::Lo
     )
 }
 
+/// Why a fact about a value of a type with no snapshot type yet has no
+/// proof.
+const UNREPRESENTED: &str = "the compiler does not support facts about values of this type yet, such as a type that contains itself";
+
+/// Whether the proposition `a` is about a value of a type that has no
+/// snapshot type yet.
+fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
+    prop_of(a).is_some_and(|goal| {
+        any(st, goal, &mut |t| {
+            matches!(st.tm_view(t), View::Unrepresented { .. })
+        })
+    })
+}
+
 /// The proof of `a` for the hole `id`, or why arithmetic did not find one.
 fn solve_id(
     plans: Option<&super::linear::Plans>,
@@ -364,6 +378,14 @@ impl c::check::Search for ProofSearch {
         let kernel = context.kernel;
         let l = visible(l);
         match solve_id(self.plans(), id, kernel, st, &l, a) {
+            // The kernel reads no goal about such a value, so a proof found
+            // for one fails its check.
+            found if unrepresented(st, a) => {
+                return match found {
+                    Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p),
+                    _ => Err(Some(UNREPRESENTED.into())),
+                };
+            }
             Ok(p) => return Ok(p),
             Err(_) if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, &l, a)) => {
                 return Err(Some(

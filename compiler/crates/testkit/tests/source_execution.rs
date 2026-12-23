@@ -122,6 +122,11 @@ fn reusing_a_box_for_a_different_type_preserves_nan_payloads() {
 }
 
 #[test]
+fn a_struct_holds_itself_through_a_box() {
+    assert_source_returns_42(include_str!("source-runs/linked-list.prvb"));
+}
+
+#[test]
 fn refilling_a_box_moves_both_holdings_and_restores_the_destination_proof() {
     let text = concat!(
         include_str!("two-holdings.prvb"),
