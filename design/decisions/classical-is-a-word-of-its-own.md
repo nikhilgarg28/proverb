@@ -5,5 +5,5 @@
 - **Rules or area:** `logic.classical`, `logic.decide.computes` (RFC 0113, D2)
 - **Source:** the owner's choice on the decision card, after an explanation, thread "Implement full decide logic"
 - **Serves:** —
-- **Recorded in:** RFC 0113 (proposed), issue deciding-propositions
+- **Recorded in:** RFC 0113 (accepted 11:36Z), issue deciding-propositions
 - **Audit:** —

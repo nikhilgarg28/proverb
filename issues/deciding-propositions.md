@@ -1,7 +1,8 @@
 # Which propositions does `decide!` take, and what replaces it elsewhere?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0113 (PR #528)
 - **Blocks:** RFC 0113; removing the hand-written deciders of the Heap branch (pull request 463)
 - **Rules:** `logic.decide`, `logic.decide.decider`, `logic.decide.itself`, `logic.decide.computes`, `logic.decide.known`, `logic.decide.forms`, `logic.decide.range`, `logic.decide.fn`, `logic.decide.fn.proof`, `logic.decide.facts`, `logic.classical`, `gen.std.decidable-eq`, `gen.derive.decidable-eq`, `logic.if`, `logic.choice`, `logic.unfold.scope`, `syntax.attr`, `syntax.expr.builtin`, `gen.derive.model.relations`, `builtin.syntax`
 
@@ -16,7 +17,7 @@ Lean's `Decidable` works. Lean leaves these choices to us:
 | D2 | How does a proof split on a proposition with no decider? | (a) a separate word, `classical!(P)`, that takes any proposition and never computes; (b) `decide!` itself, but only in proofs, like Lean's `by_cases`; (c) not at all | (a): both (a) and (b) need the axiom "every proposition is true or false", and (a) covers definitions too and shows which values do not compute |
 | D3 | Accept RFC 0113? | accept; reject | accept |
 
-D1 and D2 are chosen, (a) each time. D3 is open.
+The owner chose (a) for D1 and D2, and accepted the RFC (D3).
 
 ## Fixed by the owner
 
@@ -25,6 +26,7 @@ D1 and D2 are chosen, (a) each time. D3 is open.
   decider.
 - 2026-12-23 11:09Z: D1 (a), an attribute on the fn.
 - 2026-12-23 11:21Z: D2 (a), the separate word `classical!(P)`.
+- 2026-12-23 11:36Z: D3, accept.
 
 ## Settled by Lean's behavior
 
@@ -44,3 +46,5 @@ premise has other parts beside the bound.
 - 2026-12-23: a fresh review found 15 points, five of them serious. The rules
   `logic.decide.itself`, `logic.decide.computes` and `logic.decide.known` come from
   it, as do the bound of the derive on models and `same` at `Nat`.
+- 2026-12-23 11:36Z: the owner accepted RFC 0113 on a decision card. The three rules
+  added after the review had had no second review, and the card's message said so.

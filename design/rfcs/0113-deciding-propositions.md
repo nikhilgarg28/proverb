@@ -1,6 +1,6 @@
 # RFC 0113: Deciding propositions, as in Lean
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/deciding-propositions.md
 - **Supersedes:** none
 - **Depends on:** RFC 0079 decision 1 (`decide!`, accepted), RFC 0084

@@ -1,11 +1,11 @@
 # 113. Proposed: deciding propositions (RFC 0113)
 
-**Every rule in this chapter is proposed by
-[RFC 0113](../design/rfcs/0113-deciding-propositions.md). None is accepted or
-implemented.** If it is accepted, the `logic` rules join chapter 5 after
-`logic.decide`, the `gen` rules join chapter 7, and the amendments at the end are
-made. The owner chose the attribute and `classical!`; the choices are on
-[deciding-propositions](../issues/deciding-propositions.md).
+**Every rule in this chapter is from
+[RFC 0113](../design/rfcs/0113-deciding-propositions.md), which the owner
+accepted on 2026-12-23. None is implemented yet.** When the build lands, the
+`logic` rules join chapter 5 after `logic.decide`, the `gen` rules join chapter 7,
+and the amendments at the end are made. Until then the current chapters stay in
+force.
 
 ## Deciders
 
@@ -240,8 +240,5 @@ proposition". `decide!` and `matches!` are in use and were left out of the list.
 `gen.derive.model.relations`: the traits that `Model(derive(..))` accepts gain
 `DecidableEq`.
 
-The [trust model](../design/TRUST.md) gains, under Assumptions:
-"`assumed.classical` (RFC 0113) | `classical(p) === true <==> p`, for the bodyless
-`classical: Prop -> bool` of the kernels' prelude | A proof may split on a
-proposition that has no decider | Defining `classical` from `choose`
-(`logic.choice`), once that is built".
+The [trust model](../design/TRUST.md) lists `assumed.classical` under
+Assumptions.
