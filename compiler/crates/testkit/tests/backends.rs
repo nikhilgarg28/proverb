@@ -593,3 +593,55 @@ fn main()->u32 { extract(Some(42)) }
     };
     checked::with_program(source, target, inspect).unwrap();
 }
+
+/// A `for` loop runs its body in an arm of the match on the iterator's next
+/// item. The search for byte classifiers must look there too.
+#[test]
+fn byte_classifiers_are_found_in_while_and_for_loops() {
+    let scan = "
+        let value = classify(x[i]);
+        if value > 63 {
+            return i as u32;
+        }
+        sum = sum.wrapping_add(value);
+    ";
+    let source = format!(
+        "
+fn classify(byte: u8) -> u32 {{
+    let c = byte as u32;
+    if c >= 65 && c <= 90 {{ return c - 65; }}
+    if c >= 97 && c <= 122 {{ return c - 71; }}
+    if c >= 48 && c <= 57 {{ return c + 4; }}
+    255
+}}
+fn counted(x: &[u8; 4096]) -> u32 {{
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 4096 {{ {scan} i = i + 1; }}
+    sum
+}}
+fn ranged(x: &[u8; 4096]) -> u32 {{
+    let mut sum = 0u32;
+    for i in 0usize..4096usize {{ {scan} }}
+    sum
+}}
+fn main() -> u32 {{
+    let x = [65u8; 4096];
+    counted(&x).wrapping_add(ranged(&x))
+}}
+"
+    );
+    let ir = planned(&source, Planning::Full);
+    let options = test_options();
+    let prepared = proverb_codegen::Prepared::whole_program(&ir, &options).unwrap();
+    for name in ["::counted", "::ranged"] {
+        let id = ir.functions.iter().position(|f| f.name.ends_with(name));
+        let analysis = prepared.optimization(id.unwrap()).unwrap();
+        let [map] = analysis.plan.rewrite(true).byte_maps() else {
+            panic!("{name} has no classifier table");
+        };
+        assert!(ir.functions[map.callee].name.ends_with("::classify"));
+        assert_eq!(map.sites.len(), 1, "{name}");
+        assert_eq!((map.values[b'z' as usize], map.values[0]), (51, 255));
+    }
+}

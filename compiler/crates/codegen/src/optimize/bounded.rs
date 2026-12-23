@@ -52,6 +52,10 @@ fn scan_sites(f: &Function) -> Option<Vec<(StmtId, usize)>> {
                 }
                 Stmt::Loop(_, child) => work.push(*child),
                 Stmt::If(_, a, b) => work.extend([*a, *b]),
+                Stmt::Case(_, arms)
+                | Stmt::CasePlace(_, arms)
+                | Stmt::CaseMove(_, arms)
+                | Stmt::CaseShared(_, arms) => work.extend(arms.iter().map(|a| a.body)),
                 Stmt::Continue(target) if target == label => back = true,
                 Stmt::Return(_) => exit = true,
                 Stmt::Assign(_, Value::Call(id_fn, _)) => sites.push((id, *id_fn)),

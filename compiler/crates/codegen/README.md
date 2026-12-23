@@ -168,7 +168,8 @@ disabled when a different scalar body is selected.
   The loop shape and cost filter (five conditionals, at least one proved
   arithmetic operation, up to 48 locals and 192 statements per helper)
   concern profitability only. A separate 2,048-step walk bounds the
-  search for call sites. Other calls keep their original semantics.
+  search for call sites. It enters match arms, because the body of a `for`
+  loop is one. Other calls keep their original semantics.
 * For a [complete byte map](src/optimize/byte_map.rs), require the guarded
   dynamic length, exact array capacities, same-index read and write,
   pure narrowing, a zero start, the proved unit increment and no other
