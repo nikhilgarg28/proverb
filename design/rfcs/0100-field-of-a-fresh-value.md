@@ -1,6 +1,6 @@
 # RFC 0100: Read a field straight off a value that no local holds
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/field-of-a-fresh-value.md
 - **Supersedes:** none
 
@@ -10,8 +10,8 @@
 `let t = f(); t.x` does. This adds the rules `values.place.fresh`,
 `values.place.fresh.rest` and `values.place.fresh.known`, and changes the
 meaning of no other. The owner chose the form on 2026-12-23
-([record](../decisions/field-read-off-a-fresh-value.md)). No compiler runs
-these examples yet. For most of them, the program with the `let` written out
+([record](../decisions/field-read-off-a-fresh-value.md)) and accepted this
+RFC the same day. No compiler runs these examples yet. For most of them, the program with the `let` written out
 does run today and has the outcome given here; the exceptions are under
 [Unresolved questions](#unresolved-questions).
 

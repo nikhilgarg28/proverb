@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### A field read straight off a value (RFC 0100, proposed)
+### A field read straight off a value (RFC 0100, accepted, being built)
 
 - `f()?.x` and `f().x` read a field of a value no local holds, as
   `let t = f()?; t.x` does (`values.place.fresh`). Before, no rule said what

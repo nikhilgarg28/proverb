@@ -69,9 +69,8 @@ A place is a local variable, a field of a place, an element of an array or
 slice place, the place an accessor yields, or a tuple of places.
 
 r[values.place.fresh]
-(Proposed, [RFC 0100](../design/rfcs/0100-field-of-a-fresh-value.md).) In
-runtime code, field names may follow a value that is not a place, such as a
-call or `e?`. The value goes into a local `t` that the program does not
+In runtime code, field names may follow a value that is not a place, such as
+a call or `e?`. The value goes into a local `t` that the program does not
 name, the field path is read from `t` in one step, as `t.f` or `t.f.g`, and
 `t` then goes out of scope at once. The result is a value and not a place:
 it is not assigned, or borrowed by a written `&` or `&mut`.
