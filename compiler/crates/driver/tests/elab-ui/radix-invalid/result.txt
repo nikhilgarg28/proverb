@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: cannot prove the condition required by this call
+ --> app/main.prvb:2:55
+  |
+2 | fn invalid(text: &[u8]) -> Result<u8, IntErrorKind> { u8::from_ascii_radix(&text, 37) }
+  |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+

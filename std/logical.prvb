@@ -78,6 +78,77 @@ pub logic fn pow_int(b: Int, e: Nat) -> Int {
     }
 }
 
+// `(x + y) * m` is `x * m + y * m`.
+#[decreases(m)]
+logic fn times_adds(x: Nat, y: Nat, m: Nat) -> @((x + y) * m === x * m + y * m) {
+    if decide!(m === 0) {
+        times_adds_none(x, y, m, _)
+    } else {
+        times_adds_more(x, y, m - 1, m, _, times_adds(x, y, m - 1))
+    }
+}
+
+logic fn times_adds_none(x: Nat, y: Nat, m: Nat, none: @(m === 0)) -> @(
+    (x + y) * m === x * m + y * m
+) {
+    rewrite m => 0 by none;
+    _
+}
+
+logic fn times_adds_more(
+    x: Nat,
+    y: Nat,
+    n: Nat,
+    m: Nat,
+    next: @(m === n + 1),
+    before: @((x + y) * n === x * n + y * n),
+) -> @((x + y) * m === x * m + y * m) {
+    rewrite m => n + 1 by next;
+    let sum: @((x + y) * (n + 1) === (x + y) * n + (x + y)) = _;
+    let left: @(x * (n + 1) === x * n + x) = _;
+    let right: @(y * (n + 1) === y * n + y) = _;
+    _
+}
+
+// `p * m + m <= q * m` for `p < q`.
+logic fn times_apart(p: Nat, q: Nat, m: Nat, less: @(p < q)) -> @(p * m + m <= q * m) {
+    times_apart_by(p, q, q - p - 1, m, _)
+}
+
+logic fn times_apart_by(p: Nat, q: Nat, d: Nat, m: Nat, by_d: @(q === p + (1 + d))) -> @(
+    p * m + m <= q * m
+) {
+    rewrite q => p + (1 + d) by by_d;
+    let all = times_adds(p, 1 + d, m);
+    let rest = times_adds(1, d, m);
+    let one: @(1 * m === m) = _;
+    _
+}
+
+// `a % m` is `r` where `a` is a multiple of `m` plus an `r` below `m`.
+pub logic fn remainder_is(
+    a: Nat,
+    m: Nat,
+    q: Nat,
+    r: Nat,
+    below: @(r < m),
+    sum: @(a === q * m + r),
+) -> @(a % m === r) {
+    let parts: @(a === (a / m) * m + a % m) = _;
+    let less: @(a % m < m) = _;
+    if decide!(a / m < q) {
+        let apart = times_apart(a / m, q, m, _);
+        _
+    } else if decide!(q < a / m) {
+        let apart = times_apart(q, a / m, m, _);
+        _
+    } else {
+        let same: @(a / m === q) = _;
+        let times: @((a / m) * m === q * m) = congr(same, |x: Nat| x * m);
+        _
+    }
+}
+
 // An `Int` known to be at least zero, as a `Nat`. Where logical code has an
 // `Int` and a `Nat` is expected, the typer calls it, and its proof is found
 // by search (issues/narrowing-conversions.md).
@@ -598,7 +669,8 @@ logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(
     next
 }
 
-logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat| p(n + 1))) -> @(
+// A property of zero and of every successor holds of every number.
+pub logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat| p(n + 1))) -> @(
     p(i)
 ) {
     if decide!(i === 0) {
@@ -984,7 +1056,7 @@ pub logic fn view_length<T: Logical + Copy>(
 
 use std::logical::False as Impossible;
 
-logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
+pub logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
     match xs {
         List::Nil => _,
         List::Cons(_x, _s) => _,
@@ -1033,6 +1105,42 @@ pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
             ),
         ),
     }
+}
+
+// What is left from an index is the element there and what is left after it.
+pub logic fn drop_next<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        drop_list(i, xs) === List::Cons(read_at(xs, i, h), drop_list(i + 1, xs))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(Impossible) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                drop_list(j, List::Cons(x, rest))
+                    === List::Cons(
+                        read_at(List::Cons(x, rest), j, h),
+                        drop_list(j + 1, List::Cons(x, rest)),
+                    ),
+            i,
+            |_h| cons_same(x, rest),
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                drop_next(rest, k)(lower)
+            },
+        ),
+    }
+}
+
+logic fn cons_same<X: Logical + Copy>(x: X, rest: List<X>) -> @(
+    List::Cons(x, rest) === List::Cons(x, drop_list(0, rest))
+) {
+    rewrite drop_list(0, rest) => rest by drop_zero(rest);
+    _
 }
 
 pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(

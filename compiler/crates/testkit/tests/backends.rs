@@ -86,10 +86,20 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
 }
 
-/// LLVM's text for `source` in a build of the given kind, with `kernel` kept
-/// as an export, whose arguments LLVM knows nothing about.
+/// LLVM's text for the `kernel` of `source` and what it calls, in a build of
+/// the given kind. `kernel` is kept as an export, whose arguments LLVM knows
+/// nothing about. A development build keeps every function it is given, so
+/// the standard library's would otherwise be in the text too.
 fn llvm_kernel(source: &str, optimize: bool) -> String {
-    let mut ir = erase(source);
+    let target = Target::host();
+    let mut ir = checked::with_program(source, target, |checked, main| {
+        let kernel = format!("{}kernel", main.strip_suffix("main").unwrap());
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&[&kernel], 1)
+            .unwrap()
+    })
+    .unwrap();
     let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
     kernel.unwrap().linkage = Linkage::Export("kernel".into());
     let native = proverb_backend_llvm::NativeOptions {
@@ -176,6 +186,60 @@ pub fn main() -> u32 { kernel(7) }",
     }
 }
 
+/// The numbers in `needs` that bound a parameter reach LLVM. Facts of another
+/// form are left out, and limits that say nothing about the type are too.
+#[test]
+fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
+    for (ty, needs, range) in [
+        ("u32", "@(n <= 4096)", Some("i32 range(i32 0, 4097)")),
+        ("u32", "@(n < 4096)", Some("i32 range(i32 0, 4096)")),
+        ("u32", "@(0 < n)", Some("i32 range(i32 1, 0)")),
+        ("u32", "@(3 <= n && n < 10)", Some("i32 range(i32 3, 10)")),
+        ("u32", "@(n >= 3), @(n <= 9)", Some("i32 range(i32 3, 10)")),
+        (
+            "u32",
+            "@(n < 9), @(n < 5), @(n < 7)",
+            Some("i32 range(i32 0, 5)"),
+        ),
+        // LLVM prints the end as a signed number, 3000000001 - 2^32.
+        (
+            "u32",
+            "@(n <= 3000000000)",
+            Some("i32 range(i32 0, -1294967295)"),
+        ),
+        ("u8", "@(n < 100)", Some("i8 range(i8 0, 100)")),
+        ("usize", "@(n <= 4096)", Some("i64 range(i64 0, 4097)")),
+        ("u128", "@(n <= 4096)", Some("i128 range(i128 0, 4097)")),
+        ("u32", "@(n <= 4294967295)", None),
+        ("u8", "@(n <= 4096)", None),
+        ("u32", "@(n + 1 <= 4096)", None),
+        ("u32", "@(n <= m)", None),
+        ("u32", "@(n != 7)", None),
+        ("i32", "@(0 <= n && n <= 4096)", None),
+    ] {
+        // `limited` is never called, so no value has to meet its `needs`.
+        let text = llvm_kernel(
+            &format!(
+                "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
+pub fn kernel(n: u32) -> u32 {{ n }}
+pub fn main() -> u32 {{ kernel(7) }}"
+            ),
+            false,
+        );
+        let found: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("define") && l.contains(" range("))
+            .collect();
+        match range {
+            Some(range) => assert!(
+                matches!(found[..], [l] if l.contains(&format!("({range} %"))),
+                "{needs}: {found:?}"
+            ),
+            None => assert!(found.is_empty(), "{needs}: {found:?}"),
+        }
+    }
+}
+
 /// A match arm with a proof that it cannot run costs nothing: neither the
 /// arm nor a test for it is left. LLVM cannot see here that `slot <= i`.
 #[test]
@@ -219,6 +283,34 @@ pub fn main() -> u32 { kernel(7) }",
     );
     assert_eq!(text.matches("trunc nuw i64").count(), 1, "{text}");
     assert!(text.contains("trunc i64"), "{text}");
+}
+
+/// A loaded `bool` is 0 or 1, and a loaded `u8` can be any byte.
+#[test]
+fn llvm_knows_a_loaded_bool_is_0_or_1() {
+    for (ty, value, known) in [("bool", "n == 7", true), ("u8", "u8::truncate(n)", false)] {
+        let source = format!(
+            "fn copy(from: &{ty}, to: &mut {ty}) {{ to = from; }}
+pub fn kernel(n: u32) -> u32 {{
+    let a = {value};
+    let mut b = a;
+    copy(&a, &mut b);
+    0
+}}
+pub fn main() -> u32 {{ kernel(7) }}"
+        );
+        let text = llvm_kernel(&source, false);
+        let copy = text
+            .split("define internal")
+            .find(|f| f.contains("readonly dereferenceable(1) %a0, ptr noalias dereferenceable(1)"))
+            .unwrap_or_else(|| panic!("{text}"));
+        let loads: Vec<&str> = copy.lines().filter(|l| l.contains(" = load i8")).collect();
+        assert!(!loads.is_empty(), "{copy}");
+        assert!(
+            loads.iter().all(|l| l.contains("!range") == known),
+            "{copy}"
+        );
+    }
 }
 
 /// The release code for `[x; N]` must not grow with `N`: compile time would
