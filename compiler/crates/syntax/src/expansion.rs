@@ -289,6 +289,8 @@ pub fn expand_expressions(
     }
     source.push_str(&text[prev as usize..]);
     let mut tree = Tree {
+        slots: None,
+        body_parent: None,
         offsets: None,
         elems: elems.into(),
     };

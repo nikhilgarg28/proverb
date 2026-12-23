@@ -563,6 +563,34 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
+/// Reuse the ordinary resolver for one declaration. Only its ordered
+/// name uses can be replaced independently of file-level diagnostics.
+pub(crate) fn function_uses(w: &World, id: FileId, node: u32) -> Option<Vec<Use>> {
+    let mut r = R::new(w, id);
+    r.top(
+        w.file(id).parsed.tree.node(node),
+        DeclarationSite::ModuleOrMember,
+    );
+    r.report_missing();
+    if !r.diags.is_empty()
+        || !r.local_functions.is_empty()
+        || !r.owned_assumptions.is_empty()
+        || !r.trusted_c_imports.is_empty()
+        || !r.block_traits.is_empty()
+        || !r.signature_uses.is_empty()
+        || !r.public_impls.is_empty()
+        || !r.foreign_methods.is_empty()
+        || !r.glob_names.is_empty()
+        || !r.used_imports.is_empty()
+        || !r.import_uses.is_empty()
+        || !r.trait_imports.is_empty()
+    {
+        return None;
+    }
+    r.uses.sort_by_key(|u| u.at);
+    Some(r.uses)
+}
+
 pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);

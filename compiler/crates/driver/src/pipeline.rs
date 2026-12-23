@@ -556,26 +556,37 @@ struct RootMetadata {
 }
 
 struct Reports {
+    reserved: bool,
     suffix: String,
     tree: proverb_syntax::Tree,
     wrappers: crate::testing::ReportWrappers,
 }
 
 impl RootMetadata {
-    fn advance(&mut self, layout: &proverb_syntax::Tree) -> bool {
+    fn advance(&mut self, layout: &proverb_syntax::Tree, text: &str) -> bool {
         if self.layout.shares_layout(layout) {
             return true;
         }
-        let Some(edit) = layout.edit_since(&self.layout) else {
+        let body = layout.body_since(&self.layout);
+        let Some(edit) = layout
+            .edit_since(&self.layout)
+            .or_else(|| body.map(|b| b.bytes()))
+        else {
             return false;
         };
         if let Some(reports) = &mut self.reports {
-            let Some(tree) = reports.tree.project_edit(edit) else {
-                return false;
+            let projected = if body.is_some() {
+                if reports.reserved || text.contains(crate::testing::BRIDGE_PREFIX) {
+                    return false;
+                }
+                layout.project_body(&self.layout, &reports.tree)
+            } else {
+                reports.tree.project_edit(edit)
             };
+            let Some(tree) = projected else { return false };
             reports.tree = tree;
             for wrapper in reports.wrappers.files.iter_mut().flatten() {
-                wrapper.project(edit);
+                wrapper.project(edit, body);
             }
         }
         self.layout = layout.clone();
@@ -584,7 +595,7 @@ impl RootMetadata {
 }
 
 impl RootSource {
-    /// On a reused physical root only integer expression values can have
+    /// On a reused physical root only expressions inside a function can have
     /// changed. A different package name still changes bridge identities.
     fn metadata(
         &mut self,
@@ -596,7 +607,7 @@ impl RootSource {
             && let Some(meta) = &mut self.metadata
             && meta.name == input.source.name
             && tests == meta.reports.is_some()
-            && meta.advance(&input.parsed[0].tree)
+            && meta.advance(&input.parsed[0].tree, &input.source.files[0].1)
         {
             if let Some(reports) = &meta.reports {
                 input.source.files[0].1.push_str(&reports.suffix);
@@ -618,6 +629,8 @@ impl RootSource {
                 name: input.source.name.clone(),
                 trusted: trusted.clone(),
                 reports: tests.then(|| Reports {
+                    reserved: input.source.files[0].1[..len]
+                        .contains(crate::testing::BRIDGE_PREFIX),
                     suffix: input.source.files[0].1[len..].to_owned(),
                     tree: input.parsed[0].tree.clone(),
                     wrappers: wrappers.clone(),
@@ -1126,7 +1139,7 @@ pub fn load_in(
             frontend_key = Some(key);
         }
         prefix = manifest_prefix(options, timings);
-        let ready = timings.measure("expand-callbacks", || {
+        let mut ready = timings.measure("expand-callbacks", || {
             expand_callbacks(
                 options,
                 prefix.as_deref(),
@@ -1139,6 +1152,20 @@ pub fn load_in(
                 &mut report_wrappers.files,
             )
         })?;
+        // Callback expansion is the last structural rewrite.
+        if session.is_some()
+            && cacheable_sources
+            && let Expanded::Ready(inputs) = &mut ready
+        {
+            timings.measure("function-addresses", || {
+                for (index, module) in inputs.parsed.iter_mut().enumerate() {
+                    module.tree.address_functions();
+                    for wrapper in report_wrappers.files.get_mut(index).into_iter().flatten() {
+                        wrapper.address(&module.tree);
+                    }
+                }
+            });
+        }
         let resolved = match (ready, session.as_mut(), prefix.as_deref()) {
             // The rejected signatures were already resolved. The session
             // keeps the last clean revision for the next request.
@@ -1443,6 +1470,9 @@ pub fn load_in(
                 && !options.verify_incremental
                 && (checked.retains_positions(&old.version)
                     || (old.interface.unbound_import.is_none()
+                        // A rebound call may be the first reference to a
+                        // trusted import in another file.
+                        && resolved.files.iter().all(|f|f.trusted_c_imports.is_empty())
                         && checked.replacements(&old.version).is_some()))
         });
     let reused = previous.is_some();

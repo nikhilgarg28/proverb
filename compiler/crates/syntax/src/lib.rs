@@ -119,6 +119,8 @@ impl Parsed {
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             tree: Tree {
+                slots: None,
+                body_parent: None,
                 offsets: None,
                 elems: elems.into(),
             },

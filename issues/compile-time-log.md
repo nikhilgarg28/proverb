@@ -2090,3 +2090,52 @@ The full package generator exhausted local space. The small control
 recorded one-worker Chapter 13 time 187.50 → 220.98 ms and default-worker
 179.42 → 118.58 ms with other compilation active. These samples do not
 establish an instruction-count change.
+
+### M15 — structural function body edits
+
+Compared M14 at `124cd79d5` with M15 at `2bb435f59` on the same four-core
+host after the builds and tests finished. Release binaries with Jitter,
+separate sysroots and stores, ten alternating warm pairs per size and mode.
+Run `python3 perf/session.py CANDIDATE --edit-body --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+The first function alternates between two calls with different behavior,
+adding or removing a binding and a conditional. Every run checks the result.
+
+Times in ms from request to first report. Stage columns are candidate
+medians of the sum across production and test targets. Load includes
+module discovery and parsing. Positions is `resident-signature-positions`.
+Core is `chapter13-check`. With ten warm observations p95 is the maximum.
+Outliers are included.
+
+| Functions | Mode | M14 median | M15 median | M15 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 45.92 | 31.36 | 242.04 | 0.10 | 0.07 | 0.03 | 0.29 | 0.99 |
+| 100 | jitter | 27.47 | 14.40 | 24.28 | 0.08 | 0.06 | 0.02 | 0.24 | 0.85 |
+| 1000 | aot | 86.81 | 31.18 | 35.42 | 0.20 | 0.09 | 0.07 | 0.30 | 1.03 |
+| 1000 | jitter | 80.05 | 19.07 | 269.23 | 0.22 | 0.12 | 0.08 | 0.32 | 1.03 |
+| 10000 | aot | 662.04 | 46.50 | 54.65 | 1.61 | 0.38 | 0.47 | 0.48 | 1.18 |
+| 10000 | jitter | 582.58 | 22.50 | 57.14 | 1.58 | 0.32 | 0.47 | 0.41 | 1.04 |
+
+At 10,000 functions the candidate was faster on all ten pairs in each mode.
+Every warm structural edit scheduled one body for typing, elaboration and
+admission in each target, erased one instance and rehashed one source
+group. The gate caught a provisional implementation that checked one body
+but scheduled 99 and 101 after a branch edit. It also rejected all 27
+mutations increasing a gated work count. Separate 10,000-function fixed
+and moving integer gates passed. Eight range edits in each mode also
+passed with fresh comparison enabled, which bypasses some reuse.
+
+Work still grows with the file. The driver copies syntax and source,
+builds address tables, translates absolute spans and folds group hashes.
+The reverse lookup for decoding calls is now shared with the retained
+signature table. Reapplying proofs still visits retained substitutions.
+The stage medians do not account for all end-to-end growth. Measure
+allocation, destruction, runtime preparation and time between stages
+before attributing the rest. A mixed file or method edit can still use
+ordinary replay. These timings are for a function-only file.
+
+The small pre-generated Core control recorded 111.46 → 92.08 ms for one
+worker and 82.61 → 69.12 ms for the default worker count. The intermediate
+runs overlapped competing compilation or tests, including the run labeled
+“release builds finished” during which a further rebuild started. The last
+isolated control is used above. These wall times do not establish an
+instruction-count improvement. Disk capacity limited the control to small.

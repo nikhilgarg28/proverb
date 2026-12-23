@@ -3112,7 +3112,14 @@ fn collect_merged(
     // what collecting a file may record reads no signatures
     let empty = Sigs::default();
     let current = cache.map(|(_, revisions)| {
-        crate::keys::Current::new(resolved, revisions, &empty, [0; 32], false)
+        crate::keys::Current::new(
+            resolved,
+            revisions,
+            &empty,
+            [0; 32],
+            false,
+            Default::default(),
+        )
     });
     let cache = cache.map(|(cache, _)| cache);
     let parts = proverb_resolve::in_parallel(todo.div_ceil(per), threads, |r| {

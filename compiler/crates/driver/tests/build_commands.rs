@@ -7058,7 +7058,14 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             (12, 21, "one", 12, Some(1), 1),
             (12, 22, "one", 12, Some(1), 1),
             (11, 22, "one", 11, Some(1), 1),
-            (11, 22, "two", 22, None, 0),
+            (
+                11,
+                22,
+                "two",
+                22,
+                (!verify).then_some(1),
+                u64::from(!verify),
+            ),
             (11, 21, "two", 21, Some(1), 1),
             (11, 21, "two", 21, Some(0), 1),
             (15, 23, "two", 23, Some(2), 1),
@@ -7229,6 +7236,133 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
 
 #[cfg(feature = "kv")]
 #[test]
+fn chapter13_live_body_splices_survive_module_discovery() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"separate\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
+    );
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (i, (body, expected)) in [
+        ("id(x)", 3),
+        ("let y = id(x); if true { 9u32 } else { y }", 9),
+        ("id(x)", 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/math.prvb",
+            format!("pub fn answer(x: u32) -> u32 {{ {body} }}\nfn id(y: u32) -> u32 {{ y }}"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i > 0 {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+            assert_eq!(revision_counts(stages, "typed-export"), [(1, 1), (3, 1)]);
+            for name in ["resident-bodies", "elaboration-ready", "admission-work"] {
+                let records: Vec<_> = stages.iter().filter(|s| s["stage"] == name).collect();
+                assert_eq!(records.len(), 2);
+                for s in records {
+                    assert_eq!(s["sparse"], true, "{s}");
+                    assert_eq!(
+                        s[if name == "admission-work" {
+                            "body_jobs"
+                        } else {
+                            "visited"
+                        }],
+                        1,
+                        "{s}"
+                    );
+                }
+            }
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"body\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        for (i, (body, code)) in [
+            ("one(1u32)", Some(1)),
+            ("let x = 4u32; if true { two(x) } else { 0u32 }", Some(2)),
+            ("one(3u32)", Some(3)),
+            ("guard(4u32, false)", None),
+            ("guard(5u32, true)", Some(5)),
+            ("let gone = 6u32; missing(gone)", None),
+            ("let x = 7u32; one(x)", Some(7)),
+            ("one(false)", None),
+            ("two(9u32)", Some(2)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.write(
+                "src/lib.prvb",
+                format!(
+                    "fn edit() -> u32 {{ {body} }}
+                 fn one(x: u32) -> u32 {{ x }}
+                 fn two(_x: u32) -> u32 {{ 2u32 }}
+                 fn guard(x: u32, ok: bool) -> u32 needs(@(ok === true)) {{ x }}
+                 fn caller() -> u32 {{ edit() }}
+                 #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+                ),
+            );
+            let (events, done) = request();
+            let runs: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            if let Some(value) = code {
+                assert_eq!(runs.len(), 1, "{i} {events:?}");
+                assert_eq!(runs[0]["code"], value);
+                if !verify && matches!(i, 1 | 2) {
+                    let stages = done["stages"].as_array().unwrap();
+                    assert_eq!(revision_counts(stages, "resolved-environment"), [(1, 0); 2]);
+                    assert_eq!(revision_counts(stages, "typed-export"), [(4, 1), (6, 1)]);
+                    assert_eq!(revision_counts(stages, "checked-body"), [(4, 1), (6, 1)]);
+                }
+            } else {
+                assert!(runs.is_empty(), "{events:?}");
+                assert!(
+                    events
+                        .iter()
+                        .any(|e| e["code"].as_str().is_some_and(|s| s.starts_with('P'))),
+                    "{i} {events:?}"
+                );
+                if i == 3 {
+                    assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+                }
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
+#[cfg(feature = "kv")]
 fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -7826,7 +7960,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             3 => assert_eq!(raw, [(3, 1)]),
             4 => assert_eq!(raw, [(3, 1), (6, 0)]),
             7 => assert_eq!(raw, [(2, 2), (4, 2)]),
-            6 => assert_eq!(raw, [(2, 2), (2, 4)]),
+            6 => assert_eq!(raw, [(2, 2), (3, 3)]),
             _ => unreachable!(),
         }
         if i == 3 {

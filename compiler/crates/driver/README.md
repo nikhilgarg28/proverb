@@ -464,7 +464,7 @@ loader checks canonical paths and nested package boundaries on every
 request. Additional modules still require ordinary discovery. With `--verify-incremental` the driver compares clean
 raw syntax with a fresh parse, including comments and offsets.
 
-For eligible position-preserving runtime literal edits, each producer
+For eligible runtime body edits, each producer
 identifies its exact output and reports changes against one parent.
 An unchanged declaration environment alone cannot identify a predecessor
 after an error. Typed export and elaboration patch shared pages only
@@ -481,18 +481,45 @@ that cannot coalesce materializes the array. Bulk consumers can request
 a flat view at any time. Selection and generated reports each translate
 their own layouts and require the exact predecessor.
 
+For a structural edit the parser records a weak reference to the prior
+layout and the bounds of one replaced block. A new attribute, configuration
+expression or nested declaration in the block requires fresh selection.
+Selection and test report generation can carry a splice forward when the
+same function is still present. Report generation also checks for source
+names that could collide with its generated names. The loader can keep
+the raw layout of a leaf module even when it rediscovers its parents.
+
+After selection and report generation, cacheable live targets can give
+each top-level function a range of 4,096 node addresses. The tree still
+stores exactly the nodes present. Use `subtree()` to visit a tree with
+gaps between functions. Within one function the addresses are contiguous.
+If any top-level item is another kind, a function would overflow its range
+or the ranges would exhaust the address space, the file keeps dense
+numbering. These addresses are local to the selected syntax. Stable
+declaration identities still come from the identity index.
+
 For a module consisting of functions, resolution can project name spans
 and the typer can move the spans in a private, clean signature table.
 The header dependency graph stays shared. Absolute shard keys and the
 portable export namespace are invalidated. The direct parent must match,
-each edited function must still pass checking, and its summaries must
-agree before sparse publication. Local positions, incompatible layouts
-and shared snapshots use ordinary replay or fresh checking. After fresh
+each edited function must still pass checking, and its interface must
+remain compatible. The ordinary resolver rebinds one changed function.
+A change to imports or assumptions needs file-level resolution. Typing
+updates that function’s calls along with its tree. A changed call summary
+in a target with pending trait imports requires the ordinary reduction.
+The display-only local spans for `--types` stay out of the live execution
+snapshot. Incompatible layouts and shared snapshots use ordinary replay
+or fresh checking. After fresh
 resolution, exports can still be validated individually. In both cases
 `relocated_exports` counts retained exports across the displacement.
 The `resident-signature-positions` timing includes taking the private
 session table and translating its absolute spans. This can still visit
 every client function, even when one body is checked.
+Core maps retained proofs to unchanged body slots only after checking
+the directory and the environment. It replaces or drops the edited
+body’s solutions after a successful check. A rejected revision leaves
+the previous proofs available for a repair. Replaying retained proofs
+can still visit all bodies that need substitutions.
 Diagnostics resolve identifier nodes in the current tree. Header probes
 continue to use current directories.
 

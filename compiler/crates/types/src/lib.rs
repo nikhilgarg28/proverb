@@ -100,6 +100,7 @@ pub struct Checked {
 /// body's stored entry recorded.
 #[derive(Clone)]
 pub struct Incremental {
+    locations: Arc<keys::LocationIndex>,
     revisions: std::sync::Arc<replay::Revisions>,
     layouts: replay::Revision,
     impl_equalities: bool,
@@ -161,6 +162,7 @@ impl Checked {
             &self.sigs,
             incremental.layouts,
             incremental.impl_equalities,
+            incremental.locations.clone(),
         ))
     }
 
@@ -608,8 +610,21 @@ fn run(
     let foreign = foreign::Values::new(&sigs);
     let cx = body_context(reader, &sigs, &foreign, locals);
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
+    // Only a retained signature table certifies identical numbering.
+    // Fresh collections (even relocatable ones) need a fresh directory.
+    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
+    let locations = parent
+        .map(|p| p.incremental.locations.clone())
+        .unwrap_or_default();
     let current = incremental.map(|(_, revisions)| {
-        keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
+        keys::Current::new(
+            resolved,
+            revisions,
+            &sigs,
+            layouts,
+            cx.impl_equalities,
+            locations.clone(),
+        )
     });
     // These all read the same sealed signatures. Do not start three
     // separate worker pools or dispatch bodies supplied by the prefix.
@@ -618,7 +633,6 @@ fn run(
     let start = prefix
         .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
-    let parent = saved.and_then(|_| prior?.snapshot.as_ref());
     let jobs = parent.map_or_else(
         || {
             let mut jobs = Vec::new();
@@ -965,6 +979,13 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (mut result, mut status) = body();
+        // A live export consumer needs the typed expressions, but never
+        // the display-only local summaries for --types. Their absolute spans
+        // would tie every retained export to an unrelated edit earlier in
+        // the file. Portable replay above still records the full result.
+        if scope.is_some() {
+            result.locals.clear();
+        }
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let mut signature = None;
@@ -1075,6 +1096,7 @@ fn run(
         let mut next = base.clone();
         if shifted {
             next.incremental.revisions = table.as_ref()?.clone();
+            next.incremental.locations = locations.clone();
         }
         let mut export_revision = ExportRevision {
             relocated: shifted,
@@ -1094,10 +1116,14 @@ fn run(
             let (result, status, used, text, tree, output) = compute(index, false);
             let (key, outcome) = status?;
             let (export, _) = output?;
-            if !prior.agrees(&result) || !current.header_reads(&export.entry.keys) {
+            if !prior.same_interface(&result)
+                || (!resolved.trait_imports.is_empty() && !prior.agrees(&result))
+                || !current.header_reads(&export.entry.keys)
+            {
                 return None;
             }
             reused += usize::from(matches!(outcome, Outcome::Reused));
+            next.calls[i] = result.callees;
             memo.bytes = memo.bytes - prior.entry.wire.len() + export.entry.wire.len();
             memo.entries[i] = Some(export.entry.clone());
             export_revision.changes.push(Replacement {
@@ -1327,6 +1353,7 @@ fn run(
         revisions: revisions.into(),
         identities: table.as_ref().map(|table| table.identities.clone()),
         incremental: table.map(|revisions| Incremental {
+            locations,
             revisions,
             layouts,
             impl_equalities,

@@ -732,7 +732,7 @@ impl Selector<'_> {
 /// Attribute validation, conditional removal and cfg! evaluation are
 /// local to their enclosing declaration. Scan a flat slice before
 /// descending through a file or one of its top-level items.
-fn needs_selection(node: Node<'_>) -> bool {
+pub(crate) fn needs_selection(node: Node<'_>) -> bool {
     node.elements()
         .iter()
         .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
@@ -766,6 +766,8 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     selector.diags.sort_by_key(|d| d.primary.span.start);
     Parsed {
         tree: Tree {
+            slots: None,
+            body_parent: None,
             offsets: None,
             elems: selector.elems.into(),
         },

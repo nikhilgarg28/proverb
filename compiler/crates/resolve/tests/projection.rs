@@ -23,22 +23,28 @@ fn configuration_and_filesystem_remain_inputs_to_a_reused_root() {
         declared: [flag.clone()].into(),
         enabled: Default::default(),
     };
-    let text = "#[cfg(test)] fn a() -> u32 { 10u32 } fn b() -> u32 { 20u32 }";
+    let text = "#[cfg(test)] fn a() -> u32 { 10u32 } fn a() -> u32 { 20u32 }";
     for (enabled, value, hit) in [
-        (false, 10, false),
-        (false, 11, true),
-        (true, 11, false),
-        (true, 12, true),
-        (true, 121, true),
-        (false, 1234, false),
-        (false, 1, true),
+        (false, "10u32", false),
+        (false, "11u32", true),
+        (true, "11u32", false),
+        (true, "12u32", true),
+        (true, "121u32", true),
+        (true, "let x = 4u32; x", true),
+        (true, "a()", true),
+        (true, "pub(self) use self::a; a()", false),
+        (true, "a()", false),
+        (true, "fn inner() -> u32 { 3u32 } inner()", false),
+        (true, "1u32", false),
+        (false, "1234u32", false),
+        (false, "1u32", true),
     ] {
         cfg.enabled = if enabled {
             [flag.clone()].into()
         } else {
             Default::default()
         };
-        fs::write(path.join(root), text.replace("10", &value.to_string())).unwrap();
+        fs::write(path.join(root), text.replace("10u32", value)).unwrap();
         let a = session
             .read(&path, root, "root", &cfg, &mut parser)
             .unwrap();

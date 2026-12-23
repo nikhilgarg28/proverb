@@ -15,7 +15,7 @@ use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::Node;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A dependency by identity: what a stored result keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -63,15 +63,22 @@ fn ambiguous_locations_do_not_name_a_declaration() {
     assert_eq!(index[&c], None);
 }
 
+/// Reverse lookup depends only on the sealed signature numbering.
+/// In particular, decoding the first call in a replacement body must
+/// not rebuild a table of every function in each target on every edit.
+#[derive(Default)]
+pub(crate) struct LocationIndex {
+    functions: OnceLock<Locations<FnId>>,
+    implementations_at: OnceLock<Locations<ImplId>>,
+}
+
 /// The revisions of this build, worked out once for each key asked for.
 pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
     impl_equalities: bool,
-    // Shared by dependency queries, portable body replay and priority routing.
-    functions: OnceLock<Locations<FnId>>,
-    implementations_at: OnceLock<Locations<ImplId>>,
+    locations: Arc<LocationIndex>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
     impls_of: OnceLock<Vec<OnceLock<Revision>>>,
@@ -129,6 +136,7 @@ impl<'a> Current<'a> {
         sigs: &'a Sigs,
         layouts: Revision,
         impl_equalities: bool,
+        locations: Arc<LocationIndex>,
     ) -> Self {
         let derived: [OnceLock<Revision>; 5] = Default::default();
         let _ = derived[2].set(layouts);
@@ -137,8 +145,7 @@ impl<'a> Current<'a> {
             revisions,
             sigs,
             impl_equalities,
-            functions: OnceLock::new(),
-            implementations_at: OnceLock::new(),
+            locations,
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -168,7 +175,8 @@ impl<'a> Current<'a> {
     }
 
     pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
-        self.functions
+        self.locations
+            .functions
             .get_or_init(|| {
                 locations(
                     self.sigs.fns.unrecorded().iter().map(|f| (f.file, f.node)),
@@ -181,7 +189,8 @@ impl<'a> Current<'a> {
     }
 
     pub(crate) fn impl_at(&self, at: (FileId, u32)) -> Option<ImplId> {
-        self.implementations_at
+        self.locations
+            .implementations_at
             .get_or_init(|| {
                 locations(
                     self.sigs

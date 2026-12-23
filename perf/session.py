@@ -85,7 +85,7 @@ def check_mixed_replay(row):
             raise RuntimeError(f"sample {i} expected one changed export per target, got {counts}")
 
 
-def check_width_replay(row):
+def check_moving_replay(row):
     """A byte displacement must meet the same work budget as a fixed-width edit."""
     check_leaf_replay(row)
     if not row["sample"]:
@@ -135,6 +135,19 @@ def check_leaf_replay(row):
 
 
 def edits(args):
+    if args.edit_body:
+        rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                       for i in range(args.functions - 5))
+        rest += ("fn left(x: u32, _y: u32) -> u32 { x }\n"
+                 "fn right(_x: u32, y: u32) -> u32 { y }\n"
+                 "fn caller() -> u32 { leaf() }\n"
+                 "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+        for i in range(args.samples + 1):
+            value = 10000 + i
+            body = (f"let x = {value}u32; if true {{ right(0u32, x) }} else {{ 0u32 }}"
+                    if i % 2 else f"left({value}u32, 0u32)")
+            yield f"fn leaf() -> u32 {{ {body} }}\n" + rest, value, None
+        return
     if args.edit_width:
         # Put the edit first so every subsequent absolute position moves.
         rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
@@ -252,13 +265,17 @@ def measure(args, root, jitter, compiler, sysroot=None):
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
             command = "run"
+            if args.edit_body:
+                replacement = source.partition("\n")[0][len("fn leaf() -> u32 { "):-2]
+            else:
+                replacement = str(value)
             if args.ranges and i:
                 offset = len("fn leaf() -> u32 { ")
                 command += " " + json.dumps(dict(base=i, path="src/lib.prvb", start=offset,
-                                                 end=offset + len(str(previous)), text=str(value)))
+                                                 end=offset + len(previous), text=replacement))
             elif not args.unchanged or i == 0:
                 (root / "src/lib.prvb").write_text(source)
-            previous = value
+            previous = replacement
             start = time.perf_counter_ns()
             if process is None:
                 process = launch(stack, compiler, root, args.jobs, jitter, sysroot, args.verify_incremental)
@@ -277,6 +294,9 @@ def measure(args, root, jitter, compiler, sysroot=None):
                 row["unchanged"] = True
             if args.edit_mixed:
                 row["edit_mixed"] = True
+            if args.edit_body:
+                row["edit_body"] = True
+                row["ranges"] = args.ranges
             if args.edit_width:
                 row["edit_width"] = True
                 row["ranges"] = args.ranges
@@ -333,9 +353,9 @@ def compare(args, root, jitter):
                     if log.exists():
                         print(log.read_text()[-2000:], file=sys.stderr)
                     raise
-                if (name == "candidate" and args.edit_width
+                if (name == "candidate" and (args.edit_width or args.edit_body)
                         and not args.verify_incremental and not args.fresh):
-                    check_width_replay(row)
+                    check_moving_replay(row)
                 if name == "candidate" and args.check_leaf:
                     check_leaf_replay(row)
                 if name == "candidate" and args.edit_mixed and args.verify_incremental and not args.fresh:
@@ -365,8 +385,10 @@ def main():
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--ranges", action="store_true",
-                        help="supply the width change as a revision-relative byte range")
+                        help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-body", action="store_true",
+                          help="alternate calls, local bindings and branches before a long suffix")
     workload.add_argument("--edit-width", action="store_true",
                           help="grow and shrink a leaf before all other functions")
     workload.add_argument("--check-leaf", action="store_true",
@@ -408,12 +430,14 @@ def main():
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")
         args.baseline_sysroot = args.baseline_sysroot.resolve()
-    if args.ranges and (args.fresh or not args.edit_width or args.baseline):
-        parser.error("--ranges needs --edit-width and one live compiler")
+    if args.ranges and (args.fresh or not (args.edit_width or args.edit_body) or args.baseline):
+        parser.error("--ranges needs --edit-width or --edit-body with one live compiler")
     if args.functions < 3 or args.samples < 1 or args.jobs < 1:
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
         parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
+    if args.edit_body and args.functions < 5:
+        parser.error("--edit-body needs at least 5 functions")
     if args.edit_mixed and args.functions < 4:
         parser.error("--edit-mixed needs at least four functions")
     if args.edit_generic_edge and args.functions < 4:
