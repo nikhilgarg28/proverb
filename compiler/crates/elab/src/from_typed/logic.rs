@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sort {
+pub(super) enum Sort {
     Nat,
     Int,
     Bool,
@@ -886,7 +886,7 @@ impl Types<'_> {
 
     /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
     /// a `bool`'s `Bool` (`logic.model`).
-    fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+    pub(super) fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
         // A custom model can project a type argument's model, as
         // Ref<k, T> does. Compare the instantiated model, not the
         // nominal carrier or its runtime representation.
@@ -951,22 +951,43 @@ impl Types<'_> {
                 r#trait,
                 name,
                 args,
-                ..
-            } => match args.first().map(|a| self.d.ty(*a)) {
-                // `ModelOf<a>`: in logic a type parameter stands for its
-                // model, as the kernel's model of it does
-                // (`core.check.trait`).
-                Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
-                    Ok(c::TmTree::Var {
-                        x: self.model_var(a),
-                    })
-                }
-                Some(t::Ty::Param(a)) => {
-                    self.assoc_term(node, a, self.d.path_of(*r#trait), &args[1..], name)
-                }
-                Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
-                None => unsupported(node, "an associated type of a concrete type in logic"),
-            },
+                indices,
+            } => {
+                let family = match args.first().map(|a| self.d.ty(*a)) {
+                    // `ModelOf<a>`: in logic a type parameter stands for its
+                    // model, as the kernel's model of it does
+                    // (`core.check.trait`).
+                    Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
+                        return Ok(c::TmTree::Var {
+                            x: self.model_var(a),
+                        });
+                    }
+                    // a bound's binding is the member at every index
+                    Some(t::Ty::Param(a))
+                        if self
+                            .assoc_binding(a, self.d.path_of(*r#trait), &args[1..], name)
+                            .is_some() =>
+                    {
+                        return self.assoc_term(
+                            node,
+                            a,
+                            self.d.path_of(*r#trait),
+                            &args[1..],
+                            name,
+                        );
+                    }
+                    Some(t::Ty::Param(a)) => {
+                        self.assoc_term(node, a, self.d.path_of(*r#trait), &args[1..], name)?
+                    }
+                    Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name)?,
+                    None => {
+                        return unsupported(node, "an associated type of a concrete type in logic");
+                    }
+                };
+                // an indexed member (`Self::Inside<{k}>`) is a family applied
+                // to its index terms (`gen.assoc`)
+                Ok(t_::apps(family, self.index_tms(node, indices)?))
+            }
             // a struct with its own model is seen as that model
             // (`types.logical.model.replace`)
             t::Ty::Adt { path, args, .. }
@@ -2567,16 +2588,8 @@ impl Types<'_> {
                 x: self.model_var(a),
             });
         }
-        let fixed = self
-            .scope_params()
-            .iter()
-            .filter(|q| q.name == a)
-            .flat_map(|q| &q.bounds)
-            .filter(|b| self.d.path_of(b.r#trait) == tr && self.same_arguments(&b.args, args))
-            .flat_map(|b| &b.bindings)
-            .find(|(m, _)| m == n);
-        match fixed {
-            Some((_, u)) => self.image(node, *u),
+        match self.assoc_binding(a, tr, args, n) {
+            Some(u) => self.image(node, u),
             None => Ok(c::TmTree::Var {
                 x: self.assoc_var(
                     a,
@@ -2585,6 +2598,19 @@ impl Types<'_> {
                 ),
             }),
         }
+    }
+
+    /// The type a bound `a: tr<args..>` binds its member `<a as tr>::n` to,
+    /// if any.
+    fn assoc_binding(&self, a: &str, tr: &str, args: &[t::TyId], n: &str) -> Option<t::TyId> {
+        self.scope_params()
+            .iter()
+            .filter(|q| q.name == a)
+            .flat_map(|q| &q.bounds)
+            .filter(|b| self.d.path_of(b.r#trait) == tr && self.same_arguments(&b.args, args))
+            .flat_map(|b| &b.bindings)
+            .find(|(m, _)| m == n)
+            .map(|(_, u)| *u)
     }
 
     /// `<X as tr<..>>::N` where `X` is not a type parameter: through the
@@ -2660,6 +2686,25 @@ impl Types<'_> {
             }
             if let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
                 assocs.push(self.image(node, *u)?);
+                continue;
+            }
+            // an associated type with its own logical parameters: the
+            // family of its value's models over theirs (`gen.assoc`)
+            if let Some(a) = i.assoc_values.iter().find(|a| a.name == *n) {
+                let over = Types {
+                    locals: Some(&a.locals),
+                    ..*self
+                };
+                let mut family = over.image(node, a.value)?;
+                for l in a.indices.iter().rev() {
+                    let local = &a.locals[l.0 as usize];
+                    let domain = over.image(node, local.ty)?;
+                    let Some(body) = super::search::abstract_var(&family, &local.name, 0) else {
+                        return unsupported(node, "an associated type's value over its parameters");
+                    };
+                    family = t_::lam(domain, body);
+                }
+                assocs.push(family);
                 continue;
             }
             let hidden = meets.iter().enumerate().find_map(|(k, (_, ts))| {
@@ -2893,13 +2938,15 @@ impl Types<'_> {
             .iter()
             .map(|p| (p.clone(), c::TmTree::Sort { u: 1 }))
             .collect();
-        self.inductive_with(name, &params, ctors)
+        self.inductive_over(name, &params, ctors)
     }
 
     /// [`Self::inductive_from`] with the parameters' types, each over the
-    /// parameters before it: a trait's interface also takes its
-    /// supertraits' dictionaries (`core.check.trait`).
-    pub(super) fn inductive_with(
+    /// parameters before it, by name or as binders: an associated type with
+    /// its own logical parameters is a family (`gen.assoc`), and a trait's
+    /// interface also takes its supertraits' dictionaries
+    /// (`core.check.trait`).
+    pub(super) fn inductive_over(
         &self,
         name: &str,
         typed: &[(String, c::TmTree)],
@@ -3947,7 +3994,7 @@ impl Types<'_> {
     }
 
     /// The model of a run-time place.
-    fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+    pub(super) fn model(&self, e: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
         // a binder of the logic (a `matches!` pattern's) is a model already
         let mut place = e;
         while let t::ExprKind::Use { place: p, .. } = &place.kind {
@@ -4372,26 +4419,31 @@ impl Types<'_> {
                 r#trait,
                 name,
                 args,
-                ..
+                indices,
             } if self.d.path_of(*r#trait) != super::MODEL => {
                 match args.first().map(|a| self.d.ty(*a)) {
                     Some(t::Ty::Param(a)) if self.logic_generic(a) => at,
+                    // an indexed member's model function is a family over
+                    // its indices too (`gen.assoc`)
                     Some(t::Ty::Param(a)) => t_::app(
-                        c::TmTree::Var {
-                            x: k::model_fn_name(&k::assoc_name(
-                                a,
-                                &k::slot_trait(
-                                    self.d.path_of(*r#trait),
-                                    self.bound_index(
-                                        node,
-                                        a,
+                        t_::apps(
+                            c::TmTree::Var {
+                                x: k::model_fn_name(&k::assoc_name(
+                                    a,
+                                    &k::slot_trait(
                                         self.d.path_of(*r#trait),
-                                        &args[1..],
-                                    )?,
-                                ),
-                                name,
-                            )),
-                        },
+                                        self.bound_index(
+                                            node,
+                                            a,
+                                            self.d.path_of(*r#trait),
+                                            &args[1..],
+                                        )?,
+                                    ),
+                                    name,
+                                )),
+                            },
+                            self.index_tms(node, indices)?,
+                        ),
                         at,
                     ),
                     _ => return unsupported(node, "the model of a value of this type"),
@@ -6364,7 +6416,7 @@ impl Types<'_> {
                 return unsupported(node, "a default without a logical field");
             };
             iface
-                .param_domains()
+                .param_domains(&[])
                 .into_iter()
                 .chain(
                     iface.members[..at]
@@ -6421,6 +6473,9 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
+            // A model type may read the binders before it, as an indexed
+            // member does (`ModelOf<Self::Inside<{k}>>`).
+            let d = self.over_binders(node, f, &locals, d)?;
             domains.push(d);
             locals.push(x);
         }
@@ -6452,7 +6507,10 @@ impl Types<'_> {
                     Ok(ty)
                 })?
             }
-            _ => self.logical_type(node, f.ret)?,
+            _ => {
+                let ret = self.logical_type(node, f.ret)?;
+                self.over_binders(node, f, &locals, ret)?
+            }
         };
         let path = self.d.path_of(self.d.path);
         if with_body && let Some(calls) = self.env.law_calls.get(path) {
@@ -6669,6 +6727,26 @@ impl Types<'_> {
         }
     }
 
+    /// `t`, a type under the binders `locals` (outermost first), with
+    /// each local's Core name bound to its binder.
+    fn over_binders(
+        &self,
+        node: t::NodeId,
+        f: &t::FnDecl,
+        locals: &[t::LocalId],
+        mut t: c::TmTree,
+    ) -> R<c::TmTree> {
+        for (j, x) in locals.iter().enumerate() {
+            let name = super::local_name(f, x.0 as usize);
+            let depth = (locals.len() - 1 - j) as u32;
+            t = match super::search::abstract_var(&t, &name, depth) {
+                Some(u) => u,
+                None => return unsupported(node, "a type over a binder before it"),
+            };
+        }
+        Ok(t)
+    }
+
     fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => match f.locals.get(x.0 as usize) {
@@ -6830,12 +6908,9 @@ impl Types<'_> {
                     (a, b)
                 };
                 let strict = matches!(op, O::Lt | O::Gt);
-                match (common, strict) {
-                    (Sort::Nat, true) => t_::nat_lt(a, b),
-                    (Sort::Nat, false) => t_::nat_le(a, b),
-                    (Sort::Int, true) => t_::nat_op("Int.lt", a, b),
-                    (Sort::Int, false) => t_::nat_op("Int.le", a, b),
-                    _ => return unsupported(node, "an order on this type"),
+                match ordered(common, strict, a, b) {
+                    Some(p) => p,
+                    None => return unsupported(node, "an order on this type"),
                 }
             }
             O::Eq | O::StrictEq | O::Ne | O::StrictNe => {
@@ -6964,6 +7039,33 @@ fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.to_bits" => "Int.toBits",
         _ => return None,
     })
+}
+
+/// `a < b`, or `a <= b` unless `strict`, on a sort of numbers.
+fn ordered(sort: Sort, strict: bool, a: c::TmTree, b: c::TmTree) -> Option<c::TmTree> {
+    Some(match (sort, strict) {
+        (Sort::Nat, true) => t_::nat_lt(a, b),
+        (Sort::Nat, false) => t_::nat_le(a, b),
+        (Sort::Int, true) => t_::nat_op("Int.lt", a, b),
+        (Sort::Int, false) => t_::nat_op("Int.le", a, b),
+        _ => return None,
+    })
+}
+
+/// What the run-time comparison `op` of two numbers states of their models
+/// `a` and `b` (`ops.match.named`).
+pub(super) fn compared(op: t::PrimOp, sort: Sort, a: c::TmTree, b: c::TmTree) -> Option<c::TmTree> {
+    use t::PrimOp as P;
+    if !matches!(sort, Sort::Nat | Sort::Int) {
+        return None;
+    }
+    match op {
+        P::Eq => Some(t_::eq(sort_type(sort), a, b)),
+        P::Ne => Some(t_::not_prop(t_::eq(sort_type(sort), a, b))),
+        P::Lt | P::Le => ordered(sort, op == P::Lt, a, b),
+        P::Gt | P::Ge => ordered(sort, op == P::Gt, b, a),
+        _ => None,
+    }
 }
 
 fn sort_type(s: Sort) -> c::TmTree {

@@ -3,12 +3,24 @@ core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105
 fn-closure/closure-needs-kept.reject.prvb: Io
 fn-result/key-bound-by-tuple.accept.prvb: k
 fn-result/key-of-later-call.accept.prvb: b
-fn-result/key-own-names.accept.prvb: k
-fn-result/scope-mut-own-key.accept.prvb: std::lifetime
-fn-result/scope-own-false-fact.reject.prvb: P0112 P0112 P0112 P0112
-fn-result/scope-own-key.accept.prvb: P0112 P0112 P0112 P0112
-gen-assoc/index-arguments-are-identity.accept.prvb: k
-gen-assoc/index-arguments-are-identity.reject.prvb: k j
+gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/order-not-symmetric.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/parenthesized-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/self-proof.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-equiv-laws/symm-missing.reject.prvb: P0105 P0105
+gen-exact-equiv/derive-inexact-field.reject.prvb: std::logical P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
+gen-exact-equiv/float-not-exact.reject.prvb: std::logical ModelOf
+gen-exact-equiv/generic-bound.accept.prvb: std::logical
+gen-exact-equiv/helper-needs-exact.reject.prvb: std::logical
+gen-exact-equiv/key-only.reject.prvb: std::logical P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
+gen-exact-equiv/list.accept.prvb: std::logical
+gen-exact-equiv/refl-missing.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
+gen-exact-equiv/refl-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105 P0112 P0105
+gen-exact-equiv/rewrite-helper.accept.prvb: std::logical std::logical
+gen-exact-equiv/runtime-branch.accept.prvb: std::logical
+gen-exact-equiv/struct-derive.accept.prvb: std::logical
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
@@ -25,7 +37,11 @@ gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Ra
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
-logic-call-infer/nested-call.accept.prvb: std
+logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
+logic-call-infer/nested-call.accept.prvb: std::logical std
+logic-call-infer/partly-written.accept.prvb: std::logical
+logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
+logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
@@ -107,7 +123,6 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
-ops-using/exclusive-names-entered-place.reject.prvb: std::lifetime
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017

@@ -39,19 +39,18 @@ fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0234 P0200 P0200 P0200
 fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0234 P0200 P0200
 fn-result/key-left-out.reject.prvb: P0200 P0200
 fn-result/key-of-later-call.accept.prvb: P0200 P0200 P0200 P0200 P0200
-fn-result/key-of-member-left-out.reject.prvb: P0200
+fn-result/key-of-member-left-out.reject.prvb: P0200 P0200
+fn-result/key-of-member.accept.prvb: P0200
 fn-result/key-of-other-call.reject.prvb: P0200 P0200 P0200
 fn-result/key-of-own-type.accept.prvb: P0200
-fn-result/key-own-names.accept.prvb: P0201
 fn-result/key-per-arm.accept.prvb: P0200 P0200 P0200 P0200
-fn-result/scope-own-false-fact.reject.prvb: P0225
-fn-result/scope-own-key.accept.prvb: P0225
+fn-result/scope-mut-own-key.accept.prvb: P0201 P0200 P0201
+fn-result/scope-own-false-fact.reject.prvb: P0200
+fn-result/scope-own-key.accept.prvb: P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
-gen-assoc/index-arguments-are-identity.accept.prvb: P0201 P0201
-gen-assoc/index-arguments-are-identity.reject.prvb: P0201 P0201
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
@@ -96,8 +95,6 @@ life-alive/lifetime-opaque-type-variant-3.reject.prvb: P0200 P0204
 life-alive/lifetime-opaque-type-variant-5.reject.prvb: P0204 P0200
 life-alive/lifetime-opaque-type-variant-6.reject.prvb: P0200
 life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
-life-lend/mut-model-after-write.reject.prvb: P0200
-life-lend/mut-starting-model.accept.prvb: P0200
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
@@ -176,13 +173,12 @@ ops-try/missing-carrier.reject.prvb: P0287
 ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
-ops-using/borrowed-heads.accept.prvb: P0211 P0211
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
 ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
-ops-using/entered-of-generic-scope.accept.prvb: P0203
-ops-using/exclusive-names-entered-place.reject.prvb: P0203
-ops-using/exclusive-of-shared-borrow.reject.prvb: P0211
+ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
+ops-using/exclusive-of-shared-place.reject.prvb: P0210
+ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
