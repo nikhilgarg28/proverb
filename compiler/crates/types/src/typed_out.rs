@@ -2371,27 +2371,7 @@ impl<'a> Emit<'a> {
                 continue;
             }
             logical_at_generic.push(i);
-            // an opaque index: the parameter in scope the call's types fix
-            // it to, else a hole at its type
-            if let Some(opaque) = g.opaque_index {
-                let ty = self.opaque_ty(n, opaque)?;
-                let known = match call.arguments.get(i) {
-                    Some(&a) => self.index_expr(n, a).ok(),
-                    None => None,
-                };
-                logical.push(known.unwrap_or(t::Expr {
-                    node: t::NodeId(n.index()),
-                    ty,
-                    role: t::Role::Term,
-                    kind: t::ExprKind::Hole,
-                }));
-                continue;
-            }
-            let Some(Some(lt)) = sig.logical_tys.get(i) else {
-                return unsupported(n, "a call of a function with a logical index parameter");
-            };
-            let ty = self.ty_with(n, *lt, &all)?;
-            if let Some(arg) = i
+            let written = i
                 .checked_sub(sig.inherited_generics)
                 .and_then(|slot| {
                     crate::check::written_call_args(n)?
@@ -2399,8 +2379,32 @@ impl<'a> Emit<'a> {
                         .filter(|child| !child.is_token())
                         .nth(slot)
                 })
-                .filter(|arg| arg.kind() != K::Hole)
-            {
+                .filter(|arg| arg.kind() != K::Hole);
+            // an opaque index: the parameter in scope the call's types fix
+            // it to, else the term written, else a hole at its type
+            if let Some(opaque) = g.opaque_index {
+                let ty = self.opaque_ty(n, opaque)?;
+                let known = match call.arguments.get(i) {
+                    Some(&a) => self.index_expr(n, a).ok(),
+                    None => None,
+                };
+                logical.push(match (known, written) {
+                    (Some(known), _) => known,
+                    (None, Some(arg)) => self.index_term(arg)?,
+                    (None, None) => t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Term,
+                        kind: t::ExprKind::Hole,
+                    },
+                });
+                continue;
+            }
+            let Some(Some(lt)) = sig.logical_tys.get(i) else {
+                return unsupported(n, "a call of a function with a logical index parameter");
+            };
+            let ty = self.ty_with(n, *lt, &all)?;
+            if let Some(arg) = written {
                 logical.push(self.index_term(arg)?);
                 continue;
             }

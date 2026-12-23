@@ -7740,6 +7740,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .take(own)
             .enumerate()
         {
+            // an opaque index written as a term (`{page.id()}`): a value of
+            // the index's type
+            if let Some(opaque) = f.generics[offset + i].opaque_index {
+                if given.kind() == K::Block {
+                    let none = self.tys.mk_list(&[]);
+                    let ty = self.mk(Kind::Adt(opaque, none));
+                    self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                }
+                continue;
+            }
             if given.kind() != K::Hole
                 && let Some(Some(ty)) = f.logical_tys.get(offset + i)
             {
@@ -7759,9 +7769,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // the written argument is what the parameter stands for
                 // in the callee's types (`types.param.index`), as a
                 // logical argument written in a value position is
-                if f.generics[offset + i].kind == GenericKind::Logical
-                    && f.generics[offset + i].opaque_index.is_none()
-                {
+                if f.generics[offset + i].kind == GenericKind::Logical {
                     arguments[offset + i] = self.value_argument(given);
                 }
             }
