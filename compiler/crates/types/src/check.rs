@@ -4310,10 +4310,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // the implementations of the goal's trait alone (RFC 0056):
             // a body reads that trait's set, not every implementation
-            let candidates = sigs
+            let candidates: Vec<ImplId> = sigs
                 .impls_of_trait
                 .get(&goal.interface)
-                .map_or(&[][..], Vec::as_slice);
+                .into_iter()
+                .flat_map(|all| all.for_receiver(self.kind(goal.receiver)))
+                .collect();
             let mut heads = candidates.iter().copied().filter(|&i| {
                 sigs.impls.get(i.0 as usize).is_some_and(|imp| {
                     (imp.generics.is_empty() || self.f.owner == Some(i))
@@ -4322,7 +4324,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
             let i = match (heads.next(), heads.next()) {
                 (Some(i), None) => i,
-                (None, _) => self.generic_head(candidates, &goal)?,
+                (None, _) => self.generic_head(&candidates, &goal)?,
                 _ => return None,
             };
             picked.push(crate::queries::Picked::Impl(i));
@@ -7932,13 +7934,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
+        let receiver_kind = self.kind(receiver);
         for id in self
             .cx
             .sigs
             .impls_of_trait
             .get(&interface)
             .into_iter()
-            .flatten()
+            .flat_map(|all| all.for_receiver(receiver_kind))
         {
             let imp = &self.cx.sigs.impls[id.0 as usize];
             let Some(arguments) = &imp.interface_args else {
@@ -10367,7 +10370,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             else {
                 continue;
             };
-            for &id in candidates {
+            for id in candidates.for_receiver(self.kind(actual)) {
                 let head = sigs.impls[id.0 as usize].self_ty;
                 // the arity exactly, so an erroneous component cannot pick
                 // another arity's implementation

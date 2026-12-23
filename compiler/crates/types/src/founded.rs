@@ -1193,12 +1193,13 @@ impl Solver<'_> {
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
             .chain(goal.arguments.iter().copied())
             .collect();
-        for &id in self
+        let receiver = store.kind(goal.receiver);
+        for id in self
             .sigs
             .impls_of_trait
             .get(&goal.interface)
             .into_iter()
-            .flatten()
+            .flat_map(|all| all.for_receiver(receiver))
         {
             let imp = &self.sigs.impls[id.0 as usize];
             let Some(app) = imp.application() else {

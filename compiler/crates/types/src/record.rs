@@ -13,6 +13,7 @@ use proverb_resolve::{FileId, ItemId};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 /// A dependency of a body's check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -78,7 +79,41 @@ impl PartialOrd for Dep {
 }
 
 thread_local! {
-    static SCOPE: RefCell<Option<Vec<Dep>>> = const { RefCell::new(None) };
+    static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
+}
+
+/// What a computation has read so far. A body asks about the same few
+/// declarations again and again, so most repeats are left out as they come:
+/// `recent` holds the last read at each of its places.
+struct Scope {
+    deps: Vec<Dep>,
+    /// the lists that are among `deps` already ([`replay`])
+    lists: Vec<Arc<[Dep]>>,
+    recent: Box<[Option<Dep>; RECENT]>,
+}
+
+const RECENT: usize = 1024;
+
+impl Scope {
+    fn new() -> Self {
+        Scope {
+            deps: Vec::new(),
+            lists: Vec::new(),
+            recent: Box::new([None; RECENT]),
+        }
+    }
+
+    fn read(&mut self, dep: Dep) {
+        let (kind, a, b) = dep.order();
+        let mixed = (u64::from(a) << 32 | u64::from(b))
+            .wrapping_add(u64::from(kind) << 56)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let last = &mut self.recent[(mixed >> 54) as usize];
+        if *last != Some(dep) {
+            *last = Some(dep);
+            self.deps.push(dep);
+        }
+    }
 }
 
 /// Record a dependency into the current scope, if there is one.
@@ -86,8 +121,8 @@ thread_local! {
 pub(crate) fn record(dep: Dep) {
     let at = std::panic::Location::caller();
     SCOPE.with(|scope| {
-        if let Some(deps) = scope.borrow_mut().as_mut() {
-            deps.push(dep);
+        if let Some(scope) = scope.borrow_mut().as_mut() {
+            scope.read(dep);
             if dep == Dep::Whole && wide_reads_wanted() {
                 *WIDE
                     .lock()
@@ -116,14 +151,27 @@ pub fn wide_reads() -> Vec<(String, usize)> {
     all
 }
 
-/// A body using cached metadata depends on the same reads as a cold
-/// check. In batch mode there is no scope, so skip even visiting them.
-pub(crate) fn replay(deps: &[Dep]) {
+/// Record what an answer worked out before depends on, for a body that uses
+/// it: it reads the same as if it had asked first. Many bodies use one
+/// answer, and one body uses it often.
+pub(crate) fn replay(deps: &Arc<[Dep]>) {
     SCOPE.with(|scope| {
-        if let Some(out) = scope.borrow_mut().as_mut() {
-            out.extend_from_slice(deps);
+        if let Some(scope) = scope.borrow_mut().as_mut()
+            && !scope.lists.iter().any(|list| Arc::ptr_eq(list, deps))
+        {
+            deps.iter().for_each(|&dep| scope.read(dep));
+            scope.lists.push(deps.clone());
         }
     })
+}
+
+/// Run `f` with no scope open: for what is worked out once, for the first
+/// that asks, and whose reads every one that asks then records.
+pub(crate) fn unrecorded<R>(f: impl FnOnce() -> R) -> R {
+    let outer = SCOPE.with(|scope| scope.borrow_mut().take());
+    let result = f();
+    SCOPE.with(|scope| *scope.borrow_mut() = outer);
+    result
 }
 
 /// Run `f` in a fresh scope, and return what it recorded, sorted and
@@ -131,10 +179,11 @@ pub(crate) fn replay(deps: &[Dep]) {
 /// receives what `f` recorded too: a memo that runs inside a body is a
 /// part of that body's check.
 pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
-    let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Vec::new()));
+    let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Scope::new()));
     let result = f();
     let mut deps = SCOPE
         .with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer))
+        .map(|scope| scope.deps)
         .unwrap_or_default();
     deps.sort_unstable();
     deps.dedup();

@@ -479,6 +479,61 @@ impl ImplSig {
     }
 }
 
+/// The implementations of one trait, in order, and those for each struct or
+/// enum.
+#[derive(Clone, Default)]
+pub(crate) struct TraitImpls {
+    all: Vec<ImplId>,
+    of_data: FastMap<ItemId, Vec<ImplId>>,
+    others: Vec<ImplId>,
+}
+
+impl TraitImpls {
+    fn push(&mut self, receiver: Kind, id: ImplId) {
+        self.all.push(id);
+        match receiver {
+            Kind::Adt(data, _) => self.of_data.entry(data).or_default().push(id),
+            _ => self.others.push(id),
+        }
+    }
+
+    /// Those that could be for a receiver of this kind. A trait can have an
+    /// implementation for every type of the package, and all but a few are
+    /// for some other struct or enum.
+    pub(crate) fn for_receiver(&self, receiver: Kind) -> impl Iterator<Item = ImplId> + '_ {
+        let (own, rest) = match receiver {
+            Kind::Adt(data, _) => (
+                self.of_data.get(&data).map_or(&[][..], Vec::as_slice),
+                &self.others,
+            ),
+            // a type of a known form that is no struct or enum
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Str
+            | Kind::Never
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Prop
+            | Kind::Tuple(_)
+            | Kind::Array(..)
+            | Kind::Slice(_)
+            | Kind::Std(..)
+            | Kind::FnPtr(..) => (&[][..], &self.others),
+            _ => (&[][..], &self.all),
+        };
+        own.iter().chain(rest).copied()
+    }
+}
+
+impl std::ops::Deref for TraitImpls {
+    type Target = [ImplId];
+    fn deref(&self) -> &[ImplId] {
+        &self.all
+    }
+}
+
 /// A public declaration and, for concrete trait selection, its implementation.
 pub type SelectedMethod = (FnId, Option<ImplId>);
 
@@ -489,7 +544,7 @@ type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
     #[serde(skip)]
-    pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    pub(crate) solver: crate::queries::Catalog,
     /// Which parameters each run-time struct and enum holds inline
     /// (`types.decl.finite`), for the bodies' trait value types
     /// (`gen.any.layout`).
@@ -565,7 +620,7 @@ pub struct Sigs {
     /// Every implementation of a resolved trait, including unsupported heads.
     /// Query construction must not scan unrelated packages or discard candidates.
     #[serde(skip)]
-    pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, Vec<ImplId>>,
+    pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, TraitImpls>,
     #[serde(skip)]
     pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
     /// the names of the functions each trait of the program declares
@@ -3111,7 +3166,7 @@ impl Merged {
         sigs.fns.freeze();
         sigs.impls.freeze();
         // what the passes' queries met: a program's are its own
-        sigs.checked_programs = Default::default();
+        sigs.solver = Default::default();
         Merged { sigs, files }
     }
 }
@@ -4346,10 +4401,11 @@ pub(crate) fn index_impls(out: &mut Sigs) {
 fn index_impls_from(out: &mut Sigs, from: usize) {
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
+            let receiver = out.interner.global_kind(imp.self_ty);
             out.impls_of_trait
                 .entry(*trait_id)
                 .or_default()
-                .push(ImplId(i as u32));
+                .push(receiver, ImplId(i as u32));
         }
         if let Kind::Adt(adt, _) = out.interner.global_kind(imp.self_ty) {
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));

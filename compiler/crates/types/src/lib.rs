@@ -1681,6 +1681,8 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     sigs.diags.extend(founded.diags);
     sigs.invalid_associated_traits.extend(founded.rejected);
     sigs.self_requiring_traits = founded.self_requiring;
+    // these are part of what every query's declarations are checked for
+    sigs.solver = Default::default();
     let (mut finite, inline) = finite::check(reader, sigs);
     let written: Vec<_> = sigs
         .interner

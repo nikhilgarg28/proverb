@@ -3,39 +3,33 @@
 
 use super::model::*;
 use super::substitute::Substitution;
-use std::collections::BTreeMap;
+use crate::ty::FastMap;
 
 use proverb_unify::{Pattern, overlaps};
 
-pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern> {
-    let (key, children): (String, Vec<&Ty>) = match t {
-        Ty::Param(n) => {
+fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern> {
+    let children: Vec<&Ty> = match t {
+        Ty::Param(p) => {
             return parameters
                 .iter()
-                .position(|p| p.name == *n)
+                .position(|q| q.name == *p)
                 .map(|n| Pattern::Variable(2 * n + side));
         }
-        Ty::Apply(n, ts, _) => (format!("apply:{n}"), ts.iter().collect()),
-        Ty::Named(n) => (format!("named:{n}"), vec![]),
-        Ty::Bool => ("bool".into(), vec![]),
-        Ty::Unit => ("unit".into(), vec![]),
-        Ty::Ptr(u) => ("ptr".into(), vec![u]),
-        Ty::Array(u, n) => (format!("array:{n}"), vec![u]),
-        Ty::Slice(u) => ("slice".into(), vec![u]),
-        Ty::FnPtr(ps, r) => (
-            format!("fn:{:?}", ps.iter().map(|(m, _)| m).collect::<Vec<_>>()),
-            std::iter::once(r.as_ref())
-                .chain(ps.iter().map(|(_, t)| t))
-                .collect(),
-        ),
-        Ty::ExternFn(ps, r) => (
-            "extern".into(),
-            std::iter::once(r.as_ref()).chain(ps).collect(),
-        ),
         Ty::Assoc(..) => return None,
+        Ty::Atom(_) => vec![],
+        Ty::Apply(_, ts, _) => ts.iter().collect(),
+        Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => vec![u],
+        Ty::FnPtr(ps, r) => std::iter::once(r.as_ref())
+            .chain(ps.iter().map(|(_, t)| t))
+            .collect(),
+        Ty::ExternFn(ps, r) => std::iter::once(r.as_ref()).chain(ps).collect(),
+    };
+    let modes: Vec<_> = match t {
+        Ty::FnPtr(ps, _) => ps.iter().map(|(m, _)| m).collect(),
+        _ => vec![],
     };
     Some(Pattern::Constructor(
-        key,
+        format!("{:?} {modes:?}", t.head()),
         children
             .into_iter()
             .map(|t| pattern(t, parameters, side))
@@ -43,30 +37,45 @@ pub fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Patt
     ))
 }
 
+/// No two implementations of one trait apply to one type.
 pub fn check_coherence(impls: &[ImplDecl]) -> Result<(), String> {
-    let mut traits: BTreeMap<&str, Vec<(&str, Vec<Pattern>)>> = BTreeMap::new();
-    for d in impls {
-        let head = std::iter::once(&d.application.receiver)
-            .chain(&d.application.types)
-            .map(|t| pattern(t, &d.parameters, 1))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| format!("{}: an implementation head is not structural", d.name))?;
-        let previous = traits.entry(&d.application.name).or_default();
-        for (name, other) in previous.iter() {
-            if let (Pattern::Constructor(a, _), Pattern::Constructor(b, _)) = (&head[0], &other[0])
-                && a != b
+    let heads = impls
+        .iter()
+        .map(|d| {
+            std::iter::once(&d.application.receiver)
+                .chain(&d.application.types)
+                .map(|t| pattern(t, &d.parameters, 1))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("an implementation head is not structural")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // heads with different outermost constructors do not overlap
+    let mut by_head: FastMap<Option<Head>, Vec<usize>> = FastMap::default();
+    for (i, d) in impls.iter().enumerate() {
+        let head = d.application.receiver.head();
+        let others = match head {
+            None => (0..i).collect(),
+            Some(_) => [head, None]
+                .iter()
+                .filter_map(|h| by_head.get(h))
+                .flatten()
+                .copied()
+                .collect::<Vec<_>>(),
+        };
+        for j in others {
+            if heads[i].len() == heads[j].len()
+                && overlaps(
+                    heads[j]
+                        .iter()
+                        .map(even)
+                        .zip(heads[i].iter().cloned())
+                        .collect(),
+                )
             {
-                continue;
-            }
-            if head.len() != other.len() {
-                continue;
-            }
-            let rename = |p: &Pattern| -> Pattern { even(p) };
-            if overlaps(other.iter().map(rename).zip(head.iter().cloned()).collect()) {
-                return Err(format!("{}: implementation overlaps {name}", d.name));
+                return Err("two implementations overlap".into());
             }
         }
-        previous.push((&d.name, head));
+        by_head.entry(head).or_default().push(i);
     }
     Ok(())
 }
@@ -86,39 +95,37 @@ pub struct Match {
 }
 
 impl Match {
-    fn index(&mut self, p: &Term, v: &Term, parameters: &[String]) {
+    fn index(&mut self, p: Term, v: Term, parameters: &[Param]) {
         if let Term::Var(n) = p
-            && parameters.contains(n)
+            && parameters.contains(&n)
         {
             match self.substitution.indices.get(n) {
-                None => {
-                    self.substitution.indices.insert(n.clone(), v.clone());
-                }
-                Some(old) => self.constraints.push((old.clone(), v.clone())),
+                None => self.substitution.indices.insert(n, v),
+                Some(old) => self.constraints.push((*old, v)),
             }
             return;
         }
         // A source index is atomic. The only pattern variable that
         // could be instantiated was handled above.
-        self.constraints.push((p.clone(), v.clone()));
+        self.constraints.push((p, v));
     }
-    fn indices(&mut self, ps: &[Term], vs: &[Term], parameters: &[String]) -> bool {
+    fn indices(&mut self, ps: &[Term], vs: &[Term], parameters: &[Param]) -> bool {
         if ps.len() != vs.len() {
             return false;
         }
         for (p, v) in ps.iter().zip(vs) {
-            self.index(p, v, parameters);
+            self.index(*p, *v, parameters);
         }
         true
     }
-    fn ty(&mut self, p: &Ty, v: &Ty, types: &[TypeParameter], logical: &[String]) -> bool {
+    fn ty(&mut self, p: &Ty, v: &Ty, types: &[TypeParameter], logical: &[Param]) -> bool {
         if let Ty::Param(n) = p
             && types.iter().any(|p| p.name == *n)
         {
-            return if let Some(old) = self.substitution.types.get(n).cloned() {
+            return if let Some(old) = self.substitution.types.get(*n).cloned() {
                 self.ty(&old, v, &[], &[])
             } else {
-                self.substitution.types.insert(n.clone(), v.clone());
+                self.substitution.types.insert(*n, v.clone());
                 true
             };
         }
@@ -144,7 +151,7 @@ impl Match {
             _ => p == v,
         }
     }
-    fn types(&mut self, ps: &[Ty], vs: &[Ty], types: &[TypeParameter], logical: &[String]) -> bool {
+    fn types(&mut self, ps: &[Ty], vs: &[Ty], types: &[TypeParameter], logical: &[Param]) -> bool {
         ps.len() == vs.len()
             && ps
                 .iter()
@@ -159,7 +166,7 @@ pub fn match_receiver(
     head: &Ty,
     actual: &Ty,
     parameters: &[TypeParameter],
-    indices: &[String],
+    indices: &[Param],
 ) -> Option<Match> {
     let mut matched = Match::default();
     matched
@@ -167,10 +174,7 @@ pub fn match_receiver(
         .then_some(matched)
 }
 
-pub fn match_application(d: &ImplDecl, a: &TraitApplication) -> Option<Match> {
-    if d.application.name != a.name {
-        return None;
-    }
+fn match_application(d: &ImplDecl, a: &TraitApplication) -> Option<Match> {
     let mut m = match_receiver(
         &d.application.receiver,
         &a.receiver,
@@ -182,19 +186,17 @@ pub fn match_application(d: &ImplDecl, a: &TraitApplication) -> Option<Match> {
     .then_some(m)
 }
 
+/// The one of a trait's implementations that matches an application of it.
 pub fn select<'a>(
     impls: impl Iterator<Item = &'a ImplDecl>,
     a: &TraitApplication,
 ) -> Result<(&'a ImplDecl, Match), String> {
     let mut matches = impls.filter_map(|d| match_application(d, a).map(|m| (d, m)));
-    let candidate = matches.next().ok_or_else(|| {
-        format!(
-            "no implementation of {} matches the receiver and ordinary arguments",
-            a.name
-        )
-    })?;
+    let candidate = matches
+        .next()
+        .ok_or("no implementation matches the receiver and ordinary arguments")?;
     if matches.next().is_some() {
-        return Err(format!("ambiguous implementations of {}", a.name));
+        return Err("ambiguous implementations".into());
     }
     Ok(candidate)
 }

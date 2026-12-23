@@ -347,9 +347,13 @@ impl<'a> Current<'a> {
                     return false;
                 };
                 let set = if matches!(key, Key::ImplsOf(_)) {
-                    self.sigs.impls_of.unrecorded().get(&item)
+                    self.sigs.impls_of.unrecorded().get(&item).map(|v| &v[..])
                 } else {
-                    self.sigs.impls_of_trait.unrecorded().get(&item)
+                    self.sigs
+                        .impls_of_trait
+                        .unrecorded()
+                        .get(&item)
+                        .map(|v| &v[..])
                 };
                 set.into_iter().flatten().all(|id| {
                     let d = &self.sigs.impls.unrecorded()[id.0 as usize];
@@ -384,7 +388,11 @@ impl<'a> Current<'a> {
                 let id = identities.item_of(identity)?;
                 Some(
                     *self.impls_of.get_or_init(|| self.impl_slots())[id.0 as usize].get_or_init(
-                        || self.implementations(self.sigs.impls_of.unrecorded().get(&id)),
+                        || {
+                            self.implementations(
+                                self.sigs.impls_of.unrecorded().get(&id).map(|v| &v[..]),
+                            )
+                        },
                     ),
                 )
             }
@@ -393,7 +401,13 @@ impl<'a> Current<'a> {
                 Some(
                     *self.impls_of_trait.get_or_init(|| self.impl_slots())[id.0 as usize]
                         .get_or_init(|| {
-                            self.implementations(self.sigs.impls_of_trait.unrecorded().get(&id))
+                            self.implementations(
+                                self.sigs
+                                    .impls_of_trait
+                                    .unrecorded()
+                                    .get(&id)
+                                    .map(|v| &v[..]),
+                            )
                         }),
                 )
             }
@@ -434,7 +448,7 @@ impl<'a> Current<'a> {
 
     /// A set of implementations, each by identity with its header, in
     /// identity order; an empty set is a revision too.
-    fn implementations(&self, impls: Option<&Vec<ImplId>>) -> Revision {
+    fn implementations(&self, impls: Option<&[ImplId]>) -> Revision {
         let identities = self.identities();
         let mut all: Vec<(Option<Identity>, Option<Revision>)> = impls
             .into_iter()

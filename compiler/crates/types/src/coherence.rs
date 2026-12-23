@@ -232,7 +232,7 @@ fn inputs(sigs: &Sigs) -> impl Iterator<Item = (usize, &ImplSig)> {
     clients.enumerate().flat_map(move |(i, imp)| {
         let earlier = match &imp.interface {
             Some((Def::Item(id), _)) if !library.is_empty() && seeded.insert(*id, ()).is_none() => {
-                sigs.impls_of_trait[id].as_slice()
+                &sigs.impls_of_trait[id][..]
             }
             _ => &[],
         };

@@ -388,6 +388,12 @@ impl Interner {
         self.kind(t)
     }
 
+    /// The kind of a type of the declarations; none for one that a body made
+    /// for itself.
+    pub fn shared_kind(&self, t: Ty) -> Option<Kind> {
+        (t.0 & LOCAL == 0).then(|| self.kind(t))
+    }
+
     pub fn global_list(&self, l: List) -> &[Ty] {
         self.list(l)
     }
