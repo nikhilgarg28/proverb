@@ -4944,7 +4944,8 @@ pub(super) fn split_advice(fact: &c::TmTree, names: &[(String, String)]) -> Stri
     let fact = named.map_or("a fact in scope".to_owned(), |x| format!("the fact `{x}`"));
     format!(
         "it holds in each case of {fact}, but `_` does not try two cases; \
-         write an `if` on the condition of that fact, with the proof in each branch"
+         write an `if` on the condition of that fact, or a `match` on it where it is \
+         a `||`, with the proof in each branch"
     )
 }
 
