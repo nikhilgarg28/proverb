@@ -31,6 +31,7 @@ use proverb_typed as t;
 mod arrays;
 mod binding;
 mod common;
+mod deciders;
 mod decisions;
 mod equations;
 

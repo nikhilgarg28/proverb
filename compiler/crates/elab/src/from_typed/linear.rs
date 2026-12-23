@@ -2055,7 +2055,7 @@ fn build(
     let compact = encoding != Encoding::Canonical;
     // Reachability may visit a premise in many rounds, and equality
     // goals run it in both directions. Read each premise's atoms once.
-    let candidates: Vec<_> = super::search::facts_in_scope(st, l)
+    let candidates: Vec<_> = super::search::facts_in_scope(k, st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .map(|f| {
