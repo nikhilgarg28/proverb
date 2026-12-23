@@ -324,6 +324,9 @@ structure IFunction where
   name : String
   cAbi : Bool
   params : List (Nat × IMode)
+  /-- The least and the greatest value that `needs` allows a parameter, by
+  its local, where they are fewer than all of its type's. -/
+  limits : List (Nat × Nat × Nat) := []
   result : IType
   locals : List (String × IType)
   body : Option IStmt
@@ -3028,6 +3031,7 @@ structure Lowered where
   name : String
   cAbi : Bool
   params : List (Nat × IMode)
+  limits : List (Nat × Nat × Nat) := []
   result : RTy
   locals : List (String × RTy)
   body : Option IStmt
@@ -3100,6 +3104,43 @@ def paramArg (x : String) (m : Mode) : FxM (List IArg) := do
   | some (.erased _) => pure []
   | _ => throw (EraseError.of (unsupported "a parameter not bound"))
 
+/-- A number, or the value of an unsigned variable plus a number. Numbers of
+more than 128 bits are left out. -/
+partial def limitSide (t : KTm) : Option (Option String × Nat) := do
+  let (x, n) ← match t with
+    | .nat n => some (none, n)
+    | .app (.const "Nat.succ" _) t => (limitSide t).map fun (x, n) => (x, n + 1)
+    | .app (.app (.app (.const "PSigma.fst" _) (.const "Nat" _)) _) (.var x) => some (some x, 0)
+    | _ => none
+  if n < 2 ^ 128 then some (x, n) else none
+
+/-- The values of `x` from `limits` that `fact` leaves. Only `<`, `<=` and
+`&&` are read, as written: any other fact is skipped. -/
+partial def narrow (x : String) (limits : Nat × Nat) (fact : KTm) : Nat × Nat :=
+  let (least, most) := limits
+  match fact with
+  | .app (.app (.const "And" _) p) q => narrow x (narrow x limits p) q
+  | .app (.app (.const "Nat.le" _) a) b =>
+    match limitSide a, limitSide b with
+    | some (some y, plus), some (none, n) =>
+      if y != x then limits else if plus ≤ n then (least, min most (n - plus)) else (1, 0)
+    | some (none, n), some (some y, plus) =>
+      if y != x then limits else (max least (n - plus), most)
+    | _, _ => limits
+  | _ => limits
+
+/-- The least and the greatest value that `needs` allows the parameter `x`,
+where they are some of its type's values but not all. -/
+def paramLimits (sig : FnSig KTm KTy) (x : String) (t : RTy) : Option (Nat × Nat) := do
+  let .int w false := t | none
+  -- A `needs` that takes the name again hides the parameter.
+  if sig.needs.any (·.name == x) then none
+  let all := (0, 2 ^ w - 1)
+  let (least, most) := sig.needs.foldl (init := all) fun limits q => match q.ty with
+    | .ty fact => narrow x limits fact
+    | _ => limits
+  if least ≤ most && (least, most) != all then some (least, most) else none
+
 def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)) (result : RTy)
     (body : Option IStmt) : Lowered :=
   { name, cAbi, params, result, locals := fx.locals.toList, body, callees := fx.callees.toList
@@ -3111,18 +3152,22 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
     | .error (EraseError.of (unsupported "a call of a function the program does not declare"))
   let s ← bindTypes sig.typeParams inst.types
   let (params, ret) := closeSig P sig s
-  let go : FxM (List (Nat × IMode) × RTy × Option IStmt) := do
+  let go : FxM (List (Nat × IMode) × List (Nat × Nat × Nat) × RTy × Option IStmt) := do
     let mut out := []
+    let mut limits := []
     for (x, m, t) in params do
-      out := out ++ (← bindParam P x m t)
+      let ps ← bindParam P x m t
+      if let ([(l, .value)], some (least, most)) := (ps, paramLimits sig x (← rtyM P t)) then
+        limits := limits ++ [(l, least, most)]
+      out := out ++ ps
     let result ← liftM (resultRty P ret)
     let body ← match P.bodyOf inst.name with
       | some b => do pure (some (← block P b))
       | none => pure none
-    pure (out, result, body)
-  let ((ps, result, body), fx) ← go.run { types := s, word }
+    pure (out, limits, result, body)
+  let ((ps, limits, result, body), fx) ← go.run { types := s, word }
   let name := if inst.types.isEmpty then inst.name else inst.key
-  pure (finish fx name sig.cAbi ps result body)
+  pure { finish fx name sig.cAbi ps result body with limits }
 
 /-- The shared body of a generic function: its type parameters stay
 parameters, each given by witnesses and member tables at run time. -/
@@ -3590,7 +3635,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
       let result ← needed (← itype P l.result)
       let locals ← l.locals.mapM fun (n, t) => do pure (n, ← needed (← itype P t))
       for t in l.used do let _ ← itype P t
-      pure { name := l.name, cAbi := l.cAbi, params := l.params, result, locals, body := l.body }
+      pure { name := l.name, cAbi := l.cAbi, params := l.params, limits := l.limits, result, locals, body := l.body }
     let (f, r) ← conv.run reg
     reg := r
     functions := functions ++ [f]
@@ -3739,7 +3784,10 @@ def IProgram.json (p : IProgram) : Json :=
     ("untagged", arr (p.untagged.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
       ("name", toJson f.name), ("cAbi", toJson f.cAbi),
-      ("params", arr (f.params.map fun (l, m) => arr [toJson l, toJson m.name])),
+      ("params", arr (f.params.map fun (l, m) => arr ([toJson l, toJson m.name] ++
+        match f.limits.lookup l with
+        | some (least, most) => [toJson (toString least), toJson (toString most)]
+        | none => []))),
       ("result", f.result.json),
       ("locals", arr (f.locals.map fun (n, t) => arr [toJson n, t.json])),
       ("body", match f.body with | some b => b.json | none => Json.null)]))]
