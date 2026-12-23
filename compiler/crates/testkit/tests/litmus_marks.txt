@@ -493,6 +493,9 @@ logic-kept/kept-assignments-current-values-variant-6.reject.prvb:4 P0200: report
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
 logic-kept/kept-in-match-arms.reject.prvb:11 P0200: reported
 logic-kept/kept-in-range-loop.reject.prvb:7 P0312: reported
+logic-kept/kept-proof-of-an-element-variant-2.reject.prvb:12 P0312: reported
+logic-kept/kept-proof-of-an-element-variant-3.reject.prvb:9 P0312: reported
+logic-kept/kept-proof-of-an-element.reject.prvb:9 P0200: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported
@@ -673,6 +676,7 @@ ops-loop/compound-loop-exit-variant-9.reject.prvb:4 P0312: reported
 ops-loop/compound-while-exports-nothing.reject.prvb:4 P0312: reported
 ops-loop/enum-loop-guards-variant-2.reject.prvb:13 P0312: reported
 ops-loop/enum-loop-guards-variant-3.reject.prvb:18 P0312: reported
+ops-loop/gives-about-an-element.reject.prvb:8 P0312: reported
 ops-loop/loop-entry-call-requirements-variant-2.reject.prvb:12 P0312: reported
 ops-loop/loop-entry-call-requirements-variant-4.reject.prvb:12 P0312: reported
 ops-loop/loop-entry-call-requirements-variant-5.reject.prvb:19 P0312: reported
