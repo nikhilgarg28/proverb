@@ -25,6 +25,7 @@ pub fn compare(root: &Path, generated: usize) -> bool {
         .chain(
             corpus::arbitrary(generated)
                 .into_iter()
+                .chain(corpus::arbitrary_propositions(generated))
                 .map(|(n, r)| (n, r, None)),
         )
         .collect::<Vec<_>>();
@@ -102,9 +103,11 @@ pub fn compare(root: &Path, generated: usize) -> bool {
         }
         if !domains.is_empty() {
             contextual += 1;
-            let scoped =
-                proverb_core::proof_kernel::CheckedLogicEnv::new(request.definitions.clone())
-                    .and_then(|mut env| env.check_in_context(&domains, term, ty));
+            let scoped = proverb_core::proof_kernel::CheckedLogicEnv::with_inductives(
+                &request.inductives,
+                request.definitions.clone(),
+            )
+            .and_then(|mut env| env.check_in_context(&domains, term, ty));
             if scoped.is_ok() != rust.is_ok() {
                 disagreements += 1;
                 eprintln!(

@@ -2342,9 +2342,14 @@ logic fn outer_flip<T: Logical + Copy, M: Logical + Copy>(
                 sym(trans(modified_length(mid, r, |_v: T| x), modified_length(xs, i, |_v: T| y))),
                 a,
             );
+        let apart: @(k < i || hi <= k) = if decide!(k < i) {
+            _
+        } else {
+            _
+        };
         trans(
             swapped_others(xs, i, y, r, x, f)(k, u, _, _),
-            ends(k, j, from, until, _, mirror, u, b),
+            ends(k, j, from, until, apart, mirror, u, b),
         )
     }
 }
@@ -2396,6 +2401,23 @@ logic fn finish_flip<T: Logical + Copy, M: Logical + Copy>(
         ends(i, j, l, h, _, m, flip_bound(length(xs), i, length(orig), size, a), b)
     } else {
         ends(i, j, l, h, _, m, flip_bound(length(xs), i, length(orig), size, a), b)
+    }
+}
+
+// A position outside `start..end` is not one inside it.
+logic fn not_inside(
+    k: Nat,
+    i: Nat,
+    start: Nat,
+    end: Nat,
+    outside: @(k < start || end <= k),
+    from: @(start <= i),
+    until: @(i < end),
+) -> @(!(k === i)) {
+    if decide!(k < start) {
+        _
+    } else {
+        _
     }
 }
 
@@ -2599,8 +2621,8 @@ fn reverse_range<T: ?Discard + Model>(s: &mut [T], start: usize, end: usize)
                     swapped_others(prev, model!(lo), vy, model!(r), vx, |v: Snap<T>| v)(
                         k,
                         flip_bound(length(prev), k, length(orig), plen, b),
-                        _,
-                        _,
+                        not_inside(k, model!(lo), model!(start), model!(end), g, _, _),
+                        not_inside(k, model!(r), model!(start), model!(end), g, _, _),
                     ),
                     keep(k, g, flip_bound(length(prev), k, length(orig), plen, b), b),
                 ),
@@ -3204,9 +3226,19 @@ logic fn rotation<T: Logical + Copy, M: Logical + Copy>(
     let ic =
         flip_bound(length(c), i, length(b), csize, flip_bound(length(b), i, length(a), bsize, u));
     if decide!(k < left) {
+        let wrapped: @(i + left === j + n) = if decide!(i + left === j + n) {
+            _
+        } else {
+            _
+        };
         trans(all(i, ic, k, kc, _), trans(head(k, kb, _), first(k, ka, j, v, _, _, _)))
     } else {
         let jb = flip_bound(length(b), j, length(a), bsize, v);
+        let shifted: @(i + left === j) = if decide!(i + model!(left) === j) {
+            _
+        } else {
+            _
+        };
         trans(all(i, ic, k, kc, _), trans(last(k, kb, j, jb, _, _, _), tail(j, v, _)))
     }
 }
@@ -3218,10 +3250,16 @@ fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
         @(
             forall |i: Nat|
                 forall |j: Nat|
-                    (
-                        i + left === j || i + left === j + s.len() || j + right === i
-                            || j + right === i + s.len()
-                    )
+                    (i + left === j || i + left === j + s.len())
+                        ==> forall |a: @(i < final!(s).len())|
+                            forall |b: @(j < s.len())|
+                                read_at(snapshots<T>(snap!(final!(s))), i, a)
+                                    === read_at(snapshots<T>(snap!(s)), j, b)
+        ),
+        @(
+            forall |i: Nat|
+                forall |j: Nat|
+                    (j + right === i || j + right === i + s.len())
                         ==> forall |a: @(i < final!(s).len())|
                             forall |b: @(j < s.len())|
                                 read_at(snapshots<T>(snap!(final!(s))), i, a)
@@ -3310,14 +3348,14 @@ fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
                                 === read_at(c, j, v)
     ) =
         |i, u, j, v, m| all(i, j, m, flip_bound(length(d), i, length(c), dsize, u), v);
-    let turned: @(
+    let by_left: @(
         forall |i: Nat|
             forall |j: Nat|
-                (i + left === j || i + left === j + n || j + right === i || j + right === i + n)
+                (i + left === j || i + left === j + n)
                     ==> forall |u: @(i < length(d))|
                         forall |v: @(j < length(a))| read_at(d, i, u) === read_at(a, j, v)
     ) =
-        |i, j, g, u, v| rotation(
+        |i, j, _g, u, v| rotation(
             a,
             b,
             c,
@@ -3341,9 +3379,46 @@ fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
             flip_bound(length(a), i, length(d), back, u),
             j,
             v,
-            g,
+            _,
         );
-    () # (size, turned)
+    let by_right: @(
+        forall |i: Nat|
+            forall |j: Nat|
+                (j + right === i || j + right === i + n)
+                    ==> forall |u: @(i < length(d))|
+                        forall |v: @(j < length(a))| read_at(d, i, u) === read_at(a, j, v)
+    ) =
+        |i, j, _g, u, v| rotation(
+            a,
+            b,
+            c,
+            d,
+            model!(left),
+            model!(right),
+            model!(n),
+            |x: Snap<T>| x,
+            _,
+            _,
+            bsize,
+            csize,
+            dsize,
+            size,
+            first_half,
+            first_rest,
+            second_half,
+            second_rest,
+            whole,
+            i,
+            flip_bound(length(a), i, length(d), back, u),
+            j,
+            v,
+            if decide!(j + model!(right) === i) {
+                _
+            } else {
+                _
+            },
+        );
+    () # (size, by_left, by_right)
 }
 
 impl<T: ?Discard + Model> [T] {
@@ -3372,7 +3447,7 @@ impl<T: ?Discard + Model> [T] {
     {
         let right = self.len() - left;
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
-        let _ # (_same, turned) = rotate_parts(&mut self, left, right);
+        let _ # (_same, turned, _right) = rotate_parts(&mut self, left, right);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(now) === length(orig)) = _;
         let cells: @(
@@ -3383,7 +3458,7 @@ impl<T: ?Discard + Model> [T] {
                             forall |b: @(j < length(orig))|
                                 read_at(now, i, a) === read_at(orig, j, b)
         ) =
-            |i, j, _g, a, b| turned(i, j, _, a, b);
+            |i, j, g, a, b| turned(i, j, g, a, b);
         let models: @(
             forall |i: Nat|
                 forall |u: @(i < length(orig))|
@@ -3431,7 +3506,7 @@ impl<T: ?Discard + Model> [T] {
     {
         let left = self.len() - right;
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
-        let _ # (_same, turned) = rotate_parts(&mut self, left, right);
+        let _ # (_same, _left, turned) = rotate_parts(&mut self, left, right);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(now) === length(orig)) = _;
         let cells: @(
@@ -3442,7 +3517,7 @@ impl<T: ?Discard + Model> [T] {
                             forall |b: @(j < length(orig))|
                                 read_at(now, i, a) === read_at(orig, j, b)
         ) =
-            |i, j, _g, a, b| turned(i, j, _, a, b);
+            |i, j, g, a, b| turned(i, j, g, a, b);
         let models: @(
             forall |i: Nat|
                 forall |u: @(i < length(orig))|
@@ -3567,7 +3642,17 @@ logic fn grow_block<T: Logical + Copy>(
         )
     } else {
         let p = flip_bound(length(xs), k, length(after), sym(same), u);
-        trans(other_cell(xs, i, x, k, _, p, u), prev(k, t, _, _, _, p, v))
+        let from: @(lo <= k) = if decide!(lo === l) {
+            _
+        } else {
+            _
+        };
+        let until: @(k < hi) = if decide!(hi === h) {
+            _
+        } else {
+            _
+        };
+        trans(other_cell(xs, i, x, k, _, p, u), prev(k, t, from, until, _, p, v))
     }
 }
 
@@ -3817,6 +3902,21 @@ impl<T: Copy + Model> [T] {
             let closed: @(pos === dst) = _;
             let now: List<Snap<T>> = snapshots<T>(snap!(self));
             let same: @(length(now) === length(orig)) = _;
+            let ends =
+                finish_frame(
+                    now,
+                    orig,
+                    model!(dst),
+                    model!(from),
+                    model!(stop),
+                    model!(pos),
+                    model!(end),
+                    same,
+                    _,
+                    _,
+                    |v: Snap<T>| v,
+                    frame,
+                );
             let outer: @(
                 forall |k: Nat|
                     (k < dst || dst + stop <= k + from)
@@ -3824,7 +3924,7 @@ impl<T: Copy + Model> [T] {
                             forall |b: @(k < length(orig))|
                                 read_at(now, k, a) === read_at(orig, k, b)
             ) =
-                |k, _g, a, b| frame(k, _, a, b);
+                |k, g, _a, b| ends(k, b, g);
             let inner: @(
                 forall |k: Nat|
                     forall |j: Nat|
@@ -3987,13 +4087,28 @@ impl<T: Copy + Model> [T] {
         let closed: @(pos === end) = _;
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let same: @(length(now) === length(orig)) = _;
+        let ends =
+            finish_frame(
+                now,
+                orig,
+                model!(dst),
+                model!(from),
+                model!(stop),
+                model!(dst),
+                model!(pos),
+                same,
+                _,
+                _,
+                |v: Snap<T>| v,
+                frame,
+            );
         let outer: @(
             forall |k: Nat|
                 (k < dst || dst + stop <= k + from)
                     ==> forall |a: @(k < length(now))|
                         forall |b: @(k < length(orig))| read_at(now, k, a) === read_at(orig, k, b)
         ) =
-            |k, _g, a, b| frame(k, _, a, b);
+            |k, g, _a, b| ends(k, b, g);
         let inner: @(
             forall |k: Nat|
                 forall |j: Nat|

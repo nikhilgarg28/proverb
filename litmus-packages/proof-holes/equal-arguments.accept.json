@@ -1,0 +1,14 @@
+{
+  "question": "Does a hole prove two calls of one fn equal from equal arguments?",
+  "spec": [
+    "logic.hole.goal",
+    "logic.hole.principle",
+    "logic.eq.use"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn square(x: Nat) -> Nat { x * x }\nlogic fn area(x: Nat, y: Nat) -> Nat { x * y }\nlogic fn one(x: Nat, y: Nat, h: @(x === y)) -> @(square(x) === square(y)) { _ }\nlogic fn two(x: Nat, y: Nat, a: Nat, b: Nat, h: @(x === y), k: @(b === a)) -> @(area(x, a) === area(y, b)) { _ }\nlogic fn by_linear(x: Nat, y: Nat) -> @(square(x + y) === square(y + x)) { _ }\nlogic fn operator(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z === y * z) { _ }\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Does a hole take a goal apart by its form: `&&`, `||`, `==>` and `<==>`?",
+  "spec": [
+    "logic.hole.goal",
+    "logic.hole"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn both(p: Prop, q: Prop, h: @(p), k: @(q)) -> @(q && p) { _ }\nlogic fn side(p: Prop, q: Prop, r: Prop, h: @(q)) -> @(r || (p || q)) { _ }\nlogic fn implied(p: Prop, q: Prop, h: @(q)) -> @(p ==> p && q) { _ }\nlogic fn alike(p: Prop, q: Prop, h: @(p ==> q), k: @(q ==> p)) -> @(p <==> q) { _ }\nlogic fn neither(p: Prop, q: Prop, h: @(p ==> q), n: @(!q)) -> @(!p) { _ }\nlogic fn known_arm(x: Nat, h: @(x < 3)) -> @(match Option::Some(x) { Option::Some(y) => y < 4, Option::None => 1 === 2 }) { _ }\nlogic fn payload(x: Nat, y: Nat, h: @(x === y)) -> @(Option::Some(x) === Option::Some(y)) { _ }\n"
+  }
+}

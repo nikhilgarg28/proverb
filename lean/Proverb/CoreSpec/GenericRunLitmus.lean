@@ -328,23 +328,25 @@ trait and its implementation for `u8`, whose inside is a `u32`:
 
     trait Scope {
         type Inside;
-        fn enter(&self) -> (k: Nat; (Self::Inside, Pin));
-        fn exit(&self, p: Pin) -> bool;
+        type Held;
+        fn enter(&self) -> (k: Nat; (Self::Inside, Self::Held));
+        fn exit(&self, p: Self::Held);
     }
 -/
 def pinTy : Ty := .named "Pin" [] []
 def pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
-def enterSig (recv inside : Ty) : Sg :=
-  { params := [("x", .shr, recv)], ret := .owned (.tuple [inside, pinTy]), gives := [("k", .ty (c "Nat"))]
+def enterSig (recv inside held : Ty) : Sg :=
+  { params := [("x", .shr, recv)], ret := .owned (.tuple [inside, held]), gives := [("k", .ty (c "Nat"))]
     results := 1 }
-def exitSig (recv : Ty) : Sg :=
-  { params := [("x", .shr, recv), ("p", .val, pinTy)], generic := [("k", .ty (c "Nat"))], ret := .owned .bool }
+def exitSig (recv held : Ty) : Sg :=
+  { params := [("x", .shr, recv), ("p", .val, held)], generic := [("k", .ty (c "Nat"))], ret := .owned (.tuple []) }
 def scopeTrait : TraitDecl :=
-  { name := "Scope", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Inside"]
-    members := [("enter", enterSig (.param "Self") (.assoc "Scope" "Inside" [.param "Self"] [])),
-      ("exit", exitSig (.param "Self"))] }
+  { name := "Scope", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)), assocs := ["Inside", "Held"]
+    members := [("enter", enterSig (.param "Self") (.assoc "Scope" "Inside" [.param "Self"] [])
+        (.assoc "Scope" "Held" [.param "Self"] [])),
+      ("exit", exitSig (.param "Self") (.assoc "Scope" "Held" [.param "Self"] []))] }
 def scopeImpl : Impl :=
-  { ty := u8, trait := "Scope", witness := star, assocTys := [("Inside", u32)]
+  { ty := u8, trait := "Scope", witness := star, assocTys := [("Inside", u32), ("Held", pinTy)]
     members := [("enter", "u8_enter"), ("exit", "u8_exit")] }
 def enterBody : S :=
   .var "p" pinTy <| .assign (loc "p") (.struct pinTy [("_seal", .const .unit)] []) <|
@@ -358,7 +360,7 @@ def withinSig : Sg :=
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
   .enter "in" { callee := .member "Scope" [T] "enter" } "held" "key" (.field (loc "in") "1") [] <|
-  .var "out" .bool <|
+  .var "out" (.tuple []) <|
   .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|
   .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [.assoc "Scope" "Inside" [T] []] [.val (.move (.field (loc "in") "0"))]) <|
@@ -556,23 +558,33 @@ def lengthsProgram (base : Program) : Program :=
   { P with fns := ("relay", relaySig) :: P.fns, bodies := ("relay", .ret (.move (loc "o")) []) :: P.bodies }
 
 /-- A program whose `main` calls `within` on a `u8`, which it enters through
-its bound: in a shared body no implementation is chosen until run time. -/
-def scopeProgram (P : Program) : Program :=
+its bound: in a shared body no implementation is chosen until run time. A
+tuple of scopes has the built-in implementation, which enters each
+(`core.check.enter.tuple`). -/
+def scopeProgram (P : Program) (tuple := false) : Program :=
   let P := { P with
     structs := P.structs ++ [pinDecl]
     traits := P.traits ++ [scopeTrait]
     impls := P.impls ++ [scopeImpl]
     scopeTrait := some "Scope"
-    fns := P.fns ++ [("u8_enter", enterSig u8 u32), ("u8_exit", exitSig u8), ("within", withinSig)]
-    bodies := P.bodies ++ [("u8_enter", enterBody), ("u8_exit", .ret (.const (.bool true)) []),
+    fns := P.fns ++ [("u8_enter", enterSig u8 u32 pinTy), ("u8_exit", exitSig u8 pinTy), ("within", withinSig)]
+    bodies := P.bodies ++ [("u8_enter", enterBody), ("u8_exit", .ret (.const .unit) []),
       ("within", withinBody)] }
-  program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <|
-    addCalls ("within", [u8], [.shr (loc "x"), .val (int 2 32 false)])
-      ("within", [u8], [.shr (loc "x"), .val (int 5 32 false)])
+  let calls (T : Ty) := addCalls ("within", [T], [.shr (loc "x"), .val (int 2 32 false)])
+    ("within", [T], [.shr (loc "x"), .val (int 5 32 false)])
+  let three := .const (.int 3 8 false false)
+  if tuple then
+    let pair : Ty := .tuple [u8, u8]
+    program P u32 <| .var "x" (.tuple [pair, u8]) <| .var "y" pair <|
+      .assign (loc "y") (.tuple [three, three]) <|
+      .assign (loc "x") (.tuple [.copy (loc "y"), three]) <| calls (.tuple [pair, u8])
+  else
+    program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <| calls u8
 
 def programs (base : Program) : List (String × Program) :=
-  cases.map (fun (name, R, body) => (s!"generic runs, {name}", program base R body)) ++
-    [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
-     ("generic runs, a scope entered through a bound", scopeProgram base)]
+  (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
+    ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
+      ("generic runs, a scope entered through a bound", scopeProgram base),
+      ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true)]
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

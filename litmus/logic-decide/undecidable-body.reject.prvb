@@ -1,0 +1,8 @@
+//~ question: Is `#[decidable]` rejected on a fn whose body has no decider?
+//~ spec: logic.decide.fn
+//~ rfc: 0113
+
+#[decidable]
+logic fn above_all(n: Nat) -> Prop { forall |x: Nat| x * n <= n } //~ error[P0325]: no upper bound on `x`
+
+fn main() {}

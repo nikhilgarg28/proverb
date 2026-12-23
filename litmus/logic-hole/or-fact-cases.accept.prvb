@@ -1,10 +1,14 @@
-//~ question: Does a hole read a disjunction in scope case by case?
+//~ question: Does a hole prove a goal in each case of a disjunction that the programmer splits on?
 //~ spec: logic.hole.fact
 //~ rfc: 0047
 
-logic fn either(p: bool, q: bool, r: bool, h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
+logic fn either(p: bool, q: bool, r: bool, h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) {
+    if decide!(p) { _ } else { _ }
+}
 
-logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) {
+    if decide!(x === 1) { _ } else { _ }
+}
 
 logic fn side(p: bool, q: bool, h: @(q === true)) -> @(p || q) { _ }
 
