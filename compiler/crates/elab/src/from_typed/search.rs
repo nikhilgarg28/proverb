@@ -146,6 +146,21 @@ fn solve_t(
     solve(k, st, l, &a)
 }
 
+/// [`solve_t`] in the scope `inner`, which a step made of `l` by adding
+/// facts: what the snapshot equations among those say of the models is
+/// known too ([`models_step`]). A step on the goal alone uses [`solve_t`],
+/// since the search it is part of takes that step on the facts of `l`.
+fn solve_grown(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    inner: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
+    let a = prop(st, t);
+    solve(k, st, inner, &a).or_else(|| models_step(k, st, l, inner, &a))
+}
+
 /// Both modes search the same visible facts. At an explicit or automatic
 /// linear step for the requested hole, reuse only the cancellation plan.
 /// Speculative subgoals and failure diagnostics stay off the store.
@@ -208,7 +223,7 @@ impl ProofSearch {
             Some(proverb_typed::Procedure::Linear) => {
                 super::linear::prove_with(k, st, l, &prop_of(st, a)?, plans).ok()
             }
-            None => solve_reporting(k, st, l, a, plans, &mut None).or_else(|| {
+            None => solve_whole(k, st, l, a, plans, &mut None).or_else(|| {
                 let goal = prop_of(st, a)?;
                 read_known_facts(k, st, l, &goal, plans)
             }),
@@ -239,7 +254,7 @@ fn written(
         .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
         .cloned()
         .collect();
-    let p = solve(k, st, &only, a)?;
+    let p = solve_whole(k, st, &only, a, None, &mut None)?;
     occurs(&c::TmTree::Var { x }, &p).then_some(p)
 }
 
@@ -325,7 +340,7 @@ fn solve_id(
             return super::linear::prove_id(k, st, l, &goal, plans).map_err(Some);
         }
         Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a).ok_or(None)?),
-        None => solve_reporting(k, st, l, a, plans, &mut failure).or_else(|| {
+        None => solve_whole(k, st, l, a, plans, &mut failure).or_else(|| {
             let goal = prop_of(st, a)?;
             read_known_facts(k, st, l, &goal, plans)
         }),
@@ -925,13 +940,14 @@ fn models_of_equations(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
     known: &Facts,
+    new: &[c::TmTree],
 ) -> Vec<(c::TmTree, c::TmTree)> {
     let mut out: Vec<(c::TmTree, c::TmTree)> = vec![];
     for (h, t) in known {
         let Some([ty, x, y]) = equation_of(t) else {
             continue;
         };
-        if !snapshot_type(ty) {
+        if !snapshot_type(ty) || !new.iter().any(|x| occurs(x, h)) {
             continue;
         }
         let mut images = vec![];
@@ -1977,7 +1993,19 @@ fn solve_reporting(
             }
             along(k, st, l, a, &eqs, CASE_VALUE)
         })
-        .or_else(|| models_step(k, st, l, a))
+}
+
+/// [`solve_reporting`] for the goal of a hole, then once more with what all
+/// the snapshot equations in scope say of the models.
+fn solve_whole(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<c::TmTree> {
+    solve_reporting(k, st, l, a, plans, failure).or_else(|| models_step(k, st, &[], l, a))
 }
 
 /// The prefix of a fact restated at a matched value ([`case_values`]).
@@ -2287,7 +2315,7 @@ fn bounded_numerals(
     // which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance
     if let Some((ty, a, b, x, y)) = bounded_equation(goal) {
         let sub = eq(&a, bounded_value(&a, &b, &x), bounded_value(&a, &b, &y));
-        let Some(h) = solve_t(k, st, &inner, &sub) else {
+        let Some(h) = solve_grown(k, st, l, &inner, &sub) else {
             return Some(None);
         };
         let (y_value, y_proof) = bounded_numeral(&y).unwrap_or_else(|| {
@@ -2330,8 +2358,7 @@ fn bounded_numerals(
     if moved.is_empty() {
         return None;
     }
-    let goal = prop(st, goal);
-    Some(solve(k, st, &inner, &goal).and_then(wrap))
+    Some(solve_grown(k, st, l, &inner, goal).and_then(wrap))
 }
 
 /// The closed applications in `t` whose head is a constant.
@@ -2819,7 +2846,8 @@ fn along(
     let goal = prop_of(st, a)?;
     let read = read_along(k, st, l, goal, eqs, prefix, moved_to_arm)?;
     let goal = prop(st, &read.goal);
-    let p = solve(k, st, &read.scope, &goal)?;
+    let p =
+        solve(k, st, &read.scope, &goal).or_else(|| models_step(k, st, l, &read.scope, &goal))?;
     read.prove(p)
 }
 
@@ -3217,10 +3245,14 @@ const MODELS: &str = "$models";
 
 /// The goal with what the equations of snapshots in scope, and those that
 /// [`forward_facts`] reads out of a fact, say of the models
-/// (`logic.hole.fact`). Once per search, and the last thing tried.
+/// (`logic.hole.fact`). The last thing tried, for the equations that a fact
+/// of `l` not in the scope `outer` gives: the search in `outer` takes this
+/// step on its own. Taken on all of them in every subgoal, it would double
+/// the work of a failing search at each level.
 fn models_step(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    outer: &[(String, c::LogicalTy)],
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
@@ -3231,7 +3263,12 @@ fn models_step(
     let mut known = facts(st, l);
     let read = forward_facts(k, st, l, &known);
     known.extend(read);
-    let added = models_of_equations(k, st, l, &goal, &known);
+    let new: Vec<c::TmTree> = l
+        .iter()
+        .filter(|(x, _)| !outer.iter().any(|(y, _)| x == y))
+        .map(|(x, _)| c::tree::var(x))
+        .collect();
+    let added = models_of_equations(k, st, l, &goal, &known, &new);
     with_facts(st, l, MODELS, added, |st, wider| {
         solve(k, st, wider, a).or_else(|| read_known_facts(k, st, wider, &goal, None))
     })
@@ -3721,7 +3758,7 @@ fn intro(
     // The body may use the hypothesis (`a && b` with `b` needing `a`).
     let body = super::holes::instantiate(body, &c::TmTree::Var { x: h.clone() });
     // a new fact, so the forward step is taken again
-    let proof = solve_with_new(k, st, &inner, &body)?;
+    let proof = solve_with_new(k, st, l, &inner, &body)?;
     Some(c::TmTree::Lam {
         domain: domain.clone(),
         body: Box::new(super::binding::var(proof, &h)?),
@@ -4589,21 +4626,22 @@ enum Ask {
 }
 
 impl Ask {
-    /// The goal under `l`, one case of a fact included: from `False`, or
-    /// by the search itself.
+    /// The goal under `inner`, which is `l` and one case of a fact of it:
+    /// from `False`, or by the search itself.
     fn answer(
         self,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
+        inner: &[(String, c::LogicalTy)],
         goal: &c::TmTree,
     ) -> Option<c::TmTree> {
         match self {
-            Ask::Goal => solve_with_new(k, st, l, goal),
+            Ask::Goal => solve_with_new(k, st, l, inner, goal),
             Ask::Contradiction => {
-                let mut l = l.to_vec();
-                l.push((TESTED.into(), prop(st, &konst("Nat"))));
-                let p = solve_with_new(k, st, &l, &konst("False"))?;
+                let mut inner = inner.to_vec();
+                inner.push((TESTED.into(), prop(st, &konst("Nat"))));
+                let p = solve_with_new(k, st, l, &inner, &konst("False"))?;
                 Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
             }
         }
@@ -4728,7 +4766,7 @@ fn cases(
             for (z, (_, q)) in names.iter().zip(&fields) {
                 inner.push((z.clone(), prop(st, q)));
             }
-            let p = apply_facts(ask.answer(k, st, &inner, goal)?, names, fields)?;
+            let p = apply_facts(ask.answer(k, st, l, &inner, goal)?, names, fields)?;
             let under = c::TmTree::Lam {
                 domain: Box::new(fact),
                 body: Box::new(super::binding::var(p, &y)?),
@@ -4810,7 +4848,7 @@ fn or_cases(
             let h = format!("$side{}", fresh(l, &["$side"]));
             let mut inner = rest.clone();
             inner.push((h.clone(), prop(st, side)));
-            let proof = ask.answer(k, st, &inner, goal)?;
+            let proof = ask.answer(k, st, l, &inner, goal)?;
             Some(c::TmTree::Lam {
                 domain: Box::new(side.clone()),
                 body: Box::new(super::binding::var(proof, &h)?),
@@ -5038,7 +5076,7 @@ fn at_value(
         for (x, p) in names.iter().zip(&ps) {
             inner.push((x.clone(), prop(st, p)));
         }
-        let p = ask.answer(k, st, &inner, &at(goal, &bool_const(v))?)?;
+        let p = ask.answer(k, st, l, &inner, &at(goal, &bool_const(v))?)?;
         close(&ps, &names, p, true)
     };
     let Some((no, yes)) = ruled_out(st, Use::SideLeft, branch)? else {
@@ -6259,7 +6297,8 @@ fn known_values_read(
     let reads = reads_at_known(k, st, l, &goal);
     let last = reads.last()?;
     let goal = prop(st, &last.goal);
-    let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)?;
+    let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)
+        .or_else(|| models_step(k, st, l, &last.scope, &goal))?;
     proved_as_read(reads, p)
 }
 
@@ -6288,23 +6327,24 @@ fn reads_at_known(
     reads
 }
 
-/// [`solve_t`] under a scope with a new fact, which may fix a value: one
-/// search, with the scope and the goal read at the values that are known.
+/// [`solve_grown`] where a new fact may fix a value: one search, with the
+/// scope and the goal read at the values that are known.
 fn solve_with_new(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
+    inner: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
-    if known_constructors(k, st, l).is_empty() {
-        return solve_t(k, st, l, goal);
+    if known_constructors(k, st, inner).is_empty() {
+        return solve_grown(k, st, l, inner, goal);
     }
-    let reads = reads_at_known(k, st, l, goal);
-    let (l, goal) = match reads.last() {
+    let reads = reads_at_known(k, st, inner, goal);
+    let (inner, goal) = match reads.last() {
         Some(read) => (read.scope.as_slice(), &read.goal),
-        None => (l, goal),
+        None => (inner, goal),
     };
-    let p = solve_t(k, st, l, goal)?;
+    let p = solve_grown(k, st, l, inner, goal)?;
     proved_as_read(reads, p)
 }
 
