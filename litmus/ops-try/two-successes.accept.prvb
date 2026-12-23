@@ -1,0 +1,72 @@
+//~ question: Can `?` continue from either of two successes, and prove it was not the failure?
+//~ spec: ops.try.trait, ops.try.laws, ops.try.fact
+
+use std::logical::ModelOf;
+use std::ops::{Branch, Try};
+
+pub enum Load {
+    Clean(u32),
+    Stale(u32),
+    Missing,
+}
+
+pub struct Gone {}
+
+impl Try for Load {
+    type Output = u32;
+
+    type Residual = Gone;
+
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<u32, Gone>>) -> Prop {
+        match b {
+            Branch::Continue(x) => s === Load::Clean(x) || s === Load::Stale(x),
+            Branch::Break(_) => s === Load::Missing,
+        }
+    }
+
+    logic fn made(b: ModelOf<Branch<u32, Gone>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r === Load::Clean(x),
+            Branch::Break(_) => r === Load::Missing,
+        }
+    }
+
+    fn branch(self) -> (b: Branch<u32, Gone>) gives(@(unfold!(Self::took(self, b)))) {
+        match self {
+            Load::Clean(x) => Branch::Continue(x),
+            Load::Stale(x) => Branch::Continue(x),
+            Load::Missing => Branch::Break(Gone {}),
+        }
+    }
+
+    fn from_output(x: u32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
+        Load::Clean(x)
+    }
+
+    fn from_residual(_x: Gone) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(_x), r)))) {
+        Load::Missing
+    }
+}
+
+fn next(page: Load) -> Load {
+    let before = model!(page);
+    let x = page?;
+    prove!(before === Load::Clean(x) || before === Load::Stale(x));
+    prove!(!(before === Load::Missing));
+    Load::Stale(x.wrapping_add(1u32))
+}
+
+fn f(page: Load) -> u32 {
+    let two: Load = try {
+        next(next(page))?
+    };
+    match two {
+        Load::Clean(n) => n,
+        Load::Stale(_) => 50u32,
+        Load::Missing => 99u32,
+    }
+}
+
+//~ run: f(Load::Clean(1u32)) => 3
+//~ run: f(Load::Stale(5u32)) => 7
+//~ run: f(Load::Missing) => 99

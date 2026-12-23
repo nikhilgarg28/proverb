@@ -1603,6 +1603,13 @@ pub enum UnwrittenKind {
     Local,
 }
 
+/// The implementation a call of a trait member selects, at its arguments.
+struct Selected {
+    path: String,
+    types: Vec<c::Ty>,
+    indices: Vec<c::Tm>,
+}
+
 /// Local slot in the program being assembled. Proofs are filled before
 /// primitive signatures are prepended. The slot never enters a cache.
 struct PendingSig {
@@ -2531,7 +2538,7 @@ pub(crate) fn after_with_workers(
     Ok((p.linked_after(library), origins))
 }
 
-fn elaborate_program_over(
+pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
@@ -4360,10 +4367,10 @@ impl Types<'_> {
     fn call_target(
         &self,
         node: t::NodeId,
-        callee: &t::Callee,
         path: String,
         types: Vec<c::Ty>,
         indices: Vec<c::Tm>,
+        selected: Option<Selected>,
     ) -> R<c::Target> {
         Ok(match self.env.members.get(&path) {
             Some(m) => {
@@ -4376,21 +4383,21 @@ impl Types<'_> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
-                // a call that selects a (non-generic) implementation calls
-                // its own fn, and so sees its signature as it wrote it
+                // a call that selects an implementation calls its own fn,
+                // at the implementation's arguments and then the
+                // member's, and so sees its signature as it wrote it
                 // (`gen.trait.contract.restate`)
-                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
-                    && args.is_empty()
+                if let Some(at) = selected
                     && let Some(f) = self
                         .env
                         .impl_members
-                        .get(self.d.path_of(*path))
+                        .get(&at.path)
                         .and_then(|ms| ms.get(&m.name))
                 {
                     return Ok(c::Target {
                         callee: c::Callee::Fn { g: f.clone() },
-                        types: own.to_vec(),
-                        indices: own_indices,
+                        types: at.types.into_iter().chain(own.iter().cloned()).collect(),
+                        indices: at.indices.into_iter().chain(own_indices).collect(),
                     });
                 }
                 c::Target {
@@ -5709,6 +5716,10 @@ enum Dest {
 /// its exit.
 struct LoopCx {
     label: Option<String>,
+    /// A try block's, which only its own `?`s leave by its label: an
+    /// unlabeled `break` or `continue` is of the loop around it
+    /// (`ops.try.control`).
+    try_block: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -9007,6 +9018,17 @@ impl<'a> Body<'a> {
                 },
                 dest,
             ),
+            // a try block: a loop its body leaves once, at its end or at a
+            // `?` that fails (`ops.try.block`, `ops.try.control`)
+            K::TryBlock { label, body } => self.loop_(&Some(label.clone()), dest, &[], |fx, i| {
+                fx.loops[i].try_block = true;
+                let into = fx.loops[i].dest.clone();
+                fx.block(body, into)?;
+                if fx.ended() {
+                    return Ok(());
+                }
+                fx.exit_loop(i, &[], body.node)
+            }),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -9435,10 +9457,10 @@ impl<'a> Body<'a> {
     }
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
-        let found = self
-            .loops
-            .iter()
-            .rposition(|cx| label.is_none() || cx.label == *label);
+        let found = self.loops.iter().rposition(|cx| match label {
+            None => !cx.try_block,
+            Some(_) => cx.label == *label,
+        });
         match found {
             Some(i) => Ok(i),
             None => unsupported(node, "a `break` or `continue` outside a loop"),
@@ -9943,6 +9965,7 @@ impl<'a> Body<'a> {
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
+                try_block: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
@@ -10656,7 +10679,29 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        self.tys.call_target(node, callee, path, types, indices)
+        // the implementation the call selects, when it selects one
+        let selected = match callee.impls.first() {
+            Some(t::ImplRef::Impl {
+                path,
+                args,
+                indices,
+                ..
+            }) => Some(Selected {
+                path: self.tys.path(*path),
+                types: args
+                    .iter()
+                    .map(|t| self.body_ty(node, *t))
+                    .collect::<R<_>>()?,
+                indices: self
+                    .tys
+                    .index_ids(self.st, node, indices)?
+                    .into_iter()
+                    .map(|t| t.subst(self.st, &self.let_values))
+                    .collect(),
+            }),
+            _ => None,
+        };
+        self.tys.call_target(node, path, types, indices, selected)
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {
@@ -11287,6 +11332,15 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (prop, value, opened) = match &e.kind {
+            // where a `?` continues, what the proof of its operand's
+            // `branch` says is found with the proof (`ops.try.fact`)
+            t::ExprKind::Continued(given) => {
+                let given = self.local(*given);
+                let (id, _) = self.written_hole_id(&given);
+                let prop = c::TmTree::Hole { id: self.next_id };
+                self.next_id += 1;
+                (prop, c::TmTree::Hole { id }, vec![])
+            }
             t::ExprKind::Prove(p) => {
                 let (prop, opened) = self.logic_with_openings(p)?;
                 let value = opened
@@ -11322,6 +11376,13 @@ impl<'a> Body<'a> {
                             Some(prop) => prop,
                             None => return unsupported(e.node, "a call of this lemma"),
                         }
+                    }
+                    // another name of a proof a call bound: it proves what
+                    // that proof does, which the checker reads there
+                    _ if open && !self.stated.iter().any(|(q, _)| q == p) => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        c::TmTree::Hole { id }
                     }
                     _ => self.stated_prop(*p)?,
                 };
@@ -11915,7 +11976,6 @@ impl<'a> Body<'a> {
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
             K::Using { .. } => return bug(e.node, "a `using` block read as a value"),
-            K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
@@ -11947,8 +12007,10 @@ impl<'a> Body<'a> {
 //
 // A scrutinee read by move is matched by value: each `case` moves the
 // place and binds its payload to fresh locals, which the rows then test
-// and bind from. Any other scrutinee is matched in place: `case` on the
-// place, payload as places, bindings by copy.
+// and bind from. An arm whose rows bind none of the payload leaves the
+// value whole and tests the payload in place. Any other scrutinee is
+// matched in place: `case` on the place, payload as places, bindings by
+// copy.
 
 /// A place being matched, and whether it is matched by value.
 #[derive(Debug, Clone, PartialEq)]
@@ -13408,8 +13470,14 @@ impl<'a> Body<'a> {
                             x: binds[i].clone(),
                         })?
                     } else {
+                        // The payload stays part of the value, so what its
+                        // patterns test is tested in place too.
                         binds.clear();
-                        self.specialize(&rows, &col, v, n, |i| payload_place(&col.place, v, i))?
+                        let kept = Col {
+                            by_value: false,
+                            ..col.clone()
+                        };
+                        self.specialize(&rows, &kept, v, n, |i| payload_place(&col.place, v, i))?
                     };
                     let mut flow = self.seg.flow.clone();
                     if moving {

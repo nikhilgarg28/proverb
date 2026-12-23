@@ -1,0 +1,14 @@
+{
+  "question": "Can a type state its laws without showing a private field?",
+  "spec": [
+    "ops.try.trait",
+    "ops.try.fact"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod status;\n\nuse crate::status::Status;\n\nfn checked(input: Status) -> Status {\n    let before = model!(input);\n    let x = input?;\n    prove!(Status::number(before) === x);\n    prove!(x >= 0);\n    Status::new(x)\n}\n",
+    "app/status.prvb": "use std::logical::ModelOf;\nuse std::ops::{Branch, Try};\n\npub struct Status {\n    code: i32,\n}\n\nimpl Status {\n    pub logic fn number(s: ModelOf<Self>) -> Int {\n        s.code\n    }\n\n    pub fn new(code: i32) -> Self {\n        Status { code }\n    }\n}\n\nimpl Try for Status {\n    type Output = i32;\n    type Residual = i32;\n\n    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<i32, i32>>) -> Prop {\n        match b {\n            Branch::Continue(x) => Status::number(s) === x && x >= 0,\n            Branch::Break(e) => Status::number(s) === e && e < 0,\n        }\n    }\n\n    logic fn made(b: ModelOf<Branch<i32, i32>>, r: ModelOf<Self>) -> Prop {\n        match b {\n            Branch::Continue(x) => Status::number(r) === x,\n            Branch::Break(e) => Status::number(r) === e,\n        }\n    }\n\n    fn branch(self) -> (b: Branch<i32, i32>) gives(@(unfold!(Self::took(self, b)))) {\n        prove!(Self::number(self) === unfold!(Self::number(self)));\n        if self.code >= 0i32 { Branch::Continue(self.code) } else { Branch::Break(self.code) }\n    }\n\n    fn from_output(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {\n        let r = Status { code: x };\n        prove!(Self::number(r) === unfold!(Self::number(r)));\n        r\n    }\n\n    fn from_residual(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {\n        let r = Status { code: x };\n        prove!(Self::number(r) === unfold!(Self::number(r)));\n        r\n    }\n}\n"
+  }
+}

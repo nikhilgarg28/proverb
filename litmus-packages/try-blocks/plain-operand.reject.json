@@ -6,10 +6,11 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn f() -> Option<u32> {\n    let x = 1u32?;\n    Some(x)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "u32 does not implement std::ops::Try"
+    "contains": "`u32` does not implement `std::ops::Try`, so `?` cannot take it apart"
   }
 }

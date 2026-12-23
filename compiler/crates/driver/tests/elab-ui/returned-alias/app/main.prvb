@@ -1,0 +1,10 @@
+// A place returned while an alias that is returned with it lasts (P0307).
+
+struct Pair { x: u32, y: u32 }
+
+fn both(p: &mut Pair) -> (a: &mut u32, b: &mut u32) {
+    let a = &mut p.x;
+    (a, p.x)
+}
+
+fn main() -> u32 { 0 }

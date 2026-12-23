@@ -1,0 +1,8 @@
+exit: 1
+error[P0307]: a returned place overlaps one that is still borrowed
+ --> app/main.prvb:7:5
+  |
+7 |     (a, p.x)
+  |     ^^^^^^^^ here
+help: Return the place through the alias or the call that borrows it, or return a place apart from it.
+
