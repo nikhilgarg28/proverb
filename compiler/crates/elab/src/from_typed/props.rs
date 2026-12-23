@@ -344,7 +344,7 @@ impl Types<'_> {
                 "a proposition whose type parameter is bound by a trait with logical members",
             );
         }
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let mut params = vec![];
         for (i, q) in p.params.iter().enumerate() {
             let ty = match self.d.ty(q.ty) {
@@ -373,7 +373,7 @@ impl Types<'_> {
         p: &t::PropDecl,
         mut head: PropInfo,
     ) -> R<(PropInfo, Vec<super::holes::Hole>)> {
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let params: Vec<_> = (0..p.params.len() as u32).map(t::LocalId).collect();
         let mut s = Scope::new(&[], &[], &names);
         s.holes = Some(vec![]);
