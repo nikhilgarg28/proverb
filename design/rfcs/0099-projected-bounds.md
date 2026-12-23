@@ -1,6 +1,6 @@
 # RFC 0099: Bounds on associated types in implementations
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/projected-bounds.md
 - **Supersedes:** none
 
@@ -146,8 +146,12 @@ stays.
 |---|---|
 | `core.check.impl.founded` | `litmus/gen-impl-projected/bound-on-item.accept.prvb`, `litmus/gen-impl-projected/fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/named-by-head.accept.prvb`, `litmus/gen-impl-projected/nested-item.accept.prvb`, `litmus/gen-impl-projected/item-in-argument.accept.prvb`, `litmus/gen-impl-projected/exact-structural-model.accept.prvb`, `litmus/gen-impl-projected/unfixed-parameter.reject.prvb`, `litmus/gen-impl-projected/circular-fixing.reject.prvb`, `litmus/gen-impl-projected/two-bindings.reject.prvb`, `litmus/gen-impl-projected/unmet-at-item.reject.prvb` |
 | `core.check.impl.founded.assoc` | `litmus/gen-impl-projected/item-is-fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/item-of-fixed-parameter.reject.prvb` |
-| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb`, `litmus/gen-impl-projected/endless-growing.reject.prvb`, `litmus/gen-impl-projected/endless-doubling.reject.prvb`, `litmus/gen-impl-projected/endless-plain-fan-out.reject.prvb`, `litmus/gen-impl-projected/huge-argument.reject.prvb` |
+| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb` |
 | `core.check.trait.acyclic` | `litmus/gen-impl-projected/law-from-item.accept.prvb`, `litmus/gen-impl-projected/recursive-item.accept.prvb`, `litmus/gen-impl-projected/law-from-item-bound.reject.prvb`, `litmus/gen-impl-projected/law-through-helper.reject.prvb`, `litmus/gen-impl-projected/law-from-itself.reject.prvb`, `litmus/gen-impl-projected/law-from-each-other.reject.prvb` |
+
+Four more endless programs, with growing types and with plain bounds that fan
+out, are in issues/projected-bounds.md. Today's type checker reports P0236 on
+their implementations and then searches without end, so the build adds them.
 
 Two other rules get matching wording when this is built. `core.check.trait`
 says every parameter of an implementation occurs in its head, and

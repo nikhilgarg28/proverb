@@ -13,8 +13,8 @@ impl Source for Bytes { type Item = u8; }
 struct Words {}
 impl Source for Words { type Item = u32; }
 
-fn need<T: Show>(t: &T) {}
-fn same(p: &Pair<Bytes, Bytes>) { need(p); }
+fn need<T: Show>(_t: &T) {}
+fn same(p: &Pair<Bytes, Bytes>) { need(&p); }
 fn differ(p: &Pair<Bytes, Words>) {
-    need(p); //~ error[P0225]: Words
+    need(&p); //~ error[P0225]: Words
 }

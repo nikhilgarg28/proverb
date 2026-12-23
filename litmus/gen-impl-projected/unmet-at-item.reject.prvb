@@ -14,7 +14,7 @@ struct Plain {}
 struct Plains {}
 impl Source for Plains { type Item = Plain; }
 
-fn need<T: Show>(t: &T) {}
+fn need<T: Show>(_t: &T) {}
 fn f(w: &Wrap<Plains>) {
-    need(w); //~ error[P0225]: Plain
+    need(&w); //~ error[P0225]: Plain
 }

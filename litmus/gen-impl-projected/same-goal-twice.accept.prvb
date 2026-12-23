@@ -13,5 +13,5 @@ impl Show for Digit {}
 struct Digits {}
 impl Source for Digits { type Item = Digit; }
 
-fn need<T: Show>(t: &T) {}
-fn f(p: &Pair<Digits, Digits>) { need(p); }
+fn need<T: Show>(_t: &T) {}
+fn f(p: &Pair<Digits, Digits>) { need(&p); }

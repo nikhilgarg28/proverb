@@ -191,6 +191,16 @@ gen-impl/std-member-contracts-variant-2.reject.prvb:4 P0103: reported
 gen-impl/std-member-contracts.reject.prvb:4 P0103: reported
 gen-impl/trait-signatures-structural.reject.prvb:4 P0200: reported
 gen-impl/unused-false-implementation.reject.prvb:4 P0312: reported
+gen-impl-projected/circular-fixing.reject.prvb:9 P0236: reported
+gen-impl-projected/endless.reject.prvb:18 P0288: wrong: reports P0225
+gen-impl-projected/item-of-fixed-parameter.reject.prvb:9 P0236: reported
+gen-impl-projected/law-from-each-other.reject.prvb:18 P0326: stopped: P0236 on line 10
+gen-impl-projected/law-from-item-bound.reject.prvb:14 P0326: not yet: a bound on something other than a type parameter
+gen-impl-projected/law-from-itself.reject.prvb:16 P0326: stopped: P0236 on line 10
+gen-impl-projected/law-through-helper.reject.prvb:11 P0326: not yet: a recursive logic fn
+gen-impl-projected/two-bindings.reject.prvb:19 P0225: reported
+gen-impl-projected/unfixed-parameter.reject.prvb:8 P0236: reported
+gen-impl-projected/unmet-at-item.reject.prvb:19 P0225: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported

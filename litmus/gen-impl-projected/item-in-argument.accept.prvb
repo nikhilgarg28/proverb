@@ -14,5 +14,5 @@ impl Source for Digits { type Item = u8; }
 struct Store {}
 impl Holds<u8> for Store {}
 
-fn need<T: Show>(t: &T) {}
-fn f(p: &Pair<Digits, Store>) { need(p); }
+fn need<T: Show>(_t: &T) {}
+fn f(p: &Pair<Digits, Store>) { need(&p); }
