@@ -15,11 +15,12 @@ these choices.
 |---|---|---|---|
 | T1 | How `#[repr(C)]` relates to `extern struct` | `#[repr(C)]` fixes the layout only; `extern struct` keeps meaning that layout and permission to cross to C | the owner agreed, 2026-12-23 10:10Z |
 | T2 | Which types may be transmuted | A type opts in with a derive, which refuses padding, pointers, logical data, `Drop` and linear types | the owner agreed, 2026-12-23 10:11Z |
-| T3 | What `transmute` asks of its caller | Equal sizes when any bytes are valid for the target; otherwise a proof that these bytes are | open |
-| T4 | How an enum fixes its tag | `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag values written in the declaration | open |
+| T3 | What `transmute` asks of its caller | Always equal sizes and a proof that the bytes are a value of the target, which the compiler usually finds | the owner's choice, 2026-12-23 16:34Z |
+| T4 | How an enum fixes its tag | `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag values written in the declaration | the owner agreed, 2026-12-23 16:35Z |
 | T5 | Whether `align(N)` and `packed` are in scope | `align(N)` yes, `packed` no | open |
 | T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, when the alignment of the types allows it | open |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | open |
+| T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | open |
 
 ## What earlier decisions settle
 
@@ -44,3 +45,17 @@ means that layout and that its values may cross to C.
 A type can be transmuted only when its author derives it. The other two
 answers were any type with a `repr`, and any type whose fields the caller
 can see.
+
+### 2026-12-23 16:34Z, the owner on T3
+One `transmute`, whose `needs` always asks for the proof that the bytes are
+a value of the target. It is usually implicit, as from an integer to a
+float. The recommendation had been a second function without the proof for
+types that any bytes are a value of. How the implicit proof is found is T8:
+at PR 546's head, a hole does not prove `<u32 as Try>::valid(b)` for a trait of
+the program's own whose `valid` is `true` at `u32`, since it opens no
+definition.
+
+### 2026-12-23 16:35Z, the owner on T4
+Rust's forms: `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag
+values in the declaration. The other two answers were one form for every
+enum, and no `repr` on enums with payloads.

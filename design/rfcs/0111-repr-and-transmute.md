@@ -10,16 +10,17 @@ A type can promise where its bytes are, with `#[repr(..)]`. A type can
 promise which bytes are its values, with a derive. Two types that make both
 promises can be converted by reading the bytes of one as the other:
 `transmute`. The compiler checks the sizes, the caller proves that the
-bytes are a value of the target when that is not always so, and no unsafe
-code is involved.
+bytes are a value of the target, which the compiler finds by itself when
+every run of bytes is one, and no unsafe code is involved.
 
 This is the second phase that RFC 0082 planned. It adds rules and changes
 the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112 specifies.
 
-Nothing in this RFC has been built or run. Its open choices are T1 to T7 in
-the issue; the text below takes the recommended answer to each.
+Nothing in this RFC has been built or run. Its choices are T1 to T8 in the
+issue; the text below takes the owner's answer to each, or the recommended
+one where he has not answered yet.
 
 ## Motivation
 
@@ -53,7 +54,7 @@ published in a C header.
 struct Header { kind: [u8; 2], len: [u8; 2], id: u32 }
 
 fn read(packet: [u8; 8]) -> Header {
-    transmute(packet)                   // the sizes are equal, any bytes are a Header
+    transmute(packet)                   // any 8 bytes are a Header, so nothing to write
 }
 
 fn write(h: Header) -> [u8; 8] {
@@ -61,14 +62,15 @@ fn write(h: Header) -> [u8; 8] {
 }
 ```
 
-`bool` has two values and 256 possible bytes, so the caller owes a proof,
-or asks at run time:
+`transmute` always owes a proof that the bytes are a value of the target.
+For `Header` the compiler finds it. `bool` has two values and 256 possible
+bytes, so the caller must know something, or ask at run time:
 
 ```proverb
 fn known(n: u8) -> bool
-    needs(small: @(n < 2))
+    needs(@(n < 2))
 {
-    transmute_valid(n) # (bool::valid_below_two(n, small))
+    transmute(n)
 }
 
 fn asked(n: u8) -> Option<bool> {
@@ -247,11 +249,7 @@ three traits.
 ### Transmute (`transmute.value`)
 
 ```proverb
-pub fn transmute<A: IntoBytes, B: FromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()))
-    gives(v: @(B::valid(A::bytes(a))), @(b === B::value(A::bytes(a), v)));
-
-pub fn transmute_valid<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
+pub fn transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
     needs(@(layout_size<A>() === layout_size<B>()), v: @(B::valid(A::bytes(a))))
     gives(@(b === B::value(A::bytes(a), v)));
 
@@ -260,11 +258,13 @@ pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
     gives(@(matches!(r, Ok(_)) <==> B::valid(A::bytes(a))), ..);
 ```
 
-`transmute_valid` is the only primitive. `transmute` is it with
-`FromBytes::any` as the proof. `try_transmute` tests the bytes, with a test
-the compiler generates from the table above, and gives the value back when
-they are not valid. All three consume `a` and run no destructor, and there
-is none to run.
+`transmute` is the only primitive, and every call owes the same two proofs.
+The result has the bits of `a`: `transmute` of the `u32` 1 is the `f32`
+1.4e-45, as with `f32::from_bits`, and a pattern that is a NaN gives a NaN.
+
+`try_transmute` tests the bytes, with a test the compiler generates from
+the table above, and gives the value back when they are not valid. Both
+consume `a` and run no destructor, and there is none to run.
 
 A size that differs is reported at the call with both sizes and the
 target. In generic code the sizes of `A` and `B` are unknown, and the
@@ -281,18 +281,49 @@ library proves these as lemmas, each with the size limit of
 A `repr(transparent)` struct has the layout of its field by definition, so
 its size needs no lemma, for a type parameter as well.
 
+### Finding the proof (`transmute.proof`)
+
+The second proof is usually left out, and a hole finds it (T8). A hole
+opens no definition and calls no lemma (`logic.hole.narrow`), so it needs
+two new steps. Each is of the kind `logic.hole.laws` has: evidence that a
+type has a trait lets the hole use that trait's law.
+
+1. A goal `B::valid(b)`, where `B` has `FromBytes` evidence, holds when
+   `len(b) === layout_size<B>()` does (by `B::any`). For a call of
+   `transmute`, the length follows from the first proof. The evidence may be
+   a bound, so generic code writes nothing either.
+2. A goal `B::valid(A::bytes(n))`, where `A` is an unsigned integer and `B`
+   is `bool`, `char` or an enum whose `repr` is `A`, holds when the
+   condition on the number does: `n < 2` for `bool`, and `n === 1 ||
+   n === 4 || n === 5` for `Kind` above. The derive defines the condition
+   and proves the law.
+
+```proverb
+let x: f32 = transmute(n);                          // step 1
+let k: Kind = transmute(4u8);                       // step 2, then `compute`
+fn known(n: u8) -> bool needs(@(n < 2)) { transmute(n) }    // step 2, then the fact
+```
+
+Both meet the two conditions of RFC 0104: the goal says which law, and what
+is left is one smaller goal. They run only on a goal whose head is `valid`,
+so no other proof costs more. For the rest, such as `[u8; 2]` to a struct of
+two `bool`s, the caller writes the proof from the laws of the parts, or
+uses `try_transmute`.
+
 ### Viewing a borrow at another type (`transmute.view`)
 
 ```proverb
-pub fn view<A: IntoBytes, B: FromBytes>(a: &A) -> (b: &B)
-    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
+pub fn view<A: IntoBytes, B: TryFromBytes>(a: &A) -> (b: &B)
+    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()),
+          @(B::valid(A::bytes(a))));
 
 pub fn view_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut A) -> (b: &mut B)
     needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
 ```
 
 Both are accessors (`fn.accessor`): the view borrows `a`, and nothing is
-copied. `view_mut` needs all four promises, because what is written through
+copied. `view` owes the proof that `transmute` owes. `view_mut` needs all
+four promises instead, because what is written through
 `b` is read back as an `A`: bytes that the write leaves as padding would
 not be data. When the loan ends, `a` holds the value of the bytes left in
 `b`. `view_slice` and `view_slice_mut` do the same for `[A]` and `[B]` when
@@ -338,7 +369,7 @@ let n = u32::from_be_bytes(r.count);
 |---|---|
 | The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
 | `bytes`, `valid` and `value` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
-| `transmute_valid` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
+| `transmute` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
 | `view`, `view_mut` and their slice forms | the same theorem at a borrowed place |
 
 The members of a struct, an array and an enum are definitions built from
@@ -348,9 +379,9 @@ those of their parts, and their laws are proved, not assumed.
 
 A derive is one pass over the declaration's fields, done once per type. A
 layout is computed once per type and target. `bytes`, `valid` and `value`
-are sealed logic fns, generated only when a proof names them, so a program
-that calls `transmute` without speaking of bytes costs one comparison of
-two numbers. A program that uses none of this pays nothing. No proof
+are sealed logic fns, generated only when a proof names them, so a call of
+`transmute` to a `FromBytes` type costs one comparison of two numbers and one
+lookup of the trait. That is an expectation and has not been measured. A program that uses none of this pays nothing. No proof
 unfolds an array byte by byte unless it asks to.
 
 ## Rules
@@ -366,7 +397,8 @@ the identifiers the specification chapter will define.
 | `layout.offset` | `offset_of!` |
 | `bytes.class` | the three traits and what a derive checks |
 | `bytes.value` | `bytes`, `valid` and `value` for each type |
-| `transmute.value` | `transmute`, `transmute_valid`, `try_transmute` |
+| `transmute.value` | `transmute`, `try_transmute` |
+| `transmute.proof` | the steps by which a hole proves `valid` |
 | `transmute.view` | the views |
 
 ## Interactions
@@ -374,7 +406,7 @@ the identifiers the specification chapter will define.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `repr` and tag values are new in declarations. The derives are part of a type's public interface: removing one, or changing the fields of a type that has one, breaks clients. |
-| Contracts, logic and proofs | New logical members on three traits. No new form of proof. |
+| Contracts, logic and proofs | New logical members on three traits, and two steps of a hole that run only on a goal `B::valid(..)`. |
 | Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
 | Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
 | Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
@@ -391,8 +423,13 @@ the identifiers the specification chapter will define.
   a value of a type whose fields it cannot see. A rule that every field
   must be visible at the call would prevent that, but generic code cannot
   state it, and it would make a type's layout public by accident.
-- **One `transmute` that always takes the proof of validity.** Every call
-  would carry a proof, and most are the same fact about the target type.
+- **A second function without the proof**, for types that any bytes are a
+  value of. Such a call would need no proof search. There would be two names
+  for one operation, and the owner preferred that every `transmute` owe the
+  same proof, usually found by the compiler (T3).
+- **The definition of `valid` opened by a hole**, in place of the two steps. A
+  hole opens no definition, and for a page of bytes the opened form would be
+  as long as the page.
 - **Bytes that may be uninitialized or part of a pointer.** The machine
   model has them, and `valid` could be stated over them. It would admit
   copying a padded struct to another of the same shape, or one struct of
@@ -415,7 +452,7 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T1 to T7 are in [the issue](../../issues/repr-and-transmute.md), with their
+T1 to T8 are in [the issue](../../issues/repr-and-transmute.md), with their
 recommendations. The build, once they are decided, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
@@ -426,7 +463,7 @@ recommendations. The build, once they are decided, in order:
 3. The C backend's portable `u128` in the target's byte order, then the
    three traits, their derives and their logical members, with the
    round-trip laws proved in Lean.
-4. `transmute_valid` in Core and the backends, `transmute` and
+4. `transmute` in Core and the backends, the two steps of a hole, and
    `try_transmute` on top.
 5. The views.
 
