@@ -25,10 +25,7 @@ impl Part<Pair> for Second {
     }
 
     fn check(self, whole: &Pair) -> (b: bool)
-        gives(
-            @(b === true ==> Self::ok(self, whole)),
-            @(b === false ==> !Self::ok(self, whole)),
-        )
+        gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole)))
     {
         let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
         if whole.a == 9 {
@@ -67,11 +64,15 @@ fn main() -> u32 {
             Ok(_) => {}
             Err(mut whole) => {
                 let x = &mut whole.deref_mut();
-                x.a = 40;
-            }
+                x.a = 42;
+            },
         }
     }
-    p.a + p.b
+    if p.b == 2 {
+        p.a
+    } else {
+        0
+    }
 }
 
 //~ run: main() => 42

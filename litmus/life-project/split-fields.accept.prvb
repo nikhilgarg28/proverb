@@ -27,7 +27,8 @@ impl<T: ?Discard> Split<Pair<T>> for Both {
     {
         let holds: @(0 === 0) = _;
         let e = prove!(
-            <Self as Split<Pair<T>>>::ok(self, whole) === unfold!(<Self as Split<Pair<T>>>::ok(self, whole))
+            <Self as Split<Pair<T>>>::ok(self, whole)
+                === unfold!(<Self as Split<Pair<T>>>::ok(self, whole))
         );
         let ok: @(<Self as Split<Pair<T>>>::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds);
         true
@@ -50,10 +51,14 @@ fn main() -> u32 {
                 x = 5;
                 y = 42;
             }
-            Err(_) => {}
+            Err(_) => {},
         }
     }
-    if p.a == 5 { p.b } else { 0 }
+    if p.a == 5 {
+        p.b
+    } else {
+        0
+    }
 }
 
 //~ run: main() => 42

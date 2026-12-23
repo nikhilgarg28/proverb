@@ -25,10 +25,7 @@ impl Part<Pair> for Second {
     }
 
     fn check(self, whole: &Pair) -> (b: bool)
-        gives(
-            @(b === true ==> Self::ok(self, whole)),
-            @(b === false ==> !Self::ok(self, whole)),
-        )
+        gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole)))
     {
         let holds: @(0 === 0) = _;
         let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
@@ -49,19 +46,19 @@ impl Part<Pair> for Second {
 }
 
 impl Second {
-    logic fn ok_is(
-        s: ModelOf<Second>,
-        w: ModelOf<Pair>,
-    ) -> @(<Second as Part<Pair>>::ok(s, w) === (0 === 0)) {
+    logic fn ok_is(s: ModelOf<Second>, w: ModelOf<Pair>) -> @(
+        <Second as Part<Pair>>::ok(s, w) === (0 === 0)
+    ) {
         prove!(<Second as Part<Pair>>::ok(s, w) === unfold!(<Second as Part<Pair>>::ok(s, w)))
     }
 
-    logic fn shows_is(
-        s: ModelOf<Second>,
-        w: ModelOf<Pair>,
-        v: ModelOf<u32>,
-    ) -> @(<Second as Part<Pair>>::shows(s, w, v) === (w.b === v)) {
-        prove!(<Second as Part<Pair>>::shows(s, w, v) === unfold!(<Second as Part<Pair>>::shows(s, w, v)))
+    logic fn shows_is(s: ModelOf<Second>, w: ModelOf<Pair>, v: ModelOf<u32>) -> @(
+        <Second as Part<Pair>>::shows(s, w, v) === (w.b === v)
+    ) {
+        prove!(
+            <Second as Part<Pair>>::shows(s, w, v)
+                === unfold!(<Second as Part<Pair>>::shows(s, w, v))
+        )
     }
 }
 
@@ -80,7 +77,8 @@ fn second<k: Lifetime>(r: Ref<k, Pair>, w: ModelOf<Pair>) -> (v: u32)
     let shown: @(<Second as Part<Pair>>::shows(part, r, q)) = _;
     let known: @(<Second as Part<Pair>>::shows(part, w, q)) =
         subst(sym(same), |z: ModelOf<Pair>| <Second as Part<Pair>>::shows(part, z, q), shown);
-    let field: @(w.b === q) = subst(Second::shows_is(model!(part), w, model!(q)), |p: Prop| p, known);
+    let field: @(w.b === q) =
+        subst(Second::shows_is(model!(part), w, model!(q)), |p: Prop| p, known);
     let v = q.get();
     let result: @(v === w.b) = _;
     v # (result)
@@ -90,6 +88,8 @@ fn main() -> u32 {
     let p = Pair { a: 1, b: 42 };
     let mut o = 0u32;
     using p.lend() as r {
+        let back: @(r === p) = _;
+        let same: @(p === r) = sym(back);
         o = second(r, model!(p));
     }
     o
