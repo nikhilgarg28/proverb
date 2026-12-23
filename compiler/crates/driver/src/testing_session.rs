@@ -54,7 +54,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions, main_ns: Option<u
             Arc::new(LibraryInstances::new(
                 k.clone(),
                 options.target,
-                options.specialization(),
+                options.erasure(),
             ))
         }),
         targets: BTreeMap::new(),
@@ -459,7 +459,7 @@ impl Target<'_> {
                 proverb_erase::chapter13::erase_with(
                     admitted.checked(),
                     options.target,
-                    options.specialization(),
+                    options.erasure(),
                     1,
                 )
             })
@@ -473,7 +473,7 @@ impl Target<'_> {
             };
             admitted.erase_with_library(
                 options.target,
-                options.specialization(),
+                options.erasure(),
                 plan,
                 self.instances.as_deref(),
             )

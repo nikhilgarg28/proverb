@@ -1,7 +1,7 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Specialization, body::Lowered, c, link, rejected,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Policy, body::Lowered, c, link, rejected,
 };
 use crate::{Program, Result};
 use proverb_core::intern::FxMap;
@@ -28,7 +28,7 @@ struct LinkSession {
 pub struct LibraryInstances {
     library: Arc<c::kernel::LibraryKernel>,
     target: Target,
-    policy: Specialization,
+    policy: Policy,
     instances: std::sync::OnceLock<Published>,
 }
 
@@ -136,19 +136,19 @@ impl LibraryInstances {
     pub fn new(
         library: Arc<c::kernel::LibraryKernel>,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
     ) -> Self {
         Self {
             library,
             target,
-            policy,
+            policy: policy.into(),
             instances: Default::default(),
         }
     }
 
     /// Validate exactly the publication we read. A concurrent first
     /// publisher may win the race while we are lowering our own entries.
-    fn lookup<'a>(&'a self, cx: &Cx<'a>, policy: Specialization) -> Option<Extension<'a>> {
+    fn lookup<'a>(&'a self, cx: &Cx<'a>, policy: Policy) -> Option<Extension<'a>> {
         if cx.target != self.target || policy != self.policy {
             return None;
         }
@@ -209,9 +209,10 @@ impl LibraryInstances {
         &self,
         checked: &Checked13<'_>,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         threads: usize,
     ) -> Result<(Program, usize)> {
+        let policy = policy.into();
         use super::body::LocalSlots;
         enum Source<'a> {
             Local(LocalSlots),
@@ -230,7 +231,7 @@ impl LibraryInstances {
         let mut hits = 0;
         let (ir, _) = link::link_with(
             cx,
-            link::Roots::All(None),
+            (link::Roots::All(None), policy.entries),
             threads.into(),
             |input| {
                 let old = instances?.get(&input.key)?;
@@ -302,7 +303,7 @@ impl Entry {
 struct Snapshot {
     index: link::Discovery,
     target: Target,
-    policy: Specialization,
+    policy: Policy,
     constraints: super::body::Constraints,
     // Same order as ir.functions. One source body can own multiple
     // specializations and a shared body.
@@ -496,7 +497,7 @@ impl LiveSession {
         st: &'p mut Store,
         program: &'p c::Program,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         threads: usize,
     ) -> Result<Revision<'p>> {
         let (checked, retained) =
@@ -531,7 +532,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         st: &'p mut Store,
         program: &'p mut c::Program,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         threads: usize,
     ) -> Result<Revision<'p>> {
         self.check_and_fill(st, program, threads)
@@ -653,7 +654,7 @@ impl<'p> PendingRevision<'_, 'p> {
     pub fn erase<'a>(
         self,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> Result<Revision<'p>> {
         self.erase_with_library(target, policy, schedule, None)
@@ -673,11 +674,11 @@ impl<'p> PendingRevision<'_, 'p> {
     pub fn erase_with_library<'a>(
         self,
         target: Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
         schedule: impl Into<c::check::BodySchedule<'a>>,
         library: Option<&LibraryInstances>,
     ) -> Result<Revision<'p>> {
-        let schedule = schedule.into();
+        let (policy, schedule) = (policy.into(), schedule.into());
         let Self {
             checked,
             retained_checks,
@@ -808,7 +809,7 @@ impl<'p> PendingRevision<'_, 'p> {
         };
         let (ir, index) = link::link_with(
             cx,
-            roots,
+            (roots, policy.entries),
             schedule,
             |input| {
                 if let Some((snapshot, slot, old)) = prior(input) {

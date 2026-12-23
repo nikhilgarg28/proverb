@@ -319,6 +319,12 @@ pub enum InstanceKey {
         receiver: Box<RuntimeType>,
         arguments: Vec<u8>,
     },
+    /// The entry of a member that nothing in the program calls through a
+    /// table. One per member stands in every table of the trait.
+    Uncalled {
+        r#trait: String,
+        member: String,
+    },
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
@@ -492,6 +498,34 @@ pub enum Specialization {
     Threshold(usize),
 }
 
+/// Which entries of a trait's member tables are compiled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entries {
+    /// Every member of the trait at every type with a table. The Lean
+    /// model of erasure builds these tables.
+    All,
+    /// The members that some body of the program calls through a table.
+    /// Any other entry aborts, and nothing reads it.
+    Called,
+}
+
+/// What erasure may choose without changing what the program does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    pub specialization: Specialization,
+    pub entries: Entries,
+}
+
+/// The program as the Lean model erases it.
+impl From<Specialization> for Policy {
+    fn from(specialization: Specialization) -> Self {
+        Self {
+            specialization,
+            entries: Entries::All,
+        }
+    }
+}
+
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
     /// A function forced by [`Cx::constraints`] is compiled once per argument whatever
@@ -537,7 +571,7 @@ pub fn erase(
 pub fn erase_with(
     checked: &Checked13<'_>,
     target: proverb_target::Target,
-    policy: Specialization,
+    policy: impl Into<Policy>,
     threads: usize,
 ) -> Result<Program> {
     Erasure::new(checked, target, policy)?.collect(threads)

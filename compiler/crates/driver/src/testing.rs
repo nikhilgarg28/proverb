@@ -1231,7 +1231,7 @@ fn check(
         &mut input.program,
     )?;
     validate(checked.program())?;
-    let policy = options.specialization();
+    let policy = options.erasure();
     let library = batch.and_then(|slot| {
         let kernel = input.source.library_kernel.as_ref()?;
         Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))

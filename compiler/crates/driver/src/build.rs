@@ -363,7 +363,7 @@ fn build(
             return Err(Failure::reported());
         }
     }
-    let policy = options.specialization();
+    let policy = options.erasure();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
             proverb_elab::codes::NOT_YET.0,

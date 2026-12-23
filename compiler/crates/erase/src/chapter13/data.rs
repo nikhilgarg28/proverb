@@ -12,6 +12,44 @@ pub(super) struct Recipe {
     pub item: Static,
     pub types: Vec<RTy>,
     pub imports: Vec<Instance>,
+    /// For a member table, how to name its entries.
+    pub members: Option<Members>,
+}
+
+/// The functions of one member table. Its first words are the trait's
+/// runtime members, in order.
+pub(super) struct Members {
+    family: String,
+    label: String,
+    types: Vec<Ty>,
+    receiver: Box<RTy>,
+    arguments: Vec<u8>,
+}
+
+impl Members {
+    pub fn entry(&self, member: &str) -> Instance {
+        Instance {
+            name: format!("{}.{member}", self.label),
+            types: self.types.clone(),
+            key: InstanceKey::Thunk {
+                r#trait: self.family.clone(),
+                member: member.into(),
+                receiver: self.receiver.clone(),
+                arguments: self.arguments.clone(),
+            },
+        }
+    }
+
+    fn uncalled(&self, member: &str) -> Instance {
+        Instance {
+            name: format!("{}.{member}<uncalled>", self.family),
+            types: vec![],
+            key: InstanceKey::Uncalled {
+                r#trait: self.family.clone(),
+                member: member.into(),
+            },
+        }
+    }
 }
 
 impl Recipe {
@@ -24,6 +62,7 @@ impl Recipe {
             },
             types: vec![storage],
             imports: vec![],
+            members: None,
         }
     }
 
@@ -65,7 +104,14 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
-pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recipe> {
+/// `called` tells which of the trait's members get their own entry.
+pub(super) fn table(
+    cx: &Cx<'_>,
+    table: &Table,
+    t: &Ty,
+    rt: RTy,
+    called: impl Fn(usize) -> bool,
+) -> Result<Recipe> {
     let Table::Members(bound) = table else {
         let mut out = Recipe::new(format!("record for {rt}"), RTy::Record(0));
         out.record(cx, t, rt);
@@ -77,26 +123,27 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
         format!("{label} table for {rt}"),
         RTy::Table(family.clone()),
     );
-    let members = runtime_members(cx, family)?;
-    if !members.is_empty() {
-        let types: Vec<_> = std::iter::once(t.clone())
-            .chain(bound.args.iter().cloned())
-            .collect();
-        // A type argument may select a different implementation even
-        // when it has no runtime value. Do not require its layout here.
-        let arguments = method_arguments(cx.st, &bound.args)?;
-        for (name, _) in members {
-            out.address(Instance {
-                name: format!("{label}.{name}"),
-                types: types.clone(),
-                key: InstanceKey::Thunk {
-                    r#trait: family.clone(),
-                    member: name.clone(),
-                    receiver: Box::new(rt.clone()),
-                    arguments: arguments.clone(),
-                },
+    let runtime = runtime_members(cx, family)?;
+    if !runtime.is_empty() {
+        let members = Members {
+            family: family.clone(),
+            label,
+            types: std::iter::once(t.clone())
+                .chain(bound.args.iter().cloned())
+                .collect(),
+            receiver: Box::new(rt),
+            // A type argument may select a different implementation even
+            // when it has no runtime value. Do not require its layout here.
+            arguments: method_arguments(cx.st, &bound.args)?,
+        };
+        for (i, (name, _)) in runtime.into_iter().enumerate() {
+            out.address(if called(i) {
+                members.entry(name)
+            } else {
+                members.uncalled(name)
             });
         }
+        out.members = Some(members);
     }
     for a in &trait_decl(cx, family)?.assocs {
         let at = assoc_at(cx, bound, t, a);

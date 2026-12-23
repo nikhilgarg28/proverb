@@ -10,7 +10,7 @@ use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data::{self, Recipe};
 use super::ty::RTy;
 use super::{
-    Compile, Cx, Instance, InstanceKey, Specialization, Table, runtime_members, trait_decl,
+    Compile, Cx, Entries, Instance, InstanceKey, Policy, Table, runtime_members, trait_decl,
     unsupported,
 };
 use crate::Result;
@@ -23,10 +23,10 @@ pub(super) fn shard(inst: &Instance) -> u8 {
     hash.finish() as u8
 }
 
-pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
+pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
         && matches!(inst.key, InstanceKey::Function { .. })
-        && policy.compile(cx, &inst.name) == Compile::Shared;
+        && policy.specialization.compile(cx, &inst.name) == Compile::Shared;
     let mut item = lower(cx, inst, shared).map_err(|mut e| {
         e.function = Some(inst.name.clone());
         e
@@ -47,13 +47,13 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
 
 pub(crate) fn link(
     cx: &Cx<'_>,
-    policy: Specialization,
+    policy: Policy,
     threads: usize,
     foreign: Option<&super::Foreign>,
 ) -> Result<Program> {
     link_with(
         cx,
-        Roots::All(foreign),
+        (Roots::All(foreign), policy.entries),
         threads.into(),
         |_| None,
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
@@ -93,12 +93,36 @@ impl From<Function> for Candidate<'_> {
     }
 }
 
+/// The member tables of one trait. A table's entry for a member is lowered
+/// once some reachable body calls that member through a table, in whichever
+/// order the two are met.
+struct Family {
+    members: Vec<String>,
+    called: Vec<bool>,
+    /// The data slots of its tables.
+    tables: Vec<usize>,
+}
+
+impl Family {
+    fn new(cx: &Cx<'_>, name: &str, entries: Entries) -> Result<Self> {
+        let members: Vec<_> = runtime_members(cx, name)?
+            .into_iter()
+            .map(|(member, _)| member.clone())
+            .collect();
+        Ok(Self {
+            called: vec![entries == Entries::All; members.len()],
+            members,
+            tables: vec![],
+        })
+    }
+}
+
 /// The collector determines discovery, relocation and diagnostic order.
 /// One-shot producers move their function and slots here. Live producers
 /// replay hits in place and lend the slots from the retained entry.
 pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     cx: &Cx<'_>,
-    roots: Roots<'_>,
+    (roots, entries): (Roots<'_>, Entries),
     plan: c::check::BodySchedule<'_>,
     replay: impl FnMut(&Instance) -> Option<Result<(F, M)>>,
     produce: impl Fn(Instance) -> Result<(F, M)> + Sync,
@@ -147,6 +171,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     // omit logical indices and are not evidence of equal declarations.
     type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
     let mut tables = TableSlots::default();
+    let mut families: FxMap<String, Family> = FxMap::default();
     plan.schedule.discover_with_replay(
         instances.into_iter(),
         shard,
@@ -164,6 +189,25 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                     .or_insert_with(|| instances.push(inst.clone()))
             };
             let map: Vec<_> = l.callees.iter().map(&mut register).collect();
+            for (name, member) in &l.members {
+                let family = match families.entry(name.clone()) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(Family::new(cx, name, entries)?)
+                    }
+                };
+                if std::mem::replace(&mut family.called[*member], true) {
+                    continue;
+                }
+                for slot in &family.tables {
+                    let DataSlot::Table(recipe) = &mut data[*slot] else {
+                        unreachable!("a family lists member tables")
+                    };
+                    let table = recipe.members.as_ref().expect("a table with members");
+                    let entry = register(&table.entry(&family.members[*member]));
+                    recipe.item.init[*member] = Operand::Function(entry);
+                }
+            }
             let mut table_map = Vec::with_capacity(l.tables.len());
             for (table, t) in &l.tables {
                 let rt = cx.rty(t)?;
@@ -171,7 +215,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                     Table::Record => None,
                     Table::Members(b) => Some(b.r#trait.clone()),
                 };
-                let bucket = tables.entry((rt.clone(), family)).or_default();
+                let bucket = tables.entry((rt.clone(), family.clone())).or_default();
                 let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
                     *slot
                 } else {
@@ -183,7 +227,23 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .program
                         .generated_data
                         .insert(data.len(), key.symbol());
-                    let mut recipe = data::table(cx, table, t, rt)?;
+                    let family = match family {
+                        None => None,
+                        Some(name) => Some(match families.entry(name) {
+                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::hash_map::Entry::Vacant(e) => {
+                                let new = Family::new(cx, e.key(), entries)?;
+                                e.insert(new)
+                            }
+                        }),
+                    };
+                    let called = |i: usize| family.as_ref().is_some_and(|f| f.called[i]);
+                    let mut recipe = data::table(cx, table, t, rt, called)?;
+                    if recipe.members.is_some()
+                        && let Some(family) = family
+                    {
+                        family.tables.push(data.len());
+                    }
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
                             *i = register(&recipe.imports[*i]);
@@ -822,8 +882,12 @@ impl Relocations {
             tables,
             data,
             callees,
+            members,
         } = old;
-        if *generated_symbol != new.generated_symbol || *tables != new.tables {
+        if *generated_symbol != new.generated_symbol
+            || *tables != new.tables
+            || *members != new.members
+        {
             return false;
         }
         let functions = self.function_prefix;

@@ -5,7 +5,7 @@ use super::{Failure, HarnessOptions, Options, Result, Test, Timings, publish_rep
 use proverb_codegen::{ImageDefinition, Prepared, UnitRequest, VerifiedProgram};
 use proverb_erase::{
     Program,
-    chapter13::{Checked13, Erasure},
+    chapter13::{Checked13, Entries, Erasure, Policy},
 };
 use std::collections::BTreeMap;
 
@@ -78,13 +78,27 @@ pub(super) fn verify_projection(
     }
     let roots = selected.iter().map(|t| t.path.as_str()).collect::<Vec<_>>();
     let (instances, native) = timings.measure("verify-projection", || {
-        let mut projected = Erasure::new(checked, options.target, options.specialization())
-            .and_then(|plan| plan.collect_roots(&roots, 1))
+        // A member that only an unselected test calls has an entry in the
+        // whole program's tables and none in the projection's. Compare the
+        // two with every entry present.
+        let policy = Policy {
+            entries: Entries::All,
+            ..options.erasure()
+        };
+        let plan = Erasure::new(checked, options.target, policy);
+        let (mut whole, mut projected) = plan
+            .and_then(|plan| {
+                Ok((
+                    plan.collect(options.threads)?,
+                    plan.collect_roots(&roots, 1)?,
+                ))
+            })
             .map_err(|_| Failure::mismatch("projected erasure"))?;
         let instances = projected.functions.len();
+        publish_reports(&mut whole, tests)?;
         publish_reports(&mut projected, &selected)?;
         let actual = selection(projected, &selected)?;
-        if actual != selection(batch.clone(), &selected)? {
+        if actual != selection(whole, &selected)? {
             return Err(Failure::mismatch("selected runtime closure"));
         }
         Ok((instances, matches!(actual, Selection::Native { .. })))

@@ -2,7 +2,7 @@
 //! with them. Their identities do not. Reuse across revisions also requires
 //! validating the definition, target, specialization and other inputs.
 use super::{
-    Checked13, Cx, Instance, InstanceKey, Specialization, Table, body, c, link, unsupported,
+    Checked13, Cx, Instance, InstanceKey, Policy, Specialization, Table, body, c, link, unsupported,
 };
 use crate::{Function, Program, Result};
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use std::collections::HashSet;
 /// index computes specialization constraints, but lowers no instances.
 pub struct Erasure<'p> {
     pub(super) cx: Cx<'p>,
-    policy: Specialization,
+    policy: Policy,
 }
 
 /// Only a root or an import from another lowered item can construct one.
@@ -76,9 +76,9 @@ impl<'p> Erasure<'p> {
     pub fn new(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
-        policy: Specialization,
+        policy: impl Into<Policy>,
     ) -> Result<Self> {
-        Self::prepare(checked, target, policy, None, false).map(|(plan, _)| plan)
+        Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
     /// Live checking supplies changes only under an unchanged declaration
@@ -87,7 +87,7 @@ impl<'p> Erasure<'p> {
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
-        policy: Specialization,
+        policy: Policy,
         prior: Option<(body::Constraints, &c::check::Changes)>,
         projected: bool,
     ) -> Result<(Self, HashSet<String>)> {
@@ -107,7 +107,7 @@ impl<'p> Erasure<'p> {
             checked.functions.clone(),
         )?;
         let mut changed = HashSet::new();
-        if policy != Specialization::AlwaysSpecialize {
+        if policy.specialization != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
                 changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
                 super::Sharing::Complete(graph)
@@ -155,7 +155,7 @@ impl<'p> Erasure<'p> {
     fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
         link::link_with(
             &self.cx,
-            link::Roots::Selected(roots),
+            (link::Roots::Selected(roots), self.policy.entries),
             schedule,
             |_| None,
             |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
@@ -305,9 +305,10 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
             DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?, |_| true)?,
             DataRef::Members(bound, t) => {
-                super::data::table(cx, &Table::Members(bound.clone()), t, cx.rty(t)?)?
+                let table = Table::Members(bound.clone());
+                super::data::table(cx, &table, t, cx.rty(t)?, |_| true)?
             }
         };
         Ok(LocalData {

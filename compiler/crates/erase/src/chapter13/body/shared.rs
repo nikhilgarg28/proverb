@@ -1040,6 +1040,9 @@ impl Fx<'_, '_> {
                     .position(|(n, _)| n == m)
                     .ok_or_else(|| unsupported("a member its trait does not declare"))?;
                 let decl = members[k].1.clone();
+                if !self.members.iter().any(|(t, i)| (t, *i) == (r#trait, k)) {
+                    self.members.push((r#trait.clone(), k));
+                }
                 let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);
                 let closed = close_sig_in(self.cx, &decl, &s, &self.scope);
@@ -2143,6 +2146,43 @@ impl Fx<'_, '_> {
     }
 }
 
+/// An entry of a member table that no program point can call.
+fn aborting_entry(cx: &Cx<'_>, name: String, sig: &c::FnSig) -> Result<Lowered> {
+    let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
+        unreachable!()
+    };
+    let mut fx = Fx::new(cx, vec![]);
+    let params = inputs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (mode, ty))| Param {
+            local: fx.new_local(&format!("arg{i}"), ty),
+            mode,
+        })
+        .collect();
+    let result = fx.type_id(*output);
+    let body = fx.emit(Stmt::Abort);
+    Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)))
+}
+
+/// What stands in the tables of `trait` for a member no body calls.
+pub(crate) fn lower_uncalled(
+    cx: &Cx<'_>,
+    inst: &Instance,
+    r#trait: &str,
+    member: &str,
+) -> Result<Lowered> {
+    let sig = member_sig(cx, r#trait, member)?;
+    aborting_entry(cx, inst.name.clone(), &sig.1)
+}
+
+fn member_sig<'p>(cx: &Cx<'p>, r#trait: &str, member: &str) -> Result<&'p (String, c::FnSig)> {
+    runtime_members(cx, r#trait)?
+        .into_iter()
+        .find(|(name, _)| *name == member)
+        .ok_or_else(|| unsupported("a member its trait does not declare"))
+}
+
 /// The entry of a member table: member `member` of `trait` at the concrete
 /// type `inst.types[0]`, taking and giving values of type `Self` by address.
 pub(crate) fn lower_thunk(
@@ -2151,11 +2191,7 @@ pub(crate) fn lower_thunk(
     r#trait: &str,
     member: &str,
 ) -> Result<Lowered> {
-    let members = runtime_members(cx, r#trait)?;
-    let (m, sig) = members
-        .into_iter()
-        .find(|(name, _)| *name == member)
-        .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+    let (m, sig) = member_sig(cx, r#trait, member)?;
     let s = trait_subst(cx, r#trait, &inst.types)?;
     // Tables have a fixed shape even for receivers that cannot call a
     // particular default. Do not instantiate its body (or its dictionaries)
@@ -2170,22 +2206,7 @@ pub(crate) fn lower_thunk(
                 && cx.impl_at(&inst.types[0], &b.r#trait, &b.args).is_none()
         })
     {
-        let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
-            unreachable!()
-        };
-        let mut fx = Fx::new(cx, s);
-        let params = inputs
-            .into_iter()
-            .enumerate()
-            .map(|(i, (mode, ty))| Param {
-                local: fx.new_local(&format!("arg{i}"), ty),
-                mode,
-            })
-            .collect();
-        let result = fx.type_id(*output);
-        let body = fx.emit(Stmt::Abort);
-        let name = format!("{}<thunk>", instance_name(inst));
-        return Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)));
+        return aborting_entry(cx, format!("{}<thunk>", instance_name(inst)), sig);
     }
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig);

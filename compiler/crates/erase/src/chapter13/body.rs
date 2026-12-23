@@ -50,6 +50,9 @@ pub(crate) struct LocalSlots {
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to, by trait and concrete type.
     pub(crate) tables: Vec<(super::Table, Ty)>,
+    /// The members it calls through a table given at run time, each once:
+    /// the trait and the entry's position.
+    pub(crate) members: Vec<(String, usize)>,
 }
 
 /// What a name stands for.
@@ -119,6 +122,7 @@ struct Fx<'a, 'p> {
     scope: Vec<c::TyParam>,
     data: Vec<Data>,
     tables: Vec<(super::Table, Ty)>,
+    members: Vec<(String, usize)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -2215,6 +2219,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             opened: vec![],
             scope: vec![],
             tables: vec![],
+            members: vec![],
             data: vec![],
         }
     }
@@ -2316,6 +2321,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 types: self.types,
                 callees: self.callees,
                 tables: self.tables,
+                members: self.members,
                 data: self.data,
             },
         }
@@ -2341,6 +2347,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         InstanceKey::Thunk {
             r#trait, member, ..
         } => return shared::lower_thunk(cx, inst, r#trait, member),
+        InstanceKey::Uncalled { r#trait, member } => {
+            return shared::lower_uncalled(cx, inst, r#trait, member);
+        }
         InstanceKey::Glue(_) => return lower_glue(cx, inst),
         InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
         InstanceKey::SharedNamedGlue(_) | InstanceKey::SharedTupleGlue(_) => {
