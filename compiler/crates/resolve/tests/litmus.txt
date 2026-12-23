@@ -38,8 +38,8 @@ life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
 logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
 logic-call-infer/nested-call.accept.prvb: std::logical std
 logic-call-infer/partly-written.accept.prvb: std::logical
-logic-call-infer/written-and-found-differ.reject.prvb: std::logical
-logic-call-infer/written-argument-wins.accept.prvb: std::logical
+logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
+logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
 logic-decide/decider-of-itself.reject.prvb: std::logical
 logic-decide/derived-on-a-model.accept.prvb: std::logical
 logic-decide/derived-over-a-field-without-it.reject.prvb: std::logical
