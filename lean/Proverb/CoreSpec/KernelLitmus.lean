@@ -888,13 +888,30 @@ def tupleFieldModelCases : List TraitCase :=
    case (.app (c "PairedM.mk") (.model (.field (v "x") "t") pairedTupleM))
      "ok" "a tuple field's model is the model of the tuple"]
 
+/-- `struct Kept { s: Snap<u8> }`, whose model `KeptM` holds a snapshot: a
+value whose model type is its own type is its own model. -/
+def keptModelCases : List TraitCase :=
+  let kept : StructDecl :=
+    { name := "Kept", fields := [("s", .logical (.ty (intTy 8 false)))], plain := true, model := some "KeptM" }
+  let snap : KTerm := .app (.app (.constant "PSigma" [1, 0]) (.constant "Nat" [])) (.constant (fitsName 8 false) [])
+  let M := c "KeptM"
+  let s := KTm.field (v "x") "s"
+  let case (part : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.model (v "x") M
+    { name, structs := [kept], inductives := [{ modelInductive "KeptM" [snap] with after := some 0 }], expect
+      body := .ret (.const (.bool true)) [.term (refl M m)]
+      sig := { params := [("x", .val, .named "Kept" [] [])], ret := .owned .bool
+               gives := [("pf", .ty (eq M m (.app (c "KeptM.mk") part)))] } }
+  [case s "ok" "a snapshot a struct keeps is its own model",
+   case (.model s (c "Nat")) "core.check.join" "a snapshot a struct keeps is not modelled by its integer"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ keptModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
