@@ -418,14 +418,11 @@ a proof where the caller has one, and states which value results.
 T1 to T7 are in [the issue](../../issues/repr-and-transmute.md), with their
 recommendations. The build, once they are decided, in order:
 
-1. A correction to today's layout rule, in Lean first and then in the
-   backends and the proof rule: scalar alignments from the target. Today a
-   scalar is aligned to its width, which C does not do for `u64` on i686
-   (4) or `u128` on s390x (8). The C backend checks its types against the
-   rule, so with RFC 0112 it builds nothing for these two targets. This
-   step needs none of the choices above and can be made first.
-2. `repr`, tag values and `offset_of!`, in the same order, with the front
-   end.
+1. Done: scalar alignments from the target (PR 546, merged into the branch
+   of PR 463). `u64` is aligned to 4 on i686 and `u128` to 8 on s390x, for
+   proofs and for every backend. It needed none of the choices above.
+2. `repr`, tag values and `offset_of!`, in Lean first and then in the
+   backends and the proof rule, with the front end.
 3. The C backend's portable `u128` in the target's byte order, then the
    three traits, their derives and their logical members, with the
    round-trip laws proved in Lean.
