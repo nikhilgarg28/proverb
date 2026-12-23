@@ -3343,6 +3343,7 @@ fn derive_reporting(
             cases(k, st, l, goal, known, Use::SideLeft)
                 .or_else(|| bool_split(k, st, l, goal, known))
                 .or_else(|| or_cases(k, st, l, goal, known, Use::SideLeft))
+                .flatten()
         })
         .or_else(|| if_split(k, st, l, goal))
     {
@@ -3700,7 +3701,7 @@ fn intro(
     // The body may use the hypothesis (`a && b` with `b` needing `a`).
     let body = super::holes::instantiate(body, &c::TmTree::Var { x: h.clone() });
     // a new fact, so the forward step is taken again
-    let proof = solve_t(k, st, &inner, &body)?;
+    let proof = solve_with_new(k, st, &inner, &body)?;
     Some(c::TmTree::Lam {
         domain: domain.clone(),
         body: Box::new(super::binding::var(proof, &h)?),
@@ -4578,11 +4579,11 @@ impl Ask {
         goal: &c::TmTree,
     ) -> Option<c::TmTree> {
         match self {
-            Ask::Goal => solve_t(k, st, l, goal),
+            Ask::Goal => solve_with_new(k, st, l, goal),
             Ask::Contradiction => {
                 let mut l = l.to_vec();
                 l.push((TESTED.into(), prop(st, &konst("Nat"))));
-                let p = solve_t(k, st, &l, &konst("False"))?;
+                let p = solve_with_new(k, st, &l, &konst("False"))?;
                 Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
             }
         }
@@ -4599,6 +4600,12 @@ enum Use {
     EachSide,
 }
 
+/// What a fact that has two sides gives: `None` where both are open, and
+/// otherwise the search for the goal in the side that is left. That search
+/// has everything the facts say, so where it fails no further fact is
+/// taken apart.
+type Taken<T> = Option<Option<T>>;
+
 /// The two cases of a fact, `false` and `true`, where the other facts rule
 /// one of them out (`logic.hole.ruled-out`). The goal is searched for in
 /// the case that is left and nowhere else, so a fact with two open sides
@@ -4607,15 +4614,16 @@ fn ruled_out(
     st: &mut Store,
     sides: Use,
     mut case: impl FnMut(&mut Store, bool, Ask) -> Option<c::TmTree>,
-) -> Option<(c::TmTree, c::TmTree)> {
+) -> Taken<(c::TmTree, c::TmTree)> {
     if let Use::EachSide = sides {
-        return Some((case(st, false, Ask::Goal)?, case(st, true, Ask::Goal)?));
+        let no = case(st, false, Ask::Goal)?;
+        return Some(Some((no, case(st, true, Ask::Goal)?)));
     }
     if let Some(no) = case(st, false, Ask::Contradiction) {
-        return Some((no, case(st, true, Ask::Goal)?));
+        return Some(case(st, true, Ask::Goal).map(|yes| (no, yes)));
     }
     let yes = case(st, true, Ask::Contradiction)?;
-    Some((case(st, false, Ask::Goal)?, yes))
+    Some(case(st, false, Ask::Goal).map(|no| (no, yes)))
 }
 
 /// `l` without the fact `h` where it is a hypothesis. A part of one stays:
@@ -4656,7 +4664,7 @@ fn cases(
     goal: &c::TmTree,
     known: &Facts,
     sides: Use,
-) -> Option<c::TmTree> {
+) -> Taken<c::TmTree> {
     use super::holes::shift;
     for (h, r#type) in known {
         let Some(("Bool.rec", [1], _)) = spine(r#type) else {
@@ -4710,8 +4718,11 @@ fn cases(
                 body: Box::new(super::binding::var(under, &x)?),
             })
         };
-        let Some((no, yes)) = ruled_out(st, sides, branch) else {
+        let Some(found) = ruled_out(st, sides, branch) else {
             continue;
+        };
+        let Some((no, yes)) = found else {
+            return Some(None);
         };
         // `fun x: Bool => (e: d = x) -> Bool.rec M F T x e -> goal`
         let motive = c::TmTree::Lam {
@@ -4741,7 +4752,7 @@ fn cases(
             c::tree::c("Bool.rec", &[0]),
             [motive, no, yes, (*d).clone(), (*e).clone(), fact],
         );
-        return Some(proof);
+        return Some(Some(proof));
     }
     None
 }
@@ -4759,7 +4770,7 @@ fn or_cases(
     goal: &c::TmTree,
     known: &Facts,
     sides: Use,
-) -> Option<c::TmTree> {
+) -> Taken<c::TmTree> {
     for (either, u) in known.iter().rev() {
         let Some(("Or", _, args)) = spine(u) else {
             continue;
@@ -4785,20 +4796,22 @@ fn or_cases(
                 body: Box::new(super::binding::var(proof, &h)?),
             })
         };
-        let Some((left, right)) = ruled_out(st, sides, case) else {
+        let Some(found) = ruled_out(st, sides, case) else {
             continue;
         };
-        return Some(apps(
-            konst("Or.elim"),
-            [
-                (*p).clone(),
-                (*q).clone(),
-                goal.clone(),
-                either.clone(),
-                left,
-                right,
-            ],
-        ));
+        return Some(found.map(|(left, right)| {
+            apps(
+                konst("Or.elim"),
+                [
+                    (*p).clone(),
+                    (*q).clone(),
+                    goal.clone(),
+                    either.clone(),
+                    left,
+                    right,
+                ],
+            )
+        }));
     }
     None
 }
@@ -4854,7 +4867,7 @@ fn bool_split(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
     known: &Facts,
-) -> Option<c::TmTree> {
+) -> Taken<c::TmTree> {
     fn atoms<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
         match spine(t) {
             Some(("Bool.not" | "Bool.and" | "Bool.or" | "Bool.xor", _, args)) => {
@@ -4957,7 +4970,7 @@ fn at_value(
     goal: &c::TmTree,
     b: &c::TmTree,
     carried: Vec<(c::TmTree, c::TmTree)>,
-) -> Option<c::TmTree> {
+) -> Taken<c::TmTree> {
     // at `b`'s value, with the connectives whose operands are then all
     // constants computed (the kernel's conversion unfolds them)
     let at = |u: &c::TmTree, v: &c::TmTree| -> Option<c::TmTree> {
@@ -5008,7 +5021,9 @@ fn at_value(
         let p = ask.answer(k, st, &inner, &at(goal, &bool_const(v))?)?;
         close(&ps, &names, p, true)
     };
-    let (no, yes) = ruled_out(st, Use::SideLeft, branch)?;
+    let Some((no, yes)) = ruled_out(st, Use::SideLeft, branch)? else {
+        return Some(None);
+    };
     // `fun x: Bool => b = x -> F1[x] -> .. -> goal`
     let x = format!("$split{n}.x");
     let motive_body = close(
@@ -5022,12 +5037,12 @@ fn at_value(
         body: Box::new(super::binding::var(motive_body, &x)?),
     };
     let refl = apps(c::tree::c("Eq.refl", &[1]), [c::tree::bool_ty(), b.clone()]);
-    Some(apps(
+    Some(Some(apps(
         c::tree::c("Bool.rec", &[0]),
         [motive, no, yes, b.clone(), refl]
             .into_iter()
             .chain(carried.iter().map(|(h, _)| h.clone())),
-    ))
+    )))
 }
 
 /// `t` with each `Bool.not`, `Bool.and`, `Bool.or` and `Bool.xor` whose
@@ -5910,8 +5925,10 @@ fn refuted(
     None
 }
 
-/// Any other goal from `False` by contradictory facts in scope
-/// ([`contradiction`], [`constructors_differ`]): `False.elim`.
+/// Any goal from contradictory facts in scope: `False` from a comparison
+/// that computes to its negation ([`refuted`]), and any other goal from
+/// that and what the steps for `False` find ([`contradiction`],
+/// [`constructors_differ`]) by `False.elim`.
 fn ex_falso(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -5920,10 +5937,10 @@ fn ex_falso(
     known: &Facts,
 ) -> Option<c::TmTree> {
     let falsity = konst("False");
-    if *goal == falsity {
-        return None;
-    }
     // directly, so that this step, tried at every goal, never searches
+    if *goal == falsity {
+        return refuted(k, st, l, known);
+    }
     let p = known
         .iter()
         .find_map(|(h, u)| (u == &falsity).then(|| h.clone()))
@@ -6219,22 +6236,61 @@ fn known_values_read(
     plans: Option<&super::linear::Plans>,
 ) -> Option<c::TmTree> {
     let goal = read_through(&definitions(st, l), goal);
-    let mut reads: Vec<Read> = vec![];
-    for n in 0..MATCH_ROUNDS {
-        let (scope, goal) = match reads.last() {
-            Some(r) => (r.scope.clone(), r.goal.clone()),
-            None => (l.to_vec(), goal.clone()),
-        };
-        let known = known_constructors(k, st, &scope);
-        let prefix = format!("$known{n}:");
-        match read_along(k, st, &scope, goal, &known, &prefix, read_at_known) {
-            Some(read) => reads.push(read),
-            None => break,
-        }
-    }
+    let reads = reads_at_known(k, st, l, &goal);
     let last = reads.last()?;
     let goal = prop(st, &last.goal);
     let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)?;
+    proved_as_read(reads, p)
+}
+
+/// The scope and the goal read at the values that the scope fixes, each
+/// reading from the one before it. Empty where nothing is to be read.
+fn reads_at_known(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Vec<Read> {
+    let mut reads: Vec<Read> = vec![];
+    for n in 0..MATCH_ROUNDS {
+        let (scope, goal) = match reads.last() {
+            Some(r) => (r.scope.as_slice(), &r.goal),
+            None => (l, goal),
+        };
+        let known = known_constructors(k, st, scope);
+        let prefix = format!("$known{n}:");
+        let read = read_along(k, st, scope, goal.clone(), &known, &prefix, read_at_known);
+        let Some(read) = read else {
+            break;
+        };
+        reads.push(read);
+    }
+    reads
+}
+
+/// [`solve_t`] under a scope with a new fact, which may fix a value: one
+/// search, with the scope and the goal read at the values that are known.
+fn solve_with_new(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    if known_constructors(k, st, l).is_empty() {
+        return solve_t(k, st, l, goal);
+    }
+    let reads = reads_at_known(k, st, l, goal);
+    let (l, goal) = match reads.last() {
+        Some(read) => (read.scope.as_slice(), &read.goal),
+        None => (l, goal),
+    };
+    let p = solve_t(k, st, l, goal)?;
+    proved_as_read(reads, p)
+}
+
+/// The proof of the goal that `reads` began with, from `p`, the proof of
+/// the one they end with.
+fn proved_as_read(reads: Vec<Read>, p: c::TmTree) -> Option<c::TmTree> {
     reads.into_iter().rev().try_fold(p, |p, read| read.prove(p))
 }
 
@@ -6525,6 +6581,7 @@ mod comparison_tests {
         let mut scope = vec![("h".into(), prop(st, &disjunction))];
         let known = facts(st, &scope);
         let proof = or_cases(&k, st, &scope, &goal, &known, Use::SideLeft)
+            .flatten()
             .expect("rule out the false side");
         let ty = prop(st, &goal);
         assert!(has_type(&k, st, &scope, &proof, &ty));
@@ -6575,6 +6632,71 @@ mod comparison_tests {
             let proof = derive(&k, st, &l, &goal).expect("`p` is ruled out");
             assert!(has_type(&k, st, &l, &proof, &goal), "{name}");
         }
+    }
+
+    /// `!(s = none)` from `s = one(x) || s = one(y)`: each side contradicts
+    /// the new fact only at the value that one of the two fixes for `s`.
+    /// The same where both facts on `s` are parts of one new fact.
+    #[test]
+    fn a_new_fact_is_read_at_the_values_that_facts_fix() {
+        let constant = |name: &str| Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        };
+        let mut program = c::prelude().clone();
+        program.inductives.push(Inductive {
+            name: "test::S".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![
+                Ctor {
+                    name: "test::S.none".into(),
+                    r#type: constant("test::S"),
+                },
+                Ctor {
+                    name: "test::S.one".into(),
+                    r#type: Term::Pi {
+                        domain: Box::new(constant("Nat")),
+                        body: Box::new(constant("test::S")),
+                    },
+                },
+            ],
+        });
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, &program);
+        assert!(k.admission_error().is_none());
+        let nat = prop(st, &konst("Nat"));
+        let ty = prop(st, &konst("test::S"));
+        let is = |t| c::tree::eq(konst("test::S"), var("s"), t);
+        let one = |x| is(apps(konst("test::S.one"), [var(x)]));
+        let none = is(konst("test::S.none"));
+        let mut l = vec![
+            ("x".into(), nat.clone()),
+            ("y".into(), nat),
+            ("s".into(), ty),
+        ];
+        let both = prop(st, &not_prop(and_prop(one("x"), none.clone())));
+        let proof = derive(&k, st, &l, &both).expect("two values of `s`");
+        assert!(has_type(&k, st, &l, &proof, &both));
+        let either = apps(konst("Or"), [one("x"), one("y")]);
+        l.push(("h".into(), prop(st, &either)));
+        let goal = prop(st, &not_prop(none));
+        let proof = derive(&k, st, &l, &goal).expect("neither side holds");
+        assert!(has_type(&k, st, &l, &proof, &goal));
+    }
+
+    /// `False` from a fact that computes to it, which is the goal itself
+    /// and not only a step to another.
+    #[test]
+    fn a_false_comparison_proves_false() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let number = |n: &str| T::Nat { n: n.into() };
+        let wrong = c::tree::eq(konst("Nat"), number("1"), number("2"));
+        let l = vec![("h".into(), prop(st, &wrong))];
+        let goal = prop(st, &konst("False"));
+        let proof = derive(&k, st, &l, &goal).expect("1 is not 2");
+        assert!(has_type(&k, st, &l, &proof, &goal));
     }
 
     /// `!(p && q)` from a fact that concludes it, not by refuting a side,
