@@ -890,9 +890,12 @@ obligation at each caller, justifies that restoration.
 r[core.check.return]
 `return (o; t..)` checks the owned result against its declared type and
 requires every `&mut` parameter place to be whole, every local, including
-each parameter taken by value, to be moved-out or plain, every linear
-variable in `L` to be used, and no hold to be in force. Its `t..` check
-against `gives` with each `final x` replaced by the current content of `x`.
+each parameter taken by value, to be in a state that `end` accepts
+([core.check.end](#checking-statements)), every linear variable in `L` to
+be used, and no hold to be in force. The `self` of a `drop` is not such a
+local; [core.check.drop-def](#checking-statements) says what a return needs
+of it. The `t..` check against `gives` with each `final x` replaced by the
+current content of `x`.
 When the function has logical results, the first of `t..` are terms for
 them, in order, which elaboration writes: each is checked at its type with
 the earlier ones in place, and the result's type and the later entries are
@@ -917,7 +920,9 @@ already be moved-out. The return rule for `&mut` parameters does not apply
 to `self` here. An open place whose every field is moved-out is
 moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
-without runtime cleanup; nonplain fields retain their obligations.
+without runtime cleanup; nonplain fields retain their obligations. Neither
+holds for an open place other than `self` whose type implements `Drop`:
+that one does not end ([core.check.end](#checking-statements)).
 
 r[core.check.abort]
 `abort &k` requires a permission `k` in `L` of the root type `Abort`
@@ -936,6 +941,9 @@ r[core.check.end]
 force on `x` or a part of it. It also accepts an open place whose enclosing
 obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
+So does an open place, `x` or one inside it, whose type implements `Drop`:
+its `drop` takes the whole value (`values.open.owned`), so the place must
+be made whole and then dropped or moved out.
 
 r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. No

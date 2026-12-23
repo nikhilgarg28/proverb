@@ -18,6 +18,15 @@ only the current rules; the history lives here.
 - A proposition refers to itself only as a whole part of a condition,
   possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
 
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
+
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
 - A function's named results are the parts of one dependent tuple in every
