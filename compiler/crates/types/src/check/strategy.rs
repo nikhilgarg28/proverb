@@ -311,8 +311,7 @@ impl<'r> Fcx<'_, 'r> {
                 || f.params
                     .iter()
                     .any(|p| p.mode != Mode::Val || self.permission(p.ty))
-                || f.needs.iter().any(|need| need.permission.is_some())
-                || !f.unit_needs.is_empty();
+                || f.needs.iter().any(|need| need.permission.is_some());
             if permission {
                 return refuse(
                     self,

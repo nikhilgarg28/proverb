@@ -766,6 +766,42 @@ pub fn hole(st: &Store, mut t: TmId) -> Option<u32> {
     }
 }
 
+/// `t` with each component `x.f` of a variable that `s` gives a record read
+/// as that record's component. The elaborator writes types with it, which
+/// are compared as written; a judgment never uses it.
+pub fn read_parts(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
+    fn component(st: &Store, s: &[(Sym, TmId)], n: &Node) -> Option<TmId> {
+        if n.tag != tag::FIELD {
+            return None;
+        }
+        let base = match st.tm_view(TmId(Id(n.ops[0]))) {
+            View::Var { x } => s.iter().find(|(y, _)| *y == x)?.1,
+            View::Field { .. } => component(st, s, &st.node(Id(n.ops[0])))?,
+            _ => return None,
+        };
+        let View::Record { s, values } = st.tm_view(base) else {
+            return None;
+        };
+        let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+            return None;
+        };
+        (st.parts_items(fields).iter())
+            .zip(st.tms_items(values))
+            .find(|((name, _), _)| *name == Sym(n.ops[1]))
+            .map(|(_, t)| t)
+    }
+    if s.is_empty() {
+        return t;
+    }
+    let mut memo = Default::default();
+    TmId(st.rewrite(
+        t.0,
+        &|i| !i.has_var(),
+        &mut |st, n| component(st, s, &n).map(|t| t.0),
+        &mut memo,
+    ))
+}
+
 /// `t` with each `hole i` and `now i x` whose `i` has an entry in `fs`
 /// replaced by its term, a hole with its request (`Tm::fill`,
 /// `elab.hole`).

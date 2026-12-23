@@ -49,7 +49,7 @@ fn source_programs_meet_their_runtime_expectations() {
     let ran = outcomes.iter().filter(|o| o.is_some()).count();
     let failures: Vec<String> = outcomes.into_iter().flatten().flatten().collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    assert!(ran >= 92, "only {ran} programs ran");
+    assert!(ran >= 96, "only {ran} programs ran");
 }
 
 /// Collect every disagreement. The generic identity fixture has a u64
