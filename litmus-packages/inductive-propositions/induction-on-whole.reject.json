@@ -1,0 +1,16 @@
+{
+  "question": "Is a recursive call on a proof found from a whole matched condition structural?",
+  "spec": [
+    "logic.fn.total.prop",
+    "logic.fn.total"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn le(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a <= b) {\n    match ab {\n        Reachable::Same @ eq => _,\n        Reachable::Via(m) @ here => { let h = le(m, b, _); _ }      // `_` found from `here`\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this recursive call is not on a smaller part of `ab`"
+  }
+}
