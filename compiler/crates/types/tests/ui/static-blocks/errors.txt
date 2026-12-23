@@ -43,14 +43,14 @@ error[P0204]: the field `out` of `StaticBlock` is visible only in its module and
    |     --- declared private to its module and descendants
 
 error[P0204]: the method `reserve` of `StaticBlock` is visible only in its module and descendants
-  --> rejected/main.prvb:14:19
-   |
-14 |     let _r = GOOD.reserve();
-   |                   ^^^^^^^ `reserve` is not visible here
-  ::: std/mem.prvb:90:8
-   |
-90 |     fn reserve(&self) -> Option<
-   |        ------- declared here
+   --> rejected/main.prvb:14:19
+    |
+ 14 |     let _r = GOOD.reserve();
+    |                   ^^^^^^^ `reserve` is not visible here
+   ::: std/mem.prvb:108:8
+    |
+108 |     fn reserve(&self) -> Option<
+    |        ------- declared here
 
 error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module and descendants
   --> rejected/main.prvb:15:19

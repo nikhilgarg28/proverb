@@ -6110,10 +6110,10 @@ std/mem.prvb:
   71:13 a: Loc
   72:13 p: Ptr<u8>
   73:13 block: Fresh<a, n, al, _>
-  74:13 at: @(..)
-  83:29 self: StaticBlock<n, al>, held by `&`
-  83:35 p: Ptr<u8>
-  83:47 block: Fresh<a, n, al, _>
+  81:13 at: @(..)
+  91:10 self: StaticBlock<n, al>, held by `&`
+  92:9 p: Ptr<u8>
+  93:9 block: Fresh<a, n, al, _>
 std/representation.prvb:
   21:5 x: Snap<R>
   22:5 y: Snap<R>

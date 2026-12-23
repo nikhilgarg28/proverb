@@ -70,7 +70,14 @@ impl<n: Nat, al: Nat> StaticBlock<n, al> {
         (
             a: Loc,
             p: Ptr<u8>,
-            block: Fresh<a, n, al, {self.id()}>,
+            block: Fresh<
+                a,
+                n,
+                al,
+                {
+                    self.id()
+                },
+            >,
             at: @(p.loc() === a && aligned(a, al) && n > 0 && is_pow2(al)),
         ),
     >
@@ -80,7 +87,18 @@ impl<n: Nat, al: Nat> StaticBlock<n, al> {
     }
 
     // Takes the block back, so that it can be acquired again.
-    pub fn release<a: Loc>(&self, p: Ptr<u8>, block: Fresh<a, n, al, {self.id()}>)
+    pub fn release<a: Loc>(
+        &self,
+        p: Ptr<u8>,
+        block: Fresh<
+            a,
+            n,
+            al,
+            {
+                self.id()
+            },
+        >,
+    )
         needs(@(p.loc() === a))
     {
         self.give_back(p, block)
@@ -91,13 +109,31 @@ impl<n: Nat, al: Nat> StaticBlock<n, al> {
         (
             a: Loc,
             p: Ptr<u8>,
-            block: Fresh<a, n, al, {self.id()}>,
+            block: Fresh<
+                a,
+                n,
+                al,
+                {
+                    self.id()
+                },
+            >,
             at: @(p.loc() === a && aligned(a, al) && n > 0 && is_pow2(al)),
         ),
     >;
 
     #[attr(Lang { item: "mem.return_static" })]
-    fn give_back<a: Loc>(&self, p: Ptr<u8>, block: Fresh<a, n, al, {self.id()}>);
+    fn give_back<a: Loc>(
+        &self,
+        p: Ptr<u8>,
+        block: Fresh<
+            a,
+            n,
+            al,
+            {
+                self.id()
+            },
+        >,
+    );
 }
 
 #[path = "representation.prvb"]

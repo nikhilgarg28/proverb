@@ -5284,6 +5284,16 @@ impl<'a> Types<'a> {
         self.env.param_indices.get(path)
     }
 
+    /// What the declaration of the static at `path` says of it.
+    fn static_decl(&self, path: &str) -> Option<&'a Static> {
+        if let Some(reads) = self.reads {
+            reads
+                .borrow_mut()
+                .insert(live::Read::Static(path.to_owned()));
+        }
+        self.env.statics.get(path)
+    }
+
     fn proof_patterns(&self, path: &str) -> Option<&'a (Vec<String>, Vec<c::TmTree>)> {
         if let Some(reads) = self.reads {
             reads
@@ -9088,7 +9098,7 @@ impl<'a> Body<'a> {
                     .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
                     .ok()
             }
-            c::Place::Stat { x } => self.tys.env.statics.get(x)?.value.clone(),
+            c::Place::Stat { x } => self.tys.static_decl(x)?.value.clone(),
             _ => None,
         }
     }

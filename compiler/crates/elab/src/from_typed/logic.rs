@@ -5275,7 +5275,7 @@ impl Types<'_> {
 
     /// What the declaration of the static `x` says of it.
     pub(super) fn static_at(&self, x: t::PathId) -> Option<&super::Static> {
-        self.env.statics.get(self.d.path_of(x))
+        self.static_decl(self.d.path_of(x))
     }
 
     /// What logic reads the static `x` as, declared at `node` with the type
