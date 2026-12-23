@@ -91,6 +91,23 @@ impl AdmissionOrder {
     }
 }
 
+/// What is admitted at once: the names it admits and those it uses.
+pub(super) struct Item<'a> {
+    names: Vec<&'a str>,
+    uses: BTreeSet<&'a str>,
+}
+
+impl<'a> Item<'a> {
+    /// An item does not wait for its own names.
+    pub fn new(names: impl IntoIterator<Item = &'a str>, mut uses: BTreeSet<&'a str>) -> Self {
+        let names = Vec::from_iter(names);
+        names.iter().for_each(|name| {
+            uses.remove(name);
+        });
+        Item { names, uses }
+    }
+}
+
 /// An item in admission order.
 pub(super) struct Step {
     pub item: usize,
@@ -99,28 +116,30 @@ pub(super) struct Step {
     pub after: usize,
 }
 
-/// The order in which [`AdmissionOrder`] gives out `items`, each a name
-/// and the names it uses, when all of them are admitted.
-pub(super) fn steps(items: &[(&str, BTreeSet<&str>)], fallback: usize) -> Vec<Step> {
-    let mut order = AdmissionOrder::new(items.iter().map(|(name, _)| *name), fallback);
-    for (_, uses) in items {
-        order.push(uses.clone());
+/// The order in which [`AdmissionOrder`] gives out `items` when all of
+/// them are admitted.
+pub(super) fn steps(items: &[Item<'_>], fallback: usize) -> Vec<Step> {
+    let names = || items.iter().flat_map(|item| item.names.iter().copied());
+    let mut order = AdmissionOrder::new(names(), fallback);
+    for item in items {
+        order.push(item.uses.clone());
     }
     // the step that admits each name, once it has come
-    let mut admitted: BTreeMap<&str, Option<usize>> =
-        items.iter().map(|(name, _)| (*name, None)).collect();
+    let mut admitted: BTreeMap<&str, Option<usize>> = names().map(|name| (name, None)).collect();
     let mut steps = Vec::with_capacity(items.len());
     while let Some(item) = order.next() {
         let turn = steps.len();
-        let (name, uses) = &items[item];
+        let Item { names, uses } = &items[item];
         let after = uses
             .iter()
             .filter_map(|used| admitted.get(used))
             .map(|step| step.map_or(turn, |step| step + 1))
             .max()
             .unwrap_or(0);
-        admitted.get_mut(name).unwrap().get_or_insert(turn);
-        order.resolve(name);
+        for name in names {
+            admitted.get_mut(name).unwrap().get_or_insert(turn);
+            order.resolve(name);
+        }
         steps.push(Step { item, after });
     }
     steps
@@ -263,13 +282,13 @@ mod tests {
             let uses = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
             let items: Vec<_> = (0..4)
                 .map(|i| {
-                    let used = (0..4).filter(|&j| j != i && uses(i, j));
-                    (names[i], used.map(|j| names[j]).collect())
+                    let used = (0..4).filter(|&j| uses(i, j));
+                    Item::new([names[i]], used.map(|j| names[j]).collect())
                 })
                 .collect();
             let steps = steps(&items, 0);
             let mut order = AdmissionOrder::new(names.into_iter(), 0);
-            items.iter().for_each(|(_, uses)| order.push(uses.clone()));
+            items.iter().for_each(|item| order.push(item.uses.clone()));
             let turn = |i| steps.iter().position(|s| s.item == i).unwrap();
             for (at, step) in steps.iter().enumerate() {
                 assert_eq!(order.next(), Some(step.item), "graph {edges:016b}");
@@ -283,6 +302,19 @@ mod tests {
                 assert_eq!(step.after, last.min(at), "graph {edges:016b}");
             }
         }
+    }
+
+    /// A user of any of an item's names starts right after that item.
+    #[test]
+    fn an_item_admits_all_its_names_at_once() {
+        let items = [
+            Item::new(["user"], BTreeSet::from(["P.Arm", "lemma"])),
+            Item::new(["lemma"], BTreeSet::new()),
+            Item::new(["P", "P.Arm"], BTreeSet::from(["P", "P.Arm", "lemma"])),
+            Item::new(["last"], BTreeSet::new()),
+        ];
+        let steps: Vec<_> = steps(&items, 0).iter().map(|s| (s.item, s.after)).collect();
+        assert_eq!(steps, [(1, 0), (2, 1), (0, 2), (3, 0)]);
     }
 
     #[test]

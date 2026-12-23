@@ -20,10 +20,15 @@ logic fn reconstruct<A: Logical + Copy>(a: A, b: A, h: @Reachable<A>(a, b)) -> @
     }
 }
 
-prop Choice(n: Nat) { Again => { (n === 0) || Choice(n) } }
+prop Choice(n: Nat) {
+    Stop => { n === 0 }
+    Again => { Choice(n) }
+}
 logic fn recheck_choice(n: Nat, h: @Choice(n)) -> @Choice(n) {
-    let Choice::Again @ condition = h;
-    Choice::Again @ condition
+    match h {
+        Choice::Stop @ at_zero => Choice::Stop @ at_zero,
+        Choice::Again @ again => Choice::Again @ again,
+    }
 }
 
 prop Family(n: Nat) {

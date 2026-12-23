@@ -1,0 +1,48 @@
+// Building and matching proofs of a declared proposition (RFC 0070).
+
+prop Between(low: Nat, high: Nat) {
+    Same => { low === high },
+    Through(middle: Nat) => { low < middle && middle < high },
+}
+
+prop Other(n: Nat) { Holds => { n === 0 } }
+
+// allowed: each part by name, each arm matched
+logic fn build(a: Nat, b: Nat, c: Nat, left: @(a < b), right: @(b < c)) -> @Between(a, c) {
+    Between::Through(b) @ (left, right)
+}
+
+logic fn at_most(a: Nat, c: Nat, h: @Between(a, c)) -> @(a <= c) {
+    match h {
+        Between::Same @ same => _,
+        Between::Through(b) @ (left, right) => _,
+    }
+}
+
+// a value out of a proof
+logic fn middle(a: Nat, c: Nat, h: @Between(a, c)) -> Nat {
+    match h {
+        Between::Same @ same => a,
+        Between::Through(b) @ whole => b,
+    }
+}
+
+// the wrong number of witnesses, and of parts
+logic fn counts(a: Nat, b: Nat, c: Nat, one: @(a < b), h: @Between(a, c)) -> @Between(a, c) {
+    let missing = Between::Through @ one;
+    let three = Between::Through(b) @ (one, one, one);
+    match h {
+        Between::Same @ same => h,
+        Between::Through(m) @ (x, y, z) => h,
+    }
+}
+
+// an arm of another proposition, and one that is missing
+logic fn arms(a: Nat, c: Nat, h: @Between(a, c)) -> @(a === a) {
+    match h {
+        Other::Holds @ zero => _,
+        Between::Same @ same => _,
+    }
+}
+
+fn main() {}

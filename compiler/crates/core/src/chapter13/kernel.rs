@@ -1034,6 +1034,29 @@ pub struct Unadmitted {
     pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
+impl Unadmitted {
+    fn definition(
+        name: &str,
+        why: String,
+        binding: Option<crate::proof_kernel::FailedBinding>,
+    ) -> Self {
+        Self {
+            decl: name.into(),
+            why: format!("`{name}` is not admitted: {why}"),
+            binding,
+        }
+    }
+
+    /// An inductive declaration: a logical type or a declared proposition.
+    fn inductive(why: String) -> Self {
+        Self {
+            decl: String::new(),
+            why: format!("the logical types are not admitted: {why}"),
+            binding: None,
+        }
+    }
+}
+
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
@@ -1045,11 +1068,8 @@ fn admit_definition(
     } else {
         env.admit_located(d.clone(), &mut binding)
     };
-    result.map_err(|e| Unadmitted {
-        decl: d.name.clone(),
-        why: format!("`{}` is not admitted: {e}", d.name),
-        binding,
-    })
+    result.map_err(|e| Unadmitted::definition(&d.name, e, binding))?;
+    env.admit_following().map_err(Unadmitted::inductive)
 }
 
 /// The kernel environment of a program's inductive types and definitions,
@@ -1075,14 +1095,8 @@ pub(super) fn admit_prefix(
 
 /// The environment of a program's inductive types, with no definitions.
 fn declared(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env =
-        CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
-            Unadmitted {
-                decl: String::new(),
-                why: format!("the logical types are not admitted: {e}"),
-                binding: None,
-            }
-        })?;
+    let mut env = CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![])
+        .map_err(Unadmitted::inductive)?;
     env.reserve(program.reserved.iter());
     Ok(env)
 }
@@ -1100,6 +1114,8 @@ fn admit_after(
         }
         Ok::<(), Unadmitted>(())
     })?;
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
     Ok(env)
 }
 
@@ -2420,15 +2436,23 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
-        let name = d.name.clone();
-        let mut binding = None;
-        self.0
-            .with_env(st, |env| env.admit_located(d, &mut binding))
-            .map_err(|e| Unadmitted {
-                why: format!("`{name}` is not admitted: {e}"),
-                decl: name,
-                binding,
-            })
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| admit_definition(env, &d, false)),
+            Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
+        }
+    }
+
+    /// Admit one more inductive declaration after what is admitted, for the
+    /// search of the definitions after it.
+    pub fn admit_inductive(
+        &mut self,
+        st: &mut Store,
+        i: crate::proof_kernel::Inductive,
+    ) -> Result<(), String> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| env.admit_inductive(i)),
+            Err(e) => Err(e.why.clone()),
+        }
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2454,13 +2478,18 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         definition: &Certified,
     ) -> Result<(), Unadmitted> {
-        self.0
-            .with_env(st, |env| env.admit_certified(definition))
-            .map_err(|why| Unadmitted {
-                why: format!("`{}` is not admitted: {why}", definition.name()),
-                decl: definition.name().to_owned(),
-                binding: None,
-            })
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| {
+                env.admit_certified(definition)
+                    .map_err(|why| Unadmitted::definition(definition.name(), why, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)
+            }),
+            Err(e) => Err(Unadmitted::definition(
+                definition.name(),
+                e.why.clone(),
+                None,
+            )),
+        }
     }
 
     /// The logic as admitted so far. Only the kernel can add to it.
@@ -2500,10 +2529,9 @@ impl<'p> Kernel<'p> {
                     reused = result;
                     env
                 })
-                .map_err(|(name, why, binding)| Unadmitted {
-                    decl: name.into(),
-                    why: format!("`{name}` is not admitted: {why}"),
-                    binding,
+                .map_err(|e| match e.definition {
+                    Some(name) => Unadmitted::definition(name, e.why, e.binding),
+                    None => Unadmitted::inductive(e.why),
                 }),
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),
