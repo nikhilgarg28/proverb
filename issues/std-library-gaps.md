@@ -198,8 +198,6 @@ result when `a < 2 * m`. Finding that bound at every `%` costs about 15 ms
 of checking each, so the owner chose a function that a program calls where
 it matters: `rem_once` on the unsigned integers, which needs `self < 2 * m`.
 
-Its contract says that the result is below `m` and is `self` or `self - m`,
-which has one solution. It does not say `r === self % m`: that needs
-`k * m <= q * m` for `k <= q`, by recursion on `m`, and a proof by
-recursion on a number does not check today. The contract gains it once one
-does.
+Its contract says that the result is `self % m`, is below `m`, and is `self`
+or `self - m`. The first follows from `std::logical::remainder_is`: a number
+below `m` that a multiple of `m` adds up to `self` with is the remainder.

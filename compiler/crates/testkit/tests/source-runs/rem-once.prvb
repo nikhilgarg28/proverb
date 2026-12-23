@@ -1,5 +1,6 @@
 // `rem_once` is `%` for a number below twice the divisor. Its contract gives
-// a bound to index with, and says which of the two results it is.
+// a bound to index with, says which of the two results it is, and that it is
+// the remainder.
 fn agrees(limit: u32) -> bool needs(@(limit <= 1000)) {
     let mut m = 1u32;
     while m <= limit {
@@ -15,10 +16,10 @@ fn agrees(limit: u32) -> bool needs(@(limit <= 1000)) {
     true
 }
 
-// The sum of two numbers below `q`, below `q`.
+// The sum of two numbers below `q`, modulo `q`.
 fn add_mod(a: u32, b: u32, q: u32) -> (r: u32)
     needs(@(a < q), @(b < q), @(q <= 2147483648))
-    gives(@(r < q), @(r === a + b || r + q === a + b))
+    gives(@(r < q), @(r === (a + b) % q))
 {
     (a + b).rem_once(q)
 }
