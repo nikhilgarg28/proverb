@@ -8366,7 +8366,7 @@ pub struct Visit { pub n: Nat }
 #[derive(Phantom, !Discard)]
 pub struct Pass<v: Visit> { _s: () }
 impl<v: Visit> Fungible for Pass<v> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 /// Counts its visitors.
