@@ -1,0 +1,32 @@
+//~ exit 42
+// A call through a bound returns its whole result, logical parts included,
+// at the associated types selected (`types.tuple.dependent`, `gen.assoc`).
+trait Make<A> { type Out; fn make<B>(&self, a: A, b: B) -> (n: Nat, r: Self::Out, a: A, b: B); }
+struct Wrap<T> { x: T }
+impl Make<u8> for u32 {
+    type Out = Wrap<u32>;
+    fn make<B>(&self, a: u8, b: B) -> (n: Nat, r: Wrap<u32>, a: u8, b: B) {
+        (3, Wrap { x: self }, a, b)
+    }
+}
+impl<T: Copy> Make<u8> for Wrap<T> {
+    type Out = T;
+    fn make<B>(&self, a: u8, b: B) -> (n: Nat, r: T, a: u8, b: B) { (4, self.x, a, b) }
+}
+fn any<T: Make<u8>>(t: &T) -> u16 { let w = t.make(1u8, 5u16); w.3 }
+fn at_wrap(t: &Wrap<u32>) -> u32 { let w = t.make(1u8, 5u16); w.1 }
+fn at_u32(t: &u32) -> u32 { let w = t.make(1u8, 5u16); w.1.x }
+
+// The logical part's type is an associated type too.
+trait Key { type K: Logical; fn key(&self) -> (k: Self::K, r: u32); }
+impl Key for u32 { type K = Nat; fn key(&self) -> (k: Nat, r: u32) { (7, self) } }
+fn keyed<T: Key>(t: &T) -> u32 { let w = t.key(); w.1 }
+
+fn main() -> u32 {
+    let x = 20u32;
+    let w = Wrap { x: 7u32 };
+    let n = (any(&x) as u32).wrapping_add(any(&w) as u32);
+    let m = at_wrap(&w).wrapping_add(at_u32(&x));
+    let five = 5u32;
+    n.wrapping_add(m).wrapping_add(keyed(&five))
+}

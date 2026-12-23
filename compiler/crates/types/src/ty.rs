@@ -189,6 +189,9 @@ pub enum Kind {
     /// is not opaque (a parameter's `<S as Scope>::Key`), as an index
     /// argument (`ops.using.key`, `gen.assoc`).
     ScopeKey(u32),
+    /// Component `i` of the key of a tuple of scopes, itself a
+    /// [`Kind::ScopeKey`] or such a component (`gen.scope.tuple`).
+    KeyPart(Ty, u32),
     /// `!`
     Never,
     /// an inference variable of the body being checked
@@ -437,6 +440,7 @@ impl Interner {
                 Kind::Associated(_, _, l, own) => list(l) && list(own),
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
                 Kind::FieldOf(_, _, ty)
+                | Kind::KeyPart(ty, _)
                 | Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
@@ -470,14 +474,14 @@ impl Interner {
                     *at = node(*at)?;
                     *id = f(*id, None)?;
                 }
+                Kind::ScopeKey(at)
+                | Kind::LocalTerm(at)
+                | Kind::ArgTerm(at)
+                | Kind::FieldOf(at, ..) => *at = node(*at)?,
                 Kind::Adt(id, _) | Kind::Trait(id, _) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
-                Kind::ScopeKey(at)
-                | Kind::LocalTerm(at)
-                | Kind::ArgTerm(at)
-                | Kind::FieldOf(at, _, _) => *at = node(*at)?,
                 Kind::Int(_)
                 | Kind::Float(_)
                 | Kind::Bool
@@ -496,6 +500,7 @@ impl Interner {
                 | Kind::ValueParam(_)
                 | Kind::FieldParam(_)
                 | Kind::Component(..)
+                | Kind::KeyPart(..)
                 | Kind::Nat
                 | Kind::LogicInt
                 | Kind::Prop
@@ -649,6 +654,7 @@ pub(crate) fn import_type(
         Kind::FieldOf(base, field, t) => {
             Kind::FieldOf(base, field, import_type(into, from, t, memo))
         }
+        Kind::KeyPart(t, i) => Kind::KeyPart(import_type(into, from, t, memo), i),
         Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
         Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
         Kind::Equal(a, b) => Kind::Equal(
@@ -788,7 +794,8 @@ pub trait Store {
     }
 
     /// Replace each associated type member's own logical parameter,
-    /// `LocalIndex(decls[i], _)`, by `values[i]`: an implementation's
+    /// `LocalIndex(decls[i], _)` for an opaque key and `LocalTerm(decls[i])`
+    /// for any other, by `values[i]`: an implementation's
     /// value of the member (`type Inside<k> = Ref<k, T>`) at the index
     /// arguments of a projection (`gen.assoc`).
     fn subst_own(&mut self, ty: Ty, decls: &[u32], values: &[Ty]) -> Ty {
@@ -805,7 +812,7 @@ pub trait Store {
             s.mk_list(&parts)
         };
         match self.kind(ty) {
-            Kind::LocalIndex(decl, _) => decls
+            Kind::LocalIndex(decl, _) | Kind::LocalTerm(decl) => decls
                 .iter()
                 .position(|&d| d == decl)
                 .and_then(|i| values.get(i).copied())
