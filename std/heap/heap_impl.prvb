@@ -2795,8 +2795,8 @@ impl<T: ?Discard> Ptr<T> {
         needs(here: @(self.loc() === a), b: @(i < n))
         gives(@(q.loc() === a.elem<T>(i)))
     {
-        let count = g.counted();
-        let marks = g.paired();
+        let count: @(len(g.claim.state.slots) === n) = g.counted();
+        let marks: @(len(g.claim.state.sides) === n) = g.paired();
         let left: @(i < len(g.claim.state.slots)) = _;
         let right: @(i < len(g.claim.state.sides)) = _;
         let ok: @(corp::within<Heap>(Run::stake(g.claim.state, (a, n, f)), self.loc().elem<T>(i), layout_size<T>())) = {

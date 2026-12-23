@@ -58,6 +58,8 @@ mod order;
 mod ranges;
 mod results;
 mod search;
+mod term;
+mod trees;
 mod unused;
 
 pub use linear::PlanStore;
@@ -335,9 +337,9 @@ impl Env {
             self.carrier(d, &w[0])
                 && w[1].bounds.iter().any(|b| {
                     d.path_of(b.r#trait) == owner
-                        && b.bindings.iter().any(
-                            |(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name),
-                        )
+                        && b.bindings
+                            .iter()
+                            .any(|(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name))
                 })
         })
     }
@@ -623,7 +625,7 @@ impl Interface {
             .rev()
             .fold(whole, |body, (x, domain)| c::TmTree::Lam {
                 domain: Box::new(domain),
-                body: Box::new(search::abstract_var(&body, &x, 0).unwrap_or(body)),
+                body: Box::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
             })
     }
 
@@ -991,7 +993,10 @@ impl Env {
                         }
                         env.semantic_access.insert(path.to_owned());
                     }
-                    if matches!(f.attrs.lang.as_deref(), Some("mem.via" | "mem.via_mut")) {
+                    if matches!(
+                        f.attrs.lang.as_deref(),
+                        Some("mem.via" | "mem.via_mut" | "mem.offset")
+                    ) {
                         env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
@@ -3329,7 +3334,7 @@ fn semantic_interface(
     Ok(Some((out, ind)))
 }
 
-fn elaborate_program_over(
+pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
@@ -3678,9 +3683,7 @@ fn semantic_memory(
             // the issuer itself even when the ordinary Corp implementation
             // has been moved to the higher universe.
             let mut params = sig.type_params.clone();
-            params[at + 1]
-                .bounds
-                .push(c::Bound::new(c::typeid::TYPED));
+            params[at + 1].bounds.push(c::Bound::new(c::typeid::TYPED));
             let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
             for (p, q) in closed.type_params.iter_mut().zip(&sig.type_params) {
                 for (b, _) in p.bounds.iter_mut().zip(&q.bounds).filter(|(_, b)| over(b)) {
@@ -3715,7 +3718,7 @@ fn semantic_memory(
                 .map(|n| &mut n.ty)
                 .chain(closed.gives.iter_mut().map(|(_, t)| t))
             {
-                if let Some(mut term) = search::prop_of(st, ty) {
+                if let Some(mut term) = trees::prop_of(st, ty) {
                     tys.specialize_large(&mut term, 16);
                     if let Some(("Eq", _, args)) = opening::spine(&term)
                         && let [carrier, lhs, rhs] = args.as_slice()
@@ -3723,7 +3726,7 @@ fn semantic_memory(
                     {
                         term = env.eq((*carrier).clone(), (*lhs).clone(), (*rhs).clone());
                     }
-                    *ty = search::prop(st, &term);
+                    *ty = trees::prop(st, &term);
                 }
             }
             out.push((format!("$semantic.{name}.{path}"), closed));
@@ -12155,7 +12158,7 @@ impl<'a> Body<'a> {
         if self.tys.env.semantic_access.contains(&path)
             && let Some(at) = types.windows(2).position(|w| {
                 matches!(&w[0], c::Ty::Logical { ty }
-                    if search::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
+                    if trees::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
                     && matches!(&w[1], c::Ty::Named { args, indices, .. }
                         if args.is_empty() && indices.is_empty())
             })

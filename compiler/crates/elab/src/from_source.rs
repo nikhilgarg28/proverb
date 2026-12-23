@@ -8,7 +8,9 @@ use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
-use crate::from_typed::{Env, FnOrigins, after_with_workers, elaborate_program_with_origins};
+use crate::from_typed::{
+    Env, FnOrigins, after_with_workers, elaborate_program_over, elaborate_program_with_origins,
+};
 
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
@@ -276,13 +278,15 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// The standard library's declarations form one checked program,
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
-/// (`core.syntax.decls`).
+/// (`core.syntax.decls`). `threads` workers elaborate and check bodies
+/// (0 uses every core). The library does not depend on how many.
 pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
+    threads: usize,
 ) -> Result<(c::Program, Env), String> {
-    build_library(st, resolved, checked, false)
+    build_library(st, resolved, checked, threads, false)
 }
 
 /// The checked prefix exported to clients. Keep the original library
@@ -292,14 +296,16 @@ pub fn stored_std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
+    threads: usize,
 ) -> Result<(c::Program, Env), String> {
-    build_library(st, resolved, checked, true)
+    build_library(st, resolved, checked, threads, true)
 }
 
 fn build_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
+    threads: usize,
     stored: bool,
 ) -> Result<(c::Program, Env), String> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
@@ -310,7 +316,16 @@ fn build_library(
         let source = f.source();
         proverb_syntax::render_text(&source, &diagnostic)
     };
-    let (program, origins) = elaborate_program_with_origins(st, &env, &std).map_err(|e| {
+    let (program, origins) = elaborate_program_over(
+        st,
+        &env,
+        &std,
+        c::prelude(),
+        threads.into(),
+        Some(&checked.sigs.identities),
+        None,
+    )
+    .map_err(|e| {
         let stop = elaboration_stop(e);
         let detail = crate::diagnostics::elaboration(&stop, resolved)
             .map(render)
@@ -318,7 +333,8 @@ fn build_library(
         format!("the standard library does not elaborate: {detail}")
     })?;
     let mut program = program.after(c::prelude());
-    crate::from_typed::fill_holes(st, &mut program).map_err(|e| {
+    let search = crate::from_typed::FactSearch;
+    c::check::check_and_fill(st, &mut program, &search, None, threads).map_err(|e| {
         let detail = crate::diagnostics::rejection(&e, &origins, |file| {
             let f = resolved.world.files.get(file as usize)?;
             Some((&f.parsed.tree, &f.text))

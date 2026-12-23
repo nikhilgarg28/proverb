@@ -240,18 +240,24 @@ fn load_or_make(
     Ok(library)
 }
 
-/// Elaborate and check the standard library this compiler carries.
+/// Elaborate and check the standard library this compiler carries, on
+/// every core.
 pub fn make(target: Target) -> Result<Library, String> {
-    let (st, program, env) = made(target)?;
+    let (st, program, env) = made(target, 0)?;
     Ok(Library::kept(target, &st, program, env))
 }
 
 /// Use exactly the same target for source selection and proof checking.
-fn made(target: Target) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
+/// `threads` is a worker count (0 uses every core). It never changes what
+/// is made.
+fn made(
+    target: Target,
+    threads: usize,
+) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
     let (resolved, checked) = checked_source(target)?;
     let mut st = c::new_store();
     let (program, env) =
-        proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked)?;
+        proverb_elab::from_source::stored_std_library(&mut st, &resolved, &checked, threads)?;
     Ok((st, program, env))
 }
 
@@ -461,11 +467,27 @@ mod tests {
         let _ = decode(Bytes::from(bad), library.target);
     }
 
+    /// The stored bytes do not depend on how many workers made them.
+    #[test]
+    fn the_library_is_the_same_on_any_thread_count() {
+        let bytes = |threads| {
+            let target = Target::LITTLE_64;
+            let (st, program, env) = made(target, threads).expect("the standard library is made");
+            Library::kept(target, &st, program, env).write().unwrap()
+        };
+        let (one, many) = std::thread::scope(|s| {
+            let one = s.spawn(|| bytes(1));
+            (bytes(8), one.join().unwrap())
+        });
+        assert!(one == many, "the library differs on eight workers");
+    }
+
     /// A made library reads back from its stored bytes: otherwise every
     /// build would make it again.
     #[test]
     fn a_stored_library_reads_back() {
-        let (mut st, program, env) = made(Target::LITTLE_64).expect("the standard library is made");
+        let (mut st, program, env) =
+            made(Target::LITTLE_64, 0).expect("the standard library is made");
         // named as every build names it: in std's own module tree
         assert!(
             program

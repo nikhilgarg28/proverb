@@ -3983,7 +3983,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     e.large_types.insert("Record".into());
     let st = &mut c::new_store();
     let stake = c::Ty::Logical {
-        ty: search::prop(st, &c::tree::c("Record", &[])),
+        ty: trees::prop(st, &c::tree::c("Record", &[])),
     };
     let issuer = c::Ty::Named {
         name: "lib::Ledger".into(),
@@ -4034,12 +4034,12 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     };
     sig.needs.push(c::NeedsParam {
         name: "proof".into(),
-        ty: search::prop(st, &c::tree::var("S")),
+        ty: trees::prop(st, &c::tree::var("S")),
     });
     let key = c::tree::var("K::Typed");
     sig.needs.push(c::NeedsParam {
         name: "identity".into(),
-        ty: search::prop(st, &key),
+        ty: trees::prop(st, &key),
     });
     let mut base = c::prelude().clone();
     base.fns.push((path.into(), sig));
@@ -4052,13 +4052,13 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
     assert_eq!(name, "$semantic.lib::Ledger.lib::store_at");
     assert_eq!(sig.type_params.len(), 1);
     assert_eq!(sig.needs.len(), 2);
-    let identity = search::prop_of(st, &sig.needs[1].ty).unwrap();
+    let identity = trees::prop_of(st, &sig.needs[1].ty).unwrap();
     assert!(matches!(
         opening::spine(&identity),
         Some(("Typed.interface.mk", _, _))
     ));
     assert_eq!(
-        search::prop_of(st, &sig.needs[0].ty),
+        trees::prop_of(st, &sig.needs[0].ty),
         Some(c::tree::c("Record", &[]))
     );
     assert_eq!(
