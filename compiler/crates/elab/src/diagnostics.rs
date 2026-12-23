@@ -159,7 +159,7 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node, text),
+            Some(error) => source_error(&error, node, tree, text),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
