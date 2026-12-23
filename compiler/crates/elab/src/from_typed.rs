@@ -1631,6 +1631,7 @@ pub enum UnwrittenKind {
 }
 
 /// The implementation a call of a trait member selects, at its arguments.
+#[derive(Clone)]
 struct Selected {
     path: String,
     types: Vec<c::Ty>,
@@ -7255,7 +7256,7 @@ impl<'a> Body<'a> {
             return Ok(None);
         }
         let i = written[..w.param].iter().filter(|a| !evidence(a)).count();
-        let ty = self.scope_id(of);
+        let ty = of.ty;
         let of = match args.get(i) {
             Some(c::Arg::Shr { p }) => WrappedValue::Shared(p.clone()),
             Some(c::Arg::Mut { p }) => {
@@ -8948,13 +8949,21 @@ impl<'a> Body<'a> {
         // the key is a logical local of the body from here on
         let key = self.local(head.key);
         self.contract.push(head.key);
-        // the trait's members, whose contract every scope has
-        let member = |m: &str| c::Callee::Member {
-            r#trait: scope_trait.to_string(),
-            args: vec![scope.clone()],
-            m: m.into(),
-            indices: vec![],
+        // the selected implementation's own fns, or the trait's members
+        // where only a bound says the type is a scope
+        let selected = self.selected(head.place.node, Some(&head.scope))?;
+        let key_id = self.id(&c::TmTree::Var { x: key.clone() });
+        let member = |m: &str, indices: Vec<c::Tm>| {
+            self.tys.call_target(
+                head.place.node,
+                format!("{scope_trait}::{m}"),
+                vec![scope.clone()],
+                indices,
+                selected.clone(),
+            )
         };
+        let enter = member("enter", vec![])?;
+        let exit = member("exit", vec![key_id])?;
         let v = self.fresh("entered");
         let pin = c::Place::Field {
             p: Box::new(c::Place::Loc { x: v.clone() }),
@@ -8962,18 +8971,18 @@ impl<'a> Body<'a> {
         };
         // what entering states of what is inside (`Scope::entered`): a
         // fact of the body, after the held permission
-        let gives = self.tys.gives_count(&format!("{scope_trait}::enter"));
+        let gives = match &enter.callee {
+            c::Callee::Fn { g } => self.tys.gives_count(g),
+            _ => self.tys.gives_count(&format!("{scope_trait}::enter")),
+        };
+        let own = matches!(enter.callee, c::Callee::Fn { .. });
         let facts: Vec<_> = (1..gives.immediate)
             .map(|_| self.fresh("entered"))
             .collect();
         let before = self.scope_before(head, &x)?;
         self.push(Frame::Enter {
             v: v.clone(),
-            f: c::Target {
-                callee: member("enter"),
-                types: vec![],
-                indices: vec![],
-            },
+            f: enter,
             x: x.clone(),
             key: key.clone(),
             pin: pin.clone(),
@@ -8983,7 +8992,7 @@ impl<'a> Body<'a> {
             Some(before) => self.wraps_in_head(head, &x, before),
             None => None,
         };
-        self.open_entered(head, scope_trait, &before, &v, &facts, wraps)?;
+        self.open_entered(head, scope_trait, own, &before, &v, &facts, wraps)?;
         let inside = self.body_ty(head.place.node, head.inside)?;
         let deed = self.body_ty(head.place.node, head.held)?;
         self.owned
@@ -8994,16 +9003,11 @@ impl<'a> Body<'a> {
         // the deed is held inside: a call that needs it is passed the
         // pinned part (`ops.using.deed`)
         self.aliases.insert(head.pin, pin.clone());
-        let key_id = self.id(&c::TmTree::Var { x: key });
         self.exits.insert(
             x,
             ScopeExit {
                 exclusive: head.exclusive,
-                target: c::Target {
-                    callee: member("exit"),
-                    types: vec![],
-                    indices: vec![key_id],
-                },
+                target: exit,
                 pin,
                 held: deed,
             },
@@ -9067,6 +9071,9 @@ impl<'a> Body<'a> {
             WrappedValue::Shared(p) => self.place_snapshot(p)?,
         };
         // a value whose model does not lower leaves the fact as it is
+        if !self.tys.has_whole_model(node, w.ty) {
+            return None;
+        }
         let ty = self.tys.model_type(node, w.ty).ok()?;
         let of = self.tys.model_of(node, w.ty, of).ok()?;
         let field = mem::replace(&mut args[i], c::tree::var(WRAPPED));
@@ -9086,6 +9093,7 @@ impl<'a> Body<'a> {
         &mut self,
         head: &t::UsingHead,
         scope_trait: &str,
+        own: bool,
         before: &Option<c::TmTree>,
         v: &str,
         facts: &[String],
@@ -9103,6 +9111,14 @@ impl<'a> Body<'a> {
         else {
             return Ok(());
         };
+        // its own `enter` already states the proposition as it wrote it
+        if own && wraps.is_none() {
+            return Ok(());
+        }
+        let scope = self.scope_id(&head.place);
+        if !own && !self.tys.has_whole_model(node, scope) {
+            return Ok(());
+        }
         let (Some(members), Some(iface)) = (
             env.impl_members.get(self.tys.d.path_of(*path)),
             env.interfaces.get(scope_trait),
@@ -9161,7 +9177,8 @@ impl<'a> Body<'a> {
             let name = c::tree::c(pred, &[]);
             let body = opening::one_layer(env, &name, &def.value, spine.clone());
             let given = c::TmTree::Var { x: fact.clone() };
-            let value = if def.opaque {
+            // the implementation's own `enter` states it written out
+            let value = if def.opaque && !own {
                 let equation = proverb_core::proof_kernel::unfold::equation_name(pred);
                 let site = opening::Opening {
                     call: c::tree::apps(name.clone(), spine.iter().cloned()),
@@ -11859,29 +11876,35 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        // the implementation the call selects, when it selects one
-        let selected = match callee.impls.first() {
-            Some(t::ImplRef::Impl {
-                path,
-                args,
-                indices,
-                ..
-            }) => Some(Selected {
-                path: self.tys.path(*path),
-                types: args
-                    .iter()
-                    .map(|t| self.body_ty(node, *t))
-                    .collect::<R<_>>()?,
-                indices: self
-                    .tys
-                    .index_ids(self.st, node, indices)?
-                    .into_iter()
-                    .map(|t| t.subst(self.st, &self.let_values))
-                    .collect(),
-            }),
-            _ => None,
-        };
+        let selected = self.selected(node, callee.impls.first())?;
         self.tys.call_target(node, path, types, indices, selected)
+    }
+
+    /// The implementation that meets a call's first bound, when it is a
+    /// declared one.
+    fn selected(&mut self, node: t::NodeId, met: Option<&t::ImplRef>) -> R<Option<Selected>> {
+        let Some(t::ImplRef::Impl {
+            path,
+            args,
+            indices,
+            ..
+        }) = met
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Selected {
+            path: self.tys.path(*path),
+            types: args
+                .iter()
+                .map(|t| self.body_ty(node, *t))
+                .collect::<R<_>>()?,
+            indices: self
+                .tys
+                .index_ids(self.st, node, indices)?
+                .into_iter()
+                .map(|t| t.subst(self.st, &self.let_values))
+                .collect(),
+        }))
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {

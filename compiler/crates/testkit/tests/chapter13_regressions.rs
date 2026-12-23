@@ -2984,6 +2984,11 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
                  prove!(model!(s) === model!(y));
              }
          }",
+        "fn f<k: Lifetime>(r: Ref<k, u32>) needs(_: &Alive<k>) {
+             using r.lend() as w { prove!(model!(w) === model!(r)); }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
     }
@@ -2992,5 +2997,26 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
         "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
     ] {
         expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
     }
 }
