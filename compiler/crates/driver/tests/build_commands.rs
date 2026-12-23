@@ -10861,7 +10861,10 @@ pub extern fn fold(n: u32) -> u32 {
             "-o",
             "result",
         ]));
-        fs::read_to_string(w.0.join("result")).unwrap()
+        // The program's own function comes last, just before its C entry.
+        // Library functions can use the same label numbers.
+        let c = fs::read_to_string(w.0.join("result")).unwrap();
+        c[c.rfind("\nstatic inline ").unwrap()..].to_owned()
     };
     let c = emit(pipeline);
     assert_eq!(c.matches(" < UINT64_C(193)").count(), 1);
