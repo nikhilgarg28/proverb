@@ -3256,8 +3256,18 @@ fn fill_sig(
         fill(st, &l, &mut q.ty)?;
         l.push((q.name.clone(), q.ty.clone()));
     }
-    if let c::FnResult::Owned { ty } = &sig.ret {
-        l.push((sig.result.clone(), k.snap(st, ty)));
+    match &sig.ret {
+        c::FnResult::Owned { ty } => l.push((sig.result.clone(), k.snap(st, ty))),
+        // Returned places have the value they are lent with and a final one.
+        c::FnResult::Places { components } => {
+            let ty = match components.as_slice() {
+                [(_, ty)] => ty.clone(),
+                _ => c::Ty::tuple(components.iter().map(|(_, ty)| ty.clone()).collect()),
+            };
+            let snap = k.snap(st, &ty);
+            l.push((sig.result.clone(), snap.clone()));
+            l.push((c::kernel::final_name(&sig.result), snap));
+        }
     }
     for (x, (m, ty)) in &sig.params {
         if *m == c::Mode::Mut {

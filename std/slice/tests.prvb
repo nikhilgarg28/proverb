@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::result::Result;
 use std::slice::SliceOrder;
 use std::test::{TestResult, expect};
 
@@ -9,9 +10,9 @@ fn sort_certifies_last_match_and_insertion() -> TestResult {
     view.sort();
     let hit = 2u32;
     let miss = 3u32;
-    let (found, last) = view.binary_search(&hit);
-    let (found_miss, cut) = view.binary_search(&miss);
-    expect(found && last == 2 && !found_miss && cut == 3)
+    let last = view.binary_search(&hit);
+    let cut = view.binary_search(&miss);
+    expect(last == Ok(2) && cut == Err(3))
 }
 
 #[test]
@@ -74,13 +75,11 @@ fn unstable_sorts_agree_with_the_stable_sort() -> TestResult {
         want[..n].sort();
         let mut natural = start;
         natural[..n].sort_unstable();
-        let mut falling = Falling {};
         let mut down = start;
-        down[..n].sort_unstable_by(&mut falling);
+        down[..n].sort_unstable_by(Falling {});
         down[..n].reverse();
-        let mut inconsistent = Inconsistent {};
         let mut mixed = start;
-        mixed[..n].sort_unstable_by(&mut inconsistent);
+        mixed[..n].sort_unstable_by(Inconsistent {});
         mixed[..n].sort();
         ok = ok && same_prefix(&natural[..], &want[..], 100)
             && same_prefix(&down[..], &want[..], 100)

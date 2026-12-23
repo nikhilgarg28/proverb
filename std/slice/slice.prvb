@@ -47,27 +47,79 @@ impl<T: ?Discard> [T] {
         (self[..mid], self[mid..])
     }
 
-    pub fn last(&self, i: usize) -> (e: &T)
-        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+    pub fn last(&self) -> (e: &T)
+        needs(@(0 < self.len()))
         gives(
-            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
-            @(e === self[i]))
+            @(
+                forall |i: Nat|
+                    i + 1 === self.len()
+                        ==> forall |b: @(i < self.len())| snap!(e) === read_at(snapshots<T>(snap!(self)), i, b)
+            ),
+            @(forall |i: Nat| i + 1 === self.len() ==> i < self.len() ==> e === self[i]),
+        )
     {
+        let i = self.len() - 1;
+        let at: @(i + 1 === self.len()) = _;
+        let here: @(i < self.len()) = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(self));
+        let cells: @(
+            forall |k: Nat|
+                k + 1 === self.len()
+                    ==> forall |b: @(k < self.len())| read_at(xs, i, here) === read_at(xs, k, b)
+        ) =
+            |k, _eq, b| {
+                let there: @(forall |b: @(k < length(xs))| read_at(xs, i, here) === read_at(xs, k, b)) =
+                    transfer_index(
+                        |m: Nat| forall |b: @(m < length(xs))| read_at(xs, i, here) === read_at(xs, m, b),
+                        model!(i),
+                        k,
+                        _,
+                        |_b| _,
+                    );
+                there(b)
+            };
+        let models: @(forall |k: Nat| k + 1 === self.len() ==> k < self.len() ==> self[i] === self[k]) =
+            |k, _eq, b| {
+                let there: @(k < self.len() ==> self[i] === self[k]) =
+                    transfer_index(|m: Nat| m < self.len() ==> self[i] === self[m], model!(i), k, _, |_b| _);
+                there(b)
+            };
         self[i]
     }
 
-    pub fn split_last(&self, i: usize) -> (e: &T, rest: &[T])
-        needs(h: @(i < self.len()), @(i + 1 === self.len()))
+    pub fn split_last(&self) -> (e: &T, rest: &[T])
+        needs(@(0 < self.len()))
         gives(
-            @(snap!(e) === read_at(snapshots<T>(snap!(self)), i, h)),
-            @(snapshots<T>(snap!(rest)) === take_list(i, snapshots<T>(snap!(self)))),
-            @(e === self[i]), @(rest === self[..i]), @(rest.len() + 1 === self.len()))
+            end: @(rest.len() + 1 === self.len()),
+            @(forall |b: @(rest.len() < self.len())| snap!(e) === read_at(snapshots<T>(snap!(self)), rest.len(), b)),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() < self.len() ==> e === self[rest.len()]),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
+        )
     {
+        let i = self.len() - 1;
+        let at: @(i + 1 === self.len()) = _;
+        let fits: @(i <= self.len()) = _;
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
-        let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(_);
-        let last: @(i + 1 === self.len()) = _;
+        let size: @(length(take_list(i, xs)) === i) = take_length(xs, model!(i))(fits);
         let _step: @(length(take_list(i, xs)) + 1 === length(xs)) =
-            trans(congr(size, |n: Nat| n + 1), last);
+            trans(congr(size, |n: Nat| n + 1), at);
+        let end: Nat = length(take_list(i, xs));
+        let whole: @(take_list(i, xs) === take_list(end, xs)) =
+            congr(sym(size), |m: Nat| take_list(m, xs));
+        let part: @(end <= self.len() ==> self[..i] === self[..end]) =
+            transfer_index(|m: Nat| m <= self.len() ==> self[..i] === self[..m], model!(i), end, size, |_b| _);
+        let here: @(i < self.len()) = _;
+        let cell: @(forall |b: @(end < length(xs))| read_at(xs, i, here) === read_at(xs, end, b)) =
+            transfer_index(
+                |m: Nat| forall |b: @(m < length(xs))| read_at(xs, i, here) === read_at(xs, m, b),
+                model!(i),
+                end,
+                size,
+                |_b| _,
+            );
+        let model: @(end < self.len() ==> self[i] === self[end]) =
+            transfer_index(|m: Nat| m < self.len() ==> self[i] === self[m], model!(i), end, size, |_b| _);
         (self[i], self[..i])
     }
 }
@@ -633,16 +685,23 @@ fn position<T: PartialEq>(s: &[T], key: &T) -> (i: usize)
 }
 
 impl<T: PartialEq> [T] {
-    pub fn contains(&self, key: &T) -> (found: bool, i: usize)
-        gives(
-            @(found <==> i < self.len()),
-            @(i <= self.len()),
-            @(i < self.len() ==> self[i] == key),
-            @(forall |j: Nat| j < i ==> j < self.len() ==> !(self[j] == key)),
-        )
+    pub fn contains(&self, key: &T) -> (found: bool)
+        gives(@(!found <==> forall |j: Nat| j < self.len() ==> !(self[j] == key)))
     {
-        let i = position(&self, &key);
-        (i < self.len(), i)
+        let i # (_fits, hit, missed) = position(&self, &key);
+        if i < self.len() {
+            let live: @(i < self.len()) = _;
+            let yes: @(self[i] == key) = hit(live);
+            let some: @(!(forall |j: Nat| j < self.len() ==> !(self[j] == key))) =
+                |none: @(forall |j: Nat| j < self.len() ==> !(self[j] == key))| {
+                    let no: @(!(self[i] == key)) = none(model!(i), live);
+                    unreachable(_)
+                };
+            return true;
+        }
+        let end: @(!(i < self.len())) = _;
+        let none: @(forall |j: Nat| j < self.len() ==> !(self[j] == key)) = |j, h| missed(j, _, h);
+        false
     }
 }
 
@@ -702,120 +761,218 @@ fn match_len_at<T: PartialEq>(s: &[T], p: &[T], start: usize) -> (i: usize)
 }
 
 impl<T: PartialEq> [T] {
-    pub fn starts_with(&self, p: &[T]) -> (ok: bool, i: usize)
+    pub fn starts_with(&self, p: &[T]) -> (ok: bool)
         gives(
-            @(ok <==> i === p.len()),
-            @(i <= p.len()),
-            @(i <= self.len()),
-            @(forall |j: Nat| j < i ==> 0 + j < self.len() ==> j < p.len() ==> self[0 + j] == p[j]),
-            @(i < p.len() ==> 0 + i < self.len() ==> !(self[0 + i] == p[i])),
-        )
-    {
-        let i = match_len_at(&self, &p, 0);
-        (i == p.len(), i)
-    }
-
-    pub fn ends_with(&self, p: &[T]) -> (ok: bool, start: usize, i: usize)
-        gives(
-            @(ok <==> i === p.len()),
-            @(start <= self.len()),
             @(
-                if decide!(p.len() <= self.len()) {
-                    start + p.len() === self.len()
-                } else {
-                    start === 0
-                }
+                ok
+                    <==> (
+                        p.len() <= self.len()
+                            && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                    )
             ),
-            @(i <= p.len()),
-            @(start + i <= self.len()),
-            @(forall |j: Nat| j < i ==> start + j < self.len() ==> j < p.len() ==> self[start + j] == p[j]),
-            @(i < p.len() ==> start + i < self.len() ==> !(self[start + i] == p[i])),
         )
     {
-        if p.len() <= self.len() {
-            let start = self.len() - p.len();
-            let i = match_len_at(&self, &p, start);
-            return (i == p.len(), start, i);
+        if self.len() < p.len() {
+            return false;
         }
-        let start = 0usize;
-        let i = match_len_at(&self, &p, start);
-        (i == p.len(), start, i)
+        let fits: @(p.len() <= self.len()) = _;
+        let i # (_most, _room, same, stop) = match_len_at(&self, &p, 0);
+        if i == p.len() {
+            let whole: @(i === p.len()) = _;
+            let all: @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]) =
+                |j, h, b| {
+                    let at: @(j < self.len() ==> self[j] == p[j]) =
+                        transfer_index(
+                            |k: Nat| k < self.len() ==> self[k] == p[j],
+                            0 + j,
+                            j,
+                            _,
+                            |c| same(j, _, c, h),
+                        );
+                    at(b)
+                };
+            return true;
+        }
+        let short: @(!(i === p.len())) = _;
+        let live: @(i < p.len()) = _;
+        let differs: @(!(self[0 + i] == p[i])) = stop(live, _);
+        let no: @(!(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])) =
+            |all: @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])| {
+                let at: @(0 + i < self.len() ==> self[0 + i] == p[i]) =
+                    transfer_index(
+                        |k: Nat| k < self.len() ==> self[k] == p[i],
+                        model!(i),
+                        0 + i,
+                        _,
+                        |b| all(model!(i), live, b),
+                    );
+                let yes: @(self[0 + i] == p[i]) = at(_);
+                unreachable(_)
+            };
+        false
     }
 
-    pub fn strip_prefix(&self, p: &[T], i: usize) -> (rest: &[T])
-        needs(
-            @(i === p.len()),
-            @(i <= self.len()),
-            @(forall |j: Nat| j < i ==> 0 + j < self.len() ==> j < p.len() ==> self[0 + j] == p[j]),
+    // The element `j` of `p` lines up with the element `k` of the slice
+    // when both are equally far from their ends.
+    pub fn ends_with(&self, p: &[T]) -> (ok: bool)
+        gives(
+            @(
+                ok
+                    <==> (
+                        p.len() <= self.len()
+                            && forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                    )
+            ),
         )
-        gives(@(rest === self[p.len()..]))
     {
+        if self.len() < p.len() {
+            return false;
+        }
+        let fits: @(p.len() <= self.len()) = _;
+        let start = self.len() - p.len();
+        let place: @(start + p.len() === self.len()) = _;
+        let i # (_most, _room, same, stop) = match_len_at(&self, &p, start);
+        if i == p.len() {
+            let whole: @(i === p.len()) = _;
+            let all: @(forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]) =
+                |j, h, k, b, at| {
+                    let there: @(k < self.len() ==> self[k] == p[j]) =
+                        transfer_index(
+                            |m: Nat| m < self.len() ==> self[m] == p[j],
+                            start + j,
+                            k,
+                            _,
+                            |c| same(j, _, c, h),
+                        );
+                    there(b)
+                };
+            return true;
+        }
+        let short: @(!(i === p.len())) = _;
+        let live: @(i < p.len()) = _;
+        let differs: @(!(self[start + i] == p[i])) = stop(live, _);
+        let no: @(!(forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j])) =
+            |all: @(forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j])| {
+                let yes: @(self[start + i] == p[i]) = all(model!(i), live, start + i, _, _);
+                unreachable(_)
+            };
+        false
+    }
+
+    pub fn strip_prefix(&self, p: &[T]) -> (rest: &[T])
+        needs(@(p.len() <= self.len()), @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]))
+        gives(
+            @(rest.len() + p.len() === self.len()),
+            @(snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))),
+            @(rest === self[p.len()..]),
+        )
+    {
+        let xs: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole = congr(take_whole(xs), |l: List<Snap<T>>| drop_list(p.len(), l));
+        let _size = view_length(xs, p.len(), length(xs), _, _);
         self[p.len()..]
     }
 
-    pub fn strip_suffix(&self, p: &[T], start: usize, i: usize) -> (rest: &[T])
-        needs(
-            @(i === p.len()),
-            @(start + p.len() === self.len()),
-            @(forall |j: Nat| j < i ==> start + j < self.len() ==> j < p.len() ==> self[start + j] == p[j]),
+    pub fn strip_suffix(&self, p: &[T]) -> (rest: &[T])
+        needs(@(p.len() <= self.len()), @(forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]))
+        gives(
+            @(rest.len() + p.len() === self.len()),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
         )
-        gives(@(rest === self[..start]))
     {
-        self[..start]
+        let end = self.len() - p.len();
+        let at: @(end + p.len() === self.len()) = _;
+        let fits: @(end <= self.len()) = _;
+        let xs: List<Snap<T>> = snapshots<T>(snap!(self));
+        let size: @(length(take_list(end, xs)) === end) = take_length(xs, model!(end))(fits);
+        let _sum: @(length(take_list(end, xs)) + p.len() === length(xs)) =
+            trans(congr(size, |n: Nat| n + p.len()), at);
+        let last: Nat = length(take_list(end, xs));
+        let whole: @(take_list(end, xs) === take_list(last, xs)) =
+            congr(sym(size), |m: Nat| take_list(m, xs));
+        let part: @(last <= self.len() ==> self[..end] === self[..last]) =
+            transfer_index(|m: Nat| m <= self.len() ==> self[..end] === self[..m], model!(end), last, size, |_b| _);
+        self[..end]
     }
 
-    pub fn trim_prefix(&self, p: &[T], i: usize) -> (rest: &[T])
-        needs(
-            @(i <= p.len()),
-            @(i <= self.len()),
-            @(forall |j: Nat| j < i ==> 0 + j < self.len() ==> j < p.len() ==> self[0 + j] == p[j]),
-            @(i < p.len() ==> 0 + i < self.len() ==> !(self[0 + i] == p[i])),
-        )
+    pub fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
-                if decide!(i === p.len()) {
-                    rest === self[p.len()..]
-                } else {
-                    rest === self[..]
-                }
+                p.len() <= self.len()
+                    ==> (forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])
+                        ==> snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))
+            ),
+            @(
+                p.len() <= self.len()
+                    ==> (forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])
+                        ==> rest === self[p.len()..]
+            ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> snapshots<T>(snap!(rest)) === snapshots<T>(snap!(self))
+            ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> rest === self
             ),
         )
     {
-        if i == p.len() {
-            return self[p.len()..];
+        if self.starts_with(&p) {
+            return self.strip_prefix(&p);
         }
-        self[..]
+        self
     }
 
-    pub fn trim_suffix(&self, p: &[T], start: usize, i: usize) -> (rest: &[T])
-        needs(
-            @(start <= self.len()),
-            @(
-                if decide!(p.len() <= self.len()) {
-                    start + p.len() === self.len()
-                } else {
-                    start === 0
-                }
-            ),
-            @(i <= p.len()),
-            @(start + i <= self.len()),
-            @(forall |j: Nat| j < i ==> start + j < self.len() ==> j < p.len() ==> self[start + j] == p[j]),
-            @(i < p.len() ==> start + i < self.len() ==> !(self[start + i] == p[i])),
-        )
+    pub fn trim_suffix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
-                if decide!(i === p.len()) {
-                    rest === self[..start]
-                } else {
-                    rest === self[..]
-                }
+                p.len() <= self.len()
+                    ==> (forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j])
+                        ==> rest.len() + p.len() === self.len()
             ),
+            @(
+                !(
+                    p.len() <= self.len()
+                        && forall |j: Nat|
+                    j < p.len()
+                        ==> forall |k: Nat|
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                )
+                    ==> rest.len() === self.len()
+            ),
+            @(snapshots<T>(snap!(rest)) === take_list(rest.len(), snapshots<T>(snap!(self)))),
+            @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
         )
     {
-        if i == p.len() {
-            return self[..start];
+        if self.ends_with(&p) {
+            return self.strip_suffix(&p);
         }
-        self[..]
+        self
     }
 }
 
@@ -1072,7 +1229,7 @@ impl<T: Clone> [T] {
 use std::iter::Produce;
 
 impl<T> [T] {
-    pub fn fill_with<F: Produce<Output = T>>(&mut self, f: &mut F)
+    pub fn fill_with<F: Produce<Output = T>>(&mut self, mut f: F)
         needs(&F::Needs)
         gives(@(final!(self).len() === self.len()))
     {
@@ -3748,6 +3905,7 @@ logic fn apply_swap<X: Logical + Copy>(
 
 use std::iter::{Predicate, Compare, Mapper};
 use std::cmp::Ordering;
+use std::result::Result;
 
 // Check the offset before adding it. This gives both endpoint bounds
 // even without a lemma about the quotient of unsigned division.
@@ -3760,7 +3918,7 @@ fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m)
 }
 
 impl<T> [T] {
-    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, predicate: &mut F) -> (i: usize)
+    pub fn partition_point<F: Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
         gives(@(i <= self.len()))
     {
         let mut lo = 0usize;
@@ -3797,7 +3955,7 @@ impl<T: PartialOrd> [T] {
 }
 
 impl<T: Copy> [T] {
-    pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, compare: &mut F) -> (ok: bool)
+    pub fn is_sorted_by<F: Compare<T, Output = bool>>(&self, mut compare: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()))
     {
         let mut i = 1usize;
@@ -3812,7 +3970,7 @@ impl<T: Copy> [T] {
         true
     }
 
-    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, key: &mut F) -> (ok: bool)
+    pub fn is_sorted_by_key<K: PartialOrd, F: Mapper<T, Output = K, Needs = ()>>(&self, mut key: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()))
     {
         if self.len() == 0 {
@@ -4088,7 +4246,7 @@ fn found_at<T: ?Discard + Model + Ord>(x: &T, key: &T) -> (r: bool)
 
 // The predecessor of the first greater element is the last possible match.
 impl<T: ?Discard + Model + Ord> [T] {
-    pub fn binary_search(&self, key: &T) -> (found: bool, i: usize)
+    pub fn binary_search(&self, key: &T) -> (r: Result<usize, usize>)
         needs(
             sorted: @(
                 forall |j: Nat|
@@ -4098,20 +4256,13 @@ impl<T: ?Discard + Model + Ord> [T] {
             ),
         )
         gives(
-            @(i <= self.len()),
-            @(found ==> i < self.len()),
-            @(found ==> i < self.len() ==> self[i] == key),
-            @(forall |k: Nat| k < i ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)),
-            @(forall |k: Nat| i < k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)),
             @(
-                !found
-                    ==> forall |k: Nat|
-                        k < i ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
-            ),
-            @(
-                !found
-                    ==> forall |k: Nat|
-                        i <= k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
+                match r {
+                    Ok(i) => i < self.len() && (i < self.len() ==> self[i] == key),
+                    Err(i) => i <= self.len()
+                        && (forall |k: Nat| k < i ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k]))
+                        && (forall |k: Nat| i <= k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)),
+                }
             ),
         )
     {
@@ -4141,7 +4292,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                     forall |k: Nat| p < k ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(self[k], key)
                 ) =
                     |k, _h, b| right(k, _, b);
-                return (true, p);
+                return Ok(p);
             }
             let miss: @(!<ModelOf<T> as TotalOrder>::le(key, self[p])) = _;
             let below: @(
@@ -4161,7 +4312,7 @@ impl<T: ?Discard + Model + Ord> [T] {
                         |_b| miss,
                     )
                 };
-            return (false, cut);
+            return Err(cut);
         }
         let _strict: @(
             forall |k: Nat| k < cut ==> k < self.len() ==> !<ModelOf<T> as TotalOrder>::le(key, self[k])
@@ -4173,13 +4324,20 @@ impl<T: ?Discard + Model + Ord> [T] {
                 lt,
                 _,
             );
-        (false, cut)
+        Err(cut)
     }
 }
 
 impl<T: Copy> [T] {
-    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, compare: &mut F) -> (found: bool, i: usize)
-        gives(@(i <= self.len()), @(found ==> i < self.len()))
+    pub fn binary_search_by<F: Mapper<T, Output = Ordering, Needs = ()>>(&self, mut compare: F) -> (r: Result<usize, usize>)
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len(),
+                    Err(i) => i <= self.len(),
+                }
+            ),
+        )
     {
         let mut lo = 0usize;
         let mut hi = self.len();
@@ -4206,14 +4364,21 @@ impl<T: Copy> [T] {
                 _ => false,
             };
             if same {
-                return (true, i);
+                return Ok(i);
             }
         }
-        (false, lo)
+        Err(lo)
     }
 
-    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(&self, key: &K, extract: &mut F) -> (found: bool, i: usize)
-        gives(@(i <= self.len()), @(found ==> i < self.len()))
+    pub fn binary_search_by_key<K: Ord + PartialEq, F: Mapper<T, Output = K, Needs = ()>>(&self, key: &K, mut extract: F) -> (r: Result<usize, usize>)
+        gives(
+            @(
+                match r {
+                    Ok(i) => i < self.len(),
+                    Err(i) => i <= self.len(),
+                }
+            ),
+        )
     {
         let mut lo = 0usize;
         let mut hi = self.len();
@@ -4238,10 +4403,10 @@ impl<T: Copy> [T] {
             let i = lo - 1;
             let value = extract.apply(self[i]);
             if value == key {
-                return (true, i);
+                return Ok(i);
             }
         }
-        (false, lo)
+        Err(lo)
     }
 }
 
@@ -5153,7 +5318,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 
 // Insert by adjacent exchanges. Equal keys never cross.
 impl<T: ?Discard + Model> [T] {
-    pub fn sort_by<F: SliceOrder<T>>(&mut self, compare: &mut F)
+    pub fn sort_by<F: SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -5220,8 +5385,8 @@ impl<T: Copy + Model> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        let mut order: ByKey<T, K, F> = ByKey { extract: key };
-        self.sort_by(&mut order)
+        let order: ByKey<T, K, F> = ByKey { extract: key };
+        self.sort_by(order)
     }
 }
 
@@ -5247,7 +5412,7 @@ impl<T: ?Discard + Model + Ord> [T] {
 }
 
 impl<T: ?Discard + Model> [T] {
-    pub fn sort_unstable_by<F: SliceOrder<T>>(&mut self, compare: &mut F)
+    pub fn sort_unstable_by<F: SliceOrder<T>>(&mut self, mut compare: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -5264,8 +5429,8 @@ impl<T: Copy + Model> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        let mut order: ByKey<T, K, F> = ByKey { extract: key };
-        self.sort_unstable_by(&mut order)
+        let order: ByKey<T, K, F> = ByKey { extract: key };
+        self.sort_unstable_by(order)
     }
 }
 
@@ -5534,8 +5699,7 @@ impl<T: ?Discard + Model> [T] {
         let n = self.len();
         let bound: @(i < n) = _;
         let old: List<Snap<T>> = snapshots<T>(snap!(self));
-        let mut compare = cmp;
-        self.sort_unstable_by(&mut compare);
+        self.sort_unstable_by(cmp);
         let sorted: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(self.len() === n) = _;
         let len: @(length(sorted) === n) = _;
