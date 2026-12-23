@@ -240,7 +240,8 @@ what the components hold for a tuple of scopes
 
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
-functions and trusted declarations; logic functions and logical types;
+functions and trusted declarations; logic functions, logical types and
+declared propositions;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
 and statics. The kernel admits the logical types and definitions in
@@ -263,14 +264,18 @@ r[core.check.bound]
 Some declarations of the prelude have a readable declaration in `std`,
 bound to the prelude's by language item: the logical types `List`
 (language item `list`, the twin of array and slice contents) and `Asset`
-(`asset`), the trait `Charter` (`charter`) with its interface, and the
+(`asset`), the proposition `Or` (`or`, the twin of the prelude's
+disjunction), the trait `Charter` (`charter`) with its interface, and the
 trusted share rules (`share.create` and the others). `D` records each such
 declaration, as written, with the name of the prelude declaration it is
 bound to. Each must be the prelude's declaration of that name, or the
 program is rejected at it. "Be" means the same terms, compared as written:
 binders are by position, so the names of bound variables do not matter,
-and universe levels, constructor names and their order must match. A
-logical type has the same parameters, type and constructors; a trusted
+and universe levels, constructor names and their order must match, except
+that a proposition's arms are the prelude's constructors by position. A
+logical type has the same parameters, type and constructors; a proposition
+has the same parameters and, arm by arm, the same witnesses and condition;
+a trusted
 rule has the same signature, its logical arguments, `needs` and `gives`
 renamed in order; a trait has the same interface, parameters, indices,
 associated types, supertraits and members. Every use names the prelude's
