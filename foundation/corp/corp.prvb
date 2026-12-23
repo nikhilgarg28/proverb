@@ -493,7 +493,7 @@ pub struct Holding<S: Charter, K: Corp<Stake = S>, x: S> {
 }
 
 impl<S: Charter, K: Corp<Stake = S>, x: S> Fungible for Holding<S, K, x> {
-    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
 }
@@ -1276,6 +1276,13 @@ pub logic fn clean_on_return_of<K: Corp>(
 #[derive(Phantom, !Discard)]
 pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
+}
+
+// Its type says all there is to know of it, so `needs` may name one.
+impl<at: Loc, n: Nat, al: Nat, from: AllocId> Fungible for Fresh<at, n, al, from> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
 }
 
 // Gives a fresh block to `K`. In `K`'s view it is a birth, so by `born_ok`

@@ -1121,7 +1121,7 @@ fn written_contract_arguments_take_precedence_over_defaults() {
         use std::logical::Snap; use std::perm::Fungible;
         struct Tag<T> {}
         impl<T> Fungible for Tag<T> {
-            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+            fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
         }
         fn use_tag<T = u32>() needs(v: &Tag<T>) {}
         fn get<T = u32>() -> T needs(v: &Tag<T>) { loop {} }
