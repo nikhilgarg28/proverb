@@ -119,11 +119,9 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
     return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
 
 /-- Every written requirement is represented or stops the affected component.
-An unsupported candidate is never dropped so that another candidate can win.
-`logical` says that the receiver is known to stand for a logical type, so a
-plain `Logical` holds. -/
+An unsupported candidate is never dropped so that another candidate can win. -/
 private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat)
-    (traitScope : Bool) (logical : Bool := false) : Build (List Proverb.TraitApplication) := do
+    (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
   let tf := w.files[sc.file]!
   let f := tf.src
   let mut result := []
@@ -131,8 +129,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     let some path := f.child b "PathType" | throw "unrepresented bound"
     let some tok := (segments f path).1.back? | throw "unnamed bound"
     let isClass := match tf.names[tok]? with
-      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard"].contains name ||
-        (logical && name == "Logical" && !f.has b "Question" && !f.has b "Bang")
+      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard"].contains name
       | _ => false
     if isClass then
       if (f.nodes path).any (fun n => f.kind n == "ValueArgs" ||
@@ -147,13 +144,12 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     result := result ++ [← application traitScope {key,receiver,arguments := args}]
   return result
 
-private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool)
-    (logical : Bool := false) : Build (List Proverb.TraitApplication) := do
+private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) : Build (List Proverb.TraitApplication) := do
   let mut result := []
   for i in [:sc.generics.size] do
     -- a logical parameter's type (`k: Lifetime`) is no requirement
     if sc.generics[i]!.kind == .logical then continue
-    result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope logical)
+    result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope)
   return result
 
 /-- The trait bounds of a declaration's `where` clause, whatever their
@@ -286,8 +282,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     let promised ← bounds w sc receiver (((f.child a "Bounds").map f.nodes).getD #[]) true
     associated := associated ++ [{name,copy,discard,bounds := promised : Proverb.AssociatedDecl}]
   modify fun s => {s with program := {s.program with traits := s.program.traits ++ [
-    {name := traitName key,parameters := ps,bounds := inherited ++ ordinary,associated,
-      typed := isTyped w key}]}}
+    {name := traitName key,parameters := ps,bounds := inherited ++ ordinary,associated}]}}
   -- Scan all implementations of this declaration, including unused ones.
   for (source,n) in w.implSites.getD key #[] do
     let f := w.files[source]!.src
@@ -359,14 +354,12 @@ private def readData (w : World) (key : String) : Build Unit := do
       | _ => false
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
   if (f.child a.node "Params").isSome then throw "unrepresented data requirements"
-  -- `Phantom` and `Ambient` are structural classes checked on the
-  -- declaration itself: they ask nothing
-  -- of the data's other classes
+  -- `Phantom` is a structural class checked on the declaration itself
+  -- (`types.class.phantom`): it asks nothing of the data's other classes
   let written := (((f.child a.node "Bounds").map f.nodes).getD #[]).filter fun b =>
     f.has b "Bang" || !(((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any fun t =>
       match tf.names[t]? with
-      | some (.builtin _ "Phantom") | some (.planned _ "Phantom")
-      | some (.builtin _ "Ambient") | some (.planned _ "Ambient") => true
+      | some (.builtin _ "Phantom") | some (.planned _ "Phantom") => true
       | some (.builtin _ "Logical") => hasClass w a.file a.node "Logical"
       | _ => false)
   discard <| bounds w sc (sc.selfTy.getD .unknown) written false
@@ -377,9 +370,7 @@ private def readData (w : World) (key : String) : Build Unit := do
       some (.builtin _ "Discard") | some (.planned _ "Discard") => pure ()
     | _ => throw "unrepresented data class requirement"
   let (ps,indices) ← binders w a.file a.generics
-  -- `T: Logical` is asked of each argument where the type is written, and
-  -- adds nothing to the data's other classes
-  let requirements ← genericBounds w sc false (logical := true)
+  let requirements ← genericBounds w sc false
   let requirements := requirements ++ (← whereBounds w sc a.node)
   let fields := (a.fields.toList.filter (!·.logical)).map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
