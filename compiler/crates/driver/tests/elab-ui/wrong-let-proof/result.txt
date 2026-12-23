@@ -1,0 +1,8 @@
+exit: 1
+error[P0200]: this proof does not establish the stated proposition
+ --> example/main.prvb:2:27
+  |
+2 |     let more: @(2 <= m) = least;
+  |                           ^^^^^ here
+help: Leave the proposition out to have what this proves. What follows from it can then be stated with `_` as its proof.
+

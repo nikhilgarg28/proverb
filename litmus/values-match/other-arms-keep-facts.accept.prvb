@@ -1,0 +1,31 @@
+//~ question: Is a fact about a place still known in the `else` of an `if let`, and in an arm two patterns share, when another arm writes the place?
+//~ spec: ops.match.if-let, elab.join
+
+enum Step { Back, Stay, To(usize) }
+
+fn in_else(xs: &[u32], to: Option<usize>) -> (usize, u32) needs(@(xs.len() > 1)) {
+    let mut at = 1usize;
+    let mut seen = 0u32;
+    if let Option::Some(i) = to { at = i; } else { seen = xs[at]; }
+    (at, seen)
+}
+
+fn in_shared_arm(xs: &[u32], step: Step) -> (usize, u32) needs(@(xs.len() > 1)) {
+    let mut at = 1usize;
+    let mut seen = 0u32;
+    match step {
+        Step::To(i) => { at = i; },
+        Step::Back | Step::Stay => { seen = xs[at]; },
+    }
+    (at, seen)
+}
+
+fn main() -> u32 {
+    let xs = [1u32, 42];
+    let (a, none) = in_else(&xs[..], Option::None);
+    let (b, some) = in_else(&xs[..], Option::Some(5));
+    let (c, back) = in_shared_arm(&xs[..], Step::Back);
+    let (d, to) = in_shared_arm(&xs[..], Step::To(7));
+    if a == 1 && b == 5 && c == 1 && d == 7 && none == 42 && some == 0 && to == 0 { back } else { 0 }
+}
+//~ run: main() => 42
