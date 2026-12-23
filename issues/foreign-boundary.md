@@ -26,7 +26,8 @@ be added on top by an RFC of its own.
 | I8 | Where does a package name the library it links? | **Decided 2026-12-23:** in its manifest, `[native.<name>]` ([decision](../design/decisions/native-libraries-are-named-in-the-manifest.md)) |
 | I9 | How is a block of foreign declarations written? | **Decided 2026-12-23:** `import c "header.h" { .. }`, the language always named; `use` is for Proverb modules only ([decision](../design/decisions/foreign-blocks-name-their-language.md)) |
 | I10 | May two threads use different Proverb objects at the same time? | **Decided 2026-12-23:** yes, unless the type cannot allow it. The compiler works out which types must stay on one thread, and a foreign type must unless its declaration claims otherwise ([decision](../design/decisions/objects-cross-threads-unless-bound.md)) |
-| I11 | How does text that ends in a zero byte cross? | As `&CStr`, a library type, in both directions. The alternatives are `[u8]` with a `c_string` proof, which is the accepted design and works for imports only, and raw pointers |
+| I11 | How does text that ends in a zero byte cross? | **Decided 2026-12-23:** as `&CStr`, a library type, in both directions ([decision](../design/decisions/c-strings-cross-as-cstr.md)). This replaces `[u8]` with a `c_string` proof, which works for imports only |
+| I12 | How does code claim that a type is good for any thread? | `trusted "reason"` with `#[derive(AnyThread)]` on the struct, over a `trusted impl` and over a keyword |
 
 ## Log
 
@@ -86,8 +87,7 @@ tried on real programs" has the results.
 
 I10 decided by card (18:09Z), over one lock for the whole process and over leaving it to
 callers. The answer replaces the promise that no two calls which take an object run at
-the same time. How a declaration makes the claim, `trusted` with `#[derive(AnyThread)]`,
-is the RFC's proposal and not decided.
+the same time. How a declaration makes the claim is I12.
 
 Changes that follow from the reviews and touch no choice: a library may change its own
 objects behind `&` where nobody can see it (`foreign.frame.shared`); a declaration's
@@ -97,5 +97,10 @@ lifts the limit noted above; foreign types may have logical parameters
 (`foreign.object`); the report lists what providers generate and what is linked
 (`foreign.report`).
 
-I11 is open. It changes the accepted choice that C strings are `[u8]` with `c_string` as a
-precondition (`DECISIONS.md`, `design/strings.md`).
+I11 decided by card (18:48Z), over `[u8]` with a proof and over raw pointers. It changes
+the earlier choice that C strings are `[u8]` with `c_string` as a precondition
+(`DECISIONS.md`, `design/strings.md`).
+
+Two more fresh reviews read only what these answers changed, and reported 15 findings and
+then 8. All are answered in the text. The answers to the last one were checked by their
+author only.

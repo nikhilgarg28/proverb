@@ -32,9 +32,8 @@ the language always given.
 
 Nothing in this RFC has been built, but its export half has been tried on seven
 real packages in five languages ([below](#what-was-tried-on-real-programs)). The
-owner made the choices I1 to I10 in the issue on 2026-12-23; I2 keeps what was
-decided on 2026-11-30. I11, on C strings, is open, and the text has its
-recommendation.
+owner made the choices I1 to I11 in the issue on 2026-12-23; I2 keeps what was
+decided on 2026-11-30.
 
 ## Motivation
 
@@ -223,8 +222,8 @@ something that always lives, as the text of `zlibVersion()` does.
 
 **C strings.** `std::ffi::CStr` is the bytes up to a zero byte, and `&CStr` crosses
 as one pointer. A literal `c"text"` is one, and `CStr::from_bytes` turns bytes that
-end with a zero into one without a copy, given the proof `c_string`. The accepted
-design has C strings as `[u8]` with that proof in the contract. This cannot work for
+end with a zero into one without a copy, given the proof `c_string`. Until now the
+design had C strings as `[u8]` with that proof in the contract. This cannot work for
 an exported function, since foreign code gives no proofs. The type covers both
 directions, and it needs nothing in the core that foreign objects do not need
 already.
@@ -837,7 +836,7 @@ waits for ever. The owner chose the class.
 make the author say that `&` does not mean read-only. It would add a word to most C++
 and Rust bindings, and no proof would use it. The mark can be added later.
 
-**C strings as `[u8]` with a proof**, which was the accepted design. See
+**C strings as `[u8]` with a proof**, which was the design until now. See
 [borrowed memory](#borrowed-memory-foreignborrow): it covers imports only.
 
 **End foreign objects automatically.** `Own` could run a named function when
@@ -864,10 +863,9 @@ foreign function does, or lists what a program trusts.
 
 ## Unresolved questions
 
-I1 to I10 are in [the issue](../../issues/foreign-boundary.md) with the answers. Two
-things there wait for the owner: I11, how a C string crosses, and the spelling of a
-claim that a type is good for any thread, for which the text has `trusted` with
-`#[derive(AnyThread)]`.
+I1 to I11 are in [the issue](../../issues/foreign-boundary.md) with the answers. One
+thing there waits for the owner: I12, the spelling of a claim that a type is good for
+any thread, for which the text has `trusted` with `#[derive(AnyThread)]`.
 
 **What has been run.** No compiler reads this syntax. The accepted examples were
 checked on `main` (`d4ebe1587`) with foreign code replaced by ordinary functions
