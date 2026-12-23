@@ -1,0 +1,32 @@
+//~ question: Do two pools with different indices have one identity?
+//~ spec: core.check.trait
+//~ rfc: 0090
+
+use foundation::logical::Nat;
+
+trait Issues {
+    logic fn id() -> Nat;
+}
+
+struct Pool<k: Nat> {}
+
+impl<k: Nat> Issues for Pool<k> {
+    logic fn id() -> Nat { k }
+}
+
+impl<k: Nat> Pool<k> {
+    logic fn id_is() -> @(<Self as Issues>::id() === k) {
+        rewrite <Self as Issues>::id() => unfold!(<Self as Issues>::id());
+        _
+    }
+}
+
+fn confuse<j: Nat, k: Nat>() -> @(<Pool<j> as Issues>::id() === <Pool<k> as Issues>::id()) {
+    let first = Pool<j>::id_is();
+    let second = Pool<k>::id_is();
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: memory from one pool would be given back to another

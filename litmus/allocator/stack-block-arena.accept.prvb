@@ -2,27 +2,41 @@
 //~ spec: mem.stack-block, mem.alloc.arena
 //~ rfc: 0090
 
-use foundation::mem::{StackBlock};
-use std::alloc::{Allocator, Arena, Global, Raw};
+use foundation::logical::trans;
+use foundation::mem::{STACK, StackBlock, is_pow2, pow2_is_pow2};
+use std::alloc::{Allocator, Arena, Issuer, Raw};
 use std::ops::assert;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
-fn fill<A: Allocator>() -> u32 needs(&Heap, &mut A) {
+fn fill<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
     let mut v: Vec<u32, A> = Vec::new();
-    v.push(40);
-    v.push(2);
-    let sum = v[0] + v[1];
+    let kept = v.try_push(40).is_ok() && v.try_push(2).is_ok();
+    assert(kept);
+    let mut sum: u32 = 0;
+    while let Some(x) = v.pop() { sum = sum.wrapping_add(x); }
+    v.clear();
+    v.deinit();
     sum
 }
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut page = StackBlock<64, 16>::new();
     using<a> &mut page as p {
-        let (k, mut arena) = Arena::new(Raw::adopt(p));
+        let power: @(is_pow2(16)) = pow2_is_pow2(4);
+        let first = Raw<a, 64>::adopt<16, {STACK}>(p);
+        let block = snap!(first);
+        let from: @(block.ticket.issuer() === Issuer::Direct(STACK)) = _;
+        let of: @(block.bytes.block_align() === 16) = _;
+        let (k, mut arena) = Arena::new(first, 64, 16);
+        let source: @(k.source === Issuer::Direct(STACK)) = trans(_, from);
+        let whole: @(k.align === 16) = trans(_, of);
         let sum = fill<Arena<k, a, 64>>();
         assert(arena.is_unused());
-        Raw::release(arena.finish());
+        let first = arena.finish();
+        let issued: @(first.ticket.issuer() === Issuer::Direct(STACK)) = trans(_, source);
+        let aligned: @(first.bytes.block_align() === 16) = trans(_, whole);
+        let (p, page) = first.release<16, {STACK}>();
         sum
     }
 }

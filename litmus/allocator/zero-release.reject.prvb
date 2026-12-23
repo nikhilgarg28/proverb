@@ -6,7 +6,7 @@ use std::alloc::{Allocator, Raw, System, is_pow2};
 use std::heap::nothing;
 
 fn fake(sys: &mut System, align: usize) needs(@(is_pow2(align))) {
-    let (a, ptr, bytes, ticket) = nothing(System::id(), align);
+    let (a, ptr, bytes, ticket) = nothing(align);
     sys.free(Raw { ptr, at: _, bytes, ticket, paired: _ }) //~ error[P0312]: cannot prove
 }
 

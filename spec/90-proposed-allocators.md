@@ -40,7 +40,8 @@ r[corp.adopt]
 a stake `x` is `K::born(a.start(), n, al)`, where `a.start()` is the
 block's first address. It tags the block `K`'s and gives a sealed linear
 record `Born<K, a, n, al, from>` and `Holding<K::Stake, K, x>`, the claim to
-`x` in `K`'s books. `release<K>` takes that record, that claim, and a proof
+`x` in `K`'s books, with a proof that `a` is the block's first location.
+`release<K>` takes that record, that claim, and a proof
 of `clean_on_return<K>(a.start().blk, x)`, and gives the `Fresh`
 back: every view and frame accepted with this stake must give a live block
 of the recorded extent and alignment with no records. Release clears byte
@@ -51,22 +52,27 @@ birth into `Mem<K>`, so `adopt` keeps `K`'s books by `born_ok`, and
 
 r[heap.bytes]
 `std::heap::Bytes<a, n>` is an interval of uninitialized bytes at
-`a`. Its alignment and backing origin are read through logic accessors.
-`Heap::adopt` needs the root permission `Heap` and a positive-size
-`Fresh`. It gives the interval and a sealed linear `Receipt<a, n>`
-holding the unsplit `Born` record. `Heap::release` consumes that direct
-receipt and the matching whole uncarved interval to restore the `Fresh`.
+`a`. Its alignment, `align`, and that of the block it is in, `block_align`,
+are read through logic accessors. `Heap::adopt` needs the root permission
+`Heap` and a positive-size `Fresh` whose alignment is a power of two. It gives
+the interval and a sealed linear `Receipt<a, n>` holding the unsplit `Born`
+record. A receipt's `issuer` says who takes the bytes back: `Direct(from)`,
+the source that the `Fresh` names, or `Ledger(k)`, an allocator written in
+Proverb. `Heap::release<a, n, al, from>` consumes a receipt whose issuer is
+`Direct(from)` and the matching whole uncarved interval, both of block
+alignment `al`, to restore the `Fresh<a, n, al, from>`.
 A prefix or interior interval cannot release the backing allocation.
 
-An arena retains its backing receipt. Lending a free positive interval
-registers an exclusive loan for its exact base, length and arena key.
-The loan receipt names that arena as issuer. The backing origin stays
-unchanged. Returning a loan consumes its receipt and uncarved interval
-and clears only that entry. Direct and arena issuers are disjoint.
+An arena keeps its backing receipt. Lending a free positive interval
+enters an exclusive loan for its exact base and length in the arena's ledger
+`k`, under a number that no loan out has. The receipt for it has the issuer
+`Ledger(k)`. Returning a loan consumes its receipt and uncarved interval
+and clears only that entry. No receipt has both kinds of issuer.
 Backing release requires all loans returned and the whole interval rejoined.
 
-`nothing` creates a fresh aligned synthetic identity with a non-direct
-zero-length receipt. Only `forget_nothing` retires this identity once the interval is uncarved. It
+`nothing` creates a fresh aligned synthetic identity with a
+zero-length receipt, whose issuer nothing is known of. Only `forget_nothing`
+retires this identity once the interval is uncarved. It
 cannot be freed, split or joined to another interval.
 
 `into_grant<T>` needs
@@ -75,12 +81,14 @@ gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
 
 r[mem.alloc.arena]
-`std::alloc::Arena<k, a, n>` is an allocator made from a `Raw<a, n>` that its
-caller gives it, its first page. When its current page cannot hold a
+`std::alloc::Arena<k, page, room>` is a linear allocator made from a
+`Raw<page, room>` that its caller gives it, its first page. Its identity is
+`Ledger(k.loans)`, the ledger it creates. When its current page cannot hold a
 request, it takes another from `Global` that can. A returned allocation is
 not reused. `is_unused` tests at run time that no allocation is still out,
 `live() === 0`. `finish` needs that fact; it
-returns every later page to `Global` and gives back the `Raw<a, n>` whole.
+returns every later page to `Global` and gives back the `Raw<page, room>`
+whole, with a receipt whose issuer is `k.source`, the one it came with.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only
@@ -106,7 +114,7 @@ dividing both the backing block's alignment and the absolute byte offset
 `a.offset + k`. The left part keeps `self.align_at(0)`, the current
 alignment. Byte join requires adjacent positive intervals
 of one backing block, gives the whole the length its caller names, and
-restores the left alignment and common origin.
+restores the left alignment.
 
 For two disjoint whole runs of equal length, `move_cells` requires
 `count` equal to that length, an initialized source and an empty destination. It transfers each
@@ -126,5 +134,6 @@ When built, this replaces the law of `Fungible` in `fn.contract.fungible`
 @(snap!(a) === snap!(b))`: any two values of the type held at once have the
 same snapshot. It is an ordinary function, neither a logic fn nor erased.
 The two arguments may be one value, so an implementation that holds a Share
-needs a proof that the two stakes differ before it validates them together
-(`perm.rules.validate-two.borrowed`).
+learns that the two stakes are equal or have a valid join
+(`perm.rules.validate-two.borrowed`, which RFC 0090 rewords), and has to show
+the snapshots equal in both cases.

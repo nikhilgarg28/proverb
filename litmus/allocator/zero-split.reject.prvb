@@ -6,7 +6,7 @@ use foundation::logical::Nat;
 use foundation::mem::Loc;
 use std::heap::Bytes;
 
-fn duplicate<a: Loc>(b: Bytes<a, 0>) -> (l: Bytes<a, 0>, x: Loc, n: Nat, r: Bytes<x, n>) {
+fn duplicate<a: Loc>(b: Bytes<a, 0>) -> (x: Loc, n: Nat, l: Bytes<a, 0>, r: Bytes<x, n>) {
     b.split_at(0) //~ error[P0312]: cannot prove
 }
 

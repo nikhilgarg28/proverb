@@ -2,16 +2,18 @@
 //~ spec: mem.stack-block
 //~ rfc: 0090
 
-use foundation::mem::{StackBlock};
-use std::alloc::{Allocator, Arena, Global, Raw};
+use foundation::mem::{STACK, StackBlock, is_pow2, pow2_is_pow2};
+use std::alloc::{Arena, Raw};
 use std::perm::Heap;
 
 fn main() -> u32 needs(Heap) {
     let mut page = StackBlock<64, 16>::new();
     using<a> &mut page as p {
-        let (k, mut arena) = Arena::new(Raw::adopt(p));
+        let power: @(is_pow2(16)) = pow2_is_pow2(4);
+        let first = Raw<a, 64>::adopt<16, {STACK}>(p);
+        let (k, mut arena) = Arena::new(first, 64, 16); //~ error[P0311]: a linear value would be discarded
         0
-    } //~ error[P0224]: `Fresh<a, 64, 16, STACK>`
+    }
 }
 
 //~ if-run: the arena would hand out bytes of a frame that has ended
