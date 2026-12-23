@@ -1,0 +1,12 @@
+//~ question: Does the left side of `&&` know its right side in the signature of a logic fn?
+//~ spec: logic.facts.flow, logic.hole
+
+logic fn sub(a: Nat, b: Nat) -> Nat needs(@(b <= a)) { a - b }
+
+logic fn result(a: Nat, b: Nat)
+    -> @(sub(a, b) === 1 && b <= a ==> b <= a) //~ error[P0312]: no fact in scope proves what this needs
+{
+    |_h| _
+}
+
+fn main() {}

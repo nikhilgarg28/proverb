@@ -55,6 +55,7 @@ mod holes;
 pub(crate) fn written_proof_hole(id: u32) -> bool {
     holes::is_written(id)
 }
+mod lifted;
 mod linear;
 mod live;
 mod restate;
@@ -319,6 +320,7 @@ impl Env {
             def.proof_sites = None;
             def.adapter = None;
             def.derived = None;
+            def.stated = vec![];
         }
         self.adts.0.freeze();
         self.adts.1.freeze();
@@ -1371,6 +1373,10 @@ pub struct LogicDef {
     /// written here and not in its body (`gen.derive.decidable-eq`).
     #[serde(skip)]
     derived: Option<Box<derived::Derived>>,
+    /// The definitions that its type names for the proofs its signature
+    /// leaves to the search ([`lifted`]).
+    #[serde(skip)]
+    stated: Vec<(String, LogicDef)>,
     /// For a fn that returns a `Prop`, `value` with the marks that a decider
     /// reads ([`deciding`]), where it needs them: in one marked
     /// `#[decidable]`, whose decider is written from it, and where the body
@@ -1393,6 +1399,26 @@ pub struct LogicDef {
 }
 
 impl LogicDef {
+    /// A proof to be found: `value`, of type `ty`, leaves `hole`.
+    fn proof(ty: c::TmTree, value: c::TmTree, hole: holes::Hole, parameters: Vec<String>) -> Self {
+        LogicDef {
+            ty,
+            value,
+            holes: vec![hole],
+            proof_sites: None,
+            adapter: None,
+            derived: None,
+            stated: vec![],
+            marked: None,
+            fuel: None,
+            elided: false,
+            opaque: true,
+            parameters,
+            recursive: false,
+            level: 0,
+        }
+    }
+
     /// `d`, this fn's definition, closed, with its equation (`logic.unfold`).
     fn with_equation(
         &self,
@@ -1645,9 +1671,10 @@ pub enum Elaborated {
     Impl(c::Impl),
     /// A logical definition with its checked equation when requested.
     Definitions(Vec<proverb_core::proof_kernel::Definition>),
-    /// A `logic fn` whose body leaves proofs to the search: a definition
-    /// once they are found, after the definitions it uses.
-    Pending(Box<Pending>),
+    /// A `logic fn` that leaves proofs to the search, after those of its
+    /// signature ([`lifted`]): each a definition once its proofs are found,
+    /// after the definitions it uses.
+    Pending(Vec<Pending>),
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
@@ -2022,13 +2049,17 @@ fn elaborate_with_reads(
             };
             // a decider written from the body reads it with its proofs found
             let decided = f.decidable == Some(t::Decidable::Body);
-            if !def.holes.is_empty() || def.fuel.is_some() || decided {
-                return Ok(Elaborated::Pending(Box::new(Pending {
+            let open = !def.holes.is_empty() || def.fuel.is_some() || decided;
+            if open || !def.stated.is_empty() {
+                let mut all = def.stated.clone();
+                all.push((name, def));
+                let pending = all.into_iter().map(|(name, def)| Pending {
                     name,
                     file: d.file,
                     node: d.node,
                     def,
-                })));
+                });
+                return Ok(Elaborated::Pending(pending.collect()));
             }
             let (opaque, derived) = (def.opaque, &def.derived);
             let lower = |t: &c::TmTree| {
@@ -3088,7 +3119,7 @@ pub(crate) fn elaborate_program_over(
                 }
                 p.definitions.extend(ds);
             }
-            Elaborated::Pending(def) => pending.push(*def),
+            Elaborated::Pending(defs) => pending.extend(defs),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Nothing => {}
@@ -3956,7 +3987,7 @@ fn logical_cycles(
         path.pop();
     }
     if let [i] = path.as_slice() {
-        let path = defs[*i].0;
+        let path = lifted::stated_by(defs[*i].0).unwrap_or(defs[*i].0);
         let name = path.rsplit("::").next().unwrap_or(path);
         let mut result = env.logic_fns.get(path).map(|d| &d.ty);
         while let Some(c::TmTree::Pi { body, .. }) = result {
@@ -12555,7 +12586,34 @@ impl<'a> Body<'a> {
     }
 
     fn logic_with_openings(&mut self, e: &t::Expr) -> R<(c::TmTree, Vec<opening::Opening>)> {
-        self.read_logic(|tys, s| tys.term(e, s))
+        let (t, openings) = self.read_logic(|tys, s| tys.term(e, s))?;
+        let t = match self.tys.d.ty(e.ty) {
+            t::Ty::Prop => self.lift_proofs(e.node, t)?,
+            _ => t,
+        };
+        Ok((t, openings))
+    }
+
+    /// The proposition `p` of the statement that starts here, with a fact
+    /// before the statement for each proof under a variable of `p`
+    /// ([`lifted`]).
+    fn lift_proofs(&mut self, node: t::NodeId, p: c::TmTree) -> R<c::TmTree> {
+        if !decision::has_hole(&p) {
+            return Ok(p);
+        }
+        let name = |id: u32, others: usize| format!("$need{id}.{others}");
+        let Some((p, proofs)) = lifted::Lift::new(&name, &c::tree::var).run(&p) else {
+            return unsupported(node, "a proof under this form of a proposition");
+        };
+        for proof in proofs {
+            // it stands before the proposition: its current values are
+            // numbered again, for where it stands
+            let mut ids = BTreeMap::new();
+            let ty = self.renumber_now(&proof.ty, &mut ids);
+            let value = self.renumber_now(&proof.value, &mut ids);
+            self.let_fact(proof.name, &ty, &value);
+        }
+        Ok(p)
     }
 
     /// The term `read` gives for the logic of this body, where it stands.

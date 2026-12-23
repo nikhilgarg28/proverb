@@ -201,11 +201,12 @@ pub(super) fn decider_name(path: &str) -> String {
     format!("{path}.decide")
 }
 
-/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`.
+/// `path` as a message shows it: the decider of `f` as `decide!(f(..))`, and
+/// a proof in the signature of `f` as `f`.
 pub(super) fn shown(path: &str) -> String {
     match path.strip_suffix(".decide") {
         Some(f) => format!("decide!({f}(..))"),
-        None => path.to_string(),
+        None => super::lifted::stated_by(path).unwrap_or(path).to_string(),
     }
 }
 

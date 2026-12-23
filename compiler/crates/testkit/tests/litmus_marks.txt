@@ -394,6 +394,8 @@ logic-facts/implicit-call-proofs-scope-variant-2.reject.prvb:11 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-3.reject.prvb:11 P0312: reported
 logic-facts/implicit-call-proofs-scope-variant-5.reject.prvb:11 P0312: reported
 logic-facts/late-captures-shadowing-variant-2.reject.prvb:4 P0200: reported
+logic-facts/left-side-in-a-body.reject.prvb:7 P0312: reported
+logic-facts/left-side-in-a-signature.reject.prvb:7 P0312: reported
 logic-facts/left-side-leaves-a-proof.reject.prvb:7 P0312: reported
 logic-facts/mixed-proof-blocks-variant-10.reject.prvb:5 P0312: reported
 logic-facts/mixed-proof-blocks-variant-11.reject.prvb:5 P0312: reported
@@ -410,6 +412,7 @@ logic-facts/repeated-joins-private-variant-3.reject.prvb:4 P0200: reported
 logic-facts/repeated-joins-private-variant-4.reject.prvb:4 P0312: reported
 logic-facts/repeated-joins-private.reject.prvb:4 P0312: reported
 logic-facts/return-guarantees-inner-blocks-variant-2.reject.prvb:9 P0312: reported
+logic-facts/right-side-of-a-fact.reject.prvb:7 P0312: reported
 logic-facts/shared-proof-statements-stale-variant-2.reject.prvb:5 P0200: reported
 logic-facts/shared-proof-statements-stale-variant-3.reject.prvb:5 P0312: reported
 logic-facts/shared-proof-statements-stale-variant-4.reject.prvb:5 P0312: reported

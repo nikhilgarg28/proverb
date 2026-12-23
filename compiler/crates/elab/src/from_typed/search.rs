@@ -1041,6 +1041,14 @@ fn split_fact(
         let (a, b) = (a.clone(), b.clone());
         let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
         split_fact(k, st, part("And.left"), a.clone(), out);
+        // `a && b` whose right side relies on the left is `And a (a -> b)`
+        if let c::TmTree::Pi { domain, body } = &b
+            && **domain == a
+        {
+            let left = part("And.left");
+            let right = super::holes::instantiate(body, &left);
+            split_fact(k, st, apps(part("And.right"), [left]), right, out);
+        }
         split_fact(k, st, part("And.right"), b.clone(), out);
     }
     // `b` known `true` (or `false`) is also the equation `b === true`,
@@ -3221,13 +3229,7 @@ fn forward_facts(
         let c::TmTree::Pi { domain, body } = t else {
             continue;
         };
-        let Some(q) = super::holes::unshift(body, 1) else {
-            continue;
-        };
-        if q == konst("False")
-            || known.iter().any(|(_, u)| *u == q)
-            || added.iter().any(|(_, u)| *u == q)
-        {
+        if **body == konst("False") {
             continue;
         }
         let premise = known
@@ -3238,6 +3240,11 @@ fn forward_facts(
         let Some(p) = premise else {
             continue;
         };
+        // `q` may rely on `p`, as in `i < len(l) ==> l[i] === 0`
+        let q = super::holes::instantiate(body, &p);
+        if known.iter().any(|(_, u)| *u == q) || added.iter().any(|(_, u)| *u == q) {
+            continue;
+        }
         if proof_domain(k, st, l, domain) {
             added.push((apps(h.clone(), [p]), q));
         }

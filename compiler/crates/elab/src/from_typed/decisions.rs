@@ -343,7 +343,8 @@ impl Reader<'_, '_> {
             Form::After(after, a, b) => {
                 let a = self.read(a, left, open)?;
                 let x = open.name();
-                let b = self.read(&under(b, &x)?, right, open)?;
+                let given = || a.goal(after.at(), &var(&x));
+                let b = self.read(&under(b, &x, given), right, open)?;
                 Decision::after(after, a, &x, b)
             }
             Form::Let(ty, value, body) => {
@@ -376,16 +377,16 @@ impl Reader<'_, '_> {
     }
 }
 
-/// The right side of a connective under what the left leaves it to know: the
-/// body `b` of a function of the left side's `bool`, which gives it that as
-/// `x`, or does not use it.
-fn under(b: &Tm, x: &str) -> Option<Tm> {
-    match b {
-        Tm::LetE { value, body, .. } if unshift(value, 1).is_none() => {
-            unshift(&instantiate(body, &var(x)), 1)
-        }
-        _ => unshift(b, 1),
-    }
+/// The right side of a connective under what the left leaves it to know, `x`:
+/// the body `b` of a function of what the left side's `bool` is. It gives the
+/// right side that as `x`, and a proof in it may use the `bool` itself, which
+/// `given` proves from `x`.
+fn under(b: &Tm, x: &str, given: impl Fn() -> Tm) -> Tm {
+    let b = match b {
+        Tm::LetE { value, body, .. } if unshift(value, 1).is_none() => instantiate(body, &var(x)),
+        _ => b.clone(),
+    };
+    unshift(&b, 1).unwrap_or_else(|| instantiate(&b, &given()))
 }
 
 #[cfg(test)]

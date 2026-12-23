@@ -77,6 +77,8 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
+    /// How many proofs the terms lowered so far leave to the search.
+    asked: u32,
     proof_sites: Vec<super::ProofSite>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
@@ -126,6 +128,15 @@ pub(super) struct Scope<'s> {
     /// proposition over the binders before it, which a `rewrite` moves as
     /// it moves a named one.
     unnamed: Vec<(usize, c::TmTree)>,
+}
+
+/// The proofs a scope has left to the search at one point
+/// ([`Scope::proofs`]).
+struct Proofs {
+    asked: u32,
+    holes: usize,
+    next_id: Option<u32>,
+    prerequisites: usize,
 }
 
 /// `rewrite t => u by h` in force: the binder depth it stands at, and
@@ -416,6 +427,7 @@ impl<'s> Scope<'s> {
             recursive: false,
             ih: vec![],
             next_id: None,
+            asked: 0,
             holes: None,
             proof_sites: vec![],
             interface: None,
@@ -494,6 +506,29 @@ impl<'s> Scope<'s> {
     /// Drop the components bound since there were `n` binders.
     pub(super) fn leave_components(&mut self, n: usize) {
         self.binders.truncate(n);
+    }
+
+    /// The proofs left to the search so far.
+    fn proofs(&self) -> Proofs {
+        Proofs {
+            asked: self.asked,
+            holes: self.holes.as_ref().map_or(0, Vec::len),
+            next_id: self.next_id,
+            prerequisites: self.prerequisites.as_ref().map_or(0, Vec::len),
+        }
+    }
+
+    /// Forgets the proofs left since `before`, with the terms that left
+    /// them: a term is lowered again under a fact.
+    fn drop_proofs_after(&mut self, before: Proofs) {
+        self.asked = before.asked;
+        self.next_id = before.next_id;
+        if let Some(holes) = &mut self.holes {
+            holes.truncate(before.holes);
+        }
+        if let Some(needs) = &mut self.prerequisites {
+            needs.truncate(before.prerequisites);
+        }
     }
 
     fn under<T>(&mut self, b: Option<t::LocalId>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -4013,6 +4048,7 @@ impl Types<'_> {
         procedure: Option<t::Procedure>,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        s.asked += 1;
         let Some(holes) = &mut s.holes else {
             // In a run-time body, a proof is a hole the checker's fill
             // pass gives the search, with the term it stands in; one under
@@ -6629,6 +6665,16 @@ impl Types<'_> {
             s.interface = member.map(str::to_string);
             s
         };
+        // A part of the signature. Its proofs are definitions of their own,
+        // which a member's type, a field of its trait's interface, cannot
+        // name.
+        let part_scope = || {
+            let mut s = new_scope();
+            s.holes = member.is_none().then(Vec::new);
+            s
+        };
+        let path = self.d.path_of(self.d.path);
+        let mut signature = super::lifted::Signature::new(node, path, &binders);
         if !f.gives.is_empty() {
             return unsupported(node, "a logic fn with `gives`");
         }
@@ -6653,7 +6699,7 @@ impl Types<'_> {
             .chain(f.params.iter().map(|q| q.local))
         {
             let l = self.d_fn_local(node, x)?;
-            let mut scope = new_scope();
+            let mut scope = part_scope();
             // a proof parameter's type is its proposition
             let d = self.under_all(&locals, &mut scope, |s| {
                 let result = match self.d.ty(l.ty) {
@@ -6670,18 +6716,22 @@ impl Types<'_> {
             // A model type may read the binders before it, as an indexed
             // member does (`ModelOf<Self::Inside<{k}>>`).
             let d = self.over_binders(node, f, &locals, d)?;
+            let d = signature.part(d, scope.holes.take())?;
+            signature.parameter(l.name, d.clone());
             domains.push(d);
             locals.push(x);
         }
         // Each `needs` a proof binder after the parameters, its
         // proposition over them and the proofs before it (`fn.contract`).
         for n in &f.needs {
-            let mut scope = new_scope();
+            let mut scope = part_scope();
             let r#type = self.under_all(&locals, &mut scope, |s| {
                 let result = self.entry_type(node, n.ty, s);
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
+            let r#type = signature.part(r#type, scope.holes.take())?;
+            signature.parameter(self.d_fn_local(node, n.local)?.name, r#type.clone());
             domains.push(r#type);
             locals.push(n.local);
         }
@@ -6690,23 +6740,23 @@ impl Types<'_> {
         let mut return_openings = vec![];
         let ret = match self.d.ty(f.ret) {
             t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
-                let mut scope = new_scope();
+                let mut scope = part_scope();
                 if !with_body && member.is_none() {
                     scope.width_predecessor = Some(t_::var(super::PRED));
                 }
 
-                self.under_all(&locals, &mut scope, |s| {
+                let ret = self.under_all(&locals, &mut scope, |s| {
                     let ty = self.entry_type(node, f.ret, s)?;
                     return_openings = std::mem::take(&mut s.openings);
                     Ok(ty)
-                })?
+                })?;
+                signature.part(ret, scope.holes.take())?
             }
             _ => {
                 let ret = self.logical_type(node, f.ret)?;
                 self.over_binders(node, f, &locals, ret)?
             }
         };
-        let path = self.d.path_of(self.d.path);
         if with_body && let Some(calls) = self.env.law_calls.get(path) {
             let props = domains.iter().chain([&ret]);
             let sites = opened.iter_mut().chain([&mut return_openings]);
@@ -6913,6 +6963,7 @@ impl Types<'_> {
                 internal: false,
             });
         }
+        let stated = signature.finish();
         let mut parameters: Vec<String> = binders.into_iter().map(|(x, _)| x).collect();
         for x in &locals {
             parameters.push(self.d_fn_local(node, *x)?.name);
@@ -6921,6 +6972,7 @@ impl Types<'_> {
             proof_sites,
             adapter,
             derived: derived.map(Box::new),
+            stated,
             marked: marked.map(Box::new),
             ty,
             value,
@@ -7171,15 +7223,13 @@ impl Types<'_> {
                     return unsupported(node, "an operator with this many operands");
                 }
                 let a = at(s, 0, Sort::Prop)?;
-                let holes = s.holes.as_ref().map(Vec::len);
+                let before = s.proofs();
                 let b = at(s, 1, Sort::Prop)?;
                 let name = if op == O::And { "And" } else { "Or" };
-                if s.holes.as_ref().map(Vec::len) == holes {
+                if s.asked == before.asked {
                     t_::apps(t_::c(name, &[]), [a, b])
                 } else {
-                    if let (Some(hs), Some(n)) = (&mut s.holes, holes) {
-                        hs.truncate(n);
-                    }
+                    s.drop_proofs_after(before);
                     let b = s.under(None, |s| at(s, 1, Sort::Prop))?;
                     let fact = match op {
                         O::And => a.clone(),
