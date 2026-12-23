@@ -845,6 +845,19 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Local(local),
             });
         }
+        // the key of a `using` block of a type that is not opaque
+        if let Kind::ScopeKey(id) = self.view.kind(part) {
+            let Some(&local) = self.scope_keys.get(&id) else {
+                return unsupported(at, "a scope's key before its block");
+            };
+            let ty = self.locals[local.0 as usize].ty;
+            return Ok(t::Expr {
+                node: t::NodeId(id),
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
         let decl = match self.view.kind(part) {
             Kind::Numeral(n) => {
                 let ty = self.intern(t::Ty::Nat);
@@ -1076,8 +1089,9 @@ impl<'a> Emit<'a> {
             }
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
-            Kind::Associated(item, member, l) => {
+            Kind::Associated(item, member, l, own) => {
                 let parts = self.view.list(l).to_vec();
+                let index_args = self.view.list(own).to_vec();
                 // Parameters in a substituted signature belong to the
                 // callee, not to this implementation.
                 let own = if args.is_none() { self.owner } else { None };
@@ -1095,14 +1109,27 @@ impl<'a> Emit<'a> {
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                // its own index arguments (`gen.assoc`); one this stage
+                // does not know leaves them all to elaboration, which reads
+                // them from the written value
+                let mut indices = Vec::with_capacity(index_args.len());
+                if args.is_none()
+                    && index_args
+                        .iter()
+                        .all(|&o| !matches!(self.view.kind(o), Kind::Unknown | Kind::Error))
+                {
+                    for o in index_args {
+                        indices.push(self.index_arg(at, o)?);
+                    }
+                }
                 t::Ty::Assoc {
                     r#trait: self.path(item_path(self.resolved, self.sigs, item)),
                     name,
                     args: self.ty_list_in(at, &parts, args)?,
-                    indices: Vec::new(),
+                    indices,
                 }
             }
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+            Kind::ScopedIndex(..) | Kind::ScopeKey(_) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
             Kind::Any(..)
@@ -1285,7 +1312,7 @@ impl<'a> Emit<'a> {
             Kind::Param(i) => self.generics.get(i as usize).is_some_and(|g| g.copy),
             Kind::Associated(..) if self.projected_copy.contains(&ty) => true,
             // an abstract associated type declared `type Out: Copy`
-            Kind::Associated(tr, token, _) => self
+            Kind::Associated(tr, token, ..) => self
                 .sigs
                 .traits
                 .get(&tr)
@@ -2095,7 +2122,7 @@ impl<'a> Emit<'a> {
         // is a member of its trait at its receiver and arguments
         let mut bindings = Vec::new();
         for q in self.equalities {
-            let Kind::Associated(item, member, l) = self.view.kind(q.projection) else {
+            let Kind::Associated(item, member, l, _) = self.view.kind(q.projection) else {
                 continue;
             };
             let parts = self.view.list(l);
@@ -3305,7 +3332,7 @@ impl<'a> Emit<'a> {
         // Structural models and snapshots have the variants of their
         // runtime enum (`types.logical.snapshot`).
         let carrier = match self.view.kind(ty) {
-            Kind::Associated(tr, _, args) if Some(tr) == self.sigs.model_trait => {
+            Kind::Associated(tr, _, args, _) if Some(tr) == self.sigs.model_trait => {
                 self.view.list(args)[0]
             }
             Kind::Std(Std::Snap, args) => self.view.list(args)[0],
