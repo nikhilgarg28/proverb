@@ -423,6 +423,24 @@ impl Kernel {
             .retain(|(t, v, _), u| ok(t) && kept[v.0 as usize] && ok(u));
     }
 
+    /// Whether `e` stands under binders and mentions none of them. A
+    /// judgement reads the context only where its term names a binder, so
+    /// what holds of such a term is what holds in the empty context.
+    fn ignores(&self, context: &Context, e: Id) -> bool {
+        !context.entries.is_empty() && self.binders(e) == 0
+    }
+    /// `judge` in the empty context, for terms that ignore this one: its
+    /// answer is remembered once for every place they stand in.
+    fn outside<T>(
+        &mut self,
+        context: &mut Context,
+        judge: impl FnOnce(&mut Self, &mut Context) -> Result<T>,
+    ) -> Result<T> {
+        let mut empty = Context::default();
+        let judged = judge(self, &mut empty);
+        context.mismatched_let = empty.mismatched_let.or(context.mismatched_let);
+        judged
+    }
     fn bind(&mut self, context: &mut Context, domain: Id) {
         self.bind_entry(context, domain, None);
     }
@@ -908,7 +926,7 @@ impl Kernel {
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         // Under a `let`, a term that mentions a binder may reduce by
         // unfolding it.
-        let scope = if self.is_contextual(e) || (context.lets > 0 && self.binders(e) > 0) {
+        let scope = if self.binders(e) > 0 && (self.is_contextual(e) || context.lets > 0) {
             context.id()
         } else {
             ContextId::default()
@@ -1419,6 +1437,9 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        if self.ignores(context, e) {
+            return self.outside(context, |k, empty| k.infer(empty, e));
+        }
         let key = (context.id(), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1620,6 +1641,9 @@ impl Kernel {
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
+        }
+        if self.ignores(context, a) && self.ignores(context, b) {
+            return self.outside(context, |k, empty| k.equal(empty, a, b));
         }
         let key = (context.id(), a, b, self.preserve_definitions);
         if let Some(&same) = self.compared.get(&key) {
@@ -3534,6 +3558,61 @@ mod let_tests {
             let same = k.equal(&mut Context::default(), named, five).unwrap();
             assert_eq!(same, expected);
         }
+    }
+
+    /// A term that names no binder has one type, one normal form and one
+    /// answer to each comparison, asked for once whatever it stands under.
+    #[test]
+    fn a_closed_term_is_judged_once_for_every_context() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let bool_ = k.constant("Bool");
+        let five = k.mk_nat(5u32.into());
+        let x = k.intern(Node::Bound(0));
+        let same = k.intern(Node::Lam(nat, x));
+        let call = k.app(same, five);
+        let asked = |k: &Kernel| (k.inferred.len(), k.compared.len(), k.normalized.len());
+
+        let empty = &mut Context::default();
+        assert_eq!(k.infer(empty, call).unwrap(), nat);
+        assert!(k.equal(empty, call, five).unwrap());
+        assert!(!k.equal(empty, call, nat).unwrap());
+        let once = asked(&k);
+        for (ty, value) in [(nat, None), (nat, Some(five)), (bool_, None)] {
+            let mut context = Context::default();
+            k.bind_entry(&mut context, ty, value);
+            assert_eq!(k.infer(&mut context, call).unwrap(), nat);
+            assert!(k.equal(&mut context, call, five).unwrap());
+            assert!(!k.equal(&mut context, call, nat).unwrap());
+            assert_eq!(asked(&k), once);
+        }
+    }
+
+    /// The `let` that fails is told from the rest of a definition also where
+    /// it names none of the binders it stands under.
+    #[test]
+    fn a_failed_let_that_names_no_binder_is_reported() {
+        let wrong = let_(c("Nat"), c("Bool.true"), b(0));
+        let definition = Definition {
+            name: "f".into(),
+            r#type: Term::Pi {
+                domain: Box::new(c("Nat")),
+                body: Box::new(c("Nat")),
+            },
+            value: Term::Lam {
+                domain: Box::new(c("Nat")),
+                body: Box::new(Term::App {
+                    r#fn: Box::new(c("Nat.succ")),
+                    arg: Box::new(wrong.clone()),
+                }),
+            },
+            opaque_body: false,
+        };
+        let mut binding = None;
+        Kernel::default()
+            .admit_located(&Arc::new(definition), &mut binding)
+            .unwrap_err();
+        assert_eq!(binding, Some(FailedBinding::Nested(Box::new(wrong))));
     }
 
     /// `let T: Type = Nat; let x: T = 5; x`: the value of `T` is unfolded
