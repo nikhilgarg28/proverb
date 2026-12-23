@@ -1,5 +1,5 @@
 //~ question: May a block be left by `return` while its permission is used up?
-//~ spec: ops.using.deed
+//~ spec: ops.using.deed, elab.hold
 //~ rfc: 0109
 
 use std::lifetime::Scope;

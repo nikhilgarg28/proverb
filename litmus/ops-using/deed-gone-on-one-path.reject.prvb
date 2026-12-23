@@ -1,5 +1,5 @@
 //~ question: Is it enough that one of two paths holds the permission where they meet?
-//~ spec: ops.using.deed, values.open.join
+//~ spec: ops.using.deed, values.open.join, core.ctx.content, core.check.hold.exit
 //~ rfc: 0109
 
 use std::lifetime::Scope;

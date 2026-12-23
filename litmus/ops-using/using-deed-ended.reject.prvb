@@ -1,5 +1,5 @@
 //~ question: May a block end when its body used the permission up?
-//~ spec: ops.using.deed
+//~ spec: ops.using.deed, core.check.release
 //~ rfc: 0109
 
 use std::lifetime::{Alive, Lend, Lifetime};

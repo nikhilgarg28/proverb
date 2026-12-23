@@ -1,5 +1,5 @@
 //~ question: Is a permission of the same type enough, though it is not the one `enter` gave?
-//~ spec: ops.using.deed
+//~ spec: ops.using.deed, core.sound.trusted
 //~ rfc: 0109
 
 use std::lifetime::Scope;

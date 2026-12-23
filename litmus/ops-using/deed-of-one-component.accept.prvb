@@ -1,5 +1,5 @@
 //~ question: May the permission of one place of a head of two be used up and received again?
-//~ spec: ops.using.deed, ops.using.head
+//~ spec: ops.using.deed, ops.using.head, core.check.enter.tuple, perm.tuple
 //~ rfc: 0109
 
 use std::lifetime::{Alive, Lend, Lifetime};
