@@ -35,7 +35,7 @@ pub(crate) fn preparation_error(
                 "declared with a pending body `{ .. }`",
             )
             .help("use `proverb check` to check the declaration, or avoid this call when building");
-            pipeline::diagnostic(&loaded.files[file], &diagnostic, options.json);
+            pipeline::report(&loaded.files, [(file, &diagnostic)], options.json);
             return Failure::reported();
         }
     }
@@ -264,7 +264,8 @@ pub(crate) fn chapter13_rejection(
     });
     match result {
         Ok((file, diagnostic)) => {
-            pipeline::diagnostic(&loaded.files[file as usize], &diagnostic, options.json);
+            let at = file as usize;
+            pipeline::report(&loaded.files, [(at, &diagnostic)], options.json);
             Failure::reported()
         }
         Err(failure) => failure.into(),
@@ -285,14 +286,13 @@ pub(crate) fn finish_chapter13_check(
         &source.origins,
         &|file, node| loaded.files[file as usize].span_of(node),
     );
-    for (file, d) in &warnings {
-        crate::pipeline::diagnostic(&loaded.files[*file as usize], d, options.json);
+    let warnings = warnings.iter().map(|(file, d)| (*file as usize, d));
+    let warnings = pipeline::report(&loaded.files, warnings, options.json);
+    if warnings > 0 && !options.json {
+        eprintln!("{}", crate::warning_count(warnings));
     }
-    if !warnings.is_empty() && !options.json {
-        eprintln!("{}", crate::warning_count(warnings.len()));
-    }
-    if options.deny_warnings && !warnings.is_empty() {
-        eprintln!("{}", crate::denied_warnings(warnings.len()));
+    if options.deny_warnings && warnings > 0 {
+        eprintln!("{}", crate::denied_warnings(warnings));
         return Err(Failure::reported());
     }
     // a build binds each import to its C symbol (`emit`); a test build
@@ -306,7 +306,7 @@ pub(crate) fn finish_chapter13_check(
             span,
             "trusted declaration",
         );
-        pipeline::diagnostic(&loaded.files[file], &d, options.json);
+        pipeline::report(&loaded.files, [(file, &d)], options.json);
         return Err(Failure::reported());
     }
     Ok(())
@@ -357,9 +357,8 @@ fn build(
             })
             .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
         if !errors.is_empty() {
-            for (file, d) in &errors {
-                pipeline::diagnostic(&loaded.files[*file], d, options.json);
-            }
+            let errors = errors.iter().map(|(file, d)| (*file, d));
+            pipeline::report(&loaded.files, errors, options.json);
             return Err(Failure::reported());
         }
     }

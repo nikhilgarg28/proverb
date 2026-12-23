@@ -215,6 +215,14 @@ pub struct File {
 }
 
 impl File {
+    /// The file as a pass that rewrites it copies tokens from it.
+    pub fn input(&self, id: FileId) -> proverb_syntax::expansion::Input<'_> {
+        proverb_syntax::expansion::Input {
+            text: &self.text,
+            file: id.0,
+        }
+    }
+
     /// The file as diagnostics show it: the written text only, with
     /// generated places shown where they come from.
     pub fn source(&self) -> proverb_syntax::Source<'_> {
@@ -695,21 +703,27 @@ impl World {
                 // The library prefix is frozen before client expansion.
                 if source.standard {
                     use proverb_syntax::{Kind as K, expansion};
+                    let file = world.files.len() as u32;
                     while syntax.tree.all().any(|n| n.kind() == K::ClosureType) {
+                        let input = expansion::Input { text: &text, file };
                         let edits = syntax
                             .tree
                             .all()
                             .filter(|n| n.kind() == K::FnItem && n.child(K::Logic).is_none())
                             .filter_map(|n| {
-                                expansion::closure_parameter(&syntax.tree, n, &text, |a, b| {
+                                expansion::closure_parameter(&syntax.tree, n, &input, |a, b| {
                                     a.text(&text) == b.text(&text)
                                 })
                             })
                             .collect();
-                        let expanded = text.edit_string(|text| {
-                            expansion::expand_expressions(&mut syntax, text, edits, |_, _| {})
-                        });
-                        if !expanded {
+                        let remap = |_: &[u32], _: &dyn Fn(u32) -> u32| {};
+                        if !expansion::expand_expressions(
+                            &mut syntax,
+                            &mut text,
+                            file,
+                            edits,
+                            remap,
+                        ) {
                             break;
                         }
                     }

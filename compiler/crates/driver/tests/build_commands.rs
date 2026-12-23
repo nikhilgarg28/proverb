@@ -8623,6 +8623,59 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     child.wait().unwrap();
 }
 
+/// A mistake in a closure is shown where the file has it after every edit,
+/// also when the edit keeps the expansion, or changes only white space that
+/// the expanded text does not have.
+#[test]
+fn chapter13_live_callbacks_report_the_places_of_the_edited_file() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"places\"\n");
+    let file = |edited: &str, closure: &str| {
+        format!(
+            "fn edited(n: u32) -> u32 {{ {edited} }}
+             fn apply(f: |u32| -> u32) -> u32 {{ f(2u32) }}
+             fn wrong(n: u32) -> u32 {{
+                 let f = [n] |x: u32| x.wrapping_add(n);
+                 {closure}
+             }}
+             fn last() -> u32 {{ let _n = edited(wrong(1u32)); 'l' }}"
+        )
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let (kept, new) = ((1, 0), (0, 1));
+    let closure = "apply([n, f] |x| { let _x = x; f(n) == 2u32 })";
+    let spaced = "apply([n, f] |x| {\n\n let _x = x;   f(n) == 2u32 })";
+    for (edited, closure, expansions) in [
+        ("n", closure, new),
+        ("n.wrapping_add(1u32)", closure, kept),
+        ("let m = n;\n\n m", closure, kept),
+        ("let m = n;\n\n m", spaced, new),
+        ("n", spaced, kept),
+        ("n", closure, new),
+    ] {
+        let text = file(edited, closure);
+        w.write("src/lib.prvb", &text);
+        let (events, done) = request();
+        assert_eq!(done["success"], false);
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "callback-expansion");
+        assert_eq!(counts, [expansions], "{edited}: {closure}");
+        let places: Vec<_> = (events.iter())
+            .filter_map(|e| e["primary"].as_object())
+            .map(|at| {
+                let [start, end] = ["start", "end"].map(|k| at[k].as_u64().unwrap() as usize);
+                (&text[start..end], start)
+            })
+            .collect();
+        let at = |part| (part, text.find(part).unwrap());
+        assert_eq!(places, [at("f(n) == 2u32"), at("'l'")], "{events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// A function that is added, removed, renamed or moved leaves the results
 /// of every other one, unless it calls one of those.
 #[test]

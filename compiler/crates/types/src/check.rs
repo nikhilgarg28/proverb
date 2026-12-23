@@ -28,7 +28,7 @@ pub(crate) use by::operation;
 pub(crate) use patterns::{ConstValue, const_value, literal_initializer};
 use proverb_resolve::names::Standing;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
-use proverb_syntax::diag::{Edit, Help};
+use proverb_syntax::diag::{Edit, Help, Invented};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
 /// Own generic arguments, excluding arguments of the receiver or trait.
@@ -1902,6 +1902,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn show(&mut self, t: Ty) -> String {
         let t = self.zonk(t);
         self.show_zonked(t)
+    }
+
+    fn show_bound(&mut self, bound: &TraitApplication) -> String {
+        let args: Vec<String> = bound.arguments.iter().map(|t| self.show(*t)).collect();
+        let world = &self.cx.reader.resolved().world;
+        crate::show_bound(world, bound.interface, &args)
+    }
+
+    /// The callee of a call through a closure parameter: what the program
+    /// calls, and where its type is written. Expansion has made the
+    /// parameter's type generic, and the call one of an interface's method.
+    fn closure_callee(&self, receiver: Option<(Ty, Node<'r>)>) -> Option<(&'r str, Span)> {
+        let (ty, callee) = receiver?;
+        let Kind::Param(i) = self.kind(ty) else {
+            return None;
+        };
+        let generic = self.f.generics.get(i as usize)?;
+        Invented::spelled(&generic.name).then(|| {
+            let name = callee.text(self.cx.reader.text(self.file));
+            (name, self.cx.reader.node(self.file, generic.decl).span())
+        })
+    }
+
+    /// How many of a call's arguments expansion has added, such as the
+    /// places that a closure borrows. They have no place of their own in the
+    /// program: each stands where the argument before it does, or the `(`.
+    fn added_arguments(&self, call: Node<'r>, args: &[Node<'r>]) -> usize {
+        let map = self.cx.reader.text(self.file).map();
+        let Some((map, list)) = map.zip(call.child(K::Args)) else {
+            return 0;
+        };
+        let mut last = map.shown(list.span()).start;
+        let mut added = 0;
+        for arg in args {
+            let at = map.shown(arg.span()).start;
+            added += usize::from(at <= last);
+            last = last.max(at);
+        }
+        added
     }
 
     fn show_zonked(&self, t: Ty) -> String {
@@ -4612,24 +4651,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             F::Bound(i) => {
                 let b = &required[i];
                 let ty = self.show(b.receiver);
-                let name = self
-                    .cx
-                    .reader
-                    .resolved()
-                    .world
-                    .item(b.interface)
-                    .name
-                    .clone();
-                let args = b
-                    .arguments
-                    .iter()
-                    .map(|t| self.show(*t))
-                    .collect::<Vec<_>>();
-                let bound = if args.is_empty() {
-                    name
-                } else {
-                    format!("{name}<{}>", args.join(", "))
-                };
+                let bound = self.show_bound(b);
                 (format!("`{ty}` does not satisfy `{bound}` required by `{}`",callee.name),
                     format!("missing `{ty}: {bound}`"), format!("the signature requires `{ty}: {bound}`"),
                     "provide an applicable implementation, or declare the required bound on the caller's type parameter".into(),
@@ -8686,26 +8708,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.call_values.insert(n.index(), values.clone());
         }
+        let closure = self.closure_callee(receiver);
+        let (called, declared, declared_in) = closure
+            .map_or((f.name.as_str(), f.name_span, f.file), |(name, at)| {
+                (name, at, self.file)
+            });
         for p in &f.params {
             let ty = self.tys.subst(p.ty, &targs);
             let ty = self.tys.subst_values(ty, &values);
-            params.push((&p.name, p.mode, ty, p.span, f.file));
+            params.push(match closure {
+                // a closure type's parameters have no names
+                Some(_) => ("", p.mode, ty, declared, declared_in),
+                None => (&p.name, p.mode, ty, p.span, f.file),
+            });
         }
         if args.len() != params.len() {
-            let given = args.len();
+            let added = self.added_arguments(n, args);
+            let given = args.len() - added;
+            let takes = params.len().saturating_sub(added);
             let d = Diagnostic::new(
                 codes::WRONG_COUNT,
                 format!(
-                    "`{}` takes {} argument{}, and {given} {} given",
-                    f.name,
-                    params.len(),
-                    if params.len() == 1 { "" } else { "s" },
+                    "`{called}` takes {takes} argument{}, and {given} {} given",
+                    if takes == 1 { "" } else { "s" },
                     if given == 1 { "is" } else { "are" }
                 ),
                 n.child(K::Args).map_or(at.span(), |a| a.span()),
                 format!("{given} given"),
             );
-            let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+            let d = self.point(d, declared_in, declared, "declared here".to_string());
             self.report(d);
         }
         for (&argument, &(name, mode, ty, span, file)) in args.iter().zip(&params) {
@@ -8724,7 +8755,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }),
                 );
             } else {
-                self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
+                self.check_parameter_argument(argument, called, (name, mode, ty, span, file));
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
@@ -11889,20 +11920,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (message, i) = match failure {
             F::Bound(k) => {
                 let (i, b) = &required[k];
-                let name = self
-                    .cx
-                    .reader
-                    .resolved()
-                    .world
-                    .item(b.interface)
-                    .name
-                    .clone();
-                let args: Vec<String> = b.arguments.iter().map(|t| self.show(*t)).collect();
-                let bound = if args.is_empty() {
-                    name
-                } else {
-                    format!("{name}<{}>", args.join(", "))
-                };
+                let bound = self.show_bound(b);
                 let ty = self.show(witnesses[*i]);
                 (format!("`{ty}` does not implement `{bound}`"), *i)
             }

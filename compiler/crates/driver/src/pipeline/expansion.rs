@@ -3,7 +3,7 @@
 use super::{Options, ResolverInputs, Timings, callbacks};
 use crate::pipeline::{Failure, Result};
 use crate::testing::ReportWrapper;
-use proverb_syntax::{Kind, Node, Parsed, SourceText};
+use proverb_syntax::{Kind, Node, Parsed, SourceText, Span};
 use std::collections::{HashMap, HashSet};
 
 mod splice;
@@ -308,10 +308,11 @@ impl Expansion {
         let grown = i64::try_from(new_text.len()).ok()? - i64::try_from(old_text.len()).ok()?;
         let end = usize::try_from(i64::try_from(edit.end).ok()? + grown).ok()?;
         let place = |at: usize| usize::try_from(i64::try_from(at).ok()? + by).ok();
-        let text = to_text.splice(
+        let text = to_text.splice_rewritten(
             &to.tree,
             place(edit.start)?..place(edit.end)?,
             new_text.slice(edit.start..end)?,
+            new_text,
         )?;
         if body.is_some() || token.is_some() {
             let (tree, token) = match token {
@@ -508,16 +509,22 @@ impl Expansion {
 
 /// The text and the declarations of an expanded file up to `end`, and then
 /// its generated items in the order of their texts. An expansion that
-/// follows an edit adds these in another order.
+/// follows an edit adds these in another order. Each node is shown at the
+/// same place of the source, and so is each invented name.
 fn outline<'a>(parsed: &Parsed, text: &'a SourceText, end: u32) -> impl PartialEq + 'a {
+    let map = text.map();
     let declaration = |item: Node<'_>| {
         let span = item.span();
+        let shown = |span: Span| map.map(|m| m.shown(span)).map(|s| (s.start, s.end));
         let nodes = item.subtree().map(|n| {
             let (at, len) = (n.span().start - span.start, n.subtree().size_hint().0);
-            (n.kind() as u16, at, n.span().end - span.start, len)
+            let end = n.span().end - span.start;
+            (n.kind() as u16, at, end, len, shown(n.span()))
         });
+        let names = map.map_or(&[][..], |m| m.names_in(span)).iter();
+        let names = names.map(|n| (n.at.start - span.start, n.from.start, n.from.end));
         let text = &text[span.start as usize..span.end as usize];
-        (text, nodes.collect::<Vec<_>>())
+        (text, nodes.collect::<Vec<_>>(), names.collect::<Vec<_>>())
     };
     let items = parsed.tree.root().children();
     let (source, generated): (Vec<_>, Vec<_>) = items.partition(|n| n.span().start < end);

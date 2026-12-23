@@ -1,0 +1,9 @@
+mod work;
+
+fn main() -> i32 {
+    let k = 3u32;
+    let _a = work::apply([k] |x| x == k);
+    let _b = work::apply([&k] |x| x.wrapping_add(k), k);
+    let _c: bool = work::apply(5u32);
+    0i32
+}

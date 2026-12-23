@@ -27,7 +27,8 @@ mod types;
 
 pub use change::Change;
 pub use diag::{
-    Code, Diagnostic, Expansion, Origin, Related, Source, Span, render_json, render_text,
+    Code, Diagnostic, Expansion, Names, Origin, Related, Source, SourceMap, Span, render_json,
+    render_text,
 };
 pub use kind::Kind;
 pub use tree::{Node, Tree};

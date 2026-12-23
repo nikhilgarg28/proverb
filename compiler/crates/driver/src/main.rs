@@ -432,13 +432,10 @@ fn examine(
     if matches!(stage, SourceStage::Resolve) && detail {
         print!("{}", resolved.dump());
     }
-    for (index, file) in resolved.files.iter().enumerate() {
-        for diagnostic in &file.diags {
-            pipeline::report_source(resolved, index, diagnostic, options.json);
-        }
-    }
+    let files = resolved.files.iter().map(|f| &f.diags[..]);
+    let mut warnings = report_files(resolved, files, options.json);
     if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
-        return outcome(resolved.errors(), resolved.warnings(), options);
+        return outcome(resolved.errors(), warnings, options);
     }
     if matches!(stage, SourceStage::Typecheck) {
         let checked =
@@ -446,8 +443,8 @@ fn examine(
         if detail {
             print!("{}", checked.dump(resolved));
         }
-        report_types(resolved, &checked, options.json);
-        let warnings = resolved.warnings() + checked.warnings();
+        let files = checked.files.iter().map(|f| &f.diags[..]);
+        warnings += report_files(resolved, files, options.json);
         return outcome(checked.errors(), warnings, options);
     }
     unreachable!("elaboration uses the source pipeline")
@@ -470,14 +467,14 @@ fn explain(code: Option<&String>) -> ExitCode {
     }
 }
 
-fn report_types(
+/// Print what a stage found in each file, and count the warnings.
+fn report_files<'d>(
     resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
+    files: impl Iterator<Item = &'d [proverb_syntax::Diagnostic]>,
     json: bool,
-) {
-    for (index, file) in checked.files.iter().enumerate() {
-        for diagnostic in &file.diags {
-            pipeline::report_source(resolved, index, diagnostic, json);
-        }
-    }
+) -> usize {
+    let diagnostics = files
+        .enumerate()
+        .flat_map(|(file, ds)| ds.iter().map(move |d| (file, d)));
+    pipeline::report(&resolved.world.files, diagnostics, json)
 }

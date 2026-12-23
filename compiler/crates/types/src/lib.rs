@@ -2671,6 +2671,27 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) ->
     show_in(reader, &sigs.interner, generics, t)
 }
 
+/// A trait with its arguments. One that stands for a closure type, declared
+/// by std or by the expansion of closures, is shown as that type.
+pub(crate) fn show_bound(
+    world: &proverb_resolve::World,
+    interface: ItemId,
+    args: &[String],
+) -> String {
+    let item = world.item(interface);
+    let closure = world
+        .in_std(item.module)
+        .then(|| proverb_syntax::expansion::closure_type(&item.name, args))
+        .flatten();
+    if let Some(ty) = closure {
+        ty
+    } else if args.is_empty() || proverb_syntax::diag::Invented::spelled(&item.name) {
+        item.name.clone()
+    } else {
+        format!("{}<{}>", item.name, args.join(", "))
+    }
+}
+
 /// A type as it is written, read from `store`.
 pub(crate) fn show_in(
     reader: &Reader<'_>,

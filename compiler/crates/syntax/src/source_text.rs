@@ -1,6 +1,7 @@
 //! Immutable source revisions. A piece owns its backing allocation, never
 //! the preceding revision. Edits replace the enclosing function so tokens
 //! and local spans remain borrowable even after many edits.
+use crate::diag::{Growth, Invented, SourceMap, Span};
 use std::{
     borrow::Cow,
     ops::{Deref, Range},
@@ -14,14 +15,56 @@ struct Piece {
     end: usize,
 }
 
+/// The file that a text was made from.
 struct Original {
-    offsets: Vec<(u32, u32)>,
+    map: Arc<SourceMap>,
+    /// What the map does not know of yet, and the map that does.
+    growth: Growth,
+    grown: OnceLock<SourceMap>,
+    written: Written,
+}
+
+impl Original {
+    fn new(map: SourceMap, written: Written) -> Self {
+        Self {
+            map: Arc::new(map),
+            growth: Growth::default(),
+            grown: OnceLock::new(),
+            written,
+        }
+    }
+
+    fn map(&self) -> &SourceMap {
+        if self.growth.is_empty() {
+            return &self.map;
+        }
+        self.grown.get_or_init(|| self.growth.applied(&self.map))
+    }
+}
+
+#[derive(Clone)]
+enum Written {
+    Text(SourceText),
+    Stored(Arc<Stored>),
+}
+
+/// A source that only a diagnostic or a later edit reads.
+struct Stored {
     load: Box<dyn Fn() -> Option<String> + Send + Sync>,
     text: OnceLock<Option<String>>,
 }
 
+impl Written {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Stored(stored) => stored.text.get_or_init(|| (stored.load)()).as_deref(),
+        }
+    }
+}
+
 struct Revision {
-    original: Option<Original>,
+    original: Option<Arc<Original>>,
     pieces: Vec<Piece>,
     flat: OnceLock<String>,
     copied: usize,
@@ -45,33 +88,53 @@ pub struct SourceText {
 }
 
 impl SourceText {
-    /// A view of independently parsed items. Positions in the compiler
-    /// refer to the compact view. Diagnostics and subsequent physical edits
-    /// translate through the same immutable source revision.
+    /// A view of independently parsed items, from where each starts in the
+    /// view and in the file. Positions in the compiler refer to the compact
+    /// view. Diagnostics and subsequent physical edits translate through the
+    /// same immutable source revision.
     pub fn projected(
         text: String,
-        offsets: Vec<(u32, u32)>,
+        offsets: &[(u32, u32)],
         load: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        let mut source = Self::from(text);
-        Arc::get_mut(&mut source.raw).unwrap().original = Some(Original {
-            offsets,
+        let map = SourceMap::of_pieces(offsets, text.len() as u32);
+        let written = Written::Stored(Arc::new(Stored {
             load: Box::new(load),
             text: OnceLock::new(),
-        });
-        source
+        }));
+        Self::from(text).made_from(Original::new(map, written))
     }
+
+    /// This text rewritten to `text`, where `map` leads back to it.
+    pub fn rewritten(&self, text: String, map: SourceMap) -> Self {
+        let original = match &self.raw.original {
+            Some(o) => Original::new(map.after(o.map()), o.written.clone()),
+            None => Original::new(map, Written::Text(self.clone())),
+        };
+        Self::from(text).made_from(original)
+    }
+
+    fn made_from(mut self, original: Original) -> Self {
+        let raw = Arc::get_mut(&mut self.raw).expect("a new text is not shared");
+        raw.original = Some(Arc::new(original));
+        self
+    }
+
+    /// For a rewritten text, how it leads back to the file.
+    pub fn map(&self) -> Option<&SourceMap> {
+        self.raw.original.as_ref().map(|o| o.map())
+    }
+
     pub fn physical(&self) -> Option<&str> {
         match &self.raw.original {
-            Some(o) => o.text.get_or_init(|| (o.load)()).as_deref(),
+            Some(o) => o.written.text(),
             None => Some(self),
         }
     }
     pub fn physical_loaded(&self) -> bool {
-        self.raw
-            .original
-            .as_ref()
-            .is_some_and(|o| o.text.get().is_some())
+        self.raw.original.as_ref().is_some_and(
+            |o| matches!(&o.written, Written::Stored(s) if s.text.get().is_some_and(Option::is_some)),
+        )
     }
     pub fn diagnostic_source<'a>(
         &'a self,
@@ -80,7 +143,7 @@ impl SourceText {
     ) -> crate::Source<'a> {
         match &self.raw.original {
             Some(o) => match self.physical() {
-                Some(text) => crate::Source::projected(path, text, expansion, &o.offsets),
+                Some(text) => crate::Source::rewritten(path, text, expansion, o.map()),
                 None => crate::Source::expanded(
                     "<saved source unavailable, selected declarations>",
                     self,
@@ -89,6 +152,13 @@ impl SourceText {
             },
             None => crate::Source::expanded(path, self, expansion),
         }
+    }
+
+    /// The source that a name the compiler made up in this file stands for.
+    pub fn invented(&self, name: &str) -> Option<String> {
+        let mut names = self.map()?.names().iter();
+        let spelled = |n: &&Invented| self[n.at.start as usize..n.at.end as usize] == *name;
+        Some(names.find(spelled)?.quoted(self.physical()?))
     }
     fn suffix(&self) -> &str {
         self.generated.as_ref().map_or("", |g| g.text.as_str())
@@ -231,6 +301,30 @@ impl SourceText {
         let span = function.span();
         let span = span.start as usize..span.end as usize;
         (span.start <= edit.start && edit.end <= span.end).then_some(span)
+    }
+    /// The same edit in a rewritten text and in `written`, the new revision
+    /// of its file. The edit is inside source that the rewriting copied.
+    pub fn splice_rewritten(
+        &self,
+        tree: &crate::Tree,
+        r: Range<usize>,
+        replacement: &str,
+        written: &Self,
+    ) -> Option<Self> {
+        let original = self.raw.original.as_ref()?;
+        if written.raw.original.is_some() {
+            return None;
+        }
+        let [start, end, new] = [r.start, r.end, replacement.len()].map(|n| u32::try_from(n).ok());
+        let mut growth = original.growth.clone();
+        growth.add(&original.map, Span::new(start?, end?), new?)?;
+        let text = self.splice(tree, r, replacement)?;
+        Some(text.made_from(Original {
+            map: original.map.clone(),
+            growth,
+            grown: OnceLock::new(),
+            written: Written::Text(written.clone()),
+        }))
     }
     pub fn splice(&self, tree: &crate::Tree, r: Range<usize>, replacement: &str) -> Option<Self> {
         if !self.suffix().is_empty() || r.start > r.end || r.end > self.len() {
@@ -381,10 +475,16 @@ impl PartialEq<&str> for SourceText {
     }
 }
 impl SourceText {
-    pub fn edit_string<R>(&mut self, edit: impl FnOnce(&mut String) -> R) -> R {
+    /// Add generated items after the text. What was there keeps its place.
+    pub fn extend<R>(&mut self, extend: impl FnOnce(&mut String) -> R) -> R {
         let mut text = self.to_string();
-        let result = edit(&mut text);
+        let result = extend(&mut text);
+        debug_assert!(text.starts_with(self.as_str()));
+        let original = self.raw.original.clone();
         *self = text.into();
+        Arc::get_mut(&mut self.raw)
+            .expect("a new text is not shared")
+            .original = original;
         result
     }
 }
