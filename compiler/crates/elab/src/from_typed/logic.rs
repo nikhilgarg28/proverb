@@ -657,6 +657,11 @@ pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     t_::apps(t_::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+/// The name of the proof `id` of what a call in a statement needs.
+pub(super) fn need(id: u32) -> String {
+    format!("$need{id}")
+}
+
 /// The name a binder of the scope stands under while a term is taken
 /// apart as if closed.
 fn binder_var(i: u32) -> String {
@@ -4955,9 +4960,7 @@ impl Types<'_> {
                     needs.push((id, goal));
                     id
                 };
-                return Ok(c::TmTree::Var {
-                    x: format!("$need{slot}"),
-                });
+                return Ok(c::TmTree::Var { x: need(slot) });
             }
             s.next_id = Some(id + 1);
             return Ok(super::holes::written(
