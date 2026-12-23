@@ -2535,6 +2535,17 @@ def withPayload (s : Shape) (t : KTm) (v : String) (g : KTm → KTm) : KTm :=
     .cases s t (.lam (.shapeTy s) (.shapeTy (s.lift 1 0))) 1 (.ofList (variants.toList.map fun e => arm e.1 e.2))
   | _ => .unrepresented "a payload of a value that is not an enum"
 
+/-- An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
+the numeral `n`. -/
+def indexNumeral : KTm → KTm
+  | .app (.app (.app (.const "PSigma.fst" _) _) _)
+      (.app (.app (.app (.app (.const "PSigma.mk" _) _) _) n) _) => n
+  | t => t
+
+/-- `Logic.covers`: `lo` is the numeral 0 and `hi` is `n`, by their form. -/
+def rangeCovers (lo hi n : KTm) : Bool :=
+  indexNumeral lo == .nat 0 && indexNumeral hi == indexNumeral n
+
 /-- `usize`'s largest value. -/
 def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
 
@@ -2628,13 +2639,21 @@ def logic (P : Program) : Logic KTm KTy where
     | none => .unrepresented "an element of a value that is not an array or a slice"
   range T t lo hi f :=
     match seqParts P T with
-    | some (E, R, _, _) =>
+    | some (E, R, _, n) =>
       let l := seqList E R t
+      -- a range that covers an array has the array's list, which is as
+      -- long as the array's type says
+      if let some n := n.filter (rangeCovers lo hi) then
+        seqMk E (sliceRange P.usize E) l
+          (apps (c "Nat.le_trans") [listLen E l, n, .nat P.usizeMax,
+            apps (c "Nat.le_of_eq'") [listLen E l, n, seqProof E R t], f])
+      else
       let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
       -- the range is at most `hi` long, and `hi` fits `usize`
       seqMk E (sliceRange P.usize E) sub
         (apps (c "Nat.le_trans") [listLen E sub, hi, .nat P.usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
     | none => .unrepresented "a range of a value that is not an array or a slice"
+  covers := rangeCovers
   indexFits w t :=
     let (domain, range) := intParts w false
     let fits := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, t]

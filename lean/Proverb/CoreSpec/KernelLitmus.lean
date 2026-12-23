@@ -2860,6 +2860,111 @@ def sliceLengthAt (width : Nat) : TraitCase :=
       (.ret (.copy (loc "r")) [.term (refl (c "Nat") n)]))
     expect := "ok" }
 
+/-- A range that covers an array has the array's contents
+(`core.check.element`, `core.check.call.part`). `take` leaves the elements
+of `s` in `x`, and `main` states what an array lent to it then holds. -/
+def coverCases : List TraitCase :=
+  let E := intTy 32 false
+  let arr (n : Len) : Ty := .array u32 n
+  let three := arr (.lit 3)
+  let listOf (T : Ty) (t : KTm) : KTm :=
+    match T with
+    | .array _ n => seqList E (arrayRange E (lenTm n)) t
+    | _ => seqList E (sliceRange 64 E) t
+  let sl : Ty := .slice u32
+  let same (a b : KTm) : KTy := .ty (eq (listTy E) a b)
+  /- `fn take(x: &mut [u32], s: &[u32]) -> ((); h: @(final x's elements = s's))` -/
+  let take : Sig :=
+    { params := [("x", .mut, sl), ("s", .shr, sl)], ret := .owned (.tuple [])
+      gives := [("h", same (listOf sl (v (finalName "x"))) (listOf sl (v "s")))] }
+  /- `fn take2(p: &mut ([u32], [u32]), s: &[u32])`, which does so with `p.0` -/
+  let take2 : Sig :=
+    { params := [("p", .mut, .tuple [sl, sl]), ("s", .shr, sl)], ret := .owned (.tuple [])
+      gives := [("h", same (listOf sl (.field (v (finalName "p")) "0")) (listOf sl (v "s")))] }
+  let inside (lo hi n : Nat) : KTm :=
+    apps (c "And.intro") [natLe (.nat lo) (.nat hi), natLe (.nat hi) (.nat n),
+      embed (numeralLe lo hi), embed (numeralLe hi n)]
+  let part (p : Place KTm KTy) (lo hi : Nat) (n : Nat := 3) : Place KTm KTy :=
+    .range p (ixc lo) (ixc hi) (inside lo hi n)
+  let fns := [("pair_get", pairGetSig), ("take", take), ("take2", take2)]
+  let call (f : String) (as : List (Arg KTm KTy)) (h : String) (us : List KTm) (rest : S) : S :=
+    .var ("u" ++ h) (.tuple []) (.assign (loc ("u" ++ h)) (.call { callee := .fn f } as [] [h] us) rest)
+  let done (h : KTm) : S := .ret (.const .unit) [.term h]
+  let main (ps : List (String × Mode × Ty)) (a b : KTm) : Sig :=
+    { params := ps, ret := .owned (.tuple []), gives := [("pf", same a b)] }
+  let fin (x : String) := v (finalName x)
+  let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, fns, sig, body, expect }
+  let lent := [("a", Mode.mut, three), ("s", .shr, sl)]
+  let left := main lent (listOf three (fin "a")) (listOf sl (v "s"))
+  let read := [("a", Mode.shr, three), ("b", .mut, sl)]
+  let pair := .tuple [three, .bool]
+  let rows := arr (.lit 3)
+  let grid : Ty := .array rows (.lit 2)
+  let gridE := seqTy E (arrayRange E (.nat 3))
+  let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
+    apps (c "List.get") [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
+  let n : Len := .word "n" 64
+  let wide := arr n
+  [ case "an array lent whole as a slice holds what the callee left" left
+      (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "an array lent whole, said to keep its old elements"
+      (main lent (listOf three (fin "a")) (listOf three (v "a")))
+      (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "an array of which a range is lent does not hold only what the callee left" left
+      (call "take" [.mut (part (loc "a") 0 2), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "a range that starts past the first element does not cover its array" left
+      (call "take" [.mut (part (loc "a") 1 3), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.join",
+    case "a range past the end of its array" left
+      (call "take" [.mut (part (loc "a") 0 4), .shr (loc "s")] "h" [] (done (v "h"))) "core.check.element",
+    case "an array read whole as a slice has its own elements"
+      (main read (listOf sl (fin "b")) (listOf three (v "a")))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 3)] "h" [] (done (v "h"))) "ok",
+    case "a range of an array read as a slice has not all its elements"
+      (main read (listOf sl (fin "b")) (listOf three (v "a")))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "core.check.join",
+    case "an array of a const length lent whole"
+      (main [("n", .val, .int 64 false false), ("a", .mut, wide), ("s", .shr, sl)]
+        (listOf wide (fin "a")) (listOf sl (v "s")))
+      (call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "n"))
+          (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
+            apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
+        .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "a range up to a value only proved to be the length does not cover the array"
+      { params := [("a", .mut, three), ("k", .val, .int 64 false false), ("s", .shr, sl)]
+        needs := [{ name := "e", ty := .ty (andProp (natLe (.nat 0) (intModel 64 false "k"))
+            (natLe (intModel 64 false "k") (.nat 3))) },
+          { name := "q", ty := .ty (eq (c "Nat") (intModel 64 false "k") (.nat 3)) }]
+        ret := .owned (.tuple [])
+        gives := [("pf", same (listOf three (fin "a")) (listOf sl (v "s")))] }
+      (call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "k")) (v "e")), .shr (loc "s")] "h" []
+        (done (v "h"))) "core.check.join",
+    case "an array in a tuple lent whole as a slice"
+      (main [("a", .mut, pair), ("s", .shr, sl)] (listOf three (.field (fin "a") "0")) (listOf sl (v "s")))
+      (call "take" [.mut (part (.field (loc "a") "0") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "an array lent whole through a hold of it" left
+      (.hold "x" true (loc "a") [] (call "take" [.mut (part (loc "x") 0 3), .shr (loc "s")] "h" []
+        (.release "x" [] (done (v "h"))))) "ok",
+    case "an array used while a range of the whole of it is lent" left
+      (call "take" [.mut (part (loc "a") 0 3), .shr (part (loc "a") 0 3)] "h" [] (done (v "h")))
+      "core.check.apart",
+    case "one array of an array lent whole as a slice, not another"
+      (main [("a", .mut, grid), ("s", .shr, sl)]
+        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt") [gridE,
+          seqList gridE (arrayRange gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
+          seqProof gridE (arrayRange gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
+      (call "take" [.mut (part (.elem (loc "a") (ixc 0) (embed (numeralLe 1 2))) 0 3), .shr (loc "s")]
+        "h" [] (done (v "h"))) "core.check.join",
+    case "an array lent whole in a tuple of places"
+      (main [("a", .mut, three), ("b", .mut, sl), ("s", .shr, sl)]
+        (listOf three (fin "a")) (listOf sl (v "s")))
+      (call "take2" [.muts [part (loc "a") 0 3, loc "b"], .shr (loc "s")] "h" [] (done (v "h"))) "ok",
+    case "the other place of a tuple of places does not hold it"
+      (main [("a", .mut, three), ("b", .mut, sl), ("s", .shr, sl)]
+        (listOf sl (fin "b")) (listOf sl (v "s")))
+      (call "take2" [.muts [part (loc "a") 0 3, loc "b"], .shr (loc "s")] "h" [] (done (v "h")))
+      "core.check.join" ]
+
 /-- The contents of slices, ranges and array values (`core.check.len`,
 `core.check.element`): lists of the prelude, which the kernel computes
 where they are built of constants. -/
@@ -2906,7 +3011,7 @@ def seqCases : List TraitCase :=
    { name := "an element written through by a call", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 1 (v "h"))), expect := "ok" },
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
-     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }]
+     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }] ++ coverCases
 
 /-- `fn f(a: &mut [Opt; 2], i: u64, j: u64; hi: @(i < 2), hj: @(j < 2)) -> bool` -/
 def twoIndexSig : Sig :=
