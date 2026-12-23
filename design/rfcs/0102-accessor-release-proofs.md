@@ -1,4 +1,4 @@
-# RFC 0089: Explicit proofs at accessor release
+# RFC 0102: Explicit proofs at accessor release
 
 - **Status:** accepted
 - **Issue:** issues/accessor-release-evidence.md

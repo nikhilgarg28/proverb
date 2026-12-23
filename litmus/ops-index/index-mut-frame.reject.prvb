@@ -1,6 +1,6 @@
 //~ question: Can the selected cell be assumed unchanged after a mutable loan?
 //~ spec: ops.index
-//~ rfc: 0089
+//~ rfc: 0102
 
 use std::ops::{Index, IndexMut};
 use std::logical::ModelOf;

@@ -49,7 +49,7 @@ the return evidence still reports an out-of-scope name.
 ### 2026-12-21 — resolution
 
 The owner chose option 1 and mandatory preservation on element
-`IndexMut`. See [RFC 0089](../design/rfcs/0089-accessor-release-proofs.md).
+`IndexMut`. See [RFC 0102](../design/rfcs/0102-accessor-release-proofs.md).
 The two Core read lemmas and their search rule are removed. A caller
 with a raw assignment can use `written` and `kept` explicitly, or borrow
 through `at_mut` to receive the guarantees directly.

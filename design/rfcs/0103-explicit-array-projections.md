@@ -1,4 +1,4 @@
-# RFC 0094: Explicit fixed-size loans into slices
+# RFC 0103: Explicit fixed-size loans into slices
 
 - **Status:** draft
 - **Issue:** issues/checked-array-loans.md

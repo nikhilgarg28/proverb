@@ -1,6 +1,6 @@
 //~ question: Is the entry snapshot insufficient for a guarantee about a future write?
 //~ spec: fn.contract.release
-//~ rfc: 0089
+//~ rfc: 0102
 
 logic fn refl<X: Logical + Copy>(x: X) -> @(x === x) { _ }
 fn pass<T>(s: &mut T) -> (r: &mut T)

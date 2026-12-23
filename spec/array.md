@@ -508,7 +508,7 @@ impl<k: Lifetime, T: ?Discard> Iter<
 }
 ```
 
-## Proposed fixed-size loans (RFC 0094)
+## Proposed fixed-size loans (RFC 0103)
 
 r[types.slice.array-loan]
 The following accessors in `std::slice` borrow the whole input place as

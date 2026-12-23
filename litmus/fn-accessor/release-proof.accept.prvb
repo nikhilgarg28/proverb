@@ -1,6 +1,6 @@
 //~ question: Does the proof use the future snapshot of the returned place?
 //~ spec: fn.contract.release
-//~ rfc: 0089
+//~ rfc: 0102
 
 logic fn refl<X: Logical + Copy>(x: X) -> @(x === x) { _ }
 fn pass<T>(s: &mut T) -> (r: &mut T)
