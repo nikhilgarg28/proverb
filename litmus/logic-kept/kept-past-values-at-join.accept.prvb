@@ -1,0 +1,46 @@
+//~ question: Can paths meet with a kept binding about earlier values on some of them, when it is assigned again before use?
+//~ spec: logic.kept, elab.join
+
+fn arms(xs: &[u32], a: Option<usize>, b: Option<usize>) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    match a {
+        Option::Some(_) => {
+            match b {
+                Option::Some(j) => { at = 1; inside = _; at = j; },
+                Option::None => {},
+            }
+        },
+        Option::None => { at = 9; },
+    }
+    at = 1;
+    inside = _;
+    xs[at]
+}
+
+fn after_loop(xs: &[u32], a: Option<usize>) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    match a {
+        Option::Some(n) => {
+            for i in 0usize..n {
+                if i == 3 { at = 7; break; }
+                at = 1;
+                inside = _;
+            }
+            at = 9;
+        },
+        Option::None => { at = 1; inside = _; },
+    }
+    at = 1;
+    inside = _;
+    xs[at]
+}
+
+fn main() -> u32 {
+    let xs = [1u32, 42];
+    let a = arms(&xs[..], Option::Some(5), Option::Some(6));
+    let b = after_loop(&xs[..], Option::Some(5));
+    if a == b { b } else { 0 }
+}
+//~ run: main() => 42

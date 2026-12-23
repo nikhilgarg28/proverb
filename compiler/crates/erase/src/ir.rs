@@ -142,6 +142,29 @@ pub enum Mode {
 pub struct Param {
     pub local: LocalId,
     pub mode: Mode,
+    /// The values that the function's `needs` allows, where they are fewer
+    /// than all of an unsigned integer's. Every caller proved it, so a
+    /// backend may rely on it.
+    pub limits: Option<Limits>,
+}
+/// The numbers from `least` to `most`, both included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Limits {
+    pub least: u128,
+    pub most: u128,
+}
+impl Limits {
+    pub const ALL: Self = Self {
+        least: 0,
+        most: u128::MAX,
+    };
+
+    /// These limits on an integer of at most `max`, where they leave some of
+    /// its values but not all.
+    pub fn within(self, max: u128) -> Option<Self> {
+        let most = self.most.min(max);
+        (self.least <= most && (self.least, most) != (0, max)).then_some(Self { most, ..self })
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Function {
@@ -224,6 +247,19 @@ impl Program {
                 bits,
                 signed: false,
             },
+        }
+    }
+}
+impl Type {
+    /// The width of an unsigned integer type.
+    pub fn unsigned_bits(&self) -> Option<u32> {
+        match *self {
+            Type::U32 => Some(32),
+            Type::Integer {
+                bits,
+                signed: false,
+            } => Some(bits),
+            _ => None,
         }
     }
 }
