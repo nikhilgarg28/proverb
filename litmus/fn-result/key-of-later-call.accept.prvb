@@ -1,0 +1,19 @@
+//~ question: Do two calls give two keys, each named by its own call's parts?
+//~ spec: fn.result.logical, fn.contract.return, core.check.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
+    fn end<key: Lifetime>(&self) needs(Alive<key>);
+}
+
+fn first<M: Mint>(m: &M, n: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive<k>) {
+    let (a, ra) = m.mint();
+    let (b, _rb) = n.mint();
+    n.end<b>();
+    (a, ra)
+}
+
+fn main() {}
