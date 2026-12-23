@@ -258,7 +258,7 @@ pub(super) fn written(
     let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };
-    if !def.opaque || def.recursive || def.arity != args.len() {
+    if !def.opaque || def.recursive || def.parameters.len() != args.len() {
         return Ok(None);
     }
     // The same projection can appear as a model recursor in the

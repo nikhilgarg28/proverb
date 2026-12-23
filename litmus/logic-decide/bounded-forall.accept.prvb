@@ -1,0 +1,10 @@
+//~ question: Is a `forall` over a bounded `Nat` decided when its body is?
+//~ spec: logic.decide.range
+//~ rfc: 0113
+use std::logical::{List, len};
+
+logic fn all_small(l: List<Nat>) -> bool { decide!(forall |i: Nat| i < len(l) ==> l[i] < 10) }
+
+logic fn from(l: List<Nat>, a: Nat) -> bool { decide!(forall |i: Nat| a <= i < len(l) ==> l[i] === 0) }
+
+fn main() {}
