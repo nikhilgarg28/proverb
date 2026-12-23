@@ -256,7 +256,6 @@ impl<'lib> Session<'lib> {
             instances: self.instances.clone(),
             live: None,
             published: Published::default(),
-            bridges: None,
             #[cfg(feature = "jitter")]
             resources: &self.flags.resources,
         };
@@ -303,7 +302,6 @@ pub(super) struct Target<'lib> {
     instances: Option<Arc<LibraryInstances>>,
     live: Option<Admission<'lib>>,
     published: Published,
-    bridges: Option<BridgeIndex>,
     #[cfg(feature = "jitter")]
     resources: &'lib crate::jit::Resources,
 }
@@ -322,46 +320,10 @@ struct Published {
 struct Reports {
     source: Weak<proverb_erase::Program>,
     bridges: Vec<(String, String)>,
-    indices: Vec<usize>,
     verified: VerifiedProgram,
 }
 
-struct BridgeIndex {
-    signatures: proverb_core::chapter13::Signatures,
-    paths: Vec<String>,
-    slots: Vec<usize>,
-}
-
 impl Target<'_> {
-    pub(super) fn bridge_slots(
-        &mut self,
-        input: &mut Chapter13,
-        tests: &[Test],
-        timings: &mut Timings,
-    ) -> Result<Vec<usize>> {
-        // A new signature can introduce a duplicate bridge anywhere.
-        // Require the same complete signature table and test order.
-        if let Some(old) = &self.bridges
-            && old.paths.iter().eq(tests.iter().map(|t| &t.path))
-            && old
-                .signatures
-                .client_changes(&input.program.fns)
-                .is_some_and(|changes| changes.is_empty())
-        {
-            timings.reuse("source-bridge-index", 1, 0);
-            return Ok(old.slots.clone());
-        }
-        let fns = &input.program.fns;
-        let slots = super::bridge_indices(tests, fns.names().map(String::as_str))?;
-        self.bridges = fns.shared_clients().then(|| BridgeIndex {
-            signatures: fns.clone(),
-            paths: tests.iter().map(|t| t.path.clone()).collect(),
-            slots: slots.clone(),
-        });
-        timings.reuse("source-bridge-index", 0, 1);
-        Ok(slots)
-    }
-
     pub(super) fn check(
         &mut self,
         input: &mut Chapter13,
@@ -503,12 +465,13 @@ impl Target<'_> {
                 .saturating_sub(revision.linked_instances),
             revision.linked_instances,
         );
-        let (publication, reuse) = timings.measure("test-verify-interface", || {
+        let (publication, hit) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
                 #[cfg(feature = "jitter")]
                 self.resources,
                 &revision,
+                |name| live.session.position(revision.ir(), name),
                 &loaded.tests,
                 threads,
             )
@@ -540,16 +503,7 @@ impl Target<'_> {
             usize::from(reused_foreign),
             usize::from(!reused_foreign),
         );
-        let hit = matches!(reuse, Reuse::Image);
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
-        if !loaded.tests.is_empty() {
-            let bridge_hit = !matches!(reuse, Reuse::None);
-            timings.reuse(
-                "runtime-bridge-index",
-                usize::from(bridge_hit),
-                usize::from(!bridge_hit),
-            );
-        }
         if let Some(Ok(mut fresh)) = reference {
             timings.measure("verify-publication", || {
                 publish_reports(&mut fresh, &loaded.tests)?;
@@ -573,25 +527,19 @@ impl Target<'_> {
     }
 }
 
-enum Reuse {
-    Image,
-    BridgeSlots,
-    None,
-}
-
 fn publish(
     published: &mut Published,
     #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
     revision: &Revision<'_>,
+    at: impl Fn(&str) -> Option<usize>,
     tests: &[Test],
     threads: usize,
-) -> Result<(Publication, Reuse)> {
+) -> Result<(Publication, bool)> {
     if tests.is_empty() {
         published.reports = None;
         return published
             .direct
             .publish(revision, threads)
-            .map(|(publication, hit)| (publication, if hit { Reuse::Image } else { Reuse::None }))
             .map_err(backend_error);
     }
     let previous = &mut published.reports;
@@ -613,28 +561,12 @@ fn publish(
                 reused_foreign: true,
                 copied_functions: 0,
             },
-            Reuse::Image,
+            true,
         ));
     }
-    // Uniqueness depends on every candidate, including functions that
-    // weren't bridges. A renamed non-bridge can introduce a duplicate.
     let ir = revision.ir();
-    let retained = matching.filter(|old| {
-        revision.patch_since(&old.source).is_some_and(|patch| {
-            patch
-                .replaced()
-                .all(|(i, prior)| prior.is_some_and(|f| f.name == ir.functions[i].name))
-        })
-    });
-    let indices = match retained {
-        Some(old) => old.indices.clone(),
-        None => super::bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?,
-    };
-    let reuse = if retained.is_some() {
-        Reuse::BridgeSlots
-    } else {
-        Reuse::None
-    };
+    let names = ir.functions.iter().map(|f| f.name.as_str());
+    let indices = super::bridge_slots(tests, at, names)?;
     // Always recheck the report shape, even for stable names.
     let exports = super::report_exports_at(ir, tests, &indices)?;
     // A retained runner pins its published program. Release it before
@@ -654,12 +586,11 @@ fn publish(
     .map_err(backend_error)?;
     *previous = Some(Reports {
         source,
-        indices,
         bridges: tests
             .iter()
             .map(|t| (t.path.clone(), t.bridge.clone()))
             .collect(),
         verified: publication.verified.clone(),
     });
-    Ok((publication, reuse))
+    Ok((publication, false))
 }

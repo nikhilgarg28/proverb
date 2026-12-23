@@ -412,7 +412,7 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     .unwrap();
     assert!(missing.body("id").is_none());
     assert_eq!(
-        constraints.update(&missing, std::iter::once("id")),
+        constraints.update(&missing, std::iter::once("id"), std::iter::empty()),
         ["id".to_string(), "nest".to_string()].into()
     );
     assert!(constraints.contains("id"));
@@ -420,11 +420,11 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     assert!(!constraints.contains("mk"));
     assert!(
         constraints
-            .update(&missing, std::iter::once("id"))
+            .update(&missing, std::iter::once("id"), std::iter::empty())
             .is_empty()
     );
     assert_eq!(
-        constraints.update(&cx, std::iter::once("id")),
+        constraints.update(&cx, std::iter::once("id"), std::iter::empty()),
         ["id".to_string(), "nest".to_string()].into()
     );
     assert!(!constraints.contains("id"));

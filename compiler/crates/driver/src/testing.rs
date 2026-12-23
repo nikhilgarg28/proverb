@@ -29,12 +29,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Test {
     pub name: String,
     bridge: String,
     #[serde(default)]
-    path: String,
+    pub(crate) path: String,
     ignored: bool,
 }
 
@@ -53,6 +53,10 @@ impl ReportWrapper {
         self.declaration = indices[self.declaration as usize];
         self.report_start = translate(self.report_start);
         self.span = Span::new(translate(self.span.start), translate(self.span.end));
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
     }
 
     /// The node of the test, and a position in its generated caller.
@@ -115,23 +119,21 @@ impl ReportWrappers {
             world.root_package()
         }
     }
-}
 
-/// The wrappers of the world's file `file`: none unless it is a file of
-/// the package being compiled, whose files follow the standard library's.
-fn wrappers_of<'a>(
-    wrappers: &'a ReportWrappers,
-    world: &proverb_resolve::World,
-    file: usize,
-) -> &'a [ReportWrapper] {
-    let root = wrappers.package(world);
-    let in_root = |f: &proverb_resolve::File| world.module(f.module).package == root;
-    let Some(first) = world.files.iter().position(in_root) else {
-        return &[];
-    };
-    match world.files.get(file) {
-        Some(f) if in_root(f) => wrappers.files.get(file - first).map_or(&[], Vec::as_slice),
-        _ => &[],
+    /// The wrappers of the world's file `file`: none unless it is a file of
+    /// the package being compiled, whose files follow the standard library's.
+    fn by_file<'a>(
+        &'a self,
+        world: &proverb_resolve::World,
+    ) -> impl Fn(usize) -> Option<&'a [ReportWrapper]> {
+        let root = self.package(world);
+        let own = |f: &proverb_resolve::File| world.module(f.module).package == root;
+        let first = world.files.iter().position(own);
+        let last = world.files.iter().rposition(own);
+        move |file| {
+            let place = file.checked_sub(first?)?;
+            (Some(file) <= last).then(|| self.files.get(place).map_or(&[][..], Vec::as_slice))
+        }
     }
 }
 
@@ -142,93 +144,93 @@ pub(super) const BRIDGE_PREFIX: &str = "proverb_test_bridge_";
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
 ) -> Result<ReportWrappers> {
-    let prefix = BRIDGE_PREFIX;
     let mut used = std::collections::HashSet::new();
     for ((_, text), parsed) in input.source.files.iter().zip(&input.parsed) {
         for token in parsed.tree.all().filter(|node| node.kind() == Kind::Ident) {
             let name = token.text(text);
-            if name.starts_with(prefix) {
+            if name.starts_with(BRIDGE_PREFIX) {
                 used.insert(name.to_owned());
             }
         }
     }
-    let mut wrappers = Vec::new();
-    for (file, ((_, text), parsed)) in input
-        .source
-        .files
-        .iter_mut()
+    let files = (input.source.files.iter_mut())
         .zip(&mut input.parsed)
-        .enumerate()
-    {
-        let mut module_wrappers = Vec::new();
-        let mut suffix = String::new();
-        for item in parsed.tree.root().children() {
-            if item.kind() != Kind::FnItem
-                || !has_attr(item, text, "test")
-                || item.child(Kind::Block).is_none()
-                || item.child(Kind::Extern).is_some()
-                || item.child(Kind::Gives).is_some()
-            {
-                continue;
-            }
-            let Some(name) = item.child(Kind::Ident) else {
-                continue;
-            };
-            let test_name = name.text(text);
-            // Inserting a test elsewhere must not rename existing bridges.
-            let mut hash = blake3::Hasher::new();
-            crate::cache::encode(
-                &mut hash,
-                &(
-                    &input.source.name,
-                    &input.modules[file].logical_path,
-                    test_name,
-                ),
-            );
-            let mut name = format!("{prefix}{}", hash.finalize().to_hex());
-            while !used.insert(name.clone()) {
-                name.push('_');
-            }
-            // Every bridge is an ordinary source caller. Only the checked
-            // report interface gets an external name in report_exports.
-            let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
-            let start = text.len() + suffix.len();
-            write!(
-                suffix,
-                "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
-            ).unwrap();
-            let report_start = (text.len() + suffix.len()) as u32;
-            writeln!(
-                suffix,
-                "::std::test::Termination::report(self::{test_name}())) }}"
-            )
-            .unwrap();
-            let end = text.len() + suffix.len();
-            module_wrappers.push(ReportWrapper {
-                declaration: item.index(),
-                report_start,
-                test_name: test_name.into(),
-                name,
-                span: Span::new(start as u32, end as u32),
-            });
-        }
-        if !suffix.is_empty() && parsed.diags.is_empty() {
-            let generated = parse_module(&suffix);
-            if let Some(diagnostic) = generated.diags.first() {
-                return Err(backend_error(format!(
-                    "compiler bug: invalid generated test report wrapper: {}",
-                    diagnostic.message
-                )));
-            }
-            parsed.tree.append_items(&generated.tree, text.len() as u32);
-            text.append_generated(&suffix);
-        }
-        wrappers.push(module_wrappers);
-    }
+        .zip(&input.modules);
+    let files = files.map(|(((_, text), parsed), module)| {
+        let module = (input.source.name.as_str(), &module.logical_path[..]);
+        add_file_wrappers(module, text, parsed, &mut used)
+    });
     Ok(ReportWrappers {
         standard: input.source.standard,
-        files: wrappers,
+        files: files.collect::<Result<_>>()?,
     })
+}
+
+/// Add the wrappers of the tests in one file after its source. The file is
+/// that of this module in this package, and none of their names is `used`.
+pub(crate) fn add_file_wrappers(
+    (package, module): (&str, &[String]),
+    text: &mut proverb_syntax::SourceText,
+    parsed: &mut proverb_syntax::Parsed,
+    used: &mut std::collections::HashSet<String>,
+) -> Result<Vec<ReportWrapper>> {
+    let mut wrappers = Vec::new();
+    let mut suffix = String::new();
+    for item in parsed.tree.root().children() {
+        if item.kind() != Kind::FnItem
+            || !has_attr(item, text, "test")
+            || item.child(Kind::Block).is_none()
+            || item.child(Kind::Extern).is_some()
+            || item.child(Kind::Gives).is_some()
+        {
+            continue;
+        }
+        let Some(name) = item.child(Kind::Ident) else {
+            continue;
+        };
+        let test_name = name.text(text);
+        // Inserting a test elsewhere must not rename existing bridges.
+        let mut hash = blake3::Hasher::new();
+        crate::cache::encode(&mut hash, &(package, module, test_name));
+        let mut name = format!("{BRIDGE_PREFIX}{}", hash.finalize().to_hex());
+        while !used.insert(name.clone()) {
+            name.push('_');
+        }
+        // Every bridge is an ordinary source caller. Only the checked
+        // report interface gets an external name in report_exports.
+        let needs = item.child(Kind::Needs).map_or("", |n| n.text(text));
+        let start = text.len() + suffix.len();
+        write!(
+            suffix,
+            "\npub fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report("
+        ).unwrap();
+        let report_start = (text.len() + suffix.len()) as u32;
+        writeln!(
+            suffix,
+            "::std::test::Termination::report(self::{test_name}())) }}"
+        )
+        .unwrap();
+        let end = text.len() + suffix.len();
+        wrappers.push(ReportWrapper {
+            declaration: item.index(),
+            report_start,
+            test_name: test_name.into(),
+            name,
+            span: Span::new(start as u32, end as u32),
+        });
+    }
+    if !suffix.is_empty() && parsed.diags.is_empty() {
+        let generated = parse_module(&suffix);
+        if let Some(diagnostic) = generated.diags.first() {
+            return Err(backend_error(format!(
+                "compiler bug: invalid generated test report wrapper: {}",
+                diagnostic.message
+            )));
+        }
+        parsed.tree.append_items(&generated.tree, text.len() as u32);
+        text.append_generated(&suffix);
+    }
+    Ok(wrappers)
 }
 
 pub fn wrapper_failure(
@@ -238,7 +240,7 @@ pub fn wrapper_failure(
     diagnostic: &proverb_syntax::Diagnostic,
 ) -> Option<Failure> {
     let start = diagnostic.primary.span.start;
-    let wrapper = wrappers_of(wrappers, &resolved.world, file)
+    let wrapper = wrappers.by_file(&resolved.world)(file)?
         .iter()
         .find(|wrapper| (wrapper.span.start..wrapper.span.end).contains(&start))?;
     let file = &resolved.world.files[file];
@@ -292,117 +294,104 @@ fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bo
     })
 }
 
-/// Registration reads the selected headers. Wrapper checking separately
-/// establishes the nominal return conversion on every changed program.
-pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32] {
-    use crate::cache::encode;
-    let mut key = blake3::Hasher::new();
-    let world = &resolved.world;
-    for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != wrappers.package(world) {
-            continue;
-        }
-        for item in file
-            .parsed
-            .tree
-            .root()
-            .children()
-            .filter(|item| has_attr(*item, &file.text, "test"))
-        {
-            let bridge = wrappers_of(wrappers, world, i)
-                .iter()
-                .find(|wrapper| wrapper.declaration == item.index());
-            encode(
-                &mut key,
-                &(
-                    &world.module(file.module).path,
-                    item.kind().name(),
-                    item.child(Kind::Block).is_some(),
-                    bridge.map(|w| &w.name),
-                ),
-            );
-            for child in item.children().filter(|child| child.kind() != Kind::Block) {
-                encode(&mut key, &(child.kind().name(), child.text(&file.text)));
-            }
-        }
-    }
-    *key.finalize().as_bytes()
+/// The declarations with the attribute `test`, in order.
+fn marked<'a>(file: &'a proverb_resolve::File) -> impl Iterator<Item = Node<'a>> {
+    let tree = &file.parsed.tree;
+    let mark = |n: &Node<'_>| {
+        n.kind() == Kind::Attr
+            && (n.child(Kind::Ident)).is_some_and(|n| n.text(&file.text) == "test")
+    };
+    // The attributes of a declaration are among its first parts.
+    let owner = |attr: Node<'a>| {
+        let before = (0..attr.index()).rev().map(|i| tree.node(i));
+        before.into_iter().find(|n| n.end_index() > attr.index())
+    };
+    let mut last = None;
+    let owners = tree.all().filter(mark).filter_map(owner);
+    owners.filter(move |n| last.replace(n.index()) != Some(n.index()))
 }
 
-pub fn discover(
+/// The tests of a program, of all its files or of those that are other ones
+/// than in the last revision.
+pub(crate) fn discover(
     resolved: &Resolved,
     checked: &Checked,
     wrappers: &ReportWrappers,
-) -> Result<Vec<Test>> {
+    session: &mut Tests,
+) -> Result<bool> {
     let world = &resolved.world;
-    let mut tests = Vec::new();
-    for (file_id, file) in world
-        .files
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == wrappers.package(world))
-    {
-        let wrappers = wrappers_of(wrappers, world, file_id);
-        for node in file
-            .parsed
-            .tree
-            .all()
-            .filter(|n| has_attr(*n, &file.text, "test"))
-        {
-            let fail = |detail| {
-                let mut error = Failure::new(
-                    904,
-                    detail,
-                    "Use a module-level ordinary function with no parameters, generic parameters or caller obligations.",
-                );
-                error.file = Some(file.path.clone().into());
-                error
-            };
-            let item = world
-                .module(file.module)
-                .names
-                .values()
-                .flatten()
-                .find(|id| {
-                    let item = world.item(**id);
-                    item.node == node.index() && std::ptr::eq(world.file(item.file), file)
-                });
-            let Some(id) = item else {
-                return Err(fail("a test must be a module-level function"));
-            };
-            let Some(id) = checked.sigs.fn_of_item.get(id) else {
-                return Err(fail("a test must be a module-level function"));
-            };
-            let signature = &checked.sigs.fns[id.0 as usize];
-            let report = wrappers.iter().find(|w| w.declaration == node.index());
-            if signature.logic
-                || node.child(Kind::Extern).is_some()
-                || !signature.params.is_empty()
-                || !signature.generics.is_empty()
-                || node.child(Kind::Block).is_none()
-                || (node.child(Kind::Needs).is_some() && report.is_none())
-                || node.child(Kind::Gives).is_some()
-            {
-                return Err(fail(
-                    "#[test] requires an ordinary function without arguments, generics or contracts",
-                ));
-            }
-            let report =
-                report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
-            let name = test_name(&world.module(file.module).path, &signature.name);
-            tests.push(Test {
-                name,
-                bridge: report.name.clone(),
-                path: format!(
-                    "{}::{}",
-                    world.module(file.module).path.join("::"),
-                    report.name
-                ),
-                ignored: ignored_test(node, &file.text),
-            });
-        }
+    let wrappers = wrappers.by_file(world);
+    let changed = session.files.update(world, |id, file| match wrappers(id) {
+        Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
+        None => Ok(vec![]),
+    })?;
+    if changed {
+        let mut all: Vec<_> = session.files.values().flatten().cloned().collect();
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        session.all = all.into();
     }
-    tests.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(changed)
+}
+
+/// The tests that a session knows, of each file and in the order of the
+/// names.
+#[derive(Default)]
+pub(crate) struct Tests {
+    files: pipeline::PerFile<Vec<Test>>,
+    pub all: std::sync::Arc<Vec<Test>>,
+}
+
+fn discover_in(
+    resolved: &Resolved,
+    checked: &Checked,
+    wrappers: &[ReportWrapper],
+    file_id: usize,
+    file: &proverb_resolve::File,
+) -> Result<Vec<Test>> {
+    let module = resolved.world.module(file.module);
+    let mut tests = Vec::new();
+    for node in marked(file) {
+        let fail = |detail| {
+            let mut error = Failure::new(
+                904,
+                detail,
+                "Use a module-level ordinary function with no parameters, generic parameters or caller obligations.",
+            );
+            error.file = Some(file.path.clone().into());
+            error
+        };
+        let name = node.child(Kind::Ident).map(|n| n.text(&file.text));
+        let ids = name.and_then(|name| module.names.get(name));
+        let item = ids.into_iter().flatten().find(|&&id| {
+            let item = resolved.world.item(id);
+            item.node == node.index() && item.file.0 as usize == file_id
+        });
+        let Some(id) = item.and_then(|id| checked.sigs.fn_of_item.get(id)) else {
+            return Err(fail("a test must be a module-level function"));
+        };
+        let signature = &checked.sigs.fns[id.0 as usize];
+        let report = wrappers.iter().find(|w| w.declaration == node.index());
+        if signature.logic
+            || node.child(Kind::Extern).is_some()
+            || !signature.params.is_empty()
+            || !signature.generics.is_empty()
+            || node.child(Kind::Block).is_none()
+            || (node.child(Kind::Needs).is_some() && report.is_none())
+            || node.child(Kind::Gives).is_some()
+        {
+            return Err(fail(
+                "#[test] requires an ordinary function without arguments, generics or contracts",
+            ));
+        }
+        let report =
+            report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
+        tests.push(Test {
+            name: test_name(&module.path, &signature.name),
+            bridge: report.name.clone(),
+            path: format!("{}::{}", module.path.join("::"), report.name),
+            ignored: ignored_test(node, &file.text),
+        });
+    }
     Ok(tests)
 }
 
@@ -1065,10 +1054,26 @@ fn run_loaded(
     Ok(results)
 }
 
+/// The function the launcher calls for each test: its host entry, or its
+/// report bridge where that takes no roots. A session says where it keeps the
+/// functions that it knows (`at`). Without that, look through all their names.
+fn bridge_slots<'a>(
+    tests: &[Test],
+    at: impl Fn(&str) -> Option<usize>,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<Vec<usize>> {
+    let mut entry = String::new();
+    let mut slot = |t: &Test| {
+        entry.clone_from(&t.path);
+        entry.push_str(proverb_elab::entry::TEST_ENTRY);
+        at(&entry).or_else(|| at(&t.path))
+    };
+    let known: Option<_> = tests.iter().map(&mut slot).collect();
+    known.map_or_else(|| bridge_indices(tests, names), Ok)
+}
+
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
-/// The function the launcher calls for each test: its host entry, or its
-/// report bridge where that takes no roots.
 fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
     if tests.is_empty() {
         return Ok(Vec::new());
@@ -1165,46 +1170,23 @@ fn load(
 /// D7): the launcher calls an entry that has std's `start` grant the roots
 /// to the bridge. A test may take roots only once each, by value
 /// (`fn.entry.roots`).
-pub(crate) fn host_entries(
-    program: &proverb_core::chapter13::Program,
-    tests: &[Test],
+pub(crate) fn host_entry(
+    functions: &proverb_elab::entry::Functions<'_>,
+    test: &Test,
     start: &str,
-) -> Result<Vec<proverb_elab::entry::Entry>> {
-    use proverb_elab::entry::{TEST_ENTRY, host_entry_returning};
-    if tests.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut wanted: std::collections::HashMap<_, _> =
-        tests.iter().map(|t| (t.path.as_str(), None)).collect();
-    let mut grant = None;
-    // By name first: reading every signature would decode all of std's.
-    for (i, name) in program.fns.names().enumerate() {
-        let sig = || program.fns.get(i).map(|(_, sig)| sig);
-        if name == start {
-            grant = sig();
-        }
-        if let Some(found) = wanted.get_mut(name.as_str()) {
-            *found = sig();
-        }
-    }
-    let Some(grant) = grant else {
-        return Ok(vec![]);
-    };
-    let mut entries = vec![];
-    for test in tests {
-        let Some(sig) = wanted[test.path.as_str()].filter(|sig| !sig.params.is_empty()) else {
-            continue;
-        };
-        let entry = host_entry_returning((&test.path, sig), (start, grant)).map_err(|roots| {
-            Failure::new(
-                904,
-                roots.message(&format!("test `{}`", test.name)),
-                ROOTS_HELP,
-            )
-        })?;
-        entries.extend(entry.map(|(sig, body)| (format!("{}{TEST_ENTRY}", test.path), sig, body)));
-    }
-    Ok(entries)
+) -> Result<Option<proverb_elab::entry::Entry>> {
+    use proverb_elab::entry::{TEST_ENTRY, host_entry};
+    let entry = host_entry(functions, &test.path, start, true).map_err(|roots| {
+        let message = roots.message(&format!("test `{}`", test.name));
+        Failure::new(904, message, ROOTS_HELP)
+    })?;
+    Ok(entry.map(|(sig, body)| (format!("{}{TEST_ENTRY}", test.path), sig, body)))
+}
+
+/// Whether a function with this path can be a test's report bridge.
+pub(crate) fn is_bridge(path: &str) -> bool {
+    let name = path.rsplit("::").next().unwrap_or(path);
+    name.starts_with(BRIDGE_PREFIX)
 }
 
 fn check(
@@ -1219,12 +1201,10 @@ fn check(
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.
-    let mut target = live.map(|session| session.target(options));
-    let indices = if let Some(state) = &mut target {
-        state.bridge_slots(input, &loaded.tests, timings)?
-    } else {
-        bridge_indices(&loaded.tests, input.program.fns.names().map(String::as_str))?
-    };
+    let target = live.map(|session| session.target(options));
+    let names = input.program.fns.names().map(String::as_str);
+    let at = |name: &str| target.as_ref()?.frontend.position(&input.program, name);
+    let indices = bridge_slots(&loaded.tests, at, names)?;
     let fns = &input.program.fns;
     for (test, i) in loaded.tests.iter().zip(&indices) {
         proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))

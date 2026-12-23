@@ -2762,7 +2762,6 @@ fn test_only_edits_preserve_production_and_list_still_checks_proofs() {
         [(1, 0), (4, 1)],
         "{log}"
     );
-    assert_reuse(&changed, "discover-tests", 1, 0);
     assert_eq!(log.matches("chapter13-check").count(), 2, "{log}");
 
     w.write(
@@ -6954,7 +6953,6 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
                 revision_counts(stages, "verified-foreign"),
                 [(1, 0), (1, 0)]
             );
-            assert_eq!(revision_counts(stages, "runtime-bridge-index"), [(1, 0)]);
             // The production target publishes directly. The test target
             // additionally changes the caller and republishes its bridge.
             assert!(checks[0].0 > 0 && checks[0].1 == 1, "{checks:?}");
@@ -8923,8 +8921,7 @@ fn chapter13_live_headers_reach_their_callers_alone() {
 }
 
 /// A test that takes roots is run through an entry that no source declares.
-/// The entries keep their places like any function, and an edit inside a
-/// body leaves the whole list shared.
+/// The entries keep their places like any function.
 #[test]
 fn chapter13_live_entries_with_roots_keep_other_results() {
     let source = |value: u32, new: &str, needs: &str| {
@@ -8947,19 +8944,18 @@ fn chapter13_live_entries_with_roots_keep_other_results() {
             args.push("--verify-incremental");
         }
         let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
-        // What the test target checks again, and whether its list of
-        // functions was still the last one.
+        // The last column is how many bodies the test target checks again.
         for (step, (text, first, checked)) in [
             (source(1, "", "Abort"), Some(1), None),
-            (source(2, "", "Abort"), Some(2), Some((1, 1))),
-            (source(2, new, "Abort"), Some(2), Some((1, 0))),
-            (source(4, new, "Abort"), Some(4), Some((1, 1))),
-            (source(4, "", "Abort"), Some(4), Some((0, 0))),
+            (source(2, "", "Abort"), Some(2), Some(1)),
+            (source(2, new, "Abort"), Some(2), Some(1)),
+            (source(4, new, "Abort"), Some(4), Some(1)),
+            (source(4, "", "Abort"), Some(4), Some(0)),
             (source(4, "", "Abort, Abort"), None, None),
             // the same error again, with an edit to another body
             (source(5, "", "Abort, Abort"), None, None),
             (source(6, "", "Abort"), Some(6), None),
-            (source(7, "", "Abort"), Some(7), Some((1, 1))),
+            (source(7, "", "Abort"), Some(7), Some(1)),
         ]
         .into_iter()
         .enumerate()
@@ -8984,11 +8980,10 @@ fn chapter13_live_entries_with_roots_keep_other_results() {
                 first.is_none(),
                 "{step}: {events:?}"
             );
-            if let Some((bodies, shared)) = checked {
+            if let Some(bodies) = checked {
                 let stages = done["stages"].as_array().unwrap();
-                let last = |stage| *revision_counts(stages, stage).last().unwrap();
-                assert_eq!(last("checked-body").1, bodies, "{step}, verify {verify}");
-                assert_eq!(last("source-bridge-index").0, shared, "{step}");
+                let (_, last) = *revision_counts(stages, "checked-body").last().unwrap();
+                assert_eq!(last, bodies, "{step}, verify {verify}");
             }
         }
         drop(request);
@@ -9111,28 +9106,16 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
         command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
-        for (prefix, code, hit) in [
-            ("", 11, false),
-            ("", 12, true),
-            (extra, 13, false),
-            (extra, 14, true),
-            ("", 15, false),
-        ] {
+        for (prefix, code) in [("", 11), ("", 12), (extra, 13), (extra, 14), ("", 15)] {
             w.write(
                 "src/lib.prvb",
                 format!("{prefix}\n#[test] fn report() -> Result<(),u32> {{ Err({code}u32) }}"),
             );
-            let (events, done) = request();
+            let (events, _) = request();
             let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["name"], "report");
             assert_eq!(reports[0]["code"], code);
-            let stages = done["stages"].as_array().unwrap();
-            assert_eq!(
-                revision_counts(stages, "runtime-bridge-index"),
-                [(u64::from(hit), u64::from(!hit))],
-                "report {code}"
-            );
         }
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
@@ -9540,7 +9523,6 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         let table = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("verified-type-table"), [table; 2], "revision {i}");
         assert_eq!(counts("verified-foreign"), [table; 2], "revision {i}");
-        assert_eq!(counts("runtime-bridge-index"), [table], "revision {i}");
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {

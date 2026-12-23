@@ -2720,78 +2720,43 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
-/// A signature's type parameters, borrowed where the signature is.
-fn type_params<'p>(sig: std::borrow::Cow<'p, c::FnSig>) -> std::borrow::Cow<'p, [c::TyParam]> {
-    match sig {
-        std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(&s.type_params),
-        std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.type_params),
-    }
-}
-
-/// What a call target calls, for [`requirement`].
-struct Called<'p> {
-    /// The function; none for a member called through its receiver's table.
-    g: Option<String>,
-    types: Vec<Ty>,
-    /// The type parameters whose bounds the call needs met.
-    params: std::borrow::Cow<'p, [c::TyParam]>,
-    /// The substitution those bounds are read under.
-    subst: Subst,
-}
-
-fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
-    let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
-    match &f.callee {
-        Callee::Fn { g } => {
-            let sig = cx.signature(g)?;
-            let subst = bind(&sig.type_params, &types).ok()?;
-            Some(Called {
-                g: Some(g.clone()),
-                types,
-                params: type_params(sig),
-                subst,
+/// Whether a call at `types` needs a table for a composite type that depends
+/// on a parameter. A shared body has static tables for concrete types and the
+/// caller's tables for parameters, but cannot make one. None if the types do
+/// not fit.
+fn needs_new_table(
+    cx: &Cx<'_>,
+    params: &[c::TyParam],
+    types: &[Ty],
+    mut outer: Subst,
+) -> Option<bool> {
+    outer.extend(bind(params, types).ok()?);
+    Some(params.iter().zip(types).any(|(p, u)| {
+        !matches!(u, Ty::Param { .. })
+            && bound_refs(cx, p).iter().any(|b| {
+                mentions_param(u) || bound_at(cx, b, &outer).args.iter().any(mentions_param)
             })
-        }
-        Callee::Member {
-            r#trait, args, m, ..
-        } => {
-            let args: Vec<Ty> = args.iter().map(|t| cx.close(t, &vec![])).collect();
-            if let Some(Ty::Param { .. }) = args.first() {
-                // through the receiver's table: the member's own type
-                // parameters
-                let members = runtime_members(cx, r#trait).ok()?;
-                let (_, msig) = members.into_iter().find(|(n, _)| n == m)?;
-                let own = bind(&msig.type_params, &types).ok()?;
-                let mut subst = trait_subst(cx, r#trait, &args).ok()?;
-                subst.extend(own);
-                Some(Called {
-                    g: None,
-                    types,
-                    params: std::borrow::Cow::Borrowed(&msig.type_params),
-                    subst,
-                })
-            } else {
-                let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.signature(&g)?;
-                let subst = bind(&sig.type_params, &types).ok()?;
-                Some(Called {
-                    g: Some(g),
-                    types,
-                    params: type_params(sig),
-                    subst,
-                })
-            }
-        }
-    }
+    }))
 }
 
 /// A generic body either requires its concrete ABI directly, or can
 /// share only if every dynamic callee it needs can share too. Concrete
 /// calls go through the ordinary instance and impose no such constraint.
-#[derive(PartialEq, Eq)]
-enum Requirement {
-    Concrete,
-    Calls(Vec<String>),
+#[derive(Default)]
+struct Requirement {
+    concrete: bool,
+    /// The dynamic callees whose signatures decided this, also where the
+    /// answer is to be concrete.
+    callees: Vec<String>,
+}
+
+impl Requirement {
+    fn concrete() -> Self {
+        Self {
+            concrete: true,
+            callees: vec![],
+        }
+    }
 }
 
 fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
@@ -2808,12 +2773,12 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         .iter()
         .any(|(_, (_, ty))| matches!(ty, Ty::Slice { elem } if mentions_param(elem)))
     {
-        return Some(Requirement::Concrete);
+        return Some(Requirement::concrete());
     }
     // Closed witnesses must have static tables in all profiles. Until
     // partial specialization is available, specialize the entire instance.
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
-        return Some(Requirement::Concrete);
+        return Some(Requirement::concrete());
     }
     use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
     // The built-in tuple scope's body is in no table.
@@ -2828,7 +2793,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         (Some(slot), _) => cx.p.bodies.imports(slot, |request| uses.push(request)),
         (None, Some(body)) => instance_uses(body, |request, _| uses.push(request)),
         // An external declaration has no body to share.
-        (None, None) => return Some(Requirement::Concrete),
+        (None, None) => return Some(Requirement::concrete()),
     }
     for request in uses {
         match request {
@@ -2839,47 +2804,50 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         }
     }
     if concrete {
-        return Some(Requirement::Concrete);
+        return Some(Requirement::concrete());
     }
-    let mut calls = vec![];
+    let mut needs = Requirement::default();
+    let close = |types: &[Ty]| -> Vec<Ty> { types.iter().map(|t| cx.close(t, &vec![])).collect() };
     for target in targets {
-        // A shared body has tables for its type parameters' bounds only, not
-        // for the bounds an associated type of one declares: a member call
-        // at such a receiver needs the instance's concrete type.
-        if let Callee::Member { args, .. } = &target.callee
-            && let Some(recv) = args.first().map(|t| cx.close(t, &vec![]))
-            && !matches!(recv, Ty::Param { .. })
-            && mentions_param(&recv)
-        {
-            return Some(Requirement::Concrete);
-        }
-        let Some(Called {
-            g,
-            types,
-            params,
-            subst,
-        }) = called(cx, target)
-        else {
-            continue;
+        let types = close(&target.types);
+        let (g, types) = match &target.callee {
+            Callee::Fn { g } => (g.clone(), types),
+            Callee::Member {
+                r#trait, args, m, ..
+            } => {
+                let args = close(args);
+                match args.first() {
+                    // through the receiver's table: the member's own type
+                    // parameters
+                    Some(Ty::Param { .. }) => {
+                        let new_table = || {
+                            let members = runtime_members(cx, r#trait).ok()?;
+                            let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
+                            let outer = trait_subst(cx, r#trait, &args).ok()?;
+                            needs_new_table(cx, &sig.type_params, &types, outer)
+                        };
+                        needs.concrete |= new_table() == Some(true);
+                        continue;
+                    }
+                    // A shared body has tables for its type parameters' bounds
+                    // only, not for the bounds an associated type of one
+                    // declares: a member call at such a receiver needs the
+                    // instance's concrete type.
+                    Some(recv) if mentions_param(recv) => return Some(Requirement::concrete()),
+                    _ => match member_fn(cx, r#trait, &args, m, types) {
+                        Ok(called) => called,
+                        Err(_) => continue,
+                    },
+                }
+            }
         };
-        let dynamic = types.iter().any(mentions_param);
-        if !dynamic && g.is_some() {
-            continue;
-        }
-        // A shared body has static tables for concrete types and the
-        // caller's tables for parameters, but cannot synthesize one
-        // for a composite type that depends on a parameter.
-        if params.iter().zip(&types).any(|(p, u)| {
-            !matches!(u, Ty::Param { .. })
-                && bound_refs(cx, p).iter().any(|b| {
-                    mentions_param(u) || bound_at(cx, b, &subst).args.iter().any(mentions_param)
-                })
-        }) {
-            return Some(Requirement::Concrete);
-        }
-        if let Some(g) = g {
-            calls.push(g);
+        if types.iter().any(mentions_param) {
+            let new_table = cx
+                .signature(&g)
+                .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![]));
+            needs.concrete |= new_table == Some(true);
+            needs.callees.push(g);
         }
     }
-    (!calls.is_empty()).then_some(Requirement::Calls(calls))
+    (needs.concrete || !needs.callees.is_empty()).then_some(needs)
 }

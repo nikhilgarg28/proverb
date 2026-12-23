@@ -81,9 +81,9 @@ impl<'p> Erasure<'p> {
         Self::prepare(checked, target, policy.into(), None, false).map(|(plan, _)| plan)
     }
 
-    /// Live checking supplies changes only under an unchanged declaration
-    /// environment. Return names whose sharing constraints changed,
-    /// including unedited callers that depend on a shared callee.
+    /// Live checking supplies the changes of an edit that touched no type,
+    /// trait or implementation. Return names whose sharing constraints
+    /// changed, including unedited callers that depend on a shared callee.
     pub(super) fn prepare(
         checked: &Checked13<'p>,
         target: proverb_target::Target,
@@ -109,7 +109,13 @@ impl<'p> Erasure<'p> {
         let mut changed = HashSet::new();
         if policy.specialization != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
-                changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
+                let bodies = edits.bodies.iter().map(String::as_str);
+                let declared = edits.previous_signatures.iter().flat_map(|(i, old)| {
+                    let old = old.as_ref().map(|(name, _)| name.as_str());
+                    let new = checked.program.fns.get(*i).map(|(name, _)| name.as_str());
+                    old.into_iter().chain(new)
+                });
+                changed = graph.update(&cx, bodies, declared);
                 super::Sharing::Complete(graph)
             } else if projected {
                 super::Sharing::Projected(Default::default())

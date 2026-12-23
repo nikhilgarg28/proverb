@@ -914,12 +914,6 @@ Every other source must still match in full for body reuse. Provisional
 lookup during elaboration precedes namespace validation and keeps its
 first-match behavior.
 
-For test targets, `runtime-bridge-index` reports reuse of the slots of
-generated report functions. A local patch must preserve all linked names
-and the ordered test mapping. An unrelated rename could introduce a second
-match. Even on a slot hit, publication checks the report shape in the new
-image. A full relink repeats lookup and uniqueness checking.
-
 When preparing a test executable, both AOT and Jitter use the verified
 image's export index. The `runtime-closure` row counts whether preparation
 reused the last traversal of calls, function addresses and static references.

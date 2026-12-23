@@ -1,8 +1,10 @@
 mod callbacks;
 mod expansion;
+mod per_file;
 mod selection;
 use crate::{build_options::Options, timings::Timings};
 use expansion::{Expanded, ExpansionSession, Trace, expand_callbacks};
+pub(crate) use per_file::PerFile;
 use proverb_resolve::package::File;
 use proverb_syntax::{Code, Diagnostic, Span};
 use std::borrow::Borrow;
@@ -150,7 +152,7 @@ pub struct Metadata {
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub declarations: std::sync::Arc<DeclarationIndex>,
-    pub tests: Vec<crate::testing::Test>,
+    pub tests: std::sync::Arc<Vec<crate::testing::Test>>,
     pub inputs: Vec<PathBuf>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
@@ -327,17 +329,25 @@ struct InterfaceRevision {
 fn package_interface(
     resolved: &proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
+    foreign: &mut PerFile<bool>,
     options: &Options,
 ) -> Result<PackageInterface> {
     let unbound_import = referenced_import(resolved);
-    let (headers, errors) = proverb_c_headers::probes(resolved, &checked.sigs, options.target.c);
+    let world = &resolved.world;
+    foreign.update(world, |i, file| {
+        let own = !world.beside_std(proverb_resolve::FileId(i as u32));
+        Ok::<_, Failure>(own && proverb_c_headers::concerns(file))
+    })?;
+    let foreign: Vec<_> = foreign.values().copied().collect();
+    let sigs = &checked.sigs;
+    let (headers, errors) = proverb_c_headers::probes(resolved, sigs, options.target.c, &foreign);
     if !errors.is_empty() {
         let errors = errors.iter().map(|(file, d)| (*file, d));
         report(&resolved.world.files, errors, options.json);
         return Err(Failure::reported());
     }
-    let imports = proverb_c_headers::imports(resolved, &checked.sigs);
-    let foreign = foreign_interface(resolved, &checked.sigs, options.json)?;
+    let imports = proverb_c_headers::imports(resolved, sigs, &foreign);
+    let foreign = foreign_interface(resolved, sigs, &foreign, options.json)?;
     let main = root_main(resolved, checked)
         .map(|(id, _)| proverb_types::typed_out::fn_path(resolved, &checked.sigs, id));
     // std's grant of the roots to the entry (`fn.entry.roots`)
@@ -387,11 +397,12 @@ fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Spa
 fn foreign_interface(
     resolved: &proverb_resolve::Resolved,
     sigs: &proverb_types::Sigs,
+    foreign: &[bool],
     json: bool,
 ) -> Result<proverb_erase::chapter13::Foreign> {
     use proverb_elab::from_source::{ForeignDecl, foreign_declarations};
     let mut out = proverb_erase::chapter13::Foreign::default();
-    foreign_declarations(resolved, sigs, |decl| match decl {
+    foreign_declarations(resolved, sigs, foreign, |decl| match decl {
         ForeignDecl::Function(path, name) => {
             out.functions.insert(path, name);
         }
@@ -422,10 +433,13 @@ fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
 ) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
-    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
-    let (id, item) = resolved.world.items.iter().find(|(_, i)| {
-        i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
-    })?;
+    let world = &resolved.world;
+    let root = world.packages[world.root_package().0 as usize].root;
+    let ids = world.module(root).names.get("main")?;
+    let mut items = ids.iter().map(|&id| (id, world.item(id)));
+    // One that is imported stands in another module.
+    let (id, item) =
+        items.find(|(_, i)| i.module == root && i.kind == proverb_resolve::ItemKind::Fn)?;
     let id = *checked.sigs.fn_of_item.get(&id)?;
     Some((id, item))
 }
@@ -703,9 +717,10 @@ struct RootSource {
     metadata: Option<RootMetadata>,
 }
 
+/// What the driver adds to a package's files or reads from each. It keeps
+/// this for a file that is the same or that changed inside one function.
 struct RootMetadata {
     name: String,
-    trusted: Option<crate::dependency_trust::Declaration>,
     tests: bool,
     files: Vec<FileMetadata>,
 }
@@ -713,6 +728,8 @@ struct RootMetadata {
 /// One file as it was selected, and with the test bridges after it.
 struct FileMetadata {
     logical_path: Vec<String>,
+    physical_path: PathBuf,
+    trusted: Option<crate::dependency_trust::Declaration>,
     layout: proverb_syntax::Tree,
     suffix: String,
     tree: proverb_syntax::Tree,
@@ -720,6 +737,36 @@ struct FileMetadata {
 }
 
 impl FileMetadata {
+    fn read(
+        package: &str,
+        module: &proverb_resolve::organization::ModuleInput,
+        tests: bool,
+        text: &proverb_syntax::SourceText,
+        parsed: &proverb_syntax::Parsed,
+    ) -> Result<Self> {
+        let (mut whole, mut bridged) = (text.clone(), parsed.clone());
+        let wrappers = if tests {
+            let module = (package, &module.logical_path[..]);
+            crate::testing::add_file_wrappers(
+                module,
+                &mut whole,
+                &mut bridged,
+                &mut Default::default(),
+            )?
+        } else {
+            vec![]
+        };
+        Ok(Self {
+            logical_path: module.logical_path.clone(),
+            physical_path: module.physical_path.clone(),
+            trusted: crate::dependency_trust::Declaration::of(&module.physical_path, text, parsed),
+            layout: parsed.tree.clone(),
+            suffix: whole.as_str()[text.len()..].to_owned(),
+            tree: bridged.tree,
+            wrappers,
+        })
+    }
+
     /// Follow an edit inside one function. A tree records none that adds or
     /// removes a declaration or an attribute.
     fn advance(
@@ -757,73 +804,81 @@ impl FileMetadata {
 }
 
 impl RootSource {
-    /// On a reused physical root only expressions inside a function can have
-    /// changed. A different package name still changes bridge identities.
+    /// Find the first trusted declaration, and add the wrappers of tests.
     fn metadata(
         &mut self,
         input: &mut proverb_resolve::organization::OrganizedCrate,
         tests: bool,
         wrappers: &mut crate::testing::ReportWrappers,
     ) -> Result<Option<crate::dependency_trust::Declaration>> {
-        let old = self.metadata.take().filter(|_| self.projection.reused());
-        if let Some(mut meta) = old
-            && meta.name == input.source.name
-            && meta.tests == tests
-            && meta.files.len() == input.modules.len()
-            && (meta.files.iter_mut().zip(&input.modules))
-                .zip(input.parsed.iter().zip(&input.source.files))
-                .all(|((file, module), (parsed, (_, text)))| {
-                    file.logical_path == module.logical_path && file.advance(&parsed.tree, text)
-                })
-        {
+        let old = self.metadata.take();
+        let old = old.filter(|old| old.name == input.source.name && old.tests == tests);
+        let Some(files) = Self::files(old, input, tests)? else {
+            let trusted = crate::dependency_trust::Declaration::first(input);
             if tests {
-                for (file, (parsed, (_, text))) in
-                    (meta.files.iter()).zip(input.parsed.iter_mut().zip(&mut input.source.files))
-                {
-                    text.append_generated(&file.suffix);
-                    parsed.tree = file.tree.clone();
-                }
-                *wrappers = crate::testing::ReportWrappers::of(
-                    input,
-                    meta.files.iter().map(|f| f.wrappers.clone()).collect(),
-                );
+                *wrappers = crate::testing::add_report_wrappers(input)?;
             }
-            let trusted = meta.trusted.clone();
-            self.metadata = Some(meta);
             return Ok(trusted);
-        }
-        let trusted = crate::dependency_trust::Declaration::first(input);
-        // A name that looks like a bridge anywhere decides every bridge's.
-        let clean = !input.parsed.is_empty()
-            && input.parsed.iter().all(|p| p.diags.is_empty())
-            && !(input.source.files.iter())
-                .any(|(_, text)| text.contains(crate::testing::BRIDGE_PREFIX));
-        let selected = clean.then(|| {
-            let texts = input.source.files.iter().map(|(_, text)| text.len());
-            let trees = input.parsed.iter().map(|p| p.tree.clone());
-            trees.zip(texts).collect::<Vec<_>>()
-        });
+        };
         if tests {
-            *wrappers = crate::testing::add_report_wrappers(input)?;
+            let own = input.parsed.iter_mut().zip(&mut input.source.files);
+            for (file, (parsed, (_, text))) in files.iter().zip(own) {
+                text.append_generated(&file.suffix);
+                parsed.tree = file.tree.clone();
+            }
+            let all = files.iter().map(|f| f.wrappers.clone()).collect();
+            *wrappers = crate::testing::ReportWrappers::of(input, all);
         }
-        if let Some(selected) = selected {
-            let files = (selected.into_iter().enumerate())
-                .map(|(i, (layout, len))| FileMetadata {
-                    logical_path: input.modules[i].logical_path.clone(),
-                    layout,
-                    suffix: input.source.files[i].1.as_str()[len..].to_owned(),
-                    tree: input.parsed[i].tree.clone(),
-                    wrappers: wrappers.files.get(i).cloned().unwrap_or_default(),
-                })
-                .collect();
-            self.metadata = Some(RootMetadata {
-                name: input.source.name.clone(),
-                trusted: trusted.clone(),
-                tests,
-                files,
-            });
-        }
+        let trusted = files.iter().find_map(|f| f.trusted.clone());
+        self.metadata = Some(RootMetadata {
+            name: input.source.name.clone(),
+            tests,
+            files,
+        });
         Ok(trusted)
+    }
+
+    /// Each file alone. None if some file has an error, or a name of the
+    /// source or of two tests clashes with a wrapper's.
+    fn files(
+        old: Option<RootMetadata>,
+        input: &proverb_resolve::organization::OrganizedCrate,
+        tests: bool,
+    ) -> Result<Option<Vec<FileMetadata>>> {
+        let mut old: std::collections::VecDeque<_> =
+            old.map_or_else(Default::default, |old| old.files.into());
+        let mut files = Vec::with_capacity(input.modules.len());
+        let mut renamed = false;
+        let texts = input.source.files.iter();
+        for (module, (parsed, (_, text))) in
+            input.modules.iter().zip(input.parsed.iter().zip(texts))
+        {
+            if !parsed.diags.is_empty() {
+                return Ok(None);
+            }
+            // Files keep their order, so one that is new or gone aside the
+            // same one comes next.
+            let same = |file: &FileMetadata| {
+                (&file.logical_path, &file.physical_path)
+                    == (&module.logical_path, &module.physical_path)
+            };
+            let kept = old.iter().position(same).and_then(|at| old.remove(at));
+            if let Some(mut kept) = kept
+                && kept.advance(&parsed.tree, text)
+            {
+                files.push(kept);
+                continue;
+            }
+            if text.contains(crate::testing::BRIDGE_PREFIX) {
+                return Ok(None);
+            }
+            let file = FileMetadata::read(&input.source.name, module, tests, text, parsed)?;
+            renamed |= !file.wrappers.is_empty();
+            files.push(file);
+        }
+        let mut names = std::collections::HashSet::new();
+        let mut all = files.iter().flat_map(|f| &f.wrappers);
+        Ok((!renamed || all.all(|w| names.insert(w.name()))).then_some(files))
     }
 }
 
@@ -1280,7 +1335,9 @@ pub struct FrontendSession {
     roots: Vec<RootSource>,
     selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
-    discovery: Option<(proverb_resolve::DeclarationEpoch, Vec<crate::testing::Test>)>,
+    discovery: crate::testing::Tests,
+    /// The files with a declaration that C can see or that is C's.
+    foreign: PerFile<bool>,
     declarations: Option<(
         proverb_types::ExportVersion,
         std::sync::Arc<DeclarationIndex>,
@@ -1295,27 +1352,53 @@ pub struct FrontendSession {
     elaboration: proverb_elab::from_typed::ElaborationCache,
 }
 
-/// The entries the host calls in place of `main` and of the tests' report
-/// bridges that take roots. A parameter that is no root gets none:
-/// validation reports the function itself.
-fn host_entries(
-    program: &proverb_core::chapter13::Program,
-    main: Option<&str>,
-    tests: &[crate::testing::Test],
-    start: Option<&str>,
-) -> Result<Vec<proverb_elab::entry::Entry>> {
-    use proverb_elab::entry::{HOST_ENTRY, host_entry};
-    let Some(start) = start else {
-        return Ok(vec![]);
-    };
-    let mut entries = crate::testing::host_entries(program, tests, start)?;
-    if let Some(main) = main {
-        let entry = host_entry(program, main, start).map_err(|roots| {
-            Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
-        })?;
-        entries.extend(entry.map(|(sig, body)| (HOST_ENTRY.to_owned(), sig, body)));
+impl FrontendSession {
+    /// The position of a function of the program that was loaded last.
+    pub(super) fn position(
+        &self,
+        program: &proverb_core::chapter13::Program,
+        name: &str,
+    ) -> Option<usize> {
+        self.elaboration.position(program, name)
     }
-    Ok(entries)
+}
+
+/// The functions of a program that the host calls: `main`, and the report
+/// bridge of each test. In place of one that takes roots it calls an entry
+/// that has std's `start` grant them (RFC 0080 D7). A parameter that is no
+/// root gets none: validation reports the function itself.
+struct HostCalls<'a> {
+    main: Option<&'a str>,
+    start: Option<&'a str>,
+    tests: &'a [crate::testing::Test],
+    by_path: std::cell::OnceCell<std::collections::HashMap<&'a str, &'a crate::testing::Test>>,
+}
+
+impl HostCalls<'_> {
+    fn entry(
+        &self,
+        functions: &proverb_elab::entry::Functions<'_>,
+        name: &str,
+    ) -> Result<Option<proverb_elab::entry::Entry>> {
+        use proverb_elab::entry::{HOST_ENTRY, host_entry};
+        let Some(start) = self.start else {
+            return Ok(None);
+        };
+        if self.main == Some(name) {
+            let entry = host_entry(functions, name, start, false).map_err(|roots| {
+                Failure::new(902, roots.message("an entry"), crate::testing::ROOTS_HELP)
+            })?;
+            return Ok(entry.map(|(sig, body)| (HOST_ENTRY.to_owned(), sig, body)));
+        }
+        if !crate::testing::is_bridge(name) {
+            return Ok(None);
+        }
+        let index = || self.tests.iter().map(|t| (t.path.as_str(), t)).collect();
+        match self.by_path.get_or_init(index).get(name) {
+            Some(test) => crate::testing::host_entry(functions, test, start),
+            None => Ok(None),
+        }
+    }
 }
 
 pub enum Consumer {
@@ -1350,7 +1433,7 @@ pub fn load_in(
                 pending_std: Default::default(),
                 files: vec![],
                 declarations: Default::default(),
-                tests: vec![],
+                tests: Default::default(),
                 inputs: vec![path.clone()],
                 cache: None,
                 frontend_key: None,
@@ -1715,45 +1798,22 @@ pub fn load_in(
     }
     source_entry(&resolved, &checked, options)?;
     let tests = if options.test_build {
-        let mut state = session.as_mut().map(|(_, s)| &mut s.discovery);
-        if let Some((epoch, _)) = state.as_deref_mut().and_then(Option::as_mut)
-            && resolved
-                .body_revision()
-                .and_then(|r| r.displacement(epoch))
-                .is_some()
-        {
-            // Discovery stores paths and bridge names, never byte positions.
-            *epoch = resolved.declaration_epoch().unwrap().clone();
-        }
-        if let Some((_, tests)) = state
-            .as_deref()
-            .and_then(Option::as_ref)
-            .filter(|(epoch, _)| {
-                !options.verify_incremental
-                    && resolved
-                        .declaration_epoch()
-                        .is_some_and(|current| current.same(epoch))
-            })
-        {
-            timings.reuse("discover-tests", 1, 0);
-            tests.clone()
-        } else {
-            let tests = discover_tests(
-                &resolved,
-                &checked,
-                &report_wrappers,
-                cache.as_ref(),
-                timings,
-            )?;
-            if let Some(state) = state {
-                *state = resolved
-                    .declaration_epoch()
-                    .map(|epoch| (epoch.clone(), tests.clone()));
-            }
-            tests
-        }
+        let mut fresh = Default::default();
+        let known = match &mut session {
+            Some((_, state)) if !options.verify_incremental => &mut state.discovery,
+            _ => &mut fresh,
+        };
+        let changed = timings.measure("discover-tests", || {
+            crate::testing::discover(&resolved, &checked, &report_wrappers, known)
+        })?;
+        timings.reuse(
+            "discover-tests",
+            usize::from(!changed),
+            usize::from(changed),
+        );
+        known.all.clone()
     } else {
-        vec![]
+        Default::default()
     };
     let executable = options.mode != crate::build_options::Mode::Check || options.test_build;
     let pending_std = if !executable {
@@ -1765,7 +1825,10 @@ pub fn load_in(
             pending_declarations(&resolved, &checked.sigs).collect()
         }))
     };
-    let interface_slot = session.as_mut().map(|(_, state)| &mut state.interface);
+    let (interface_slot, foreign) = match session.as_mut() {
+        Some((_, state)) => (Some(&mut state.interface), Some(&mut state.foreign)),
+        None => (None, None),
+    };
     let previous = interface_slot
         .as_deref()
         .and_then(Option::as_ref)
@@ -1784,7 +1847,10 @@ pub fn load_in(
         old.interface.clone()
     } else {
         timings.measure("package-interface", || {
-            package_interface(&resolved, &checked, options)
+            let mut fresh = Default::default();
+            let foreign = foreign.filter(|_| !options.verify_incremental);
+            let foreign = foreign.unwrap_or(&mut fresh);
+            package_interface(&resolved, &checked, foreign, options)
         })?
     };
     if let Some(slot) = interface_slot {
@@ -1856,10 +1922,17 @@ pub fn load_in(
     // When `main` or a test takes roots, the host calls an entry that has
     // `start` grant them (RFC 0080 D7).
     let mut invalid_entry = None;
-    let mut entries = |program: &proverb_core::chapter13::Program| {
-        host_entries(program, main.as_deref(), &tests, start.as_deref())
-            .map_err(|failure| invalid_entry = Some(failure))
-            .ok()
+    let calls = HostCalls {
+        main: main.as_deref(),
+        start: start.as_deref(),
+        tests: &tests,
+        by_path: Default::default(),
+    };
+    let mut host = |functions: &proverb_elab::entry::Functions<'_>, name: &str| {
+        calls.entry(functions, name).map_err(|failure| {
+            invalid_entry.get_or_insert(failure);
+            proverb_elab::entry::Refused
+        })
     };
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_revision(
@@ -1873,13 +1946,12 @@ pub fn load_in(
                 requests: requests.as_ref(),
             },
             replay.as_deref_mut(),
-            &mut entries,
+            &mut host,
         ),
         None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width).map(
             |(p, origins)| {
                 let mut p = p.after(proverb_core::chapter13::prelude());
-                let added = entries(&p).unwrap_or_default();
-                proverb_elab::entry::add(&mut p, added);
+                let _ = proverb_elab::entry::add(&mut p, 0, &mut host);
                 (p, origins.into())
             },
         ),
@@ -1913,8 +1985,7 @@ pub fn load_in(
             // The session chose the order of the functions, never what
             // each of them is.
             if let (Ok((program, origins)), Some(live)) = (&mut reference, replay.as_deref_mut()) {
-                let added = entries(program).unwrap_or_default();
-                proverb_elab::entry::add(program, added);
+                let _ = proverb_elab::entry::add(program, library.program.fns.len(), &mut host);
                 live.place(&library.program, program, origins);
             }
             if elaborated != reference.map(|(p, o)| (p, o.into())) {
@@ -2072,32 +2143,6 @@ fn source_files(resolved: std::sync::Arc<proverb_resolve::Resolved>) -> Vec<Sour
             .map(|i| SourceFile::Live(shared.clone(), i))
             .collect(),
     }
-}
-
-fn discover_tests(
-    resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
-    wrappers: &crate::testing::ReportWrappers,
-    cache: Option<&crate::cache::TargetCache>,
-    timings: &mut Timings,
-) -> Result<Vec<crate::testing::Test>> {
-    let Some(cache) = cache else {
-        return crate::testing::discover(resolved, checked, wrappers);
-    };
-    let key = crate::testing::discovery_key(resolved, wrappers);
-    let previous: Option<([u8; 32], Vec<crate::testing::Test>)> = cache.read("tests.json");
-    if let Some((previous_key, tests)) = previous
-        && previous_key == key
-    {
-        timings.reuse("discover-tests", 1, 0);
-        return Ok(tests);
-    }
-    let tests = timings.measure("discover-tests", || {
-        crate::testing::discover(resolved, checked, wrappers)
-    })?;
-    cache.write("tests.json", &(key, &tests));
-    timings.reuse("discover-tests", 0, 1);
-    Ok(tests)
 }
 
 /// The refusal for each module with no implementation, by the index of its

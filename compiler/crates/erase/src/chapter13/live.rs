@@ -293,6 +293,7 @@ impl Entry {
         (data.iter()).any(|d| matches!(d, Data::Static(name) if statics.contains(name.as_str())))
     }
 
+    #[cfg(debug_assertions)]
     fn reads_changed(&self, cx: &Cx<'_>, signatures: &Signatures) -> bool {
         let changed = |i: &usize| signatures.positions.contains(i);
         cx.fn_id(&self.input.name).is_some_and(|i| changed(&i))
@@ -300,6 +301,53 @@ impl Entry {
                 Some(i) => changed(i),
                 None => signatures.named,
             })
+    }
+}
+
+/// The slots whose lowering read the signature at each position, in order,
+/// and those that looked for a function that is not there.
+#[derive(Default)]
+struct Readers {
+    of: Vec<Vec<u32>>,
+    missed: Vec<u32>,
+}
+
+impl Readers {
+    fn list(&mut self, read: Option<usize>) -> &mut Vec<u32> {
+        let Some(i) = read else {
+            return &mut self.missed;
+        };
+        if self.of.len() <= i {
+            self.of.resize_with(i + 1, Vec::new);
+        }
+        &mut self.of[i]
+    }
+
+    fn add(&mut self, slot: usize, entry: &Entry) {
+        let slot = slot as u32;
+        for &read in &entry.body.reads {
+            let list = self.list(read);
+            if list.last().is_none_or(|&last| last < slot) {
+                list.push(slot);
+            } else if let Err(at) = list.binary_search(&slot) {
+                list.insert(at, slot);
+            }
+        }
+    }
+
+    fn remove(&mut self, slot: usize, entry: &Entry) {
+        for &read in &entry.body.reads {
+            let list = self.list(read);
+            if let Ok(at) = list.binary_search(&(slot as u32)) {
+                list.remove(at);
+            }
+        }
+    }
+
+    fn of_changed(&self, signatures: &Signatures) -> impl Iterator<Item = usize> {
+        let missed = signatures.named.then_some(&self.missed);
+        let changed = signatures.positions.iter().filter_map(|&i| self.of.get(i));
+        changed.chain(missed).flatten().map(|&slot| slot as usize)
     }
 }
 
@@ -312,6 +360,7 @@ struct Snapshot {
     // body can own multiple specializations and a shared body.
     slots: Vec<Option<Arc<Entry>>>,
     by_name: FxMap<String, Vec<usize>>,
+    readers: Readers,
     ir: Arc<Program>,
 }
 
@@ -348,24 +397,30 @@ impl Snapshot {
             })
             .map(|old| old.name.as_str())
             .collect();
+        let declared = signatures.positions.iter();
+        let declared = declared.filter_map(|&i| Some(&cx.p.fns.get(i)?.0));
         let mut slots: Vec<_> = edits
             .bodies
             .iter()
             .chain(constraints)
+            .chain(declared)
             .filter_map(|name| self.by_name.get(name))
             .flatten()
             .copied()
+            .chain(self.readers.of_changed(signatures))
             .collect();
-        if !signatures.is_empty() || !statics.is_empty() {
-            slots.extend(self.slots.iter().enumerate().filter_map(|(i, entry)| {
-                entry
-                    .as_ref()
-                    .is_some_and(|e| e.reads_changed(cx, signatures) || e.refers_to(&statics))
-                    .then_some(i)
-            }));
+        let entries =
+            || (self.slots.iter().enumerate()).filter_map(|(i, e)| Some((i, e.as_ref()?)));
+        if !statics.is_empty() {
+            let refers = entries().filter(|(_, entry)| entry.refers_to(&statics));
+            slots.extend(refers.map(|(i, _)| i));
         }
         slots.sort_unstable();
         slots.dedup();
+        #[cfg(debug_assertions)]
+        for (i, entry) in entries().filter(|(_, entry)| entry.reads_changed(cx, signatures)) {
+            assert!(slots.binary_search(&i).is_ok(), "{}", entry.input.name);
+        }
         slots
     }
 
@@ -414,7 +469,10 @@ impl Snapshot {
         }
         let mut jobs = Vec::with_capacity(affected.len());
         for &i in affected {
-            jobs.extend(self.slots[i].take().map(|e| (i, e.input.clone())));
+            if let Some(entry) = self.slots[i].take() {
+                self.readers.remove(i, &entry);
+                jobs.push((i, entry.input.clone()));
+            }
         }
         let before = Extent::of(&self.ir);
         let policy = self.policy;
@@ -433,6 +491,7 @@ impl Snapshot {
         // is still part of the patch.
         let every = !edits.previous_signatures.is_empty();
         let (slots, by_name) = (&mut self.slots, &mut self.by_name);
+        let readers = &mut self.readers;
         let mut lowered = 0;
         plan.schedule.discover(
             jobs.into_iter(),
@@ -455,6 +514,7 @@ impl Snapshot {
                     let slots = by_name.entry(entry.input.name.clone()).or_default();
                     slots.push(slot);
                 }
+                readers.add(slot, &entry);
                 let entry = Some(Arc::new(entry));
                 if slot == slots.len() {
                     linker.image().functions.push(function);
@@ -506,6 +566,7 @@ impl Snapshot {
                 continue;
             };
             self.index.remove(&entry.input.key);
+            self.readers.remove(i, &entry);
             let all = self.by_name.get_mut(&entry.input.name);
             all.expect("a function by name").retain(|&other| other != i);
             removed.push(i);
@@ -550,12 +611,14 @@ impl Snapshot {
         };
         all.retain(|&i| {
             // A table's entries can have the name of a function too.
-            let key = &self.slots[i].as_ref().expect("a function").input.key;
+            let entry = self.slots[i].as_ref().expect("a function");
+            let key = &entry.input.key;
             let own = matches!(key, InstanceKey::Function { .. } | InstanceKey::Shared(_));
             if !own || !gone(key) {
                 return true;
             }
             self.index.remove(key);
+            self.readers.remove(i, entry);
             self.slots[i] = None;
             removed.push(i);
             false
@@ -714,6 +777,16 @@ impl LiveSession {
             checker: c::check::FillingSession::new(search, library),
             link: LinkSession::default(),
         }
+    }
+}
+
+impl<C> LiveSession<C> {
+    /// The position in `ir` of the function of this name, if it is the
+    /// program that this session linked last.
+    pub fn position(&self, ir: &Program, name: &str) -> Option<usize> {
+        let slots = self.link.last.as_ref()?.by_name.get(name)?;
+        let named = |i: &usize| ir.functions.get(*i).is_some_and(|f| f.name == name);
+        slots.iter().copied().find(named)
     }
 }
 
@@ -920,13 +993,13 @@ impl<'p> PendingRevision<'_, 'p> {
 
         let prior = last
             .as_mut()
-            .zip(local)
+            .zip(edits.filter(|_| reached.is_none()))
             .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
         let (mut plan, mut changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
         let cx = &plan.cx;
         if let (Some(old), Some(delta)) = (last.as_mut(), edits) {
-            if local.is_none() {
+            if reached.is_some() {
                 let names = old.by_name.keys();
                 let differs = |name: &&String| old.constraints.contains(name) != cx.forced(name);
                 changed.extend(names.filter(differs).cloned());
@@ -961,6 +1034,7 @@ impl<'p> PendingRevision<'_, 'p> {
         };
         let mut slots = vec![];
         let mut by_name = FxMap::<String, Vec<usize>>::default();
+        let mut readers = Readers::default();
         let mut retained_instances = 0;
         let roots = match shared {
             Some(ext) if projected => link::Roots::Client(ext.base.fns.len()),
@@ -992,6 +1066,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances += usize::from(hit);
                 let name = entry.input.name.clone();
                 by_name.entry(name).or_default().push(slot);
+                readers.add(slot, &entry);
                 slots.push(Some(entry));
             },
         )?;
@@ -1015,6 +1090,7 @@ impl<'p> PendingRevision<'_, 'p> {
             constraints: plan.cx.constraints.into_complete(),
             slots,
             by_name,
+            readers,
             ir: ir.clone(),
         });
         Ok(Revision {

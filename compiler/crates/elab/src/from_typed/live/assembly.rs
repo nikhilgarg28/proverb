@@ -4,7 +4,7 @@
 //! very one that later stages know already.
 use super::super::{Called, ElabFn, FnOrigins, bound_name, text_place};
 use super::*;
-use crate::entry::Entry as HostEntry;
+use crate::entry::{self, Functions};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
@@ -89,6 +89,11 @@ impl Places {
         self.0.len() == table.len() - library
     }
 
+    /// The position in `table` of the row of its own with this name.
+    fn of(&self, table: &impl Table, name: &str) -> Option<usize> {
+        Some(table.len().checked_sub(self.0.len())? + self.0.get(name)?)
+    }
+
     /// Put the rows `now` into a table, each at the place of its name, and
     /// take those away whose names are `gone`. The table has a place for
     /// each name that stands, and a name can go and come back at once.
@@ -145,7 +150,8 @@ pub(super) struct Assembly {
     /// The functions that an implementation names. What its trait says of
     /// them depends on how each is declared.
     members: HashSet<String>,
-    entries: Vec<HostEntry>,
+    /// The name of the host's entry in place of each function that has one.
+    entries: FxMap<String, String>,
 }
 
 /// How a revision's functions differ from those of the program assembled
@@ -285,6 +291,13 @@ impl ElaborationCache {
         place(origins, places);
     }
 
+    /// The position of one of the functions that `program` has after the
+    /// library's, if it is the program that this session elaborated last.
+    pub fn position(&self, program: &c::Program, name: &str) -> Option<usize> {
+        let at = self.functions.of(&program.fns, name)?;
+        (at < program.fns.len() && program.fns.name(at) == name).then_some(at)
+    }
+
     /// Keep an assembled program, so that the next revision can replace
     /// single functions in it.
     pub(crate) fn retain_assembly(
@@ -293,7 +306,7 @@ impl ElaborationCache {
         library: &c::Program,
         program: &mut c::Program,
         origins: &mut LayeredVec<FnOrigins>,
-        entries: Vec<HostEntry>,
+        entries: FxMap<String, String>,
     ) {
         let Some(old) = &mut self.previous else {
             return;
@@ -343,15 +356,14 @@ impl ElaborationCache {
     /// The program with the functions of this revision, when it differs
     /// from the last one in run-time functions alone. None leaves the
     /// revision to the ordinary reducer. An error is the reducer's first
-    /// one, since every function before it elaborates as before. `entries`
-    /// makes the host entries of a program with other functions.
+    /// one, since every function before it elaborates as before.
     pub(crate) fn replace(
         &mut self,
         st: &mut Store,
         base: &Env,
         library: &c::Program,
         checked: &proverb_types::Checked,
-        entries: impl FnOnce(&c::Program) -> Option<Vec<HostEntry>>,
+        host: &mut entry::Host<'_>,
     ) -> Option<R<(c::Program, LayeredVec<FnOrigins>)>> {
         let old = self.previous.as_mut()?;
         let assembly = old.assembly.as_ref()?;
@@ -434,22 +446,25 @@ impl ElaborationCache {
         self.origins
             .revise(&mut assembly.origins, &left, origins.collect());
 
+        // Only a function that is declared otherwise can have another entry.
         let mut complete = true;
         if declared {
-            let now = entries(program);
-            complete = now.is_some();
-            let now = now.unwrap_or_default();
-            if now != assembly.entries {
-                let old: Vec<_> = (assembly.entries.iter())
-                    .map(|(name, ..)| name.as_str())
-                    .collect();
-                let (sigs, bodies) = (now.iter().cloned())
-                    .map(|(name, sig, body)| ((name.clone(), sig), (name, body)))
-                    .unzip();
-                self.functions.revise(&mut program.fns, &old, sigs);
-                self.bodies.revise(&mut program.bodies, &old, bodies);
-                assembly.entries = now;
+            let names = left.iter().copied();
+            let mut old: Vec<_> = names.filter_map(|f| assembly.entries.remove(f)).collect();
+            let at = |name: &str| self.functions.of(&program.fns, name);
+            let functions = Functions::kept(program, &at);
+            let names = headers.now.iter().map(String::as_str);
+            let now = entry::entries(&functions, names, host);
+            complete = now.is_ok();
+            let (mut sigs, mut bodies) = (vec![], vec![]);
+            for (function, (name, sig, body)) in now.unwrap_or_default() {
+                old.extend(assembly.entries.insert(function, name.clone()));
+                sigs.push((name.clone(), sig));
+                bodies.push((name, body));
             }
+            let old: Vec<_> = old.iter().map(String::as_str).collect();
+            self.functions.revise(&mut program.fns, &old, sigs);
+            self.bodies.revise(&mut program.bodies, &old, bodies);
         }
         assembly.version = checked.export_version();
         // Core fills its own copy. Point updates detach only the relevant pages.
