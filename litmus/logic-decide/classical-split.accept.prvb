@@ -1,0 +1,11 @@
+//~ question: Does `classical!` split a proof on a proposition with no decider?
+//~ spec: logic.classical
+//~ rfc: 0113
+
+logic fn split<T: Logical + Copy>(a: T, b: T) -> @(a === b || !(a === b)) {
+    if classical!(a === b) { _ } else { _ }
+}
+
+logic fn pick(p: Prop) -> Nat { if classical!(p) { 1 } else { 2 } }
+
+fn main() {}
