@@ -130,7 +130,8 @@ found in std.
 ## Rules
 
 The new sentences are in [13-core.md](../../spec/13-core.md), in the rules
-the table below names.
+the table below names. `core.check.apart` does not change. Its examples show
+that covering ranges overlap as before.
 
 | Rule | Examples |
 |---|---|
