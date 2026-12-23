@@ -1,5 +1,17 @@
 use std::marker::{Copy, Logical, Phantom};
-use std::logical::{False, Model, ModelOf, Snap, sym, length, read_at, take_list, drop_list, subst, trans};
+use std::logical::{
+    False,
+    Model,
+    ModelOf,
+    Snap,
+    sym,
+    length,
+    read_at,
+    take_list,
+    drop_list,
+    subst,
+    trans,
+};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Share, Fungible};
 use std::option::Option;
