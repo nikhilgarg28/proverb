@@ -8394,7 +8394,7 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
     let w = Workspace::new();
     w.write(
         "example.prvb",
-        &format!(
+        format!(
             "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
             list(26, &|i| format!("x{i}: u32")),
             list(8, &|i| format!("y{i}: u32")),

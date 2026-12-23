@@ -58,6 +58,18 @@ fn left_shift_requires_a_fitting_product_and_remainder_a_nonzero_divisor() {
     }
 }
 
+/// The search asks which fns are powers of two by reading their bodies.
+/// Comparing `5001` with `pow2(5000)` instead overflowed the stack.
+#[test]
+fn a_large_literal_beside_a_power_of_two_is_refused_not_computed() {
+    let source = "fn f(x: u32, n: u32, k: u32) -> (r: u32) needs(@(x > 5000)) gives(@(r > 5000)) { let _sum = x.wrapping_add(k); x >> n }";
+    let message = diagnose(source).expect("a shift can fall below the bound");
+    assert!(
+        message.contains("cannot prove the function's guarantee"),
+        "{message}"
+    );
+}
+
 #[test]
 fn rendered_shift_and_remainder_diagnostics() {
     for (file, source) in [

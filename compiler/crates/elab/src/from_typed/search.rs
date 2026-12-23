@@ -2313,30 +2313,6 @@ fn pow2_equation(
     has_type(k, st, l, h, &claim).then_some(Along::new(ty, call, to, h))
 }
 
-/// Whether the function that `call` applies to one argument is `n =>
-/// pow(2, n)` for one of `pows`. Asked at a variable: at a numeral the
-/// kernel would compute `pow` there, one step for each unit, and the
-/// numeral may be the largest size of a value.
-fn is_power_of_two(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    call: Tm,
-    pows: &[String],
-) -> bool {
-    const EXPONENT: &str = "$exponent";
-    let Some((f, _)) = app(st, call) else {
-        return false;
-    };
-    let nat = konst(st, "Nat");
-    let mut wider = l.to_vec();
-    wider.push((EXPONENT.into(), prop(nat)));
-    let n = mk::var(st, EXPONENT);
-    let call = mk::app(st, f, n);
-    pows.iter()
-        .any(|pow| pow2_equation(k, st, &wider, call, n, pow).is_some())
-}
-
 /// For each `pow(2, n)` in the goal or the facts, where `pow` has the
 /// theorem `pow.pow2 : forall n, pow(2, n) = pow2(n)`, the equation
 /// `pow(2, n) === pow2(n)` by that theorem at `n`. The theorem's
@@ -2439,13 +2415,13 @@ fn pow2_equations(
     // heads read as `pow2` (one argument) and heads read through their body
     let mut aliases: Vec<String> = vec![];
     let mut skipped: Vec<String> = vec![];
-    // heads of one argument that are not read as `pow2`
-    let mut others: Vec<String> = vec![];
-    /// The argument of `t`, a constant applied to one term.
-    fn argument(st: &Store, t: Tm) -> Option<Tm> {
-        let (f, n) = app(st, t)?;
-        matches!(st.tm_view(f), View::Const { .. }).then_some(n)
-    }
+    // Which fn is `pow(2, _)` is read off its body, never found by asking
+    // the kernel whether an application converts to one: that would compute
+    // `pow2` at whatever numeral some unrelated constant is applied to.
+    let as_power = |st: &Store, body: Tm, pows: &[String]| {
+        let (pow, n) = power_of_two(st, body)?;
+        pows.iter().any(|p| p == pow).then(|| (pow.to_owned(), n))
+    };
     let mut i = 0;
     while i < cands.len() {
         let call = cands[i];
@@ -2460,28 +2436,22 @@ fn pow2_equations(
         {
             continue;
         }
-        // one argument converting to `pow(2, n)`
-        if let Some(n) = argument(st, call)
-            && !others.contains(&g)
-        {
-            if (aliases.contains(&g) || is_power_of_two(k, st, l, call, &pows))
-                && let Some(e) = pows
-                    .iter()
-                    .find_map(|pow| pow2_equation(k, st, l, call, n, pow))
-            {
-                out.push(e);
-                if !aliases.contains(&g) {
-                    aliases.push(g);
-                }
-                continue;
-            }
-            others.push(g.clone());
-        }
-        // a body naming `pow` or an alias, one layer
+        // the body of the fn applied, one layer
         let Some(body) = k.unfold_head(st, l, &call, &g) else {
             skipped.push(g);
             continue;
         };
+        // a body that is `pow(2, n)`: the application is `pow2(n)`
+        if let Some((pow, n)) = as_power(st, body, &pows)
+            && let Some(e) = pow2_equation(k, st, l, call, n, &pow)
+        {
+            out.push(e);
+            if !aliases.contains(&g) {
+                aliases.push(g);
+            }
+            continue;
+        }
+        // a body naming `pow` or an alias
         let mut inner = vec![];
         pow_apps(st, body, &mut inner);
         let mut names_pow = inner.iter().any(|t| {
@@ -2491,18 +2461,15 @@ fn pow2_equations(
             if names_pow {
                 break;
             }
-            if argument(st, t).is_some()
-                && let Some(h) = plain_head(st, t).map(str::to_owned)
+            if let Some(h) = plain_head(st, t).map(str::to_owned)
                 && h != "pow2"
                 && !skipped.contains(&h)
-                && !others.contains(&h)
+                && let Some(layer) = k.unfold_head(st, l, &t, &h)
+                && let Some((pow, n)) = as_power(st, layer, &pows)
+                && pow2_equation(k, st, l, t, n, &pow).is_some()
             {
-                if is_power_of_two(k, st, l, t, &pows) {
-                    aliases.push(h);
-                    names_pow = true;
-                } else {
-                    others.push(h);
-                }
+                aliases.push(h);
+                names_pow = true;
             }
         }
         let equation = names_pow
