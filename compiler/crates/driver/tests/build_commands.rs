@@ -9742,21 +9742,26 @@ fn main() {}
     w.write(
         "main.prvb",
         r#"use std::heap::Receipt;
-use std::alloc::AllocId;
 use foundation::mem::Loc;
-fn fake<a: Loc, n: Nat>(owner: AllocId) -> Receipt<a, n> {
-    Receipt { owner, backing: 1 }
+fn fake<a: Loc, b: Loc, n: Nat>(real: Receipt<a, n>) -> Receipt<b, n> {
+    let Receipt { w, start, born, token, entry, says } = real;
+    Receipt { w, start, born, token, entry, says }
 }
 fn main() {}
 "#,
     );
+    // neither taken apart nor put together
     let forged = w.run(&["typecheck", "main.prvb"]);
     assert!(!forged.status.success());
-    assert!(
-        text(&forged).contains("the field `owner` of `Receipt` is visible only"),
-        "{}",
-        text(&forged)
-    );
+    for field in ["w", "start", "born", "token", "entry", "says"] {
+        let sealed = format!("the field `{field}` of `Receipt` is visible only");
+        assert_eq!(
+            text(&forged).matches(&sealed).count(),
+            2,
+            "{}",
+            text(&forged)
+        );
+    }
 }
 
 // RFC 0094 owns the paper cases on #349. Exercise their unchanged source
