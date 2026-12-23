@@ -5006,7 +5006,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if has_lend {
             return None;
         }
-        if !self.checked_place(place) {
+        if !self.is_place(place) {
             self.report(Diagnostic::new(
                 codes::NOT_A_PLACE,
                 "`lend` and `lend_mut` require a place",
@@ -5094,6 +5094,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let place = first_expr(init);
             let ty = match place {
                 Some(p) => {
+                    let t = self.check(p, None);
                     if !self.is_place(p) {
                         self.report(
                             Diagnostic::new(
@@ -5105,9 +5106,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             .note("`let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`")
                             .fix("bind the value", Span::new(init.span().start, p.span().start), ""),
                         );
-                    }
-                    let t = self.check(p, None);
-                    if mutable {
+                    } else if mutable {
                         self.require_mutable(p, "borrowed by `&mut`");
                     }
                     t
@@ -5225,12 +5224,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// The operation whose outputs `let y # (..) = init;` names: `init`
-    /// without the entries passed to it.
-    fn outermost_call(init: Node<'r>) -> Node<'r> {
-        match init.kind() {
-            K::WithPerms => first_expr(init).unwrap_or(init),
-            _ => init,
+    /// without the entries passed to it or parentheses around it, which make
+    /// no difference (`fn.contract.explicit`).
+    fn outermost_call(mut init: Node<'r>) -> Node<'r> {
+        while matches!(init.kind(), K::WithPerms | K::ParenExpr)
+            && let Some(inner) = first_expr(init)
+        {
+            init = inner;
         }
+        init
+    }
+
+    /// What the outermost form of `e` is called, if it is no operation: a
+    /// `let` with `#` has nothing to name there, whatever a call inside it
+    /// gives (`fn.contract.explicit`, `values.place.fresh.known`).
+    fn no_operation(e: Node<'r>) -> Option<&'static str> {
+        Some(match e.kind() {
+            K::FieldExpr => "a field read",
+            K::PathExpr => "a name",
+            K::Lit => "a literal",
+            K::TupleExpr => "a tuple",
+            K::ArrayExpr | K::RepeatExpr => "an array",
+            K::StructExpr => "a struct value",
+            K::Block => "a block",
+            K::IfExpr => "an `if`",
+            K::MatchExpr => "a `match`",
+            _ => return None,
+        })
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
@@ -5242,6 +5262,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .find(|call_info| call_info.0 == call.index())
             .map(|(_, target, types)| (*target, types.clone()))
         else {
+            if let Some(form) = Self::no_operation(call) {
+                let names = match list.child(K::NamedPerms) {
+                    Some(named) => named
+                        .children()
+                        .filter(|n| n.kind() == K::PermEntry)
+                        .count(),
+                    None => list
+                        .children()
+                        .filter(|n| matches!(n.kind(), K::Ident | K::Underscore))
+                        .count(),
+                };
+                self.extra_output_names(list, form, names, 0);
+            }
             return;
         };
         let sigs = self.cx.sigs;
@@ -5271,7 +5304,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .map(|node| (node.kind() == K::Ident).then_some(node))
                 .collect::<Vec<_>>();
             if names.len() > labels.len() {
-                self.extra_output_names(list, call, &function.name, names.len(), labels.len());
+                let owner = match call.kind() {
+                    K::TryExpr => "`?`".to_owned(),
+                    _ => format!("`{}`", function.name),
+                };
+                self.extra_output_names(list, &owner, names.len(), labels.len());
             }
             names
         };
@@ -5310,21 +5347,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `let y # (a, b) = f(x);` with more names than `f` gives entries: a
-    /// `let` names only what the outermost operation on its right gives
-    /// (`fn.contract.explicit`), one proof for a `?` (`ops.try.fact`).
-    fn extra_output_names(
-        &mut self,
-        list: Node<'r>,
-        call: Node<'r>,
-        callee: &str,
-        names: usize,
-        given: usize,
-    ) {
-        let owner = match call.kind() {
-            K::TryExpr => "?",
-            _ => callee,
-        };
+    /// `let y # (a, b) = f(x);` with more names than `f`, the `owner`, gives
+    /// entries: a `let` names only what the outermost operation on its right
+    /// gives (`fn.contract.explicit`), one proof for a `?` (`ops.try.fact`).
+    fn extra_output_names(&mut self, list: Node<'r>, owner: &str, names: usize, given: usize) {
         let given = match given {
             0 => "no proof or permission".to_owned(),
             1 => "1 entry".to_owned(),
@@ -5333,9 +5359,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.report(
             Diagnostic::new(
                 codes::WRONG_COUNT,
-                format!("`{owner}` gives {given}, and this `let` names {names}"),
+                format!("{owner} gives {given}, and this `let` names {names}"),
                 list.span(),
-                format!("`{owner}` gives {given}"),
+                format!("{owner} gives {given}"),
             )
             .help("a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives"),
         );
@@ -5509,30 +5535,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.cx.sigs.fns[selected.0 as usize].ret_mode)
     }
 
-    /// After checking the expression, a selected by-value method rules
-    /// out a place even underneath a projection.
-    fn checked_place(&self, e: Node<'r>) -> bool {
-        self.is_place(e) && self.selected_mode(Self::place_base(e)) != Some(Mode::Val)
-    }
-
     /// Whether an expression is a place (`values.place`). A call is one if
     /// what it calls may be an accessor: one that returns by `&` or `&mut`,
-    /// or one this stage knows nothing of.
+    /// or one this stage knows nothing of. What a method call selects is
+    /// known once the expression is checked.
     fn is_place(&self, e: Node<'r>) -> bool {
         match e.kind() {
             K::Lit => e.child(K::Str).is_some_and(|token| {
                 let text = token.text(self.text);
                 text_literal(text)
             }),
-            K::PathExpr | K::FieldExpr | K::IndexExpr => true,
+            K::PathExpr => true,
+            // a part of a value is a value (`values.place.fresh`)
+            K::FieldExpr | K::IndexExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `e # (p)` is `e`, given what it needs
             K::ParenExpr | K::WithPerms => first_expr(e).is_some_and(|i| self.is_place(i)),
             // `(xs[i] by h)` is the place `xs[i]` (`ops.by.place`); after
             // another place, `by` is reported as owing nothing
             K::ByExpr => first_expr(e).is_some_and(|i| self.is_place(i)),
             K::PrefixExpr => e.child(K::Star).is_some(),
-            K::CallExpr => self.called(e).is_none_or(|f| f.ret_mode != Mode::Val),
-            K::MethodCall => true,
+            K::CallExpr => {
+                self.called(e).is_none_or(|f| f.ret_mode != Mode::Val)
+                    && self.selected_mode(e) != Some(Mode::Val)
+            }
+            K::MethodCall => self.selected_mode(e) != Some(Mode::Val),
             _ => false,
         }
     }
@@ -6031,7 +6057,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // A projection of an owned call result still points into the temporary.
         // Resolve the call before consulting the selected declaration's mode.
         let base = Self::place_base(place);
-        if !self.is_place(base) || self.selected_mode(base) == Some(Mode::Val) {
+        if !self.is_place(base) {
             self.report(
                 Diagnostic::new(
                     codes::NOT_A_PLACE,
@@ -6569,7 +6595,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 n.span(),
                                 format!("passes on `{got}`"),
                             )
-                            .help("nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`"),
+                            .help("`?` does not convert failures: `match` on this value instead, and turn its failure into one of the right type there"),
                         );
                     }
                 }
@@ -9115,6 +9141,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
         if let Some(e) = inner {
+            self.check(e, Some(&exp));
             if is_ref && !self.is_place(e) {
                 self.report(
                     Diagnostic::new(
@@ -9126,7 +9153,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
                 );
             }
-            self.check(e, Some(&exp));
             // Contract names have no `mut` syntax. An owned permission
             // may be lent exclusively, just as in implicit lookup. This
             // does not allow reassignment or upgrading a shared loan.
@@ -9542,7 +9568,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let receiver = if head.kind() == K::RefExpr {
             let inner = first_expr(head)?;
             let value = self.check(inner, None);
-            if head.child(K::Mut).is_none() || !self.checked_place(inner) {
+            if head.child(K::Mut).is_none() || !self.is_place(inner) {
                 self.report(Diagnostic::new(codes::GENERIC_REQUIREMENT,
                     "a borrowed loop head must be a mutable iterator place",head.span(),
                     "use an iterator value or `&mut` on an existing iterator")
@@ -10996,36 +11022,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
+    /// `l = r` where `l` is not a place (`values.place`).
+    fn not_assigned(&mut self, l: Node<'r>, r: Node<'r>) -> Ty {
+        let mut d = Diagnostic::new(
+            codes::NOT_A_PLACE,
+            "only a place can be assigned",
+            l.span(),
+            "not a place",
+        );
+        d = match self.called(Self::place_base(l)) {
+            Some(f) => {
+                let d = d.note(format!(
+                    "`{}` returns a value; a call is a place only if the function returns by `&mut`",
+                    f.name
+                ));
+                let at = f.ret_span.unwrap_or(f.name_span);
+                self.point(d, f.file, at, "returned by value".to_string())
+            }
+            None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
+        };
+        self.report(d);
+        let t = self.check(r, None);
+        self.absorb(t);
+        self.unit()
+    }
+
     fn assign(&mut self, n: Node<'r>) -> Ty {
         let parts = exprs(n);
         let (Some(l), Some(r)) = (parts.first().copied(), parts.get(1).copied()) else {
             return self.unit();
         };
         let (op, span) = self.operator(n);
-        if !self.is_place(l) {
-            let mut d = Diagnostic::new(
-                codes::NOT_A_PLACE,
-                "only a place can be assigned",
-                l.span(),
-                "not a place",
-            );
-            d = match self.called(l) {
-                Some(f) => {
-                    let d = d.note(format!(
-                        "`{}` returns a value; a call is a place only if the function returns by `&mut`",
-                        f.name
-                    ));
-                    let at = f.ret_span.unwrap_or(f.name_span);
-                    self.point(d, f.file, at, "returned by value".to_string())
-                }
-                None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
-            };
-            self.report(d);
-            let t = self.check(r, None);
-            self.absorb(t);
-            return self.unit();
-        }
+        // what a method call on the left selects is known only then
         let lt = self.check(l, None);
+        if !self.is_place(l) {
+            return self.not_assigned(l, r);
+        }
         self.require_mutable(l, "assigned");
         if op == "=" {
             let exp = Exp {

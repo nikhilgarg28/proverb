@@ -1,0 +1,13 @@
+{
+  "question": "May a strategy prove what an expression in a signature needs?",
+  "spec": [
+    "logic.strategy.erase",
+    "logic.prove.due"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\n\nlogic fn len(xs: List<Nat>) -> Nat {\n    match xs {\n        List::Nil => 0,\n        List::Cons(_x, rest) => len(rest) + 1,\n    }\n}\n\nlogic fn at(xs: List<Nat>, i: Nat, h: @(i < len(xs))) -> Nat { i }\n\nlogic fn same_place(xs: List<Nat>, i: Nat, h: @(i + 1 < len(xs)))\n    -> @(at(xs, i, prove!(_) by linear) === at(xs, i, prove!(i < len(xs)) by linear))\n{\n    _\n}\n"
+  }
+}
