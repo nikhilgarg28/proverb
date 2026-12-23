@@ -293,7 +293,7 @@ The 38 come from few places, since std writes its integer types from templates:
 itself; a lemma that needs an `if`; and a comparison of two `bool`s with a contract
 that has both directions. Without the sentence on `bool` values in
 `logic.hole.ruled-out`, 2 more proofs of std per target and 3 more programs are
-refused.
+refused. None of the 1,393 programs that the compiler refuses now is accepted.
 
 **It does not change the time to check std.** The search for std's proofs, on its
 four targets, was timed three times each way, in turn. Single runs of the same
