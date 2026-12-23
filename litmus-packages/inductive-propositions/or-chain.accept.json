@@ -1,0 +1,11 @@
+{
+  "question": "Does the left arm of `p || q || r` hold `p || q`?",
+  "spec": [
+    "logic.prop.or"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn last_or(p: Prop, q: Prop, r: Prop, s: Prop, h: @(p || q || r),\n                 f: @((p || q) ==> s), g: @(r ==> s)) -> @s {\n    match h {\n        Or::Left @ pq => f(pq),\n        Or::Right @ c => g(c),\n    }\n}\n\nfn main() {}\n"
+  }
+}

@@ -1282,7 +1282,11 @@ fn contradiction(
 }
 
 /// `False` from a `bool` fact `t = v` and a proof of `t = !v`: by
-/// reflexivity, or (unless `direct`) by rewriting along a fact.
+/// reflexivity, or (unless `direct`) by rewriting along facts. The rewritten
+/// equation is not searched for: its proof could take a premise and look for
+/// `False` again, with this fact still in scope, and so without end. What
+/// `t = v` says of a proposition is a fact of its own, which the other
+/// steps for `False` use.
 fn decided_both_ways(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -1330,7 +1334,7 @@ fn decided_both_ways(
         });
         let Some(p) = p.or_else(|| {
             (!direct)
-                .then(|| rewrite(k, st, l, &other, known))
+                .then(|| rewrite_within(k, st, l, &other, REWRITE_DEPTH, known, Leaf::Known))
                 .flatten()
         }) else {
             continue;
@@ -3864,13 +3868,22 @@ fn rewrite(
     goal: &c::TmTree,
     known: &Facts,
 ) -> Option<c::TmTree> {
-    rewrite_within(k, st, l, goal, REWRITE_DEPTH, known)
+    rewrite_within(k, st, l, goal, REWRITE_DEPTH, known, Leaf::Search)
 }
 
 /// How many equations in scope one rewrite may take in turn, each into
 /// the payload the one before it gave (`Some(x)` then `x = Left`, a
 /// nested pattern's value).
 const REWRITE_DEPTH: u32 = 4;
+
+/// How the goal that a rewrite leaves is proved.
+#[derive(Clone, Copy)]
+enum Leaf {
+    /// By any step, where nothing in it can be rewritten again.
+    Search,
+    /// Only as it stands or by a further rewrite.
+    Known,
+}
 
 /// [`rewrite`], with `depth` more equations allowed along a payload.
 fn rewrite_within(
@@ -3880,6 +3893,7 @@ fn rewrite_within(
     goal: &c::TmTree,
     depth: u32,
     known: &Facts,
+    leaf: Leaf,
 ) -> Option<c::TmTree> {
     // the terms some equation in scope rewrites
     let rewritten: Vec<&c::TmTree> = known
@@ -3935,7 +3949,8 @@ fn rewrite_within(
         // payload), only reflexivity, `True`, a fact in scope, or a
         // further rewrite of the payload, at most `depth` equations deep,
         // so a chain of rewrites ends.
-        let p = if !rewritten.iter().any(|r| occurs(r, v)) {
+        let ends = !rewritten.iter().any(|r| occurs(r, v));
+        let p = if ends && matches!(leaf, Leaf::Search) {
             derive_t(k, st, l, &at)
         } else {
             reflexivity(k, st, l, &at)
@@ -3943,7 +3958,7 @@ fn rewrite_within(
                 .or_else(|| fact_t(k, st, l, &at.clone()))
                 .or_else(|| {
                     (depth > 0)
-                        .then(|| rewrite_within(k, st, l, &at, depth - 1, known))
+                        .then(|| rewrite_within(k, st, l, &at, depth - 1, known, leaf))
                         .flatten()
                 })
         };

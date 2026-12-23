@@ -251,7 +251,7 @@ impl<'r> Fcx<'_, 'r> {
         let own = self.f.self_ty?;
         // the implementation for a type's model
         let own = match self.kind(own) {
-            Kind::Associated(_, _, args) => *self.tys.list(args).first()?,
+            Kind::Associated(_, _, args, _) => *self.tys.list(args).first()?,
             _ => own,
         };
         match self.kind(own) {

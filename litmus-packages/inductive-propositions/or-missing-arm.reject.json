@@ -1,0 +1,18 @@
+{
+  "question": "Must a match on a proof of `p || q` cover both sides?",
+  "spec": [
+    "logic.prop.or",
+    "logic.prop.match",
+    "logic.prop.forms",
+    "core.check.bound"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn left_only(p: Prop, q: Prop, h: @(p || q)) -> @p {\n    match h {\n        Or::Left @ a => a,\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Or::Right`"
+  }
+}

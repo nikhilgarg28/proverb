@@ -1853,6 +1853,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     expect_source_error(&stronger, "P0312");
 }
 
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
@@ -2878,6 +2939,40 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
             "prove(x === Reading::Sample(n)) by h;\n",
         ));
     }
+}
+
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
 }
 
 /// A `?` that leaves to a `try` block inside a scope leaves the scope
