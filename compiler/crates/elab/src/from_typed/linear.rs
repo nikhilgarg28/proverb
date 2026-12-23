@@ -1146,13 +1146,29 @@ impl<'a, 'k> Scope<'a, 'k> {
             View::App { f, a } => {
                 let f = self.normal(st, f);
                 let a = self.normal(st, a);
-                let t = mk::app(st, f, a);
-                self.computed(st, t)
+                // A redex reads as what it reduces to, so that one value is
+                // one atom however a contract instantiated it:
+                // `(fun x => model x) v` is the model of `v`.
+                if let View::Lam { body, .. } = st.tm_view(f) {
+                    let t = c::terms::instantiate(st, body, a);
+                    self.normal(st, t)
+                } else {
+                    let t = mk::app(st, f, a);
+                    self.computed(st, t)
+                }
             }
-            View::Field { .. } => match self.k.as_read(st, self.l, &t) {
-                Some(r) if r != t => self.normal(st, r),
-                _ => t,
-            },
+            // A field, a snapshot type and a function (a model function, as
+            // a contract writes it) read as the kernel reads them
+            // (`core.model`): the kernel computes each to that form, so
+            // atoms that differ only so are one atom. A model itself stays
+            // as written: the facts in scope state models so, and the
+            // kernel's form of one unfolds the fields under it.
+            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => {
+                match self.k.as_read(st, self.l, &t) {
+                    Some(r) if r != t => self.normal(st, r),
+                    _ => t,
+                }
+            }
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
             // name one atom.

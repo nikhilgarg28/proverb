@@ -3927,7 +3927,7 @@ fn decided_as(st: &mut Store, b: bool) -> Tm {
 
 /// The decider of a comparison `goal` and its two operands: `Nat.le`,
 /// `Int.le`, `Int.lt`, and `=` on `Nat` and `Int`.
-fn decider(st: &Store, goal: Tm) -> Option<(&'static str, Tm, Tm)> {
+pub(super) fn decider(st: &Store, goal: Tm) -> Option<(&'static str, Tm, Tm)> {
     if let Some([ty, x, y]) = eq_parts(st, goal) {
         return match mk::as_const(st, ty)? {
             "Nat" => Some(("Nat.beq", x, y)),

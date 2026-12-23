@@ -207,14 +207,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
         calls.sort();
         let mut inputs: Vec<_> = body.call_input_indices.iter().collect();
         inputs.sort();
-        let mut lends: Vec<_> = body
-            .lends
-            .iter()
-            .map(|(k, v)| (k, format!("{v:?}")))
-            .collect();
-        lends.sort();
         out += &format!(
-            "body {i}: {exprs:?} {pats:?} {locals:?} {calls:?} {:?} {inputs:?} {lends:?}\n",
+            "body {i}: {exprs:?} {pats:?} {locals:?} {calls:?} {:?} {inputs:?}\n",
             body.implementations
         );
     }

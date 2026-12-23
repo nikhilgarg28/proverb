@@ -203,6 +203,7 @@ impl TraitDecl {
         self.supers.iter_mut().for_each(|b| b.ids(m));
         self.super_dicts.iter_mut().for_each(|b| b.ids(m));
         named(&mut self.members, m, FnSig::ids);
+        named(&mut self.assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }
 

@@ -799,6 +799,17 @@ def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
         | some target => logicalBound w target fuel
   | _, _ => false
 
+/-- Whether `name` is an associated type that the trait enclosing node `n`
+declares `Logical` (`type Key: Logical;`), so `Self::Key` names a logical
+type there. -/
+def logicalMember (w : World) (fi : Nat) (n : Nat) (name : String) : Bool :=
+  let f := w.files[fi]!.src
+  (Array.range n).any fun t =>
+    f.kind t == "TraitItem" && n < f.elems[t]!.next &&
+    ((f.child t "ItemList").map fun l => (f.nodes l).any fun c =>
+      f.kind c == "TypeItem" && (f.child c "Ident").map f.text == some name &&
+        hasClass w fi c "Logical").getD false
+
 def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   let tf := w.files[fi]!
   let f := tf.src
@@ -807,10 +818,14 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   | none => old
   | some g => old.map fun generic =>
     let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
+    -- a parameter of a logical type. An associated type (`k: Self::Key`,
+    -- `k: S::Key`) is never a trait, so its parameter is a value of it
     let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
-        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
-          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
+        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any fun d =>
+          match d with
+          | .member => true
+          | d => logicalBound w d (w.kinds.size + 1)).getD false
     -- bounded `Closed`: each argument names nothing of its context
     -- (`gen.any.closed`)
     let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
@@ -1700,6 +1715,17 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- Whether the type `t` of a named result of the function `n` is a logical
+associated type of the enclosing trait (`k: Self::Key`): a logical result of
+a run-time function (`fn.result.logical`), no part of the value. -/
+def memberResult (w : World) (fi n t : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  !f.has n "Logic" && f.kind t == "PathType" &&
+  (let last := (segments f t).1.back?
+   (last.bind (tf.names[·]?)) == some .member &&
+     last.any fun tok => logicalMember w fi n (f.text tok))
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -1748,7 +1774,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | some r => match f.child r "NamedRet" with
       | some nr =>
         let parts := (f.nodes nr).filterMap fun p =>
-          (f.nodes p).find? (fun c => isType (f.kind c))
+          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult w fi n ·)
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           (mode, ty)
