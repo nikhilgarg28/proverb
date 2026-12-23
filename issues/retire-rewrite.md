@@ -30,7 +30,7 @@ v[a]
 | # | Question | Options |
 |---|---|---|
 | W1 | Does `rewrite` go? | (a) yes, if converted proofs come out as short and check as fast; (b) no |
-| W2 | What becomes of `unfold!`? | (a) it stays only in signatures, where it states a definition's body and nothing is proved, and proofs open definitions by strategies; (b) it stays as it is |
+| W2 | What becomes of `unfold!`? | (a) it stays only in signatures, where it states a definition's body and nothing is proved, and proofs open definitions by strategies; (b) it stays as it is, usable anywhere. **The owner chose (b)** |
 
 ## The plan
 
@@ -61,4 +61,7 @@ The owner then asked whether `unfold!` goes too, which is W2. std on `main` writ
 `unfold!` in 898 places: 658 inside a proof, 228 of those in a `rewrite`, and 240 in a
 signature, as in `gives(@(unfold!(Self::step(self, item, final!(self)))))`. A
 strategy cannot replace the last kind, since callers may not open `step`
-themselves. W2 (a) was recommended, and the owner has not answered.
+themselves. W2 (a) was recommended. The owner chose (b): "Unfold makes sense though
+once it's in the language we should permit its usage anywhere not just
+signatures". `unfold!(f(x))` is a term for the body of `f`, and a term may be written
+wherever a term may.
