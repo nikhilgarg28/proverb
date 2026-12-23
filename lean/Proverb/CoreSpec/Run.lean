@@ -574,11 +574,10 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     M Flow := do
   -- The runtime projection has no receipt. The zero byte range is
   -- aligned for every type and cannot supply storage for any byte.
-  if op == .birthEmpty then
+  if op == .freshEmpty then
     let l ← alloc []
     modify fun h => { h with machine := (l.block, 0) :: h.machine }
     return .ret [.ptr l.block 0]
-  if op == .retireEmpty || op == .adoptSystem || op == .releaseSystem then return .ret []
   if op == .reserveSystem then
     let [size, align] := args | stuck "invalid System allocation"
     let n ← asNat (← read P size)

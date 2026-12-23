@@ -350,6 +350,12 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
             | _ => false)
         | _ => false)
     | _, _ => none
+  -- A fresh block is its pointer: the rest of the tuple is logical or has
+  -- no run-time part.
+  let block : CTy Tm LT → Bool
+    | .tuple ts _ =>
+      ts.any (· matches .ptr _) && (ts.filter fun t => !phantom t).length == 1
+    | _ => false
   !sig.erased && !sig.cAbi &&
   if let some ok := viaShare then ok else
   match op, sig.typeParams.map (·.name), ps with
@@ -362,31 +368,20 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) : Bo
     byVal && ptr T d.2 && b.2 == .int 8 false false && usize n.2 && unit sig.ret
   | .reserveSystem, [], [(.val, n), (.val, a)] =>
     usize n && n == a && (match sig.ret with
-      | .owned (.named _ [.tuple [_, _, _, _, fresh, _] _] _) => phantom fresh
+      | .owned (.named _ [data] _) => block data
       | _ => false)
   | .returnSystem, [], [(.val, _), (.val, f)] => unit sig.ret && phantom f
-  | .adoptSystem, [], [(.val, f)] =>
-    phantom f && (match sig.ret with
-      | .owned (.tuple [token, claim] _) => phantom token && phantom claim
-      | _ => false)
-  | .releaseSystem, [], [(.val, token), (.val, claim)] =>
-    phantom token && phantom claim && (match sig.ret with | .owned f => phantom f | _ => false)
-  | .birthEmpty, [], [] => match sig.ret with
-    | .owned (.tuple [.logical _, .ptr _, token, claim] []) => phantom token && phantom claim
-    | _ => false
-  | .retireEmpty, [], [(.val, token), (.val, claim)] => unit sig.ret && phantom token && phantom claim
+  | .freshEmpty, [], [] => match sig.ret with | .owned data => block data | _ => false
   | .ptrCast, [T, U], [(.val, p)] =>
     ptr T p && (match sig.ret with | .owned q => ptr U q | _ => false)
-  | .offset, [T], [(.val, p), (.shr, g@(.named ..)), (.val, i)] =>
-    ptr T p && phantom g && usize i && (match sig.ret with | .owned q => ptr T q | _ => false)
-  | .via, [T], [(Mode.val, p), (Mode.shr, .named ..)] =>
-    ptr T p && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
-  | .viaMut, [T], [(Mode.val, p), (Mode.mut, .named ..)] =>
-    ptr T p && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
-  | .via, [T, P], [(Mode.val, p), (Mode.shr, c)] =>
-    ptr T p && isParam P c && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
-  | .viaMut, [T, P], [(Mode.val, p), (Mode.mut, c)] =>
-    ptr T p && isParam P c && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  -- An offset and a borrow take the claim that justifies them by loan. It
+  -- has no run-time part, and neither have the other type parameters.
+  | .offset, T :: _, [(.val, p), (.shr, claim), (.val, i)] =>
+    ptr T p && phantom claim && usize i && (match sig.ret with | .owned q => ptr T q | _ => false)
+  | .via, T :: _, [(.val, p), (.shr, claim)] =>
+    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
+    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false

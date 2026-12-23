@@ -31,7 +31,6 @@ use proverb_typed as t;
 mod arrays;
 mod binding;
 mod common;
-mod place_laws;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -195,10 +194,6 @@ pub struct Env {
     pub funext_fn: Option<String>,
     #[serde(default)]
     memory_bound: Option<(String, String, String)>,
-    /// Ordinary foundation predicates for checking place implementation
-    /// proofs. No primitive or assumption is introduced by these labels.
-    #[serde(default)]
-    place_predicates: BTreeMap<String, String>,
     /// The permission class with structural evidence for roots, proofs,
     /// shares and tuples (`perm.fungible.builtin`).
     #[serde(default)]
@@ -318,16 +313,6 @@ pub struct OwnModel {
 }
 
 impl Env {
-    #[cfg(test)]
-    pub(super) fn place_layout(&self) -> Option<c::place_frame::PlaceLayout<'_>> {
-        let (interface, associated, record) = self.memory_bound.as_ref()?;
-        Some(c::place_frame::PlaceLayout {
-            interface,
-            associated,
-            record,
-        })
-    }
-
     fn memory_interface(&self) -> Option<&str> {
         self.memory_bound
             .as_ref()
@@ -915,7 +900,6 @@ impl Env {
             list_get: None,
             funext_fn: None,
             memory_bound: None,
-            place_predicates: BTreeMap::new(),
             fungible: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
@@ -1055,11 +1039,6 @@ impl Env {
                     inputs.logic.insert(path, inputs.functions.len());
                     inputs.functions.push((d, f));
                     let path = path.to_string();
-                    if let Some(item @ ("mem.read_law" | "mem.write_law")) = f.attrs.lang.as_deref()
-                        && path.starts_with("foundation::")
-                    {
-                        env.place_predicates.insert(item.into(), path.clone());
-                    }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
@@ -2214,8 +2193,7 @@ fn elaborate_with_reads(
                 // calls the primitive, whose `gives` the search proves from
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
-                // Memory accesses retain foundation contracts. Core replays
-                // place obligations against the selected dictionaries.
+                // A memory operation's contract is its declaration's.
                 None if sig.intrinsic.is_some()
                     && !sig.gives.is_empty()
                     && !matches!(
@@ -2224,7 +2202,7 @@ fn elaborate_with_reads(
                             op: c::MemOp::Load
                                 | c::MemOp::Take
                                 | c::MemOp::Store
-                                | c::MemOp::BirthEmpty
+                                | c::MemOp::FreshEmpty
                                 | c::MemOp::PtrCast
                                 | c::MemOp::Offset
                                 | c::MemOp::Via
@@ -3370,7 +3348,6 @@ fn elaborate_program_over(
     // with the receiver `Self` and the trait's parameters left free.
     let mut member_sigs: BTreeMap<String, c::FnSig> = BTreeMap::new();
     let mut trait_sources = Vec::new();
-    let mut place_sites = Vec::new();
     let mut candidates = vec![];
     // A member with a body: that body is the trait's default, a function
     // over `Self` and the trait's parameters (`core.check.trait`).
@@ -3526,12 +3503,6 @@ fn elaborate_program_over(
                 p.inductives.extend(interface);
             }
             Elaborated::Impl(i) => {
-                if matches!(
-                    i.r#trait.as_str(),
-                    "foundation::mem::Place" | "foundation::mem::PlaceMut"
-                ) {
-                    place_sites.push((p.impls.len(), d));
-                }
                 p.impls.push(i);
             }
             Elaborated::Definitions(ds) => {
@@ -4097,7 +4068,7 @@ fn fill_definitions(
         }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed_at(&env.model_inductives, t)
-                .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
+                .or_else(|_| {  unsupported(node, "a logic fn the proof checker does not represent") })
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
@@ -6279,12 +6250,9 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
     Some(match item {
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.offset" => c::MemOp::Offset,
-        "mem.birth_empty" => c::MemOp::BirthEmpty,
+        "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,
-        "mem.adopt_system" => c::MemOp::AdoptSystem,
-        "mem.release_system" => c::MemOp::ReleaseSystem,
         "mem.return_system" => c::MemOp::ReturnSystem,
-        "mem.retire_empty" => c::MemOp::RetireEmpty,
         "mem.via" => c::MemOp::Via,
         "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,

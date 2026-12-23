@@ -28,6 +28,10 @@ def unit : Ty := .tuple []
 
 def un (n : Int) : Operand KTm KTy := .const (.int n 64 false true)
 
+/-- What an offset or a borrow takes to show that it may use the memory:
+nothing at run time. -/
+def permission : Ty := .named "Permission" [] []
+
 /-- A memory operation at `T`: the runtime shape `memOpOk` checks. -/
 def memSig (op : MemOp) : Sg :=
   let ptr : Ty := .ptr T
@@ -38,20 +42,19 @@ def memSig (op : MemOp) : Sg :=
   | .store => one [("p", .val, ptr), ("v", .val, T)] (.owned unit)
   | .copy | .move => one [("src", .val, ptr), ("dst", .val, ptr), ("n", .val, usize)] (.owned unit)
   | .writeBytes => one [("dst", .val, ptr), ("b", .val, u8), ("n", .val, usize)] (.owned unit)
-  | .reserveSystem | .adoptSystem | .releaseSystem | .returnSystem
-  | .birthEmpty | .retireEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
+  | .reserveSystem | .returnSystem | .freshEmpty => { params := [], ret := .owned unit, intrinsic := some (.mem op) }
   | .ptrCast =>
     { typeParams := [{ name := "T" }, { name := "U" }]
       params := [("p", .val, ptr)], ret := .owned (.ptr (.param "U"))
       intrinsic := some (.mem .ptrCast) }
-  | .offset => one [("p", .val, ptr), ("g", .shr, .named "Permission" [] []), ("i", .val, usize)] (.owned ptr)
+  | .offset => one [("p", .val, ptr), ("g", .shr, permission), ("i", .val, usize)] (.owned ptr)
   | .via =>
-    { typeParams := [{ name := "T" }, { name := "P" }]
-      params := [("p", .val, ptr), ("c", .shr, .param "P")], ret := .places [(false, T)]
+    { typeParams := [{ name := "T" }]
+      params := [("p", .val, ptr), ("c", .shr, permission)], ret := .places [(false, T)]
       intrinsic := some (.mem .via) }
   | .viaMut =>
-    { typeParams := [{ name := "T" }, { name := "P" }]
-      params := [("p", .val, ptr), ("c", .mut, .param "P")], ret := .places [(true, T)]
+    { typeParams := [{ name := "T" }]
+      params := [("p", .val, ptr), ("c", .mut, permission)], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
   | .sizeOf | .alignOf => one [] (.owned usize)
 
@@ -87,14 +90,14 @@ def dupBody : S :=
     (call "write_bytes" [T] [.val (.copy (loc "p")), .val (.const (.int 0 8 false false)), .val (.const (.int 1 64 false true))]) <|
   .ret (.const .unit) []
 
-/-- `fn peek<T: Copy>(p: Ptr<T>) -> T { let c = 0u32; let h = via(p, &c); *h }` -/
+/-- `fn peek<T: Copy>(p: Ptr<T>) -> T { let c = Permission {}; let h = via(p, &c); *h }` -/
 def peekSig : Sg :=
   { typeParams := [{ name := "T", copy := true }], params := [("p", .val, .ptr T)], ret := .owned T }
 def peekBody : S :=
-  .var "c" (.int 32 false false) <| .assign (loc "c") (.use (.const (.int 0 32 false false))) <|
-  .holdCall "h" { callee := .fn "via", types := [T, .int 32 false false] } [.val (.copy (loc "p")), .shr (loc "c")] [] [] [] <|
+  .var "c" permission <| .assign (loc "c") (.struct permission [] []) <|
+  .holdCall "h" { callee := .fn "via", types := [T] } [.val (.copy (loc "p")), .shr (loc "c")] [] [] [] <|
   .var "r" T <| .assign (loc "r") (.use (.copy (loc "h"))) <|
-  .release "h" [] <| .ret (.copy (loc "r")) []
+  .release "h" [] <| .clear (loc "c") <| .ret (.copy (loc "r")) []
 
 /-- `fn layout<T>() -> usize { size_of::<T>() + 100 * align_of::<T>() }`:
 the layout queries at a type parameter. -/
@@ -122,6 +125,7 @@ def genericFns : List (String × Sg × S) :=
 def program (P : Program) (E R : Ty) (body : S) : Program :=
   let P := GenericRunLitmus.withGenerics P
   { P with
+    structs := { name := "Permission", fields := [], phantom := true } :: P.structs
     fns := P.fns.filter (fun (n, _) => !(memFns.any (·.1 == n)) && n != "aligned_alloc" && n != "free")
       ++ memFns ++ envFns E ++ [("add64", add64Sig), ("addSize", sizeOp .add), ("mulSize", sizeOp .mul)] ++ genericFns.map (fun (n, g, _) => (n, g))
       ++ [("main", { params := [], ret := .owned R })]
@@ -193,21 +197,23 @@ def cases : List (String × Ty × Ty × S) := [
     alloc "p" pairU64 8 16 <|
     let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
     op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
-    let_ "c" u32 (.use (int 0 32 false)) <|
-    .holdCall "h" { callee := .fn "via", types := [pairU64, u32] } [p_ "p", .shr (loc "c")] [] [] [] <|
+    let_ "c" permission (.struct permission [] []) <|
+    .holdCall "h" { callee := .fn "via", types := [pairU64] } [p_ "p", .shr (loc "c")] [] [] [] <|
     let_ "b" u64 (.use (.copy (.field (loc "h") "b"))) <|
     .release "h" [] <|
+    .clear (loc "c") <|
     let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
     freeP "p" <| .ret (.copy (loc "b")) []),
   ("a value written through via_mut", pairU64, u64,
     alloc "p" pairU64 8 16 <|
     let_ "v" pairU64 (call "mk" [u64] [.val (int 3 64 false), .val (int 4 64 false)]) <|
     op "s" "store" pairU64 [p_ "p", .val (.move (loc "v"))] <|
-    let_ "c" u32 (.use (int 0 32 false)) <|
-    .holdCall "h" { callee := .fn "via_mut", types := [pairU64, u32] } [p_ "p", .mut (loc "c")] [] [] [] <|
+    let_ "c" permission (.struct permission [] []) <|
+    .holdCall "h" { callee := .fn "via_mut", types := [pairU64] } [p_ "p", .mut (loc "c")] [] [] [] <|
     .clear (loc "h") <|
     .assign (loc "h") (call "mk" [u64] [.val (int 9 64 false), .val (int 4 64 false)]) <|
     .release "h" [] <|
+    .clear (loc "c") <|
     let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
     freeP "p" <| .ret (.copy (.field (loc "q") "a")) []),
   ("two values copied to another block", u32, u32,

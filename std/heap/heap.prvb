@@ -20,7 +20,7 @@ use foundation::logical::{funext, sym};
 use foundation::option::Option;
 use foundation::typed;
 use foundation::typed::{Mem, Rec, cell_at, copyable, same, same_refl, same_eq, cell_at_blk, cell_at_off, cell_at_cell, store, stored, store_of, neighbors, misses_block, store_hits, take_stored, rec_of, with_rec};
-use foundation::corp::{Born, Holding, State, SystemFresh, exchanges, exchanges_by, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
+use foundation::corp::{Born, Fresh, Holding, State, adopt, release, exchanges, exchanges_by, store_at, take_at, view, view_blocks_own, view_blocks_other, view_recs_own, view_rec_blocks, view_rec_other, view_rec_same, stores, stores_of, takes, takes_of};
 use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------

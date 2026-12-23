@@ -240,11 +240,23 @@ pub logic fn exchanges_from<K: Corp>(x: <K as Corp>::Stake, z: <K as Corp>::Stak
     h
 }
 
-// The machine's linear record of the adopted block. Unlike a Holding,
-// it cannot be exchanged, split or discarded. The block number, size,
-// alignment and issuer must all agree again at retirement.
+// Who hands out a block and takes it back (`mem.alloc.id`). `named` gives
+// different ones different names; what a name stands for is the business of
+// the allocator that uses it.
+#[derive(Logical, Copy)]
+pub struct AllocId {
+    key: Nat,
+}
+
+impl AllocId {
+    pub logic fn named(key: Nat) -> AllocId { AllocId { key } }
+}
+
+// The machine's linear record of a block that a Corp adopted. Unlike a
+// Holding, it cannot be exchanged, split or discarded. It keeps what its
+// `Fresh` said, so that a release gives the same back.
 #[derive(Phantom, !Discard)]
-pub struct Born<K: ?Discard, i: Nat, n: Nat, al: Nat> {
+pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
 }
 
@@ -334,7 +346,6 @@ pub logic fn takes<K: Corp, T: Logical + Copy>(
 // A borrowed observation checks liveness and the exact record. The last
 // argument of take is its logical post-state. No authority to exchange x
 // for a claim on an empty cell follows from reads.
-#[attr(Lang { item: "mem.read_law" })]
 pub logic fn reads<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool) -> Prop {
     forall |m: Mem| forall |rest: <K as Corp>::Stake|
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
@@ -345,7 +356,6 @@ pub logic fn reads<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v:
 // The old snapshot is the one selected by the place's load law. A
 // replacement returns the old value and installs the new value. The
 // intermediate empty cell need not be a state in the Corp's books.
-#[attr(Lang { item: "mem.write_law" })]
 pub logic fn writes<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, old: T, v: T, cp: bool,
     y: <K as Corp>::Stake) -> Prop {
     forall |m: Mem| forall |rest: <K as Corp>::Stake|
@@ -642,12 +652,37 @@ pub logic fn clean_on_return_of<K: Corp>(i: Nat, x: <K as Corp>::Stake,
     h
 }
 
-// Unadopted storage from System. Neither a pointer nor a Holding can
-// stand in for this token at the boundary with the backing allocator.
+// The right to the live block that starts at `a`, while no Corp keeps it:
+// `n` bytes aligned to `al`, uninitialized and with no records, which go
+// back to `from`. Neither a pointer nor a Holding can stand in for it there.
 #[derive(Phantom, !Discard)]
-pub struct SystemFresh<a: Loc, n: Nat, al: Nat> {
+pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
 }
+
+// Gives a fresh block to `K`. In `K`'s view it is a birth, so by `born_ok`
+// its books hold with the stake it states for one, whatever else is out.
+#[attr(Erase)]
+pub trusted "Every Corp keeps its books when a fresh block is born to it"
+fn adopt<S: Charter, K: Corp<Stake = S>>(a: Loc, n: Nat, al: Nat, from: AllocId, x: S, f: Fresh<a, n, al, from>)
+    -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>)
+    needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)));
+
+// Takes a block back from `K`, given the whole stake it was born with and
+// that no record is left in it.
+#[attr(Erase)]
+pub trusted "Every Corp keeps its books when a block's whole born stake retires"
+fn release<S: Charter, K: Corp<Stake = S>, x: S, a: Loc, n: Nat, al: Nat, from: AllocId>(
+    born: Born<K, a, n, al, from>, claim: Holding<S, K, x>) -> Fresh<a, n, al, from>
+    needs(
+        @(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)),
+        @(clean_on_return<K>(a.addr().blk, x)),
+    );
+
+// An empty block goes back to nobody.
+#[attr(Erase)]
+pub trusted "An empty block holds no storage"
+fn forget_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) needs(@(n === 0));
 
 // A read depends only on the observed claim. In particular an adjacent
 // run is allowed to contain rights to different sides of its cells.
@@ -751,6 +786,14 @@ pub fn offset<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G:
     p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize) -> (q: Ptr<T>)
     needs(@(within<K>(G::stake(c.state, i), p.loc().elem<T>(n), layout_size<T>())))
     gives(@(q.loc() === p.loc().elem<T>(n)));
+
+// `may_read` from what the books say of the state's stake.
+pub logic fn may_read_of<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>>(
+    x: Snap<G>, i: I, a: Loc, v: Snap<T>, ok: @(reads<K, Snap<T>>(G::stake(x, i), a, v, copyable<T>())))
+    -> @(may_read<T, S, K, I, G>(x, i, a, v))
+{
+    ok
+}
 
 // `may_write` from its two parts at every value.
 pub logic fn may_write_of<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>>(

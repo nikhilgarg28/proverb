@@ -5459,6 +5459,15 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
     if sig.erased || sig.c_abi {
         return false;
     }
+    // A fresh block is its pointer: the rest of the tuple is logical or has
+    // no run-time part.
+    let block = |ty: &Ty, phantom: &mut dyn FnMut(&Ty) -> bool| {
+        let Ty::Tuple { elems, .. } = ty else {
+            return false;
+        };
+        elems.iter().any(|t| matches!(t, Ty::Ptr { .. }))
+            && elems.iter().filter(|t| !phantom(t)).count() == 1
+    };
     // A load, take or store through a Corp's Share (`corp.trait`) takes the
     // Share by value after its run-time parameters and gives it back with
     // its result: Phantom parameters and results, which erase, beside the
@@ -5504,24 +5513,12 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
         (M::ReserveSystem, [], [(Mode::Val, size), (Mode::Val, align)]) => {
             usize(size)
                 && size == align
-                && matches!(&sig.ret, FnResult::Owned {ty:Ty::Named {args,..}}
-                if matches!(args.as_slice(), [Ty::Tuple {elems,..}] if matches!(elems.as_slice(), [_,_,_,_,fresh,_] if phantom(fresh))))
+                && matches!(&sig.ret, FnResult::Owned { ty: Ty::Named { args, .. } }
+                    if matches!(args.as_slice(), [data] if block(data, phantom)))
         }
         (M::ReturnSystem, [], [(Mode::Val, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
-        (M::AdoptSystem, [], [(Mode::Val, fresh)]) => {
-            phantom(fresh)
-                && matches!(&sig.ret,FnResult::Owned{ty:Ty::Tuple{elems,..}}
-            if matches!(elems.as_slice(),[token,claim] if phantom(token) && phantom(claim)))
-        }
-        (M::ReleaseSystem, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
-            phantom(token)
-                && phantom(claim)
-                && matches!(&sig.ret, FnResult::Owned {ty} if phantom(ty))
-        }
-        (M::BirthEmpty, [], []) => matches!(&sig.ret, FnResult::Owned{ty:Ty::Tuple{elems,proofs}}
-            if proofs.is_empty() && matches!(elems.as_slice(),[Ty::Logical{..},Ty::Ptr{..},token,claim] if phantom(token) && phantom(claim))),
-        (M::RetireEmpty, [], [(Mode::Val, token), (Mode::Val, claim)]) => {
-            unit && phantom(token) && phantom(claim)
+        (M::FreshEmpty, [], []) => {
+            matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
         (M::PtrCast, [t, u], [(Mode::Val, p)]) => {
             ptr(p, t) && matches!(&sig.ret,FnResult::Owned{ty} if ptr(ty,u))

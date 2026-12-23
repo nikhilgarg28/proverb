@@ -2254,35 +2254,6 @@ fn integer_snapshot_projections_require_matching_signedness() {
 }
 
 #[test]
-fn mutable_access_requires_a_writable_place_at_the_actual_fraction() {
-    let source = r#"
-use foundation::mem::{Loc, FULL, HALF};
-use std::heap::{Grant, Slot};
-fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
-    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
-{
-    let ready = Grant::ready_of(snap!(g), _);
-    p.via_mut(&mut g) = 42u32;
-}
-fn main() {}
-"#;
-    for fraction in ["FULL", "HALF"] {
-        let text = source.replace("a, FULL>", &format!("a, {fraction}>"));
-        let r = resolve(PackageSource::from_example(&text));
-        assert_eq!(r.errors(), 0, "{}", r.render());
-        for checked in [check(&r, 1), check_with_locals(&r, 1)] {
-            let msg = checked.render(&r);
-            if fraction == "FULL" {
-                assert_eq!(checked.errors(), 0, "{msg}");
-            } else {
-                assert_eq!(checked.errors(), 1, "{msg}");
-                assert!(msg.contains("P0225") && msg.contains("PlaceMut"), "{msg}");
-            }
-        }
-    }
-}
-
-#[test]
 fn shorthand_self_must_match_the_impl_index() {
     let source = r#"
 use foundation::mem::{Frac, FULL, HALF};

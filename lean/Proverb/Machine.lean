@@ -17,7 +17,7 @@ import Proverb.Machine.Direct
 import Proverb.Machine.Synthetic
 import Proverb.Machine.Arena
 import Proverb.Machine.HeapOps
-import Proverb.Machine.PlaceFrame
+import Proverb.Machine.Claim
 import Proverb.Machine.TypedClaim
 import Proverb.Machine.StoreGuard
 import Proverb.Machine.Contiguous
