@@ -3,13 +3,13 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
-- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `logic.prove.procedure`
+- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `logic.prove.procedure`
 
 ## Question
 
 [RFC 0101](../design/rfcs/0101-proof-strategies.md) proposes that a proof
 strategy is a `logic fn` from a goal to a proof or nothing. The owner has
-chosen S1 to S10, the recommended option each time, and S11 is open. The first
+chosen S1 to S10 and S12, the recommended option each time, and S11 is open. The first
 four and S10 shape the public interface, so changing them later breaks people's
 strategies.
 
@@ -25,7 +25,8 @@ strategies.
 | S8 | May a crate run a strategy of another? | (a) yes: a crate's signature holds the bodies of its public logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only; (d) those that their author marks `open` (RFC 0063), with the bodies kept beside the signature | (b) now, and (d) once `open logic fn` is accepted. With (a), a change to a private helper would recheck every crate that uses the first one |
 | S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `check`, `compute`, `linear`, `search`, `open`, `simplify`, `learn`, `substitute`; (b) only `check`, `compute`, `linear` and `search`; (c) as few as possible, `search` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
 | S10 | What are the steps called? | (a) as in Lean, whatever the difference; (b) plain words, as in the spike: `auto`, `open`, `cases`, `both`, `given`, `known`; (c) as in Lean where a step does exactly the same, and otherwise a short imperative | (c), the owner's rule: `by_cases`, `intro`, `have`, `specialize` and `split` as in Lean; `simplify`, `learn`, `substitute`, `swap`, `open`, `search`, `check`, `and`, `linear`, `compute` and `or_else` |
-| S11 | Accept RFC 0101? | accept; reject | accept, once S1 to S10 are chosen |
+| S11 | Accept RFC 0101? | accept; reject | accept, once the other choices are made |
+| S12 | What does `_` mean, once strategies exist? | (a) `prove!(_) by check`, where `check` is a step like the others; (b) a search of its own, with `check` a smaller step | (a): `_` then has one definition, and a strategy can end the way `_` would. A `check` that fails costs more than in (b), since it tries `linear` |
 
 ## Fixed by the owner
 
@@ -84,3 +85,5 @@ alternatives. The answers:
   in the table. `and` is the owner's. The owner found `finish` wrong for a step
   that stands alone and suggested `claim`, which is the name of a type for
   permission over memory (RFC 0107). It is `check`, to which the owner agreed.
+- S12 (a), when the same walk reached RFC 0104: "And _ is just check right", and "we
+  have to define semantics of _ and ideally it should correspond to some operator".

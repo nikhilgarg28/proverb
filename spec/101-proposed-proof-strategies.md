@@ -24,9 +24,15 @@ parameter is written `g: Goal`. This holds wherever a proof follows `by`: after
 (`logic.rewrite.by`). In the last two a closure is in parentheses, since a
 postfix expression stands there.
 
-`compute` and `linear` are strategies of `std::proof` that the compiler runs
-(`logic.strategy.steps`), and the prelude has both names. Like any prelude name,
-they give way to a declaration of the module with the same name.
+`check`, `compute` and `linear` are strategies of `std::proof` that the compiler
+runs (`logic.strategy.steps`), and the prelude has their names. Like any prelude
+name, they give way to a declaration of the module with the same name.
+
+A proof that is not written is asked of `check`, the one of std, whatever the
+module declares: `_` means `prove!(_) by check`, `prove!(P)` means
+`prove!(P) by check`, and an operation or a call without `by` asks `check` for
+what it needs. So `logic.hole` says what `check` does, and `_` runs no other
+strategy.
 
 ```proverb
 logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {
@@ -46,8 +52,9 @@ r[logic.prove.due]
 the expression, as for `assume!(_)` (`trust.assume.local`). `P` is what a hole
 at that place would have to prove, after each active `rewrite`. `e` is a proof or a
 strategy. Where the expected type is not that of a proof, or there is none, as in a
-statement or a `let` with no type, the error is that no proof is due here. `prove!(_)` without `by`, and `prove!(_) by _`, ask for
-nothing more than `_` and are errors that say to write `_`.
+statement or a `let` with no type, the error is that no proof is due here.
+`prove!(_)` without `by`, and `prove!(_) by _`, ask for nothing more than `_` and
+are errors that say to write `_`.
 
 ## What a strategy sees
 
@@ -124,7 +131,7 @@ or do not fit the form of the goal:
 
 | Step | What it does |
 |---|---|
-| `g.check()` | Proves a goal that is known (`logic.hole.fact`), or an equation whose sides are the same after evaluation |
+| `g.check()` | Proves what a hole proves (`logic.hole`), with the facts of `g` |
 | `g.compute()` | Proves a goal that evaluation decides, as `by compute` does today |
 | `g.linear()` | Linear arithmetic (`logic.hole.linear`), with the facts of `g` |
 | `g.search(names)` | The search of `logic.strategy.search` |
@@ -163,8 +170,8 @@ occurrence of the equation's left side.
 `std::proof` declares some of these without a body, and the compiler runs them:
 they are its **built-in steps**. `check`, `compute`, `linear`, `search`, `open`,
 `simplify`, `learn` and `substitute` are built in, and so are the parts that
-match, rewrite or decide. A step that takes a strategy has a body. `linear` and
-`compute` are also fns, `linear(g)` and `compute(g)`, so that each can follow
+match, rewrite or decide. A step that takes a strategy has a body. `check`,
+`compute` and `linear` are also fns, as in `linear(g)`, so that each can follow
 `by`. A built-in step is a logic fn without a body, so nothing can be proved about
 what it returns. It needs no `trusted`: its result type has a value for any
 arguments, and the kernel checks the proof that a run ends with.
@@ -220,8 +227,8 @@ proof" becomes "`by` a strategy, such as `compute` or `linear`, runs it
 `logic.prove.procedure` is replaced by `logic.prove.strategy`. Chapters 5 and 37
 say "strategy" where they say "procedure".
 
-`logic.hole.narrow`: "The list of procedures is closed" becomes "Of the
-strategies, a hole runs `compute` and `linear` and no other".
+`logic.hole.narrow`: "The list of procedures is closed" becomes "A hole runs the
+strategy `check` and no other".
 
 `ops.by`: the first form of `p` has a value that is "a proof or a strategy", and
 the third, "`compute` or `linear`, to name one procedure", goes, since the first
@@ -246,7 +253,10 @@ bodies of std and opens none (`logic.strategy.crate`)."
 gains "; a declaration that runs a strategy also depends on the bodies the run
 read (`logic.strategy.crate`)".
 
-`mod.prelude`: the table gains the row "`compute`, `linear` | `std::proof`".
+`mod.prelude`: the table gains the row "`check`, `compute`, `linear` | `std::proof`".
+
+`logic.hole` gains: "A hole asks for the strategy `check`
+(`logic.prove.strategy`)."
 
 `ops.match.exhaustive`: after its list of types, it says: "A `match` on
 `std::proof::Term` covers it only with `_` or a binding, since the type has

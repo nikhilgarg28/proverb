@@ -16,8 +16,9 @@ prove!(a <= max(a, b)) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear()
 
 The compiler runs the strategy while it checks the program, and the kernel
 checks the proof that comes back. Nothing is added to what is trusted, and
-nothing of the strategy is left at run time. A hole `_` works as today and
-never runs a strategy, so code that uses none pays nothing.
+nothing of the strategy is left at run time. A hole `_` finds what it finds
+today. That search is now a strategy too, `check`, and `_` runs no other, so code
+that names none pays nothing.
 
 This RFC adds chapter 101. `compute` and `linear`, until now two named
 procedures, become strategies like any other. It amends the rules about them,
@@ -91,7 +92,7 @@ The programmer still writes the induction: the `match`, and the recursive call
 whose result is the hypothesis. `prove!(_)` takes its proposition from the
 place, as `assume!(_)` does, so an arm need not repeat it.
 
-### `compute` and `linear`
+### `compute`, `linear` and `check`
 
 Until now `by` took a proof or one of two procedures, which the specification
 describes as anything that takes a goal and the facts in scope and returns a
@@ -99,7 +100,13 @@ proof or fails. That is what a strategy is, so there is one word for both, and
 one rule: after `by` comes a proof or a strategy, and the type says which.
 `by linear` reads as before, and `a + b by my_strategy` works in the same way.
 
-The two names are now ordinary ones, in the prelude. A module that declares its
+A hole has a meaning of the same kind. `_` is `prove!(_) by check`, and so is
+every proof that is not written: `prove!(P)`, `a + b`, `v[i]` and the `needs` of a
+call. What `check` does is what `logic.hole` says, and there is no second
+definition. In a strategy, `g.simplify(names).check()` changes the goal and then
+does what `_` would do with it.
+
+The three names are now ordinary ones, in the prelude. A module that declares its
 own `compute` hides the strategy, so `by compute` means its own. One decided
 example does so, and would change; it is listed under Rules.
 
@@ -176,7 +183,7 @@ names of their own, imperatives where one fits:
 | `swap(e)` | `rw [e]` | Does not try to finish the goal |
 | `open(names)` | `unfold` | Opens the first call and what is equal to it, not every call |
 | `search(names)` | `grind only [..]` | The same kind of search and a smaller one: some proofs that Lean finds are not found |
-| `check()` | `trivial` | Looks for a known fact, as a hole does, or two equal sides. Lean runs a list of small tactics |
+| `check()` | `trivial` | Does what `_` does, `linear` included. Lean runs a list of small tactics |
 | `and(p, q)` | `constructor` | Only for `&&` |
 | `linear()` | `omega` | Proverb has the name already |
 | `or_else(p, q)` | `first` | A fn, as on Rust's `Option` |
@@ -268,19 +275,20 @@ longer than a second on that machine.
 
 | Rule | Examples |
 |---|---|
-| `logic.prove.strategy` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/by-its-name.accept.json`, `litmus-packages/proof-strategies/about-goals.accept.json`, `litmus-packages/proof-strategies/in-a-runtime-fn.accept.json`, `litmus-packages/proof-strategies/strategy-in-an-operation.accept.json`, `litmus-packages/proof-strategies/strategy-in-a-rewrite.accept.json`, `litmus-packages/proof-strategies/compute-of-ones-own.accept.json`, `litmus-packages/proof-strategies/no-proof-found.reject.json`, `litmus-packages/proof-strategies/returns-a-goal.reject.json`, `litmus-packages/proof-strategies/neither-proof-nor-strategy.reject.json` |
+| `logic.prove.strategy` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/by-its-name.accept.json`, `litmus-packages/proof-strategies/about-goals.accept.json`, `litmus-packages/proof-strategies/in-a-runtime-fn.accept.json`, `litmus-packages/proof-strategies/by-check.accept.json`, `litmus-packages/proof-strategies/check-of-ones-own.accept.json`, `litmus-packages/proof-strategies/strategy-in-an-operation.accept.json`, `litmus-packages/proof-strategies/strategy-in-a-rewrite.accept.json`, `litmus-packages/proof-strategies/compute-of-ones-own.accept.json`, `litmus-packages/proof-strategies/no-proof-found.reject.json`, `litmus-packages/proof-strategies/returns-a-goal.reject.json`, `litmus-packages/proof-strategies/neither-proof-nor-strategy.reject.json` |
 | `logic.prove.due` | `litmus-packages/proof-strategies/due-at-its-place.accept.json`, `litmus-packages/proof-strategies/due-by-linear.accept.json`, `litmus-packages/proof-strategies/due-in-an-operation.accept.json`, `litmus-packages/proof-strategies/due-after-rewrite.accept.json`, `litmus-packages/proof-strategies/nothing-due.reject.json`, `litmus-packages/proof-strategies/due-without-by.reject.json`, `litmus-packages/proof-strategies/due-by-a-hole.reject.json` |
 | `logic.strategy.goal` | `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/due-after-rewrite.accept.json`, `litmus-packages/proof-strategies/in-a-loop.accept.json`, `litmus-packages/proof-strategies/fact-at-a-value.accept.json`, `litmus-packages/proof-strategies/builds-a-goal.reject.json`, `litmus-packages/proof-strategies/strategy-as-a-proof.reject.json` |
 | `logic.strategy.term` | `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/forms-without-a-rest.reject.json`, `litmus-packages/proof-strategies/symbol-as-a-name.reject.json` |
 | `logic.strategy.names` | `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/lemma-by-name.accept.json`, `litmus-packages/proof-strategies/generic-definition.accept.json`, `litmus-packages/proof-strategies/names-in-a-strategy.reject.json`, `litmus-packages/proof-strategies/names-itself.reject.json`, `litmus-packages/proof-strategies/names-a-closed-body.reject.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/symbol-as-a-name.reject.json`, `litmus-packages/proof-strategies/names-in-a-circle.reject.json`, `litmus-packages/proof-strategies/too-many-names.reject.json`, `litmus-packages/proof-strategies/names-a-runtime-fn.reject.json`, `litmus-packages/proof-strategies/names-another-crate.reject.json` |
 | `logic.strategy.equation` | `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/lemma-by-name.accept.json`, `litmus-packages/proof-strategies/generic-definition.accept.json`, `litmus-packages/proof-strategies/opens-a-measured-fn.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/unknown-argument.reject.json` |
-| `logic.strategy.steps` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/goal-with-parts.accept.json`, `litmus-packages/proof-strategies/fact-at-a-value.accept.json`, `litmus-packages/proof-strategies/if-in-a-condition.accept.json`, `litmus-packages/proof-strategies/step-that-does-not-apply.accept.json`, `litmus-packages/proof-strategies/simplify-a-fact.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/split-with-no-if.reject.json` |
+| `logic.strategy.steps` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/goal-with-parts.accept.json`, `litmus-packages/proof-strategies/by-check.accept.json`, `litmus-packages/proof-strategies/fact-at-a-value.accept.json`, `litmus-packages/proof-strategies/if-in-a-condition.accept.json`, `litmus-packages/proof-strategies/step-that-does-not-apply.accept.json`, `litmus-packages/proof-strategies/simplify-a-fact.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/split-with-no-if.reject.json` |
 | `logic.strategy.search` | `litmus-packages/proof-strategies/search-with-names.accept.json`, `litmus-packages/proof-strategies/search-takes-goals-apart.accept.json`, `litmus-packages/proof-strategies/search-does-no-induction.reject.json` |
 | `logic.strategy.run` | `litmus-packages/proof-strategies/a-few-tries.accept.json`, `litmus-packages/proof-strategies/not-needed-is-not-run.accept.json`, `litmus-packages/proof-strategies/too-many-steps.reject.json`, `litmus-packages/proof-strategies/depends-on-a-value.reject.json` |
 | `logic.strategy.crate` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/from-another-crate.reject.json` |
 | `logic.strategy.erase` | `litmus-packages/proof-strategies/proof-is-used-like-any-other.accept.json`, `litmus-packages/proof-strategies/strategy-as-a-proof.reject.json` |
 | `logic.prove` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/due-by-linear.accept.json`, `litmus-packages/proof-strategies/nothing-due.reject.json` |
 | `logic.rewrite.by` | `litmus-packages/proof-strategies/strategy-in-a-rewrite.accept.json`, `litmus-packages/proof-strategies/rewrite-by-a-failing-strategy.reject.json` |
+| `logic.hole` | `litmus-packages/proof-strategies/by-check.accept.json`, `litmus-packages/proof-strategies/hole-runs-no-strategy.reject.json` |
 | `logic.hole.narrow` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/hole-runs-no-strategy.reject.json` |
 | `logic.unfold.scope` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/names-a-closed-body.reject.json`, `litmus-packages/proof-strategies/names-another-crate.reject.json` |
 | `logic.unfold.open` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/names-a-closed-body.reject.json` |
@@ -289,7 +297,7 @@ longer than a second on that machine.
 | `ops.by.operands` | `litmus-packages/proof-strategies/operand-with-no-name.accept.json`, `litmus-packages/proof-strategies/operand-with-no-name.reject.json` |
 | `ops.match.exhaustive` | `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/forms-without-a-rest.reject.json` |
 | `mod.check` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/from-another-crate.reject.json` |
-| `mod.prelude` | `litmus-packages/proof-strategies/due-by-linear.accept.json`, `litmus-packages/proof-strategies/compute-of-ones-own.accept.json`, `litmus-packages/proof-strategies/neither-proof-nor-strategy.reject.json` |
+| `mod.prelude` | `litmus-packages/proof-strategies/due-by-linear.accept.json`, `litmus-packages/proof-strategies/check-of-ones-own.accept.json`, `litmus-packages/proof-strategies/compute-of-ones-own.accept.json`, `litmus-packages/proof-strategies/neither-proof-nor-strategy.reject.json` |
 
 The amendments to `mod.check`, `builtin.syntax` and `syntax.expr.builtin` add
 the form `names!` and a dependency, and are shown by the examples of
@@ -305,10 +313,10 @@ would need another name. It stays as it is until the owner decides.
 
 | Area | Effect |
 |---|---|
-| Syntax | `names!` and `prove!(_)` are new. `compute` and `linear` after `by` are ordinary names. |
-| Types and interfaces | The prelude gains `compute` and `linear`. `std::proof` adds seven logical types: `Goal`, `Fact`, `Equation`, `Proof`, `Name`, `Symbol` and `Term`. A `match` on `Term` needs an arm for the rest, which amends `ops.match.exhaustive`; no other type has this. |
+| Syntax | `names!` and `prove!(_)` are new. `compute` and `linear` after `by` are ordinary names, and `check` is one more. |
+| Types and interfaces | The prelude gains `check`, `compute` and `linear`. `std::proof` adds seven logical types: `Goal`, `Fact`, `Equation`, `Proof`, `Name`, `Symbol` and `Term`. A `match` on `Term` needs an arm for the rest, which amends `ops.match.exhaustive`; no other type has this. |
 | Contracts, logic and proofs | A strategy may stand after any `by`, in a lemma or in the body of a runtime fn. An argument that is a proof takes one as `prove!(_) by ..`. |
-| Holes | None. Of the strategies, `_` runs `compute` and `linear` alone, as it does now. |
+| Holes | A hole runs the strategy `check` and no other. What it proves does not change here; RFC 0104 changes it. |
 | Loops and contracts | The facts of a goal are those of a hole at the same place, kept loop bindings and named branch proofs included. |
 | Ownership and permissions | None. A strategy sees propositions about permissions as `Term`s of no listed form. |
 | Erasure and runtime behavior | Everything here is logical and compiles to nothing. |
@@ -377,18 +385,19 @@ bench` for elaboration.
 
 ### What has been run
 
-The spike's compiler ran 56 of the 58 examples after a mechanical translation:
+The spike's compiler ran 58 of the 60 examples after a mechanical translation:
 the library is a module of the example, its fields are public, its steps have
 other names, and a strategy that is a logic fn is wrapped in a closure. It
-accepts or rejects 44 of them as this RFC says, though most rejections still
-have another message. The other twelve are:
+accepts or rejects 45 of them as this RFC says, though most rejections still
+have another message. The other thirteen are:
 
-- nine that use a form it does not have. In `strategy-in-an-operation.accept.json`,
+- ten that use a form it does not have. In `strategy-in-an-operation.accept.json`,
   `strategy-in-a-rewrite.accept.json`, `rewrite-by-a-failing-strategy.reject.json`,
   `operand-with-no-name.accept.json` and `due-in-an-operation.accept.json` that is a
   strategy for an operation or a rewrite. In `compute-of-ones-own.accept.json`,
-  `neither-proof-nor-strategy.reject.json` and `due-by-linear.accept.json` it is
-  `compute` or `linear` as an ordinary strategy. The last is
+  `neither-proof-nor-strategy.reject.json`, `due-by-linear.accept.json` and
+  `by-check.accept.json` it is `check`, `compute` or `linear` as an ordinary
+  strategy. The last is
   `about-goals.accept.json`;
 - `opens-a-measured-fn.accept.json`: it takes no fn with `#[decreases]` as a
   name;
@@ -406,5 +415,7 @@ hypothesis written, `let ih: @(..) = lemma(rest);`, which is a bug of `main` in
 typing a recursive call.
 
 The steps of the spike are written in Proverb, except those it calls `known`,
-`linear` and `auto`: `check`, `linear` and `search` here. The version of
+`linear` and `auto`: `check`, `linear` and `search` here. Its `known` does less
+than `check`. It looks for a known fact or two equal sides, and does no
+arithmetic. The version of
 `simplify` in Rust was a trial that is not in the pull request.
