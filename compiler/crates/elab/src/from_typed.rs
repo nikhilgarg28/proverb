@@ -5646,7 +5646,7 @@ enum Passes {
     /// Any number of times, with nothing carried.
     Plain,
     /// Any number of times, carrying a `for` loop's proof.
-    Carrying(Carried),
+    Carrying(Box<Carried>),
     /// Once: a try block's body, which every path leaves (`ops.try.block`).
     Once,
 }
@@ -9617,7 +9617,7 @@ impl<'a> Body<'a> {
         } else {
             Dest::Discard
         };
-        let passes = carried.map_or(Passes::Plain, Passes::Carrying);
+        let passes = carried.map_or(Passes::Plain, |c| Passes::Carrying(Box::new(c)));
         self.loop_carrying(f.label, into, f.gives, passes, |fx, i| {
             fx.for_pass(&f, facts.as_ref(), i)
         })?;
@@ -9731,7 +9731,7 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let once = matches!(passes, Passes::Once);
         let carried = match passes {
-            Passes::Carrying(c) => Some(c),
+            Passes::Carrying(c) => Some(*c),
             Passes::Plain | Passes::Once => None,
         };
         // what the loop gives: its exit's parameters, which the code after
