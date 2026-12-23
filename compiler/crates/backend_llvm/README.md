@@ -32,7 +32,8 @@ width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
 guard before LLVM `udiv`; checked core already requires that fact. No lowering
-adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
+adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. A struct whose entire storage is one scalar moves through a typed load and
+store, preserving pointers even through nested wrappers. Other aggregate
 copies use `memmove`, including overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
