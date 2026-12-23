@@ -1403,6 +1403,7 @@ mod tests {
         old.params.push(Param {
             local: LocalId(0),
             mode: Mode::Value,
+            limits: None,
         });
         let mut new = old.clone();
         new.locals[0].name = "y".into();

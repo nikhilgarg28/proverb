@@ -164,10 +164,10 @@ pub fn check_implementation(env: &mut Environment<'_>, d: &ImplDecl) -> Result<(
             d.name
         ));
     }
+    // a tuple's provided implementation can be of a trait of the base
     let t = env
         .program
-        .traits
-        .iter()
+        .interfaces()
         .find(|t| t.name == d.application.name)
         .ok_or_else(|| format!("{}: unknown trait {}", d.name, d.application.name))?;
     let scope = impl_scope(d);

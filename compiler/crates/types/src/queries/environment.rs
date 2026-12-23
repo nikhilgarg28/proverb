@@ -710,7 +710,7 @@ mod tests {
         let wrapper = |name: &str| Ty::Apply("Wrap".into(), vec![Ty::Param(name.into())], vec![]);
         let declarations = Declarations {
             impls: vec![ImplDecl {
-                source: crate::ImplId(0),
+                source: Some(crate::ImplId(0)),
                 name: "lift".into(),
                 parameters: vec![parameter("T")],
                 indices: vec!["k".into()],

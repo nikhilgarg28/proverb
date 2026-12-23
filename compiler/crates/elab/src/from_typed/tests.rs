@@ -3999,6 +3999,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
         args: vec![],
         trait_indices: vec![],
         assoc_tys,
+        assoc_binders: vec![],
         members: vec![],
     };
     let mut p = c::Program::default();
@@ -4084,6 +4085,7 @@ fn specialized_projection_selects_only_the_matching_issuer_interface() {
             members: vec![("books".into(), ty.clone()), ("born".into(), ty.clone())],
             wheres: vec![],
             supers: vec![],
+            families: BTreeMap::new(),
             assocs: vec![],
             defaults: BTreeMap::new(),
             laws: BTreeSet::new(),

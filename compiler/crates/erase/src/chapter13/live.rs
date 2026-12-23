@@ -1,5 +1,6 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
+use super::limits::limits;
 use super::{
     Checked13, Cx, Erasure, Instance, InstanceKey, Specialization, body::Lowered, c, link, rejected,
 };
@@ -496,8 +497,6 @@ fn same_except_parameters(old: &c::FnSig, new: &c::FnSig) -> bool {
         ret,
         result,
         results,
-        scope_enter,
-        scope_exit,
         c_abi,
         drop_def,
         erased,
@@ -589,7 +588,8 @@ impl<'p> PendingRevision<'_, 'p> {
             for (i, old) in &delta.previous_signatures {
                 let (name, new) = &checked.program.fns[*i];
                 let same = same_except_parameters(old, new);
-                if same && old.params == new.params {
+                let limits = |sig: &c::FnSig| limits(checked.st, &sig.needs);
+                if same && old.params == new.params && limits(old) == limits(new) {
                     continue;
                 }
                 signatures.insert(*i);

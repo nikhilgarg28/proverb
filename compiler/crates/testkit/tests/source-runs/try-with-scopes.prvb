@@ -1,0 +1,32 @@
+//~ exit 60
+// A failing `?` leaves each scope between it and its `try` block or
+// function, and no other (`ops.try.cleanup`).
+use std::lifetime::LendMut;
+fn f(input: Option<()>, n: &mut u32) -> Option<u32> {
+    let got: Option<u32> = try {
+        using n.lend_mut() as mut r {
+            r.deref_mut() = 5u32;
+            input?;
+            r.deref_mut() = 7u32;
+            r.deref_mut()
+        }
+    };
+    n = n.wrapping_add(10u32);
+    got
+}
+fn g(input: Option<()>, n: &mut u32) -> Option<u32> {
+    using n.lend_mut() as mut r {
+        input?;
+        r.deref_mut() = 20u32;
+        Some(1u32)
+    }
+}
+fn main() -> u32 {
+    let mut n = 0u32;
+    let a = match f(Some(()), &mut n) { Some(x) => x, None => 100u32 };
+    let b = n;
+    let c = match f(None, &mut n) { Some(_) => 100u32, None => n };
+    let d = match g(None, &mut n) { Some(_) => 100u32, None => 1u32 };
+    let e = match g(Some(()), &mut n) { Some(_) => n, None => 100u32 };
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e)
+}

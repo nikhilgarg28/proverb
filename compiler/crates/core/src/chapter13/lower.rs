@@ -12,7 +12,7 @@
 //!
 //! [`Info`]: proverb_store::terms::Info
 
-use super::kernel::{model_fn_name, var_index};
+use super::kernel::model_fn_name;
 use super::terms::{ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift};
 use super::{LogicalTy, Shape};
 use crate::layered::LayeredVec;
@@ -31,18 +31,50 @@ pub struct Scope<'a> {
     pub names: &'a [String],
 }
 
+/// What is kept between the terms lowered in one scope: each part they
+/// share is lowered once. It says nothing in another scope, nor once the
+/// store has dropped a term it holds.
+#[derive(Default)]
+pub struct Memo {
+    /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
+    /// depth.
+    binders: Vec<(Binder, u32)>,
+    contexts: FxMap<Binder, Ctx>,
+    /// [`Lo::seen`] of a context, by how many binders a part mentions and
+    /// whether it has a variable.
+    seen: FxMap<(Ctx, u32, bool), Ctx>,
+    /// Lowered terms and shapes, by what each sees of its context.
+    parts: FxMap<(Id, Ctx), Tm>,
+    products: FxMap<(Shape, Ctx, At), Rc<Product>>,
+    ctors: FxMap<Tm, Rc<CtorsAt>>,
+    /// The field values an [`At`] reads a shape at.
+    fills: Vec<Rc<Vec<Tm>>>,
+}
+
 /// `t` lowered to a kernel term, in `st`.
-pub fn lower_id(st: &mut Store, scope: &Scope, t: Tm) -> Result<Id, String> {
-    Ok(Lo::new(st, scope).tm(Ctx::OUTSIDE, t)?.0)
+pub fn lower_id(st: &mut Store, scope: &Scope, memo: &mut Memo, t: Tm) -> Result<Id, String> {
+    Ok(Lo { st, scope, memo }.tm(Ctx::OUTSIDE, t)?.0)
 }
 
 /// The type `a` lowered to a kernel term, in `st`.
-pub fn lower_type_id(st: &mut Store, scope: &Scope, a: &LogicalTy) -> Result<Id, String> {
-    Ok(Lo::new(st, scope).ty(a)?.0)
+pub fn lower_ty_id(
+    st: &mut Store,
+    scope: &Scope,
+    memo: &mut Memo,
+    a: &LogicalTy,
+) -> Result<Id, String> {
+    Ok(Lo { st, scope, memo }.ty(a)?.0)
+}
+
+fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
+    match names.iter().rev().position(|n| n == x) {
+        Some(i) => Ok(i as u32 + depth),
+        None => Err(format!("no logical variable {x} in scope")),
+    }
 }
 
 /// The binders a part of the term being lowered is under, by its place in
-/// [`Lo::binders`]: how many, and the snapshot shape of each whose domain
+/// [`Memo::binders`]: how many, and the snapshot shape of each whose domain
 /// is one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Ctx(u32);
@@ -65,11 +97,18 @@ struct Binder {
 struct At {
     out: u32,
     under: u32,
-    /// The values of the `under` binders, lowered here, outermost first, by
-    /// their place in [`Lo::fills`]: a field whose snapshot names the
+    /// The values of the `under` binders: a field whose snapshot names the
     /// fields before it is read at those fields of its struct value
     /// (`types.tuple.dependent`). Without them it names none.
-    fill: Option<u32>,
+    fill: Option<Fill>,
+}
+
+/// Values of field binders, outermost first, by their place in
+/// [`Memo::fills`]. They were lowered `out` binders out from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Fill {
+    at: u32,
+    out: u32,
 }
 
 impl At {
@@ -92,6 +131,10 @@ impl At {
     fn under_more(self, n: u32) -> At {
         At {
             out: self.out + n,
+            fill: self.fill.map(|f| Fill {
+                out: f.out + n,
+                ..f
+            }),
             ..self
         }
     }
@@ -120,41 +163,15 @@ enum ProductKind {
 struct Lo<'a> {
     st: &'a mut Store,
     scope: &'a Scope<'a>,
-    /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
-    /// depth.
-    binders: Vec<(Binder, u32)>,
-    contexts: FxMap<Binder, Ctx>,
-    /// [`Lo::seen`] of a context, by how many binders a part mentions and
-    /// whether it has a variable.
-    seen: FxMap<(Ctx, u32, bool), Ctx>,
-    /// Lowered terms and shapes, by what each sees of its context.
-    parts: FxMap<(Id, Ctx), Tm>,
-    products: FxMap<(Shape, Ctx, At), Rc<Product>>,
-    ctors: FxMap<Tm, Rc<CtorsAt>>,
-    /// The field values an [`At`] reads a shape at.
-    fills: Vec<Rc<Vec<Tm>>>,
+    memo: &'a mut Memo,
 }
 
-impl<'a> Lo<'a> {
-    fn new(st: &'a mut Store, scope: &'a Scope<'a>) -> Self {
-        Lo {
-            st,
-            scope,
-            binders: vec![],
-            contexts: FxMap::default(),
-            seen: FxMap::default(),
-            parts: FxMap::default(),
-            products: FxMap::default(),
-            ctors: FxMap::default(),
-            fills: vec![],
-        }
-    }
-
+impl Lo<'_> {
     // -- Contexts ---------------------------------------------------------
 
     fn depth(&self, ctx: Ctx) -> u32 {
         match ctx.0.checked_sub(1) {
-            Some(i) => self.binders[i as usize].1,
+            Some(i) => self.memo.binders[i as usize].1,
             None => 0,
         }
     }
@@ -162,12 +179,12 @@ impl<'a> Lo<'a> {
     /// `ctx` under one more binder.
     fn under(&mut self, outer: Ctx, shape: Option<Shape>) -> Ctx {
         let b = Binder { outer, shape };
-        if let Some(&c) = self.contexts.get(&b) {
+        if let Some(&c) = self.memo.contexts.get(&b) {
             return c;
         }
-        self.binders.push((b, self.depth(outer) + 1));
-        let c = Ctx(self.binders.len() as u32);
-        self.contexts.insert(b, c);
+        self.memo.binders.push((b, self.depth(outer) + 1));
+        let c = Ctx(self.memo.binders.len() as u32);
+        self.memo.contexts.insert(b, c);
         c
     }
 
@@ -188,7 +205,7 @@ impl<'a> Lo<'a> {
 
     fn binder(&self, ctx: Ctx) -> Option<Binder> {
         let i = ctx.0.checked_sub(1)?;
-        Some(self.binders[i as usize].0)
+        Some(self.memo.binders[i as usize].0)
     }
 
     /// The binders outside the last `k`.
@@ -216,7 +233,7 @@ impl<'a> Lo<'a> {
             0
         };
         let key = (ctx, mentioned, info.has_var());
-        if let Some(&c) = self.seen.get(&key) {
+        if let Some(&c) = self.memo.seen.get(&key) {
             return c;
         }
         let (mut reach, mut var) = (mentioned, info.has_var());
@@ -238,14 +255,16 @@ impl<'a> Lo<'a> {
         for shape in shapes.into_iter().rev() {
             c = self.under(c, shape);
         }
-        self.seen.insert(key, c);
+        self.memo.seen.insert(key, c);
         c
     }
 
     /// A kernel type lowered where a shape was written at `k`, `depth`
     /// binders in, as one here.
     fn here(&mut self, k: At, t: Tm, depth: u32) -> Result<Tm, String> {
-        let fill = k.fill.map(|at| Rc::clone(&self.fills[at as usize]));
+        let fill = k
+            .fill
+            .map(|f| (Rc::clone(&self.memo.fills[f.at as usize]), f.out));
         let mut named = false;
         let out = map_free(self.st, t, depth, &mut |st, r, d| {
             if r >= k.under {
@@ -254,9 +273,9 @@ impl<'a> Lo<'a> {
             // a field before it the shape names: its value, here
             match fill
                 .as_ref()
-                .and_then(|f| f.get((k.under - 1 - r) as usize))
+                .and_then(|(f, out)| Some((*f.get((k.under - 1 - r) as usize)?, out)))
             {
-                Some(&v) => shift(st, v, d),
+                Some((v, out)) => shift(st, v, out + d),
                 None => {
                     named = true;
                     mk::bound(st, r + d)
@@ -344,29 +363,17 @@ impl<'a> Lo<'a> {
                 // mentions the fields before it is read at those fields of
                 // the value (`types.tuple.dependent`)
                 let s = fields[i].1;
-                let at = k.after(i);
                 if !super::terms::shape_bound_below(self.st, s, i as u32, 0) {
-                    return Ok((self.spelled(s), at));
+                    return Ok((self.spelled(s), k.after(i)));
                 }
-                // the binders it is under are those fields, after any the
-                // record itself is read at
-                let mut fill = match k.fill {
-                    Some(at) => self.fills[at as usize].to_vec(),
-                    None => vec![],
-                };
-                if fill.len() != k.under as usize {
-                    return Err(format!(
-                        "the field {}, whose snapshot type names the fields before it, read as a struct",
-                        self.st.name(f)
-                    ));
-                }
-                for &(g, _) in &fields[..i] {
-                    let part = self.st.tm(View::Field { t, f: g });
-                    fill.push(self.tm(ctx, part)?);
-                }
-                self.fills.push(Rc::new(fill));
-                let fill = Some(self.fills.len() as u32 - 1);
-                Ok((self.spelled(s), At { fill, ..at }))
+                let before = fields[..i]
+                    .iter()
+                    .map(|&(g, _)| {
+                        let part = self.st.tm(View::Field { t, f: g });
+                        self.tm(ctx, part)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((self.spelled(s), self.filled(k, &before)))
             }
             View::SetField { t, .. } => self.shape_of(ctx, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, At::HERE)),
@@ -414,27 +421,6 @@ impl<'a> Lo<'a> {
         })
     }
 
-    /// Every record in the shape, at any depth, has plain fields
-    /// ([`Self::plain`]) (`Shape.plainDeep`).
-    fn plain_deep(&self, s: Shape) -> bool {
-        match self.st.shape_view(s) {
-            ShapeView::Scalar { .. } => {
-                let inner = self.spelled(s);
-                inner == s || self.plain_deep(inner)
-            }
-            ShapeView::Proof { .. } => true,
-            ShapeView::Record { fields, .. } => {
-                let fields = self.st.parts_items(fields);
-                self.plain(&fields) && fields.iter().all(|(_, x)| self.plain_deep(*x))
-            }
-            ShapeView::Enum { variants, .. } => self
-                .st
-                .parts_items(variants)
-                .iter()
-                .all(|(_, p)| self.plain_deep(*p)),
-        }
-    }
-
     /// The type of field `j`, of shape `s`, of a record written at `k`,
     /// here, outside the record: the field is under the binders of the
     /// fields before it, which it does not mention.
@@ -470,7 +456,7 @@ impl<'a> Lo<'a> {
         name: Sym,
         fields: &[(Sym, Shape)],
     ) -> Result<Rc<Product>, String> {
-        if let Some(p) = self.products.get(&(s, ctx, k)) {
+        if let Some(p) = self.memo.products.get(&(s, ctx, k)) {
             return Ok(Rc::clone(p));
         }
         let (tail, unit) = self.marker(name);
@@ -491,7 +477,7 @@ impl<'a> Lo<'a> {
             ProductKind::Telescope(types)
         };
         let p = Rc::new(Product { kind, tail, unit });
-        self.products.insert((s, ctx, k), Rc::clone(&p));
+        self.memo.products.insert((s, ctx, k), Rc::clone(&p));
         Ok(p)
     }
 
@@ -534,7 +520,7 @@ impl<'a> Lo<'a> {
             return self.tm(ctx, r#type);
         }
         let ctx = self.seen(ctx, self.st.info(s.0));
-        if let Some(&t) = self.parts.get(&(s.0, ctx)) {
+        if let Some(&t) = self.memo.parts.get(&(s.0, ctx)) {
             return Ok(t);
         }
         let t = match self.st.shape_view(s) {
@@ -555,7 +541,7 @@ impl<'a> Lo<'a> {
                 }
             }
         };
-        self.parts.insert((s.0, ctx), t);
+        self.memo.parts.insert((s.0, ctx), t);
         Ok(t)
     }
 
@@ -605,11 +591,11 @@ impl<'a> Lo<'a> {
             return Ok(t);
         }
         let ctx = self.seen(ctx, info);
-        if let Some(&r) = self.parts.get(&(t.0, ctx)) {
+        if let Some(&r) = self.memo.parts.get(&(t.0, ctx)) {
             return Ok(r);
         }
         let r = self.lower(ctx, t)?;
-        self.parts.insert((t.0, ctx), r);
+        self.memo.parts.insert((t.0, ctx), r);
         Ok(r)
     }
 
@@ -716,7 +702,8 @@ impl<'a> Lo<'a> {
             View::Model { t: inner, r } => {
                 let (source, k) = self.shape_of(ctx, inner)?;
                 let value = self.tm(ctx, inner)?;
-                return self.component_model(ctx, k, source, value, At::HERE, r);
+                let r = self.tm(ctx, r)?;
+                return self.model(ctx, k, source, value, r);
             }
             View::Unrepresented { what } => {
                 return Err(format!(
@@ -746,9 +733,6 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 
 // ---------------------------------------------------------------------------
 // Models of snapshots
-
-/// The fields of a record's shape, by name.
-type Fields = Vec<(Sym, Shape)>;
 
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
@@ -793,7 +777,7 @@ impl Lo<'_> {
 
     /// The constructors of the inductive type that `r` names.
     fn ctors_at(&mut self, r: Tm) -> Result<Rc<CtorsAt>, String> {
-        if let Some(c) = self.ctors.get(&r) {
+        if let Some(c) = self.memo.ctors.get(&r) {
             return Ok(Rc::clone(c));
         }
         let (head, args) = mk::spine(self.st, r);
@@ -832,17 +816,8 @@ impl Lo<'_> {
             ctors.push((k.name.clone(), fields));
         }
         let c = Rc::new(CtorsAt { ctors, args });
-        self.ctors.insert(r, Rc::clone(&c));
+        self.memo.ctors.insert(r, Rc::clone(&c));
         Ok(c)
-    }
-
-    /// The fields of `r` where it is the type of a tuple's models.
-    fn tuple_model(&self, r: Tm) -> Option<(Shape, Sym, Fields)> {
-        let View::ShapeTy { s } = self.st.tm_view(r) else {
-            return None;
-        };
-        let (name, fields) = self.record(s)?;
-        (self.st.name(name) == "()").then_some((s, name, fields))
     }
 
     /// The components of `r` where it is the type of a tuple's models, pairs
@@ -877,47 +852,6 @@ impl Lo<'_> {
             .then(|| mk::c(self.st, "PUnit.unit", &[1]))
     }
 
-    /// The model of `value`, a snapshot of shape `source` written at `k`, at
-    /// the model type `r` written at `m`.
-    fn component_model(
-        &mut self,
-        ctx: Ctx,
-        k: At,
-        source: Shape,
-        value: Tm,
-        m: At,
-        r: Tm,
-    ) -> Result<Tm, String> {
-        let Some((shape, tuple, fields)) = self.tuple_model(r) else {
-            let model = self.term_at(ctx, m, r)?;
-            return self.struct_model(ctx, k, source, value, model);
-        };
-        let Some((name, sources)) = self.record(source) else {
-            return Err("the model of a tuple of a value that is not a tuple".into());
-        };
-        let from = self.product(ctx, k, source, name, &sources)?;
-        // Proof components have no model. Match by name and track the
-        // source and model binder depths separately (types.tuple.dependent).
-        let mut values = Vec::with_capacity(fields.len());
-        for (j, &(f, r)) in fields.iter().enumerate() {
-            let i = self.position(&sources, f)?;
-            let source = sources[i].1;
-            let ShapeView::Scalar { r#type } = self.st.shape_view(r) else {
-                return Err("a tuple model component that is not a type".into());
-            };
-            let field = self.project(&from, value, i)?;
-            let target = m.after(j);
-            let model = self.term_at(ctx, target, r#type)?;
-            values.push(if self.field_type(ctx, k, i as u32, source)? == model {
-                field
-            } else {
-                self.component_model(ctx, k.after(i), source, field, target, r#type)?
-            });
-        }
-        let to = self.product(ctx, m, shape, tuple, &fields)?;
-        self.construct(&to, &values)
-    }
-
     /// The Core term `t`, written at `k`, lowered here.
     fn term_at(&mut self, ctx: Ctx, k: At, t: Tm) -> Result<Tm, String> {
         let written = self.context(ctx, k)?;
@@ -932,66 +866,6 @@ impl Lo<'_> {
         self.here(k, t, 0)
     }
 
-    /// The model of `value`, a snapshot of shape `source` written at `k`,
-    /// at the kernel type `r` (`modelOfShape`). A struct with a proof field
-    /// or a field whose type names the fields before it
-    /// ([`Self::plain_deep`]) has the constructor of `r` applied to `r`'s
-    /// arguments and the models of its other fields; a proof field has no
-    /// model (`types.logical.model.structural`).
-    fn struct_model(
-        &mut self,
-        ctx: Ctx,
-        k: At,
-        source: Shape,
-        value: Tm,
-        r: Tm,
-    ) -> Result<Tm, String> {
-        let source = self.spelled(source);
-        if self.plain_deep(source) {
-            return self.plain_model(ctx, k, source, value, r);
-        }
-        // a value kept as a snapshot, such as a logical field, is its own model
-        if self.type_at(ctx, k, source)? == r {
-            return Ok(value);
-        }
-        let Some((name, fields)) = self.record(source) else {
-            return Err("the model of an enum with proof fields is not represented".into());
-        };
-        let ctors = self.ctors_at(r)?;
-        let (ctor, rs) = ctors.only()?;
-        let p = self.product(ctx, k, source, name, &fields)?;
-        let values = (0..fields.len())
-            .map(|i| self.project(&p, value, i))
-            .collect::<Result<Vec<_>, _>>()?;
-        let runtime: Vec<usize> = (0..fields.len())
-            .filter(|&i| !self.is_proof(fields[i].1))
-            .collect();
-        if rs.len() != runtime.len() {
-            return Err(other_fields(ctor));
-        }
-        // the values of the binders outside the record; one the record's
-        // shape was written under and nothing names here is not mentioned
-        let mut fill = match k.fill {
-            Some(at) => self.fills[at as usize].to_vec(),
-            None => vec![],
-        };
-        let unnamed = mk::c(self.st, "PUnit.unit", &[1]);
-        fill.resize(k.under as usize, unnamed);
-        fill.extend(values.iter().copied());
-        let mut parts = ctors.args.clone();
-        for (&i, &r) in runtime.iter().zip(rs) {
-            self.fills
-                .push(Rc::new(fill[..k.under as usize + i].to_vec()));
-            let at = At {
-                fill: Some(self.fills.len() as u32 - 1),
-                ..k.after(i)
-            };
-            parts.push(self.struct_model(ctx, at, fields[i].1, values[i], r)?);
-        }
-        let ctor = mk::c(self.st, ctor, &[]);
-        Ok(mk::apps(self.st, ctor, parts))
-    }
-
     /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`), as a
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
@@ -1003,9 +877,13 @@ impl Lo<'_> {
         })
     }
 
-    /// [`Self::struct_model`] of a shape whose records are all plain
-    /// (`EnumModel.modelTerm`).
-    fn plain_model(&mut self, ctx: Ctx, k: At, s: Shape, value: Tm, r: Tm) -> Result<Tm, String> {
+    /// The model of `value`, a snapshot of shape `s` written at `k`, at the
+    /// kernel type `r` (`modelOfShape`). A struct or enum value's is the
+    /// constructor of `r` for its variant, applied to `r`'s arguments and
+    /// the models of its fields; a proof field has no model
+    /// (`types.logical.model.structural`).
+    fn model(&mut self, ctx: Ctx, k: At, s: Shape, value: Tm, r: Tm) -> Result<Tm, String> {
+        let s = self.spelled(s);
         let ty = self.type_at(ctx, k, s)?;
         // a value kept as a snapshot, such as a logical field, is its own model
         if r == ty {
@@ -1030,24 +908,17 @@ impl Lo<'_> {
             ShapeView::Proof { .. } => Ok(value),
             ShapeView::Record { name, fields } => {
                 let fields = self.st.parts_items(fields);
+                let p = self.product(ctx, k, s, name, &fields)?;
                 // a tuple of models (`Kernel::model_of_ty`): the product of
-                // its components' models, each the model of the component
-                if let Some((rs, rtail, unit)) = self.tuple_parts(r) {
-                    if rs.len() != fields.len() {
-                        return Err(
-                            "the model of a tuple with a different number of components".into()
-                        );
-                    }
-                    let parts = self.field_models(ctx, k, s, name, &fields, value, &rs)?;
-                    return runtime_model::product_value(self.st, &rs, rtail, &parts, unit);
+                // its components' models
+                if let Some((rs, tail, unit)) = self.tuple_parts(r) {
+                    let parts = self.field_models(ctx, k, &p, &fields, value, &rs)?;
+                    return runtime_model::product_value(self.st, &rs, tail, &parts, unit);
                 }
                 let ctors = self.ctors_at(r)?;
                 let (ctor, rs) = ctors.only()?;
-                if rs.len() != fields.len() {
-                    return Err(other_fields(ctor));
-                }
                 let mut parts = ctors.args.clone();
-                parts.extend(self.field_models(ctx, k, s, name, &fields, value, rs)?);
+                parts.extend(self.field_models(ctx, k, &p, &fields, value, rs)?);
                 let ctor = mk::c(self.st, ctor, &[]);
                 Ok(mk::apps(self.st, ctor, parts))
             }
@@ -1078,7 +949,7 @@ impl Lo<'_> {
                     for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
                         let part = mk::bound(self.st, n - 1 - j as u32);
                         let r = shift(self.st, *r, n);
-                        parts.push(self.plain_model(inner, at.after(j), f.1, part, r)?);
+                        parts.push(self.model(inner, at.after(j), f.1, part, r)?);
                     }
                     let ctor = mk::c(self.st, ctor, &[]);
                     let mut arm = mk::apps(self.st, ctor, parts);
@@ -1096,28 +967,62 @@ impl Lo<'_> {
         }
     }
 
-    /// The models at `rs` of the fields of `value`, a plain record.
-    #[allow(clippy::too_many_arguments)]
+    /// The models at `rs` of the fields of `value`, of the product `p`
+    /// written at `k`, its proof fields left out.
     fn field_models(
         &mut self,
         ctx: Ctx,
         k: At,
-        s: Shape,
-        name: Sym,
+        p: &Product,
         fields: &[(Sym, Shape)],
         value: Tm,
         rs: &[Tm],
     ) -> Result<Vec<Tm>, String> {
-        let p = self.product(ctx, k, s, name, fields)?;
-        fields
-            .iter()
-            .zip(rs)
-            .enumerate()
-            .map(|(i, (f, r))| {
-                let field = self.project(&p, value, i)?;
-                self.plain_model(ctx, k.after(i), f.1, field, *r)
-            })
-            .collect()
+        let runtime: Vec<usize> = (0..fields.len())
+            .filter(|&i| !self.is_proof(fields[i].1))
+            .collect();
+        if rs.len() != runtime.len() {
+            return Err("a model with a different number of fields".into());
+        }
+        let mut parts = Vec::with_capacity(rs.len());
+        for (i, &r) in runtime.into_iter().zip(rs) {
+            let s = fields[i].1;
+            let at = if super::terms::shape_bound_below(self.st, s, i as u32, 0) {
+                let before = (0..i)
+                    .map(|j| self.project(p, value, j))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.filled(k, &before)
+            } else {
+                k.after(i)
+            };
+            let field = self.project(p, value, i)?;
+            parts.push(self.model(ctx, at, s, field, r)?);
+        }
+        Ok(parts)
+    }
+
+    /// The place of the field after `values`, the fields before it of a
+    /// record written at `k`, which its shape names. A binder outside the
+    /// record that has no value here is one its shape does not mention.
+    fn filled(&mut self, k: At, values: &[Tm]) -> At {
+        let mut fill = match k.fill {
+            Some(f) => {
+                let outer = Rc::clone(&self.memo.fills[f.at as usize]);
+                outer.iter().map(|&v| shift(self.st, v, f.out)).collect()
+            }
+            None => vec![],
+        };
+        let unnamed = mk::c(self.st, "PUnit.unit", &[1]);
+        fill.resize(k.under as usize, unnamed);
+        fill.extend_from_slice(values);
+        self.memo.fills.push(Rc::new(fill));
+        At {
+            fill: Some(Fill {
+                at: self.memo.fills.len() as u32 - 1,
+                out: 0,
+            }),
+            ..k.after(values.len())
+        }
     }
 
     /// The model at `r` of `value`, a scalar of the Core type `written` and
@@ -1155,7 +1060,7 @@ impl Lo<'_> {
             mk::bound(self.st, 2),
             shift(self.st, m, 3),
         );
-        let mapped = self.plain_model(inner, k.under_more(3), elem, item, m3)?;
+        let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
         let list_of = |st: &mut Store, t: Tm, by: u32| {
             let (list, t) = (mk::c(st, "List", &[]), shift(st, t, by));
@@ -1182,13 +1087,15 @@ impl Lo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chapter13::terms::{corpus_terms_for_tests, intern};
 
-    fn alone<'a>(inds: &'a LayeredVec<Inductive>, names: &'a [String]) -> Scope<'a> {
-        Scope {
-            inds,
+    fn alone(st: &mut Store, names: &[String], t: Tm) -> Result<Id, String> {
+        let scope = Scope {
+            inds: &LayeredVec::new(),
             l: &[],
             names,
-        }
+        };
+        lower_id(st, &scope, &mut Memo::default(), t)
     }
 
     /// A variable is the innermost binder of its name, as many binders out
@@ -1219,9 +1126,8 @@ mod tests {
             let pi = mk::pi(st, x1, lam);
             mk::let_e(st, y0, x0, pi)
         };
-        let inds = LayeredVec::new();
-        assert_eq!(lower_id(st, &alone(&inds, &names), named), Ok(lowered.0));
-        assert!(lower_id(st, &alone(&inds, &[]), named).is_err());
+        assert_eq!(alone(st, &names, named), Ok(lowered.0));
+        assert!(alone(st, &[], named).is_err());
     }
 
     /// A struct of two fields of the struct before it, `levels` deep: its
@@ -1267,12 +1173,85 @@ mod tests {
                     names: &names,
                 };
                 let before = st.len();
-                lower_type_id(st, &scope, &l[0].1).unwrap();
-                lower_id(st, &scope, value).unwrap();
+                let memo = &mut Memo::default();
+                lower_ty_id(st, &scope, memo, &l[0].1).unwrap();
+                lower_id(st, &scope, memo, value).unwrap();
                 st.len() - before
             };
             let (small, large) = (made(10), made(40));
             assert!(large < 40 * small, "10 levels {small}, 40 levels {large}");
         }
+    }
+
+    /// One field read under binders of two struct types is a different
+    /// projection under each, though the two reads are one term.
+    #[test]
+    fn a_field_is_read_from_the_shape_of_its_own_binder() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let nat = mk::scalar(st, nat);
+        let first = mk::record_shape(st, "S", &[("f".into(), nat), ("g".into(), nat)]);
+        let second = mk::record_shape(st, "S", &[("g".into(), nat), ("f".into(), nat)]);
+        let value = mk::bound(st, 0);
+        let read = mk::field(st, value, "f");
+        let [first, second] = [first, second].map(|s| {
+            let ty = mk::shape_ty(st, s);
+            mk::lam(st, ty, read)
+        });
+        let both = mk::app(st, first, second);
+        let (a, b) = (
+            alone(st, &[], first).unwrap(),
+            alone(st, &[], second).unwrap(),
+        );
+        let expected = st.app(a, b);
+        assert_eq!(alone(st, &[], both), Ok(expected));
+        let head = |st: &Store, t| match st.view(t) {
+            proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
+                proverb_store::terms::View::App { arg, .. } => arg,
+                _ => panic!("a projection"),
+            },
+            _ => panic!("a function"),
+        };
+        // the first field of the binder, and the first of what is left of it
+        assert_eq!(head(st, a), value.0);
+        assert_ne!(head(st, b), value.0);
+    }
+
+    /// What is kept from the terms lowered before never changes a term's
+    /// lowering, or why it has none.
+    #[test]
+    fn a_kept_memo_changes_no_lowering() {
+        let st = &mut Store::new();
+        let terms: Vec<Tm> = corpus_terms_for_tests()
+            .iter()
+            .map(|t| intern(st, t).unwrap())
+            .collect();
+        let names = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        for t in &terms {
+            t.any_var(st, &|x| {
+                names.borrow_mut().insert(x.to_string());
+                false
+            });
+        }
+        let names: Vec<String> = names.into_inner().into_iter().collect();
+        let mut memo = Memo::default();
+        let (mut lowered, mut refused) = (0, 0);
+        for &t in &terms {
+            let scope = Scope {
+                inds: &LayeredVec::new(),
+                l: &[],
+                names: &names,
+            };
+            let kept = lower_id(st, &scope, &mut memo, t);
+            match &kept {
+                Ok(id) => {
+                    assert!(!st.info(*id).has_core());
+                    lowered += 1;
+                }
+                Err(_) => refused += 1,
+            }
+            assert_eq!(kept, alone(st, &names, t), "{t:?}");
+        }
+        assert!(lowered > 1000, "lowered {lowered}, refused {refused}");
     }
 }

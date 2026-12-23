@@ -523,7 +523,9 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
-        Kind::Associated(id, member, l) => {
+        // the Lean reference does not represent an associated type's own
+        // index arguments yet, so they are not compared
+        Kind::Associated(id, member, l, _) => {
             let tr = w.item(id);
             let file = w.file(tr.file);
             let member = file.parsed.tree.node(member).text(&file.text);
@@ -531,6 +533,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         }
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
+        Kind::ScopeKey(using) => format!("scope key {using}"),
         Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),

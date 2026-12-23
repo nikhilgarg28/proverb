@@ -276,6 +276,13 @@ fn verify_program(
             if !params.insert(a.local) {
                 return Err(format!("{}: duplicate parameter local", f.name));
             }
+            if let Some(limits) = a.limits {
+                let bits = p.types[f.locals[a.local.0].ty.0].unsigned_bits();
+                let max = bits.map(IntegerValue::unsigned_max);
+                if a.mode != Mode::Value || max.and_then(|max| limits.within(max)) != Some(limits) {
+                    return Err(format!("{}: limits do not fit the parameter", f.name));
+                }
+            }
         }
         if f.body.is_none()
             && f.statements

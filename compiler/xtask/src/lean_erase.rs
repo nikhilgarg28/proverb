@@ -322,7 +322,7 @@ impl Canon<'_> {
                 json!({
                     "name": f.name,
                     "cAbi": matches!(f.linkage, proverb_erase::Linkage::C),
-                    "params": f.params.iter().map(|p| json!([p.local.0, mode(p.mode)])).collect::<Vec<_>>(),
+                    "params": f.params.iter().map(param).collect::<Vec<_>>(),
                     "result": self.ty(f.result),
                     "locals": f.locals.iter().map(|l| json!([l.name, self.ty(l.ty)])).collect::<Vec<_>>(),
                     "body": body,
@@ -345,6 +345,18 @@ impl Canon<'_> {
             "untagged": untagged,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
+    }
+}
+
+fn param(p: &proverb_erase::Param) -> J {
+    match p.limits {
+        Some(l) => json!([
+            p.local.0,
+            mode(p.mode),
+            l.least.to_string(),
+            l.most.to_string()
+        ]),
+        None => json!([p.local.0, mode(p.mode)]),
     }
 }
 

@@ -1,5 +1,5 @@
 //~ question: Can a field be moved out of a local whose type implements `Drop`, and never put back?
-//~ spec: values.open.owned
+//~ spec: values.open.owned, core.check.return
 
 struct Name { len: u32 }
 struct File { name: Name, fd: u32 }
