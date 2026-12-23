@@ -34,6 +34,7 @@ use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
+use proverb_core::proof_kernel::{Inductive, Term};
 use proverb_store::terms::Store;
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
@@ -1182,7 +1183,9 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
 /// `t` one projection step on: `fst (mk x p)` is `x`, and a recursor at a
 /// constructor of an inductive type of the program is that constructor's
 /// case at its fields (iota, which the kernel's conversion confirms).
-fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
+/// `None` for a constructor with a field of the type itself, whose case
+/// also takes the recursor there.
+pub(super) fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     let (head, args) = spine(t)?;
     let major = *args.last()?;
     let (inner, inner_args) = spine(major)?;
@@ -1193,7 +1196,10 @@ fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
     let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
-    if args.len() != params + 1 + ind.ctors.len() + 1 || inner_args.len() < params {
+    if args.len() != params + 1 + ind.ctors.len() + 1
+        || inner_args.len() < params
+        || recursive(ind, j)
+    {
         return None;
     }
     let mut case = args[params + 1 + j].clone();
@@ -1204,6 +1210,23 @@ fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
         case = super::holes::instantiate(&body, field);
     }
     Some(case)
+}
+
+/// Whether a field of constructor `j` of `ind` mentions `ind` itself.
+fn recursive(ind: &Inductive, j: usize) -> bool {
+    let mut ty = &ind.ctors[j].r#type;
+    while let Term::Pi { domain, body } = ty {
+        let mut found = false;
+        let _ = binding::visit(&c::tree::embed(domain), 0, &mut |u, _| {
+            found |= matches!(u, c::TmTree::Const { name, .. } if *name == ind.name);
+            found
+        });
+        if found {
+            return true;
+        }
+        ty = body;
+    }
+    false
 }
 
 /// `t` read as the kernel reads it: a field of a snapshot as the kernel's

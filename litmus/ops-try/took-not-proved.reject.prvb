@@ -1,0 +1,43 @@
+//~ question: Is `branch` rejected when a type claims more of `?` than it checks?
+//~ spec: ops.try.laws
+
+use std::logical::ModelOf;
+use std::ops::{Branch, Try};
+
+pub struct Status {
+    pub code: i32,
+}
+
+impl Try for Status {
+    type Output = i32;
+    type Residual = i32;
+
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<i32, i32>>) -> Prop {
+        match b {
+            Branch::Continue(x) => s.code === x && x > 0,
+            Branch::Break(e) => s.code === e && e < 0,
+        }
+    }
+
+    logic fn made(b: ModelOf<Branch<i32, i32>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r.code === x,
+            Branch::Break(e) => r.code === e,
+        }
+    }
+
+    fn branch(self) -> (b: Branch<i32, i32>) gives(@(unfold!(Self::took(self, b)))) {
+        if self.code < 0i32 {
+            return Branch::Break(self.code);
+        }
+        Branch::Continue(self.code) //~ error[P0312]: a code of zero continues too
+    }
+
+    fn from_output(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
+        Status { code: x }
+    }
+
+    fn from_residual(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {
+        Status { code: x }
+    }
+}

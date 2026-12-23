@@ -463,25 +463,26 @@ pub enum Branch<T: ?Discard, R: ?Discard> {
 }
 
 // A carrier that `?` takes apart and a `try` block builds
-// (`ops.try.trait`). `from_branch` is the carrier each branch comes from,
-// and the three members are checked against it (`ops.try.laws`): what `?`
-// continued with says what its operand was.
+// (`ops.try.trait`). Each type states its own laws, which its three members
+// are checked against (`ops.try.laws`).
 #[attr(Lang { item: "try" })]
 pub trait Try {
     type Output: ?Discard;
 
     type Residual: ?Discard;
 
-    logic fn from_branch(b: ModelOf<Branch<Self::Output, Self::Residual>>) -> ModelOf<Self>;
+    // What is known of a value `s` that `?` took apart as `b`: where `?`
+    // continues with `x`, that is `took(s, Branch::Continue(x))`.
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<Self::Output, Self::Residual>>) -> Prop;
 
-    fn branch(self) -> (b: Branch<Self::Output, Self::Residual>)
-        gives(@(self === Self::from_branch(b)));
+    // What is known of the value `r` built from `b`.
+    logic fn made(b: ModelOf<Branch<Self::Output, Self::Residual>>, r: ModelOf<Self>) -> Prop;
 
-    fn from_output(x: Self::Output) -> (r: Self)
-        gives(@(r === Self::from_branch(Branch::Continue(x))));
+    fn branch(self) -> (b: Branch<Self::Output, Self::Residual>) gives(@(Self::took(self, b)));
 
-    fn from_residual(x: Self::Residual) -> (r: Self)
-        gives(@(r === Self::from_branch(Branch::Break(x))));
+    fn from_output(x: Self::Output) -> (r: Self) gives(@(Self::made(Branch::Continue(x), r)));
+
+    fn from_residual(x: Self::Residual) -> (r: Self) gives(@(Self::made(Branch::Break(x), r)));
 }
 
 // Shared calling conventions for closure-typed parameters.

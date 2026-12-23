@@ -2319,8 +2319,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|(_, e)| e.0.as_str()),
             )
             .collect();
-        // the function's type parameters are in scope at every join
-        let visible = |x: &str| scope.contains(x) || self.k.has_type_param(x);
+        // what the function's type parameters bring is in scope at every
+        // join: the parameters, their bounds' associated types, and the
+        // models of both
+        let of_types = self.k.scope_context(self.st);
+        let visible = |x: &str| scope.contains(x) || of_types.iter().any(|e| e.0 == x);
         let found = if edges.is_empty() {
             Common::default()
         } else {

@@ -17,19 +17,30 @@ pub enum Stop {
 
 impl<T: ?Discard> Try for Attempt<T> {
     type Output = T;
+
     type Residual = Stop;
 
-    logic fn from_branch(b: ModelOf<Branch<T, Stop>>) -> ModelOf<Self> {
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, Stop>>) -> Prop {
         match b {
-            Branch::Continue(x) => Attempt::Done(x),
+            Branch::Continue(x) => s === Attempt::Done(x),
             Branch::Break(stop) => match stop {
-                Stop::Cancelled => Attempt::Cancelled,
-                Stop::Failed(e) => Attempt::Failed(e),
+                Stop::Cancelled => s === Attempt::Cancelled,
+                Stop::Failed(e) => s === Attempt::Failed(e),
             },
         }
     }
 
-    fn branch(self) -> (b: Branch<T, Stop>) gives(@(self === unfold!(Self::from_branch(b)))) {
+    logic fn made(b: ModelOf<Branch<T, Stop>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r === Attempt::Done(x),
+            Branch::Break(stop) => match stop {
+                Stop::Cancelled => r === Attempt::Cancelled,
+                Stop::Failed(e) => r === Attempt::Failed(e),
+            },
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, Stop>) gives(@(unfold!(Self::took(self, b)))) {
         match self {
             Attempt::Done(x) => Branch::Continue(x),
             Attempt::Cancelled => Branch::Break(Stop::Cancelled),
@@ -37,11 +48,11 @@ impl<T: ?Discard> Try for Attempt<T> {
         }
     }
 
-    fn from_output(x: T) -> (r: Self) gives(@(r === unfold!(Self::from_branch(Branch::Continue(x))))) {
+    fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
         Attempt::Done(x)
     }
 
-    fn from_residual(x: Stop) -> (r: Self) gives(@(r === unfold!(Self::from_branch(Branch::Break(x))))) {
+    fn from_residual(x: Stop) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {
         match x {
             Stop::Cancelled => Attempt::Cancelled,
             Stop::Failed(e) => Attempt::Failed(e),
@@ -68,7 +79,11 @@ fn positive(input: Attempt<u32>) -> Attempt<bool> {
 
 fn f(n: u32) -> u32 {
     match positive(step(n)) {
-        Attempt::Done(yes) => if yes { 1u32 } else { 2u32 },
+        Attempt::Done(yes) => if yes {
+            1u32
+        } else {
+            2u32
+        },
         Attempt::Cancelled => 3u32,
         Attempt::Failed(e) => e,
     }

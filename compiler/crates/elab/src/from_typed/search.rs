@@ -839,23 +839,27 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
 }
 
 /// The defined variables of `l` (`core.ctx`) that search reads through, each
-/// with its value, itself read through: a `bool`'s (a comparison's decider,
-/// `!` of one) and a record's (an overflowing operation's pair). An
+/// with its value, itself read through: another name of a value
+/// (`let before = model!(input);`), a `bool`'s (a comparison's decider,
+/// `!` of one) and a record's (an overflowing operation's pair). Any other
 /// integer's value is not: each value mentions its operands, and reading
 /// those in turn would restate every operand at each use; the linear
 /// procedure reads an integer's model one definition at a time instead.
 fn definitions(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(String, c::TmTree)> {
     let mut out: Vec<(String, c::TmTree)> = vec![];
     for (x, a) in l {
-        if let c::LogicalTy::Defined { r#type, value } = a
-            && match r#type.shape().map(|s| c::tree::shape_tree(st, s)) {
+        let c::LogicalTy::Defined { r#type, value } = a else {
+            continue;
+        };
+        let value = c::tree::tree(st, *value);
+        if named_value(&value)
+            || match r#type.shape().map(|s| c::tree::shape_tree(st, s)) {
                 Some(c::ShapeTree::Scalar { r#type }) => *r#type == c::tree::bool_ty(),
                 Some(c::ShapeTree::Record { .. }) => true,
                 _ => false,
             }
         {
-            let value = read_through(&out, &c::tree::tree(st, *value));
-            out.push((x.clone(), value));
+            out.push((x.clone(), read_through(&out, &value)));
         }
     }
     out
@@ -2572,7 +2576,7 @@ fn moved_to_arm(
         return None;
     }
     while spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-        && let Some(arm) = reduce_head(k, st, l, &t)
+        && let Some(arm) = arm_at(k, st, l, &t)
         && arm != t
     {
         t = arm;
@@ -2980,8 +2984,10 @@ fn derive_reporting(
     // A `match` goal on a known value is its arm: the recursor reduces by
     // iota, unfolding no definition.
     if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-        && let Some(arm) = reduce_head(k, st, l, goal)
+        && let Some(arm) = arm_at(k, st, l, goal)
     {
+        // with the matches and fields of written-out values inside it
+        let arm = computed_values(k, st, l, &arm);
         return required(st, &arm);
     }
     // Kernel::first_same prefers identical IDs over conversion, with
@@ -5752,13 +5758,28 @@ fn computed_values(
                 (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
                     && args.last().is_some_and(|v| constructor_headed(v))
             });
-            match eliminates.then(|| reduce_head(k, st, l, &t)).flatten() {
+            if !eliminates {
+                return t;
+            }
+            match arm_at(k, st, l, &t) {
                 Some(r) if r != t => computed_values(k, st, l, &r),
                 _ => t,
             }
         }
         _ => t,
     }
+}
+
+/// `t`, a match or projection of a value written out, one step on: the
+/// match's arm as it is written, where the kernel's own reduction would
+/// also open the models of the other values the arm names.
+fn arm_at(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
+    super::linear::projected(k, t).or_else(|| reduce_head(k, st, l, t))
 }
 
 /// `let x := v; b` at its head as `b[v]`, the definitions it opens with
@@ -5782,6 +5803,7 @@ fn known_values_read(
     goal: &c::TmTree,
     plans: Option<&super::linear::Plans>,
 ) -> Option<c::TmTree> {
+    let goal = read_through(&definitions(st, l), goal);
     let mut reads: Vec<Read> = vec![];
     for n in 0..MATCH_ROUNDS {
         let (scope, goal) = match reads.last() {

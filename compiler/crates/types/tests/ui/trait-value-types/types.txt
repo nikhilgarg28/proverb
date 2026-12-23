@@ -4044,15 +4044,19 @@ std/option.prvb:
   115:37 r: Ordering
   130:18 a: T, held by `&`
   132:22 b: T, held by `&`
-  147:26 b: <Branch<T, NoneResidual> as Model>::M
+  147:19 s: <Option<T> as Model>::M
+  147:37 b: <Branch<T, NoneResidual> as Model>::M
   149:30 x: <T as Model>::M
-  154:15 self: Option<T>
-  154:25 b: Branch<T, NoneResidual>
-  158:18 x: T
-  163:20 x: T
-  163:30 r: Option<T>
-  169:22 x: NoneResidual
-  169:43 r: Option<T>
+  154:19 b: <Branch<T, NoneResidual> as Model>::M
+  154:56 r: <Option<T> as Model>::M
+  156:30 x: <T as Model>::M
+  161:15 self: Option<T>
+  161:25 b: Branch<T, NoneResidual>
+  163:18 x: T
+  168:20 x: T
+  168:30 r: Option<T>
+  172:22 x: NoneResidual
+  172:43 r: Option<T>
 std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
@@ -4101,17 +4105,22 @@ std/result.prvb:
   127:20 b: T, held by `&`
   130:17 a: E, held by `&`
   132:21 b: E, held by `&`
-  149:26 b: <Branch<T, ResultResidual<E>> as Model>::M
+  149:19 s: <Result<T, E> as Model>::M
+  149:37 b: <Branch<T, ResultResidual<E>> as Model>::M
   151:30 x: <T as Model>::M
-  152:27 r: <ResultResidual<E> as Model>::M
-  156:15 self: Result<T, E>
-  156:25 b: Branch<T, ResultResidual<E>>
-  160:16 x: T
-  161:17 e: E
-  165:20 x: T
-  165:30 r: Result<T, E>
-  171:22 x: ResultResidual<E>
-  171:48 r: Result<T, E>
+  152:27 e: <ResultResidual<E> as Model>::M
+  156:19 b: <Branch<T, ResultResidual<E>> as Model>::M
+  156:61 r: <Result<T, E> as Model>::M
+  158:30 x: <T as Model>::M
+  159:27 e: <ResultResidual<E> as Model>::M
+  163:15 self: Result<T, E>
+  163:25 b: Branch<T, ResultResidual<E>>
+  165:16 x: T
+  166:17 e: E
+  170:20 x: T
+  170:30 r: Result<T, E>
+  174:22 x: ResultResidual<E>
+  174:48 r: Result<T, E>
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure

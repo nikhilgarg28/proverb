@@ -391,6 +391,7 @@ logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
+logic-hole/another-name.reject.prvb:7 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
@@ -619,11 +620,13 @@ ops-try/continuing-fact-one.reject.prvb:9 P0201: reported
 ops-try/continuing-fact.reject.prvb:7 P0312: reported
 ops-try/different-error.reject.prvb:5 P0200: reported
 ops-try/double-wrap.reject.prvb:5 P0200: reported
+ops-try/failure-postcondition.reject.prvb:5 P0312: reported
 ops-try/inner-linear-leak.reject.prvb:15 P0311: reported
 ops-try/missing-carrier.reject.prvb:5 P0287: reported
 ops-try/option-into-result.reject.prvb:5 P0200: reported
 ops-try/plain-operand.reject.prvb:5 P0225: reported
 ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
+ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6

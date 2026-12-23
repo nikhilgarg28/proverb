@@ -146,30 +146,33 @@ impl<T: ?Discard, E: ?Discard> Try for Result<T, E> {
 
     type Residual = ResultResidual<E>;
 
-    logic fn from_branch(b: ModelOf<Branch<T, ResultResidual<E>>>) -> ModelOf<Self> {
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, ResultResidual<E>>>) -> Prop {
         match b {
-            Branch::Continue(x) => Ok(x),
-            Branch::Break(r) => Err(r.error),
+            Branch::Continue(x) => s === Ok(x),
+            Branch::Break(e) => s === Err(e.error),
         }
     }
 
-    fn branch(self) -> (b: Branch<T, ResultResidual<E>>)
-        gives(@(self === unfold!(Self::from_branch(b))))
-    {
+    logic fn made(b: ModelOf<Branch<T, ResultResidual<E>>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r === Ok(x),
+            Branch::Break(e) => r === Err(e.error),
+        }
+    }
+
+    fn branch(self) -> (b: Branch<T, ResultResidual<E>>) gives(@(unfold!(Self::took(self, b)))) {
         match self {
             Ok(x) => Branch::Continue(x),
             Err(e) => Branch::Break(ResultResidual { error: e }),
         }
     }
 
-    fn from_output(x: T) -> (r: Self)
-        gives(@(r === unfold!(Self::from_branch(Branch::Continue(x)))))
-    {
+    fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
         Ok(x)
     }
 
     fn from_residual(x: ResultResidual<E>) -> (r: Self)
-        gives(@(r === unfold!(Self::from_branch(Branch::Break(x)))))
+        gives(@(unfold!(Self::made(Branch::Break(x), r))))
     {
         Err(x.error)
     }
