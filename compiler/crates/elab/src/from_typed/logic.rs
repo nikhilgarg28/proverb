@@ -658,7 +658,7 @@ pub(super) fn named_local(a: &t::Expr) -> Option<t::LocalId> {
 }
 
 /// `a === b` on `Bool`, decided: `b` when `a`, else `!b`.
-fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
+pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     let motive = c::TmTree::Lam {
         domain: Box::new(t_::c("Bool", &[])),
         body: Box::new(t_::c("Bool", &[])),
@@ -6843,6 +6843,10 @@ impl Types<'_> {
                 internal: false,
             });
         }
+        let mut parameters: Vec<String> = binders.into_iter().map(|(x, _)| x).collect();
+        for x in &locals {
+            parameters.push(self.d_fn_local(node, *x)?.name);
+        }
         Ok(super::LogicDef {
             proof_sites,
             adapter,
@@ -6856,7 +6860,7 @@ impl Types<'_> {
                     .env
                     .source_logic
                     .contains_key(self.d.path_of(self.d.path)),
-            arity: binders.len() + domains.len(),
+            parameters,
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
                 0
