@@ -1,7 +1,8 @@
 # Whether `rewrite` is still needed once strategies exist
 
 - **Kind:** decision
-- **Status:** later
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23: `rewrite` stays
 - **Blocks:** nothing now; a later RFC that removes `rewrite` from the language
 - **Rules:** `logic.rewrite`, `logic.rewrite.compare`, `logic.unfold.open`
 
@@ -127,3 +128,8 @@ This answers step 2 of the plan. Proofs come out shorter everywhere, and take fr
 5% to 23% more work to check. Four lemmas still need `rewrite`. By the test that the
 plan set, as short and as fast, W1 (b) is recommended: `rewrite` stays, and
 strategies are used where they are shorter.
+
+W1: asked whether to keep `rewrite` or replace it with strategies, with these numbers,
+the owner chose (b), "Keep rewrite". Nothing is removed. A new proof uses a strategy
+where that is shorter, and `rewrite` where the time to check matters or no strategy
+works.
