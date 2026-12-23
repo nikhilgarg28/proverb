@@ -756,6 +756,10 @@ impl Body<'_> {
         if let t::ExprKind::Call { .. } = &e.kind
             && let Some(ret) = self.ret_ty.clone()
         {
+            // the call binds its logical results to this function's own
+            // names, so the permissions it gives are the ones this
+            // function's `gives` names
+            self.call_results = self.logical_results.clone();
             let r = self.rval(e)?;
             if self.ended() {
                 return Ok(());
@@ -770,7 +774,16 @@ impl Body<'_> {
                     t: self.id(&c::TmTree::Var { x }),
                 })
                 .collect();
-            let ty = self.at_given_results(ret);
+            // the call's value: the result's first part when the values
+            // `gives` returns are parts beside it (`fn.contract.entries`)
+            let ty = match self.at_given_results(ret) {
+                c::Ty::Tuple { mut elems, .. }
+                    if self.gives.iter().any(|g| self.tys.value_entry(g.ty)) =>
+                {
+                    elems.swap_remove(0)
+                }
+                ty => ty,
+            };
             let x = self.temp(ty.clone());
             self.write_at(e.node, c::Place::Loc { x: x.clone() }, r);
             let o = if self.copy(&ty) {

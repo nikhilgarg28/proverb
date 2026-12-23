@@ -1,0 +1,23 @@
+error[P0229]: enter is called only by using
+ --> app/main.prvb:6:12
+  |
+6 |     Scope::enter(&b);
+  |            ^^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
+
+error[P0229]: exit is called only by using
+  --> app/main.prvb:10:7
+   |
+10 |     b.exit();
+   |       ^^^^ a scope cannot be entered or exited directly
+help: write `using place.lend() as r { ... }` to pair entry with cleanup on every exit
+
+warning[W0003]: `r` is never used
+  --> app/main.prvb:14:23
+   |
+14 |     using b.lend() as r { 1 }
+   |                       ^ unused name
+help: begin the name with `_`, or remove it
+   |
+14 |     using b.lend() as _r { 1 }
+
