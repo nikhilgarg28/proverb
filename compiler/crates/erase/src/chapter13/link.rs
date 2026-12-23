@@ -35,9 +35,12 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
         .slots
         .callees
         .iter()
-        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
+        .any(|callee| too_large(&callee.types))
     {
-        return Err(unbounded(&inst.name));
+        return Err(ever_larger(format!(
+            "{} is called at ever larger types",
+            inst.name
+        )));
     }
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
@@ -604,6 +607,11 @@ impl<'a, 'p> Types<'a, 'p> {
             }
             RTy::Named { name, .. } => {
                 let ty = to_ty(t);
+                if let Ty::Named { args, .. } = &ty
+                    && too_large(args)
+                {
+                    return Err(ever_larger(format!("{name} is used at ever larger types")));
+                }
                 if let Some(decl) = self.cx.structs.get(name.as_str()) {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
@@ -879,42 +887,62 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
     }
 }
 
-/// How deeply a type nests: 1 for a type with no type in it.
-fn ty_depth(t: &Ty) -> usize {
-    1 + match t {
-        Ty::Ptr { target } => ty_depth(target),
-        Ty::Any { body, .. } => ty_depth(body),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
-        Ty::Tuple { elems, .. } => elems.iter().map(ty_depth).max().unwrap_or(0),
-        Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
-            args.iter().map(ty_depth).max().unwrap_or(0)
+/// The deepest type argument that a function or a declared type may take,
+/// and the most types one may be made of. A generic function that calls
+/// itself at ever larger types, or a struct that holds itself so, asks for
+/// instances without end. The type checker rejects both (`gen.recursion`),
+/// but Core does not, so erasure stops here. The depth alone is no bound:
+/// `(T, T)` doubles a type and nests it only once more.
+const ARGUMENT_DEPTH: usize = 64;
+const ARGUMENT_SIZE: usize = 1 << 16;
+
+/// Whether a type argument is over either limit. It visits no more types
+/// than the limits allow.
+fn too_large(args: &[Ty]) -> bool {
+    /// Whether `t` is within `depth`, taking the types it is made of from
+    /// `size`.
+    fn fits(t: &Ty, depth: usize, size: &mut usize) -> bool {
+        if depth == 0 || *size == 0 {
+            return false;
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
-            .iter()
-            .chain(std::iter::once(&**ret))
-            .map(ty_depth)
-            .max()
-            .unwrap_or(0),
-        _ => 0,
+        *size -= 1;
+        let mut part = |t: &Ty| fits(t, depth - 1, size);
+        match t {
+            Ty::Ptr { target } => part(target),
+            Ty::Any { body, .. } => part(body),
+            Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
+            Ty::Tuple { elems, .. } => elems.iter().all(part),
+            Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().all(part),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                part(ret) && params.iter().all(part)
+            }
+            _ => true,
+        }
     }
+    args.iter()
+        .any(|t| !fits(t, ARGUMENT_DEPTH, &mut { ARGUMENT_SIZE }))
 }
 
-/// The deepest type argument an instance may take. A generic function that
-/// calls itself at ever larger types would ask for instances without end,
-/// so compiling it once per argument stops here.
-const INSTANCE_DEPTH: usize = 64;
-
-/// The error of an instance whose function asks for instances at ever
-/// larger types.
-fn unbounded(f: &str) -> crate::Error {
+/// The error of a program that asks for instances at ever larger types.
+fn ever_larger(what: String) -> crate::Error {
     crate::Error {
         kind: crate::ErrorKind::Unsupported,
         function: None,
-        message: format!(
-            "{f} is called at ever larger types, so it cannot be compiled once per type"
-        ),
+        message: format!("{what}, so it cannot be compiled once per type"),
         path: vec![],
     }
+}
+
+#[test]
+fn type_arguments_are_bounded_in_depth_and_in_size() {
+    let nested = |n, grow: fn(Ty) -> Ty| [(0..n).fold(Ty::Bool, |t, _| grow(t))];
+    let slice = |t| Ty::Slice { elem: Box::new(t) };
+    assert!(!too_large(&nested(ARGUMENT_DEPTH - 1, slice)));
+    assert!(too_large(&nested(ARGUMENT_DEPTH, slice)));
+    // A pair of pairs: 2^n values under 2^n - 1 pairs.
+    let pair = |t: Ty| Ty::tuple(vec![t.clone(), t]);
+    assert!(!too_large(&nested(15, pair)));
+    assert!(too_large(&nested(16, pair)));
 }
 
 #[test]
