@@ -1,6 +1,5 @@
 //~ question: Can a proof that is about nothing else in the value be read straight off a call?
 //~ spec: values.place.fresh, values.place.fresh.known
-//~ rfc: 0100
 
 struct Own { n: u32 }
 impl Drop for Own { fn drop(&mut self) {} }
