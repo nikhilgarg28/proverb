@@ -2884,7 +2884,24 @@ impl Types<'_> {
                 let Some(default) = iface.defaults.get(m) else {
                     return unsupported(node, "an implementation without a logical member");
                 };
-                let value = t_::apps(t_::c(default, &[]), args.iter().chain(&fields).cloned());
+                let mut at: Vec<_> = args.iter().chain(&fields).cloned().collect();
+                for (of, k, _, _) in default_vars(iface) {
+                    let ty = match of {
+                        DefaultVar::Receiver => i.self_ty,
+                        DefaultVar::Argument(j) => tr.args[j],
+                        DefaultVar::Assoc(n) => match i.assoc_tys.iter().find(|(a, _)| a == n) {
+                            Some((_, u)) => *u,
+                            None => {
+                                return unsupported(
+                                    node,
+                                    "an implementation without an associated type",
+                                );
+                            }
+                        },
+                    };
+                    at.push(self.type_arg_terms(node, ty)?[k].clone());
+                }
+                let value = t_::apps(t_::c(default, &[]), at);
                 fields.push(value);
                 continue;
             };
@@ -7429,8 +7446,10 @@ impl Types<'_> {
             return unsupported(node, "a logical parameter with a default in a logic fn");
         }
         // A default is one ordinary definition abstracted over precisely
-        // the interface prefix preceding its field. In particular it cannot
-        // use its own law as evidence, even when every impl overrides it.
+        // the interface prefix preceding its field, then the variables of
+        // the trait's types the interface leaves out (`default_vars`). In
+        // particular it cannot use its own law as evidence, even when every
+        // impl overrides it.
         let default = self
             .env
             .members
@@ -7451,6 +7470,7 @@ impl Types<'_> {
                         .iter()
                         .map(|(n, ty)| (field_var(n), ty.clone())),
                 )
+                .chain(default_vars(iface).into_iter().map(|(_, _, x, ty)| (x, ty)))
                 .collect()
         } else if member.is_some() {
             vec![]
@@ -8223,6 +8243,61 @@ impl Types<'_> {
             }
         })
     }
+}
+
+/// The logical variables of the run-time type variable `a`
+/// (`Kernel.typeVarContext`), each with its type: its snapshot type, model
+/// type and model function.
+fn type_var_binders(a: &str) -> [(String, c::TmTree); 3] {
+    let var = |x: &str| c::TmTree::Var { x: x.to_string() };
+    let sort = c::TmTree::Sort { u: 1 };
+    let model = k::model_name(a);
+    let read = pi(var(a), var(&model));
+    [
+        (a.to_string(), sort.clone()),
+        (model, sort),
+        (k::model_fn_name(a), read),
+    ]
+}
+
+/// The type of a trait's interface a default's variable is of.
+#[derive(Clone, Copy)]
+enum DefaultVar<'a> {
+    Receiver,
+    /// The trait's type parameter, by its position.
+    Argument(usize),
+    /// The associated type, by its name.
+    Assoc(&'a str),
+}
+
+/// The variables a trait's logical default takes after its interface's
+/// parameters and the fields before it: those of [`type_var_binders`], for
+/// `Self`, each parameter of the trait and each associated type, that the
+/// interface does not have. A default may pass `Self` to a generic logic
+/// fn, whose run-time type parameters are all of them. Each comes with the
+/// type it is of and its place in [`type_var_binders`].
+fn default_vars(iface: &super::Interface) -> Vec<(DefaultVar<'_>, usize, String, c::TmTree)> {
+    let types = iface.params.len() - iface.supers.len() - iface.assocs.len();
+    let assocs = iface.assocs.iter().map(|n| DefaultVar::Assoc(n));
+    let of = std::iter::once(DefaultVar::Receiver)
+        .chain((0..types - 1).map(DefaultVar::Argument))
+        .chain(assocs);
+    let mut out = vec![];
+    for (of, model) in of.zip(&iface.params) {
+        // the interface's hidden types are not the trait's own
+        if matches!(of, DefaultVar::Assoc(n) if n.starts_with('$')) {
+            continue;
+        }
+        let Some(a) = model.strip_suffix(&k::model_name("")) else {
+            continue;
+        };
+        for (i, (x, ty)) in type_var_binders(a).into_iter().enumerate() {
+            if !iface.params.contains(&x) {
+                out.push((of, i, x, ty));
+            }
+        }
+    }
+    out
 }
 
 /// The prelude definition a logical language item is (`attr(Lang)`): the
