@@ -626,6 +626,8 @@ ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
+ops-try/block-as-result-end.reject.prvb:7 P0312: reported
+ops-try/block-as-result.reject.prvb:5 P0312: reported
 ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/continuing-fact-one.reject.prvb:9 P0201: reported
 ops-try/continuing-fact.reject.prvb:7 P0312: reported
@@ -1190,6 +1192,10 @@ values-match/sibling-tag-decisions.reject.prvb:8 P0214: reported
 values-open/branch-in-open-record-field-models-variant-2.reject.prvb:13 P0312: reported
 values-open/branch-in-open-record-field-models-variant-3.reject.prvb:13 P0312: reported
 values-open/branch-in-open-record-field-models.reject.prvb:13 P0312: reported
+values-open/declared-linear-emptied.reject.prvb:11 P0311: reported
+values-open/drop-type-field-moved.reject.prvb:11 P0304: reported
+values-open/drop-type-overwritten-open.reject.prvb:14 P0304: reported
+values-open/drop-type-taken-by-pattern.reject.prvb:14 P0304: reported
 values-open/nested-stale-field.reject.prvb:8 P0313: wrong: reports P0312
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
 values-open/stale-field.reject.prvb:12 P0313: not yet: a declaration with a logical or const parameter

@@ -1724,6 +1724,7 @@ fn elaborate_with_reads(
                             chain,
                             bounds: body.bounds,
                             returned: body.returned,
+                            guarantees: body.guarantees,
                         },
                         prims,
                     )
@@ -4955,6 +4956,9 @@ pub struct Origins {
     /// The holes of written proofs a return compares with the declared
     /// result along the rewrites in force (`logic.rewrite.compare`).
     pub returned: BTreeSet<u32>,
+    /// The holes of the function's `gives`, proved where a try block that
+    /// is its result is left (`ops.try.block`).
+    pub guarantees: BTreeSet<u32>,
     pub chain: Vec<Origin>,
 }
 
@@ -5137,6 +5141,7 @@ fn arms(e: &t::Expr) -> bool {
             | t::ExprKind::If { .. }
             | t::ExprKind::IfLet { .. }
             | t::ExprKind::Match { .. }
+            | t::ExprKind::TryBlock { .. }
     )
 }
 
@@ -5638,6 +5643,12 @@ enum Part {
     Open(Opened),
 }
 
+/// Whether nothing was moved out of an open place, at any depth.
+fn all_there(open: &Opened) -> bool {
+    open.values()
+        .all(|part| matches!(part, Part::Open(inner) if all_there(inner)))
+}
+
 /// The statements of one path through a body, from its start or from an
 /// arm's.
 struct Seg {
@@ -5767,6 +5778,16 @@ struct ForLoop<'e> {
     within: Option<&'e t::ForWithin>,
 }
 
+/// How a loop's body is passed through.
+enum Passes {
+    /// Any number of times, with nothing carried.
+    Plain,
+    /// Any number of times, carrying a `for` loop's proof.
+    Carrying(Box<Carried>),
+    /// Once: a try block's body, which every path leaves (`ops.try.block`).
+    Once,
+}
+
 /// What each pass of a `for` loop needs to make its `within` proof: the
 /// iterator's local, the `let` naming the loop's origin it₁, `within`,
 /// `within_step`, the name of the iterator's value at the head, the
@@ -5869,6 +5890,8 @@ struct Body<'a> {
     bounds: BTreeMap<u32, t::NodeId>,
     /// The written-proof holes a return compares with the result.
     returned: BTreeSet<u32>,
+    /// The holes of the `gives` proved at the exits of a try block.
+    guarantees: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
@@ -6386,6 +6409,7 @@ impl<'a> Body<'a> {
             next_id: 0,
             bounds: BTreeMap::new(),
             returned: BTreeSet::new(),
+            guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
@@ -7352,9 +7376,62 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Close the open place `p`, which ends here, if its type implements
+    /// `Drop` (`values.open.owned`): its `drop` takes the whole value, and
+    /// dropping the fields one by one would leave it out. A pattern that
+    /// moved nothing out leaves the value whole; a missing field is an
+    /// error. The `self` of a `drop` is the exception
+    /// (`values.drop.fields-out`). Whether `p` was closed.
+    fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
+        if self.is_drop_self(p) || self.drop_impl(ty).is_none() {
+            return Ok(false);
+        }
+        if all_there(open) {
+            self.close(p, open);
+            return Ok(true);
+        }
+        Err(Unsupported {
+            node: self.at,
+            construct: "a value with a `Drop` implementation that is not whole".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_OPEN.0,
+                message: SourceMessage::Plain(
+                    "a value whose type implements `Drop` ends here with a field moved out",
+                ),
+                help: "Its `drop` takes the whole value. Put the field back first, or borrow or copy the field where it is moved out.".into(),
+            }),
+            internal: false,
+            file: None,
+        })
+    }
+
+    /// Pack the open place `p`, none of whose fields is moved out, after the
+    /// fields that are open themselves.
+    fn close(&mut self, p: &c::Place, open: &Opened) {
+        for (f, part) in open {
+            if let Part::Open(inner) = part {
+                let fp = c::Place::Field {
+                    p: Box::new(p.clone()),
+                    f: f.clone(),
+                };
+                self.close(&fp, inner);
+            }
+        }
+        self.push(Frame::Pack { p: p.clone() });
+    }
+
+    /// Whether `p` is the `self` of the `drop` being elaborated.
+    fn is_drop_self(&self, p: &c::Place) -> bool {
+        matches!(p, c::Place::Loc { x } if self.drop_self.as_ref() == Some(x))
+    }
+
     /// The drops of the fields of the open place `p` that are still
     /// initialized (`values.open.owned`), in declaration order.
     fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
+        if self.close_to_end(&p, ty, open)? {
+            return self.drop_call(p, ty);
+        }
         for (f, u) in self.fields_of(ty)? {
             let fp = c::Place::Field {
                 p: Box::new(p.clone()),
@@ -7366,7 +7443,20 @@ impl<'a> Body<'a> {
                 Some(Part::Open(inner)) => self.drop_open(fp, &u, inner)?,
             }
         }
+        // A drop's `self` ends open one level deep (`core.check.drop-def`),
+        // so a field that was taken apart is given up as a whole.
+        if matches!(&p, c::Place::Field { p, .. } if self.is_drop_self(p)) {
+            self.push(Frame::Clear { p });
+        }
         Ok(())
+    }
+
+    /// The value in `p`, moved to a temporary.
+    fn taken(&mut self, p: c::Place, ty: c::Ty) -> String {
+        let t = self.temp(ty);
+        let o = c::Operand::Move { p };
+        self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+        t
     }
 
     /// The parts of an open place's old value that are still in it and have
@@ -7381,6 +7471,10 @@ impl<'a> Body<'a> {
         open: &Opened,
         out: &mut Vec<String>,
     ) -> R<()> {
+        if self.close_to_end(&p, ty, open)? {
+            out.push(self.taken(p, ty.clone()));
+            return Ok(());
+        }
         for (f, u) in self.fields_of(ty)? {
             let fp = c::Place::Field {
                 p: Box::new(p.clone()),
@@ -7388,16 +7482,7 @@ impl<'a> Body<'a> {
             };
             match open.get(&f) {
                 None if self.plain(&u) => self.drop_value(fp, &u)?,
-                None => {
-                    let t = self.temp(u);
-                    self.write(
-                        c::Place::Loc { x: t.clone() },
-                        c::RVal::Use {
-                            o: c::Operand::Move { p: fp },
-                        },
-                    );
-                    out.push(t);
-                }
+                None => out.push(self.taken(fp, u)),
                 Some(Part::Moved) => {}
                 Some(Part::Open(inner)) => self.take_open(fp, &u, inner, out)?,
             }
@@ -7511,6 +7596,7 @@ impl<'a> Body<'a> {
             Some(Part::Moved) => self.write_at(e.node, p, c::RVal::Use { o }),
             Some(Part::Open(fields)) => {
                 self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                self.push(Frame::Clear { p: p.clone() });
                 self.write_at(e.node, p, c::RVal::Use { o });
             }
         }
@@ -9080,15 +9166,26 @@ impl<'a> Body<'a> {
             ),
             // a try block: a loop its body leaves once, at its end or at a
             // `?` that fails (`ops.try.block`, `ops.try.control`)
-            K::TryBlock { label, body } => self.loop_(&Some(label.clone()), dest, &[], |fx, i| {
-                fx.loops[i].try_block = true;
-                let into = fx.loops[i].dest.clone();
-                fx.block(body, into)?;
-                if fx.ended() {
-                    return Ok(());
-                }
-                fx.exit_loop(i, &[], body.node)
-            }),
+            K::TryBlock { label, body } => {
+                let label = Some(label.clone());
+                self.loop_carrying(&label, dest, &[], Passes::Once, |fx, i| {
+                    let into = fx.loops[i].dest.clone();
+                    fx.block(body, into)?;
+                    if fx.ended() {
+                        return Ok(());
+                    }
+                    // the block's value as written, inside its `from_output`
+                    let end = match body.tail.as_ref().map(|e| &e.kind) {
+                        Some(K::Call { args, .. }) => args.first().map(|a| a.node),
+                        _ => None,
+                    };
+                    let end = end.unwrap_or(body.node);
+                    let outer = mem::replace(&mut fx.at, end);
+                    let left = fx.exit_loop(i, &[], body.node);
+                    fx.at = outer;
+                    left
+                })
+            }
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -9246,7 +9343,7 @@ impl<'a> Body<'a> {
                             }
                             *written = true;
                         }
-                        self.seg.flow.whole.contains(x)
+                        self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x)
                     }
                     _ => return self.assign_field(e, place, p, value, dest),
                 };
@@ -9286,7 +9383,19 @@ impl<'a> Body<'a> {
                     if whole {
                         self.push(Frame::Clear { p: p.clone() });
                     }
+                    // Of a value some fields were moved out of, those still
+                    // in it end after the write.
+                    let mut olds = Vec::new();
+                    if let c::Place::Loc { x } = &p
+                        && let Some(fields) = self.seg.flow.open.remove(x)
+                    {
+                        self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                        self.push(Frame::Clear { p: p.clone() });
+                    }
                     self.write_at(e.node, p, c::RVal::Use { o });
+                    for old in olds {
+                        self.drop_local(&old)?;
+                    }
                 }
                 self.unit_into(dest);
                 Ok(())
@@ -9507,11 +9616,25 @@ impl<'a> Body<'a> {
             let t = self.id(&c::TmTree::Var { x });
             args.push(c::LArg::Term { t });
         }
-        self.end_facts_from(self.loops[i].level + 1);
-        self.leave_scope(self.loops[i].level + 1);
+        let l = self.loops[i].l.clone();
+        let inside = self.loops[i].level + 1;
+        let result = self.join_proofs.get(&l).cloned();
+        if result.is_some() || self.returning.contains_key(&l) {
+            // The function's `gives` speak of its places as they are once
+            // the holds inside the block are released, and are proved from
+            // the facts of the blocks being left.
+            self.leave_scope(inside);
+            args.extend(self.result_facts(result.unwrap_or_default()));
+            if self.return_result(&l)? {
+                return Ok(());
+            }
+            self.end_facts_from(inside);
+        } else {
+            self.end_facts_from(inside);
+            self.leave_scope(inside);
+        }
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
-        let l = self.loops[i].l.clone();
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
     }
@@ -9878,7 +10001,8 @@ impl<'a> Body<'a> {
         } else {
             Dest::Discard
         };
-        self.loop_carrying(f.label, into, f.gives, carried, |fx, i| {
+        let passes = carried.map_or(Passes::Plain, |c| Passes::Carrying(Box::new(c)));
+        self.loop_carrying(f.label, into, f.gives, passes, |fx, i| {
             fx.for_pass(&f, facts.as_ref(), i)
         })?;
         if f.els.is_none() {
@@ -9978,7 +10102,7 @@ impl<'a> Body<'a> {
         gives: &[t::LoopGive],
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
-        self.loop_carrying(label, dest, gives, None, body)
+        self.loop_carrying(label, dest, gives, Passes::Plain, body)
     }
 
     fn loop_carrying(
@@ -9986,9 +10110,14 @@ impl<'a> Body<'a> {
         label: &Option<String>,
         dest: Dest,
         gives: &[t::LoopGive],
-        carried: Option<Carried>,
+        passes: Passes,
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
+        let once = matches!(passes, Passes::Once);
+        let carried = match passes {
+            Passes::Carrying(c) => Some(*c),
+            Passes::Plain | Passes::Once => None,
+        };
         // what the loop gives: its exit's parameters, which the code after
         // it knows, by the names a `let` binds or fresh ones
         // (`ops.loop.gives`)
@@ -10012,6 +10141,11 @@ impl<'a> Body<'a> {
             gives_params.push((x, r#type));
         }
         let l = self.fresh("l");
+        // a try block that is the function's result proves the `gives` at
+        // each of its exits, as the arms of an `if` or a `match` do
+        if once {
+            self.result_join(&l, &dest);
+        }
         let base = self.seg.flow.clone();
         let mut head = base.clone();
         let fresh = self.fresh;
@@ -10025,7 +10159,7 @@ impl<'a> Body<'a> {
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
-                try_block: false,
+                try_block: once,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
@@ -10133,11 +10267,13 @@ impl<'a> Body<'a> {
             .map(|(_, h)| h)
             .chain(&self.holds)
             .filter(|h| !base.scope.contains(h));
+        // Nothing comes back to the head of a body passed through once, so
+        // every place keeps the value it had before (`ops.try.block`).
         let changed: Vec<_> = base
             .scope
             .iter()
             .chain(holds)
-            .filter(|x| head.whole.contains(*x) && written.contains(*x))
+            .filter(|x| !once && head.whole.contains(*x) && written.contains(*x))
             .cloned()
             .collect();
         let listed: Vec<(String, String)> = changed
@@ -10160,6 +10296,10 @@ impl<'a> Body<'a> {
             .map(|e| as_ty(self.st, e))
             .collect();
         exit_params.extend(kept_exit);
+        let result_params = self.join_proofs.remove(&l).unwrap_or_default();
+        if !cx.breaks.is_empty() {
+            exit_params.extend(result_params);
+        }
         exit_params.extend(never.iter().map(|z| {
             let r#type = c::TmTree::Const {
                 name: "False".into(),
@@ -10416,6 +10556,27 @@ impl<'a> Body<'a> {
             named.push((g, v));
         }
         self.join_proofs.insert(j.to_string(), params);
+    }
+
+    /// A fact for each parameter of [`Self::result_join`], its proof a hole
+    /// the search fills here: the arguments of a jump there.
+    fn result_facts(&mut self, params: Vec<(String, c::LogicalTy)>) -> Vec<c::LArg> {
+        let mut named: Vec<(String, c::Tm)> = vec![];
+        for (y, a) in params {
+            let c::LogicalTy::Ty { r#type } = a.subst(self.st, &named) else {
+                unreachable!("a `gives` a join carries is a proposition");
+            };
+            let prop = c::tree::tree(self.st, r#type);
+            let prop = self.renumber_now(&prop, &mut BTreeMap::new());
+            let id = self.next_id;
+            self.next_id += 1;
+            self.guarantees.insert(id);
+            let x = self.fresh("q");
+            self.let_fact(x.clone(), &prop, &c::TmTree::Hole { id });
+            named.push((y, self.id(&c::TmTree::Var { x })));
+        }
+        let terms = named.into_iter().map(|(_, t)| c::LArg::Term { t });
+        terms.collect()
     }
 
     /// Where `j` is a join of the body's result whose arms return
@@ -11630,32 +11791,17 @@ impl<'a> Body<'a> {
     /// `t` with each current value `Now` given a fresh number, the same for
     /// the same number in `ids`.
     fn renumber_now(&mut self, t: &c::TmTree, ids: &mut BTreeMap<u32, u32>) -> c::TmTree {
-        match t {
-            c::TmTree::Now { id, x } => {
-                let id = *ids.entry(*id).or_insert_with(|| {
-                    self.next_id += 1;
-                    self.next_id - 1
-                });
-                c::TmTree::Now { id, x: x.clone() }
-            }
-            c::TmTree::App { f, a } => c::TmTree::App {
-                f: Box::new(self.renumber_now(f, ids)),
-                a: Box::new(self.renumber_now(a, ids)),
-            },
-            c::TmTree::Lam { domain, body } => c::TmTree::Lam {
-                domain: Box::new(self.renumber_now(domain, ids)),
-                body: Box::new(self.renumber_now(body, ids)),
-            },
-            c::TmTree::Pi { domain, body } => c::TmTree::Pi {
-                domain: Box::new(self.renumber_now(domain, ids)),
-                body: Box::new(self.renumber_now(body, ids)),
-            },
-            c::TmTree::Field { t, f } => c::TmTree::Field {
-                t: Box::new(self.renumber_now(t, ids)),
-                f: f.clone(),
-            },
-            t => t.clone(),
+        let mut fresh = vec![];
+        for (id, x) in t.holes() {
+            // `x` is `None` for a hole, which keeps its number
+            let Some(x) = x else { continue };
+            let new = *ids.entry(id).or_insert_with(|| {
+                self.next_id += 1;
+                self.next_id - 1
+            });
+            fresh.push((id, c::TmTree::Now { id: new, x }));
         }
+        t.fill(&fresh)
     }
 
     fn args<E: std::borrow::Borrow<t::Expr>>(&mut self, es: &[E]) -> R<Vec<c::Arg>> {

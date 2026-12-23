@@ -1,0 +1,13 @@
+{
+  "question": "May a bound name an associated type of an associated type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show { fn show(&self) -> u32; }\n\nstruct Flat<I> { source: I }\nimpl<I: Source> Show for Flat<I>\nwhere I::Item: Source, <I::Item as Source>::Item: Show\n{\n    fn show(&self) -> u32 { 1 }\n}\n\nstruct Digit {}\nimpl Show for Digit { fn show(&self) -> u32 { 7 } }\nstruct Row {}\nimpl Source for Row { type Item = Digit; }\nstruct Rows {}\nimpl Source for Rows { type Item = Row; }\n\nfn f(w: &Flat<Rows>) -> u32 { w.show() }\n"
+  }
+}
