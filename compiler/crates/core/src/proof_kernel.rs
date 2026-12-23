@@ -28,12 +28,18 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// of another one. In a definition from source this is the program's
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+/// The rejection of a definition whose value is not of its type.
+pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The rejection of a defined variable of a context whose value is not of
+/// its type.
+pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
-/// Diagnostic evidence from a failed annotation. A nested let has no
-/// index in the leading chain. Export it only when admission fails.
+/// Diagnostic evidence from a failed annotation: the `let`, and its index
+/// in the leading chain where it has one. Export it only when admission
+/// fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailedBinding {
-    Leading(usize),
+    Leading(usize, Box<Term>),
     Nested(Box<Term>),
 }
 
@@ -234,6 +240,42 @@ struct Admitted {
     native: bool,
 }
 
+/// The values of nested binders, outermost first, by number: the same
+/// values have the same number, so a table keyed by them hashes one number.
+/// Each list is a shorter one and the value after it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Values(u32);
+
+impl Values {
+    const NONE: Values = Values(0);
+}
+
+#[derive(Clone, Default)]
+struct ValueLists {
+    /// List `i + 1`. A number is never reused.
+    lists: Vec<(Values, Id)>,
+    index: HashMap<(Values, Id), Values>,
+}
+
+impl ValueLists {
+    fn push(&mut self, list: Values, value: Id) -> Values {
+        *self.index.entry((list, value)).or_insert_with(|| {
+            self.lists.push((list, value));
+            Values(u32::try_from(self.lists.len()).expect("fewer lists than numbers"))
+        })
+    }
+    /// Forget the lists with a value that is not `ok`: whether each list,
+    /// by number, is kept.
+    fn retain(&mut self, ok: impl Fn(&Id) -> bool) -> Vec<bool> {
+        let mut kept = vec![true];
+        for (list, value) in &self.lists {
+            kept.push(kept[list.0 as usize] && ok(value));
+        }
+        self.index.retain(|_, list| kept[list.0 as usize]);
+        kept
+    }
+}
+
 /// Hash-consed terms and normalization caches live for one checked logical
 /// environment. A changed body does not mutate a previously admitted name.
 #[derive(Default)]
@@ -290,7 +332,11 @@ struct Kernel {
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
     shifted: HashMap<(Id, u32, u32), Id>,
-    substituted: HashMap<(Id, Id, u32), Id>,
+    /// A term with values put in for its outer binders
+    /// ([`Kernel::put_values`]), by the term, the values and the binders
+    /// above it.
+    instantiated: HashMap<(Id, Values, u32), Id>,
+    values: ValueLists,
     /// The lineage of the store the tables and caches were last filled
     /// under ([`CheckedLogicEnv::with_store`]).
     lineage: Vec<Layer>,
@@ -338,8 +384,9 @@ impl Kernel {
             .retain(|(_, t), u| ok(t) && ok(u));
         self.compared.retain(|(_, a, b, _), _| ok(a) && ok(b));
         self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
-        self.substituted
-            .retain(|(t, v, _), u| ok(t) && ok(v) && ok(u));
+        let kept = self.values.retain(ok);
+        self.instantiated
+            .retain(|(t, v, _), u| ok(t) && kept[v.0 as usize] && ok(u));
     }
 
     fn bind(&mut self, context: &mut Context, domain: Id) {
@@ -736,103 +783,71 @@ impl Kernel {
         self.shifted.insert((e, amount, cutoff), value);
         Ok(value)
     }
-    /// Instantiate one binder, preserving binders introduced under it and
-    /// lowering indices of the outer context by one.
-    fn subst(&mut self, e: Id, value: Id, depth: u32) -> Result<Id> {
-        if u64::from(depth) >= self.binders(e) {
+    /// `e`, under binders for `values` (outermost first, each a term of the
+    /// context outside them all), with every one replaced by its value.
+    fn instantiate(&mut self, e: Id, values: &[Id]) -> Result<Id> {
+        if self.binders(e) == 0 {
             return Ok(e);
         }
-        if let Some(&v) = self.substituted.get(&(e, value, depth)) {
-            return Ok(v);
-        }
-        let node = match self.node(e) {
-            Node::Bound(i) if i == depth => return self.shift(value, depth, 0),
-            Node::Bound(i) if i > depth => Node::Bound(i - 1),
-            Node::App(f, a) => {
-                Node::App(self.subst(f, value, depth)?, self.subst(a, value, depth)?)
-            }
-            Node::Lam(a, b) => Node::Lam(
-                self.subst(a, value, depth)?,
-                self.subst(b, value, depth + 1)?,
-            ),
-            Node::Pi(a, b) => Node::Pi(
-                self.subst(a, value, depth)?,
-                self.subst(b, value, depth + 1)?,
-            ),
-            Node::Let(t, v, b) => Node::Let(
-                self.subst(t, value, depth)?,
-                self.subst(v, value, depth)?,
-                self.subst(b, value, depth + 1)?,
-            ),
-            other => other,
-        };
-        let out = self.intern(node);
-        self.substituted.insert((e, value, depth), out);
-        Ok(out)
+        let list = values
+            .iter()
+            .fold(Values::NONE, |list, &v| self.values.push(list, v));
+        self.put_values(e, values, list, 0)
     }
     /// `e`, under the bodies of a chain of lets binding `values` (outermost
     /// first, each under the ones before it), with every bound name
-    /// replaced by its value, in one pass over `e` and over each value.
+    /// replaced by its value.
     fn instantiate_lets(&mut self, e: Id, values: &[Id]) -> Result<Id> {
-        let k = u32::try_from(values.len()).map_err(|_| "binder index overflow")?;
         // Each value with the names before it put in.
         let mut expanded: Vec<Id> = Vec::with_capacity(values.len());
+        let mut list = Values::NONE;
         for &v in values {
-            let mut memo = HashMap::default();
-            let n = u32::try_from(expanded.len()).map_err(|_| "binder index overflow")?;
-            let x = self.put_values(v, &expanded, n, 0, &mut memo)?;
+            let x = self.put_values(v, &expanded, list, 0)?;
             expanded.push(x);
+            list = self.values.push(list, x);
         }
-        let mut memo = HashMap::default();
-        self.put_values(e, &expanded, k, 0, &mut memo)
+        self.put_values(e, &expanded, list, 0)
     }
-    /// `e` at `depth` binders below the innermost of `k` lets whose values,
-    /// outermost first, are `values` (free of those lets): each name
-    /// replaced by its value, outer indices lowered by `k`.
-    fn put_values(
-        &mut self,
-        e: Id,
-        values: &[Id],
-        k: u32,
-        depth: u32,
-        memo: &mut HashMap<(Id, u32), Id>,
-    ) -> Result<Id> {
-        if k == 0 || u64::from(depth) >= self.binders(e) {
+    /// `e` at `depth` binders below the innermost of the binders for
+    /// `values`, whose number is `list`: each name replaced by its value,
+    /// outer indices lowered by the number of values, in one pass.
+    fn put_values(&mut self, e: Id, values: &[Id], list: Values, depth: u32) -> Result<Id> {
+        if values.is_empty() || u64::from(depth) >= self.binders(e) {
             return Ok(e);
         }
-        if let Some(&v) = memo.get(&(e, depth)) {
+        if let Some(&v) = self.instantiated.get(&(e, list, depth)) {
             return Ok(v);
         }
         let node = match self.node(e) {
-            Node::Bound(i) if i < depth => return Ok(e),
-            Node::Bound(i) if i - depth < k => {
-                let j = (k - 1 - (i - depth)) as usize;
-                let v = self.shift(values[j], depth, 0)?;
-                memo.insert((e, depth), v);
-                return Ok(v);
+            Node::Bound(i) => {
+                // not below `depth`: `e` needs more binders than that
+                let outer = (i - depth) as usize;
+                if outer < values.len() {
+                    return self.shift(values[values.len() - 1 - outer], depth, 0);
+                }
+                Node::Bound(i - values.len() as u32)
             }
-            Node::Bound(i) => Node::Bound(i - k),
             Node::App(f, a) => Node::App(
-                self.put_values(f, values, k, depth, memo)?,
-                self.put_values(a, values, k, depth, memo)?,
+                self.put_values(f, values, list, depth)?,
+                self.put_values(a, values, list, depth)?,
             ),
             Node::Lam(a, b) => Node::Lam(
-                self.put_values(a, values, k, depth, memo)?,
-                self.put_values(b, values, k, depth + 1, memo)?,
+                self.put_values(a, values, list, depth)?,
+                self.put_values(b, values, list, depth + 1)?,
             ),
             Node::Pi(a, b) => Node::Pi(
-                self.put_values(a, values, k, depth, memo)?,
-                self.put_values(b, values, k, depth + 1, memo)?,
+                self.put_values(a, values, list, depth)?,
+                self.put_values(b, values, list, depth + 1)?,
             ),
             Node::Let(t, v, b) => Node::Let(
-                self.put_values(t, values, k, depth, memo)?,
-                self.put_values(v, values, k, depth, memo)?,
-                self.put_values(b, values, k, depth + 1, memo)?,
+                self.put_values(t, values, list, depth)?,
+                self.put_values(v, values, list, depth)?,
+                self.put_values(b, values, list, depth + 1)?,
             ),
             other => other,
         };
         let out = self.intern(node);
-        memo.insert((e, depth), out);
+        self.instantiated.insert((e, list, depth), out);
         Ok(out)
     }
     fn constant(&mut self, name: &str) -> Id {
@@ -876,7 +891,7 @@ impl Kernel {
         let mut value = e;
         loop {
             let next = match self.node(value) {
-                Node::Let(_, v, b) => Some(self.subst(b, v, 0)?),
+                Node::Let(_, v, b) => Some(self.instantiate(b, &[v])?),
                 Node::Bound(i) => match context.entry(i) {
                     Some((_, Some(v))) => Some(self.shift(v, i + 1, 0)?),
                     _ => None,
@@ -949,14 +964,39 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
+    /// An application of several arguments whose head reduces to nested
+    /// functions, with as many arguments put into the body as it takes, in
+    /// one pass.
+    fn beta(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
+        let (head, args) = self.spine(value);
+        if args.len() < 2 {
+            return Ok(None);
+        }
+        let mut body = self.whnf(context, head)?;
+        let mut taken = 0;
+        while taken < args.len()
+            && let Node::Lam(_, b) = self.node(body)
+        {
+            body = b;
+            taken += 1;
+        }
+        if taken == 0 {
+            return Ok(None);
+        }
+        let applied = self.instantiate(body, &args[..taken])?;
+        Ok(Some(self.apps(applied, &args[taken..])))
+    }
     /// One step of an application: beta, or a primitive's reduction.
     fn whnf_app(&mut self, context: &mut Context, value: Id) -> Result<Option<Id>> {
         let Node::App(f, a) = self.node(value) else {
             return Ok(None);
         };
+        if let Some(applied) = self.beta(context, value)? {
+            return Ok(Some(applied));
+        }
         let f = self.whnf(context, f)?;
         if let Node::Lam(_, b) = self.node(f) {
-            return Ok(Some(self.subst(b, a, 0)?));
+            return Ok(Some(self.instantiate(b, &[a])?));
         }
         let rebuilt = self.app(f, a);
         Ok(
@@ -1008,6 +1048,24 @@ impl Kernel {
                 },
                 _ => return (e, n),
             }
+        }
+    }
+    /// `e` as `n` units of `Nat.succ` over `t`, or over `0` for `None`: a
+    /// numeral, or [`Self::offset`].
+    fn units(&self, e: Id) -> (Option<Id>, BigUint) {
+        match self.node(e) {
+            Node::Nat(n) => (None, (*n).clone()),
+            _ => {
+                let (t, n) = self.offset(e);
+                (Some(t), n)
+            }
+        }
+    }
+    /// `n` units over `t`, as [`Self::units`] reads them.
+    fn over(&mut self, t: Option<Id>, n: BigUint) -> Id {
+        match t {
+            Some(t) => self.add_numeral(t, n),
+            None => self.mk_nat(n),
         }
     }
     /// `e` as `t - n` for a numeral `n`, as written: through `Nat.pred` and
@@ -1207,7 +1265,16 @@ impl Kernel {
                 (Some(None), Some(None)) => return bool_(self, true),
                 (Some(None), Some(Some(_))) => return bool_(self, false),
                 (Some(Some(_)), Some(None)) => return bool_(self, false),
-                (Some(Some(x)), Some(Some(y))) => return Ok(Some(self.apps(head, &[x, y]))),
+                (Some(Some(_)), Some(Some(_))) => {
+                    // The last equation once for each unit both sides have,
+                    // in one step: a bound can be any machine integer.
+                    let (t, j) = self.units(a);
+                    let (u, k) = self.units(b);
+                    let m = (&j).min(&k).clone();
+                    let a = self.over(t, j - &m);
+                    let b = self.over(u, k - &m);
+                    return Ok(Some(self.apps(head, &[a, b])));
+                }
                 _ => {}
             }
         }
@@ -1326,6 +1393,55 @@ impl Kernel {
         self.inferred.insert(key, ty);
         Ok(ty)
     }
+    /// The type of an application. Each argument is checked against its
+    /// parameter's type, left to right, and the arguments are put into the
+    /// types that follow in one pass each: putting in one argument at a
+    /// time would rewrite the rest of the function's type once for every
+    /// argument before it.
+    fn infer_app(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        // from the longest application under `e` whose type is known
+        let mut args = vec![];
+        let mut head = e;
+        while let Node::App(f, a) = self.node(head) {
+            args.push(a);
+            head = f;
+            let key = (context.id(), head, self.preserve_definitions);
+            if self.inferred.contains_key(&key) {
+                break;
+            }
+        }
+        args.reverse();
+        // the function's type, under the parameters of `args[put..i]`, whose
+        // number is `list`
+        let mut ft = self.infer(context, head)?;
+        let mut put = 0;
+        let mut list = Values::NONE;
+        for (i, &a) in args.iter().enumerate() {
+            if !matches!(self.node(ft), Node::Pi(..)) {
+                ft = self.put_values(ft, &args[put..i], list, 0)?;
+                ft = self.whnf(context, ft)?;
+                put = i;
+                list = Values::NONE;
+            }
+            let Node::Pi(domain, body) = self.node(ft) else {
+                return Err("application of a non-function".into());
+            };
+            let domain = self.put_values(domain, &args[put..i], list, 0)?;
+            let at = self.infer(context, a)?;
+            if !self.equal(context, at, domain)? {
+                // which kind of argument, for the diagnostic only
+                return Err(if self.sort_of(context, domain)? == 0 {
+                    WRONG_PROOF.into()
+                } else {
+                    WRONG_ARGUMENT.into()
+                });
+            }
+            ft = body;
+            list = self.values.push(list, a);
+        }
+        self.put_values(ft, &args[put..], list, 0)
+    }
+
     fn infer_uncached(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         let out = match self.node(e) {
             Node::Sort(u) => self.intern(Node::Sort(
@@ -1346,23 +1462,7 @@ impl Kernel {
                 }
             }
             Node::Nat(_) => self.constant("Nat"),
-            Node::App(f, a) => {
-                let ft = self.infer(context, f)?;
-                let ft = self.whnf(context, ft)?;
-                let Node::Pi(domain, body) = self.node(ft) else {
-                    return Err("application of a non-function".into());
-                };
-                let at = self.infer(context, a)?;
-                if !self.equal(context, at, domain)? {
-                    // which kind of argument, for the diagnostic only
-                    return Err(if self.sort_of(context, domain)? == 0 {
-                        WRONG_PROOF.into()
-                    } else {
-                        WRONG_ARGUMENT.into()
-                    });
-                }
-                self.subst(body, a, 0)?
-            }
+            Node::App(..) => self.infer_app(context, e)?,
             Node::Lam(domain, body) => {
                 self.sort_of(context, domain)?;
                 self.bind(context, domain);
@@ -1480,7 +1580,7 @@ impl Kernel {
             return Ok(None);
         };
         let arg = self.head_without_definitions(context, *arg)?;
-        self.subst(body, arg, 0).map(Some)
+        self.instantiate(body, &[arg]).map(Some)
     }
 
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
@@ -1672,7 +1772,7 @@ impl Kernel {
         self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(WRONG_VALUE.into());
         }
         Ok(())
     }
@@ -1730,6 +1830,7 @@ impl Kernel {
         let mut context = Context::default();
         if let Err(why) = self.check_in(&mut context, value, ty) {
             if let Some(failed) = context.mismatched_let {
+                let term = Box::new(self.output(failed));
                 let mut body = value;
                 while let Node::Lam(_, inner) = self.node(body) {
                     body = inner;
@@ -1737,14 +1838,14 @@ impl Kernel {
                 let mut index = 0;
                 while let Node::Let(_, _, inner) = self.node(body) {
                     if body == failed {
-                        *binding = Some(FailedBinding::Leading(index));
+                        *binding = Some(FailedBinding::Leading(index, term.clone()));
                         break;
                     }
                     body = inner;
                     index += 1;
                 }
                 if binding.is_none() {
-                    *binding = Some(FailedBinding::Nested(Box::new(self.output(failed))));
+                    *binding = Some(FailedBinding::Nested(term));
                 }
             }
             return Err(why);
@@ -2088,7 +2189,8 @@ impl CheckedLogicEnv {
             kernel.comparison_normalized = k.comparison_normalized.clone();
             kernel.compared = k.compared.clone();
             kernel.shifted = k.shifted.clone();
-            kernel.substituted = k.substituted.clone();
+            kernel.instantiated = k.instantiated.clone();
+            kernel.values = k.values.clone();
             kernel.next_context = k.next_context;
             self.definitions.clone()
         } else {
@@ -2442,23 +2544,19 @@ impl CheckedLogicEnv {
 
     /// The type of `term` under the kept telescope, and the universe that
     /// type is in: `term : A : Sort u`.
-    pub fn infer_sort_here(&mut self, term: &Term) -> Result<(Term, u32)> {
+    pub fn infer_sort_id_here(&mut self, term: Id) -> Result<(Id, u32)> {
         self.own();
         self.in_telescope(&[], |k, c| {
-            let e = k.input(term)?;
-            let a = k.infer(c, e)?;
+            let a = k.infer(c, term)?;
             let u = k.sort_of(c, a)?;
-            Ok((k.output(a), u))
+            Ok((a, u))
         })
     }
 
     /// The universe the type `ty` is in, under the kept telescope.
-    pub fn sort_here(&mut self, ty: &Term) -> Result<u32> {
+    pub fn sort_id_here(&mut self, ty: Id) -> Result<u32> {
         self.own();
-        self.in_telescope(&[], |k, c| {
-            let e = k.input(ty)?;
-            k.sort_of(c, e)
-        })
+        self.in_telescope(&[], |k, c| k.sort_of(c, ty))
     }
 
     /// [`Self::equal_under`] under the kept telescope.
@@ -2715,7 +2813,7 @@ fn check_entry_with<T>(
             let value = input(k, value)?;
             let inferred = k.infer(context, value)?;
             if !k.equal(context, inferred, domain)? {
-                return Err("a defined variable's value has another type".into());
+                return Err(WRONG_ENTRY.into());
             }
             k.bind_let(context, domain, value);
         }
@@ -2929,6 +3027,42 @@ mod quotient_tests {
         assert!(k.equal(&mut context, one, other).unwrap());
     }
 
+    /// `x + 2^64` against a numeral or `y + 2^64`: every unit both sides
+    /// have goes at once, and what is left is compared as before.
+    #[test]
+    fn comparing_an_open_sum_with_a_large_bound_takes_one_step() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let width = BigUint::one() << 64usize;
+        let zero = k.mk_nat(BigUint::zero());
+        let one = k.mk_nat(BigUint::one());
+        let bound = k.mk_nat(width.clone());
+        let above = k.mk_nat(&width + BigUint::one());
+        let sum = k.add_numeral(x, width.clone());
+        let other = k.add_numeral(y, width);
+        let (yes, no) = (k.constant("Bool.true"), k.constant("Bool.false"));
+        for (name, a, b, want) in [
+            ("Nat.ble", bound, sum, Ok(yes)),
+            ("Nat.ble", above, sum, Err((one, x))),
+            ("Nat.ble", sum, bound, Err((x, zero))),
+            ("Nat.ble", sum, other, Err((x, y))),
+            ("Nat.beq", sum, bound, Err((x, zero))),
+            ("Nat.beq", above, sum, Err((one, x))),
+            ("Nat.beq", one, sum, Ok(no)),
+        ] {
+            let head = k.constant(name);
+            let e = k.apps(head, &[a, b]);
+            let got = k.whnf(&mut context, e).unwrap();
+            let want = want.unwrap_or_else(|(a, b)| k.apps(head, &[a, b]));
+            assert!(got == want, "{name}");
+        }
+    }
+
     #[test]
     fn subtracting_a_wide_offset_from_an_open_sum_stays_shallow() {
         let mut k = Kernel::default();
@@ -3056,9 +3190,9 @@ mod context_tests {
         let identity = k.intern(Node::Lam(nat, bound));
         let five = k.input(&n("5")).unwrap();
 
-        assert_eq!(k.subst(identity, five, 0).unwrap(), identity);
+        assert_eq!(k.instantiate(identity, &[five]).unwrap(), identity);
         assert_eq!(k.shift(identity, 2, 0).unwrap(), identity);
-        assert!(k.substituted.is_empty());
+        assert!(k.instantiated.is_empty());
         assert!(k.shifted.is_empty());
 
         // The first variable refers to the binder being substituted. The
@@ -3071,7 +3205,61 @@ mod context_tests {
         let rebased_body = k.intern(Node::App(five, replaced));
         let rebased_quantified = k.intern(Node::Pi(bound, rebased_body));
         let expected = k.intern(Node::Let(nat, five, rebased_quantified));
-        assert_eq!(k.subst(open, five, 0).unwrap(), expected);
+        assert_eq!(k.instantiate(open, &[five]).unwrap(), expected);
+    }
+
+    /// Putting several values in at once gives the term that putting them
+    /// in one after another gives, the outermost first.
+    #[test]
+    fn values_put_in_together_are_values_put_in_one_by_one() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        // terms over up to four outer binders, some under binders and lets
+        let mut terms: Vec<Id> = (0..4).map(|i| k.intern(Node::Bound(i))).collect();
+        terms.push(nat);
+        for round in 0..3 {
+            let n = terms.len();
+            for i in 0..n {
+                let (a, b) = (terms[i], terms[(3 * i + round + 1) % n]);
+                let c = terms[(5 * i + 2) % n];
+                terms.push(match i % 4 {
+                    0 => k.intern(Node::App(a, b)),
+                    1 => k.intern(Node::Lam(a, b)),
+                    2 => k.intern(Node::Pi(a, b)),
+                    _ => k.intern(Node::Let(a, b, c)),
+                });
+            }
+        }
+        let one_by_one = |k: &mut Kernel, e: Id, values: &[Id]| {
+            let mut e = e;
+            for (i, &v) in values.iter().enumerate() {
+                let list = k.values.push(Values::NONE, v);
+                let under = (values.len() - 1 - i) as u32;
+                e = k.put_values(e, &[v], list, under).unwrap();
+            }
+            e
+        };
+        for i in 0..terms.len() {
+            let values = [terms[(i + 5) % 40], terms[i % 7], terms[(2 * i + 9) % 40]];
+            for n in 0..=values.len() {
+                let expected = one_by_one(&mut k, terms[i], &values[..n]);
+                assert_eq!(k.instantiate(terms[i], &values[..n]).unwrap(), expected);
+            }
+        }
+    }
+
+    /// Forgetting a value forgets every list that holds it, and a list made
+    /// later never takes a forgotten one's number.
+    #[test]
+    fn a_forgotten_list_of_values_is_never_found_again() {
+        let mut lists = ValueLists::default();
+        let kept = lists.push(Values::NONE, Id(1));
+        let gone = lists.push(kept, Id(9));
+        let after = lists.push(gone, Id(1));
+        assert_eq!(lists.retain(|v| v.0 < 5), [true, true, false, false]);
+        assert!(lists.push(Values::NONE, Id(1)) == kept);
+        let again = lists.push(kept, Id(9));
+        assert!(again != gone && again != after);
     }
 
     #[test]
@@ -3282,7 +3470,7 @@ mod take_tests {
                 &[(nat, Some(zero)), (nat, Some(prev)), (nat, Some(sort))],
             )
             .unwrap_err();
-        assert_eq!(err, "a defined variable's value has another type");
+        assert_eq!(err, WRONG_ENTRY);
         assert_eq!(env.telescope_len(), 2);
         env.set_stored_telescope(1, &[(nat, Some(prev))]).unwrap();
         assert_eq!(env.telescope_len(), 2);

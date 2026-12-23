@@ -41,7 +41,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
         ),
-        Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
+        Kind::Associated(tr, _, l, _) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
             ("structural model".into(), vec![i.at(l, 0)])
         }
         Kind::Adt(id, l) => {
@@ -168,7 +168,7 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     // The structural model of a local record belongs to its declaring
     // crate. A custom Model implementation can select a foreign type.
     if world.is_model_relation(trait_id)
-        && let Kind::Associated(model, _, list) = sigs.interner.global_kind(imp.self_ty)
+        && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
         && world.is_lang(model, "model")
         && let [of] = sigs.interner.global_list(list)
         && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
@@ -237,23 +237,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let node = reader.node(imp.file, imp.node);
-        if crate::lending::derived(reader, *trait_id) {
-            out.push((
-                imp.file,
-                Diagnostic::new(
-                    codes::IMPL_OVERLAP,
-                    format!("`{name}` is already derived for every type"),
-                    node.span(),
-                    "this implementation overlaps the built-in lending protocol",
-                ),
-            ));
-            continue;
-        }
-        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
-            && !node.children().any(|c| {
-                c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
-            })
-        {
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
             let at = node
                 .child(proverb_syntax::Kind::Impl)
                 .unwrap_or(node)

@@ -1,0 +1,11 @@
+{
+  "question": "Does the right arm hold `!p ==> q` when the right side needs the left to be false?",
+  "spec": [
+    "logic.prop.or"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn half(n: Nat) -> Nat needs(even: @(n % 2 === 0)) { n / 2 }\n\nlogic fn even_case(n: Nat, k: Nat, e: @(n % 2 === 0),\n                   h: @(!(n % 2 === 0) || half(n) #(_) === k)) -> @(half(n) #(e) === k) {\n    match h {\n        Or::Left @ odd => unreachable(odd(e)),\n        Or::Right @ then => then(|odd| odd(e)),\n    }\n}\n\nfn main() {}\n"
+  }
+}

@@ -408,6 +408,9 @@ structure FnSig where
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
+  /-- it is in an implementation of a trait, also of one that the program
+  does not have; `implementedTrait` names the trait it does have -/
+  implementsTrait : Bool := false
   implementedTrait : Option String := none
   unusedIndices : Nat := 0
   traitContext : Option TraitApplication := none
@@ -524,6 +527,16 @@ def isModelTrait (w : World) (d : RDef) : Bool := Id.run do
   let .item key := d | return false
   return w.lang.get? "model" == some key
 
+/-- Whether an associated type takes indices of its own, `type Inside<k: Key>`.
+They are part of the type (`gen.assoc`), and `Ty.assoc` does not hold them. -/
+def associatedHasIndices (w : World) (traitKey member : String) : Bool := (do
+  let (file, node) ← w.locate traitKey
+  let f := (← w.files[file]?).src
+  let members ← f.child node "ItemList"
+  let declared ← (f.nodes members).find? fun m =>
+    f.kind m == "TypeItem" && (f.child m "Ident").map f.text == some member
+  f.child declared "Generics").isSome
+
 /-- A body can represent a value index by its logical binder's position.
 A literal, scoped value or absent argument still needs a term identity. -/
 partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bool
@@ -541,6 +554,7 @@ partial def unrepresentedIndices (w : World) (scope : Array Generic) : Ty → Bo
   | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (unrepresentedIndices w scope)
   | .any parts body => parts.any (unrepresentedIndices w scope) || unrepresentedIndices w scope body
   | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => unrepresentedIndices w scope t
+  | .assoc key member args => associatedHasIndices w key member || args.any (unrepresentedIndices w scope)
   | .equal a b => unrepresentedIndices w scope a || unrepresentedIndices w scope b
   | .fnPtr ps r _ => ps.any (unrepresentedIndices w scope) || unrepresentedIndices w scope r
   | _ => false
@@ -762,6 +776,17 @@ def logicalBound (w : World) (d : RDef) (fuel : Nat) : Bool :=
         | some target => logicalBound w target fuel
   | _, _ => false
 
+/-- Whether `name` is an associated type that the trait enclosing node `n`
+declares `Logical` (`type Key: Logical;`), so `Self::Key` names a logical
+type there. -/
+def logicalMember (w : World) (fi : Nat) (n : Nat) (name : String) : Bool :=
+  let f := w.files[fi]!.src
+  (Array.range n).any fun t =>
+    f.kind t == "TraitItem" && n < f.elems[t]!.next &&
+    ((f.child t "ItemList").map fun l => (f.nodes l).any fun c =>
+      f.kind c == "TypeItem" && (f.child c "Ident").map f.text == some name &&
+        hasClass w fi c "Logical").getD false
+
 def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   let tf := w.files[fi]!
   let f := tf.src
@@ -770,10 +795,14 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
   | none => old
   | some g => old.map fun generic =>
     let parameter := (f.nodes g).find? (fun p => f.child p "Ident" == some generic.decl)
+    -- a parameter of a logical type. An associated type (`k: Self::Key`,
+    -- `k: S::Key`) is never a trait, so its parameter is a value of it
     let logical := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
-        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any
-          (fun d => logicalBound w d (w.kinds.size + 1))).getD false
+        ((segments f p).1.back?.bind (fun t => tf.names[t]?)).any fun d =>
+          match d with
+          | .member => true
+          | d => logicalBound w d (w.kinds.size + 1)).getD false
     -- bounded `Closed`: each argument names nothing of its context
     -- (`gen.any.closed`)
     let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
@@ -1631,6 +1660,17 @@ private def unusedReceiverIndices (tf : TFile) (owner : Option Nat) (m : Nat)
       if tf.names[i]? == some (.loc g.decl "generic") || f.kind i == "SelfUpper" then return 0
   return args.size
 
+/-- Whether the type `t` of a named result of the function `n` is a logical
+associated type of the enclosing trait (`k: Self::Key`): a logical result of
+a run-time function (`fn.result.logical`), no part of the value. -/
+def memberResult (w : World) (fi n t : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  !f.has n "Logic" && f.kind t == "PathType" &&
+  (let last := (segments f t).1.back?
+   (last.bind (tf.names[·]?)) == some .member &&
+     last.any fun tok => logicalMember w fi n (f.text tok))
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -1679,7 +1719,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | some r => match f.child r "NamedRet" with
       | some nr =>
         let parts := (f.nodes nr).filterMap fun p =>
-          (f.nodes p).find? (fun c => isType (f.kind c))
+          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult w fi n ·)
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           (mode, ty)
@@ -1876,7 +1916,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
-          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementedTrait, unusedIndices }
+          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementsTrait := iface, implementedTrait, unusedIndices }
           if iface then
             if let some ip := tys[0]? then
               if let some tok := (segments f ip).1.back? then

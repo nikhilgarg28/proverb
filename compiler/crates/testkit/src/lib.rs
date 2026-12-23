@@ -202,8 +202,8 @@ pub fn run_c_with_objects(
         let bin = dir.join("program");
         fs::write(&code, source).map_err(|e| e.to_string())?;
         let mut compiler = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+        compiler.args(proverb_backend_c::COMPILER_FLAGS);
         compiler.args([
-            "-std=c11",
             "-pedantic-errors",
             "-Wall",
             "-Wextra",

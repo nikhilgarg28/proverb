@@ -1,0 +1,73 @@
+// An implementation of a trait that the program does not have. The name of
+// the trait is the one mistake: the members written there keep their types,
+// and a call of one is not a second error (`mod.method.clash`, AGENTS.md
+// "one mistake, one error").
+
+struct Seven { now: u32 }
+
+impl Missing for Seven {
+    fn make(now: u32) -> Seven { Seven { now: now } }
+
+    fn unused(now: u32) -> u32 { 7 }
+
+    fn again(now: u32) -> Seven { Self::make(now) }
+
+    fn get(&self) -> u32 { self.now }
+
+    fn both(&self) -> u32 { 1 }
+
+    fn own(&self) -> bool { true }
+
+    logic fn holds(self: Snap<Self>, at: Nat) -> Prop { at === 7 }
+}
+
+trait Known {
+    fn both(&self) -> u32;
+}
+
+impl Known for Seven {
+    fn both(&self) -> u32 { 2 }
+}
+
+impl Seven {
+    fn own(&self) -> u32 { self.now }
+
+    fn through_self(now: u32) -> Seven { Self::make(now) }
+
+    fn absent_through_self(now: u32) -> u32 { Self::nothing(now) }
+}
+
+struct Pair<T> { first: T }
+
+impl<T> Absent<T> for Pair<T> {
+    fn wrap(first: T) -> Pair<T> { Pair { first: first } }
+}
+
+// typed by the member's written signature
+fn by_path() -> Seven { Seven::make(3) }
+
+fn by_path_with_self(s: &Seven) -> u32 { Seven::get(&s) }
+
+fn by_value(s: &Seven) -> u32 { s.get() }
+
+fn generic() -> Pair<u32> { Pair::wrap(3) }
+
+fn in_a_proposition(s: Snap<Seven>) -> @(Seven::holds(s, 7)) { _ }
+
+// so a wrong use of it is its own error
+fn wrong_result() -> bool { Seven::make(3) }
+
+fn wrong_argument() -> Seven { Seven::make(true) }
+
+// the trait may have a default body for these
+fn absent_by_path() -> u32 { Seven::nothing(3) }
+
+fn absent_by_value(s: &Seven) -> u32 { s.nothing() }
+
+// an ordinary method still comes before a trait's
+fn ordinary_first(s: &Seven) -> u32 { s.own() }
+
+// and two traits that both have the name stay ambiguous
+fn ambiguous_by_value(s: &Seven) -> u32 { s.both() }
+
+fn ambiguous_by_path(s: &Seven) -> u32 { Seven::both(&s) }
