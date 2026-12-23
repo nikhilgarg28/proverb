@@ -4,6 +4,7 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
 use proverb_types::typed_out;
@@ -279,14 +280,17 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
 /// (`core.syntax.decls`). `threads` workers elaborate and check bodies
-/// (0 uses every core). The library does not depend on how many.
+/// (0 uses every core). The library does not depend on how many. The
+/// admitted logic is for [`c::Program::stored_library`].
 pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     threads: usize,
-) -> Result<(c::Program, Env), String> {
-    build_library(st, resolved, checked, threads, false)
+) -> Result<(c::Program, Env, CheckedLogicEnv), String> {
+    let (program, mut env, logic, _) = checked_library(st, resolved, checked, threads)?;
+    env.freeze();
+    Ok((program, env, logic))
 }
 
 /// The checked prefix exported to clients. Keep the original library
@@ -298,16 +302,30 @@ pub fn stored_std_library(
     checked: &proverb_types::Checked,
     threads: usize,
 ) -> Result<(c::Program, Env), String> {
-    build_library(st, resolved, checked, threads, true)
+    let (program, mut env, logic, std) = checked_library(st, resolved, checked, threads)?;
+    // Only erasure reads a library body again.
+    let mut program = program.stored_library(st, logic)?;
+    seal_implementations(resolved, &std, &mut program, &mut env);
+    env.freeze();
+    Ok((program, env))
 }
 
-fn build_library(
+/// The checked library, the view a client extends with its own layer
+/// (`Env::freeze`), the admitted logic and the declarations they came from.
+fn checked_library(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     threads: usize,
-    stored: bool,
-) -> Result<(c::Program, Env), String> {
+) -> Result<
+    (
+        c::Program,
+        Env,
+        CheckedLogicEnv,
+        Vec<proverb_typed::TypedDecl>,
+    ),
+    String,
+> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
@@ -334,24 +352,17 @@ fn build_library(
     })?;
     let mut program = program.after(c::prelude());
     let search = crate::from_typed::FactSearch;
-    c::check::check_and_fill(st, &mut program, &search, None, threads).map_err(|e| {
-        let detail = crate::diagnostics::rejection(&e, &origins, |file| {
-            let f = resolved.world.files.get(file as usize)?;
-            Some((&f.parsed.tree, &f.text))
-        })
-        .map(render)
-        .unwrap_or_else(|_| e.to_string());
-        format!("the standard library does not check: {detail}")
-    })?;
-    // the library's view, which a client extends with its own layer
-    // (`Env::freeze`), as the sysroot's is
-    let mut env = env;
-    if stored {
-        program = program.stored_library(st)?;
-        seal_implementations(resolved, &std, &mut program, &mut env);
-    }
-    env.freeze();
-    Ok((program, env))
+    let logic =
+        c::check::check_and_fill_library(st, &mut program, &search, threads).map_err(|e| {
+            let detail = crate::diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            })
+            .map(render)
+            .unwrap_or_else(|_| e.to_string());
+            format!("the standard library does not check: {detail}")
+        })?;
+    Ok((program, env, logic, std))
 }
 
 /// A replacement library is checked from source. Keep the origins for
