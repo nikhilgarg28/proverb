@@ -1,0 +1,37 @@
+use std::logical::{List, snapshots};
+use std::slice::{binary_search, sort};
+
+pub struct Buf { n: u32 }
+
+// sealed: a stand-in for `Vec::elems`
+pub logic fn elems(_v: Snap<Buf>) -> List<Snap<u32>> { List::Nil }
+
+impl Buf {
+    pub fn all(&self) -> (s: &[u32])
+        gives(@(snapshots<u32>(snap!(s)) === elems(snap!(self))))
+    { loop {} }
+
+    pub fn all_mut(&mut self) -> (s: &mut [u32])
+        gives(
+            @(snapshots<u32>(snap!(s)) === elems(snap!(self))),
+            @(elems(snap!(final!(self))) === snapshots<u32>(snap!(final!(s)))),
+        )
+    { loop {} }
+}
+
+fn find(v: &mut Buf) -> bool {
+    let key = 2u32;
+    {
+        let s = &mut v.all_mut();
+        sort(&mut s);
+    }
+    {
+        let s = &mut v.all_mut();
+        sort(&mut s);
+    }
+    let r = &v.all();
+    let (found, _i) = binary_search(&r, &key);
+    found
+}
+
+fn main() {}

@@ -5980,6 +5980,9 @@ struct Body<'a> {
     /// The locals each hold keeps for itself, a part or the whole: logic
     /// cannot read them until it is released.
     exclusive: BTreeMap<String, Vec<String>>,
+    /// The whole arrays the next call is lent as slices, each a range with
+    /// its element type and length ([`Self::carry`]).
+    views: Vec<(c::Place, c::TmTree, c::TmTree)>,
     /// The locals the latest `value_args` took, for a hold to keep.
     lent: Vec<(t::LocalId, t::Mode)>,
     /// The accessor calls an alias names, each with the depth of the block
@@ -6444,6 +6447,7 @@ impl<'a> Body<'a> {
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
             exclusive: BTreeMap::new(),
+            views: vec![],
             lent: vec![],
             exits: BTreeMap::new(),
             tuples: BTreeSet::new(),
@@ -6766,7 +6770,7 @@ impl<'a> Body<'a> {
             .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs, false)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
-        let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
+        let binds: Vec<_> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
         if gives.release != 0 {
             self.release_counts.insert(x.clone(), gives.release);
@@ -6791,8 +6795,9 @@ impl<'a> Body<'a> {
             f,
             args,
             largs,
-            binds,
+            binds: binds.clone(),
         });
+        self.carry_view(&binds, "");
         self.holds.push(x.clone());
         Ok(c::Place::Loc { x })
     }
@@ -6889,8 +6894,43 @@ impl<'a> Body<'a> {
     fn release_hold(&mut self, x: String) {
         self.hold_entries.remove(&x);
         let count = self.release_counts.get(&x).copied().unwrap_or_default();
-        let binds = (0..count).map(|_| self.fresh("given")).collect();
-        self.push(Frame::Release { x, binds });
+        let binds: Vec<_> = (0..count).map(|_| self.fresh("given")).collect();
+        self.push(Frame::Release {
+            x,
+            binds: binds.clone(),
+        });
+        self.carry_view(&binds, search::VIEW_END);
+    }
+
+    /// A view's contract may equate what the view holds with what its owner
+    /// does: `gives`, at the start of the view or its end. What is known of
+    /// one is restated of the other there ([`search::viewed`]).
+    fn carry_view(&mut self, gives: &[String], end: &str) {
+        use c::tree as tr;
+        for g in gives {
+            let id = self.next_id;
+            self.next_id += 2;
+            let marker = format!("{}{id}.{end}{g}", search::VIEW_FACT);
+            self.known(marker, &tr::c("True", &[]), &tr::c("True.intro", &[]));
+            self.view_fact(id);
+        }
+    }
+
+    /// The `let` of the fact that the marker `id` asks for.
+    fn view_fact(&mut self, id: u32) {
+        let x = self.fresh("view");
+        if self.level > 0 {
+            self.scoped_facts.push((x.clone(), self.level));
+        }
+        let prop = self.id(&c::TmTree::Hole { id: id + 1 });
+        let value = self.id(&c::TmTree::Hole {
+            id: holes::written_proof(id),
+        });
+        self.push(Frame::LetE {
+            x,
+            ty: c::LogicalTy::Ty { r#type: prop },
+            value,
+        });
     }
 
     fn push(&mut self, mut f: Frame) {
@@ -6992,8 +7032,62 @@ impl<'a> Body<'a> {
             }
             self.wrote(x);
         }
+        let views = mem::take(&mut self.views);
+        let lent = match &r {
+            c::RVal::Call { args, binds, .. } if !views.is_empty() => Some((
+                views
+                    .into_iter()
+                    .filter(|(q, _, _)| {
+                        args.iter()
+                            .any(|a| matches!(a, c::Arg::Mut { p } if p == q))
+                    })
+                    .collect::<Vec<_>>(),
+                binds.clone(),
+            )),
+            _ => {
+                self.views = views;
+                None
+            }
+        };
         self.push(Frame::Assign { p, r, value });
+        if let Some((views, gives)) = lent {
+            for (q, elem, n) in views {
+                self.carry(&q, elem, n, &gives);
+            }
+        }
         self.at = value;
+    }
+
+    /// A call was lent the whole array `p` as the range `p[0..n]` by `&mut`.
+    /// What it gives of the slice's final content, restated of what
+    /// `p[..]` reads now: the two are equal by a lemma and not by
+    /// computation, so no later use of `p[..]` would meet the fact. Each is
+    /// a `let` whose proposition and proof are read off the fact
+    /// ([`search::viewed`]); nothing is searched for at the uses.
+    fn carry(&mut self, q: &c::Place, elem: c::TmTree, n: c::TmTree, gives: &[String]) {
+        use c::tree as tr;
+        let c::Place::Range { p, lo, .. } = q else {
+            return;
+        };
+        if !root(p).is_some_and(|x| self.readable(x)) {
+            return;
+        }
+        for g in gives {
+            let (Some(at), Some(lo)) = (self.place_snapshot(p), self.integer_snapshot(lo)) else {
+                return;
+            };
+            let lo = tr::int_model_of(self.tys.env.pointer_width, false, lo);
+            let list = tr::array_list(elem.clone(), n.clone(), at);
+            let taken = tr::apps(tr::c("List.take", &[]), [elem.clone(), n.clone(), list]);
+            let now = tr::apps(tr::c("List.drop", &[]), [elem.clone(), lo, taken]);
+            let id = self.next_id;
+            self.next_id += 2;
+            let ty = tr::list_ty(elem.clone());
+            let same = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), now.clone()]);
+            let marker = format!("{}{id}.{g}", search::VIEW_FACT);
+            self.known(marker, &tr::eq(ty, now.clone(), now), &same);
+            self.view_fact(id);
+        }
     }
 
     /// `p` with the index of its outermost element step read into a fresh
@@ -10545,12 +10639,21 @@ impl<'a> Body<'a> {
                     _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
                 let proof = self.range_length(base, &p, [&lo, &hi], proof);
-                Ok(c::Place::Range {
+                let whole = start.is_none() && end.is_none();
+                let q = c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
                     hi: Box::new(hi),
                     proof,
-                })
+                };
+                if whole
+                    && let t::Ty::Array { elem, len } = self.tys.d.ty(base.ty)
+                    && let Ok(elem) = self.tys.snapshot_type(base.node, *elem)
+                {
+                    let n = logic::len_tm(len, self.tys.env.pointer_width);
+                    self.views.push((q.clone(), elem, n));
+                }
+                Ok(q)
             }
             _ => {
                 let ty = self.ty(e)?;

@@ -201,6 +201,14 @@ pub(super) const END_FACT: &str = "$end.";
 /// for.
 pub(super) const WRITTEN_FACT: &str = "$written.";
 
+/// The marker fact `{VIEW_FACT}{n}.{g}`, an equation of what `a[..]` reads
+/// now with itself, asks for the fact `g` of a call that was lent the whole
+/// array `a` as a slice, restated of `a[..]` ([`viewed`]), at the hole `n`.
+pub(super) const VIEW_FACT: &str = "$viewed.";
+
+/// Before the name in a [`VIEW_FACT`] whose view ends there ([`moved`]).
+pub(super) const VIEW_END: &str = "end.";
+
 /// The written proof a marker names, met at `a` along the rewrites in
 /// force and nothing else: a proof that does not use it is no proof of
 /// what was written.
@@ -225,6 +233,174 @@ fn written(
 fn written_name(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
     let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
     l.iter().find_map(|(y, _)| y.strip_prefix(&marker))
+}
+
+/// The fact a marker of [`VIEW_FACT`] names, of what `a[..]` reads now, and
+/// its proof. The call left `v` in the slice `a[0..n]`, so that reads
+/// `drop 0 (take n (splice old 0 n v))`, which is `v` where `v` has `n`
+/// elements (`List.range_splice`). The callee must state that it kept the
+/// length; `True` where it does not, or where the fact is not about `v`.
+fn viewed(
+    id: u32,
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Option<(c::TmTree, c::TmTree)> {
+    let marker = format!("{VIEW_FACT}{}.", id % super::holes::LIMIT);
+    let (g, now) = l
+        .iter()
+        .find_map(|(y, a)| Some((y.strip_prefix(&marker)?, a)))?;
+    let (g, ends) = match g.strip_prefix(VIEW_END) {
+        Some(g) => (g, true),
+        None => (g, false),
+    };
+    Some(
+        carried(k, st, l, g, now, ends)
+            .unwrap_or_else(|| (c::tree::c("True", &[]), c::tree::c("True.intro", &[]))),
+    )
+}
+
+/// What is known of the content of one end of a view, said of the other:
+/// `g` is the equation an accessor's contract gives, of what the view holds
+/// and what its owner does. The view's side names the newest value: a view that
+/// starts takes what is known of its owner, one that ends hands back what
+/// is known of it. One conjunction of the facts that mention the
+/// other side.
+fn moved(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    g: &str,
+    given: &c::TmTree,
+    ends: bool,
+) -> Option<(c::TmTree, c::TmTree)> {
+    use c::tree as tr;
+    let Some(("Eq", _, args)) = spine(given) else {
+        return None;
+    };
+    let [ty, a, b] = args[..] else { return None };
+    // `snapshots(s)` is a projection the facts of `s` name reduced
+    let (a, b) = (&beta_head(a.clone()), &beta_head(b.clone()));
+    // a slice's content: its list, or that with the proof of its range
+    let list = |t: &c::TmTree| matches!(spine(t), Some(("List", ..)));
+    if !list(ty)
+        && !matches!(spine(ty), Some(("PSigma", _, args)) if args.first().is_some_and(|t| list(t)))
+    {
+        return None;
+    }
+    let newest = |t: &c::TmTree| l.iter().rposition(|(x, _)| t.any_var(&|y| y == x));
+    let h = tr::var(g);
+    let (from, to, same) = if (newest(a) < newest(b)) != ends {
+        (a, b, h)
+    } else {
+        // b = a
+        let motive = tr::eq(ty.clone(), tr::bound(1), super::holes::shift(a, 2));
+        let refl = tr::apps(tr::c("Eq.refl", &[1]), [ty.clone(), a.clone()]);
+        (b, a, forward(ty, a, b, &h, motive, refl))
+    };
+    let mut facts = vec![];
+    for (x, prop) in l {
+        if x == g || x.starts_with(VIEW_FACT) || x.starts_with(END_FACT) {
+            continue;
+        }
+        let Some(prop) = prop_of(st, prop) else {
+            continue;
+        };
+        let mut parts = vec![];
+        split_and(tr::var(x), &prop, &mut parts);
+        for (proof, prop) in parts {
+            let Some(body) = abstract_term(&prop, from, 1) else {
+                continue;
+            };
+            let there = super::holes::instantiate(&abstract_term(&prop, from, 0)?, to);
+            if there == prop {
+                continue;
+            }
+            let proof = forward(ty, from, to, &same, body, proof);
+            facts.extend(restated(k, st, l, there, proof));
+        }
+    }
+    // balanced, since a search splits a fact only a few levels deep
+    while facts.len() > 1 {
+        facts = facts
+            .chunks(2)
+            .map(|c| match c {
+                [(p, x), (q, y)] => (
+                    tr::and_prop(p.clone(), q.clone()),
+                    tr::apps(
+                        tr::c("And.intro", &[]),
+                        [p.clone(), q.clone(), x.clone(), y.clone()],
+                    ),
+                ),
+                _ => c[0].clone(),
+            })
+            .collect();
+    }
+    facts.pop()
+}
+
+/// `prop` by `proof`, where that is one: a proposition can hold proofs
+/// about the old value, which are none about the new, so that such a fact
+/// cannot be restated and stays behind.
+fn restated(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    prop: c::TmTree,
+    proof: c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (at, goal) = (c::tree::id(st, &proof), c::tree::id(st, &prop));
+    k.has_type(st, l, &at, &c::LogicalTy::Ty { r#type: goal })
+        .then_some((prop, proof))
+}
+
+fn carried(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    g: &str,
+    now: &c::LogicalTy,
+    ends: bool,
+) -> Option<(c::TmTree, c::TmTree)> {
+    use c::tree as tr;
+    let given = prop_of(st, c::kernel::lookup(l.iter(), g)?)?;
+    let now = prop_of(st, now)?;
+    if now == tr::c("True", &[]) {
+        return moved(k, st, l, g, &given, ends);
+    }
+    let (list, now) = match spine(&now)? {
+        ("Eq", _, args) => match args[..] {
+            [list, now, _] => (list.clone(), now.clone()),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let (elem, old, n, v) = super::arrays::written_whole(&now)?;
+    let body = abstract_term(&given, &v, 1)?;
+    let prop = super::holes::instantiate(&abstract_term(&given, &v, 0)?, &now);
+    if prop == given {
+        return None;
+    }
+    let nat = || tr::c("Nat", &[]);
+    let fits = tr::eq(nat(), tr::list_len(elem.clone(), v.clone()), n.clone());
+    let fits = tr::id(st, &fits);
+    let fits = solve(k, st, l, &c::LogicalTy::Ty { r#type: fits })?;
+    let (_, had) = super::arrays::array_length(k, st, l, &tr::list_len(elem.clone(), old.clone()))?;
+    let same = tr::apps(
+        tr::c("List.range_splice", &[]),
+        [elem, old, v.clone(), n, had, fits],
+    );
+    // v = now
+    let back = forward(
+        &list,
+        &now,
+        &v,
+        &same,
+        tr::eq(list.clone(), tr::bound(1), super::holes::shift(&now, 2)),
+        tr::apps(tr::c("Eq.refl", &[1]), [list.clone(), now.clone()]),
+    );
+    let proof = forward(&list, &v, &now, &back, body, tr::var(g));
+    restated(k, st, l, prop, proof)
 }
 
 /// What the proof `h` of a `?` says on the path that continues
@@ -413,9 +589,16 @@ impl c::check::Search for ProofSearch {
         l: &[(String, c::LogicalTy)],
         value: &c::Tm,
     ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
+        let all = l;
         let l = visible(l);
         match st.tm_view(*value) {
             View::Hole { id } if super::holes::is_written(id) => {
+                // A view ends with its block, after the block's facts do:
+                // those it hands to its owner are read from all of them.
+                if let Some((prop, proof)) = viewed(id, context.kernel, st, all) {
+                    let proof = c::tree::id(st, &proof);
+                    return Some((c::tree::id(st, &prop), vec![(id, proof)]));
+                }
                 let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
                 let proof = c::tree::id(st, &proof);
                 Some((c::tree::id(st, &prop), vec![(id, proof)]))

@@ -163,6 +163,46 @@ theorem length_range (T : Type) (l : PList T) (lo hi n : Nat)
   have k : length (take hi l) = hi := length_take l hi (Eq.rec (motive := fun m _ => Nat.le hi m) h.right e.symm)
   (length_drop lo (take hi l) (Eq.rec (motive := fun m _ => Nat.le lo m) h.left k.symm)).trans k
 
+/-- `take n l = l` where `l` has `n`. -/
+theorem take_length {T : Type} (l : PList T) : (n : Nat) → length l = n → take n l = l := by
+  induction l with
+  | Nil => intro n _; exact Eq.refl _
+  | Cons x r ih =>
+    intro n h
+    cases n with
+    | zero => exact Nat.noConfusion h
+    | succ j => exact congrArg (PList.Cons x) (ih j (Nat.succ.inj h))
+
+theorem overwrite_after {T : Type} (y : T) (xs : PList T) :
+    (l : PList T) → (i : Nat) →
+      overwrite xs (PList.Cons y l) (Nat.succ i) = PList.Cons y (overwrite xs l i) := by
+  induction xs with
+  | Nil => intro _ _; exact Eq.refl _
+  | Cons x _ ih => intro l i; exact ih (modify l i (fun _ => x)) (Nat.succ i)
+
+theorem overwrite_whole {T : Type} (xs : PList T) :
+    (l : PList T) → length l = length xs → overwrite xs l 0 = xs := by
+  induction xs with
+  | Nil =>
+    intro l h
+    cases l with
+    | Nil => exact Eq.refl _
+    | Cons _ _ => exact Nat.noConfusion h
+  | Cons x r ih =>
+    intro l h
+    cases l with
+    | Nil => exact Nat.noConfusion h
+    | Cons _ t =>
+      exact (overwrite_after x r t 0).trans (congrArg (PList.Cons x) (ih t (Nat.succ.inj h)))
+
+/-- A list written over the whole of another of its length `n` and read
+back is that list: what a call left in a slice of a whole array. -/
+theorem range_splice (T : Type) (l v : PList T) (n : Nat) (h : length l = n) (e : length v = n) :
+    drop 0 (take n (splice l 0 n v)) = v :=
+  have written : splice l 0 n v = v :=
+    (congrArg (fun xs => overwrite xs l 0) (take_length v n e)).trans (overwrite_whole v l (h.trans e.symm))
+  (congrArg (take n) written).trans (take_length v n e)
+
 /-- `i < n` and `length l = n` give `i < length l`: an index in an array's
 bounds is in its list's. -/
 theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n) (e : length l = n) :
@@ -176,6 +216,8 @@ theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n
   "List.splice", splice; "List.splice_keeps", splice_keeps;
   "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le;
   "List.length_take", length_take; "List.length_drop", length_drop; "List.length_range", length_range;
+  "List.take_length", take_length; "List.overwrite_after", overwrite_after; "List.overwrite_whole", overwrite_whole;
+  "List.range_splice", range_splice;
   "List.index_lt", index_lt]
 
 /-- The exported operations and lemmas, each after the library constants
