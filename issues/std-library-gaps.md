@@ -190,3 +190,16 @@ The body of the prelude's `std::ops::unreachable(p: @False) -> !` now compiles
 with callers. An empty proof match checks its subject and supplies a typed
 Core elimination. An unproved call rejects and the proof parameter erases.
 This completes the library definition in item 6.
+
+### 2026-12-23, owner, remainder by one subtraction
+
+`a % m` divides, although one comparison and one subtraction give the same
+result when `a < 2 * m`. Finding that bound at every `%` costs about 15 ms
+of checking each, so the owner chose a function that a program calls where
+it matters: `rem_once` on the unsigned integers, which needs `self < 2 * m`.
+
+Its contract says that the result is below `m` and is `self` or `self - m`,
+which has one solution. It does not say `r === self % m`: that needs
+`k * m <= q * m` for `k <= q`, by recursion on `m`, and a proof by
+recursion on a number does not check today. The contract gains it once one
+does.
