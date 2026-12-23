@@ -111,6 +111,10 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
 
 end SFile
 
+/-- The relations on models that a derive writes, by their language items
+(`gen.derive.model.relations`, `gen.derive.decidable-eq`). -/
+def modelRelations : List String := ["logic.partial_equiv", "logic.equiv", "logic.decidable_eq"]
+
 /-- The byte offsets at which lines start. -/
 def lineStarts (b : ByteArray) : Array Nat := Id.run do
   let mut out := #[0]

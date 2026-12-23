@@ -7,8 +7,11 @@ use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quot
 mod template;
 use template::Declaration;
 
+/// The language item `std::logical::DecidableEq`.
+const DECIDABLE_EQ: &str = "logic.decidable_eq";
+
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
-    ["logic.partial_equiv", "logic.equiv"]
+    ["logic.partial_equiv", "logic.equiv", DECIDABLE_EQ]
         .into_iter()
         .find(|key| w.lang_item(key).is_some_and(|id| w.item(id).name == name))
 }
@@ -16,10 +19,7 @@ fn model_relation(w: &World, name: &str) -> Option<&'static str> {
 pub(super) fn expand(world: &mut World, done: usize) {
     for i in done..world.files.len() {
         let file = &world.files[i];
-        if world.in_std(file.module)
-            || !file.text.contains("derive")
-            || !file.parsed.diags.is_empty()
-        {
+        if !file.text.contains("derive") || !file.parsed.diags.is_empty() {
             continue;
         }
         let text = &file.text;
@@ -161,7 +161,10 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     "the `{}` implementation derived for `{name}`",
                     world.item(id).name
                 );
-                let item = input.expand(relation, &path, &receiver, &path);
+                let item = match relation {
+                    DECIDABLE_EQ => input.decidable_eq(&path, &receiver, None),
+                    _ => input.expand(relation, &path, &receiver, &path),
+                };
                 generate(&mut suffix, item, at, what);
             }
             for (relation, at) in model {
@@ -174,6 +177,15 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     .entry("model")
                     .or_insert_with(|| quote!("use std::logical::ModelOf as" [model_of] ";"));
                 let target = quote!([model_of] "<" [receiver] ">");
+                let what = format!(
+                    "the `{}` implementation derived for the model of `{name}`",
+                    world.item(trait_id).name
+                );
+                if relation == DECIDABLE_EQ {
+                    let item = input.decidable_eq(&path, &target, Some(&model_of));
+                    generate(&mut suffix, item, at, what);
+                    continue;
+                }
                 let bound = if !input.generic() {
                     Tokens::default()
                 } else {
@@ -186,10 +198,6 @@ pub(super) fn expand(world: &mut World, done: usize) {
                     };
                     import(world, id, &prefix, &mut imports)
                 };
-                let what = format!(
-                    "the `{}` implementation derived for the model of `{name}`",
-                    world.item(trait_id).name
-                );
                 let item = input.expand(relation, &path, &target, &bound);
                 generate(&mut suffix, item, at, what);
             }

@@ -77,6 +77,11 @@ const FORMS: &[Form] = &[
         arguments: exprs(1, 1, "the decided proposition"),
     },
     Form {
+        name: "classical",
+        kind: ClassicalExpr,
+        arguments: exprs(1, 1, "the proposition to split on"),
+    },
+    Form {
         name: "cfg",
         kind: CfgExpr,
         arguments: Arguments::Predicate,

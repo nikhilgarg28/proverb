@@ -182,6 +182,8 @@ kinds! {
 
         // items
         Attr,
+        // `decidable(p)` of `#[decidable(p)]`
+        Decidable,
         CfgExpr,
         AttributedForm,
         AbortExpr,
@@ -325,6 +327,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        ClassicalExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,
