@@ -968,7 +968,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                 .flatten()
                 .filter(|(_, w, _, _)| w == text)
                 .collect();
-            if m.child(Kind::Block).is_some() {
+            if !crate::package::open_declaration(m, world.in_std(f.module)) {
                 for &&(file, _, at, _) in &again {
                     out.push(
                         file,
@@ -978,7 +978,7 @@ fn open_members(world: &World, spec: FileId, out: &mut Report) -> Vec<(Span, Str
                             at,
                             "written again here",
                         )
-                        .note("a member the declared `impl` writes with its body is written once, in the spec"),
+                        .note("a member that is complete in the declared `impl` is written once, in the spec"),
                     );
                 }
             } else if again.is_empty() {
@@ -1016,7 +1016,10 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .tree
             .root()
             .children()
-            .filter(|n| crate::package::open_declaration(*n) && !completed.contains(&n.index()))
+            .filter(|n| {
+                crate::package::open_declaration(*n, world.in_std(module))
+                    && !completed.contains(&n.index())
+            })
             .filter_map(|n| {
                 n.child(Kind::Ident)
                     .map(|i| (i.span(), i.text(&f.text).to_string()))
@@ -1113,7 +1116,8 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
             continue;
         }
         let root = world.file(spec).parsed.tree.root();
-        if root.children().any(has_open) || nested_open(world, module) {
+        if root.children().any(|n| has_open(n, world.in_std(module))) || nested_open(world, module)
+        {
             let (name, at) = declared_name(world, declared);
             out.push((declared.0, at, name.to_string()));
         }
@@ -1124,12 +1128,13 @@ pub(crate) fn incomplete_modules(world: &World) -> Vec<(FileId, Span, String)> {
 
 /// Whether a declaration of a spec is open, or is an `impl` with an open
 /// member.
-fn has_open(n: Node<'_>) -> bool {
-    crate::package::open_declaration(n)
+fn has_open(n: Node<'_>, in_std: bool) -> bool {
+    crate::package::open_declaration(n, in_std)
         || n.kind() == Kind::ImplItem
             && n.child(Kind::ItemList).is_some_and(|l| {
-                l.children()
-                    .any(|m| m.kind() == Kind::FnItem && crate::package::open_declaration(m))
+                l.children().any(|m| {
+                    m.kind() == Kind::FnItem && crate::package::open_declaration(m, in_std)
+                })
             })
 }
 
@@ -1141,7 +1146,13 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                 .spec_blocks
                 .get(f)
                 .is_some_and(|b| b.kind == BlockKind::Spec)
-                && world.file(*f).parsed.tree.root().children().any(has_open)
+                && world
+                    .file(*f)
+                    .parsed
+                    .tree
+                    .root()
+                    .children()
+                    .any(|n| has_open(n, world.in_std(child)))
         }) || nested_open(world, child)
     })
 }
