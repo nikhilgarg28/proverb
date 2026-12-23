@@ -721,6 +721,11 @@ impl<'a> Emit<'a> {
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
+            K::AutoExpr => return self.auto(n),
+            K::NamesExpr => t::ExprKind::Builtin {
+                name: "names".into(),
+                args: self.named(n)?,
+            },
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
@@ -899,6 +904,53 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// Spike: `auto!(f, lemma, ..)` is a hole that names the functions
+    /// the strategy may open and the lemmas it may use. A lemma's role is
+    /// `Proof`.
+    pub(super) fn auto(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let mut e = self.hole(n)?;
+        e.kind = t::ExprKind::Builtin {
+            name: "auto".into(),
+            args: self.named(n)?,
+        };
+        Ok(e)
+    }
+
+    /// The functions and lemmas a spike form names.
+    fn named(&mut self, n: Node<'a>) -> R<Vec<t::Expr>> {
+        let ty = self.intern(t::Ty::Prop);
+        let mut args = vec![];
+        for c in n.children().filter(|c| !c.is_token()) {
+            let Some(&f) = (match self.def_of_path(c) {
+                Some(Def::Item(id)) => self.sigs.fn_of_item.get(&id),
+                _ => None,
+            }) else {
+                return unsupported(c, "a name of something other than a logic function");
+            };
+            let sig = &self.sigs.fns[f.0 as usize];
+            let lemma = self.view.kind(sig.ret) == Kind::Proof;
+            let item = self.path(fn_path(self.resolved, self.sigs, f));
+            // as `unfold!` does: Core needs the equation of the function
+            if !lemma && !self.opened_bodies.contains(&item) {
+                self.opened_bodies.push(item);
+            }
+            args.push(t::Expr {
+                node: t::NodeId(c.index()),
+                ty,
+                role: if lemma { t::Role::Proof } else { t::Role::Term },
+                kind: t::ExprKind::FnItem(t::Callee {
+                    item,
+                    outputs: vec![],
+                    types: vec![],
+                    logical: vec![],
+                    impls: vec![],
+                    agree: vec![],
+                }),
+            });
+        }
+        Ok(args)
+    }
+
     pub(super) fn procedure(&self, proc: Node<'a>) -> R<t::Procedure> {
         match proc.text(self.text) {
             "compute" => Ok(t::Procedure::Compute),
@@ -920,9 +972,36 @@ impl<'a> Emit<'a> {
             Some(proc) if proc.kind() == K::ComputeProof => (Some(self.procedure(proc)?), None),
             term => (None, term),
         };
+        // Spike: `prove!(_) by |g: Goal| ..`, at the proposition due here
+        if crate::check::unparen(p).kind() == K::Hole
+            && let Some(by) = explicit.filter(|by| crate::check::is_strategy(*by, self.text))
+        {
+            let mut e = self.hole(n)?;
+            let was = std::mem::replace(&mut self.logic, true);
+            let strategy = self.term(by);
+            self.logic = was;
+            e.kind = t::ExprKind::Builtin {
+                name: "strategy".into(),
+                args: vec![strategy?],
+            };
+            return Ok(e);
+        }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
-        let proof = explicit.map(|proof| self.term(proof));
+        let proof = explicit.map(|by| {
+            let e = self.term(by)?;
+            if !crate::check::is_strategy(by, self.text) {
+                return Ok(e);
+            }
+            Ok(t::Expr {
+                role: t::Role::Proof,
+                kind: t::ExprKind::Builtin {
+                    name: "strategy".into(),
+                    args: vec![e.clone()],
+                },
+                ..e
+            })
+        });
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);

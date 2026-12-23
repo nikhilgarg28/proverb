@@ -1,0 +1,46 @@
+use std::logical::List;
+// ---- the largest value of a slice, and where it is ----
+logic fn nth(ts: List<Nat>, p: Nat, n: Nat) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { t } else { nth(rest, p + 1, n) },
+    }
+}
+logic fn largest(xs: List<Nat>, n: Nat, at: Nat) -> Prop {
+    at < n && forall |k: Nat| k < n ==> nth(xs, 0, k) <= nth(xs, 0, at)
+}
+logic fn keep(xs: List<Nat>, n: Nat, at: Nat, h: @(largest(xs, n, at)), le: @(nth(xs, 0, n) <= nth(xs, 0, at))) -> @(largest(xs, n + 1, at)) {
+    auto!(largest)
+}
+logic fn replace(xs: List<Nat>, n: Nat, at: Nat, h: @(largest(xs, n, at)), lt: @(nth(xs, 0, at) < nth(xs, 0, n))) -> @(largest(xs, n + 1, n)) {
+    auto!(largest)
+}
+fn max_at(items: &[u32], xs: List<Nat>) -> (r: usize)
+    needs(some: @(0 < items.len()), hx: @(forall |k: Nat| k < items.len() ==> items[k] === nth(xs, 0, k)))
+    gives(@(largest(xs, items.len(), r)))
+{
+    let mut i = 1usize;
+    let mut at = 0usize;
+    let mut le: @(i <= items.len() && at < i) = _;
+    let mut h: @(largest(xs, i, at)) = auto!(largest);
+    while i < items.len() {
+        let hi: @(items[i] === nth(xs, 0, i)) = hx(i, _);
+        let ha: @(items[at] === nth(xs, 0, at)) = hx(at, _);
+        let next = i + 1;
+        if items[at] < items[i] {
+            let h1: @(largest(xs, i + 1, i)) = auto!(replace);
+            at = i;
+            i = next;
+            le = _;
+            h = h1;
+        } else {
+            let h1: @(largest(xs, i + 1, at)) = auto!(keep);
+            i = next;
+            le = _;
+            h = h1;
+        }
+    }
+    let done: @(largest(xs, items.len(), at)) = auto!(largest);
+    at
+}
+fn main() {}

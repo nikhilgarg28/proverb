@@ -2403,6 +2403,12 @@ impl<'p> Kernel<'p> {
         self.program.inductives.iter()
     }
 
+    /// Spike: the value of the admitted definition `name`.
+    pub fn value_of(&self, st: &mut Store, name: &str) -> Option<crate::proof_kernel::Term> {
+        self.with_env(st, |env| env.value_of(name).ok_or_else(String::new))
+            .ok()
+    }
+
     /// The implementation-resolution view of this kernel, which needs no
     /// logic environment ([`Impls`]).
     pub(super) fn impls(&self) -> Impls<'p, '_> {

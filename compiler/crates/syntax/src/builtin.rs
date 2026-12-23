@@ -76,6 +76,19 @@ const FORMS: &[Form] = &[
         kind: DecideExpr,
         arguments: exprs(1, 1, "the decided proposition"),
     },
+    // Spike: `auto!(f, lemma, ..)`, a proof found by the strategy that
+    // may open the functions and use the lemmas named here.
+    Form {
+        name: "auto",
+        kind: AutoExpr,
+        arguments: exprs(0, 32, "the functions to open and the lemmas to use"),
+    },
+    // Spike: `names!(f, lemma, ..)`, the names as data for a strategy.
+    Form {
+        name: "names",
+        kind: NamesExpr,
+        arguments: exprs(0, 32, "functions and lemmas"),
+    },
     Form {
         name: "cfg",
         kind: CfgExpr,

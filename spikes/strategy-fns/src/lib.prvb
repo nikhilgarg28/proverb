@@ -1,0 +1,9 @@
+//! Spike: proof strategies that are plain logic fns. See README.md.
+mod strategy;
+
+mod largest;
+mod lists;
+mod position;
+mod resolver;
+mod sorted;
+mod steps;

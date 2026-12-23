@@ -63,6 +63,20 @@ pub(crate) fn text_literal(token: &str) -> bool {
 
 /// Keep the suffix even when the magnitude exceeds u128, so the range
 /// diagnostic can name the written type.
+/// Spike: whether `n` is `|g: Goal| ..`, a strategy, by the name of its
+/// parameter's type.
+pub(crate) fn is_strategy(n: Node<'_>, text: &str) -> bool {
+    n.kind() == K::ClosureExpr
+        && n.child(K::Params).is_some_and(|ps| {
+            ps.children()
+                .filter(|c| c.kind() == K::ClosureParam)
+                .take(1)
+                .flat_map(|p| p.children())
+                .filter(|c| crate::items::is_type_node(c.kind()))
+                .any(|t| t.text(text).trim() == "Goal")
+        })
+}
+
 fn integer_literal(text: &str) -> Option<(Option<u128>, Option<Suffix>)> {
     let s: String = text.chars().filter(|c| *c != '_').collect();
     let (radix, body) = if let Some(r) = s.strip_prefix("0x") {
@@ -5887,15 +5901,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 prop
             }
             // a hole where a proof is expected: the proof is found later
-            K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
+            K::Hole | K::AutoExpr if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
+            // Spike: a list of names, of the type its place expects
+            K::NamesExpr => exp.map_or_else(|| self.unknown(), |e| e.ty),
             // any other hole: what is expected, or a type inference may fix
             // later, as a tuple's proof component in `Some((0, _))`. Nothing
             // is inferred at a join, so a hole that inference does not make
             // a proof is reported when the function is done
             // (`types.tuple.dependent`)
-            K::Hole => {
+            K::Hole | K::AutoExpr => {
                 let ty = match exp {
                     Some(e) => e.ty,
                     None => self.fresh(VarKind::Any),
@@ -5942,7 +5958,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let parts = exprs(n);
                 self.logical(|s| match n.kind() {
                     K::ProveExpr => {
-                        if let Some(p) = parts.first() {
+                        // Spike: `prove!(_) by |g: Goal| ..` proves what is
+                        // due where it stands
+                        let strategy = parts.get(1).is_some_and(|by| is_strategy(*by, s.text));
+                        if let Some(p) = parts.first()
+                            && !(strategy && unparen(*p).kind() == K::Hole)
+                        {
                             let exp = Exp {
                                 ty: prop,
                                 why: s.why(p.span(), Reason::Said("`prove!` proves a proposition")),
@@ -5950,6 +5971,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             s.check(*p, Some(&exp));
                         }
                         if let Some(by) = parts.get(1).filter(|b| b.kind() != K::ComputeProof) {
+                            if is_strategy(*by, s.text) {
+                                s.check(*by, None);
+                                return;
+                            }
                             let exp = Exp {
                                 ty: proof,
                                 why: s.why(by.span(), Reason::Said("`by` gives a proof")),
@@ -13431,7 +13456,7 @@ fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// `e` without the parentheses around it.
-fn unparen(mut e: Node<'_>) -> Node<'_> {
+pub(crate) fn unparen(mut e: Node<'_>) -> Node<'_> {
     while e.kind() == K::ParenExpr
         && let Some(inner) = e.children().find(|c| !c.is_token())
     {

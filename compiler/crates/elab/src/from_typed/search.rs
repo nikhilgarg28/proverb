@@ -178,6 +178,12 @@ impl ProofSearch {
         if super::holes::is_written(id) {
             return written(id, k, st, l, a);
         }
+        if let Some(goal) = auto_request(st, a) {
+            return super::auto::prove(k, st, l, &goal);
+        }
+        if let Some(goal) = prop_of(st, a).filter(super::strategy::requested) {
+            return super::strategy::prove(k, st, l, &goal).ok();
+        }
         let plans = self.plans();
         match super::holes::procedure(id) {
             Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
@@ -190,6 +196,14 @@ impl ProofSearch {
             }),
         }
     }
+}
+
+/// The proposition of `a`, where it is a request for `auto!`.
+fn auto_request(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
+    // An ordinary proposition is told apart by its first binder.
+    let goal = prop_of(st, a)?;
+    super::auto::requested(&goal)?;
+    Some(goal)
 }
 
 pub(super) const END_FACT: &str = "$end.";
@@ -287,6 +301,14 @@ fn solve_id(
     // to automatic search for another proof of the same proposition.
     if super::holes::is_written(id) {
         let proof = written(id, k, st, l, a).ok_or(None)?;
+        return Ok(c::tree::id(st, &proof));
+    }
+    if let Some(goal) = auto_request(st, a) {
+        let proof = super::auto::prove(k, st, l, &goal).ok_or(None)?;
+        return Ok(c::tree::id(st, &proof));
+    }
+    if let Some(goal) = prop_of(st, a).filter(super::strategy::requested) {
+        let proof = super::strategy::prove(k, st, l, &goal).map_err(|_| None)?;
         return Ok(c::tree::id(st, &proof));
     }
     if super::holes::procedure(id).is_none()

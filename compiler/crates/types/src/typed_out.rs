@@ -3716,6 +3716,12 @@ impl<'a> Emit<'a> {
         if n.kind() == K::Hole {
             return self.hole(n);
         }
+        if n.kind() == K::AutoExpr {
+            return self.auto(n);
+        }
+        if n.kind() == K::NamesExpr {
+            return self.term(n);
+        }
         // a proof in a runtime body: its type names its proposition
         if matches!(n.kind(), K::ProveExpr | K::AssumeExpr) {
             return self.prove(n);

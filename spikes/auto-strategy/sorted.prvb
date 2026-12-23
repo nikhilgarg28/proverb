@@ -1,0 +1,77 @@
+use std::logical::List;
+// ---- a sorted list: insertion keeps it sorted and keeps its elements ----
+logic fn has(xs: List<Nat>, y: Nat) -> Prop {
+    match xs {
+        List::Nil => false,
+        List::Cons(x, rest) => x === y || has(rest, y),
+    }
+}
+logic fn at_least(xs: List<Nat>, b: Nat) -> Prop {
+    match xs {
+        List::Nil => true,
+        List::Cons(x, rest) => b <= x && at_least(rest, b),
+    }
+}
+logic fn sorted(xs: List<Nat>) -> Prop {
+    match xs {
+        List::Nil => true,
+        List::Cons(x, rest) => at_least(rest, x) && sorted(rest),
+    }
+}
+logic fn insert(xs: List<Nat>, y: Nat) -> List<Nat> {
+    match xs {
+        List::Nil => List::Cons(y, List::Nil),
+        List::Cons(x, rest) => if decide!(y <= x) {
+            List::Cons(y, List::Cons(x, rest))
+        } else {
+            List::Cons(x, insert(rest, y))
+        },
+    }
+}
+logic fn at_least_less(xs: List<Nat>, a: Nat, b: Nat, h: @(at_least(xs, b)), le: @(a <= b)) -> @(at_least(xs, a)) {
+    match xs {
+        List::Nil => auto!(at_least),
+        List::Cons(_x, rest) => {
+            let ih = at_least_less(rest, a, b, auto!(at_least), le);
+            auto!(at_least)
+        }
+    }
+}
+logic fn at_least_insert(xs: List<Nat>, y: Nat, b: Nat, h: @(at_least(xs, b)), le: @(b <= y)) -> @(at_least(insert(xs, y), b)) {
+    match xs {
+        List::Nil => auto!(at_least, insert),
+        List::Cons(_x, rest) => {
+            let ih = at_least_insert(rest, y, b, auto!(at_least), le);
+            auto!(at_least, insert)
+        }
+    }
+}
+logic fn sorted_insert(xs: List<Nat>, y: Nat, h: @(sorted(xs))) -> @(sorted(insert(xs, y))) {
+    match xs {
+        List::Nil => auto!(sorted, insert, at_least),
+        List::Cons(_x, rest) => {
+            let ih = sorted_insert(rest, y, auto!(sorted));
+            auto!(sorted, insert, at_least, at_least_less, at_least_insert)
+        }
+    }
+}
+logic fn has_insert(xs: List<Nat>, y: Nat) -> @(has(insert(xs, y), y)) {
+    match xs {
+        List::Nil => auto!(has, insert),
+        List::Cons(_x, rest) => {
+            let ih = has_insert(rest, y);
+            auto!(has, insert)
+        }
+    }
+}
+logic fn insert_keeps(xs: List<Nat>, y: Nat, z: Nat, h: @(has(xs, z))) -> @(has(insert(xs, y), z)) {
+    match xs {
+        List::Nil => auto!(has, insert),
+        List::Cons(x, rest) => if decide!(x === z) {
+            auto!(has, insert)
+        } else {
+            let ih = insert_keeps(rest, y, z, auto!(has));
+            auto!(has, insert)
+        },
+    }
+}

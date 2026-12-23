@@ -1,0 +1,49 @@
+use std::logical::List;
+use super::strategy::{Goal, auto, crush};
+
+// ---- the first position of a value in a slice ----
+
+logic fn nth(ts: List<Nat>, p: Nat, n: Nat) -> Nat {
+    match ts {
+        List::Nil => 0,
+        List::Cons(t, rest) => if decide!(p === n) { t } else { nth(rest, p + 1, n) },
+    }
+}
+// `y` is at none of the first `n` positions
+logic fn absent(xs: List<Nat>, y: Nat, n: Nat) -> Prop {
+    forall |k: Nat| k < n ==> nth(xs, 0, k) !== y
+}
+logic fn first(xs: List<Nat>, y: Nat, len: Nat, r: Option<Nat>) -> Prop {
+    match r {
+        None => absent(xs, y, len),
+        Some(j) => j < len && nth(xs, 0, j) === y && absent(xs, y, j),
+    }
+}
+logic fn absent_next(xs: List<Nat>, y: Nat, n: Nat, h: @(absent(xs, y, n)), here: @(nth(xs, 0, n) !== y)) -> @(absent(xs, y, n + 1)) {
+    prove!(_) by |g: Goal| auto(g, names!(absent))
+}
+logic fn here(xs: List<Nat>, y: Nat, len: Nat, n: Nat, h: @(absent(xs, y, n)), lt: @(n < len), is: @(nth(xs, 0, n) === y)) -> @(first(xs, y, len, Some(n))) {
+    prove!(_) by |g: Goal| crush(g, names!(first))
+}
+fn position(items: &[u32], y: u32, xs: List<Nat>) -> (r: Option<usize>)
+    needs(hx: @(forall |k: Nat| k < items.len() ==> items[k] === nth(xs, 0, k)))
+    gives(@(first(xs, y, items.len(), r)))
+{
+    let mut i = 0usize;
+    let mut le: @(i <= items.len()) = _;
+    let mut none: @(absent(xs, y, i)) = prove!(_) by |g: Goal| crush(g, names!(absent));
+    while i < items.len() {
+        let x = items[i];
+        let hi: @(items[i] === nth(xs, 0, i)) = hx(i, _);
+        if x == y {
+            let done = here(xs, y, items.len(), i, none, _, prove!(_) by |g: Goal| crush(g, names!()));
+            return Some(i);
+        }
+        let n1: @(absent(xs, y, i + 1)) = prove!(_) by |g: Goal| auto(g, names!(absent_next));
+        i = i + 1;
+        le = _;
+        none = n1;
+    }
+    let done: @(first(xs, y, items.len(), None)) = prove!(_) by |g: Goal| auto(g, names!(first, absent));
+    None
+}

@@ -302,3 +302,21 @@ fn capture_headers_and_parenthesized_array_pipe_expressions() {
 ",
     );
 }
+
+#[test]
+fn a_strategy_and_the_names_it_may_use() {
+    golden(
+        "logic fn grows(n:Nat)->@(n<next(n)){auto!( next,less )}",
+        "logic fn grows(n: Nat) -> @(n < next(n)) {
+    auto!(next, less)
+}
+",
+    );
+    golden(
+        "logic fn grows(n:Nat)->@(n<next(n)){prove!( _ )by|g:Goal|linear( open(g,names!( next,less )) )}",
+        "logic fn grows(n: Nat) -> @(n < next(n)) {
+    prove!(_) by |g: Goal| linear(open(g, names!(next, less)))
+}
+",
+    );
+}

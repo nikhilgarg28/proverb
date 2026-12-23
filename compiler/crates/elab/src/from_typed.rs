@@ -29,8 +29,11 @@ use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
+mod auto;
 mod binding;
 mod common;
+mod run;
+mod strategy;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -6024,6 +6027,7 @@ impl<'a> Body<'a> {
                 self.next_id += 1;
                 c::TmTree::Hole { id }
             }
+            _ if logic::is_auto(value) => self.logic_term(&proof_by(value, self.f_local_ty(h)))?,
             _ => self.logic_term(value)?,
         };
         let x = self.fresh(&self.local(h));
@@ -11076,6 +11080,13 @@ impl<'a> Body<'a> {
                 this.fact_value(x, tail, written)
             });
         }
+        // `let h: @(P) = auto!(..)` is `prove!(P) by auto!(..)`
+        if logic::is_auto(e)
+            && let Some(ty) = written
+            && ty != e.ty
+        {
+            return self.fact_value(x, &proof_by(e, ty), written);
+        }
         if matches!(e.kind, t::ExprKind::Hole)
             && let Some(ty) = written
             && let t::Ty::Proof(p) = self.tys.d.ty(ty)
@@ -14477,6 +14488,15 @@ fn plain_block(b: &t::Block) -> bool {
         ([], tail) => tail.is_none_or(plain_expr),
         ([t::Stmt::Expr(e)], None) if matches!(e.kind, t::ExprKind::Return(_)) => plain_expr(e),
         _ => false,
+    }
+}
+
+/// `e` as the proof of `ty`: `prove!(P) by e` for a `ty` of `@(P)`.
+fn proof_by(e: &t::Expr, ty: t::TyId) -> t::Expr {
+    t::Expr {
+        ty,
+        kind: t::ExprKind::ByProof(Box::new(e.clone())),
+        ..*e
     }
 }
 

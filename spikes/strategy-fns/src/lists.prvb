@@ -1,0 +1,74 @@
+use std::logical::List;
+use super::strategy::{Goal, crush};
+
+// ---- append, reverse, size and sum ----
+
+logic fn append(xs: List<Nat>, ys: List<Nat>) -> List<Nat> {
+    match xs {
+        List::Nil => ys,
+        List::Cons(x, rest) => List::Cons(x, append(rest, ys)),
+    }
+}
+logic fn size(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(_x, rest) => 1 + size(rest),
+    }
+}
+logic fn sum(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => x + sum(rest),
+    }
+}
+logic fn size_append(xs: List<Nat>, ys: List<Nat>) -> @(size(append(xs, ys)) === size(xs) + size(ys)) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| crush(g, names!(size, append)),
+        List::Cons(_x, rest) => {
+            let ih = size_append(rest, ys);
+            prove!(_) by |g: Goal| crush(g, names!(size, append))
+        }
+    }
+}
+logic fn sum_append(xs: List<Nat>, ys: List<Nat>) -> @(sum(append(xs, ys)) === sum(xs) + sum(ys)) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| crush(g, names!(sum, append)),
+        List::Cons(_x, rest) => {
+            let ih = sum_append(rest, ys);
+            prove!(_) by |g: Goal| crush(g, names!(sum, append))
+        }
+    }
+}
+logic fn rev(xs: List<Nat>) -> List<Nat> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => append(rev(rest), List::Cons(x, List::Nil)),
+    }
+}
+logic fn append_nil(xs: List<Nat>) -> @(append(xs, List::Nil) === xs) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| crush(g, names!(append)),
+        List::Cons(_x, rest) => {
+            let ih = append_nil(rest);
+            prove!(_) by |g: Goal| crush(g, names!(append))
+        }
+    }
+}
+logic fn append_assoc(xs: List<Nat>, ys: List<Nat>, zs: List<Nat>) -> @(append(append(xs, ys), zs) === append(xs, append(ys, zs))) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| crush(g, names!(append)),
+        List::Cons(_x, rest) => {
+            let ih = append_assoc(rest, ys, zs);
+            prove!(_) by |g: Goal| crush(g, names!(append))
+        }
+    }
+}
+logic fn rev_append(xs: List<Nat>, ys: List<Nat>) -> @(rev(append(xs, ys)) === append(rev(ys), rev(xs))) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| crush(g, names!(append, rev, append_nil)),
+        List::Cons(_x, rest) => {
+            let ih = rev_append(rest, ys);
+            prove!(_) by |g: Goal| crush(g, names!(append, rev, append_assoc))
+        }
+    }
+}
