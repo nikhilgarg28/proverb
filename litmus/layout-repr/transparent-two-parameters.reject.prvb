@@ -1,0 +1,11 @@
+//~ question: May a `repr(transparent)` struct have two fields of parameter types, of which one could have no bytes?
+//~ spec: layout.repr.transparent, layout.repr
+//~ rfc: 0111
+
+#[repr(transparent)] //~ error[P0294]: `a` and `b` may both have bytes
+struct Pair<T, U> {
+    a: T,
+    b: U,
+}
+
+fn main() {}

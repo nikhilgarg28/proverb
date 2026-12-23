@@ -1,0 +1,13 @@
+//~ question: Is a number below the surrogates accepted as a `char`?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn letter(n: u32) -> char
+    needs(@(n < 0xD800))
+{
+    transmute<u32, char>(n)
+}
+
+fn main() {}

@@ -5,7 +5,7 @@
 use foundation::mem::{transmute, FromBytes, IntoBytes};
 
 fn cast<A: IntoBytes, B: FromBytes>(a: A) -> B {
-    transmute(a) //~ error[P0312]: cannot prove
+    transmute<A, B>(a) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

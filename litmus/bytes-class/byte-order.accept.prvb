@@ -7,8 +7,8 @@ use foundation::mem::transmute;
 #[cfg(target_endian = "little")]
 fn one() -> u32 {
     let b = [1u8, 0u8, 0u8, 0u8];
-    let n: u32 = transmute(b);
-    let sum = u32::sum_of_bytes(snap!(b));
+    let n = transmute<[u8; 4], u32>(b);
+    let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);
     prove!(n === 1);
     n
 }
@@ -16,8 +16,8 @@ fn one() -> u32 {
 #[cfg(target_endian = "big")]
 fn one() -> u32 {
     let b = [0u8, 0u8, 0u8, 1u8];
-    let n: u32 = transmute(b);
-    let sum = u32::sum_of_bytes(snap!(b));
+    let n = transmute<[u8; 4], u32>(b);
+    let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);
     prove!(n === 1);
     n
 }

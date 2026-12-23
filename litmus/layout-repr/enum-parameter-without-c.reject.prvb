@@ -1,0 +1,11 @@
+//~ question: May an enum with a payload of a parameter type have a `repr` of an integer type without `C`?
+//~ spec: layout.repr
+//~ rfc: 0111
+
+#[repr(u8)] //~ error[P0294]: `Some` has a payload
+enum Slot<T> {
+    None,
+    Some(T),
+}
+
+fn main() {}

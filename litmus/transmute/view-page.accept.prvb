@@ -19,7 +19,7 @@ struct Row {
 }
 
 fn rows(p: &Page) -> &[Row; 256] {
-    view(&p)
+    view<Page, [Row; 256]>(&p)
 }
 
 fn main() {}

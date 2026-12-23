@@ -2,12 +2,14 @@
 //~ spec: transmute.view
 //~ rfc: 0111
 
-use foundation::mem::view_slice;
+use foundation::mem::{layout_size, view_slice};
 
 fn flat(p: &[[u32; 2]]) -> (n: &[u32])
     gives(@(n.len() === 2 * p.len()))
 {
-    view_slice(&p)
+    rewrite layout_size<u32>() => 4;
+    rewrite layout_size<[u32; 2]>() => 8;
+    view_slice<[u32; 2], u32>(&p)
 }
 
 fn main() {}

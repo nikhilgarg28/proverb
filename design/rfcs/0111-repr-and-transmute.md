@@ -18,8 +18,9 @@ the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112 specifies.
 
-Nothing in this RFC has been built or run. Its choices are T1 to T8 in the
-issue, and the text below takes the owner's answer to each. The rules are in
+Nothing in this RFC has been built or run. Its choices are T1 to T9 in the
+issue. The text below takes the owner's answer to T1 to T8, and the recommended
+one to T9, which is open. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -54,11 +55,11 @@ published in a C header.
 struct Header { kind: [u8; 2], len: [u8; 2], id: u32 }
 
 fn read(packet: [u8; 8]) -> Header {
-    transmute(packet)                   // any 8 bytes are a Header, so nothing to write
+    transmute<[u8; 8], Header>(packet)  // any 8 bytes are a Header, so nothing to write
 }
 
 fn write(h: Header) -> [u8; 8] {
-    transmute(h)                        // Header has no padding, so every byte is data
+    transmute<Header, [u8; 8]>(h)       // Header has no padding, so every byte is data
 }
 ```
 
@@ -70,7 +71,7 @@ bytes, so the caller must know something, or ask at run time:
 fn known(n: u8) -> bool
     needs(@(n < 2))
 {
-    transmute(n)
+    transmute<u8, bool>(n)
 }
 
 fn asked(n: u8) -> Option<bool> {
@@ -89,8 +90,8 @@ fn asked(n: u8) -> Option<bool> {
 |---|---|---|
 | `repr(C)` | a struct or a union | C's layout for the target |
 | `repr(transparent)` | a struct | the layout and the calling convention of its one field with bytes |
-| `repr(u8)` and the other integer types | an enum whose variants have no bytes besides the tag | the size, alignment and values of that integer |
-| `repr(C, u8)` and the other integer types | an enum | the tag, then a C union of the variants, each a C struct |
+| `repr(u8)` and the other integer types of at most 64 bits | an enum whose variants have no bytes besides the tag | the size, alignment and values of that integer |
+| `repr(C, u8)` and the others | an enum | the tag, then a C union of the variants, each a C struct |
 | `repr(align(N))`, alone or with `C` | a struct | an alignment of at least `N` |
 
 Logical fields take no space, so they count for none of this:
@@ -138,8 +139,8 @@ with a `repr` always stores the tag, whatever its variants hold. The size of
 whether `T` is a pointer.
 
 **`offset_of!(S, f)`** is the offset of field `f`, a `usize` at run time
-and its number in a proof, for a struct with a fixed layout. On any other
-type it is an error that names `repr(C)`.
+and its number in a proof, for a field with bytes of a struct with a fixed
+layout. On any other type it is an error that names `repr(C)`.
 
 ### An enum's tag (`layout.repr.tag`)
 
@@ -185,12 +186,14 @@ An array has each class its element has. A struct or an enum has one only
 when its declaration derives it. The compiler checks the derive, and no
 implementation can be written by hand:
 
-- the type has a `repr`, or is an `extern struct`;
+- the type has a `repr`, or is an `extern struct`. A struct with `align(N)` alone
+  has at most one field with bytes, since the order of two is not promised;
 - each field has the class, also one with no bytes: a private `struct Token {}`
   that only its module makes must not come out of nothing;
 - there is no logical field, no `Drop`, and the type is not `!Discard`;
 - for `IntoBytes`, there is no padding on the target, and an enum has no
-  payload.
+  payload. A generic struct must have none for any argument, so its fields with
+  bytes all have one type and it has no `align(N)`.
 
 So these have none of the three: a type with no `repr`, a union (its tag is
 logical), a pointer or function pointer or anything holding one, and a
@@ -213,30 +216,41 @@ Each class has logical members, which the type fixes:
 
 ```proverb
 pub trait IntoBytes {
-    logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;             // first byte first
+    logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;              // first byte first
 }
 pub trait TryFromBytes {
-    logic fn valid(b: List<Snap<u8>>) -> Prop;                   // these bytes are a value
-    logic fn value(b: List<Snap<u8>>, h: @(Self::valid(b))) -> Snap<Self>;
+    logic fn valid(b: List<Snap<u8>>) -> Prop;                    // these bytes are a value
+    logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;     // these bytes are the value x
 }
 pub trait FromBytes: TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(len(b) === layout_size<Self>())) -> @(Self::valid(b));
 }
 ```
 
-| Type | `valid(b)` | `value(b)` |
+| Type | `valid(b)`, for a `b` as long as the type | `reads(b, x)` |
 |---|---|---|
-| an integer | the length is its size | the number, in the target's byte order (`from_ne_bytes`) |
-| a float | the length is its size | the float with those bits |
-| `bool` | one byte, 0 or 1 | `false` or `true` |
-| `char` | the four bytes are a Unicode scalar value | that `char` |
-| `[T; N]` | each element's bytes are valid | the array of them |
-| a struct | each field's bytes, at its offset, are valid; padding may be anything | the struct of them |
-| an enum | the tag is a variant's, and that variant's payload is valid | that variant |
+| an integer | always | `x` is the number, in the target's byte order (`from_ne_bytes`) |
+| a float | always | `x` is the float with those bits |
+| `bool` | the byte is 0 or 1 | `x` is `false` or `true` |
+| `char` | the four bytes are a Unicode scalar value | `x` is that `char` |
+| `[T; N]` | each element's bytes are valid | each element is read from its bytes |
+| a struct | each field's bytes, at its offset, are valid; padding may be anything | each field is read from its bytes |
+| an enum | the tag is a variant's, and that variant's payload is valid | `x` is that variant with that payload |
 
-For a type with both `IntoBytes` and `TryFromBytes`, `value(bytes(x)) === x`
-and `bytes(value(b)) === b`. These speak of snapshots, which keep every bit of a
-float. The models of two NaNs are the same.
+`reads` is a relation and not a function from bytes to a value. A logic fn is
+total, and RFC 0112 gives a type over the size limit the layout of a type
+with no bytes, so a function would have to name a value for the empty list
+there. As a relation it holds of every value of such a type, and only the
+law that two values read from the same bytes are equal asks that the type
+fits, as `layout_fits<T>()`.
+
+For a type with both `IntoBytes` and `TryFromBytes`, `x` is read from `bytes(x)`, and
+from no other list. These speak of snapshots, which keep every bit of a float.
+The models of two NaNs are the same.
+
+A hole does not open these members. A program opens one with `unfold!` where
+the fields of the type are visible, or uses the laws in `foundation::mem`, one of
+which says which number an integer's bytes are.
 
 Byte order is a fact about the target, as pointer width is
 (`types.target.proofs`). A proof that `[1, 0, 0, 0]` reads as the `u32` 1
@@ -253,13 +267,17 @@ three classes.
 
 ```proverb
 pub fn transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()), v: @(B::valid(A::bytes(snap!(a)))))
-    gives(@(snap!(b) === B::value(A::bytes(snap!(a)), v)));
+    needs(@(layout_size<A>() === layout_size<B>()), @(B::valid(A::bytes(snap!(a)))))
+    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
 
 pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
     needs(@(layout_size<A>() === layout_size<B>()))
     gives(..);       // `Ok` of the value of the bytes, or `Err(a)` where they are not valid
 ```
+
+A call writes both types, as in `transmute<u32, f32>(n)`. `B` is in the contract
+and in no parameter, and `fn.contract.determined` (RFC 0003) never takes such a
+type from the one a call's context expects. (Choice T9, open.)
 
 `transmute` is the only primitive, and every call owes the same two proofs.
 The result has the bits of `a`: `transmute` of the `u32` 1 is the `f32`
@@ -291,20 +309,19 @@ opens no definition and calls no lemma (`logic.hole.narrow`), so
 `logic.hole.laws` gains two steps. They are of the kind it has: evidence that a type
 has a trait lets the hole use that trait's law.
 
-1. A goal `B::valid(b)`, where `B` has `FromBytes` evidence, holds when
-   `len(b) === layout_size<B>()` does (by `B::any`). For a call of
-   `transmute`, the length follows from the first proof. The evidence may be
-   a bound, so generic code writes nothing either.
-2. A goal `B::valid(A::bytes(n))`, where `A` is an unsigned integer and `B`
-   is `bool`, `char` or an enum whose `repr` is `A`, holds when the
+1. A goal `B::valid(A::bytes(x))`, where `B` has `FromBytes` evidence, holds when
+   the sizes of `A` and `B` are equal (by `B::any`). That is the first proof the call
+   owes. The evidence may be a bound, so generic code writes nothing either.
+2. The same goal, where `B` is `bool`, `char` or an enum whose `repr` is an integer
+   type alone, and `A` is the integer type of its tag, holds when the
    condition on the number does: `n < 2` for `bool`, and `n === 1 ||
-   n === 4 || n === 5` for `Kind` above. The derive defines the condition
-   and proves the law.
+   4 <= n && n <= 5` for `Kind` above. The derive writes the condition, with one
+   part for each run of tags, and proves the law.
 
 ```proverb
-let x: f32 = transmute(n);                          // step 1
-let k: Kind = transmute(4u8);                       // step 2, then `compute`
-fn known(n: u8) -> bool needs(@(n < 2)) { transmute(n) }    // step 2, then the fact
+let x = transmute<u32, f32>(n);                     // step 1
+let k = transmute<u8, Kind>(4);                     // step 2, then `compute`
+fn known(n: u8) -> bool needs(@(n < 2)) { transmute<u8, bool>(n) }    // step 2, then the fact
 ```
 
 Both meet the two conditions of RFC 0104: the goal says which law, and what
@@ -334,6 +351,12 @@ not be data. When the loan ends, `a` holds the value of the bytes left in
 the size of `B` divides the size of `A`. Any bytes must be a value of `B`
 there, so that no proof speaks of every element of a slice.
 
+The machine model keeps, beside the bytes of memory, a record of the logical
+part of each stored value, and a load needs a record of its type
+(`mach.model`). A type with a class has no logical part, so the RFC amends that
+rule: no operation needs a record of such a type. That is what lets a place
+stored at one type be read at another, and back after a write.
+
 The alignment is compared between types, because no proof can speak of a
 borrow's address (`mem.no-local-ptr`). A buffer that will be viewed as
 aligned data says so in its type:
@@ -343,7 +366,7 @@ aligned data says so in its type:
 #[derive(FromBytes, IntoBytes)]
 struct Page { bytes: [u8; 4096] }
 
-fn rows(p: &Page) -> &[Row; 256] { view(&p) }          // Row: 16 bytes, alignment 8
+fn rows(p: &Page) -> &[Row; 256] { view<Page, [Row; 256]>(&p) }          // Row: 16 bytes, alignment 8
 ```
 
 A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
@@ -383,7 +406,7 @@ let n = u32::from_be_bytes(r.count);
 | Trusted | Checked by |
 |---|---|
 | The layout rule, now with `repr`, that both proofs and backends use | one definition in Lean, compared with each backend's layout on every target; the C backend asserts the size, alignment and offsets of every type it lays out |
-| `bytes`, `valid` and `value` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
+| `bytes`, `valid` and `reads` for the scalars | the round-trip laws in Lean; runs on a little-endian and a big-endian target |
 | `transmute` | one Lean theorem: when `valid` holds of the source's bytes, `decode` of `encode` (`mach.value`) is defined and is the value stated |
 | `view`, `view_mut`, `try_view` and their slice forms | the same theorem at a borrowed place |
 
@@ -393,7 +416,7 @@ those of their parts, and their laws are proved, not assumed.
 ### Compile time
 
 A derive is one pass over the declaration's fields, done once per type. A
-layout is computed once per type and target. `bytes`, `valid` and `value`
+layout is computed once per type and target. `bytes`, `valid` and `reads`
 are sealed logic fns, generated only when a proof names them, so a call of
 `transmute` to a `FromBytes` type costs one comparison of two numbers and one
 lookup of the trait. That is an expectation and has not been measured. A
@@ -404,31 +427,40 @@ by byte unless it asks to.
 
 | Rule | Examples |
 |---|---|
-| `layout.repr` | `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb` |
-| `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb` |
-| `layout.repr.transparent` | `litmus/layout-repr/transparent-generic.accept.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb` |
-| `layout.repr.tag` | `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb`, `litmus/layout-repr/enum-tag-out-of-range.reject.prvb`, `litmus/layout-repr/enum-tag-repeated.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-tag-without-repr.reject.prvb`, `litmus/transmute/enum-tag.accept.prvb` |
-| `layout.repr.align` | `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
-| `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `layout.repr` | `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-parameter-without-c.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-without-variants.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb` |
+| `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb` |
+| `layout.repr.transparent` | `litmus/layout-repr/transparent-generic.accept.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb` |
+| `layout.repr.tag` | `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb`, `litmus/layout-repr/enum-tag-out-of-range.reject.prvb`, `litmus/layout-repr/enum-tag-repeated.reject.prvb`, `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-tag-without-repr.reject.prvb`, `litmus/layout-repr/union-tag.reject.prvb`, `litmus/transmute/enum-signed-tag.accept.prvb`, `litmus/transmute/enum-tag.accept.prvb` |
+| `layout.repr.align` | `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
+| `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
-| `bytes.class.derive` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/token-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb` |
-| `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb` |
+| `bytes.class.derive` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/token-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb` |
+| `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/enum-value.accept.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
-| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb` |
+| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/enum-value.accept.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/types-not-written.reject.prvb` |
 | `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
-| `transmute.proof` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/enum-not-a-tag.reject.prvb`, `litmus/transmute/enum-tag.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
+| `transmute.proof` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/char-known.accept.prvb`, `litmus/transmute/char-surrogate.reject.prvb`, `litmus/transmute/enum-not-a-tag.reject.prvb`, `litmus/transmute/enum-signed-tag.accept.prvb`, `litmus/transmute/enum-tag.accept.prvb`, `litmus/transmute/enum-tags-in-a-row.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/signed-to-bool.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 | `transmute.view` | `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
 | `transmute.view.mut` | `litmus/transmute/view-mut-bool.reject.prvb`, `litmus/transmute/view-mut-row.accept.prvb` |
 | `transmute.view.try` | `litmus/transmute/view-try-none.reject.prvb`, `litmus/transmute/view-try.accept.prvb` |
 | `types.struct` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `types.array` | `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
 | `syntax.attr` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/packed.reject.prvb` |
 | `syntax.data` | `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/enum-tag-without-repr.reject.prvb` |
+| `builtin.syntax` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
+| `const.expr` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb` |
+| `ops.no-reinterpret` | `litmus/transmute/view-page.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
+| `mem.retype` | `litmus/transmute/view-page.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb` |
+| `trust.base` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
+| `mod.std.trusted` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
 | `trust.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `mem.layout` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-offset-is-padded.reject.prvb` |
+| `mach.model` | `litmus/transmute/view-mut-row.accept.prvb`, `litmus/transmute/view-mut-bool.reject.prvb` |
 | `mach.value` | `litmus/transmute/packet.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb` |
 | `mach.value.size` | `litmus/layout-repr/enum-tag-sizes.accept.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb` |
 | `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
 | `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
+| `logic.unfold.lookup` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 | `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
 ## Interactions
@@ -482,7 +514,8 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-None. T1 to T8 are settled in [the issue](../../issues/repr-and-transmute.md).
+T9, whether a call writes both types, is open in
+[the issue](../../issues/repr-and-transmute.md). T1 to T8 are settled.
 The build, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
@@ -493,10 +526,12 @@ The build, in order:
 3. The C backend's portable `u128` in the target's byte order, then the
    three classes, their derives and their logical members, with the
    round-trip laws proved in Lean.
-4. `transmute` in Core and the backends, the two steps of a hole on top of RFC
+4. The size of `Self` in a trait's logic fn, which the build of RFC 0112 refuses
+   today (P0300), and indexing a snapshot of an array.
+5. `transmute` in Core and the backends, the two steps of a hole on top of RFC
    0104's build (PR 518), and `try_transmute`. The check of std is timed
    before and after the steps.
-5. The views.
+6. The views, with the change to `mach.model` in the Lean machine model first.
 
 It needs the computed sizes of RFC 0112. The branch that builds them has
 `std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's

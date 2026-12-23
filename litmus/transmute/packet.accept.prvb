@@ -13,11 +13,11 @@ struct Header {
 }
 
 fn read(packet: [u8; 8]) -> Header {
-    transmute(packet)
+    transmute<[u8; 8], Header>(packet)
 }
 
 fn write(h: Header) -> [u8; 8] {
-    transmute(h)
+    transmute<Header, [u8; 8]>(h)
 }
 
 fn main() {}

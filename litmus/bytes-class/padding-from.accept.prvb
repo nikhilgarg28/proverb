@@ -12,7 +12,7 @@ struct Gap {
 }
 
 fn read(p: [u8; 8]) -> Gap {
-    transmute(p) // the three bytes after `a` may be anything
+    transmute<[u8; 8], Gap>(p) // the three bytes after `a` may be anything
 }
 
 fn main() {}

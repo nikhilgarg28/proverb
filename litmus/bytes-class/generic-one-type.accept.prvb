@@ -12,7 +12,7 @@ struct Pair<T: IntoBytes> {
 }
 
 fn write(p: Pair<u16>) -> [u8; 4] {
-    transmute(p)
+    transmute<Pair<u16>, [u8; 4]>(p)
 }
 
 fn main() {}

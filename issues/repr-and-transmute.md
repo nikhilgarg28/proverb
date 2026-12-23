@@ -21,6 +21,7 @@ these choices.
 | T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
+| T9 | Whether a call of `transmute` writes both types | Yes: `transmute<u32, f32>(n)` | open |
 
 ## What earlier decisions settle
 
@@ -83,9 +84,26 @@ closed list of steps in RFC 0104, accepted the same day.
   which that list already names. The thread that builds RFC 0104 agreed.
 - With T7 the owner was shown `prove!(n === 1)` directly after a `transmute` from
   `[1, 0, 0, 0]`. A hole opens no definition, so it needs one line before it
-  that names the law `u32::sum_of_bytes`. The text of `bytes.order` has that line.
+  that names the law `u32::sum_of_bytes`. The text of `bytes.order` has that line, and
+  the owner was told.
 - `view_slice` needs any bytes to be a value of the target, so that no proof
   speaks of every element.
 - `view_all(&mut p)[0].kind = 7`, a write through an index of an accessor's result,
   makes the compiler of PR 463 emit core that its checker refuses (P0907,
   `core.check.clear`). With `let rows = &mut view_all(&mut p);` first, it checks.
+
+### 2026-12-23, a review in a fresh session
+25 findings, all answered in the text. The ones that changed a rule:
+- For a type over the size limit of RFC 0112, whose size in a proof is 0, the
+  laws of `bytes.value` proved `False`. `value`, a function from bytes to a value, is now
+  the relation `reads`, and equality of two values read from the same bytes asks for
+  `layout_fits<T>()`.
+- A generic struct with `align(N)`, or with fields of several types, could get
+  `IntoBytes` with padding for some argument. It is now refused.
+- `offset_of!` could exceed `usize` in a proof. It is 0 for a struct over the limit.
+- `fn.contract.determined` (RFC 0003) refuses a call that leaves out the target
+  type. This is T9. The examples write both types.
+- `mach.model` faulted on a load through a view, for want of a record of its type. It
+  is amended for types with a class, which have no logical part.
+- The condition of a hole's second step was `n === 0 || n === 1 || n === 2` for three tags in a
+  row, which `n < 3` does not prove. It is now stated by runs of tags.

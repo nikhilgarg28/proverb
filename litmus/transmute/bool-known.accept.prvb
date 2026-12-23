@@ -7,7 +7,7 @@ use foundation::mem::transmute;
 fn flag(n: u8) -> bool
     needs(@(n < 2))
 {
-    transmute(n)
+    transmute<u8, bool>(n)
 }
 
 fn main() {}

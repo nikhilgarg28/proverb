@@ -3,11 +3,11 @@
 //~ rfc: 0111
 
 use foundation::logical::Snap;
-use foundation::mem::{bytes_valid, value_of_bytes, IntoBytes, TryFromBytes};
+use foundation::mem::{layout_fits, reads_bytes, reads_one, IntoBytes, TryFromBytes};
 
-logic fn back<T: IntoBytes + TryFromBytes>(x: Snap<T>)
-    -> @(T::value(T::bytes(x), bytes_valid<T>(x)) === x) {
-    value_of_bytes<T>(x, bytes_valid<T>(x))
+logic fn back<T: IntoBytes + TryFromBytes>(x: Snap<T>, y: Snap<T>,
+        r: @(T::reads(T::bytes(x), y)), f: @(layout_fits<T>())) -> @(y === x) {
+    reads_one<T>(T::bytes(x), y, x, r, reads_bytes<T>(x), f)
 }
 
 fn main() {}

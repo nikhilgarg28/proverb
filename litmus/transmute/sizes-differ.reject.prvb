@@ -5,7 +5,7 @@
 use foundation::mem::transmute;
 
 fn widen(b: [u8; 4]) -> u64 {
-    transmute(b) //~ error[P0312]: 4 bytes
+    transmute<[u8; 4], u64>(b) //~ error[P0312]: 4 bytes
 }
 
 fn main() {}

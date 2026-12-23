@@ -1,0 +1,18 @@
+//~ question: Does a proof know the size of a `repr(C)` union?
+//~ spec: layout.repr.c, layout.repr
+//~ rfc: 0111
+
+use foundation::mem::{layout_align, layout_size};
+
+#[repr(C)]
+union Word {
+    Number(u32),
+    Bytes([u8; 6]),
+}
+
+// both at 0, and 6 bytes rounded up to the alignment 4
+logic fn size() -> @(layout_size<Word>() === 8 && layout_align<Word>() === 4) {
+    _
+}
+
+fn main() {}

@@ -12,7 +12,7 @@ enum Kind {
 }
 
 fn neither() -> Kind {
-    transmute(2u8) //~ error[P0312]: cannot prove
+    transmute<u8, Kind>(2) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

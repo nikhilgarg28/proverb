@@ -5,7 +5,7 @@
 use foundation::mem::view;
 
 fn words(b: &[u8; 16]) -> &[u64; 2] {
-    view(&b) //~ error[P0312]: alignment
+    view<[u8; 16], [u64; 2]>(&b) //~ error[P0312]: alignment
 }
 
 fn main() {}

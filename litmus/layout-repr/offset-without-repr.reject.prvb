@@ -2,8 +2,6 @@
 //~ spec: layout.offset, layout.repr
 //~ rfc: 0111
 
-use foundation::mem::offset_of;
-
 struct Row {
     flag: u8,
     count: u32,

@@ -11,7 +11,7 @@ struct File {
 }
 
 fn forge(n: i32) -> File {
-    transmute(n) //~ error[P0225]: `File`
+    transmute<i32, File>(n) //~ error[P0225]: `File`
 }
 
 fn main() {}

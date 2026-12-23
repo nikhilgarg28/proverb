@@ -7,7 +7,7 @@ use foundation::mem::{layout_size, transmute, TryFromBytes};
 fn read<B: TryFromBytes>(p: [u8; 8]) -> B
     needs(@(layout_size<B>() === 8))
 {
-    transmute(p) //~ error[P0312]: cannot prove
+    transmute<[u8; 8], B>(p) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

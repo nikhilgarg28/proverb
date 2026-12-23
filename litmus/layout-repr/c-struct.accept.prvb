@@ -2,7 +2,7 @@
 //~ spec: layout.repr, layout.repr.c, layout.offset
 //~ rfc: 0111
 
-use foundation::mem::{layout_size, offset_of};
+use foundation::mem::layout_size;
 
 #[repr(C)]
 struct Row {

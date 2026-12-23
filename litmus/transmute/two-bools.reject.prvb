@@ -14,7 +14,7 @@ struct Two {
 fn both(p: [u8; 2]) -> Two
     needs(@(p[0] < 2 && p[1] < 2))
 {
-    transmute(p) //~ error[P0312]: cannot prove
+    transmute<[u8; 2], Two>(p) //~ error[P0312]: cannot prove
 }
 
 fn main() {}
