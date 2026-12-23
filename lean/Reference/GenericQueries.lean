@@ -183,6 +183,11 @@ private def implementationHead (w : World) (gs : Array Generic) (app : TraitAppl
   return {name := traitName app.key, receiver := .apply (dataName key) types.toList indices.toList
           types := ← app.arguments.toList.mapM (encode false)}
 
+/-- What a query says where it needs an implementation with a `where`
+clause, or with a parameter that only a binding fixes: such a query is
+answered by the search with a count instead (`Founded.search`). -/
+def implementationRequirements : String := "unrepresented implementation requirements"
+
 private def readTrait (w : World) (key : String) : Build Unit := do
   let some (fi,n) := w.locate key | throw "trait declaration is unavailable"
   let tf := w.files[fi]!
@@ -240,7 +245,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     let f := w.files[source]!.src
     let ts := (f.nodes n).filter (fun c => isType (f.kind c))
     let some path := ts[0]? | continue
-    if (f.child n "WhereClause").isSome || (f.child path "ValueArgs").isSome then throw "unrepresented implementation requirements"
+    if (f.child n "WhereClause").isSome || (f.child path "ValueArgs").isSome then throw implementationRequirements
     let gs := genericsOf w source n
     let (ps,indices) ← binders w source gs
     let sc : TyScope := {file := source,generics := gs,selfTy := none}
@@ -254,6 +259,10 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
     let app : TraitApplication := {key,receiver,arguments}
     let sc := {sc with selfTy := some receiver,traitContext := some app}
+    let named := (receiver :: arguments.toList).flatMap parameterNames
+    if (declarationEqualities w sc n).any fun e =>
+        match e.value with | .param i => !named.contains i | _ => false then
+      throw implementationRequirements
     let head ← implementationHead w gs app
     let requirements ← genericBounds w sc false
     let mut definitions :=  []
@@ -561,7 +570,9 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
 /-- Only overlapping heads need selection beyond inherited evidence. -/
 def qualifiedEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (goal : TraitApplication) (selectImpl : Bool) : Bool := Id.run do
-  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal]
+    -- a query it can't represent still has what the bounds require
+    | return (methodBounds w scope declared).toOption.any (·.contains goal)
   if selectImpl then return (Proverb.Generics.evidence program s goal).isOk
   return Proverb.Generics.boundEvidence program s goal
 

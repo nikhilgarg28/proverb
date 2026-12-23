@@ -1504,6 +1504,15 @@ def boundApplication (w : World) (sc : TyScope) (receiver : Ty) (b : Nat) : Opti
   guard (w.kinds[key]? == some "TraitItem")
   return { key, receiver, arguments := readTraitArguments w sc key (argNodes f args) receiver }
 
+/-- The type parameters a type names. -/
+partial def parameterNames : Ty → List Nat
+  | .param i => [i]
+  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.flatMap parameterNames
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => parameterNames e
+  | .arrow a b => parameterNames a ++ parameterNames b
+  | .fnPtr ps r _ => ps.flatMap parameterNames ++ parameterNames r
+  | _ => []
+
 /-- The trait bounds of a declaration: its generic parameters' bounds, then
 the predicates of its `where` clause, whatever their receiver
 (`gen.trait.assoc-bound`). -/

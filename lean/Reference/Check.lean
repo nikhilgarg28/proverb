@@ -357,7 +357,14 @@ partial def projectionsResolved (t : Ty) : B Ty := do
   if (cx.w.files[cx.sig.file]!.src.child cx.sig.node "WhereClause").isSome then return t
   match Queries.normalize cx.w (← scope) (← bounds) t with
   | .ok r => return equalitiesApplied (← equalities) r
-  | .error _ => return directProjection cx.w cx.sig 65 t
+  | .error _ =>
+    let t := directProjection cx.w cx.sig 65 t
+    -- the value a generic implementation gives, where the query could not
+    -- represent every implementation
+    if let .assoc key member [receiver] := t then
+      if (← scope).generics.all (·.kind == .type) then
+        return (cx.project (← bounds) key member receiver).getD t
+    return t
 end
 
 /-- Whether two types agree, binding variables so that they do. A type
@@ -4812,10 +4819,20 @@ partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
       let pattern := j.application.receiver :: j.application.arguments.toList
       let some sub := (pattern.zip actual).foldlM (fun sub (p, a) => matchTy p a sub)
           (Array.replicate j.generics.size none) | continue
-      let args := sub.map (·.getD .unknown)
+      let mut sub := sub
       let sc : TyScope := {file := j.file, generics := j.generics, selfTy := some j.application.receiver,
                            traitContext := some j.application}
-      for e in declarationEqualities w sc j.node do
+      let bindings := declarationEqualities w sc j.node
+      -- a parameter the head doesn't name is what the first binding that
+      -- can fix it says (`core.check.impl.founded`)
+      for _ in bindings do
+        for e in bindings do
+          let .param p := e.value | continue
+          if sub[p]? == some none &&
+              (parameterNames e.projection).all (fun q => (sub[q]?.join).isSome) then
+            sub := sub.set! p (some (← resolvedType (e.projection.subst (sub.map (·.getD .unknown)))))
+      let args := sub.map (·.getD .unknown)
+      for e in bindings do
         let p ← resolvedType (e.projection.subst args)
         let v ← resolvedType (e.value.subst args)
         if !(← unify p v) then return false
@@ -4941,20 +4958,11 @@ partial def namesAssociated : Ty → Bool
   | .fnPtr ps r _ => ps.any namesAssociated || namesAssociated r
   | _ => false
 
-/-- The type parameters a type names. -/
-partial def names : Ty → List Nat
-  | .param i => [i]
-  | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.flatMap names
-  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => names e
-  | .arrow a b => names a ++ names b
-  | .fnPtr ps r _ => ps.flatMap names ++ names r
-  | _ => []
-
 /-- A bound is projected if it names an associated type, or a parameter
 that only a binding fixes (`core.check.impl.founded`). -/
 def projectedBound (fixed : Array (Nat × Ty)) (b : TraitApplication) : Bool :=
   (b.receiver :: b.arguments.toList).any fun t =>
-    namesAssociated t || (names t).any fun i => fixed.any (·.1 == i)
+    namesAssociated t || (parameterNames t).any fun i => fixed.any (·.1 == i)
 
 def substApp (args : Array Ty) (a : TraitApplication) : TraitApplication :=
   {a with receiver := a.receiver.subst args, arguments := a.arguments.map (·.subst args)}
@@ -5090,8 +5098,7 @@ def project (w : World) (tb : Tables) (sc : TyScope) (s : FnSig)
   for ix in tb.byTrait.getD key #[] do
     let inst := w.instances[ix]!
     if !inst.application.arguments.isEmpty then continue
-    let some sub := matchTy inst.application.receiver receiver (Array.replicate inst.generics.size none) | continue
-    let some args := sub.mapM id | continue
+    let some args := instanceArguments w tb s 129 ix [receiver] | continue
     if !classes inst args || !tb.bounds[ix]!.all (fun b =>
         holdsWith classes w tb s assumed (substApp args b)) then continue
     if found.isSome then return ← none
@@ -5224,12 +5231,21 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       unless hasEvidence do
         report (if f.isToken n || f.kind n == "BinExpr" then "P0206" else "P0225") n
       continue
-    match Queries.callRequirements w (← scope) (← bounds) callee actual with
+    let required := callee.bounds.map (Founded.substApp actual)
+    let mut verdict := Queries.callRequirements w (← scope) (← bounds) callee actual
+    if let .error reason := verdict then
+      if reason == Queries.implementationRequirements then
+        let available := Founded.assume w tb s (← bounds).toList #[]
+        let classes := Queries.instanceClasses w (← scope) (← bounds)
+        let answers := required.map (Founded.answer classes w tb s available)
+        if answers.contains none then
+          report "P0288" n
+          continue
+        verdict := .ok ((answers.toList.findIdx? (· == some false)).map .bound)
+    match verdict with
     | .ok (some _) => report "P0225" n
     | .ok none =>
       -- what the bounds of the implementations it uses fix holds
-      let required := callee.bounds.map fun b =>
-        {b with receiver := b.receiver.subst actual, arguments := b.arguments.map (·.subst actual)}
       if w.implEqualities then
         for b in required do
           if !(← implEqualitiesHold b 16) then report "P0225" n
