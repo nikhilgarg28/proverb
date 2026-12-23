@@ -1,6 +1,6 @@
 # RFC 0101: Proof strategies are logic fns
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-strategies.md
 - **Supersedes:** none
 

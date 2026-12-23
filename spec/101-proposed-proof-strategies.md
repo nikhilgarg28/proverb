@@ -1,7 +1,7 @@
 # 101. Proposed: proof strategies (RFC 0101)
 
 **Every rule in this chapter is proposed by
-[RFC 0101](../design/rfcs/0101-proof-strategies.md), a draft. None is
+[RFC 0101](../design/rfcs/0101-proof-strategies.md), proposed. None is
 accepted or implemented.** If it is accepted, these rules join chapter 5
 after `logic.prove`, and the amendments at the end are made. The
 rules follow the options that the owner chose on
