@@ -167,22 +167,15 @@ mod tests {
 
     #[test]
     fn replay_uses_the_current_certificate_builder_for_weights_and_cuts() {
-        use super::super::{Fact, apps, konst, num, one_case, var};
-        let twice = apps(konst("Nat.mul"), [num(2), var("x")]);
+        use super::super::written::*;
+        let st = &mut proverb_core::chapter13::new_store();
         for (lhs, rhs, upper) in [
-            (
-                apps(konst("Nat.add"), [twice.clone(), var("y")]),
-                num(3),
-                var("x"),
-            ),
-            (twice.clone(), num(5), twice),
+            (add(twice(var("x")), var("y")), nat(3), var("x")),
+            (twice(var("x")), nat(5), twice(var("x"))),
         ] {
-            let facts = vec![
-                Fact::Le(lhs, num(5), var("a")),
-                Fact::Le(rhs, upper, var("b")),
-            ];
+            let facts = [fact(st, &lhs, &nat(5), "a"), fact(st, &rhs, &upper, "b")];
             let plans = Plans::new(Broken::default());
-            let solve = |store| one_case(facts.clone(), &mut 0, store, true).unwrap();
+            let mut solve = |plans| one_case(st, &facts, plans, true);
             let expected = solve(None);
             assert_eq!(solve(Some(&plans)), expected);
             assert_eq!(plans.take_counts(), (0, 1));

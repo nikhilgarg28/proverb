@@ -31,65 +31,6 @@ pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
     Some(c::tree::tree(st, proof))
 }
 
-// What `linear` asks of the search, until it works on the store's terms.
-
-#[cfg(test)]
-pub(super) fn has_type(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-    a: &c::LogicalTy,
-) -> bool {
-    let t = c::tree::id(st, t);
-    search::has_type(k, st, l, t, a)
-}
-
-pub(super) fn same(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-    u: &c::TmTree,
-) -> bool {
-    let (t, u) = (c::tree::id(st, t), c::tree::id(st, u));
-    search::same(k, st, l, t, u)
-}
-
-pub(super) fn reduce_head(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    t: &c::TmTree,
-) -> Option<c::TmTree> {
-    let t = c::tree::id(st, t);
-    let r = search::reduce_head(k, st, l, t)?;
-    Some(c::tree::tree(st, r))
-}
-
-pub(super) fn facts_in_scope(
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> Vec<(c::TmTree, c::TmTree)> {
-    let facts = search::facts_in_scope(st, l);
-    facts
-        .into_iter()
-        .map(|(p, t)| (c::tree::tree(st, p), c::tree::tree(st, t)))
-        .collect()
-}
-
-pub(super) fn order_le(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    x: &c::TmTree,
-    y: &c::TmTree,
-) -> Option<c::TmTree> {
-    let (x, y) = (c::tree::id(st, x), c::tree::id(st, y));
-    let p = search::order_le(k, st, l, x, y)?;
-    Some(c::tree::tree(st, p))
-}
-
 /// `(fun x => b) a ..` with its head redexes reduced.
 pub(super) fn beta_head(t: c::TmTree) -> c::TmTree {
     let mut t = t;
