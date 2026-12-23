@@ -70,7 +70,7 @@ machine/grant-read-write.accept.prvb: P0103 New alloc init take free
 machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
 machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
 machine/heap-cycle.accept.prvb: P0103 New alloc init take free
-machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
+machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant halves take whole free
 machine/offset-in-run.accept.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of within layout_size run_within Claim a valid offset
 machine/offset-past-run.reject.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of Claim a offset
 machine/read-after-take.reject.prvb: P0103 New alloc init take free
