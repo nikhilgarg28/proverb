@@ -765,7 +765,84 @@ impl Ty {
         })
     }
 
-    /// The type with type parameters replaced and the terms in it substituted.
+    /// The type with each array length that is a parameter renamed; none
+    /// where `f` gives no name (`Kernel.renameLens`).
+    pub(super) fn rename_lens(&self, f: &dyn Fn(&str) -> Option<String>) -> Option<Ty> {
+        let one = |t: &Ty| t.rename_lens(f).map(Box::new);
+        let all = |ts: &[Ty]| {
+            ts.iter()
+                .map(|t| t.rename_lens(f))
+                .collect::<Option<Vec<_>>>()
+        };
+        Some(match self {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: one(target)?,
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: one(elem)?,
+                len: match len {
+                    Len::Param { name } => Len::Param { name: f(name)? },
+                    Len::Lit { .. } => len.clone(),
+                },
+            },
+            Ty::Slice { elem } => Ty::Slice { elem: one(elem)? },
+            Ty::Tuple { elems, proofs } => Ty::Tuple {
+                elems: all(elems)?,
+                proofs: proofs.clone(),
+            },
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(args)?,
+                indices: indices.clone(),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(params)?,
+                ret: one(ret)?,
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: all(params)?,
+                ret: one(ret)?,
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } => Ty::Assoc {
+                r#trait: r#trait.clone(),
+                name: name.clone(),
+                args: all(args)?,
+                indices: indices.clone(),
+            },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                let bounds = |bounds: &[(String, Vec<Ty>)]| {
+                    bounds
+                        .iter()
+                        .map(|(i, args)| Some((i.clone(), all(args)?)))
+                        .collect::<Option<Vec<_>>>()
+                };
+                Ty::Any {
+                    binders: binders
+                        .iter()
+                        .map(|(bs, d)| Some((bounds(bs)?, *d)))
+                        .collect::<Option<_>>()?,
+                    logicals: logicals.clone(),
+                    body: one(body)?,
+                }
+            }
+            _ => self.clone(),
+        })
+    }
+
     /// The type with type parameters replaced, its terms as they are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
         if types.is_empty() {
