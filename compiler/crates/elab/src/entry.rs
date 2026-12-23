@@ -55,7 +55,7 @@ pub fn host_entry(
     main: &str,
     start: &str,
 ) -> Result<Option<(c::FnSig, c::Stmt)>, Roots> {
-    let signature = |name: &str| Some(&program.fns.iter().find(|(n, _)| n == name)?.1);
+    let signature = |name: &str| Some(&program.fns.named(name)?.1);
     match (signature(main), signature(start)) {
         (Some(sig), Some(grant)) => host_entry_of((main, sig), (start, grant), false),
         _ => Ok(None),

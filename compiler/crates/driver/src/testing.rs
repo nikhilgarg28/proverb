@@ -1177,12 +1177,14 @@ pub(crate) fn host_entries(
     let mut wanted: std::collections::HashMap<_, _> =
         tests.iter().map(|t| (t.path.as_str(), None)).collect();
     let mut grant = None;
-    for (name, sig) in &program.fns {
+    // By name first: reading every signature would decode all of std's.
+    for (i, name) in program.fns.names().enumerate() {
+        let sig = || program.fns.get(i).map(|(_, sig)| sig);
         if name == start {
-            grant = Some(sig);
+            grant = sig();
         }
         if let Some(found) = wanted.get_mut(name.as_str()) {
-            *found = Some(sig);
+            *found = sig();
         }
     }
     let Some(grant) = grant else {

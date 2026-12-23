@@ -206,6 +206,10 @@ impl Signatures {
                     .map(move |(i, row)| (offset + i, row)),
             )
     }
+    /// The first row of this name. No other row is decoded.
+    pub fn named(&self, name: &str) -> Option<&Named> {
+        self.get(self.names().position(|n| n == name)?)
+    }
     pub fn get(&self, i: usize) -> Option<&Named> {
         match i.checked_sub(self.offset()) {
             Some(j) => self.local.get(j),

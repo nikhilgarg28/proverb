@@ -7,6 +7,7 @@
 
 use crate::tree::Slot;
 use crate::{Kind, Node, SourceText, Span, Tree, identity};
+use std::borrow::Cow;
 
 /// The edit that made one revision of a file from another, with the same
 /// declarations in both.
@@ -76,8 +77,8 @@ impl Change {
 
 /// None for a range that runs backwards, as between two declarations that
 /// do not stand in the order of the text.
-fn part(text: &SourceText, span: Span) -> Option<&str> {
-    text.slice(span.start as usize..span.end as usize)
+fn part(text: &SourceText, span: Span) -> Option<Cow<'_, str>> {
+    text.part(span.start as usize..span.end as usize)
 }
 
 /// How one declaration, or the head of one that holds members, compares

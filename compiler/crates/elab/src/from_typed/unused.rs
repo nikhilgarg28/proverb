@@ -4,7 +4,7 @@
 //! the program (`fill_holes`, `Checked13::filling`), so this reads the
 //! filled program once, after checking; it finds nothing a second time.
 
-use proverb_core::chapter13 as c;
+use proverb_core::{chapter13 as c, intern::FxMap};
 use proverb_syntax::{Code, Diagnostic, Span};
 
 use super::{FnOrigins, UnwrittenKind};
@@ -21,24 +21,36 @@ pub fn unused_entries<'a>(
     origins: impl IntoIterator<Item = &'a FnOrigins>,
     span: &dyn Fn(u32, u32) -> Span,
 ) -> Vec<(u32, Diagnostic)> {
+    let origins: Vec<_> = (origins.into_iter())
+        .filter(|f| !f.unwritten.is_empty())
+        .collect();
+    if origins.is_empty() {
+        return Vec::new();
+    }
+    // One pass over the program finds the rows of all of them, by name, so
+    // that no signature of the library is decoded.
+    let mut rows: FxMap<_, _> = (origins.iter())
+        .map(|f| (f.name.as_str(), (None, None)))
+        .collect();
+    for (i, name) in p.bodies.names().enumerate() {
+        if let Some((row, _)) = rows.get_mut(name) {
+            row.get_or_insert_with(|| &p.bodies[i].1);
+        }
+    }
+    for (name, (_, body)) in &p.erased_fns {
+        if let (Some((row, _)), Some(body)) = (rows.get_mut(name.as_str()), body) {
+            row.get_or_insert(body);
+        }
+    }
+    for (i, name) in p.fns.names().enumerate() {
+        if let Some((_, row)) = rows.get_mut(name.as_str()) {
+            row.get_or_insert(i);
+        }
+    }
     let mut out = Vec::new();
-    for f in origins.into_iter().filter(|f| !f.unwritten.is_empty()) {
-        let body = p
-            .bodies
-            .iter()
-            .find(|(n, _)| *n == f.name)
-            .map(|(_, b)| b)
-            .or_else(|| {
-                p.erased_fns
-                    .iter()
-                    .find(|(n, _)| *n == f.name)
-                    .and_then(|(_, (_, b))| b.as_ref())
-            });
-        let gives = p
-            .fns
-            .iter()
-            .find(|(n, _)| *n == f.name)
-            .map(|(_, s)| &s.gives);
+    for f in origins {
+        let (body, signature) = rows[f.name.as_str()];
+        let gives = signature.map(|i| &p.fns[i].1.gives);
         for u in &f.unwritten {
             let is = |x: &str| x == u.core;
             let used = body.is_some_and(|b| b.mentions(st, &is))

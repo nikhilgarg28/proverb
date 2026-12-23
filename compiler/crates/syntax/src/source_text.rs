@@ -2,6 +2,7 @@
 //! the preceding revision. Edits replace the enclosing function so tokens
 //! and local spans remain borrowable even after many edits.
 use std::{
+    borrow::Cow,
     ops::{Deref, Range},
     sync::{Arc, OnceLock, Weak},
 };
@@ -138,6 +139,26 @@ impl SourceText {
     #[cold]
     #[inline(never)]
     fn slice_revision(&self, r: Range<usize>) -> Option<&str> {
+        match self.within_piece(r.clone())? {
+            Ok(text) => Some(text),
+            Err(_) => self.deref().get(r),
+        }
+    }
+    /// A range that can reach over several edits, as what stands between
+    /// two functions does. It is copied if so, and never the whole text.
+    pub fn part(&self, r: Range<usize>) -> Option<Cow<'_, str>> {
+        Some(match self.within_piece(r)? {
+            Ok(text) => Cow::Borrowed(text),
+            Err(r) => {
+                let mut text = String::with_capacity(r.len());
+                self.visit(r, |part| text.push_str(part));
+                Cow::Owned(text)
+            }
+        })
+    }
+    /// The text of a range that one piece holds, or else the range. None if
+    /// it is no range of the text.
+    fn within_piece(&self, r: Range<usize>) -> Option<Result<&str, Range<usize>>> {
         if r.start > r.end || r.end > self.len() {
             return None;
         }
@@ -145,14 +166,13 @@ impl SourceText {
         let i = pieces.partition_point(|p| p.end <= r.start);
         let base = if i == 0 { 0 } else { pieces[i - 1].end };
         let Some(p) = pieces.get(i) else {
-            return self.suffix().get(r.start - base..r.end - base);
+            return self.suffix().get(r.start - base..r.end - base).map(Ok);
         };
-        if r.end <= p.end {
-            return p
-                .text
-                .get(p.offset + (r.start - base)..p.offset + (r.end - base));
+        if r.end > p.end {
+            return Some(Err(r));
         }
-        self.deref().get(r)
+        let inside = p.offset + (r.start - base)..p.offset + (r.end - base);
+        p.text.get(inside).map(Ok)
     }
     /// The file of this text as it reads now. Its difference from this text
     /// is kept when it is inside one function, so that later stages look at
@@ -496,8 +516,13 @@ mod tests {
                         n.end_index()
                     )))
             );
+            let all = 0..next.len();
+            assert!(matches!(next.part(all.clone()), Some(Cow::Owned(s)) if s == text));
+            let brace = next.len() - 1..next.len();
+            assert!(matches!(next.part(brace), Some(Cow::Borrowed("}"))));
+            assert_eq!(next.part(1..next.len() + 1), None);
             let mut contents = String::new();
-            next.visit(0..next.len(), |s| contents.push_str(s));
+            next.visit(all, |s| contents.push_str(s));
             assert_eq!(contents, text);
             assert!(!next.flattened());
             assert!(next.raw.pieces.len() <= 5);
