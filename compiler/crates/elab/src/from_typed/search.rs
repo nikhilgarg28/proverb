@@ -1041,14 +1041,6 @@ fn split_fact(
         let (a, b) = (a.clone(), b.clone());
         let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
         split_fact(k, st, part("And.left"), a.clone(), out);
-        // `a && b` whose right side relies on the left is `And a (a -> b)`
-        if let c::TmTree::Pi { domain, body } = &b
-            && **domain == a
-        {
-            let left = part("And.left");
-            let right = super::holes::instantiate(body, &left);
-            split_fact(k, st, apps(part("And.right"), [left]), right, out);
-        }
         split_fact(k, st, part("And.right"), b.clone(), out);
     }
     // `b` known `true` (or `false`) is also the equation `b === true`,
@@ -3246,10 +3238,27 @@ fn forward_facts(
             continue;
         }
         if proof_domain(k, st, l, domain) {
-            added.push((apps(h.clone(), [p]), q));
+            push_with_right_sides(apps(h.clone(), [p]), q, &mut added);
         }
     }
     added
+}
+
+/// Adds the fact `p : t`, and where it is `a && b` with a right side that
+/// relies on the left, stated as `And a (a -> b)`, also `b`, and so on: what
+/// the split of a fact does not give ([`split_fact`]).
+fn push_with_right_sides(p: c::TmTree, t: c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
+    if let Some(("And", _, args)) = spine(&t)
+        && let &[a, b] = args.as_slice()
+        && let c::TmTree::Pi { domain, body } = b
+        && **domain == *a
+    {
+        let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
+        let left = part("And.left");
+        let right = super::holes::instantiate(body, &left);
+        push_with_right_sides(apps(part("And.right"), [left]), right, out);
+    }
+    out.push((p, t));
 }
 
 /// What `find` proves with the facts `added`, named from `prefix`, in scope.
