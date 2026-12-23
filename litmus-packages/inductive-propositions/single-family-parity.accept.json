@@ -9,8 +9,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "// r is 0 for even n and 1 for odd n: what Even and Odd would say together.\nprop Parity(n: Nat, r: Nat) {\n    Zero => { n === 0 && r === 0 }\n    Succ(m: Nat, s: Nat) => { n === m + 1 && r + s === 1 && Parity(m, s) }\n}\n\nlogic fn two_even() -> @Parity(2, 0) {\n    Parity::Succ(1, 1) @ (_, _, Parity::Succ(0, 0) @ (_, _, Parity::Zero @ (_, _)))\n}\n\nlogic fn bit(n: Nat, r: Nat, h: @Parity(n, r)) -> @(r <= 1) {\n    match h {\n        Parity::Zero @ (_, z) => _,\n        Parity::Succ(m, s) @ (_, sum, _) => _,\n    }\n}\n\nfn main() {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
   }
 }

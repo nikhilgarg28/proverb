@@ -563,6 +563,7 @@ mod tests {
             .push(proverb_core::proof_kernel::Inductive {
                 name: "test::Tree".into(),
                 params: 0,
+                after: None,
                 r#type: lower(&Tm::Sort { u: 1 }),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
