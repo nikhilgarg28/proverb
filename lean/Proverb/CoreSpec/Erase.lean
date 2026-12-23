@@ -304,6 +304,7 @@ inductive IStmt where
   | brk (l : Nat)
   | cont (l : Nat)
   | ret (o : IOperand)
+  | impossible
   | abort
   | endE (l : Nat)
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
@@ -2926,9 +2927,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let o := (← operand P o).getD .unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
-  -- Unreachable (its proof of `False`): it runs as an abort would, which
-  -- no run reaches.
-  | .absurd _ => emit .abort
+  -- Only the checked proof of False permits an impossible terminator.
+  | .absurd _ => emit .impossible
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
   | .openAny p ty types _ body => do
@@ -3698,6 +3698,7 @@ partial def IStmt.json : IStmt → Json
   | .brk l => tagged "break" (toJson l)
   | .cont l => tagged "continue" (toJson l)
   | .ret o => tagged "return" o.json
+  | .impossible => "unreachable"
   | .abort => "abort"
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])

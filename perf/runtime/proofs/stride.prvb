@@ -1,0 +1,17 @@
+// Mark every kth sample starting at an input-dependent offset, then count.
+pub extern fn bench(n: u32) -> u32 {
+    let mut samples = [0u32; 32768];
+    let step = (n % 256) + 1;
+    let mut j = n >> 24;
+    while j < 32768 {
+        samples[j as usize] = 1;
+        j = j + step;
+    }
+    let mut i = 0usize;
+    let mut count = 0u32;
+    while i < 32768 {
+        count = count.wrapping_add(samples[i]);
+        i = i + 1;
+    }
+    count
+}

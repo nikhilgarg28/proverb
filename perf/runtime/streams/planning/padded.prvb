@@ -1,0 +1,16 @@
+// Sum a prefix using circular addressing into a buffer with spare capacity.
+fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, capacity: u32, _stride: u32) -> u32
+    needs(@(n <= capacity), @(capacity <= 2097152))
+{
+    let mut i = 0u32;
+    let mut total = 0u32;
+    while i < n {
+        let j = i % capacity;
+        if j >= 2097152 {
+            return 88;
+        }
+        total = total.wrapping_add(x[j as usize] as u32);
+        i = i + 1;
+    }
+    total
+}

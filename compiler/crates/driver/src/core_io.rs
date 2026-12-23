@@ -145,6 +145,7 @@ pub fn elaborate(
 }
 
 pub fn erase(
+    planning: proverb_erase::chapter13::Planning,
     text: &str,
     threads: usize,
 ) -> std::result::Result<proverb_erase::Program, (&'static str, String)> {
@@ -162,6 +163,9 @@ pub fn erase(
     )
     .map_err(|e| ("P0900", format!("core rejected the program: {e}")))?;
     Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
-        .and_then(|e| e.collect_foreign(threads, &source.foreign))
+        .and_then(|e| {
+            e.with_planning(planning)
+                .collect_foreign(threads, &source.foreign)
+        })
         .map_err(|e| ("P0901", e.to_string()))
 }

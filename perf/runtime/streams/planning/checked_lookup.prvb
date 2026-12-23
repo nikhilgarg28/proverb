@@ -1,0 +1,8 @@
+fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], index: u32, count: u32, _mode: u32) -> u32
+    needs(@(index < count), @(count <= 2097152))
+{
+    if index >= 2097152 {
+        return 4294967295;
+    }
+    x[index as usize] as u32
+}

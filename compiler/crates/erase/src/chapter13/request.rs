@@ -123,6 +123,12 @@ impl<'p> Erasure<'p> {
         Ok((Self { cx, policy }, changed))
     }
 
+    /// Select once, before creating any requests or cache entries.
+    pub fn with_planning(mut self, policy: super::Planning) -> Self {
+        self.cx.planning = policy;
+        self
+    }
+
     pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {
         let sig = self.cx.signature(name)?;
         Some(Request {

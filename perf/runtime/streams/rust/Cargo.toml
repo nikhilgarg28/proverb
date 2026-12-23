@@ -1,0 +1,16 @@
+[package]
+name = "stream-peers"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+miniz_oxide = { version = "=0.9.1", features = ["simd"] }
+serde_json = "1"
+serde = "1"
+zlib-rs = { version = "=0.6.10", features = ["avx512"] }

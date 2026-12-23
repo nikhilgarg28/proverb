@@ -1,0 +1,33 @@
+// Copy eight validated bytes when none is a backslash.
+fn copy8(
+    x: &[u8; 2097152],
+    y: &mut [u8; 2097152],
+    p: u32,
+    out: u32,
+    stop: u32,
+    limit: u32,
+) -> bool {
+    if p > 2097144 || out > 2097144 {
+        return false;
+    }
+    if p + 8 > stop || out + 8 > limit {
+        return false;
+    }
+    let from = p as usize;
+    let to = out as usize;
+    if plain(&x, p, stop) == 0 {
+        return false;
+    }
+    let mut buf = [0u8; 8];
+    let mut j = 0usize;
+    while j < 8 {
+        buf[j] = x[from + j];
+        j = j + 1;
+    }
+    j = 0;
+    while j < 8 {
+        y[to + j] = buf[j];
+        j = j + 1;
+    }
+    true
+}

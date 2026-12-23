@@ -1,0 +1,11 @@
+// Skip only complete equal groups. The caller checks any remaining bytes.
+fn prefix(x: &[u8; 2097152], i: usize, j: usize, end: usize) -> usize {
+    let mut len = 0usize;
+    while len <= 250 && i.wrapping_add(len).wrapping_add(8) <= end {
+        if word(&x, i.wrapping_add(len)) != word(&x, j.wrapping_add(len)) {
+            break;
+        }
+        len = len.wrapping_add(8);
+    }
+    len
+}

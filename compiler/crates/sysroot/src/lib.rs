@@ -192,12 +192,29 @@ fn file(dir: &Path, target: Target) -> PathBuf {
     ))
 }
 
+static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
+
+/// Overlap reading a previously installed library with resolution. Use the
+/// normal validation and the same per-process cache as ensure. A miss or
+/// damaged file must not start a rebuild or write anything speculatively.
+pub fn preload(target: Target) {
+    let Some(dir) = dir() else { return };
+    let mut loaded = LOADED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if let std::collections::hash_map::Entry::Vacant(entry) = loaded.entry(target)
+        && let Some(library) = load(&file(&dir, target), target)
+    {
+        entry.insert(Arc::new(library));
+    }
+}
+
 /// The library for this target, stored under
 /// [`STAMP`], made and stored first if there is none. Loaded once per
 /// process. If it cannot be stored (a read-only toolchain directory), it
 /// is made and used anyway, and `warn` is told why.
 pub fn ensure(target: Target, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, String> {
-    static LOADED: OnceLock<Mutex<HashMap<Target, Arc<Library>>>> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
     // one target at a time: two threads never make the same library
     let mut loaded = loaded.lock().unwrap_or_else(|p| p.into_inner());

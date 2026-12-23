@@ -1,5 +1,9 @@
 # C11 backend
 
+Release driver builds may supply a fused scalar body for a private array
+map. The C emitter uses the original prototype and the selected body.
+See [portable array fusion](../codegen/README.md#portable-array-fusion).
+
 `emit` accepts the typed IR produced by `proverb-erase` and verifies it through
 `proverb-codegen`. `emit_prepared` reuses a `Prepared` value so drivers can time
 shared preparation independently of C generation. It emits one C11

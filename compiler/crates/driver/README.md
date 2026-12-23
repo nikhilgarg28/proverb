@@ -61,8 +61,14 @@ that choice. C uses `-O0`/`-O2`; Cranelift uses no optimization/speed
 optimization. LLVM uses O0/O3. All preserve overflow checks, assertions and explicit aborts.
 `--emit c` implies C, `--emit clif` implies Cranelift, and `--emit llvm-ir`
 implies LLVM; conflicting explicit
-backends are errors. Native objects use the host ISA, without source debug or
-unwind information. The native backends use the host ISA.
+backends are errors. Native objects omit source debug and unwind information.
+
+For LLVM builds and runs, `--target-cpu` accepts `x86-64` (portable default),
+`x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native`. For example,
+`proverb build --profile release --target-cpu native` enables the build
+host's CPU features during optimization and object emission. Move the
+result only to compatible hosts. Cranelift uses the host CPU independently.
+`check`, header generation and non-LLVM backends reject this flag.
 
 The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
 `.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
@@ -78,8 +84,8 @@ eight bits as POSIX status; a unit entry returns success.
 shell command. C builds invoke compilation and linking separately. Cranelift and LLVM
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
-LLVM emission requires `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu), or an
-absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+LLVM emission uses `libLLVM-23.so` by default, or an
+absolute path to LLVM 19 or 23 supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
@@ -102,7 +108,16 @@ erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
 C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 `llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
-setup, diagnostics and small gaps. The `chapter13-check` stage checks
+setup, diagnostics and small gaps.
+
+One-shot source builds with multiple workers can read an existing standard
+library concurrently with resolution. The `std-preload` entry reports
+overlapping `work_ms` and contributes zero stage wall time. The `std-load`
+entry includes any remaining wait. A miss takes the normal installation
+path when the library is needed. Single-worker runs, custom libraries,
+Core inputs and live test sessions skip the preload.
+
+The `chapter13-check` stage checks
 proofs before erasure or specialization. Backend admission checks the
 resulting runtime IR. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
@@ -648,6 +663,12 @@ untouched and return 1 if changes are needed. Success returns 0. Errors
 return 2 and leave the affected file alone. Other files can still be formatted.
 
 See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
+
+Release builds select [checked Core planning](../erase/README.md#planning-before-erasure).
+Development builds and plain `proverb erase` retain reference erasure.
+Use `proverb erase --plan full FILE` for release IR before packing.
+The intermediate policies `facts`, `guards`, `semantic` and `compact` allow
+comparisons with `--plan reference` using the same checked source.
 
 ## Standard library tests
 

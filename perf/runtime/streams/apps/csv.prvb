@@ -1,0 +1,68 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Comma and LF separators. Decode doubled quotes inside quoted fields.
+    while i < end {
+        if i >= 2097152 {
+            return 4294967295;
+        }
+        if x[i] == 34 {
+            i = i + 1;
+            while true {
+                if i >= end || i >= 2097152 || out >= 2097152 {
+                    return 4294967295;
+                }
+                let c = x[i];
+                i = i + 1;
+                if c == 34 {
+                    if i >= end {
+                        break;
+                    }
+                    if i >= 2097152 {
+                        return 4294967295;
+                    }
+                    if x[i] != 34 {
+                        break;
+                    }
+                    i = i + 1;
+                }
+                y[out] = c;
+                out = out + 1;
+            }
+        } else {
+            let start = i;
+            while i < end {
+                if i >= 2097152 {
+                    return 4294967295;
+                }
+                let c = x[i];
+                if c == 44 || c == 10 {
+                    break;
+                }
+                if c == 34 {
+                    return 4294967295;
+                }
+                i = i + 1;
+            }
+            if i < start {
+                return 4294967295;
+            }
+            out = transfer(&x, &mut y, start, out, i - start);
+        }
+        if out >= 2097152 || i >= end || i >= 2097152 {
+            return 4294967295;
+        }
+        let sep = x[i];
+        if sep != 44 && sep != 10 {
+            return 4294967295;
+        }
+        y[out] = sep;
+        out = out + 1;
+        i = i + 1;
+    }
+    u32::truncate(out)
+}

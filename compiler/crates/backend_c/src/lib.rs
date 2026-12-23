@@ -383,7 +383,10 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         if !prepared.emits(id) {
             Ok(String::new())
         } else if f.body.is_some() {
-            Ok(emit::function(p, id))
+            let packed = prepared
+                .plan_body(id, proverb_codegen::packed::Policy::Scalar)
+                .pack()?;
+            Ok(emit::function(p, id, &packed))
         } else {
             let binding = options
                 .bindings

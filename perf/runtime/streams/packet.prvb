@@ -1,0 +1,50 @@
+// MessagePack scalar stream. Skip fixstr payloads, floats, integers,
+// booleans and nil. Reject other tags. Emit the start tag of each scalar.
+fn classify(byte: u8) -> u32 {
+    let c = byte as u32;
+    if c < 128 || c >= 224 {
+        return 1;
+    }
+    if c >= 160 && c < 192 {
+        return c - 159;
+    }
+    if c == 192 || c == 194 || c == 195 {
+        return 1;
+    }
+    if c == 204 || c == 208 {
+        return 2;
+    }
+    if c == 205 || c == 209 {
+        return 3;
+    }
+    if c == 202 || c == 206 || c == 210 {
+        return 5;
+    }
+    if c == 203 || c == 207 || c == 211 {
+        return 9;
+    }
+    0
+}
+
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 {
+        return 4294967295;
+    }
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < (n as usize) {
+        if i < 2097152 && j < 2097152 {
+            let tag = x[i];
+            let width = classify(tag);
+            i = i.wrapping_add(width as usize);
+            if width == 0 || i > (n as usize) {
+                return 4294967295;
+            }
+            y[j] = tag;
+        } else {
+            return 4294967295;
+        }
+        j = j.wrapping_add(1);
+    }
+    u32::truncate(j)
+}

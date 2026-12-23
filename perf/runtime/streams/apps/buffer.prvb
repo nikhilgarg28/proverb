@@ -1,0 +1,32 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Join length-prefixed pieces with a slash.
+    while i < end {
+        if i >= 2097152 {
+            return 4294967295;
+        }
+        let len = x[i] as usize;
+        i = i + 1;
+        if i + len > end {
+            return 4294967295;
+        }
+        if i > 1 {
+            if out >= 2097152 {
+                return 4294967295;
+            }
+            y[out] = 47;
+            out = out + 1;
+        }
+        out = transfer(&x, &mut y, i, out, len);
+        if out > 2097152 {
+            return 4294967295;
+        }
+        i = i + len;
+    }
+    u32::truncate(out)
+}

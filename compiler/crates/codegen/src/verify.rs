@@ -942,7 +942,51 @@ impl Verify<'_> {
                         }
                     }
                     Stmt::Return(o) => self.expect(self.operand(o)?, self.f.result)?,
+                    Stmt::ReturnBelow(o, limit) => {
+                        if !self.f.linkage.is_internal()
+                            || matches!(o, Operand::U32(n) if *n >= limit.get())
+                        {
+                            return Err("invalid bounded return".into());
+                        }
+                        self.expect(self.f.result, self.ty(Type::U32)?)?;
+                        self.expect(self.operand(o)?, self.f.result)?;
+                    }
                     Stmt::Unreachable | Stmt::Abort => (),
+                    Stmt::Order {
+                        bits, left, right, ..
+                    } => {
+                        if !matches!(bits, 8 | 16 | 32 | 64) {
+                            return Err("invalid order width".into());
+                        }
+                        for term in [left, right] {
+                            match term {
+                                Bound::Local(l) => {
+                                    let ty = self.local(*l)?;
+                                    let expected = if *bits == 32 {
+                                        Type::U32
+                                    } else {
+                                        Type::Integer {
+                                            bits: *bits,
+                                            signed: false,
+                                        }
+                                    };
+                                    self.expect(ty, self.ty(expected)?)?;
+                                    if self
+                                        .f
+                                        .params
+                                        .iter()
+                                        .any(|a| a.local == *l && a.mode != Mode::Value)
+                                    {
+                                        return Err("order requires a private scalar".into());
+                                    }
+                                }
+                                Bound::Literal(n) if *bits < 64 && *n >= (1u64 << *bits) => {
+                                    return Err("order literal exceeds width".into());
+                                }
+                                _ => (),
+                            }
+                        }
+                    }
                     Stmt::End(l) => {
                         self.local(*l)?;
                     }

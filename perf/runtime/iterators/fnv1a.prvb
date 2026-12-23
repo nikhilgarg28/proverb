@@ -1,0 +1,7 @@
+pub extern fn bench(n: u32) -> u32 {
+    if n <= 65536 {
+        (0u32..n).fold(2166136261u32, |hash, i| (hash ^ (i & 255)).wrapping_mul(16777619))
+    } else {
+        4294967295
+    }
+}

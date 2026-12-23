@@ -1,0 +1,19 @@
+// Euclidean reduction of adjacent readings.
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < 1024 {
+        let mut a = seed >> 16;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut b = seed >> 16;
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        sum = sum.wrapping_add(a);
+        i = i + 1;
+    }
+    sum
+}

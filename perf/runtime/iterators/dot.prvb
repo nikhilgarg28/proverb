@@ -1,0 +1,13 @@
+pub extern fn bench(n: u32) -> u32 {
+    let seed = n;
+    (0u32..1024u32)
+        .map(
+            [mut seed] |i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let a = seed >> 16;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                a.wrapping_mul(seed >> 16)
+            },
+        )
+        .fold(0u32, |sum, v| sum.wrapping_add(v))
+}

@@ -1,5 +1,10 @@
 # Cranelift prototype
 
+The release driver can supply a fused scalar body for a private array map.
+Only core definitions can use it. A partition keeps the original body if
+any direct call crosses its object boundary.
+See [portable array fusion](../codegen/README.md#portable-array-fusion).
+
 `emit` verifies erased IR through `proverb-codegen` and produces an ELF object
 on Linux x86-64. `emit_prepared` reuses shared preparation. The object is PIC
 and can be linked into an executable or shared library by the system linker.
@@ -32,6 +37,13 @@ padded temporary storage, avoiding reads beyond their allocation. Qualified
 extern structs retain C field order and padding. Ordinary layout remains an
 internal implementation choice. New core types must extend this classifier;
 there is no fallback that guesses another ABI.
+
+A direct call to an internal two-value wrapper can lower to wrapping add,
+subtract or multiply when its entire body applies that operation to its
+parameters in order and returns the result. A declaration records this only
+for a definition in the same ahead-of-time object. Imports retain calls so
+a cached caller remains valid after another module changes. Lazy compilation
+also retains calls.
 
 Per-function lowering and machine-code compilation run in parallel against
 immutable declarations; objects and relocations are assembled in declaration

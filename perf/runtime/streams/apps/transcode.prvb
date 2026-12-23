@@ -1,0 +1,59 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Validate the entire stream before producing little-endian UTF-16.
+    if validate(&x, &mut y, n, limit, 0) == 4294967295 {
+        return 4294967295;
+    }
+    while i < end {
+        if i >= 2097152 {
+            return 4294967295;
+        }
+        let mut c = x[i] as u32;
+        i = i + 1;
+        if c >= 128 {
+            c = c & 63;
+            if c >= 32 {
+                if c >= 48 {
+                    c = c & 7;
+                } else {
+                    c = c & 15;
+                }
+            } else {
+                c = c & 31;
+            }
+            while i < end {
+                if i >= 2097152 {
+                    return 4294967295;
+                }
+                let b = x[i] as u32;
+                if (b & 192) != 128 {
+                    break;
+                }
+                c = c.wrapping_shl(6) | (b & 63);
+                i = i + 1;
+            }
+        }
+        if c >= 65536 {
+            if out >= 2097151 {
+                return 4294967295;
+            }
+            let high = 55296u32 | ((c - 65536) >> 10);
+            y[out] = u8::truncate(high);
+            y[out + 1] = u8::truncate(high >> 8);
+            out = out + 2;
+            c = 56320 | (c & 1023);
+        }
+        if out >= 2097151 {
+            return 4294967295;
+        }
+        y[out] = u8::truncate(c);
+        y[out + 1] = u8::truncate(c >> 8);
+        out = out + 2;
+    }
+    u32::truncate(out)
+}

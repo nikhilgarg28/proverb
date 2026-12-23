@@ -1,0 +1,16 @@
+// Count threshold crossings in both directions.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 4096];
+    let mut seed = n;
+    for i in 0usize..4096usize {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        data[i] = seed >> 24;
+    }
+    let mut sum = 0u32;
+    for i in 0usize..4095usize {
+        if (data[i] < 128) != (data[i + 1] < 128) {
+            sum = sum.wrapping_add(1);
+        }
+    }
+    sum
+}

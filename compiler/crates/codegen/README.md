@@ -1,5 +1,289 @@
 # Backend preparation
 
+## Invariant after Core verification
+
+**No proof search or proof generation after Core verification.** This
+covers erasure, specialization, preparation, optimization and every
+backend in both profiles. No calls back into elaboration, synthesis of
+proof terms, new proof obligations or solver queries. See
+[D16](../../../design/decisions/elaboration-searches-checker-only-checks.md)
+and the [compile-time policy](../../../design/performance.md).
+
+Consume checked facts at the operation they justify. Fixed, deterministic
+consequences of those facts, types, control flow and construction invariants
+are allowed. For example, erasure can mark a generated increment safe inside
+a loop guarded by i < n. Document why each such rule is valid once, test
+its boundary and retain ordinary lowering if any premise is missing.
+A successful pattern match alone grants no arithmetic or alias promises.
+LLVM's own analyses and structural IR verification remain enabled.
+
+CI checks the production Cargo dependency graph for a path back to the
+elaborator. Review new rules for locally implemented search as well.
+
+## Packed bodies for ahead-of-time compilation
+
+The [shared handoff](src/packed.rs) has three steps.
+
+1. `Prepared::plan_body` looks at the linked, verified program. This is
+   where we can see helper bodies, inspect call chains and record all
+   dependencies. The policy allows the original body, portable scalar
+   rewrites, or full planning including summaries for target selection.
+2. `Planned::pack` freezes the selected body. All three AOT emitters
+   consume its counted PVIR instruction stream. They use the same
+   encoder as [packed Jitter units](#packed-ir). AOT keeps module IDs
+   and borrows the matching declaration, local types and entry statement.
+   A Jitter record instead renumbers references locally and includes a
+   versioned header, with signatures for imports and only one definition.
+   Its persistent format and validation rules are unchanged.
+3. The backend reads instructions by statement ID. The offset index,
+   control-flow and call summaries, and result bound come from that
+   exact body. LLVM can also select a complete implementation using
+   the attached plan. Original site IDs never index a rewritten body.
+   No proof search takes place at this boundary.
+
+This is an in-process representation. The verifier and planner retain
+their arenas. Module declarations, layouts and helper recognition still
+use the linked program. Repacking an already validated, decoded Jitter
+unit is unnecessary. A live image caches original streams by function,
+dropping changed items on patch. Replacement streams live on the
+corresponding plan and follow its full dependency invalidation rules.
+Cranelift declines rewrites that would inspect a helper outside the
+current cacheable object.
+
+## Folding guards on the shared release path
+
+[Guard selection](src/optimize/guards.rs) uses the ordinary scalar plan
+before packing. The verified arena has single-parent nonempty statements.
+Keep a call and its effects, replace a decided comparison with its boolean
+value, select its reachable arm and empty the discarded subtree. A later
+short-circuit operand runs exactly when the source would evaluate it.
+The pass can look through a single-test loop wrapper only when every
+path exits and no continue targets it. An arm consisting solely of
+Core's `Unreachable` can also be discarded. An explicit abort or effects
+before an unreachable instruction rule out that shortcut.
+
+A proved unsigned subtraction implies the minuend is at least the
+subtrahend. A proved unsigned sum is at least either summand. A constant
+operand can also bound a u32 result. Use these facts only on adjacent,
+unchanged locals. A direct call returning below a literal on every exit
+supplies an interval starting at zero. A plain return cancels the bound.
+The normal direct-callee invalidation covers that dependency. A checked
+runtime operation, wrapping operation or guessed precondition supplies
+no such evidence. The pass declines other bodies with an existing
+specialized plan and uses the planner's size limits. It creates no new
+proofs. See the [measurements](../../../perf/runtime/GUARDS.md).
+
+## Planning optimizations on verified runtime IR
+
+[Prepared::optimization](src/optimize/mod.rs) analyzes one selected function
+before lowering. The immutable plan uses original IDs for fills and
+reductions. A scalar alternative owns a separate statement arena. Planning
+never changes the verified arena. A backend can
+decline every candidate and still lower the original body.
+
+1. [Shared facts](src/optimize/facts.rs) describe an unsigned 64-bit counter,
+   a constant exclusive limit, the exact exit and backedge, and an increment
+   carrying the existing `Overflow::Proved` marker. The starting index and
+   effects of the body remain separate obligations. Only `End` is ignored.
+   A mask or defined logical shift supplies a conservative unsigned upper
+   bound. The byte projection requires an upper bound of 255.
+2. [Affine fills](src/optimize/affine.rs) match every producer operation,
+   require distinct private slots and record the recurrence and outputs.
+   A fill has no fixed vector width. A direct wrapping helper is accepted
+   only after inspecting its complete body.
+3. [Closed reductions](src/optimize/reduce.rs) check the entire use chain,
+   including initialization, aliasing, control flow and return. A fused dot
+   refers to the original producer by statement ID. Both candidates survive
+   so a backend can still accelerate the fill if it declines fusion.
+   [Threshold recognition](src/optimize/reduce/threshold.rs) accepts
+   a shared stream or a single affine producer. It checks ordered decision
+   arms, their exact exits and the reduction update. Concrete table size,
+   mask width and CPU requirements belong to the backend.
+   [Window recognition](src/optimize/reduce/window.rs) requires a complete
+   producer of byte-valued samples, a private buffer, a reset index and
+   a reduction returning only the sum. The last possible read must end
+   exactly at the last produced sample. The recognizer tracks index
+   offsets separately from linear combinations of sample values. It
+   accepts proved constant offsets, wrapping adds and constant wrapping
+   multipliers, with one right shift per output. It declines coefficient
+   overflow and any unaccounted use or effect. A second shape checks the
+   exact branches of a strict rise followed by a non-rise. Both reuse
+   existing erasure facts without creating new proof obligations.
+   A separate diffusion plan checks a zero-initialized second row,
+   both endpoint stores, both directions of a three-tap update and
+   the final wrapping sum. Each interior assignment must write exactly
+   the center position and read exclusively from the other row. The
+   two steps must have the same coefficients, bounds and right shift.
+4. [Portable array fusion](src/optimize/fuse.rs) builds ordinary runtime
+   IR for the C, Cranelift and LLVM release paths. It consumes a complete
+   map and a guarded consumer returning a scalar result. See
+   [the checks below](#portable-array-fusion).
+5. [LLVM selection](../backend_llvm/src/tuning.rs) checks target features,
+   profitable sizes and exact coverage for paths without a scalar remainder.
+   [Emission](../backend_llvm/src/lower.rs) consumes the selected strategy.
+   Optimized LLVM consumes the plans on x86-64-v4 and native AVX-512F.
+   Fixed x86-64-v3 and native AVX2 additionally support window and diffusion
+   plans. The other plan families retain their existing feature checks.
+   Metadata-only unroll hints and recursive cost heuristics remain separate.
+
+Functions above 512 statements or 128 parameters skip planning.
+Loop-free functions need a small scalar guard to qualify. The scan allows 16 loop nodes, including control-flow
+loops introduced by erasure. Each block flattening follows at most 96
+child edges, even with shared subtrees. Closed reductions additionally
+require at most three parameters and 128 statements, except for the
+five-loop diffusion shape which allows 192 statements. A budget miss
+preserves ordinary lowering.
+
+A live `VerifiedProgram` owns a sparse per-function cache, including
+negative results. Each entry is initialized once outside the directory
+lock. A verified patch with stable types, imports and publication names
+can retain completed entries. Drop edits, in-flight entries and every
+direct caller of an edited function, even on a body-only change.
+An unchanged wrapper signature says nothing about its arithmetic.
+Any new cross-function rule must extend dependency tracking. There is
+no persistent cache across CLI processes.
+
+LLVM reports two worker-time counters in `--timings-json`.
+`runtime-ir-optimize.work_ms` covers planning and target selection on
+eligible paths. `runtime-ir-pack.work_ms` covers packing or cache lookup.
+Both are included in `codegen-llvm`. Decoding is part of lowering.
+C and Cranelift include these costs in emission and lowering.
+See the [measurements and next candidates](../../../perf/runtime/OPTIMIZATION.md).
+
+### Scalar alternatives
+
+[Byte classifiers](src/optimize/bounded.rs) use a call-free evaluator over
+all 256 values of a verified by-value u8. Keep bytes distinct from words
+until the actual widening operation. Require an internal, call-free helper
+returning u32. Every path taken must terminate in the budget and return a
+byte-sized result. A single outlier, unsupported effect or possible trap
+discards the candidate. No input distribution or user-supplied contract
+licenses omitting an entry.
+
+There are two consumers. Both are tied to original statement IDs and
+disabled when a different scalar body is selected.
+
+* Inside a loop containing a backedge and a return, group direct calls by
+  callee. Offer at most four tables with a shared 48,000-step budget.
+  The loop shape and cost filter (five conditionals, at least one proved
+  arithmetic operation, up to 48 locals and 192 statements per helper)
+  concern profitability only. A separate 2,048-step walk bounds the
+  search for call sites. It enters match arms, because the body of a `for`
+  loop is one. Other calls keep their original semantics.
+* For a [complete byte map](src/optimize/byte_map.rs), require the guarded
+  dynamic length, exact array capacities, same-index read and write,
+  pure narrowing, a zero start, the proved unit increment and no other
+  live state. A backend may process whole blocks if it preserves memory
+  dependencies. Each byte observes previous stores in forward order.
+  Only the unchanged count is live at the exit. An ordered fallback
+  can reuse the same complete table in place of the original calls.
+
+Both forms depend only on the caller and its direct callees. The existing
+patch invalidation covers the narrowing wrapper and classifier, even on
+a failed match. See the [workloads](../../../perf/runtime/streams/CLASSIFY.md).
+
+### Portable array fusion
+
+The release driver opts into scalar fusion on the prepared image. It
+preserves the policy when LLVM selects roots. [Plan::rewrite](src/optimize/mod.rs)
+selects a portable scalar implementation before target selection.
+A replacement hides the original statement-indexed fills. It retains
+the whole-function reduction summary, including references to its own
+producers. A backend can specialize this summary without recovering
+the pattern from transformed code. LLVM consumes the shared body when
+the target declines that specialization. Cranelift skips fusion across
+object boundaries when the caller could depend on another object's
+helper body. Development builds retain ordinary lowering.
+
+* [A pipeline](src/optimize/pipeline.rs) contains one to three maps.
+  Each private array has the same extent of at least 64 u32 elements.
+  A later stage can use any earlier output at exactly the current index,
+  even more than once. Require a complete fill from index zero
+  through its full extent. The body has fresh scalar temporaries and a
+  single indexed store that discards the previous element. No loop-carried
+  producer state is allowed. The same counter is explicitly reset.
+* Each element is a total expression of the index, constants, by-value
+  scalar parameters and shared inputs at that index or a fixed index. Check the
+  source length before forwarding. Allow wrapping arithmetic, bitwise
+  operations, counts, copies, wrapping or proved conversions and proved
+  addition, subtraction and multiplication. Each moved operation retains
+  its overflow mode and gets precisely the original operands for that
+  element. Division, checked arithmetic that can abort and opaque
+  calls prevent fusion. A direct wrapping helper needs the existing
+  whole-body check.
+* Replace an immutable local struct or array of one to four u32 values
+  by its fields when every use projects a constant field or index.
+  Capture only constants, unchanged local values and immutable input
+  reads. A dynamic projection or whole-value use prevents replacement.
+* Partition each producer in order. A total step depending only on
+  constants, by-value arguments, fixed shared reads and prior invariant
+  steps can run once before the consumer. The producers were nonempty.
+  No call can mutate the inputs or observe the private storage.
+* A shared u32 input read at the induction variable on every iteration
+  of a complete producer supplies a readable prefix. Its extent is the
+  producer length even when the input is larger. A literal subscript cannot
+  establish a prefix. The fact belongs only to that selected replacement.
+* The consumer may return early. Its guard establishes no trip count.
+  Moving a total map to a read site can skip unused work without losing
+  effects. Permit up to eight stable initial values and sixteen trailing
+  scalar assignments. Check their reads and destinations too. Reject
+  nested backedges so the cost estimate still counts all uses per iteration. Rolling reuse
+  and factor extraction still need a counted loop.
+* The consumer can branch, compare, wrap, accumulate or perform checked
+  scalar operations. It cannot change parameters, store through an address,
+  expose the array or reuse producer temporaries. Each original read
+  supplies its own checked index of the same type as the producer index.
+  Thus a read at j computes exactly the expression the producer stored
+  at j. Cloning the steps just before that read preserves short-circuit
+  control flow. Separate temporaries keep two reads of one instruction
+  distinct. The original counter bounds and overflow modes stay in force.
+  Preserve reads of other shared arrays in place, including reads used
+  to compute a gather index.
+* A closed wrapping sum of a map ending in a wrapping multiplication
+  by a constant can sum the unscaled values from zero, then multiply
+  once and add the original seed. This is distributivity modulo 2^32.
+  Save an immutable u32 parameter or fixed shared element once, before
+  the loop. For a guarded gather, keep the branch and require the index
+  and guard to depend only on fresh values, inputs and the counter.
+  A partial sum that feeds the next index forbids factoring.
+  Demand the exact accumulator update and return. Never move a proved
+  or checked multiplication across a reduction.
+* When there is no other candidate, a leading private repeat followed
+  by one complete counted overwrite can omit the repeat even if the
+  array survives. Preserve the displaced element as the original literal.
+  No other access to the array is permitted before the loop finishes.
+  The store expression stays in place. The verifier already checks
+  that each nonempty statement has a unique parent. As a cost guard,
+  restrict this standalone change to functions with top-level loops
+  only. A nested search slowed down after the frame layout changed.
+* [Rolling reuse](src/optimize/rolling.rs) additionally requires a
+  straight-line consumer with reads at offsets zero and d, where d is
+  the largest offset. Each nonzero offset must be a dominating, unchanged
+  proved addition to the counter. Reject counter changes before the
+  canonical increment. Require a nonempty loop and limit + d at most
+  the producer extent. There is exactly one backedge.
+* Seed d scalar locals with map(0) through map(d−1). On entry to
+  iteration i, local j holds map(i+j). The first read at offset d
+  computes map(i+d) once, using the existing proved index. Copying
+  from low to high before continuing restores the invariant for i+1.
+  No element beyond the final window is evaluated. All computations are
+  total and independent of the consumer state, including the initial seed.
+* Work is limited to 192 input statements, 96 locals and eight steps per
+  producer. Direct substitution permits sixteen steps. Rolling candidates
+  have at most five seed values and at most 48 replicated steps
+  across the seed and loop. Select
+  a single read site, two sites for a one-step map, or two sites for a
+  longer map with a distance of one or two. Other candidates remain
+  measurable. Read counts describe source sites.
+
+[Pipeline measurements and assembly comparisons](../../../perf/runtime/PIPELINE.md).
+
+[Rolling measurements and LLVM parity checks](../../../perf/runtime/ROLLING.md).
+
+[Cross-backend measurements and negative results](../../../perf/runtime/PORTABLE.md).
+
+## Runtime IR verification
+
 `verify` checks the structural and runtime typing invariants of erased IR.
 `Prepared::new` additionally validates foreign publication and the signatures
 of directly called or addressed trusted bindings. Its immutable borrow lets a
@@ -250,3 +534,24 @@ functions at unchanged slots. Recheck each one that uses a changed slot,
 including calls, function addresses and static places. Check all new or
 edited bodies. Parallel checks report errors in program order.
 The driver reports retained checks as `verified-ir-body`.
+
+### Scoped unsigned comparisons
+
+[Order propagation](src/optimize/orders.rs) uses the structured body during
+shared release planning, before packing. It folds unsigned comparisons and
+selects a known branch while retaining preceding effects. For example,
+`x < y` and `y <= 100` make `x >= 100` false, even through a local copy
+of x. A direct branch contributes its true and false inequalities to the
+corresponding arms. The analysis keeps at most 24 facts per path, descends
+at most 32 blocks and permits one transitive step. It generates no proof
+obligations. It kills overwritten locals and drops the environment at
+calls, indirect writes, joins and backedges. A loop may supply fresh
+checked facts on arrival. Residual annotations travel in packed bodies.
+See [the paired measurements](../../../perf/runtime/ORDERS.md).
+
+The [checked Core planner](../erase/README.md#planning-before-erasure)
+now decides eligible branches and normalized coordinates upstream.
+The runtime order pass remains a fallback for independently supplied IR,
+reference erasure and residual annotations. Both consume the same bounded
+order rules. Packing, shared fusion and target selection still operate
+on the resulting runtime body.

@@ -99,7 +99,8 @@ class History(unittest.TestCase):
         key = report.series_key(run, job)
         run['proverb_revision'] = 'rev2'
         self.assertEqual(key, report.series_key(run, job))
-        for field, value in [('cc','gcc2'), ('machine', {'runner_id':'one','configuration_fingerprint':'b'})]:
+        for field, value in [('targets', {'proverb': {'cpu': 'native'}}), ('proverb_llvm', '23.1.5'),
+                             ('cc','gcc2'), ('machine', {'runner_id':'one','configuration_fingerprint':'b'})]:
             changed = copy.deepcopy(run); changed[field] = value
             self.assertNotEqual(key, report.series_key(changed, job))
         for field in ['source_sha256', 'workload_sha256']:
@@ -120,6 +121,29 @@ class History(unittest.TestCase):
         self.assertNotIn('<script>', result)
         self.assertIn('&lt;script&gt;', result)
         self.assertIn('No matching observations', report.render([], 'time'))
+
+    def test_variant_sources_and_comparisons(self):
+        import run
+        root = Path(__file__).parent
+        suite = json.loads((root / 'suite.json').read_text())
+        ids = [program['id'] for program in suite['programs']]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertLessEqual(set(suite['extra_variants']), set(ids))
+        for name in ids:
+            variants = run.variants(suite, name)
+            self.assertEqual(len(variants), len(set(variants)))
+            for variant in variants:
+                for suffix in ('c', 'rs', 'prvb'):
+                    path = root / name / f'{variant}.{suffix}'
+                    self.assertTrue(path.is_file(), path)
+        self.assertIn('proved', run.variants(suite, 'fibonacci'))
+        self.assertEqual(run.comparison('fibonacci', 'proved'), 'matched-variant')
+        self.assertIn('legacy', run.variants(suite, 'collatz'))
+        self.assertEqual(run.comparison('collatz', 'legacy'), 'historical-different-algorithms')
+        self.assertEqual(run.comparison('collatz', 'optimized'), 'same-algorithm-different-overflow-policy')
+        self.assertEqual(run.comparison('histogram', 'optimized'), 'matched-variant')
+        with self.assertRaises(ValueError):
+            run.reference('unknown', 0)
 
     def test_suite_answers_match_independent_oracles(self):
         import run

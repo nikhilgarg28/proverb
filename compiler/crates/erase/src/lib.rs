@@ -2,6 +2,7 @@
 
 pub mod chapter13;
 pub mod ir;
+pub mod relations;
 
 pub use ir::*;
 pub use proverb_work::map_items;

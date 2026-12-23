@@ -1,0 +1,14 @@
+// Eight bytes in little-endian order. Callers check the logical end.
+fn word(x: &[u8; 2097152], i: usize) -> u64 {
+    if i >= 2097145 {
+        return 0;
+    }
+    let mut j = 0usize;
+    let mut w = 0u64;
+    while j < 8 {
+        let byte = x[i + j] as u64;
+        w = w | byte.wrapping_shl(u32::truncate(j).wrapping_mul(8));
+        j = j + 1;
+    }
+    w
+}

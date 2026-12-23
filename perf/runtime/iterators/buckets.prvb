@@ -1,0 +1,28 @@
+pub extern fn bench(n: u32) -> u32 {
+    let seed = n;
+    (0u32..12288u32)
+        .map(
+            [mut seed] |i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed >> 24
+            },
+        )
+        .map(
+            |v| {
+                if v < 64 {
+                    1u32
+                } else {
+                    if v < 128 {
+                        3u32
+                    } else {
+                        if v < 192 {
+                            9u32
+                        } else {
+                            27u32
+                        }
+                    }
+                }
+            },
+        )
+        .fold(0u32, |sum, weight| sum.wrapping_add(weight))
+}

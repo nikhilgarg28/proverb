@@ -1,0 +1,12 @@
+fn project(v: u32) -> u32 {
+    v >> 19
+}
+
+fn distance(x: &[u32; 3067]) -> u32 {
+    let mut sum = 17u32;
+    for i in 0usize..3038usize {
+        let diff = project(x[i]) ^ project(x[i + 29]);
+        sum = sum.wrapping_add(diff);
+    }
+    sum
+}

@@ -1,0 +1,7 @@
+fn distance(x: &[u32; 4093]) -> u32 {
+    let mut sum = 0u32;
+    for i in 0usize..4093usize {
+        sum = sum.wrapping_add((x[i] >> 16).wrapping_mul(13));
+    }
+    sum
+}

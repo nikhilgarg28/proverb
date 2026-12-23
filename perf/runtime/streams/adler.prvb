@@ -1,0 +1,29 @@
+// RFC 1950 Adler-32. 5552 is the largest chunk whose sums fit u32
+// starting with both residues at most 65520 and all bytes equal to 255.
+fn adler(x: &[u8; 2097152], n: u32) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    let mut i = 0usize;
+    let end = n as usize;
+    while i < end {
+        let mut stop = i.wrapping_add(5552);
+        if stop > end {
+            stop = end;
+        }
+        if stop > 2097152 {
+            return 0;
+        }
+        // A byte at i contributes once to every subsequent prefix,
+        // including its own. Independent sums let LLVM vectorize both.
+        b = b.wrapping_add(a.wrapping_mul(u32::truncate(stop.wrapping_sub(i))));
+        while i < stop {
+            let weight = u32::truncate(stop - i);
+            a = a.wrapping_add(x[i] as u32);
+            b = b.wrapping_add(weight.wrapping_mul(x[i] as u32));
+            i = i + 1;
+        }
+        a = a % 65521;
+        b = b % 65521;
+    }
+    b.wrapping_shl(16) | a
+}

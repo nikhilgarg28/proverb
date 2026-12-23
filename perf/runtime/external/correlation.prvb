@@ -1,0 +1,16 @@
+// A second projection and lag, followed by a product.
+fn distance(x: &[u32; 5093]) -> u32 {
+    let mut data = [0u32; 5093];
+    let mut i = 0usize;
+    while i < 5093 {
+        data[i] = x[i] & 4095;
+        i = i + 1;
+    }
+    let mut sum = 31u32;
+    i = 0;
+    while i < 5086 {
+        sum = sum.wrapping_add(data[i].wrapping_mul(data[i + 7]));
+        i = i + 1;
+    }
+    sum
+}

@@ -1,0 +1,12 @@
+fn project(v: u32) -> u32 {
+    v & 4095
+}
+
+// A second projection and lag, followed by a product.
+fn distance(x: &[u32; 5093]) -> u32 {
+    let mut sum = 31u32;
+    for i in 0usize..5086usize {
+        sum = sum.wrapping_add(project(x[i]).wrapping_mul(project(x[i + 7])));
+    }
+    sum
+}

@@ -1,0 +1,44 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Stable counting sort by byte key, then merge the records into one stream.
+    let mut offsets = [0usize; 256];
+    while i < end {
+        if i >= 2097151 || i + 1 >= end {
+            return 4294967295;
+        }
+        let key = x[i] as usize;
+        let size = (x[i + 1] as usize) + 2;
+        offsets[key] = offsets[key].wrapping_add(size);
+        i = i + size;
+    }
+    if i != end {
+        return 4294967295;
+    }
+    let mut k = 0usize;
+    while k < 256 {
+        let len = offsets[k];
+        offsets[k] = out;
+        out = out.wrapping_add(len);
+        k = k + 1;
+    }
+    i = 0;
+    while i < end {
+        if i >= 2097151 {
+            return 4294967295;
+        }
+        let key = x[i] as usize;
+        let size = (x[i + 1] as usize) + 2;
+        let next = transfer(&x, &mut y, i, offsets[key], size);
+        if next > 2097152 {
+            return 4294967295;
+        }
+        offsets[key] = next;
+        i = i + size;
+    }
+    n
+}

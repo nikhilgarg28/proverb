@@ -8,7 +8,7 @@
 <p>The Tour’s maximum program includes tests for both argument orders and for equal inputs. From the repository root, run</p>
 {{code('proverb test --manifest-path website/content/maximum/Proverb.toml','Shell')}}
 <h2>Choose a backend</h2>
-<p>The compiler supports a subset of the specification. On Linux x86-64 the default development backend is Cranelift. For LLVM builds, install the LLVM 19 shared library. See the <a href="cli/">CLI guide</a> for build profiles and other targets.</p>
+<p>The compiler supports a subset of the specification. On Linux x86-64 the default development backend is Cranelift. For LLVM builds, install the LLVM 23 shared library. See the <a href="cli/">CLI guide</a> for build profiles and other targets.</p>
 <p>For demand-driven native execution on Linux x86-64, build the CLI with the optional <a href="{{root}}reference/jitter/">Jitter</a> feature and LLVM 19. The <a href="cli/">CLI guide</a> explains when tests can use the cached executable and when they fall back to ahead-of-time compilation.</p>
 {{code('cd compiler\ncargo build --locked --release -p proverb-driver --features jitter\ncd ..\ncompiler/target/release/proverb test --jitter --timings --manifest-path website/content/maximum/Proverb.toml','Shell')}}
 </main>{% endblock %}

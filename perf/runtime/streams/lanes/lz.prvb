@@ -1,0 +1,14 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _capacity: u32, _stride: u32) -> u32
+    needs(@(n <= 2097152))
+{
+    let mut i = 0u32;
+    while i < n {
+        let j = i as usize;
+        let c = x[j];
+        if c != y[j] {
+            return i;
+        }
+        i = i + 1;
+    }
+    n
+}

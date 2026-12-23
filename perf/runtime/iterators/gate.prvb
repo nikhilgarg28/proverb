@@ -1,0 +1,11 @@
+// A comparison over mixed words with a data-dependent update.
+fn distance(x: &[u32; 1009]) -> u32 {
+    let mut sum = 0u32;
+    for i in 0usize..1009usize {
+        let y = (x[i] ^ (x[i] >> 13)).wrapping_mul(31);
+        if y > 2600000000 {
+            sum = sum.wrapping_add(y);
+        }
+    }
+    sum
+}

@@ -1,0 +1,16 @@
+fn distance(x: &[u32; 3067]) -> u32 {
+    let mut data = [0u32; 3067];
+    let mut i = 0usize;
+    while i < 3067 {
+        data[i] = x[i] >> 19;
+        i = i + 1;
+    }
+    let mut sum = 17u32;
+    i = 0;
+    while i < 3038 {
+        let diff = data[i] ^ data[i + 29];
+        sum = sum.wrapping_add(diff);
+        i = i + 1;
+    }
+    sum
+}

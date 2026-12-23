@@ -1,0 +1,27 @@
+// Append a checked subrange from the independent input buffer.
+fn append(x: &[u8; 2097152], y: &mut [u8; 2097152], src: usize, dst: usize, len: usize) -> usize
+    needs(
+        @(src <= 2097152),
+        @(dst <= 2097152),
+        @(len <= 2097152),
+        @(src + len <= 2097152),
+        @(dst + len <= 2097152),
+    )
+{
+    let mut i = 0usize;
+    while i < len {
+        y[dst + i] = x[src + i];
+        i = i + 1;
+    }
+    dst + len
+}
+
+fn transfer(x: &[u8; 2097152], y: &mut [u8; 2097152], src: usize, dst: usize, len: usize) -> usize {
+    if src > 2097152 || dst > 2097152 || len > 2097152 {
+        return 2097153;
+    }
+    if src + len > 2097152 || dst + len > 2097152 {
+        return 2097153;
+    }
+    append(&x, &mut y, src, dst, len)
+}

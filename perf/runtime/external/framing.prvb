@@ -1,0 +1,17 @@
+// First reserved tag in a packet stream, or the length.
+fn distance(x: &[u32; 4097]) -> u32 {
+    let mut tags = [0u32; 4097];
+    let mut i = 0usize;
+    while i < 4097 {
+        tags[i] = x[i] >> 16;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 4097 {
+        if tags[i] == 65535 {
+            return i as u32;
+        }
+        i = i + 1;
+    }
+    4097
+}

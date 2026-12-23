@@ -1,0 +1,24 @@
+// Total variation between adjacent samples.
+pub extern fn bench(n: u32) -> u32 {
+    let mut data = [0u32; 8192];
+    let mut i = 0usize;
+    while i < 8192 {
+        let x = (i as u32).wrapping_mul(n);
+        data[i] = (x ^ (x >> 13)) >> 24;
+        i = i + 1;
+    }
+    let mut sum = 0u32;
+    i = 0;
+    while i < 8191 {
+        let a = data[i];
+        let b = data[i + 1];
+        let d = if a >= b {
+            a - b
+        } else {
+            b - a
+        };
+        sum = sum.wrapping_add(d);
+        i = i + 1;
+    }
+    sum
+}

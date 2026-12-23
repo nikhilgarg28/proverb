@@ -65,6 +65,7 @@ struct Decl {
     id: FuncId,
     abi: Abi,
     local: bool,
+    wrapping: Option<proverb_erase::Op>,
 }
 #[derive(Clone, Copy)]
 enum Kind {
@@ -481,6 +482,7 @@ fn emit_input(
                 id,
                 abi,
                 local: linkage == NativeLinkage::Local,
+                wrapping: None,
             })
         };
     let mut functions = Vec::new();
@@ -530,8 +532,13 @@ fn emit_input(
             Some((names, false)) => (format!("jitter_body_{}", names[id]), NativeLinkage::Export),
             _ => (format!("pv_f{id}"), linkage),
         };
-        let decl = declare(&mut module, &name, Abi::internal(p, f), linkage)?;
+        let mut decl = declare(&mut module, &name, Abi::internal(p, f), linkage)?;
         if defined {
+            // Only this object's definitions participate in its cache key.
+            // Imports must keep the call even when their bodies are visible.
+            if lazy.is_none() {
+                decl.wrapping = proverb_codegen::wrapping_op(f);
+            }
             jobs.push(Job {
                 decl: decl.clone(),
                 kind: if f.body.is_some() {
@@ -792,7 +799,32 @@ fn emit_input(
             ir::UserFuncName::user(0, job.decl.id.as_u32()),
             job.decl.abi.sig.clone(),
         );
-        lower::function(&mut context.func, &shared, job)?;
+        // Imports can change without invalidating this object's key.
+        // Only inspect helper bodies that belong to the same object.
+        let packed = if let (Some(a), Kind::Core(id)) = (prepared, job.kind) {
+            use proverb_codegen::packed::Policy;
+            let local = a.scalar_candidate(id)
+                && p.functions[id].statements.iter().all(|s| match s {
+                    proverb_erase::Stmt::Assign(_, proverb_erase::Value::Call(k, _)) => defines(*k),
+                    _ => true,
+                });
+            Some(
+                a.plan_body(
+                    id,
+                    if local {
+                        Policy::Scalar
+                    } else {
+                        Policy::Original
+                    },
+                )
+                .pack()?,
+            )
+        } else {
+            // Unit bodies have already been decoded and bound to the checked
+            // Jitter revision. ABI shims have no instruction stream.
+            None
+        };
+        lower::function(&mut context.func, &shared, job, packed.as_ref())?;
         let text = retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();

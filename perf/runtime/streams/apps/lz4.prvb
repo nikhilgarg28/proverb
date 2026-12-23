@@ -1,0 +1,72 @@
+fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
+    let end = n as usize;
+    let mut i = 0usize;
+    let mut out = 0usize;
+    // Raw LZ4 block decoder. Forward match copies may overlap.
+    while i < end {
+        if i >= 2097152 {
+            return 4294967295;
+        }
+        let token = x[i] as u32;
+        i = i + 1;
+        let mut len = (token >> 4) as usize;
+        if len == 15 {
+            while true {
+                if i >= end || i >= 2097152 || len > 2097152 {
+                    return 4294967295;
+                }
+                let b = x[i] as usize;
+                len = len + b;
+                i = i + 1;
+                if b != 255 {
+                    break;
+                }
+            }
+        }
+        if i > 2097152 || len > 2097152 || i + len > end {
+            return 4294967295;
+        }
+        out = transfer(&x, &mut y, i, out, len);
+        if out > 2097152 {
+            return 4294967295;
+        }
+        i = i + len;
+        if i == end {
+            return u32::truncate(out);
+        }
+        if i >= 2097151 || i + 1 >= end {
+            return 4294967295;
+        }
+        let d = ((x[i] as u32) | (x[i + 1] as u32).wrapping_shl(8)) as usize;
+        if d == 0 || d > out {
+            return 4294967295;
+        }
+        i = i + 2;
+        len = ((token & 15) as usize) + 4;
+        if len == 19 {
+            while true {
+                if i >= end || i >= 2097152 || len > 2097152 {
+                    return 4294967295;
+                }
+                let b = x[i] as usize;
+                len = len + b;
+                i = i + 1;
+                if b != 255 {
+                    break;
+                }
+            }
+        }
+        while len > 0 {
+            if out >= 2097152 || out < d {
+                return 4294967295;
+            }
+            y[out] = y[out - d];
+            len = len - 1;
+            out = out + 1;
+        }
+    }
+    4294967295
+}

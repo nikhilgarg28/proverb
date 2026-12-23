@@ -1,0 +1,108 @@
+--- probe_map.prvb
++++ probe_map.prvb
+@@ -17 +17 @@
+-        index = index.wrapping_add(1) & mask;
++        index = (index + 1) & mask;
+@@ -49,3 +49 @@
+-        if i >= 2097149 {
+-            return 4294967295;
+-        }
++        if i >= 2097149 { return 4294967295; }
+@@ -76 +74 @@
+-        i = i.wrapping_add(4);
++        i = i + 4;
+--- prefix.prvb
++++ prefix.prvb
+@@ -45 +45 @@
+-fn prefix(x: &[u8; 2097152], i: usize, j: usize, end: usize) -> usize {
++fn prefix(x: &[u8; 2097152], i: usize, j: usize, end: usize) -> usize needs(@(i < 1048576), @(j < i)) {
+@@ -47,2 +47,3 @@
+-    while len <= 250 && i.wrapping_add(len).wrapping_add(8) <= end {
+-        if word(&x, i.wrapping_add(len)) != word(&x, j.wrapping_add(len)) {
++    while len <= 250 {
++        if i + len + 8 > end { break; }
++        if word(&x, i + len) != word(&x, j + len) {
+@@ -51 +52 @@
+-        len = len.wrapping_add(8);
++        len = len + 8;
+@@ -256 +257 @@
+-                i = i.wrapping_add(len);
++                i = i + len;
+--- mismatch.prvb
++++ mismatch.prvb
+@@ -45 +45 @@
+-fn prefix(x: &[u8; 2097152], i: usize, j: usize, end: usize) -> usize {
++fn prefix(x: &[u8; 2097152], i: usize, j: usize, end: usize) -> usize needs(@(i < 1048576), @(j < i)) {
+@@ -47,5 +47,7 @@
+-    while len <= 250 && i.wrapping_add(len).wrapping_add(8) <= end {
+-        if word(&x, i.wrapping_add(len)) != word(&x, j.wrapping_add(len)) {
+-            break;
+-        }
+-        len = len.wrapping_add(8);
++    while len <= 250 {
++        if i + len + 8 > end { break; }
++        let diff = word(&x, i + len) ^ word(&x, j + len);
++        if diff != 0 {
++            return len.wrapping_add(first_diff(diff));
++        }
++        len = len + 8;
+@@ -256 +258 @@
+-                i = i.wrapping_add(len);
++                i = i + len;
+@@ -309,0 +312,15 @@
++
++fn first_diff(w: u64) -> usize {
++    let mut n = 0usize;
++    let mut bits = w;
++    if (bits & 4294967295) == 0 {
++        n = 4;
++        bits = bits >> 32;
++    }
++    if (bits & 65535) == 0 {
++        n = n.wrapping_add(2);
++        bits = bits >> 16;
++    }
++    if (bits & 255) == 0 { n = n.wrapping_add(1); }
++    n
++}
+--- quoted.prvb
++++ quoted.prvb
+@@ -126 +126 @@
+-fn quoted(x: &[u8; 2097152], pos: u32, n: u32) -> u32 {
++fn quoted(x: &[u8; 2097152], pos: u32, n: u32) -> u32 needs(@(n <= 2097152)) {
+@@ -130 +130 @@
+-            p = p.wrapping_add(8);
++            p = p + 8;
+@@ -133,2 +133,2 @@
+-        let c = byte(&x, p, n);
+-        p = p.wrapping_add(1);
++        let c = x[p as usize] as u32;
++        p = p + 1;
+@@ -199 +199 @@
+-fn atom(x: &[u8; 2097152], pos: u32, n: u32, c: u32) -> u32 {
++fn atom(x: &[u8; 2097152], pos: u32, n: u32, c: u32) -> u32 needs(@(n <= 2097152)) {
+--- wide.prvb
++++ wide.prvb
+@@ -126 +126 @@
+-fn quoted(x: &[u8; 2097152], pos: u32, n: u32) -> u32 {
++fn quoted(x: &[u8; 2097152], pos: u32, n: u32) -> u32 needs(@(n <= 2097152)) {
+@@ -128,0 +129,8 @@
++        if p + 32 <= n {
++            let mask = plain(&x, p, n) & plain(&x, p + 8, n) & plain(&x, p + 16, n) & plain(&x, p + 24, n);
++            if mask == 8 {
++                p = p + 32;
++                continue;
++            }
++        }
++        if p >= n { break; }
+@@ -130 +138 @@
+-            p = p.wrapping_add(8);
++            p = p + 8;
+@@ -133,2 +141,2 @@
+-        let c = byte(&x, p, n);
+-        p = p.wrapping_add(1);
++        let c = x[p as usize] as u32;
++        p = p + 1;
+@@ -199 +207 @@
+-fn atom(x: &[u8; 2097152], pos: u32, n: u32, c: u32) -> u32 {
++fn atom(x: &[u8; 2097152], pos: u32, n: u32, c: u32) -> u32 needs(@(n <= 2097152)) {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compile checked source kernels, verify them and collect shuffled runtime samples."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 import math
@@ -38,7 +39,49 @@ def reference(algorithm, n):
         return (1 << (n + 3)) - 3
     if algorithm == "overhead":
         return n
-    return COLLATZ[n]
+    if algorithm == "collatz":
+        return COLLATZ[n]
+    if algorithm == "sieve":
+        if n > 32768:
+            return 0xffffffff
+        return sum(all(i % d for d in range(2, math.isqrt(i) + 1)) for i in range(2, n + 1))
+    if algorithm == "fnv1a":
+        if n > 65536:
+            return 0xffffffff
+        h = 2166136261
+        for i in range(n):
+            h = ((h ^ (i % 256)) * 16777619) % 2**32
+        return h
+
+    # Arbitrary precision arithmetic, independent of the native loop order.
+    def stream():
+        x = n
+        while True:
+            x = (1664525 * x + 1013904223) % 2**32
+            yield x
+
+    def checksum(values):
+        h = 0
+        for x in values:
+            h = (31 * h + x) % 2**32
+        return h
+
+    rng = stream()
+    if algorithm == "histogram":
+        bins = Counter(b for _ in range(4096) for b in next(rng).to_bytes(4, "little"))
+        return checksum(bins[i] for i in range(256))
+    if algorithm == "binarysearch":
+        # Rank of key in [0, 3, ..., 3069].
+        return sum(min(1024, ((next(rng) >> 20) + 2) // 3) for _ in range(512))
+    if algorithm == "quicksort":
+        return checksum(sorted(next(rng) >> 16 for _ in range(512)))
+    if algorithm in ("dot", "matmul"):
+        a, b = zip(*[(next(rng) >> 16, next(rng) >> 16) for _ in range(1024)])
+        if algorithm == "dot":
+            return sum(x * y for x, y in zip(a, b)) % 2**32
+        return checksum(sum(x * y for x, y in zip(a[i:i+32], b[j::32]))
+                        for i in range(0, 1024, 32) for j in range(32))
+    raise ValueError(f"unknown workload {algorithm}")
 
 
 # Unbounded Python integers validate both the answer and the u32 domain.
@@ -47,6 +90,8 @@ MAX_TRAJECTORY = 0
 
 def prepare_reference():
     global MAX_TRAJECTORY
+    COLLATZ[:] = [0]
+    MAX_TRAJECTORY = 0
     for n in range(1, BASE["collatz"] + 1):
         x, steps = n, 0
         while x != 1:
@@ -66,6 +111,22 @@ def prepare_reference():
         assert ack(3, n) == reference("ackermann", n)
 
 
+def variants(suite, algorithm):
+    return ["idiomatic", "optimized", *suite.get("extra_variants", {}).get(algorithm, [])]
+
+
+def comparison(algorithm, variant):
+    if algorithm == "collatz" and variant == "legacy":
+        return "historical-different-algorithms"
+    if algorithm == "fibonacci" and variant == "optimized":
+        return "best-tested-implementation"
+    if algorithm == "fibonacci" and variant == "proved":
+        return "matched-variant"
+    if algorithm in BASE:
+        return "same-algorithm-different-overflow-policy"
+    return "matched-variant"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--proverb", type=Path, required=True)
@@ -73,6 +134,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--seconds", type=float, default=0.15)
     parser.add_argument("--cpu", type=int)
+    parser.add_argument("--target-cpu", choices=("x86-64", "native"), default="x86-64",
+                        help="compile C, Rust and Proverb release for the same CPU target")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--validate-only", action="store_true", help="build and check all inputs without timing")
     parser.add_argument("--record", action="store_true", help="append a successful run to the history log")
@@ -92,7 +155,7 @@ def main():
     if args.counter_calls < 4 or args.counter_calls % 4:
         parser.error("--counter-calls must be a positive multiple of four")
     if platform.system() != "Linux" or platform.machine() != "x86_64":
-        parser.error("this suite currently builds baseline x86-64 Linux programs")
+        parser.error("this suite currently builds x86-64 Linux programs")
     suite = json.loads((HERE / "suite.json").read_text())
     programs = {p["id"]: p for p in suite["programs"]}
     if args.only:
@@ -113,7 +176,7 @@ def main():
         parser.error("CPU is outside this process's allowed affinity")
     cc = os.environ.get("CC", "cc")
     rustc = os.environ.get("RUSTC", "rustc")
-    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-19.so"))
+    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-23.so"))
     llvm.LLVMGetVersion.argtypes=[ctypes.POINTER(ctypes.c_uint)]*3
     llvm.LLVMGetVersion.restype=None
     version=[ctypes.c_uint() for _ in range(3)]
@@ -130,9 +193,9 @@ def main():
         "measurement": {"clock": "CLOCK_MONOTONIC_RAW", "scope": "kernel-call-loop",
                         "compilation": "fresh objects; no deliberate OS cache flushing; one build per configuration",
                         "counter_calls": args.counter_calls, "counter_validation_calls": 4},
-        "targets": {"c": {"triple": command([cc, "-dumpmachine"]).stdout.strip(), "cpu": "x86-64"},
-                    "rust": {"triple": next(line[6:] for line in command([rustc, "-vV"]).stdout.splitlines() if line.startswith("host: ")), "cpu": "x86-64"},
-                    "proverb": {"triple": "x86_64-unknown-linux-gnu", "cpu": "baseline x86-64"}},
+        "targets": {"c": {"triple": command([cc, "-dumpmachine"]).stdout.strip(), "cpu": args.target_cpu},
+                    "rust": {"triple": next(line[6:] for line in command([rustc, "-vV"]).stdout.splitlines() if line.startswith("host: ")), "cpu": args.target_cpu},
+                    "proverb": {"triple": "x86_64-unknown-linux-gnu", "cpu": args.target_cpu, "dev_cpu": "native (cranelift_native)"}},
         "cc": command([cc, "--version"]).stdout.splitlines()[0],
         "rustc": command([rustc, "--version", "--verbose"]).stdout,
         "proverb_revision": args.compiler_revision, "proverb_llvm": ".".join(str(n.value) for n in version),
@@ -157,19 +220,24 @@ def main():
     configs = ["c", "rust", "rust-checked", "proverb-dev", "proverb-release"]
     jobs = []
     for algorithm in programs:
-        for variant in ["idiomatic", "optimized"]:
+        for variant in variants(suite, algorithm):
             for config in configs:
                 name = f"{algorithm}-{variant}-{config}"
                 obj, exe = BUILD/(name+".o"), BUILD/name
                 source = HERE/algorithm/variant
                 if config == "c":
-                    build([cc,"-std=c11","-O3","-march=x86-64","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
+                    build([cc,"-std=c11","-O3",f"-march={args.target_cpu}","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
                 elif config.startswith("rust"):
                     obj=BUILD/(name+".a")
-                    build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3","-Ctarget-cpu=x86-64","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
+                    build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3",f"-Ctarget-cpu={args.target_cpu}","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
                 else:
                     release = config == "proverb-release"
-                    build([proverb,"build",source.with_suffix(".prvb"),"--profile", "release" if release else "dev","--backend","llvm" if release else "cranelift","--emit=obj","--timings-json",BUILD/(name+".timings.json"),"-o",obj],name)
+                    # Older compilers have the same portable default and lack the flag.
+                    cpu_args = ["--target-cpu", args.target_cpu] if release and args.target_cpu != "x86-64" else []
+                    build([proverb, "build", source.with_suffix(".prvb"), "--profile",
+                           "release" if release else "dev", "--backend", "llvm" if release else "cranelift",
+                           *cpu_args, "--emit=obj", "--timings-json", BUILD/(name+".timings.json"),
+                           "-o", obj], name)
                 build([cc,"-O3",harness,obj,"-ldl","-lpthread","-lm","-o",exe],name+"-link")
                 suffix = ".c" if config == "c" else ".rs" if config.startswith("rust") else ".prvb"
                 source_hash = hashlib.sha256(source.with_suffix(suffix).read_bytes()).hexdigest()
@@ -178,15 +246,17 @@ def main():
                              "source_sha256": source_hash,
                              "build_config": {"profile": "dev" if config == "proverb-dev" else "release",
                                               "optimization": "none" if config == "proverb-dev" else "O3",
-                                              "overflow_checks": config in ("rust-checked", "proverb-dev", "proverb-release"),
+                                              "overflow_checks": config == "rust-checked" or (config.startswith("proverb") and algorithm in BASE),
+                                              **({"arithmetic": "modulo 2^32 results"}
+                                                 if algorithm not in BASE else {}),
                                               "lto": False},
-                             "comparison": "same-algorithm-different-overflow-policy" if variant == "idiomatic" else "best-tested-implementation",
+                             "comparison": comparison(algorithm, variant),
                              "compile_seconds": metadata["commands"][-2]["seconds"],
                              "link_seconds": metadata["commands"][-1]["seconds"],
                              "compiler_timings": timings, "object_bytes": obj.stat().st_size, "executable_bytes": exe.stat().st_size})
     overhead = BUILD/"overhead.c"
     overhead.write_text("#include <stdint.h>\nuint32_t bench(uint32_t x) { return x; }\n")
-    build([cc,"-O3","-march=x86-64","-c",overhead,"-o",BUILD/"overhead.o"],"overhead")
+    build([cc,"-O3",f"-march={args.target_cpu}","-c",overhead,"-o",BUILD/"overhead.o"],"overhead")
     build([cc,harness,BUILD/"overhead.o","-o",BUILD/"overhead"],"overhead-link")
     jobs.append({"name":"overhead","algorithm":"overhead","variant":"identity","config":"c","exe":str(BUILD/"overhead"),"comparison":"harness-floor"})
     (BUILD/"manifest.json").write_text(json.dumps(metadata,indent=2)+"\n")
@@ -197,8 +267,8 @@ def main():
     for job in jobs:
         alg=job["algorithm"]
         workload = programs[alg] if alg != "overhead" else {"input": 9, "expected": [9,8,7,6], "checks": [[0,0],[1,1],[1234,1234]], "optimized_checks": []}
-        checks = workload["checks"] + (workload["optimized_checks"] if job["variant"] == "optimized" else [])
-        if job["config"].startswith("proverb"):
+        checks = workload["checks"] + (workload["optimized_checks"] if job["variant"] != "idiomatic" else [])
+        if (alg in BASE and job["config"].startswith("proverb")) or job["variant"] == "proved":
             # An exported function cannot abort. Check the reserved error
             # result just beyond the domain and at the largest ABI input.
             first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001}[alg]

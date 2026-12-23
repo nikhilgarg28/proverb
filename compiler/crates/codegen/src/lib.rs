@@ -2,6 +2,8 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
+pub mod optimize;
+pub mod packed;
 pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
 mod unit;
 mod verify;
@@ -13,6 +15,54 @@ pub use unit::{
     image_symbol,
 };
 pub use verify::verify;
+
+/// Recognize only a complete, effect-free wrapper. Match the verified body
+/// rather than a library name. Any additional statement (including a check),
+/// projection, reference parameter or change of operand order keeps the call.
+pub fn wrapping_op(f: &Function) -> Option<Op> {
+    if !f.linkage.is_internal() {
+        return None;
+    }
+    let [
+        Param {
+            local: x,
+            mode: Mode::Value,
+        },
+        Param {
+            local: y,
+            mode: Mode::Value,
+        },
+    ] = f.params.as_slice()
+    else {
+        return None;
+    };
+    let Stmt::Block(block) = &f.statements[f.body?.0] else {
+        return None;
+    };
+    let [assign, ret] = block.as_slice() else {
+        return None;
+    };
+    let Stmt::Assign(
+        dst,
+        proverb_erase::Value::Prim(
+            op @ (Op::Add | Op::Sub | Op::Mul),
+            Overflow::Wrapping,
+            Operand::Read(a),
+            Operand::Read(b),
+        ),
+    ) = &f.statements[assign.0]
+    else {
+        return None;
+    };
+    let Stmt::Return(Operand::Read(result)) = &f.statements[ret.0] else {
+        return None;
+    };
+    (dst.as_local().is_some()
+        && dst == result
+        && a.as_local() == Some(*x)
+        && b.as_local() == Some(*y))
+    .then_some(*op)
+}
 
 #[derive(Clone, Debug)]
 pub enum Binding {
@@ -390,6 +440,8 @@ impl std::error::Error for PreparationError {}
 /// or an arena here. A different root list replaces only the cached handle.
 #[derive(Default)]
 struct SelectionIndex {
+    bytecode: OnceLock<packed::Cache>,
+    optimizations: OnceLock<optimize::Cache>,
     exports: OnceLock<Arc<[usize]>>,
     last: Mutex<Option<Arc<Selection>>>,
 }
@@ -421,6 +473,16 @@ impl SelectionIndex {
                 })
             });
         Self {
+            bytecode: self
+                .bytecode
+                .get()
+                .map(|c| OnceLock::from(c.after_patch(&patch.functions)))
+                .unwrap_or_default(),
+            optimizations: self
+                .optimizations
+                .get()
+                .map(|c| OnceLock::from(c.after_patch(&patch.functions)))
+                .unwrap_or_default(),
             exports: self.exports.clone(),
             last: Mutex::new(last),
         }
@@ -520,6 +582,7 @@ pub struct Prepared<'p> {
     options: &'p Options,
     selection: Arc<Selection>,
     reused: bool,
+    scalar_fusion: bool,
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
@@ -544,6 +607,12 @@ impl<'p> Prepared<'p> {
         roots: &[usize],
     ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, Some(roots))
+    }
+
+    /// Narrow a backend's root set without losing its optimization policy.
+    pub fn select_roots(&self, roots: &[usize]) -> std::result::Result<Self, PreparationError> {
+        Ok(Self::for_roots(self.interface, self.options, roots)?
+            .with_scalar_fusion(self.scalar_fusion))
     }
 
     fn prepare(
@@ -585,6 +654,7 @@ impl<'p> Prepared<'p> {
             options,
             selection,
             reused,
+            scalar_fusion: false,
         })
     }
     /// True when this request skipped the runtime reference traversal.

@@ -10,6 +10,9 @@
 use proverb_core::chapter13::{self as c, Arg as CArg, Callee, Const, FnResult, Mode as CMode, Ty};
 use proverb_core::intern::FxMap;
 
+mod orders;
+mod plan;
+mod postcondition;
 mod shared;
 
 use super::ty::{RTy, Subst, bind};
@@ -109,6 +112,10 @@ struct Fx<'a, 'p> {
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
+    result_limit: Option<std::num::NonZeroU32>,
+    orders: orders::Projection<'p>,
+    path: plan::Path,
+    stable: Vec<crate::relations::Order>,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
     /// Witnesses are local to an open, never hoisted to the prologue.
@@ -1266,14 +1273,7 @@ impl Fx<'_, '_> {
                     Value::Prim(op, m, a.clone(), b.clone())
                 }
                 (c::Intrinsic::Cmp { op }, [a, b]) => {
-                    let op = match op {
-                        c::CmpOp::Eq => Op::Eq,
-                        c::CmpOp::Ne => Op::Ne,
-                        c::CmpOp::Lt => Op::Lt,
-                        c::CmpOp::Le => Op::Le,
-                        c::CmpOp::Gt => Op::Gt,
-                        c::CmpOp::Ge => Op::Ge,
-                    };
+                    let op = plan::comparison(op);
                     Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
                 }
                 (c::Intrinsic::CharFrom | c::Intrinsic::CharCode, [a]) => {
@@ -1577,9 +1577,11 @@ impl Fx<'_, '_> {
     /// An error is located as the chapter 13 checker locates its own
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
-    fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+    fn block(&mut self, s: &c::Stmt) -> Result<StmtId> {
+        self.prefixed(s, vec![])
+    }
+    fn prefixed(&mut self, mut s: &c::Stmt, mut out: Vec<StmtId>) -> Result<StmtId> {
         let opened = self.opened.len();
-        let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
             match self.step(s, &mut out) {
@@ -1598,7 +1600,10 @@ impl Fx<'_, '_> {
 
     /// The `i`th nested chain of a statement.
     fn nested(&mut self, i: usize, s: &c::Stmt) -> Result<StmtId> {
-        self.block(s).map_err(|e| e.child(i as u32))
+        let child = self.block(s).map_err(|e| e.child(i as u32));
+        // A sibling arm never inherits the state left by its predecessor.
+        self.path = plan::Path::default();
+        child
     }
 
     /// One statement of a chain, its IR appended to `out`: the rest of the
@@ -1606,6 +1611,19 @@ impl Fx<'_, '_> {
     fn step<'s>(&mut self, s: &'s c::Stmt, out: &mut Vec<StmtId>) -> Result<Option<&'s c::Stmt>> {
         {
             let start = self.stmts.len();
+            // Unknown storage effects and alternate entry points are barriers.
+            if !matches!(
+                s,
+                c::Stmt::Var { .. }
+                    | c::Stmt::Assign { .. }
+                    | c::Stmt::LetE { .. }
+                    | c::Stmt::Bind { .. }
+                    | c::Stmt::Case { .. }
+                    | c::Stmt::Join { .. }
+                    | c::Stmt::EndE { .. }
+            ) {
+                self.path = plan::Path::default();
+            }
             let rest: &c::Stmt = match s {
                 c::Stmt::Var { x, ty, rest } => {
                     let t = self.close(ty);
@@ -1622,7 +1640,11 @@ impl Fx<'_, '_> {
                     return Ok(None);
                 }
                 c::Stmt::Assign { p, r, rest } => {
-                    self.assign(p, r, out)?;
+                    if let Some(replacement) = self.plan_assign(p, r) {
+                        out.push(self.emit(replacement));
+                    } else {
+                        self.assign(p, r, out)?;
+                    }
                     rest
                 }
                 // Opening a logical value introduces no runtime tables.
@@ -1634,8 +1656,11 @@ impl Fx<'_, '_> {
                     body
                 }
                 // a step: nothing at run time
-                c::Stmt::LetE { rest, .. }
-                | c::Stmt::Unpack { rest, .. }
+                c::Stmt::LetE { ty, rest, .. } => {
+                    self.order(ty,&[],false,out);
+                    rest
+                }
+                c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
                 | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
@@ -1650,6 +1675,7 @@ impl Fx<'_, '_> {
                     if let Some(Bind::Place(path, _)) = self.names.get(x)
                         && let Some(l) = path.as_local()
                     {
+                        self.path.kill(l);
                         let id = self.emit(Stmt::End(l));
                         out.push(id);
                     }
@@ -1697,6 +1723,9 @@ impl Fx<'_, '_> {
                     return Ok(None);
                 }
                 c::Stmt::Case { o, arms, .. } => {
+                    if self.plan_case(o, arms, out)? {
+                        return Ok(None);
+                    }
                     let id = self.case(o, arms, start, out)?;
                     out.push(id);
                     return Ok(None);
@@ -1706,14 +1735,20 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::CasePlace { p, arms, .. } => {
+                    if let Some(i) = self.sole_arm(p, arms) {
+                        out.push(self.nested(i, &arms[i].1)?);
+                        return Ok(None);
+                    }
                     let id = self.case_place(p, arms, start, out)?;
                     out.push(id);
                     return Ok(None);
                 }
-                c::Stmt::Join { j, body, rest, .. } => {
+                c::Stmt::Join { j, body, rest, listed, params } => {
                     let label = self.label(j);
                     let saved = self.names.clone();
-                    let after = self.nested(0, body)?;
+                    let incoming = std::mem::take(&mut self.path);
+                    let after = self.arrival(0,body,listed,params)?;
+                    self.path = incoming;
                     self.names = saved;
                     let first = self.nested(1, rest)?;
                     let looped = self.emit(Stmt::Loop(label, first));
@@ -1721,14 +1756,14 @@ impl Fx<'_, '_> {
                     out.push(after);
                     return Ok(None);
                 }
-                c::Stmt::Loop { l, body, rest, .. } => {
+                c::Stmt::Loop { l, body, rest, listed, params, exit_listed, exit_params, .. } => {
                     let label = self.label(l);
                     let saved = self.names.clone();
-                    let inner = self.nested(0, body)?;
+                    let inner = self.arrival(0,body,listed,params)?;
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
-                    let after = self.nested(1, rest)?;
+                    let after = self.arrival(1,rest,exit_listed,exit_params)?;
                     out.push(after);
                     return Ok(None);
                 }
@@ -1751,7 +1786,10 @@ impl Fx<'_, '_> {
                 c::Stmt::Ret { o, .. } => {
                     let o = self.operand(o)?.unwrap_or(Operand::Unit);
                     self.flush(start, out);
-                    let id = self.emit(Stmt::Return(o));
+                    let id = self.emit(match self.result_limit {
+                        Some(limit) => Stmt::ReturnBelow(o, limit),
+                        None => Stmt::Return(o),
+                    });
                     out.push(id);
                     return Ok(None);
                 }
@@ -1759,10 +1797,10 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                // An absurd statement is unreachable (its proof of `False`):
-                // it runs as an abort would, which no run reaches.
+                // Core checked a proof of False at this exact point. Keep
+                // real aborts and fallbacks after calls distinct (RFC 0038).
                 c::Stmt::Absurd { .. } => {
-                    let id = self.emit(Stmt::Abort);
+                    let id = self.emit(Stmt::Unreachable);
                     out.push(id);
                     return Ok(None);
                 }
@@ -2021,7 +2059,11 @@ impl Fx<'_, '_> {
             };
             let saved = self.names.clone();
             let (i, yes) = arm("true")?;
+            let incoming = self.path.clone();
+            self.branch_path(true);
             let yes = self.nested(i, yes)?;
+            self.path = incoming;
+            self.branch_path(false);
             self.names = saved.clone();
             let (i, no) = arm("false")?;
             let no = self.nested(i, no)?;
@@ -2223,6 +2265,10 @@ impl<'a, 'p> Fx<'a, 'p> {
             names: FxMap::default(),
             labels: FxMap::default(),
             next_label: 0,
+            result_limit: None,
+            orders: Default::default(),
+            path: Default::default(),
+            stable: vec![],
             shared: None,
             opened: vec![],
             scope: vec![],
@@ -2376,7 +2422,21 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => {
+            fx.result_limit = postcondition::result_limit(cx.st, sig);
+            let mut prefix = vec![];
+            if !sig.c_abi && sig.type_params.is_empty() && sig.generic.is_empty() {
+                fx.orders.sig = Some(sig);
+                fx.path.entry_snapshot = true;
+                for need in &sig.needs {
+                    fx.order(&need.ty, &[], true, &mut prefix);
+                }
+            }
+            fx.stable_inputs(b);
+            let body = fx.prefixed(b, prefix)?;
+            fx.orders.finish(&mut fx.stmts, &params);
+            Some(body)
+        }
         None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {

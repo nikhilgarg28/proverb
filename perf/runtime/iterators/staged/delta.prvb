@@ -1,0 +1,13 @@
+// Both samples come from the calibrated range. Reverse read order.
+fn distance(x: &[u32; 4093]) -> u32 {
+    let mut data = [0u32; 4093];
+    for i in 0usize..4093usize {
+        data[i] = (x[i] >> 20) * 37;
+    }
+    let mut sum = 9u32;
+    for i in 0usize..4092usize {
+        let d = data[i + 1] ^ data[i];
+        sum = sum.wrapping_add(d);
+    }
+    sum
+}
