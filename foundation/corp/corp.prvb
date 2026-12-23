@@ -1274,6 +1274,7 @@ pub logic fn clean_on_return_of<K: Corp>(
 // `n` bytes aligned to `al`, uninitialized and with no records, which go
 // back to `from`. Neither a pointer nor a Holding can stand in for it there.
 #[derive(Phantom, !Discard)]
+#[attr(Lang { item: "mem.fresh" })]
 pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
 }

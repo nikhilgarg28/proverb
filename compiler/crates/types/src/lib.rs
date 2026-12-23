@@ -7,6 +7,7 @@
 //! stages is written out in `TYPES.md`.
 
 mod associated;
+mod births;
 mod check;
 pub mod codes;
 mod coherence;
@@ -1364,6 +1365,7 @@ fn reports(
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
+        .chain(births::check(reader, sigs))
         .chain(contract_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
