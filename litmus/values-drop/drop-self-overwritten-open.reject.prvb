@@ -1,0 +1,14 @@
+//~ question: Inside `drop`, can `self` be assigned while a field is moved out of it?
+//~ spec: values.open.owned, values.drop.fields-out
+
+struct Name { len: u32 }
+struct File { name: Name, fd: u32 }
+
+fn spend(n: Name) -> u32 { n.len }
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let _ = spend(self.name);
+        self = File { name: Name { len: 1 }, fd: 2 }; //~ error[P0304]: ends here with a field moved out
+    }
+}
