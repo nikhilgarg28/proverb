@@ -214,11 +214,6 @@ values-alias/alias-returned-final.accept.prvb P0300
 values-alias/alias-slice.accept.prvb P0300
 values-element/fact-about-old-version-kept.accept.prvb P0312
 values-exclusive/access-ends-with-expression.accept.prvb P0300
-values-fresh-field/drop-type.accept.prvb P0300
-values-fresh-field/fact.accept.prvb P0300
-values-fresh-field/linear-taken.accept.prvb P0300
-values-fresh-field/permission.accept.prvb P0300
-values-fresh-field/read.accept.prvb P0300
 values-match/match-moves-per-arm.accept.prvb P0100
 values-modes/modes-at-call-site.accept.prvb P0300
 values-open/dependent-fields-reassigned.accept.prvb P0300
