@@ -9,7 +9,7 @@ enum One {
     A(u8),
 } // a `u32` tag and a byte
 union Bytes {
-    A([u8; 5]),
+    A(u8, u8, u8, u8, u8),
     B(u32),
 }
 
