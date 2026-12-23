@@ -8839,16 +8839,9 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 }
 
 /// The examples of proof strategies (RFC 0101), each checked the same way.
-/// Two are rejected as they should be, but the first error is not the one
-/// whose text they expect: that a field is missing where they expect that
-/// one is private, and `List<Name>` where they expect `Name`.
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
-    let pending = ["builds-a-goal.reject.json", "symbol-as-a-name.reject.json"];
-    assert_eq!(
-        packages_reach_their_verdicts("proof-strategies", &pending),
-        67
-    );
+    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 69);
 }
 
 /// Strategies over the members of traits and of types. With one arm of
@@ -8879,6 +8872,18 @@ fn strategies_prove_what_a_types_members_say() {
         "`f === State::Empty || f === State::Live || f === State::Ended || f === State::Conflict`",
         "`valid(join(State::Live, f))`",
     ] {
+        assert!(errors.contains(part), "{part}: {errors}");
+    }
+
+    // in the condition of a declared proposition
+    let wrong = source.replace("_h: @(n < n + 1)", "_h: @(n < n)");
+    assert_ne!(wrong, source);
+    w.write("src/main.prvb", wrong);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    let line = "below(n, prove!(_) by";
+    for part in ["P0312", "`search` could not prove `n < n`", line] {
         assert!(errors.contains(part), "{part}: {errors}");
     }
 }

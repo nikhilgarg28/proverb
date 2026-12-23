@@ -155,4 +155,40 @@ logic fn nested(b: List<Nat>, c: List<Nat>) -> @(append(List::Nil, append(b, c))
     prove!(append(List::Nil, append(b, c)) === unfold!(append(List::Nil, append(b, c))))
 }
 
+// A declared proposition whose condition leaves a proof to a strategy, one
+// built by such a proof, and one taken apart.
+logic fn below(n: Nat, _h: @(n < n + 1)) -> Nat {
+    n
+}
+
+prop Reached(n: Nat) {
+    Start => {
+        n === 0
+    },
+    After(m: Nat) => {
+        below(n, prove!(_) by |g: Goal| g.search(names!())) === m + 1
+    },
+}
+
+logic fn reached(m: Nat) -> @(Reached(m + 1)) {
+    let h: @(below(m + 1, _) === m + 1) = prove!(_) by |g: Goal| g.open(names!(below)).check();
+    Reached::After(m) @ h
+}
+
+logic fn start_or_above(n: Nat, h: @(Reached(n))) -> @(0 < n || n === 0) {
+    match h {
+        Reached::Start @ _zero => prove!(_) by |g: Goal| g.search(names!()),
+        Reached::After(_m) @ _above => prove!(_) by |g: Goal| g.search(names!(below)),
+    }
+}
+
+logic fn swapped(n: Nat, h: @(0 < n || n === 0)) -> @(n === 0 || 0 < n) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+fn is_reached(n: u32) {
+    let h: @(Reached(n + 1)) = reached(n);
+    let _k: @(n + 1 === 0 || 0 < n + 1) = swapped(n + 1, start_or_above(n + 1, h));
+}
+
 fn main() {}
