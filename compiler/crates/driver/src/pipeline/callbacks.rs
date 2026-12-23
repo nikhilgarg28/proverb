@@ -324,7 +324,7 @@ fn callback(
     };
     let inferred = enclosing.exprs.get(&expr.index()).copied();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
-        if let Kind::Associated(owner, member, _) = view.kind(t)
+        if let Kind::Associated(owner, member, _, _) = view.kind(t)
             && owner == bound.interface
         {
             let f = world.file(world.item(owner).file);
@@ -529,7 +529,7 @@ fn callback(
         let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
             continue;
         };
-        let Kind::Associated(owner, member, arguments) = view.kind(entry.ty) else {
+        let Kind::Associated(owner, member, arguments, _) = view.kind(entry.ty) else {
             continue;
         };
         if owner != bound.interface
@@ -547,7 +547,7 @@ fn callback(
     if let Some(member) = requirement {
         let name = Tokens::capture(def.parsed.tree.node(member), &def.text);
         let fixed = callee.equalities.iter().find(|eq| {
-            let Kind::Associated(owner, m, args) = view.kind(eq.projection) else {
+            let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
                 return false;
             };
             owner == bound.interface && m == member && view.list(args).first() == Some(&param.ty)
