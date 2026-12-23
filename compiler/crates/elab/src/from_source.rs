@@ -269,6 +269,26 @@ pub fn std_library(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<(c::Program, Env), String> {
+    build_library(st, resolved, checked, false)
+}
+
+/// The checked prefix exported to clients. Keep the original library
+/// available separately for replay of its own proofs, which can depend
+/// on the bodies behind module specs.
+pub fn stored_std_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> Result<(c::Program, Env), String> {
+    build_library(st, resolved, checked, true)
+}
+
+fn build_library(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    stored: bool,
+) -> Result<(c::Program, Env), String> {
     let pointer_width = checked.sigs.target.pointer_width.bits();
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
     let env = Env::of(st, pointer_width, &std);
@@ -297,8 +317,45 @@ pub fn std_library(
     // the library's view, which a client extends with its own layer
     // (`Env::freeze`), as the sysroot's is
     let mut env = env;
+    if stored {
+        program = program.stored_library(st)?;
+        seal_implementations(resolved, &std, &mut program, &mut env);
+    }
     env.freeze();
     Ok((program, env))
+}
+
+// The name at a call can be public even when its definition lives
+// behind an impl mod. Seal both the kernel definition and the copy
+// used by elaboration. Constants, primitive reductions and derived
+// structural comparisons keep their specified computation rules.
+fn seal_implementations(
+    resolved: &Resolved,
+    std: &[proverb_typed::TypedDecl],
+    program: &mut c::Program,
+    env: &mut Env,
+) {
+    let mut hidden = std::collections::BTreeSet::new();
+    for d in std {
+        if let proverb_typed::DeclKind::LogicFn(f) = &d.kind
+            && f.body.is_some()
+            && !f.attrs.constant
+            && !f.attrs.structural_comparison
+            && f.attrs.lang.is_none()
+            && resolved.inside_implementation(proverb_resolve::FileId(d.file))
+        {
+            let path = d.path_of(d.path);
+            hidden.insert(path);
+            if let Some(def) = env.logic_fns.get_mut(path) {
+                def.opaque = true;
+            }
+        }
+    }
+    for def in &mut program.definitions {
+        if hidden.contains(def.name.as_str()) {
+            def.opaque_body = true;
+        }
+    }
 }
 
 /// [`chapter13_program`] against the library and view made by
@@ -368,6 +425,51 @@ fn elaborate_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_client_cannot_identify_allocators_by_their_implementations() {
+        let text = "use std::alloc::{Allocator, Global, System};
+            logic fn same_ids() -> @(<Global as Allocator>::id() === <System as Allocator>::id()) { _ }
+            fn main() {}";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let std = std_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let mut env = Env::of(st, 64, &std);
+        // Check the real id definitions in isolation. The full view resolves
+        // trait selections, but only these three declarations enter Core.
+        let ids: Vec<_> = std
+            .iter()
+            .filter(|d| {
+                let name = d.path_of(d.path);
+                name == "std::alloc::AllocId"
+                    || (name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(ids.len(), 3);
+        env.freeze();
+        let (p, _) = elaborate_program_with_origins(st, &env, &ids).unwrap();
+        let mut library = p.after(c::prelude());
+        crate::from_typed::fill_holes(st, &mut library).unwrap();
+        let mut library = library.stored_library(st).unwrap();
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the implementation can justify forwarding");
+        seal_implementations(&resolved, &std, &mut library, &mut env);
+        env.freeze();
+        let stop = chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect_err("the client used a hidden equation");
+        assert_eq!(stop.diagnostic.unwrap().0.code, 312);
+
+        let same = text.replace("<System as", "<Global as");
+        let resolved =
+            proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&same));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        chapter13_program_after(st, &resolved, &checked, &env, &library)
+            .expect("the public id remains usable without its implementation");
+    }
+
     #[test]
     fn a_place_dictionary_alone_cannot_justify_access() {
         let resolved =
