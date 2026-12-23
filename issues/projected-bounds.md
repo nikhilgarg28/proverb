@@ -31,3 +31,15 @@ large searches. The draft now covers both, and Q5 was added.
 A second review found that the cycle check rejected recursive associated types
 needlessly, that it must cover logical members too, and that the count and the
 size limit could be read two ways. The draft was changed for each.
+
+The build chose three details, for the owner's review:
+
+- The limits went down to 16384 bounds and size 1024, with a new depth limit
+  of 128 (Q2 has the measurements).
+- In Core, an implementation's bound on `I::Item` becomes a hidden parameter
+  that a binding fixes, `I: Source<Item = $impl0>` with `$impl0: Show`, as a
+  function's already does. Core follows evidence and has no new search.
+- An implementation with logical members also has the supertraits of such a
+  bound's trait as bounds, because its proofs may use their laws. So a law
+  that leads back to itself this way is found by the limit (P0288), before the
+  cycle check (P0326).
