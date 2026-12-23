@@ -5257,7 +5257,8 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             .output()
             .unwrap(),
     );
-    assert!(!text(&script).contains("linear-plan"));
+    // A script reads the same store. The kernel checks a plan it finds.
+    assert_reuse(&script, "linear-plan", 1, 0);
     let second = success(check("b < c", "plans", "a < c", " by linear"));
     assert_reuse(&second, "linear-plan", 1, 0);
     // Natural-number order already handles transitivity. A stored plan
