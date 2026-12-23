@@ -36,3 +36,23 @@ fn through_question(a: Option<u32>) -> Option<u32> {
     let x # (_known, _more) = a?;
     Some(x)
 }
+
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn field_read(p: Pair) -> u32 {
+    let x # _a = p.a;
+    x ^ p.b
+}
+
+fn in_a_block(n: u32) -> u32 {
+    let x # {equal: _a} = { same(n) };
+    x
+}
+
+fn grouped(n: u32) -> u32 {
+    let r # (_a, _b) = (same(n));
+    r
+}
