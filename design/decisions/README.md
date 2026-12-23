@@ -198,6 +198,7 @@ when it is out of date.
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
 | [An implementation's stake is bounded by the compiler-computed `stakes<C>`: the `C`-Shares a type owns, never counting a `Snap`, logical or proof field](stakes-bound-implementation.md) | 2026-12-18 20:39Z | `corp.trait`, `place.trait` | D166 |
+| [The compile-time gate judges std by its cost per line](std-check-cost-is-gated-per-line.md) | 2026-12-23 08:36Z | compiler speed | — |
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
 | [Std items marked by a language attribute; attributes a closed table](std-items-marked-by-language-attribute.md) | 2026-12-08 | std, resolve | D8 |
 | [Std lemma library for users; search and elaboration never use std lemmas; search's own facts built in, lemmas in the prelude](std-lemmas-for-users-not-search.md) | 2026-12-09 20:10Z | search | D36 |
