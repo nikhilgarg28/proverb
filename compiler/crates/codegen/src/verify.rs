@@ -893,14 +893,10 @@ impl Verify<'_> {
                                 return Err("duplicate case variant".into());
                             }
                             matched[arm.variant] = true;
-                            let hidden = matches!(s, Stmt::CaseMove(..) | Stmt::CaseShared(..))
-                                && arm.binds.is_empty();
-                            let bind_count = if tag_only || hidden {
-                                0
-                            } else {
-                                v.fields.len()
-                            };
-                            if arm.binds.len() != bind_count {
+                            // An arm binds its whole payload, or leaves the
+                            // scrutinee alone and binds nothing.
+                            let whole = !tag_only && arm.binds.len() == v.fields.len();
+                            if !arm.binds.is_empty() && !whole {
                                 return Err("case binding count differs from variant".into());
                             }
                             let mut binds = HashSet::new();
