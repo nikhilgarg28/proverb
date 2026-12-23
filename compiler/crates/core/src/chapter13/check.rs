@@ -7875,7 +7875,7 @@ fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
     let error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
     match e.binding {
         None => error,
-        Some(FailedBinding::Leading(index)) => error.because(Cause::LogicalBinding(index)),
+        Some(FailedBinding::Leading(index, _)) => error.because(Cause::LogicalBinding(index)),
         Some(FailedBinding::Nested(term)) => error.because(Cause::NestedBinding(term)),
     }
 }

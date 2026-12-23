@@ -85,9 +85,17 @@ For a supported source package and a separate C caller:
 proverb elab --core path/to/package > core.json &&
 proverb emit-c core.json > library.c &&
 proverb emit-header core.json > library.h &&
-cc -std=c11 -c library.c -o library.o &&
+cc -std=c11 -fstack-clash-protection -c library.c -o library.o &&
 cc -std=c11 caller.c library.o -o app
 ```
+
+Compile generated C with `COMPILER_FLAGS`, as `proverb build` does.
+`-fstack-clash-protection` makes a large frame touch the stack in steps no
+longer than the guard region (4 KiB on x86-64), so that a stack overflow always
+faults there and never writes to the memory beyond it. Without the flag, a
+compiler that does not turn it on by default lets a large frame step over the
+guard page. Clang ignores the flag, with a warning, on a target for which it
+has no such code.
 
 Generated `i128` and `u128` use `__int128` when the C compiler advertises it
 and supports the checked arithmetic builtins. Other targets use two `uint64_t`
@@ -97,7 +105,7 @@ rules. To exercise the two-word path on a compiler with `__int128`, compile the
 generated implementation with `-DPROVERB_FORCE_PORTABLE_INT128`:
 
 ```sh
-cc -std=c11 -DPROVERB_FORCE_PORTABLE_INT128 -c library.c -o library.o
+cc -std=c11 -fstack-clash-protection -DPROVERB_FORCE_PORTABLE_INT128 -c library.c -o library.o
 ```
 
 The preprocessor selection and helper definitions belong to the generated

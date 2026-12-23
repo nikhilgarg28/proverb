@@ -287,8 +287,14 @@ impl Env {
 
     /// The same view, all of it shared by its clones: a build extends a
     /// clone of the library's view with its own declarations, copying
-    /// none of the library's ([`proverb_core::layered`]).
+    /// none of the library's ([`proverb_core::layered`]). It keeps nothing
+    /// that only elaborating the library's own bodies needs, like the
+    /// stored library.
     pub fn freeze(&mut self) {
+        for def in self.logic_fns.values_mut() {
+            def.proof_sites = None;
+            def.adapter = None;
+        }
         self.adts.0.freeze();
         self.adts.1.freeze();
         self.model_inductives.freeze();
@@ -2427,31 +2433,45 @@ pub(crate) struct ContractOrigins {
     pub statements: Vec<Option<usize>>,
 }
 
-/// Explicit proof annotations before admission. Only use an exact,
-/// unique match. Abstraction and hole filling may change the term.
-type ProofSites = Option<std::sync::Arc<[(t::NodeId, c::TmTree)]>>;
+/// The proofs in a logic fn's body with the propositions stated for them.
+type ProofSites = Option<std::sync::Arc<[ProofSite]>>;
 
-fn failed_annotation(
-    file: u32,
-    sites: &ProofSites,
-    failed: &proverb_core::proof_kernel::Term,
-) -> Option<(SourceError, t::NodeId)> {
-    let mut matching = sites.as_ref()?.iter().filter_map(|(node, term)| {
-        (c::tree::lower_closed(term).ok().as_ref() == Some(failed)).then_some(*node)
-    });
-    let node = matching.next()?;
-    if matching.any(|other| other != node) {
-        return None;
-    }
-    Some((
-        SourceError {
+/// A proof written for a stated proposition, as it is before its holes are
+/// filled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProofSite {
+    node: t::NodeId,
+    written: Written,
+    prop: c::TmTree,
+    proof: c::TmTree,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// `prove!(prop) by proof`
+    Prove,
+    /// `let h: @(prop) = proof`
+    Let,
+}
+
+impl ProofSite {
+    fn error(&self, file: u32) -> (SourceError, t::NodeId) {
+        let help = match self.written {
+            Written::Prove => {
+                "Check that the proof after `by` proves the proposition inside `prove`."
+            }
+            Written::Let => {
+                "Leave the proposition out to have what this proves. What follows from it can then be stated with `_` as its proof."
+            }
+        };
+        let error = SourceError {
             file,
             code: proverb_types::codes::MISMATCH.0,
             message: SourceMessage::Plain("this proof does not establish the stated proposition"),
-            help: "Check that the proof after `by` proves the proposition inside `prove`.".into(),
-        },
-        node,
-    ))
+            help: help.into(),
+        };
+        (error, self.node)
+    }
 }
 
 impl FnOrigins {
@@ -2465,11 +2485,32 @@ impl FnOrigins {
             .filter_map(|name| Some((name, self.identity?)))
     }
 
+    /// The error of the proof written at `node` for a stated proposition.
+    pub(crate) fn stated_proof(&self, node: t::NodeId) -> Option<SourceError> {
+        let mut sites = self.proof_sites.as_ref()?.iter();
+        let site = sites.find(|s| s.node == node)?;
+        Some(site.error(self.file).0)
+    }
+
+    /// The stated proposition that `failed`, a `let` the proof checker
+    /// rejected, comes from. None where more than one could be it.
     pub(crate) fn failed_annotation(
         &self,
-        term: &proverb_core::proof_kernel::Term,
+        failed: &proverb_core::proof_kernel::Term,
     ) -> Option<(SourceError, t::NodeId)> {
-        failed_annotation(self.file, &self.proof_sites, term)
+        let proverb_core::proof_kernel::Term::LetE { r#type, value, .. } = failed else {
+            return None;
+        };
+        let fits = |t: &c::TmTree, u| holes::Pattern::new(t).is_some_and(|p| p.fits(u));
+        let mut matching = self
+            .proof_sites
+            .as_ref()?
+            .iter()
+            .filter(|s| fits(&s.prop, r#type) && fits(&s.proof, value));
+        let site = matching.next()?;
+        matching
+            .all(|other| other.node == site.node)
+            .then(|| site.error(self.file))
     }
 
     /// Point at the submitted proof without guessing which premise was missing.
@@ -2721,8 +2762,12 @@ pub(crate) fn elaborate_program_over(
     logical_cycles(st, &p, &pending, &sites)?;
     let mut logic = None;
     if !pending.is_empty() || !sigs.is_empty() {
+        let sources = Sources {
+            sites: &sites,
+            origins: &origins,
+        };
         logic = Some(fill_definitions(
-            st, &mut p, pending, sigs, base, env, &sites,
+            st, &mut p, pending, sigs, base, env, &sources,
         )?);
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
@@ -2813,7 +2858,7 @@ fn fill_definitions(
     sigs: Vec<PendingSig>,
     base: &c::Program,
     env: &Env,
-    sites: &BTreeMap<String, (u32, t::NodeId)>,
+    sources: &Sources,
 ) -> R<CheckedLogicEnv> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -2870,7 +2915,7 @@ fn fill_definitions(
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition_located(st, d.clone())
-                .map_err(|error| not_admitted(env, error, sites.get(&d.name).copied()))?;
+                .map_err(|error| sources.not_admitted(&d.name, error, None))?;
             p.definitions.push(d);
             continue;
         }
@@ -2883,7 +2928,12 @@ fn fill_definitions(
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
         let value = match holes::fill(k.view(), st, &def.value) {
             Ok(v) => Ok(v),
-            Err(holes::Unfilled::Unproved(id)) => {
+            Err(holes::Unfilled::Unproved(id, l)) => {
+                if let Some(failed) = holes::misstated(k.view(), st, &l)
+                    && let Some(error) = sources.failed_annotation(&name, &failed)
+                {
+                    return Err(error);
+                }
                 let h = def.holes.iter().find(|h| h.id == id);
                 Err(Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
@@ -2927,7 +2977,7 @@ fn fill_definitions(
             }
             for d in defs {
                 k.admit_definition_located(st, d.clone())
-                    .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+                    .map_err(|error| sources.not_admitted(&name, error, Some((file, decl))))?;
                 p.definitions.push(d);
             }
             if shape.level == 1 {
@@ -2998,7 +3048,7 @@ fn fill_definitions(
             opaque_body: def.opaque,
         };
         k.admit_definition_located(st, d.clone())
-            .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+            .map_err(|error| sources.not_admitted(&d.name, error, Some((file, decl))))?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
@@ -3009,7 +3059,7 @@ fn fill_definitions(
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = sig.type_params.clone();
         fill_sig(&k, st, sig).map_err(|e| match e {
-            holes::Unfilled::Unproved(id) => {
+            holes::Unfilled::Unproved(id, _) => {
                 let h = holes.iter().find(|h| h.id == id);
                 Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
@@ -3178,59 +3228,85 @@ pub fn pow2_lemma(pow: &str) -> String {
     format!("{pow}.pow2")
 }
 
-/// The proof checker rejected a definition the compiler built: the
-/// compiler's fault (`design/diagnostics.md`), located where known.
-fn not_admitted(
-    env: &Env,
-    error: c::kernel::Unadmitted,
-    at: Option<(u32, t::NodeId)>,
-) -> Unsupported {
-    let c::kernel::Unadmitted {
-        decl: name,
-        why,
-        binding,
-    } = error;
-    if let Some((file, _)) = at
-        && let Some(proverb_core::proof_kernel::FailedBinding::Nested(term)) = binding
-        && let Some(def) = env.logic_fns.get(&name)
-        && let Some((diagnostic, node)) = failed_annotation(file, &def.proof_sites, &term)
-    {
-        return Unsupported {
-            node,
-            construct: "a proof".into(),
-            internal: false,
-            file: Some(file),
-            diagnostic: Some(diagnostic),
-        };
+/// Where the definitions of a program come from, for the errors found when
+/// the proof checker admits them.
+struct Sources<'a> {
+    /// The file and the declaration of each definition that has no holes.
+    sites: &'a BTreeMap<String, (u32, t::NodeId)>,
+    origins: &'a [FnOrigins],
+}
+
+impl Sources<'_> {
+    fn origin(&self, name: &str) -> Option<&FnOrigins> {
+        self.origins.iter().find(|o| o.name == name)
     }
 
-    // The typer checks every logical type but a proof's proposition, so
-    // a proof of another proposition in a definition from source is the
-    // program's error (`logic.prop`).
-    if let Some((file, node)) = at
-        && why.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
-    {
-        return Unsupported {
-            node,
-            construct: "a proof".into(),
-            internal: false,
-            file: Some(file),
-            diagnostic: Some(SourceError {
+    fn failed_annotation(
+        &self,
+        name: &str,
+        failed: &proverb_core::proof_kernel::Term,
+    ) -> Option<Unsupported> {
+        self.origin(name)?
+            .failed_annotation(failed)
+            .map(|(e, node)| wrong_proof(e, node))
+    }
+
+    /// The proof checker rejected a definition of the logic fn `name`,
+    /// declared at `at`. The typer checks every logical type but a proof's
+    /// proposition, so a proof of another proposition is the program's
+    /// error (`logic.prop`). Anything else is the compiler's fault
+    /// (`design/diagnostics.md`), located where known.
+    fn not_admitted(
+        &self,
+        name: &str,
+        error: c::kernel::Unadmitted,
+        at: Option<(u32, t::NodeId)>,
+    ) -> Unsupported {
+        use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_VALUE};
+        let c::kernel::Unadmitted { decl, why, binding } = error;
+        if let Some(FailedBinding::Leading(_, term) | FailedBinding::Nested(term)) = &binding
+            && let Some(error) = self.failed_annotation(name, term)
+        {
+            return error;
+        }
+        if why.ends_with(WRONG_VALUE)
+            && let Some((error, node)) = self.origin(name).and_then(FnOrigins::rejected_proof)
+        {
+            return wrong_proof(error, node);
+        }
+        let at = at.or_else(|| self.sites.get(name).copied());
+        if let Some((file, node)) = at
+            && why.ends_with(WRONG_PROOF)
+        {
+            let error = SourceError {
                 file,
                 code: 312,
                 message: SourceMessage::Plain(
                     "a proof in this definition does not prove the proposition it is passed for",
                 ),
                 help: "Check each proof passed to a call against the proposition its parameter states.".into(),
-            }),
-        };
+            };
+            return wrong_proof(error, node);
+        }
+        Unsupported {
+            node: at.map_or(t::NodeId(0), |a| a.1),
+            construct: format!("the proof checker rejected the definition of `{decl}`: {why}")
+                .into(),
+            internal: true,
+            file: at.map(|a| a.0),
+            diagnostic: None,
+        }
     }
+}
+
+/// `error`, a proof that is not of what it should be, at `node`.
+fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
     Unsupported {
-        node: at.map_or(t::NodeId(0), |a| a.1),
-        construct: format!("the proof checker rejected the definition of `{name}`: {why}").into(),
-        internal: true,
-        file: at.map(|a| a.0),
-        diagnostic: None,
+        node,
+        construct: "a proof".into(),
+        internal: false,
+        file: Some(error.file),
+        diagnostic: Some(error),
     }
 }
 
@@ -5733,41 +5809,35 @@ impl Seg {
     }
 }
 
-/// Leave a branch's tail open until we know which proofs its siblings
-/// reassigned. Only paths that reach the join contribute arguments.
+/// The statements of an arm that has ended.
 struct Arm {
     frames: Vec<(t::NodeId, Frame)>,
     tail: Closed,
-    changed: BTreeMap<t::LocalId, String>,
 }
 
 impl Arm {
-    /// First frame in the scope of this edge's proof. An incoming
-    /// proof is already in scope at the start of the branch.
-    fn proof_start(&self, h: t::LocalId) -> usize {
-        let Some(name) = self.changed.get(&h) else {
-            return 0;
-        };
-        self.frames
-            .iter()
-            .rposition(|(_, frame)| match frame {
-                Frame::LetE { x, .. } => x == name,
-                Frame::Join { params, .. } => params.iter().any(|(x, _)| x == name),
-                _ => false,
-            })
-            .map_or(0, |i| i + 1)
-    }
-
-    fn jump_args(&mut self, label: &str) -> Option<&mut Vec<c::LArg>> {
-        match &mut self.tail.0 {
-            c::Stmt::Jump { j, args } if j == label => Some(args),
-            _ => None,
-        }
-    }
-
     fn close(self) -> Closed {
         close(self.frames, self.tail)
     }
+}
+
+/// For each kept binding, the locals its template reads that were written
+/// after its proof was bound: it proves the template at their earlier
+/// values (`logic.kept`).
+type Stale = BTreeMap<t::LocalId, BTreeSet<String>>;
+
+/// The names of the values some locals had where a proof was bound.
+type Saved = BTreeMap<String, String>;
+
+/// What a jump to a join point leaves with of the kept bindings
+/// ([`Body::join_kept`]).
+struct Edge {
+    /// The hole its arguments for them are written in place of.
+    id: u32,
+    /// The current proof of each, and the values saved for it.
+    proofs: BTreeMap<t::LocalId, (String, Saved)>,
+    /// The locals written since each was bound.
+    dirty: Stale,
 }
 
 /// Where a value goes.
@@ -5815,14 +5885,12 @@ struct LoopCx {
     kept: Vec<t::LocalId>,
     /// The kept bindings declared outside the loop that its body assigns.
     kept_written: BTreeSet<t::LocalId>,
-    /// The kept bindings some `break` leaves after a write to a local its
-    /// template reads, with those locals: there the binding still proves
-    /// the template at their earlier values (`logic.kept`), so the exit
-    /// takes their earlier values as parameters before the proof, as a
-    /// join does (`join_kept`).
-    stale: BTreeMap<t::LocalId, BTreeSet<String>>,
+    /// The kept bindings some `break` leaves stale: the exit takes the
+    /// earlier values as parameters before the proof, as a join point
+    /// does ([`Body::kept_param`]).
+    stale: Stale,
     /// The same, as found on this pass.
-    stale_found: BTreeMap<t::LocalId, BTreeSet<String>>,
+    stale_found: Stale,
 }
 
 /// A `for` loop's parts (`t::ExprKind::For`).
@@ -5938,14 +6006,22 @@ struct Body<'a> {
     /// The proposition each named proof of the body was bound with,
     /// captured where it is written (`logic.capture`).
     stated: Vec<(t::TermId, c::TmTree)>,
-    /// Each proof binding of the body, with the number of loops it is
+    /// The kept bindings in scope, with the number of loops each is
     /// declared in: one assigned in a loop it is declared outside of is
     /// carried by that loop (`logic.kept.loop`).
     kept: BTreeMap<t::LocalId, usize>,
-    /// For each proof of a kept binding a loop's exit may find stale, the
-    /// names of the values of the locals its template reads where it was
-    /// bound (`LoopCx::stale`).
-    kept_saved: BTreeMap<String, BTreeMap<String, String>>,
+    /// For each proof of a kept binding that a join point or a loop's exit
+    /// finds stale, the values of the locals its template reads where it
+    /// was bound.
+    kept_saved: BTreeMap<String, Saved>,
+    /// The jumps to each join point not made yet, with what they leave
+    /// with of the kept bindings.
+    edges: BTreeMap<String, Vec<Edge>>,
+    /// The kept bindings some jump to a join point leaves stale, found by
+    /// building its paths once ([`Body::with_drops`]).
+    join_stale: BTreeMap<String, Stale>,
+    /// What each jump passes for them, by the hole it stands in for.
+    kept_args: BTreeMap<u32, Vec<c::LArg>>,
     /// For an unannotated proof conditional the typed tree leaves the
     /// proposition open. Its first producing arm supplies the template.
     inferred_proofs: BTreeMap<t::LocalId, t::TyId>,
@@ -6267,9 +6343,9 @@ impl<'a> Body<'a> {
         };
         let x = self.fresh(&self.local(h));
         self.let_fact(x.clone(), &prop, &value);
-        self.names[h.0 as usize] = x.clone();
+        self.proved(h, x, Saved::new());
         self.seg.flow.dirty.remove(&h);
-        self.save_reads(h, &x)?;
+        self.save_reads(h)?;
         let declared = self.kept[&h];
         for l in self.loops.iter_mut().skip(declared) {
             l.kept_written.insert(h);
@@ -6277,18 +6353,29 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// Where the proof `x` of the kept binding `h` is bound inside a loop
-    /// whose exit finds it stale, the values of the locals that exit
-    /// abstracts, bound here (`LoopCx::stale`).
-    fn save_reads(&mut self, h: t::LocalId, x: &str) -> R<()> {
+    /// From here on the kept binding `h` is the proof `x`, about the values
+    /// `past` of the locals they are given for.
+    fn proved(&mut self, h: t::LocalId, x: String, past: Saved) {
+        self.names[h.0 as usize] = x.clone();
+        self.kept_saved.insert(x, past);
+    }
+
+    /// Where a join point or a loop's exit ahead finds the kept binding `h`
+    /// stale, save the values here of the locals it takes the earlier
+    /// values of, for its current proof.
+    fn save_reads(&mut self, h: t::LocalId) -> R<()> {
+        let x = self.local(h);
+        let mut saved = self.kept_saved.remove(&x).unwrap_or_default();
         let places: BTreeSet<String> = self
             .loops
             .iter()
-            .filter_map(|l| l.stale.get(&h))
+            .map(|l| &l.stale)
+            .chain(self.join_stale.values())
+            .filter_map(|stale| stale.get(&h))
             .flatten()
+            .filter(|place| !saved.contains_key(*place))
             .cloned()
             .collect();
-        let mut saved = BTreeMap::new();
         for place in places {
             let s = self.fresh("saved");
             let ty = self.saved_type(&place)?;
@@ -6305,10 +6392,80 @@ impl<'a> Body<'a> {
             });
             saved.insert(place, s);
         }
-        if !saved.is_empty() {
-            self.kept_saved.insert(x.to_string(), saved);
-        }
+        self.kept_saved.insert(x, saved);
         Ok(())
+    }
+
+    /// Which of `dirty`, the locals written since the proof of `h` was
+    /// bound, its template reads.
+    fn stale_reads(&mut self, h: t::LocalId, dirty: &BTreeSet<String>) -> R<BTreeSet<String>> {
+        if dirty.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let reads = self.declared_prop(h)?.holes();
+        let reads = reads.into_iter().filter_map(|(_, place)| place);
+        Ok(reads.filter(|place| dirty.contains(place)).collect())
+    }
+
+    /// The parameters of a join point or a loop's exit for the kept
+    /// binding `h`: the values the locals `stale` had where its proof was
+    /// bound, then a proof of its template at them and at the current
+    /// values of the others. Its name, last, is `h`'s from here on.
+    fn kept_param(
+        &mut self,
+        h: t::LocalId,
+        stale: Option<&BTreeSet<String>>,
+    ) -> R<Vec<(String, c::LogicalTy)>> {
+        let mut params = vec![];
+        let mut saved = Saved::new();
+        let mut r#type = self.declared_prop(h)?;
+        if let Some(places) = stale {
+            let mut subst = vec![];
+            for place in places {
+                let past = self.fresh("past");
+                let ty = self.saved_type(place)?;
+                params.push((past.clone(), ty));
+                for (id, x) in r#type.holes() {
+                    if x.as_deref() == Some(place.as_str()) {
+                        subst.push((id, c::TmTree::Var { x: past.clone() }));
+                    }
+                }
+                saved.insert(place.clone(), past);
+            }
+            r#type = r#type.fill(&subst);
+        }
+        let x = self.fresh(&self.local(h));
+        let r#type = self.id(&r#type);
+        params.push((x.clone(), c::LogicalTy::Ty { r#type }));
+        self.proved(h, x, saved);
+        Ok(params)
+    }
+
+    /// The arguments for those parameters: the values `saved` where the
+    /// proof `x` was bound, then `x`. A local with none saved is taken at
+    /// its value here, which Core checks.
+    fn kept_proof(
+        &mut self,
+        x: &str,
+        saved: &Saved,
+        stale: Option<&BTreeSet<String>>,
+    ) -> Vec<c::LArg> {
+        let mut args = vec![];
+        for place in stale.into_iter().flatten() {
+            let t = match saved.get(place) {
+                Some(saved) => c::TmTree::Var { x: saved.clone() },
+                None => {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    let x = place.clone();
+                    c::TmTree::Now { id, x }
+                }
+            };
+            args.push(c::LArg::Term { t: self.id(&t) });
+        }
+        let t = self.id(&c::TmTree::Var { x: x.to_string() });
+        args.push(c::LArg::Term { t });
+        args
     }
 
     /// The logical type of the local `place`'s value.
@@ -6344,6 +6501,16 @@ impl<'a> Body<'a> {
     /// The current names of the kept bindings loop `i` carries.
     fn kept_names(&self, i: usize) -> Vec<String> {
         self.loops[i].kept.iter().map(|h| self.local(*h)).collect()
+    }
+
+    /// The proof binding `h` is declared here: a kept one if it can be
+    /// assigned again (`logic.kept`).
+    fn keep(&mut self, h: t::LocalId) {
+        if self.locals[h.0 as usize].mutable {
+            self.kept.insert(h, self.loops.len());
+        } else {
+            self.kept.remove(&h);
+        }
     }
 
     /// Whether `e` is `h = ..` for a kept binding `h`.
@@ -6521,6 +6688,9 @@ impl<'a> Body<'a> {
             join_proofs: BTreeMap::new(),
             kept: BTreeMap::new(),
             kept_saved: BTreeMap::new(),
+            edges: BTreeMap::new(),
+            join_stale: BTreeMap::new(),
+            kept_args: BTreeMap::new(),
             inferred_proofs: BTreeMap::new(),
         })
     }
@@ -6707,6 +6877,7 @@ impl<'a> Body<'a> {
         }
         let tail = self.seg.tail.take().expect("a body ends");
         let (mut body, origins) = close(mem::take(&mut self.seg.frames), tail);
+        common::pass_kept(self.st, &mut body, &mut self.kept_args);
         common::mark(self.st, &mut body, &mut self.next_id);
         if self.next_id >= holes::LIMIT {
             return unsupported(
@@ -8205,7 +8376,6 @@ impl<'a> Body<'a> {
             self.end_with(case, children);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
         let rest = (
             case,
             vec![Origin {
@@ -8214,15 +8384,7 @@ impl<'a> Body<'a> {
                 children,
             }],
         );
-        let params = self.join_proofs.remove(&j).unwrap_or_default();
-        self.push(Frame::Join {
-            j,
-            listed,
-            params,
-            rest,
-        });
-        self.seg.flow = flow;
-        Ok(())
+        self.join(j, &base.scope, &arrivals, &written, rest)
     }
 
     /// End every local declared after the first `depth`, latest first.
@@ -8256,57 +8418,55 @@ impl<'a> Body<'a> {
         exit: Exit,
         f: impl FnOnce(&mut Self) -> R<()>,
     ) -> R<(Arm, Option<Flow>, BTreeSet<String>)> {
-        let child = Seg::new(self.seg.flow.clone());
-        let parent = mem::replace(&mut self.seg, child);
-        // a kept binding assigned on the path is a proof the path's own
-        // scope holds: past its end, the binding is the earlier proof
-        let kept = self.kept_now();
-        let r = f(self).and_then(|()| {
-            if self.ended() {
+        let (arrives, child) = self.on_path(self.seg.flow.clone(), |fx| {
+            f(fx)?;
+            if fx.ended() {
                 return Ok(None);
             }
             if let Exit::Jump(j) = &exit {
-                self.drop_doomed(j)?;
+                fx.drop_doomed(j)?;
             }
-            self.end_to(depth)?;
+            fx.end_to(depth)?;
             if let Exit::Jump(j) = &exit
-                && self.return_result(j)?
+                && fx.return_result(j)?
             {
                 return Ok(None);
             }
-            let flow = self.seg.flow.clone();
+            let flow = fx.seg.flow.clone();
             let s = match exit {
-                Exit::Jump(j) => self.jump(j),
+                Exit::Jump(j) => fx.jump(j),
                 Exit::Continue(i) => c::Stmt::Continue {
-                    l: self.loops[i].l.clone(),
-                    args: self.loop_args(i),
+                    l: fx.loops[i].l.clone(),
+                    args: fx.loop_args(i),
                 },
             };
-            self.end_with(s, vec![]);
+            fx.end_with(s, vec![]);
             Ok(Some(flow))
-        });
-        let mut changed = BTreeMap::new();
-        for (h, x) in kept {
-            let current = mem::replace(&mut self.names[h.0 as usize], x);
-            if current != self.local(h) {
-                changed.insert(h, current);
-            }
+        })?;
+        let arm = Arm {
+            frames: child.frames,
+            tail: child.tail.expect("an arm ends"),
+        };
+        Ok((arm, arrives, child.written))
+    }
+
+    /// Run `f` on a path of its own that starts from `flow`, and give the
+    /// path. The facts it establishes and the kept bindings it declares are
+    /// its own, and a kept binding it assigns is past its end the proof it
+    /// was before (`logic.kept`).
+    fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
+        let parent = mem::replace(&mut self.seg, Seg::new(flow));
+        let kept = self.kept.clone();
+        let proofs = self.kept_now();
+        let facts = self.scoped_facts.len();
+        let r = f(self);
+        for (h, x) in proofs {
+            self.names[h.0 as usize] = x;
         }
-        let mut child = mem::replace(&mut self.seg, parent);
-        let arrives = r?;
-        if arrives.is_none() {
-            changed.clear();
-        }
-        let tail = child.tail.take().expect("an arm ends");
-        Ok((
-            Arm {
-                frames: child.frames,
-                tail,
-                changed,
-            },
-            arrives,
-            child.written,
-        ))
+        self.kept = kept;
+        self.scoped_facts.truncate(facts);
+        let path = mem::replace(&mut self.seg, parent);
+        Ok((r?, path))
     }
 
     /// The owned locals of `scope`, not plain, that some of `arrivals` have
@@ -8353,8 +8513,10 @@ impl<'a> Body<'a> {
     }
 
     /// Run `paths`, which builds the paths to the join point `j` and gives
-    /// the flows that arrive there, and run it again with the locals it
-    /// finds doomed at `j` dropped on the paths that have them whole.
+    /// the flows that arrive there. Run it again with the locals it finds
+    /// doomed at `j` dropped on the paths that have them whole, and with
+    /// the values saved that the kept bindings it finds stale there are
+    /// about.
     fn with_drops<T>(
         &mut self,
         j: &str,
@@ -8369,16 +8531,27 @@ impl<'a> Body<'a> {
             .collect();
         let (out, arrivals) = paths(self)?;
         let doomed = self.doomed_at(scope, &arrivals);
-        if doomed.is_empty() {
+        let stale = self.stale_at(j)?;
+        if doomed.is_empty() && stale.is_empty() {
             return Ok((out, arrivals));
         }
         self.fresh = fresh;
+        self.edges.remove(j);
         for (l, (c, b)) in self.loops.iter_mut().zip(marks) {
             l.conts.truncate(c);
             l.breaks.truncate(b);
         }
         self.doomed.insert(j.to_string(), doomed);
-        paths(self)
+        self.join_stale.insert(j.to_string(), stale.clone());
+        // a path that proves none of them again has the proof from here,
+        // whose saved values are in scope only up to the join point
+        let saved = self.kept_saved.clone();
+        for h in stale.keys() {
+            self.save_reads(*h)?;
+        }
+        let r = paths(self);
+        self.kept_saved = saved;
+        r
     }
 
     /// The flow after a join of `arrivals` over the locals `base`: those
@@ -8745,7 +8918,7 @@ impl<'a> Body<'a> {
                     let expected = self.stated_prop(*prop)?;
                     self.let_fact(x.clone(), &expected, &c::TmTree::Var { x: field.clone() });
                     self.end_fact(&field);
-                    self.kept.insert(*local, self.loops.len());
+                    self.keep(*local);
                 }
                 if let Some(held) = held {
                     self.end(&held)?;
@@ -8784,7 +8957,7 @@ impl<'a> Body<'a> {
                 }
                 // a logical local of the body from here on
                 self.contract.push(*local);
-                self.kept.insert(*local, self.loops.len());
+                self.keep(*local);
             }
             // `let before = snap!(p);`: a logical value of the body, defined
             // where it stands (`core.ctx`), from here on a logical local
@@ -9705,39 +9878,16 @@ impl<'a> Body<'a> {
             args.push(c::LArg::Term { t });
         }
         for h in self.loops[i].kept.clone() {
+            let dirty = self.seg.flow.dirty.get(&h).cloned().unwrap_or_default();
+            let stale = self.stale_reads(h, &dirty)?;
+            if !stale.is_empty() {
+                let found = self.loops[i].stale_found.entry(h).or_default();
+                found.extend(stale);
+            }
             let x = self.local(h);
-            let reads: BTreeSet<String> = self
-                .declared_prop(h)?
-                .holes()
-                .into_iter()
-                .filter_map(|(_, place)| place)
-                .collect();
-            if let Some(dirty) = self.seg.flow.dirty.get(&h) {
-                let stale: BTreeSet<String> = dirty.intersection(&reads).cloned().collect();
-                if !stale.is_empty() {
-                    self.loops[i]
-                        .stale_found
-                        .entry(h)
-                        .or_default()
-                        .extend(stale);
-                }
-            }
-            for place in self.loops[i].stale.get(&h).cloned().unwrap_or_default() {
-                // a proof bound where nothing saved the local's value (a
-                // join's) is taken at its value here, which Core checks
-                let t = match self.kept_saved.get(&x).and_then(|m| m.get(&place)) {
-                    Some(saved) => c::TmTree::Var { x: saved.clone() },
-                    None => {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        c::TmTree::Now { id, x: place }
-                    }
-                };
-                let t = self.id(&t);
-                args.push(c::LArg::Term { t });
-            }
-            let t = self.id(&c::TmTree::Var { x });
-            args.push(c::LArg::Term { t });
+            let saved = self.kept_saved.get(&x).cloned().unwrap_or_default();
+            let stale = self.loops[i].stale.get(&h).cloned();
+            args.extend(self.kept_proof(&x, &saved, stale.as_ref()));
         }
         let l = self.loops[i].l.clone();
         let inside = self.loops[i].level + 1;
@@ -9773,113 +9923,144 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// A proof is about the values at its assignment. If any edge has
-    /// since overwritten a place in the template, carry its former value
-    /// as a logical parameter before the proof. Other places still refer
-    /// to their joined versions. Core checks both arguments on each edge.
+    /// Remember what a jump to `j` leaves with of the kept bindings. Which
+    /// of them `j` takes is known once every path to it is built, so the
+    /// jump's last argument is a hole they are written in place of
+    /// ([`common::pass_kept`]).
+    fn leave_kept(&mut self, j: &str, args: &mut Vec<c::LArg>) {
+        if self.kept.is_empty() {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let t = self.id(&c::TmTree::Hole { id });
+        args.push(c::LArg::Term { t });
+        let proof = |x: String| {
+            let saved = self.kept_saved.get(&x).cloned().unwrap_or_default();
+            (x, saved)
+        };
+        let proofs = self.kept_now().into_iter();
+        let edge = Edge {
+            id,
+            proofs: proofs.map(|(h, x)| (h, proof(x))).collect(),
+            dirty: self.seg.flow.dirty.clone(),
+        };
+        self.edges.entry(j.to_string()).or_default().push(edge);
+    }
+
+    /// The kept bindings some jump to `j` leaves with a new proof of.
+    fn proved_again(&self, j: &str) -> Vec<t::LocalId> {
+        let edges = self.edges.get(j).map_or(&[][..], Vec::as_slice);
+        let new = |h: t::LocalId| {
+            let before = self.local(h);
+            edges.iter().any(|e| e.proofs[&h].0 != before)
+        };
+        self.kept.keys().copied().filter(|h| new(*h)).collect()
+    }
+
+    /// Those of them that some path to `j` leaves stale. A proof that was
+    /// stale before the paths is not taken as one about earlier values:
+    /// a path has to prove it again, as some other does.
+    fn stale_at(&mut self, j: &str) -> R<Stale> {
+        let mut stale = Stale::new();
+        for h in self.proved_again(j) {
+            let before = self.local(h);
+            let known = self.seg.flow.dirty.get(&h).cloned().unwrap_or_default();
+            let mut dirty = BTreeSet::new();
+            for edge in self.edges.get(j).into_iter().flatten() {
+                let written = edge.dirty.get(&h).into_iter().flatten();
+                let same = edge.proofs[&h].0 == before;
+                dirty.extend(written.filter(|x| !(same && known.contains(*x))).cloned());
+            }
+            let reads = self.stale_reads(h, &dirty)?;
+            if !reads.is_empty() {
+                stale.insert(h, reads);
+            }
+        }
+        Ok(stale)
+    }
+
+    /// The parameters of the join point `j` for the kept bindings that some
+    /// path to it proves again (`elab.join`), each path passing the proof
+    /// it has, are added to `params`. They are the proofs from there on of
+    /// the bindings it gives.
     fn join_kept(
         &mut self,
         j: &str,
-        arms: &mut [Arm],
         params: &mut Vec<(String, c::LogicalTy)>,
+    ) -> R<Vec<t::LocalId>> {
+        let proved = self.proved_again(j);
+        let stale = self.join_stale.remove(j).unwrap_or_default();
+        for edge in self.edges.remove(j).unwrap_or_default() {
+            let mut args = vec![];
+            for h in &proved {
+                let (x, saved) = &edge.proofs[h];
+                args.extend(self.kept_proof(x, saved, stale.get(h)));
+            }
+            self.kept_args.insert(edge.id, args);
+        }
+        for h in &proved {
+            params.extend(self.kept_param(*h, stale.get(h))?);
+        }
+        Ok(proved)
+    }
+
+    /// Go on after the join point `j` that the flows `arrivals` of the
+    /// paths `rest` reach, over the locals `scope`.
+    fn join(
+        &mut self,
+        j: String,
+        scope: &[String],
+        arrivals: &[Flow],
+        written: &BTreeSet<String>,
+        rest: Closed,
     ) -> R<()> {
-        let updates: BTreeSet<_> = arms
-            .iter()
-            .flat_map(|a| a.changed.keys().copied())
-            .collect();
-        for h in updates {
-            let before = self.local(h);
-            let prop = self.declared_prop(h)?;
-            let reads = prop.holes();
-            let mut previous = BTreeMap::new();
-            for (_, place) in &reads {
-                let Some(place) = place else { continue };
-                if previous.contains_key(place)
-                    || !arms.iter().any(|arm| {
-                        matches!(&arm.tail.0, c::Stmt::Jump { j: target, .. } if target == j)
-                            && arm.frames[arm.proof_start(h)..]
-                                .iter()
-                                .any(|(_, frame)| match frame {
-                                    Frame::Assign { p, .. } => root(p) == Some(place.as_str()),
-                                    Frame::Join { listed, .. } => {
-                                        listed.iter().any(|(x, _)| x == place)
-                                    }
-                                    _ => false,
-                                })
-                    })
-                {
-                    continue;
-                }
-                let Some(i) = self.names.iter().position(|x| x == place) else {
-                    return unsupported(self.at, "a historical proof about a temporary");
-                };
-                let snap = self.tys.snapshot_type(self.at, self.locals[i].ty)?;
-                let ty = match snap {
-                    c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
-                        s: c::tree::shape_id(self.st, &s),
-                    },
-                    _ => c::LogicalTy::Ty {
-                        r#type: self.id(&snap),
-                    },
-                };
-                let past = self.fresh("past");
-                params.push((past.clone(), ty.clone()));
-                previous.insert(place, c::TmTree::Var { x: past });
-                for arm in &mut *arms {
-                    let Some(args) = arm.jump_args(j) else {
-                        continue;
-                    };
-                    let x = self.fresh("saved");
-                    args.push(c::LArg::Term {
-                        t: self.id(&c::TmTree::Var { x: x.clone() }),
-                    });
-                    let id = self.next_id;
-                    self.next_id += 1;
-                    let value = self.id(&c::TmTree::Now {
-                        id,
-                        x: place.clone(),
-                    });
-                    let start = arm.proof_start(h);
-                    arm.frames.insert(
-                        start,
-                        (
-                            self.at,
-                            Frame::LetE {
-                                x,
-                                ty: ty.clone(),
-                                value,
-                            },
-                        ),
-                    );
-                }
-            }
-            let subst: Vec<_> = reads
-                .iter()
-                .filter_map(|(id, x)| Some((*id, previous.get(x.as_ref()?)?.clone())))
-                .collect();
-            let prop = if subst.is_empty() {
-                prop
-            } else {
-                prop.fill(&subst)
-            };
-            for arm in &mut *arms {
-                let x = arm.changed.get(&h).unwrap_or(&before).clone();
-                if let Some(args) = arm.jump_args(j) {
-                    args.push(c::LArg::Term {
-                        t: self.id(&c::TmTree::Var { x }),
-                    });
-                }
-            }
-            let x = self.fresh(&before);
-            params.push((
-                x.clone(),
-                c::LogicalTy::Ty {
-                    r#type: self.id(&prop),
-                },
-            ));
-            self.names[h.0 as usize] = x;
+        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        self.join_with(j, scope, arrivals, written, params, rest)
+    }
+
+    /// The same, its parameters `params` before those for the kept bindings.
+    fn join_with(
+        &mut self,
+        j: String,
+        scope: &[String],
+        arrivals: &[Flow],
+        written: &BTreeSet<String>,
+        mut params: Vec<(String, c::LogicalTy)>,
+        rest: Closed,
+    ) -> R<()> {
+        let (flow, listed) = self.merge(scope, arrivals, written)?;
+        let proved = self.join_kept(&j, &mut params)?;
+        self.push(Frame::Join {
+            j,
+            listed,
+            params,
+            rest,
+        });
+        self.seg.flow = flow;
+        for h in proved {
+            self.save_reads(h)?;
         }
         Ok(())
+    }
+
+    /// The join point `j` as a path of its own: after the paths `rest`, the
+    /// code `body` builds, and what that writes.
+    #[allow(clippy::too_many_arguments)]
+    fn join_path(
+        &mut self,
+        j: String,
+        scope: &[String],
+        arrivals: &[Flow],
+        written: &BTreeSet<String>,
+        params: Vec<(String, c::LogicalTy)>,
+        rest: Closed,
+        body: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<(Closed, BTreeSet<String>)> {
+        self.path_w(|fx| {
+            fx.join_with(j, scope, arrivals, written, params, rest)?;
+            body(fx)
+        })
     }
 
     fn if_(
@@ -9960,10 +10141,7 @@ impl<'a> Body<'a> {
                 ))
             })?;
         self.seg.written.extend(w1.union(&w2).cloned());
-        let mut params = self.join_proofs.remove(&j).unwrap_or_default();
-        let mut arms = [s1, s2];
-        self.join_kept(&j, &mut arms, &mut params)?;
-        let [s1, s2] = arms;
+        let alone = !self.join_proofs.contains_key(&j) && self.proved_again(&j).is_empty();
         let (rest, written) = if let [arrival] = arrivals.as_slice() {
             // A join outside the case forgets the guard. Keep the join
             // inside the surviving arm, so the checker's existing case
@@ -9982,12 +10160,14 @@ impl<'a> Body<'a> {
             // Nested guards introduce no branch locals. Keep them around
             // the continuation, so a surviving short-circuit path keeps
             // the facts for every operand it actually tested.
-            if matches!(&live.tail.0, c::Stmt::Jump { j: target, args } if target == &j && args.is_empty())
+            if alone
+                && matches!(&live.tail.0, c::Stmt::Jump { j: target, .. } if target == &j)
                 && live
                     .frames
                     .iter()
                     .all(|(_, frame)| matches!(frame, Frame::Guard { .. }))
             {
+                self.edges.remove(&j);
                 self.seg.frames.extend(live.frames);
                 self.seg.flow = arrival.clone();
                 return Ok(());
@@ -10011,15 +10191,7 @@ impl<'a> Body<'a> {
                 w1.union(&w2).cloned().collect(),
             )
         };
-        let (flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
-        self.push(Frame::Join {
-            j,
-            listed,
-            params,
-            rest,
-        });
-        self.seg.flow = flow;
-        Ok(())
+        self.join(j, &base.scope, &arrivals, &written, rest)
     }
 
     /// A loop whose body `body` builds, on the path of the loop's own:
@@ -10276,7 +10448,7 @@ impl<'a> Body<'a> {
         // with a parameter for each kept binding it is found to assign
         let names = self.names.clone();
         let mut kept: Vec<t::LocalId> = vec![];
-        let mut stale: BTreeMap<t::LocalId, BTreeSet<String>> = BTreeMap::new();
+        let mut stale = Stale::new();
         let (stmt, cx, written, kept_params) = loop {
             self.fresh = fresh;
             self.names = names.clone();
@@ -10297,26 +10469,20 @@ impl<'a> Body<'a> {
                 stale_found: BTreeMap::new(),
             });
             let i = self.loops.len() - 1;
-            let child = Seg::new(head.clone());
-            let parent = mem::replace(&mut self.seg, child);
             // each kept binding at the head: a parameter proving its
             // template at the head's values
-            let mut params = vec![];
-            let r = kept
-                .iter()
-                .try_for_each(|h| {
-                    let prop = self.declared_prop(*h)?;
-                    let r#type = self.id(&prop);
-                    let x = self.fresh(&self.local(*h));
-                    params.push((x.clone(), c::LogicalTy::Ty { r#type }));
-                    self.names[h.0 as usize] = x.clone();
-                    self.seg.flow.dirty.remove(h);
-                    self.save_reads(*h, &x)
-                })
-                .and_then(|()| body(self, i));
-            let mut child = mem::replace(&mut self.seg, parent);
+            let r = self.on_path(head.clone(), |fx| {
+                let mut params = vec![];
+                for h in &kept {
+                    params.extend(fx.kept_param(*h, None)?);
+                    fx.seg.flow.dirty.remove(h);
+                    fx.save_reads(*h)?;
+                }
+                body(fx, i)?;
+                Ok(params)
+            });
             let cx = self.loops.pop().expect("the loop's context");
-            r?;
+            let (params, child) = r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
             let next = agree(&base.scope, &seen);
@@ -10333,7 +10499,7 @@ impl<'a> Body<'a> {
                 known.extend(xs.iter().cloned());
             }
             if next == head && more.is_empty() && !newly_stale {
-                let tail = child.tail.take().expect("a loop body ends");
+                let tail = child.tail.expect("a loop body ends");
                 break (close(child.frames, tail), cx, child.written, params);
             }
             kept.extend(more);
@@ -10356,27 +10522,7 @@ impl<'a> Body<'a> {
         let mut kept_exit = vec![];
         if !cx.breaks.is_empty() {
             for h in &kept {
-                let mut r#type = self.declared_prop(*h)?;
-                // each local a `break` may have written since the proof:
-                // its value there, a parameter the proof is about
-                if let Some(places) = stale.get(h) {
-                    let mut subst = vec![];
-                    for place in places {
-                        let past = self.fresh("past");
-                        let ty = self.saved_type(place)?;
-                        kept_exit.push((past.clone(), ty));
-                        for (id, x) in r#type.holes() {
-                            if x.as_deref() == Some(place.as_str()) {
-                                subst.push((id, c::TmTree::Var { x: past.clone() }));
-                            }
-                        }
-                    }
-                    r#type = r#type.fill(&subst);
-                }
-                let x = self.fresh(&self.local(*h));
-                let r#type = self.id(&r#type);
-                kept_exit.push((x.clone(), c::LogicalTy::Ty { r#type }));
-                self.names[h.0 as usize] = x;
+                kept_exit.extend(self.kept_param(*h, stale.get(h))?);
             }
         }
         self.seg.written.extend(written.iter().cloned());
@@ -10465,6 +10611,11 @@ impl<'a> Body<'a> {
             body: stmt,
         });
         self.seg.flow = flow;
+        if never.is_none() {
+            for h in kept {
+                self.save_reads(h)?;
+            }
+        }
         if let Some(z) = never {
             let t = self.id(&c::TmTree::Var { x: z });
             self.end_with(c::Stmt::Absurd { t }, vec![]);
@@ -10499,14 +10650,7 @@ impl<'a> Body<'a> {
         if let Some(a) = a1 {
             self.loops[i].conts.push(a);
         }
-        let mut exit = Seg::new(self.seg.flow.clone());
-        mem::swap(&mut self.seg, &mut exit);
-        let r = self.false_exit(i, name.map(|h| (h, at)), els, else_entries);
-        mem::swap(&mut self.seg, &mut exit);
-        r?;
-        self.seg.written.extend(exit.written.iter().cloned());
-        let tail = exit.tail.take().expect("a loop's exit ends");
-        let s2 = close(exit.frames, tail);
+        let s2 = self.path(|fx| fx.false_exit(i, name.map(|h| (h, at)), els, else_entries))?;
         let h = self.fresh("h");
         let (case, children) = bool_case(o, h, s1.close(), s2);
         self.end_with(case, children);
@@ -10886,6 +11030,12 @@ impl<'a> Body<'a> {
                 }
             })
             .collect();
+        self.jump_with(j, args)
+    }
+
+    /// The same, with the proofs `args` it carries.
+    fn jump_with(&mut self, j: String, mut args: Vec<c::LArg>) -> c::Stmt {
+        self.leave_kept(&j, &mut args);
         c::Stmt::Jump { j, args }
     }
 
@@ -13143,24 +13293,10 @@ impl<'a> Body<'a> {
             let mut written = BTreeSet::new();
 
             // The tree, on a path of its own that ends in jumps.
-            let (tree, tree_arrives, tree_written) = {
-                let child = Seg::new(inner.clone());
-                let parent = mem::replace(&mut fx.seg, child);
-                let r = fx.tree(
-                    rows.clone(),
-                    arms,
-                    &exits,
-                    &end,
-                    inner_depth,
-                    &dest,
-                    &mut arrivals,
-                );
-                let mut child = mem::replace(&mut fx.seg, parent);
-                r?;
-                let tail = child.tail.take().expect("a match tree ends");
-                (close(child.frames, tail), (), child.written)
-            };
-            let () = tree_arrives;
+            let (tree, tree_written) = fx.path_from(inner.clone(), |fx| {
+                let rows = rows.clone();
+                fx.tree(rows, arms, &exits, &end, inner_depth, &dest, &mut arrivals)
+            })?;
             written.extend(tree_written);
 
             // Each arm's join point: its body, then the end.
@@ -13172,42 +13308,18 @@ impl<'a> Body<'a> {
                     .filter(|(a, _)| a == j)
                     .map(|(_, f)| f.clone())
                     .collect();
-                let (flow, listed) = fx.merge(&inner.scope, &entries, &written)?;
-                let at = fx.at;
-                let mut params = vec![];
-                let child = Seg::new(flow);
-                let parent = mem::replace(&mut fx.seg, child);
-                fx.at = arms[i].node;
-                params.extend(fx.named_params(arms[i].name, arms[i].node)?);
-                let r = fx.arm_code(
-                    &arms[i].code,
-                    inner_depth,
-                    depth,
-                    &end,
-                    &dest,
-                    &mut arrivals,
-                );
-                let mut child = mem::replace(&mut fx.seg, parent);
-                fx.at = at;
-                r?;
-                written.extend(child.written.iter().cloned());
-                let tail = child.tail.take().expect("an arm ends");
-                let body = close(child.frames, tail);
-                let node = fx.at;
-                rest = (
-                    c::Stmt::Join {
-                        j: j.clone(),
-                        listed: listed_core(listed),
-                        params,
-                        body: Box::new(body.0),
-                        rest: Box::new(rest.0),
-                    },
-                    vec![Origin {
-                        node,
-                        value: node,
-                        children: vec![body.1, rest.1],
-                    }],
-                );
+                let params = fx.named_params(arms[i].name, arms[i].node)?;
+                let j = j.clone();
+                let (joined, arm_written) =
+                    fx.join_path(j, &inner.scope, &entries, &written, params, rest, |fx| {
+                        let at = mem::replace(&mut fx.at, arms[i].node);
+                        let code = &arms[i].code;
+                        fx.arm_code(code, inner_depth, depth, &end, &dest, &mut arrivals)?;
+                        fx.at = at;
+                        Ok(())
+                    })?;
+                rest = joined;
+                written.extend(arm_written);
             }
             let ends: Vec<Flow> = arrivals
                 .iter()
@@ -13231,16 +13343,7 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &ends, &written)?;
-        let params = self.join_proofs.remove(&end).unwrap_or_default();
-        self.push(Frame::Join {
-            j: end,
-            listed,
-            params,
-            rest,
-        });
-        self.seg.flow = flow;
-        Ok(())
+        self.join(end, &base.scope, &ends, &written, rest)
     }
 
     /// The code of a matched arm, then the end of what the tree decides:
@@ -13312,36 +13415,17 @@ impl<'a> Body<'a> {
             let rest = if entries.is_empty() {
                 chain
             } else {
-                let (flow, listed) = fx.merge(&base.scope, &entries, &written)?;
-                let params = vec![];
-                let child = Seg::new(flow);
-                let parent = mem::replace(&mut fx.seg, child);
-                let r = (|| {
-                    match els {
-                        Some(e) => fx.expr_into(e, dest.clone())?,
-                        None => fx.unit_into(dest.clone()),
-                    }
-                    fx.leave_to(depth, depth, &end, &mut arrivals)
-                })();
-                let mut child = mem::replace(&mut fx.seg, parent);
-                r?;
-                written.extend(child.written.iter().cloned());
-                let tail = child.tail.take().expect("an `else` ends");
-                let body = close(child.frames, tail);
-                (
-                    c::Stmt::Join {
-                        j: je.clone(),
-                        listed: listed_core(listed),
-                        params,
-                        body: Box::new(body.0),
-                        rest: Box::new(chain.0),
-                    },
-                    vec![Origin {
-                        node: fx.at,
-                        value: fx.at,
-                        children: vec![body.1, chain.1],
-                    }],
-                )
+                let (scope, je) = (&base.scope, je.clone());
+                let (joined, else_written) =
+                    fx.join_path(je, scope, &entries, &written, vec![], chain, |fx| {
+                        match els {
+                            Some(e) => fx.expr_into(e, dest.clone())?,
+                            None => fx.unit_into(dest.clone()),
+                        }
+                        fx.leave_to(depth, depth, &end, &mut arrivals)
+                    })?;
+                written.extend(else_written);
+                joined
             };
             let ends: Vec<Flow> = arrivals
                 .iter()
@@ -13355,16 +13439,7 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &ends, &written)?;
-        let params = self.join_proofs.remove(&end).unwrap_or_default();
-        self.push(Frame::Join {
-            j: end,
-            listed,
-            params,
-            rest,
-        });
-        self.seg.flow = flow;
-        Ok(())
+        self.join(end, &base.scope, &ends, &written, rest)
     }
 
     /// A borrowed link holds its place through the remaining tests
@@ -13522,15 +13597,7 @@ impl<'a> Body<'a> {
                     self.seg.tail = Some(tree);
                     return Ok(());
                 }
-                let (flow, listed) = self.merge(&scope, &entries, &written)?;
-                let params = vec![];
-                self.push(Frame::Join {
-                    j: jc,
-                    listed,
-                    params,
-                    rest: tree,
-                });
-                self.seg.flow = flow;
+                self.join(jc, &scope, &entries, &written, tree)?;
                 self.chain(rest, ce, arrivals)
             }
         }
@@ -13547,13 +13614,8 @@ impl<'a> Body<'a> {
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
-                self.end_with(
-                    c::Stmt::Jump {
-                        j: els.clone(),
-                        args: vec![],
-                    },
-                    vec![],
-                );
+                let jump = self.jump(els.clone());
+                self.end_with(jump, vec![]);
             }
             ChainEnd::While {
                 i,
@@ -13737,17 +13799,10 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(tree);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&scope, &entries, &written)?;
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
-        self.push(Frame::Join {
-            j: jk,
-            listed,
-            params,
-            rest: tree,
-        });
-        self.seg.flow = flow;
+        self.join_with(jk, &scope, &entries, &written, params, tree)?;
         self.hold_bindings(pat)
     }
 
@@ -14541,8 +14596,8 @@ impl<'a> Body<'a> {
                         };
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
-                        let args = args.into_iter().collect();
-                        fx.end_with(c::Stmt::Jump { j: j.clone(), args }, vec![]);
+                        let jump = fx.jump_with(j.clone(), args);
+                        fx.end_with(jump, vec![]);
                     }
                 }
             }
@@ -14847,27 +14902,16 @@ impl<'a> Body<'a> {
         self.path_from(self.seg.flow.clone(), f)
     }
 
-    /// An independent path, including any payload bindings of its case.
+    /// The same, for a path that starts from `flow`.
     fn path_from(
         &mut self,
         flow: Flow,
         f: impl FnOnce(&mut Self) -> R<()>,
     ) -> R<(Closed, BTreeSet<String>)> {
-        let child = Seg::new(flow);
-        let parent = mem::replace(&mut self.seg, child);
-        // A proof assigned on this path is local to it. In particular,
-        // the None arm of next() exits with the loop head's proofs, not
-        // the proofs just renewed on the Some arm's back edge.
-        let kept = self.kept_now();
-        let r = f(self);
-        for (h, x) in kept {
-            self.names[h.0 as usize] = x;
-        }
-        let mut child = mem::replace(&mut self.seg, parent);
-        r?;
-        self.seg.written.extend(child.written.iter().cloned());
-        let tail = child.tail.take().expect("a path ends");
-        Ok((close(child.frames, tail), child.written))
+        let ((), path) = self.on_path(flow, f)?;
+        self.seg.written.extend(path.written.iter().cloned());
+        let tail = path.tail.expect("a path ends");
+        Ok((close(path.frames, tail), path.written))
     }
 
     /// What the column's pattern asks of its place.
