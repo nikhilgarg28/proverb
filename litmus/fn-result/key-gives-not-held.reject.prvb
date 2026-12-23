@@ -1,0 +1,11 @@
+//~ question: Is a return rejected when no permission of the given key is held?
+//~ spec: fn.contract.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) gives(Alive<j>) {
+    (k, r) //~ error[P0224]: no `Alive` of the returned key is held here
+}
+
+fn main() {}
