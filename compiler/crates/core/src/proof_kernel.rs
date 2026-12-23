@@ -44,7 +44,9 @@ pub enum FailedBinding {
     Nested(Box<Term>),
 }
 
+mod fork;
 mod syntax;
+use fork::{ForkMap, ForkTable};
 pub use syntax::{Definition, Term};
 mod definitions;
 pub(crate) use definitions::DefinitionRef;
@@ -218,22 +220,25 @@ impl Values {
 #[derive(Clone, Default)]
 struct ValueLists {
     /// List `i + 1`. A number is never reused.
-    lists: Vec<(Values, Id)>,
-    index: HashMap<(Values, Id), Values>,
+    lists: ForkTable<(Values, Id)>,
+    index: ForkMap<(Values, Id), Values>,
 }
 
 impl ValueLists {
     fn push(&mut self, list: Values, value: Id) -> Values {
-        *self.index.entry((list, value)).or_insert_with(|| {
-            self.lists.push((list, value));
-            Values(u32::try_from(self.lists.len()).expect("fewer lists than numbers"))
-        })
+        if let Some(&known) = self.index.get(&(list, value)) {
+            return known;
+        }
+        self.lists.push((list, value));
+        let new = Values(u32::try_from(self.lists.len()).expect("fewer lists than numbers"));
+        self.index.insert((list, value), new);
+        new
     }
     /// Forget the lists with a value that is not `ok`: whether each list,
     /// by number, is kept.
     fn retain(&mut self, ok: impl Fn(&Id) -> bool) -> Vec<bool> {
         let mut kept = vec![true];
-        for (list, value) in &self.lists {
+        for (list, value) in self.lists.iter() {
             kept.push(kept[list.0 as usize] && ok(value));
         }
         self.index.retain(|_, list| kept[list.0 as usize]);
@@ -247,21 +252,21 @@ impl ValueLists {
 struct Kernel {
     store: Store,
     /// The text of each symbol and the value of each numeral, by symbol.
-    names: Vec<Option<Arc<str>>>,
-    numerals: Vec<Option<Arc<BigUint>>>,
+    names: ForkTable<Option<Arc<str>>>,
+    numerals: ForkTable<Option<Arc<BigUint>>>,
     /// Whether each term is contextual, by id; `None` for an id the kernel
     /// has not taken in yet (made in the store by Core, or held by a store
     /// below this one), which [`Kernel::take`] checks and fills.
-    contextual: Vec<Option<bool>>,
+    contextual: ForkTable<Option<bool>>,
     /// A successful external read with no rewriting, by term id. This
     /// records syntax and constant visibility only. A type judgement still
     /// depends on its telescope. Cleared on reservation and truncated to
     /// the common prefix when changing stores.
-    read_back: Vec<bool>,
+    read_back: ForkTable<bool>,
     // The number of outer binders needed by each term. An index of u32::MAX
     // still needs one more binder than can be represented by an index.
-    required_binders: Vec<u64>,
-    definitions: HashMap<String, Admitted>,
+    required_binders: ForkTable<u64>,
+    definitions: ForkMap<String, Admitted>,
     /// The definitions of a library checked when it was built
     /// ([`Kernel::admit_checked`]): admitted by name, and read in (their
     /// terms taken into `definitions`) only when first used, since a
@@ -277,32 +282,32 @@ struct Kernel {
     ctor_of: Arc<HashMap<String, (String, usize)>>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
-    reserved: HashSet<String>,
-    primitive_types: HashMap<(String, Vec<u32>), Id>,
+    reserved: Arc<HashSet<String>>,
+    primitive_types: ForkMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
-    contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
-    inferred: HashMap<(ContextId, Id, bool), Id>,
-    normalized: HashMap<(ContextId, Id), Id>,
+    contexts: ForkMap<(ContextId, Id, Option<Id>), ContextId>,
+    inferred: ForkMap<(ContextId, Id, bool), Id>,
+    normalized: ForkMap<(ContextId, Id), Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
     /// and along the spine), so without this the work doubles or worse with
     /// each level of nesting.
-    compared: HashMap<(ContextId, Id, Id, bool), bool>,
+    compared: ForkMap<(ContextId, Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
-    comparison_normalized: HashMap<(ContextId, Id), Id>,
+    comparison_normalized: ForkMap<(ContextId, Id), Id>,
     preserve_definitions: bool,
     /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
-    shifted: HashMap<(Id, u32, u32), Id>,
+    shifted: ForkMap<(Id, u32, u32), Id>,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
-    instantiated: HashMap<(Id, Values, u32), Id>,
+    instantiated: ForkMap<(Id, Values, u32), Id>,
     values: ValueLists,
     /// The lineage of the store the tables and caches were last filled
     /// under ([`CheckedLogicEnv::with_store`]).
@@ -326,7 +331,7 @@ impl Kernel {
         let checked_defs = &self.checked_defs;
         self.definitions
             .retain(|name, d| ok(&d.ty) && ok(&d.value) || !checked_defs.contains_key(name));
-        for (name, d) in &self.definitions {
+        for (name, d) in self.definitions.iter() {
             assert!(
                 ok(&d.ty) && ok(&d.value),
                 "the admitted definition {name} is not in the store the kernel works in"
@@ -364,14 +369,16 @@ impl Kernel {
         self.bind_entry(context, ty, Some(value));
     }
     fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
-        let next = ContextId(self.next_context + 1);
-        let id = *self
-            .contexts
-            .entry((context.id(), ty, value))
-            .or_insert(next);
-        if id == next {
-            self.next_context += 1;
-        }
+        let key = (context.id(), ty, value);
+        let id = match self.contexts.get(&key) {
+            Some(&known) => known,
+            None => {
+                self.next_context += 1;
+                let next = ContextId(self.next_context);
+                self.contexts.insert(key, next);
+                next
+            }
+        };
         context.entries.push((ty, value, id));
         if value.is_some() {
             context.lets += 1;
@@ -411,11 +418,8 @@ impl Kernel {
     fn sym(&mut self, text: &str) -> Sym {
         let s = self.store.sym(text);
         let i = s.0 as usize;
-        if self.names.len() <= i {
-            self.names.resize(i + 1, None);
-        }
-        if self.names[i].is_none() {
-            self.names[i] = Some(text.into());
+        if self.names.get(i).is_none_or(Option::is_none) {
+            self.names.set(i, Some(text.into()));
         }
         s
     }
@@ -427,11 +431,8 @@ impl Kernel {
         let digits = v.to_string();
         let s = self.sym(&digits);
         let i = s.0 as usize;
-        if self.numerals.len() <= i {
-            self.numerals.resize(i + 1, None);
-        }
-        if self.numerals[i].is_none() {
-            self.numerals[i] = Some(Arc::new(v));
+        if self.numerals.get(i).is_none_or(Option::is_none) {
+            self.numerals.set(i, Some(Arc::new(v)));
         }
         self.intern(Node::Nat(Num {
             sym: s,
@@ -530,12 +531,8 @@ impl Kernel {
             _ => false,
         };
         let at = i.0 as usize;
-        if self.contextual.len() <= at {
-            self.contextual.resize(at + 1, None);
-            self.required_binders.resize(at + 1, 0);
-        }
-        self.contextual[at] = Some(contextual);
-        self.required_binders[at] = required;
+        self.contextual.set(at, Some(contextual));
+        self.required_binders.set(at, required);
     }
     /// Whether `name` is a constant the environment knows, at `levels`
     /// universe levels.
@@ -586,10 +583,7 @@ impl Kernel {
         // A noncanonical numeral can change every enclosing node. Never
         // return the original id on a later visit in that case.
         if result == id {
-            if at >= self.read_back.len() {
-                self.read_back.resize(at + 1, false);
-            }
-            self.read_back[at] = true;
+            self.read_back.set(at, true);
         } else {
             // Preserve sharing even for a noncanonical numeral below a
             // repeated subgraph. Rewritten IDs belong only to this read.
@@ -1854,6 +1848,9 @@ pub struct CheckedLogicEnv {
     definitions: Arc<Vec<DefinitionRef>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
+    /// How many of the inductive declarations are known to be admitted, with
+    /// all before them.
+    complete: usize,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
     /// a caller that checks many judgements under contexts sharing a
     /// prefix checks each entry of the prefix once.
@@ -2021,6 +2018,7 @@ impl CheckedLogicEnv {
             definitions: Arc::default(),
             reserved: Arc::default(),
             kernel: Kernel::default(),
+            complete: 0,
             telescope: Context::default(),
         };
         env.kernel.lineage = st.lineage();
@@ -2039,7 +2037,7 @@ impl CheckedLogicEnv {
     pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
         for name in names {
             Arc::make_mut(&mut self.reserved).push(name.clone());
-            if self.kernel.reserved.insert(name.clone()) {
+            if Arc::make_mut(&mut self.kernel.reserved).insert(name.clone()) {
                 self.kernel.read_back.clear();
             }
         }
@@ -2049,9 +2047,32 @@ impl CheckedLogicEnv {
     /// tables and caches, with no store of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
     /// own declarations after it; nothing a fork admits reaches another.
-    /// The environment must not be in [`Self::with_store`].
+    /// The environment must not be in [`Self::with_store`]. After
+    /// [`Self::share`] this copies little.
     pub fn fork(&self) -> Self {
         self.fork_prefix(self.definitions.len())
+    }
+
+    /// Put the tables where all forks made from now on read them, but for the
+    /// few entries that were added since the last time.
+    pub fn share(&mut self) {
+        let k = &mut self.kernel;
+        k.names.share();
+        k.numerals.share();
+        k.contextual.share();
+        k.read_back.share();
+        k.required_binders.share();
+        k.definitions.share();
+        k.primitive_types.share();
+        k.contexts.share();
+        k.inferred.share();
+        k.normalized.share();
+        k.compared.share();
+        k.comparison_normalized.share();
+        k.shifted.share();
+        k.instantiated.share();
+        k.values.lists.share();
+        k.values.index.share();
     }
 
     fn copy_admitted(&self, kernel: &mut Kernel, d: &DefinitionRef) {
@@ -2060,7 +2081,7 @@ impl CheckedLogicEnv {
         } else {
             kernel.definitions.insert(
                 d.name().to_owned(),
-                self.kernel.definitions[d.name()].clone(),
+                (self.kernel.definitions.get(d.name()).expect("admitted")).clone(),
             );
         }
     }
@@ -2193,6 +2214,7 @@ impl CheckedLogicEnv {
             definitions: self.definitions.clone(),
             reserved: self.reserved.clone(),
             kernel,
+            complete: 0,
             telescope: Context::default(),
         };
         next.with_store(st, |env| {
@@ -2269,6 +2291,11 @@ impl CheckedLogicEnv {
             definitions,
             reserved: self.reserved.clone(),
             kernel,
+            complete: if count == self.definitions.len() {
+                self.complete
+            } else {
+                0
+            },
             telescope: Context::default(),
         }
     }
@@ -2294,13 +2321,14 @@ impl CheckedLogicEnv {
     }
     /// Whether every inductive declaration has been admitted: one that names
     /// a definition no one declares never is.
-    pub fn all_inductives_admitted(&self) -> Result<()> {
-        match self
-            .inductives
-            .iter()
-            .find(|i| !self.kernel.inductive_types.contains_key(&i.name))
-        {
-            None => Ok(()),
+    pub fn all_inductives_admitted(&mut self) -> Result<()> {
+        let admitted = |i: &Inductive| self.kernel.inductive_types.contains_key(&i.name);
+        let mut unknown = (self.complete..self.inductives.len()).map(|i| &self.inductives[i]);
+        match unknown.find(|i| !admitted(i)) {
+            None => {
+                self.complete = self.inductives.len();
+                Ok(())
+            }
             Some(i) => Err(format!(
                 "{} follows no definition {}",
                 i.name,
@@ -2377,6 +2405,7 @@ impl CheckedLogicEnv {
             following: Arc::default(),
             definitions: Arc::default(),
             reserved: Arc::default(),
+            complete: 0,
             telescope: Context::default(),
         };
         let late = || self.following.values().flatten();
@@ -3162,7 +3191,7 @@ mod quotient_tests {
             "Nat.lor",
             "Nat.xor",
         ] {
-            assert!(native.definitions[name].native, "{name}");
+            assert!(native.definitions.get(name).unwrap().native, "{name}");
         }
         let mut cases: Vec<(String, String)> = vec![];
         for a in 0..=40u32 {
@@ -3356,7 +3385,7 @@ mod quotient_tests {
         for d in &ds {
             k.admit(d).unwrap();
         }
-        assert!(!k.definitions["Nat.div"].native);
+        assert!(!k.definitions.get("Nat.div").unwrap().native);
         assert_eq!(quotient(&mut k, "Nat.div", "17", "5"), BigUint::zero());
     }
 }
@@ -3388,8 +3417,8 @@ mod context_tests {
 
         assert_eq!(k.instantiate(identity, &[five]).unwrap(), identity);
         assert_eq!(k.shift(identity, 2, 0).unwrap(), identity);
-        assert!(k.instantiated.is_empty());
-        assert!(k.shifted.is_empty());
+        assert_eq!(k.instantiated.iter().count(), 0);
+        assert_eq!(k.shifted.iter().count(), 0);
 
         // The first variable refers to the binder being substituted. The
         // second refers to the context beyond it, through both a let and Pi.

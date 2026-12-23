@@ -133,8 +133,10 @@ impl Directory {
         }
     }
 
-    pub(super) fn defined(&self) -> Vec<bool> {
-        self.slots.iter().map(Option::is_some).collect()
+    /// Whether the functions at the same places have a body.
+    pub(super) fn defines_as(&self, other: &Self) -> bool {
+        let defined = |d: &'_ Self| d.slots.iter().map(Option::is_some).collect::<Vec<_>>();
+        std::ptr::eq(self, other) || defined(self) == defined(other)
     }
 
     /// The index of `new`, which differs from the program `old` of this one
@@ -334,9 +336,6 @@ impl<'p> Functions<'p> {
             .iter()
             .enumerate()
             .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
-    }
-    pub(super) fn defined(&self) -> Vec<bool> {
-        self.directory.defined()
     }
     pub(super) fn admission(
         &self,

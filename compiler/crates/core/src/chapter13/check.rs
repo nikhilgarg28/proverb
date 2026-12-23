@@ -7234,8 +7234,6 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
 struct BodyIndex<'a> {
     functions: Functions<'a>,
     jobs: Vec<Body<'a>>,
-    /// One bit per ordinary signature, in declaration order.
-    defined: Vec<bool>,
 }
 
 /// A signature's types and entries name what it binds, and a call or an
@@ -7285,7 +7283,6 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         binds_once(&[], sig).map_err(|e| e.in_decl(name))?;
     }
     (p.traits.iter().skip(checked.2)).try_for_each(members_bind_once)?;
-    let defined = functions.defined();
     for (name, sig, body) in functions.erased() {
         if !sig.erased {
             return Err(CoreError::new(
@@ -7309,7 +7306,6 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
     Ok(BodyIndex {
         functions,
         jobs: bodies,
-        defined,
     })
 }
 
@@ -7451,7 +7447,7 @@ struct Snapshot {
     admission: crate::proof_kernel::CheckedLogicEnv,
     // Body presence matters to primitive signatures and logical results
     // even when all declaration rows are identical.
-    defined: Vec<bool>,
+    defined: std::sync::Arc<super::functions::Directory>,
     reads: Dependencies,
     bodies: crate::intern::FxMap<String, Stmt>,
     // Sparse. Store only solutions that escaped checking, keyed by
@@ -7594,7 +7590,7 @@ impl Snapshot {
         st: &Store,
         p: &Program,
         prefix: usize,
-        defined: Vec<bool>,
+        defined: std::sync::Arc<super::functions::Directory>,
         admission: crate::proof_kernel::CheckedLogicEnv,
     ) -> Self {
         // Each body lives in the name index, each logical definition in
@@ -8429,7 +8425,7 @@ impl Session {
             old.solutions.insert(slot.name(p).to_owned(), terms.clone());
         }
         old.lineage = st.lineage();
-        old.defined = directory.defined();
+        old.defined = directory.clone();
         old.environment.fns = p.fns.clone();
         old.environment.statics = p.statics.clone();
         if let Some(naming) = naming {
@@ -8444,7 +8440,11 @@ impl Session {
                 naming.update(st, known, row, now, &old.solutions);
             }
         }
-        let differ = definitions.names().filter(|name| differs(name)).count();
+        let differ = if names.is_empty() {
+            0
+        } else {
+            definitions.names().filter(|name| differs(name)).count()
+        };
         if let Some(admission) = admission {
             old.admission = admission;
         }
@@ -8557,7 +8557,6 @@ fn check_program_bodies(
     let BodyIndex {
         functions,
         jobs: mut bodies,
-        defined,
     } = function_bodies(p, base)?;
     let given = p;
     let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
@@ -8614,7 +8613,7 @@ fn check_program_bodies(
         let delta = old.environment_changes(p, logic.same_interface)?;
         // A signature change can change erased status or call expansion.
         // Recheck declarations and cycles even if no body reads the edit.
-        let same_set = old.defined == defined;
+        let same_set = old.defined.defines_as(&directory);
         let declarations = same_set && delta.unchanged();
         // Permission steps can also live in ordinary body storage.
         let graph = same_set
@@ -8694,7 +8693,7 @@ fn check_program_bodies(
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
-            old.defined = defined;
+            old.defined = directory.clone();
             let mut edits = std::collections::HashSet::new();
             if let Some(logic) = admission {
                 old.admission = logic;
@@ -8764,7 +8763,7 @@ fn check_program_bodies(
                 st,
                 p,
                 prefix,
-                defined,
+                directory.clone(),
                 admission.unwrap_or_else(|| {
                     session
                         .previous

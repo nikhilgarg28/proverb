@@ -1223,7 +1223,11 @@ impl LibraryKernel {
             primitives: Default::default(),
             founded: Default::default(),
             body_types: Default::default(),
-            env: admit_after(st, library, library.definitions.len())?,
+            env: {
+                let mut env = admit_after(st, library, library.definitions.len())?;
+                env.share();
+                env
+            },
             prefix: library.clone(),
             lineage: st.lineage(),
         })
@@ -2651,11 +2655,10 @@ impl<'p> Kernel<'p> {
     /// Keep the admitted declarations, with a fresh telescope. No
     /// function or initializer index is carried across programs.
     pub(super) fn fork_logic(&self) -> CheckedLogicEnv {
-        self.env
-            .borrow()
-            .as_ref()
-            .expect("admission checked before dispatch")
-            .fork()
+        let mut env = self.env.borrow_mut();
+        let env = env.as_mut().expect("admission checked before dispatch");
+        env.share();
+        env.fork()
     }
 
     /// Fork only after global checks. Construct the non-Send telescope
