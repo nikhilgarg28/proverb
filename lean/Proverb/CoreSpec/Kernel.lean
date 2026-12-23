@@ -2429,6 +2429,9 @@ partial def modelOfShape (inds : List ProofKernel.Inductive) (L : List (String �
     match inst[j]? with
     | some v => RuntimeModel.shift d v
     | none => .bound (j - k + d)) t
+  -- a value whose model type is its own type, such as a snapshot a struct
+  -- keeps, is its own model
+  if here 0 (← lowerShape inds L names under s) == r then return value
   if s.plainDeep then
     let x ← lowered inds L names under s
     return ← EnumModel.modelTerm inds (x.mapTerm (here 0)) value r

@@ -944,6 +944,11 @@ impl Lo<'_> {
         r: Tm,
     ) -> Result<Tm, String> {
         let source = self.spelled(source);
+        // a value whose model type is its own type, such as a snapshot a
+        // struct keeps, is its own model
+        if self.type_at(ctx, k, source)? == r {
+            return Ok(value);
+        }
         if self.plain_deep(source) {
             return self.plain_model(ctx, k, source, value, r);
         }
@@ -1000,15 +1005,16 @@ impl Lo<'_> {
     /// (`EnumModel.modelTerm`).
     fn plain_model(&mut self, ctx: Ctx, k: At, s: Shape, value: Tm, r: Tm) -> Result<Tm, String> {
         let ty = self.type_at(ctx, k, s)?;
+        if ty == r {
+            return Ok(value);
+        }
         match self.st.shape_view(s) {
             // An integer snapshot is its value with a proof of its fit, and
             // its model is the value; a value of a type variable `a` at `a`'s
             // model type is `a::model_of` of it; any other scalar is its own
             // model.
             ShapeView::Scalar { r#type } => {
-                if let View::Var { x } = self.st.tm_view(r#type)
-                    && r != ty
-                {
+                if let View::Var { x } = self.st.tm_view(r#type) {
                     let reader = model_fn_name(self.st.name(x));
                     if self.scope.names.contains(&reader) {
                         let reader = mk::var(self.st, &reader);
@@ -1024,9 +1030,6 @@ impl Lo<'_> {
                 // a tuple of models (`Kernel::model_of_ty`): the product of
                 // its components' models, each the model of the component
                 if let Some((rs, rtail, unit)) = self.tuple_parts(r) {
-                    if r == ty {
-                        return Ok(value);
-                    }
                     if rs.len() != fields.len() {
                         return Err(
                             "the model of a tuple with a different number of components".into()
