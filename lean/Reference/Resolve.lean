@@ -367,22 +367,31 @@ def packagePath (w : World) (fi : Nat) (words : List String) : Option Def := do
   let pi ← w.package first
   w.follow fi (.module w.roots[pi]!) words.tail
 
+/-- The tokens of an import list: the grammar groups each entry in a
+`UseTree` of its own. -/
+def importEntries (f : SFile) (list : Nat) : Array Nat :=
+  (f.children list).flatMap fun t =>
+    if f.kind t == "UseTree" then f.children t else #[t]
+
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
   let f := wf.src
   let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
-    let ts := f.children n
+    let tree := (f.child n "UseTree").getD n
     let mut source := []
     let mut alias := none
     let mut afterAs := false
-    for t in ts do
+    for t in f.children tree do
       if f.kind t == "As" then afterAs := true
-      if f.kind t == "Ident" then
+      if ["Ident", "SelfLower"].contains (f.kind t) then
         if afterAs then alias := some (f.text t) else source := source ++ [f.text t]
-    if let some l := f.child n "ImportList" then
-      let es := f.children l
+    let target := fun (path : List String) => match path with
+      | "self" :: rest => w.follow fi (.module wf.module) rest
+      | _ => w.packagePath fi path
+    if let some l := f.child tree "ImportList" then
+      let es := importEntries f l
       let mut i := 0
       while i < es.size do
         let t := es[i]!
@@ -392,9 +401,9 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
         if i + 1 < es.size && f.kind es[i]! == "As" then
           dest := f.text es[i+1]!
           i := i + 2
-        if dest == name then return w.packagePath fi (source ++ [f.text t])
+        if dest == name then return target (source ++ [f.text t])
       return none
-    else if alias.getD (source.getLast?.getD "") == name then return w.packagePath fi source
+    else if alias.getD (source.getLast?.getD "") == name then return target source
     else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
@@ -1774,9 +1783,7 @@ def imports : M Unit := do
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
     | some l =>
-      -- Module imports group each list entry in its own UseTree.
-      let ts := (f.children l).flatMap fun t =>
-        if f.kind t == "UseTree" then f.children t else #[t]
+      let ts := World.importEntries f l
       let mut i := 0
       while i < ts.size do
         let t := ts[i]!
