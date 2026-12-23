@@ -1283,6 +1283,38 @@ pub logic fn len_append<T: Logical + Copy>(a: List<T>, b: List<T>) -> @(len(appe
     }
 }
 
+// One more element at the end is one more in the count.
+pub logic fn len_snoc<T: Logical + Copy>(l: List<T>, x: T) -> @(len(append(l, List::Cons(x, List::Nil))) === len(l) + 1) {
+    let both: @(len(append(l, List::Cons(x, List::Nil))) === len(l) + len(List::Cons(x, List::Nil))) =
+        len_append(l, List::Cons(x, List::Nil));
+    let one: @(len(List::Cons(x, List::Nil)) === 1) = len_one(x);
+    _
+}
+
+// Replacing an element keeps the count, in bounds or not.
+pub logic fn len_set<T: Logical + Copy>(l: List<T>, i: Nat, v: T) -> @(len(set(l, i, v)) === len(l)) {
+    match l {
+        List::Nil => {
+            rewrite set(List::Nil, i, v) => List::Nil by prove!(set(List::Nil, i, v) === List::Nil);
+            _
+        }
+        List::Cons(x, rest) => {
+            let c: @(len(List::Cons(x, rest)) === len(rest) + 1) = len_cons(x, rest);
+            if decide!(i === 0) {
+                let d: @(len(List::Cons(v, rest)) === len(rest) + 1) = len_cons(v, rest);
+                rewrite set(List::Cons(x, rest), i, v) => List::Cons(v, rest) by set_head(x, rest, i, v, _);
+                _
+            } else {
+                let ih: @(len(set(rest, pred(i), v)) === len(rest)) = len_set(rest, pred(i), v);
+                let d: @(len(List::Cons(x, set(rest, pred(i), v))) === len(set(rest, pred(i), v)) + 1) =
+                    len_cons(x, set(rest, pred(i), v));
+                rewrite set(List::Cons(x, rest), i, v) => List::Cons(x, set(rest, pred(i), v)) by set_tail(x, rest, i, v, _);
+                _
+            }
+        }
+    }
+}
+
 // The equality lemmas (`logic.eq.use`). Ordinary logic fns with checked
 // bodies: each rewrites along its equation and leaves the rest to search.
 pub logic fn sym<A: Logical, x: A, y: A>(e: @(x === y)) -> @(y === x) {

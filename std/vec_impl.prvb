@@ -64,6 +64,22 @@ logic fn pushed<X: Logical + Copy>(before: List<X>, ready: List<X>, after: List<
     step
 }
 
+// One element more at the end of `before` is one more in the count.
+logic fn grown_len<X: Logical + Copy>(before: List<X>, after: List<X>, x: X,
+    step: @(after === append(before, List::Cons(x, List::Nil))))
+    -> @(len(after) === len(before) + 1)
+{
+    rewrite after => append(before, List::Cons(x, List::Nil)) by step;
+    logical::len_snoc(before, x)
+}
+
+logic fn replaced_len<X: Logical + Copy>(before: List<X>, after: List<X>, i: Nat, x: X,
+    step: @(after === set(before, i, x))) -> @(len(after) === len(before))
+{
+    rewrite after => set(before, i, x) by step;
+    logical::len_set(before, i, x)
+}
+
 logic fn spare_room(l: Nat, c: Nat, i: Nat, cap: Nat,
     counted: @(l === i), capped: @(c === cap), room: @(l < c)) -> @(i < cap)
 {
@@ -464,7 +480,9 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         LiveRun::length(v.run, v.spare, v.split)
     }
 
-    fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil)) {
+    fn new() -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
+    {
         if size_of<T>() == 0 {
             let max = usize::MAX;
             let zero: @(max * layout_size<T>() === 0) = zero_bytes(max, layout_size<T>(), _);
@@ -477,7 +495,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
 
     fn empty_with_capacity(cap: usize) -> (v: Self)
         needs(@(cap * layout_size<T>() === 0))
-        gives(@(Self::elems(snap!(v)) === List::Nil))
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0))
     {
         let align = align_of<T>();
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
@@ -557,7 +575,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(
                 match snap!(r) {
                     Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil)),
+                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                        && len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1,
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
@@ -572,6 +591,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let v = snap!(x);
         let next = self.insert_one(x);
         let added = pushed(Self::elems(before), Self::elems(ready), Self::elems(snap!(next)), v, _, _);
+        let grown = grown_len(Self::elems(before), Self::elems(snap!(next)), v, added);
         self = next;
         Ok(())
     }
@@ -603,7 +623,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(
                 match snap!(r) {
                     Some(x) => Self::elems(snap!(self))
-                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil)),
+                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
+                        && len(Self::elems(snap!(self))) === len(Self::elems(snap!(final!(self)))) + 1,
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
@@ -617,6 +638,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             return None;
         }
         let (x, next) = self.remove_last();
+        let shrunk = grown_len(Self::elems(snap!(next)), Self::elems(me), snap!(x), _);
         self = next;
         Some(x)
     }
@@ -652,6 +674,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         gives(
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
             @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
         )
     {
         let me = snap!(self);
@@ -871,6 +894,7 @@ impl<T: ?Discard> Vec<T, Global> {
                 Self::elems(snap!(final!(self)))
                     === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
             ),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
         )
     {
         match self.try_push(x) {
@@ -1320,14 +1344,18 @@ impl<T: ?Discard, a: Loc, n: Nat, l: Nat> LiveRun<T, a, n, l> {
     }
 
     logic fn writeback_at(self: Snap<Self>, i: Nat, v: Snap<T>, r: @(Self::ready(self, i)))
-        -> @(Self::elems(Self::change(self, i, v, r)) === set(Self::elems(self), i, v))
+        -> @(Self::elems(Self::change(self, i, v, r)) === set(Self::elems(self), i, v)
+            && len(Self::elems(Self::change(self, i, v, r))) === len(Self::elems(self)))
     {
         let ready: @(unfold!(Self::ready(self, i))) = r;
         let h = Self::inner(self, i, r);
         let cells = Grants::set_at(self.cells, i, v, h);
         let ok = updated_run<T>(self.cells.slots, cells.slots, l, n, i, v, _, _, self.cells.count,
             self.full, self.empty, Grants::replaced_slots(self.cells, i, v, h));
-        updated_elems<T>(self.cells.slots, cells.slots, l, i, v, ok)
+        let step: @(Self::elems(Self::change(self, i, v, r)) === set(Self::elems(self), i, v)) =
+            updated_elems<T>(self.cells.slots, cells.slots, l, i, v, ok);
+        let count = replaced_len(Self::elems(self), Self::elems(Self::change(self, i, v, r)), i, v, step);
+        _
     }
 }
 
@@ -1339,7 +1367,8 @@ fn borrow_live<T: ?Discard, a: Loc, n: Nat, l: Nat, i: Nat>(p: Ptr<T>, g: &mut L
     needs(@(p.loc() === a.elem<T>(i)), r: @(LiveRun::ready(snap!(g), i)))
     gives(@(snap!(e) === LiveRun::at_value(snap!(g), i, r)),
         @(snap!(final!(g)) === LiveRun::change(snap!(g), i, snap!(final!(e)), r)),
-        @(LiveRun::elems(snap!(final!(g))) === set(LiveRun::elems(snap!(g)), i, snap!(final!(e)))));
+        @(LiveRun::elems(snap!(final!(g))) === set(LiveRun::elems(snap!(g)), i, snap!(final!(e)))
+            && len(LiveRun::elems(snap!(final!(g)))) === len(LiveRun::elems(snap!(g)))));
 
 logic fn within_prefix(i: Nat, size: Nat, l: Nat, b: @(i < size), e: @(size === l)) -> @(i < l) { _ }
 logic fn length_fits(l: Nat, c: Nat, spare: Nat, h: @(c === l + spare)) -> @(l <= c) { _ }
@@ -1398,7 +1427,8 @@ fn run_at_mut<T: ?Discard, a: Loc, n: Nat, l: Nat>(ptr: Ptr<T>, g: &mut LiveRun<
     i: usize, spare: Nat) -> (e: &mut T)
     needs(base: @(ptr.loc() === a), split: @(n === l + spare), bound: @(i < len(LiveRun::elems(snap!(g)))))
     gives(@(snap!(e) === get(LiveRun::elems(snap!(g)), i)),
-        @(LiveRun::elems(snap!(final!(g))) === set(LiveRun::elems(snap!(g)), i, snap!(final!(e)))))
+        @(LiveRun::elems(snap!(final!(g))) === set(LiveRun::elems(snap!(g)), i, snap!(final!(e)))),
+        @(len(LiveRun::elems(snap!(final!(g)))) === len(LiveRun::elems(snap!(g)))))
 {
     let me = snap!(g);
     let size = LiveRun::length(me, spare, split);
