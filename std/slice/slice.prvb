@@ -860,6 +860,11 @@ impl<T: Copy + Model> [T] {
     pub fn fill(&mut self, value: T)
         gives(
             @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    forall |b: @(j < final!(self).len())|
+                        read_at(snapshots<T>(snap!(final!(self))), j, b) === snap!(value)
+            ),
             @(forall |j: Nat| j < final!(self).len() ==> final!(self)[j] === value),
         )
     {
@@ -867,21 +872,25 @@ impl<T: Copy + Model> [T] {
         let mut i = 0usize;
         let mut size: @(self.len() === n) = _;
         let mut bound: @(i <= n) = _;
-        let mut filled: @(forall |j: Nat| j < i ==> j < self.len() ==> self[j] === value) =
+        let x: Snap<T> = snap!(value);
+        let mut filled: @(
+            forall |j: Nat| j < i ==> forall |b: @(j < self.len())| read_at(snapshots<T>(snap!(self)), j, b) === x
+        ) =
             |_j, _h, _b| unreachable(_);
         while i < n {
             let old: List<Snap<T>> = snapshots<T>(snap!(self));
-            let x: Snap<T> = snap!(value);
             let hi: @(i < self.len()) = _;
             self[i] = value;
             size = _;
-            let extended: @(forall |j: Nat| j < i + 1 ==> j < self.len() ==> self[j] === value) =
+            let extended: @(
+                forall |j: Nat| j < i + 1 ==> forall |b: @(j < self.len())| read_at(snapshots<T>(snap!(self)), j, b) === x
+            ) =
                 |k, h, b| extend_fill(
                     old,
                     model!(i),
                     x,
-                    |v: Snap<T>| T::model(v),
-                    model!(value),
+                    |v: Snap<T>| v,
+                    x,
                     _,
                     hi,
                     k,
@@ -893,7 +902,10 @@ impl<T: Copy + Model> [T] {
             bound = _;
             filled = extended;
         }
-        let _all: @(forall |j: Nat| j < self.len() ==> self[j] === value) = |j, b| filled(j, _, b);
+        let cells: @(forall |j: Nat| forall |b: @(j < self.len())| read_at(snapshots<T>(snap!(self)), j, b) === x) =
+            |j, b| filled(j, _, b);
+        let _models: @(forall |j: Nat| j < self.len() ==> self[j] === value) =
+            |j, b| congr(cells(j, b), |v: Snap<T>| T::model(v));
     }
 }
 
@@ -950,6 +962,11 @@ impl<T: Copy + Model> [T] {
         needs(@(self.len() === src.len()))
         gives(
             @(final!(self).len() === self.len()),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(self).len())|
+                        forall |b: @(k < src.len())| read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(src)), k, b)
+            ),
             @(forall |j: Nat| j < src.len() ==> final!(self)[j] === src[j]),
         )
     {
@@ -957,7 +974,9 @@ impl<T: Copy + Model> [T] {
         let mut i = 0usize;
         let mut size: @(self.len() === n) = _;
         let mut bound: @(i <= n) = _;
-        let mut filled: @(forall |j: Nat| j < i ==> j < src.len() ==> j < self.len() ==> self[j] === src[j]) =
+        let mut filled: @(
+            forall |j: Nat| j < i ==> forall |a: @(j < src.len())| forall |b: @(j < self.len())| read_at(snapshots<T>(snap!(self)), j, b) === read_at(snapshots<T>(snap!(src)), j, a)
+        ) =
             |_j, _h, _b, _c| unreachable(_);
         while i < n {
             let old: List<Snap<T>> = snapshots<T>(snap!(self));
@@ -967,13 +986,13 @@ impl<T: Copy + Model> [T] {
             self[i] = src[i];
             size = _;
             let extended: @(
-                forall |j: Nat| j < i + 1 ==> j < src.len() ==> j < self.len() ==> self[j] === src[j]
+                forall |j: Nat| j < i + 1 ==> forall |a: @(j < src.len())| forall |b: @(j < self.len())| read_at(snapshots<T>(snap!(self)), j, b) === read_at(snapshots<T>(snap!(src)), j, a)
             ) =
                 |k, h, a, b| extend_transfer(
                     old,
                     from,
                     model!(i),
-                    |v: Snap<T>| T::model(v),
+                    |v: Snap<T>| v,
                     hi,
                     si,
                     read_at(from, i, si),
@@ -988,7 +1007,15 @@ impl<T: Copy + Model> [T] {
             bound = _;
             filled = extended;
         }
-        let _all: @(forall |j: Nat| j < src.len() ==> self[j] === src[j]) = |j, b| filled(j, _, b, _);
+        let cells: @(
+            forall |j: Nat|
+                forall |b: @(j < self.len())|
+                    forall |a: @(j < src.len())|
+                        read_at(snapshots<T>(snap!(self)), j, b) === read_at(snapshots<T>(snap!(src)), j, a)
+        ) =
+            |j, b, a| filled(j, _, a, b);
+        let _models: @(forall |j: Nat| j < src.len() ==> self[j] === src[j]) =
+            |j, a| congr(cells(j, _, a), |v: Snap<T>| T::model(v));
     }
 }
 
@@ -2535,6 +2562,16 @@ impl<T: ?Discard + Model> [T] {
         gives(
             @(final!(self).len() === self.len()),
             @(final!(b).len() === b.len()),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(self).len())|
+                        forall |v: @(k < b.len())| read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(b)), k, v)
+            ),
+            @(
+                forall |k: Nat|
+                    forall |a: @(k < final!(b).len())|
+                        forall |v: @(k < self.len())| read_at(snapshots<T>(snap!(final!(b))), k, a) === read_at(snapshots<T>(snap!(self)), k, v)
+            ),
             @(forall |k: Nat| k < b.len() ==> final!(self)[k] === b[k]),
             @(forall |k: Nat| k < self.len() ==> final!(b)[k] === self[k]),
         )
@@ -2646,10 +2683,26 @@ impl<T: ?Discard + Model> [T] {
         let bc: @(b.len() === length(a0)) = _;
         let enda: @(length(a0) <= i) = _;
         let endb: @(length(b0) <= i) = _;
+        let a_now: List<Snap<T>> = snapshots<T>(snap!(self));
+        let b_now: List<Snap<T>> = snapshots<T>(snap!(b));
+        let a_cells: @(
+            forall |k: Nat|
+                forall |u: @(k < length(a_now))|
+                    forall |v: @(k < length(b0))| read_at(a_now, k, u) === read_at(b0, k, v)
+        ) =
+            |k, u, v| a_done(k, _, u, v);
+        let b_cells: @(
+            forall |k: Nat|
+                forall |u: @(k < length(b_now))|
+                    forall |v: @(k < length(a0))| read_at(b_now, k, u) === read_at(a0, k, v)
+        ) =
+            |k, u, v| b_done(k, _, u, v);
         ()
             # (
                 alast,
                 blast,
+                a_cells,
+                b_cells,
                 exchange_result(
                     snapshots<T>(snap!(self)),
                     b0,
