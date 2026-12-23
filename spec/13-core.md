@@ -200,6 +200,9 @@ and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
+signature binds each name once: its type and logical parameters, its
+parameters, its `needs`, its result and its `gives` have names apart, and so
+do a trait's parameters and those of its members. A
 function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
@@ -566,8 +569,15 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
 A function's first `gives` entries may be its *logical results*: logical
 values it gives ahead of its result, as `begin_shared` gives the fresh
 `key` of the reference it returns. A call binds them first, and the result's
-type and the later entries may name them. Only a trusted function, which
-has no body, has logical results.
+type and the later entries may name them. Any function may have them,
+trusted or with a body ([fn.result.logical](04-functions.md)). They come
+before every other `gives` entry, none is a permission, and an accessor
+has none.
+
+Elaboration makes the first parts of a result list the logical results: the
+longest run of parts whose type is logical and is neither a permission nor
+a proof, the last part always excepted. An implementation's method has as many as its trait's
+declaration, whatever types it chooses.
 
 r[core.check.call.part]
 A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
@@ -759,10 +769,10 @@ one entry through each hold.
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
-by `&` or `&mut`. It is passed by value only to the function the same
-implementation names for `exit`, called with `&x`, or `&mut x` where the entry was
-exclusive, and that is the only way
-a function implementing `exit` of `Scope` or `ScopeMut` is called. It is never an argument of
+by `&` or `&mut`. It is passed by value, moved or, where its type is `Copy`, copied, only
+to the function the same implementation names for `exit`, called with `&x`, or `&mut x` where
+the entry was exclusive, and that is the only way a function implementing `exit` of `Scope`
+or `ScopeMut` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 
@@ -881,6 +891,10 @@ be used, and no hold to be in force. The `self` of a `drop` is not such a
 local; [core.check.drop-def](#checking-statements) says what a return needs
 of it. The `t..` check against `gives` with each `final x` replaced by the
 current content of `x`.
+When the function has logical results, the first of `t..` are terms for
+them, in order, which elaboration writes: each is checked at its type with
+the earlier ones in place, and the result's type and the later entries are
+checked with all of them in place.
 `return places (p..; t..)` is only for an accessor. It checks the declared
 component modes, origins and complete restoration by
 [core.check.accessor-def](#checking-statements) and
@@ -1067,7 +1081,13 @@ taking the type it matches and each of their bounds holding there; every
 `a` occurs in the head. Two implementations of one trait whose heads unify,
 with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
-then the member's own parameters. A trait may take logical indices
+then the member's own parameters. The names of its parameters, logical ones
+included, and of its results are its own: its signature is compared with the
+member's with the member's names replaced by them, all at once, in types, `needs`
+and `gives` alike. It has as many logical results as the member. What is put
+in for `Self`, a parameter or an associated type belongs to the place that
+gives it: a name in it is never taken for one that the member's signature
+binds, though they be spelled the same. A trait may take logical indices
 (`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
 names the trait's indices with the trait (`I<T, U..; t..>::m`). An
 implementation is selected by types alone: its head's indices take no part
