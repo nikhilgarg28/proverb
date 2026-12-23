@@ -1383,41 +1383,6 @@ impl Env {
             }
         };
         collect_witnesses(&mut env);
-        for &(path, d, f) in &with_results {
-            let b = Bindings::new(d, f);
-            let tys = Types::new(&env, d);
-            if let Ok(r) = tys.result_tuple(st, f, &b.names, &b.contract) {
-                env.result_tuples.insert(path.to_string(), r);
-            }
-        }
-        for &(path, d, f) in &dependent {
-            let names = local_names(f);
-            let (_, runtime) = proof_params(d, f);
-            let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
-            let contract = Bindings::new(d, f).contract;
-            let mut s = logic::Scope::new(&contract, &modeled, &names);
-            if let Ok(ty) = Types::new(&env, d).result_ty(st, d.node, f, &mut s) {
-                let params = runtime
-                    .iter()
-                    .map(|p| names[p.local.0 as usize].clone())
-                    .collect();
-                let types = f.type_params.iter().map(|q| q.name.clone()).collect();
-                let generic = f
-                    .generic
-                    .iter()
-                    .map(|(x, _)| names[x.0 as usize].clone())
-                    .collect();
-                env.dependent_results.insert(
-                    path.to_string(),
-                    DependentResult {
-                        params,
-                        types,
-                        generic,
-                        ty,
-                    },
-                );
-            }
-        }
         // Proof parameters for generic inference and folding written arguments.
         let mut fn_proofs = BTreeMap::new();
         for (d, f) in contracts {
@@ -1633,6 +1598,48 @@ impl Env {
             });
             if !added {
                 break;
+            }
+        }
+        // What a call's result is, for the bodies that call. Its types name
+        // logical constants, which stand for their values from here on.
+        for &(path, d, f) in &with_results {
+            let b = Bindings::new(d, f);
+            let tys = Types::new(&env, d);
+            if let Ok(r) = tys.result_tuple(st, f, &b.names, &b.contract) {
+                env.result_tuples.insert(path.to_string(), r);
+            }
+        }
+        for &(path, d, f) in &dependent {
+            let names = local_names(f);
+            let (_, runtime) = proof_params(d, f);
+            let modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
+            let contract = Bindings::new(d, f).contract;
+            let mut s = logic::Scope::new(&contract, &modeled, &names);
+            if let Ok(ty) = Types::new(&env, d).returned_ty(st, d.node, f, &mut s) {
+                let params = runtime
+                    .iter()
+                    .map(|p| names[p.local.0 as usize].clone())
+                    .collect();
+                let types = f.type_params.iter().map(|q| q.name.clone()).collect();
+                let generic = f
+                    .generic
+                    .iter()
+                    .map(|(x, _)| names[x.0 as usize].clone())
+                    .collect();
+                env.dependent_results.insert(
+                    path.to_string(),
+                    DependentResult {
+                        params,
+                        types,
+                        generic,
+                        results: f
+                            .logical_results
+                            .iter()
+                            .map(|x| names[x.0 as usize].clone())
+                            .collect(),
+                        ty,
+                    },
+                );
             }
         }
         env
@@ -4854,6 +4861,9 @@ pub struct DependentResult {
     pub types: Vec<String>,
     /// The generic logical parameters, an implementation's first.
     pub generic: Vec<String>,
+    /// The logical results the result begins with
+    /// (`types.tuple.dependent`), which `ty`, the type of the rest, names.
+    pub results: Vec<String>,
     pub ty: c::Ty,
 }
 
@@ -5306,6 +5316,12 @@ impl Types<'_> {
         }
     }
 
+    /// Whether only the declaration a value comes from gives the whole of
+    /// its type `ty`: a proof part's proposition or an index is left open.
+    fn has_open_part(&self, ty: t::TyId) -> bool {
+        self.has_proof(ty) || self.has_open_index(ty)
+    }
+
     fn tys(&self, st: &mut Store, node: t::NodeId, ids: &[t::TyId]) -> R<Vec<c::Ty>> {
         ids.iter().map(|i| self.ty(st, node, *i)).collect()
     }
@@ -5566,15 +5582,19 @@ impl Types<'_> {
         })
     }
 
-    // Use one result telescope for both the declaration and the temporary
-    // receiving a call. Compound indices must be instantiated in both.
-    fn result_ty(
+    /// The type `f` returns in Core: a checked result's run-time parts, and
+    /// any other result whole. The declaration and the temporary that
+    /// receives a call both have it, with compound indices instantiated.
+    fn returned_ty(
         &self,
         st: &mut Store,
         node: t::NodeId,
         f: &t::FnDecl,
         scope: &mut logic::Scope,
     ) -> R<c::Ty> {
+        if let Some(layout) = self.split_result(f) {
+            return layout.runtime_type(self, st, node);
+        }
         let mut ty = self.ty_in(st, node, f.ret, Some(scope))?;
         // A direct tuple index uses $component0.j. A compound
         // expression such as next(a) still refers to the earlier
@@ -6049,10 +6069,7 @@ impl Types<'_> {
                     }
                 }
                 t::Mode::Val => c::FnResult::Owned {
-                    ty: match split {
-                        Some(layout) => layout.runtime_type(self, st, node)?,
-                        None => self.result_ty(st, node, f, &mut in_sig)?,
-                    },
+                    ty: self.returned_ty(st, node, f, &mut in_sig)?,
                 },
                 _ if !f.ret_places.is_empty() => {
                     let t::Ty::Tuple(parts) = self.d.ty(f.ret).clone() else {
@@ -8079,7 +8096,7 @@ impl<'a> Body<'a> {
             // place is built at the signature's type (`types.tuple.dependent`)
             let at_ret = match (&tail, &self.ret_ty) {
                 (Some(e), Some(ty))
-                    if self.tys.has_proof(e.ty) && !t::is_evidence(&self.tys.d.tys, e.ty) =>
+                    if self.tys.has_open_part(e.ty) && !t::is_evidence(&self.tys.d.tys, e.ty) =>
                 {
                     Some(ty.clone())
                 }
@@ -9488,7 +9505,7 @@ impl<'a> Body<'a> {
                 continue;
             }
             let local = self.local(x);
-            let ty = self.body_ty(node, self.f_local_ty(x))?;
+            let ty = self.binder_ty(node, x)?;
             self.moved(node, &from)?;
             if declare {
                 self.declare(local.clone(), ty);
@@ -10194,7 +10211,7 @@ impl<'a> Body<'a> {
                 // a call's result with proof parts, bound with no stated
                 // type: the local has the type the call's arguments give it
                 if let Some(e) = init
-                    && (self.tys.has_proof(pat.ty) || self.tys.has_open_index(pat.ty))
+                    && self.tys.has_open_part(pat.ty)
                     && self.dependent_call(e)
                     && let t::ExprKind::Call { callee, .. } = &e.kind
                 {
@@ -13487,7 +13504,7 @@ impl<'a> Body<'a> {
     /// which [`Self::dependent_call_temp`] evaluates.
     fn dependent_call(&self, e: &t::Expr) -> bool {
         matches!(&e.kind, t::ExprKind::Call { callee, .. }
-            if (self.tys.has_proof(e.ty) || self.tys.has_open_index(e.ty))
+            if self.tys.has_open_part(e.ty)
                 && self.tys.env.dependent_results.contains_key(self.dependent_callee(callee)))
     }
 
@@ -13534,14 +13551,21 @@ impl<'a> Body<'a> {
     /// result has proof parts: its declared result type with each
     /// parameter's value the argument's, as Core instantiates it
     /// (`core.check.call`, `types.tuple.dependent`).
+    ///
+    /// The logical results before it are the names the call, the last one
+    /// built, binds them to ([`Self::fresh_results`]).
     fn dependent_result(&mut self, node: t::NodeId, callee: &t::Callee, r: &c::RVal) -> R<c::Ty> {
         let path = self.dependent_callee(callee);
         let DependentResult {
             params,
             types: names,
             generic,
+            results,
             ty: ret,
         } = self.tys.env.dependent_results[path].clone();
+        if results.len() > self.fresh_results.len() {
+            return unsupported(node, "a call's logical results bound to other parts");
+        }
         let c::RVal::Call { args, f, .. } = r else {
             return unsupported(node, "a call with a dependent result of this form");
         };
@@ -13604,6 +13628,10 @@ impl<'a> Body<'a> {
             // (`logic.capture`)
             let v = self.capture_now(&v, node)?;
             values.push((x.clone(), self.id(&v)));
+        }
+        for (x, bound) in results.iter().zip(self.fresh_results.clone()) {
+            let v = self.id(&c::TmTree::Var { x: bound });
+            values.push((x.clone(), v));
         }
         Ok(ret.subst(self.st, &types, &values))
     }
@@ -14106,6 +14134,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.matched_types(&place, arms.iter().map(|a| &a.pat))?;
         if arms.is_empty() {
             let h = self.fresh("case");
             let stmt = if by_value {
@@ -14393,7 +14422,7 @@ impl<'a> Body<'a> {
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
             if leaves[i] > 1 && !copied && !borrowed {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
-                    let ty = self.body_ty(a.node, self.f_local_ty(x))?;
+                    let ty = self.binder_ty(a.node, x)?;
                     let x = self.local(x);
                     self.owned.insert(x.clone(), ty.clone());
                     self.seg.flow.scope.push(x.clone());
@@ -14726,6 +14755,7 @@ impl<'a> Body<'a> {
                 if self.ended() {
                     return Ok(());
                 }
+                self.matched_types(&place, [pat])?;
                 let arms = [
                     ArmRef {
                         commit: None,
@@ -14883,14 +14913,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        // a local the pattern binds whose type has an index the typer
-        // keeps no term for has that part's type of the matched place's
-        // (a call's declared result, a struct's declared field)
-        if let Some(ty) = root(&place).and_then(|x| self.owned.get(x)).cloned()
-            && let c::Place::Loc { .. } = place
-        {
-            self.part_types(pat, &ty)?;
-        }
+        self.matched_types(&place, [pat])?;
         // A simple reference binding always succeeds. Emit the borrow
         // here, outside any decision-tree join, so it surrounds the
         // continuation and uses the same exit paths as accessor holds.
@@ -15087,7 +15110,7 @@ impl<'a> Body<'a> {
             if t::is_evidence(&self.tys.d.tys, self.f_local_ty(x)) {
                 return unsupported(pat.node, "a proof bound by a pattern on more than one path");
             }
-            let ty = self.body_ty(pat.node, self.f_local_ty(x))?;
+            let ty = self.binder_ty(pat.node, x)?;
             self.declare(self.local(x), ty);
         }
         Ok(())
@@ -15554,6 +15577,19 @@ impl<'a> Body<'a> {
 
     /// The runtime payload types of variant `v` of the enum type `ty`.
     fn payload_tys(&self, ty: &c::Ty, v: &str, n: usize) -> R<Vec<c::Ty>> {
+        let us: Vec<c::Ty> = self
+            .variant_tys(ty, v)?
+            .into_iter()
+            .filter(|u| !u.is_logical())
+            .collect();
+        if us.len() != n {
+            return unsupported(self.at, "matching a value of this type");
+        }
+        Ok(us)
+    }
+
+    /// The payload types of variant `v` of the enum type `ty`.
+    fn variant_tys(&self, ty: &c::Ty, v: &str) -> R<Vec<c::Ty>> {
         let c::Ty::Named { name, args, .. } = ty else {
             return unsupported(self.at, "matching a value of this type");
         };
@@ -15566,21 +15602,11 @@ impl<'a> Body<'a> {
             .map(|q| q.name.clone())
             .zip(args.iter().cloned())
             .collect();
-        let us: Vec<c::Ty> = e
-            .variants
+        Ok(e.variants
             .iter()
             .find(|(w, _)| w == v)
-            .map(|(_, us)| {
-                us.iter()
-                    .filter(|u| !u.is_logical())
-                    .map(|u| u.subst_types(&sigma))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if us.len() != n {
-            return unsupported(self.at, "matching a value of this type");
-        }
-        Ok(us)
+            .map(|(_, us)| us.iter().map(|u| u.subst_types(&sigma)).collect())
+            .unwrap_or_default())
     }
 
     /// `provisional`: the arm commits after its guard, so a name bound by
@@ -15673,6 +15699,28 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// A local that one of `pats` binds whose type has an index the typer
+    /// keeps no term for has that part's type of the matched `place`'s: a
+    /// call's declared result, a struct's declared field.
+    fn matched_types<'p>(
+        &mut self,
+        place: &c::Place,
+        pats: impl IntoIterator<Item = &'p t::Pat>,
+    ) -> R<()> {
+        let c::Place::Loc { x } = place else {
+            return Ok(());
+        };
+        for pat in pats {
+            let open = |x| self.tys.has_open_index(self.f_local_ty(x));
+            if pat_locals(pat).into_iter().any(open)
+                && let Some(ty) = self.owned.get(x).cloned()
+            {
+                self.part_types(pat, &ty)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Record, for each local `pat` binds by value, the part of `ty` it
     /// stands for, where the pattern's shape follows the type's
     /// ([`Self::binder_tys`]).
@@ -15709,6 +15757,11 @@ impl<'a> Body<'a> {
                         let x = self.local(local);
                         renamed.push((i.to_string(), self.id(&c::TmTree::Var { x })));
                     }
+                }
+            }
+            (t::PatKind::Variant { variant, fields }, c::Ty::Named { .. }) => {
+                for (p, u) in fields.iter().zip(self.variant_tys(ty, variant)?) {
+                    self.part_types(p, &u)?;
                 }
             }
             (t::PatKind::Struct { fields, .. }, c::Ty::Named { .. })
@@ -16246,10 +16299,11 @@ impl<'a> Body<'a> {
         })
     }
 
-    /// The Core type of the column's place. One with proof parts is the
-    /// type the place has, from the local it is in (`types.tuple.dependent`).
+    /// The Core type of the column's place. One with proof parts, or an
+    /// index the typer keeps no term for, is the type the place has, from
+    /// the local it is in (`types.tuple.dependent`).
     fn col_ty(&mut self, col: &Col) -> R<c::Ty> {
-        if self.tys.has_proof(col.ty)
+        if self.tys.has_open_part(col.ty)
             && let Some(ty) = self.place_core_ty(&col.place)
         {
             return Ok(ty);
