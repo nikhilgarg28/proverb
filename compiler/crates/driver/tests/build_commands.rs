@@ -8209,6 +8209,45 @@ fn an_exclusive_scope_is_entered_once_at_a_time() {
     }
 }
 
+/// A generic function enters any scope, in a body shared between types (dev)
+/// and in a specialized one (release).
+#[test]
+fn a_generic_function_enters_any_scope_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scopes\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut, Scope, ScopeMut};
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn twice<S: Scope>(s: &S) -> u32 {
+    using s as _x { using s as _y { within(&s, 2u32) } }
+}
+fn main() -> u32 {
+    let mut x = 5u32;
+    let y = 7u64;
+    let a = { let l = &x.lend(); within(&l, 10u32) };
+    let b = { let l = &y.lend(); twice(&l) };
+    let c = { let l = &mut x.lend_mut(); within_mut(&mut l, 25u32) };
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(x)
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Explicit entry still checks the handle method’s Copy bound.
 #[test]
 fn explicit_lending_requires_copy_for_get() {
@@ -8430,6 +8469,46 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
         ),
     );
     success(w.run(&["check", "example.prvb"]));
+}
+
+/// The arm's own equation `snap!(r) === Ok(i)` is one of snapshots. When each
+/// subgoal read it again, the work doubled at every level below the hole, and
+/// rejecting this false claim took ten times as long.
+#[test]
+fn equations_of_snapshots_are_read_once_in_a_search() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        "use std::logical::{Model, ModelOf};
+use std::result::Result;
+
+trait Order: Model {
+    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+}
+
+fn after<T: ?Discard + Order>(s: &[T], x: &T, r: Result<usize, usize>)
+    needs(
+        @(match r {
+            Ok(i) => i < s.len()
+                && (forall |k: Nat| i < k ==> k < s.len() ==> !T::le(s[k], x)),
+            Err(i) => i <= s.len()
+                && (forall |k: Nat| k < i ==> k < s.len() ==> !T::le(x, s[k]))
+                && (forall |k: Nat| i <= k ==> k < s.len() ==> !T::le(s[k], x)),
+        }),
+    )
+{
+    match r {
+        Ok(i) => {
+            prove!(forall |k: Nat| i < k ==> k < s.len() ==> T::le(x, s[k]));
+        },
+        Err(_) => {},
+    }
+}
+",
+    );
+    let out = w.run(&["check", "example.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
 }
 
 #[test]

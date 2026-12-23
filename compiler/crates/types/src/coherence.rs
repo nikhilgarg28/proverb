@@ -64,7 +64,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         ),
         Kind::Lent(t, m) => (Head::Lent(m), vec![t]),
         Kind::Std(s, l) => (Head::Std(s), (0..i.len(l)).map(|n| i.at(l, n)).collect()),
-        Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
+        Kind::Associated(tr, _, l, _) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
             (Head::StructuralModel, vec![i.at(l, 0)])
         }
         Kind::Adt(id, l) => {
@@ -189,7 +189,7 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
     // The structural model of a local record belongs to its declaring
     // crate. A custom Model implementation can select a foreign type.
     if world.is_model_relation(trait_id)
-        && let Kind::Associated(model, _, list) = sigs.interner.global_kind(imp.self_ty)
+        && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
         && world.is_lang(model, "model")
         && let [of] = sigs.interner.global_list(list)
         && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
