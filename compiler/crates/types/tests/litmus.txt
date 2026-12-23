@@ -339,7 +339,7 @@ range-loops/range-ends-differ.reject.prvb: P0200
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
-trust-conditional/conditional-result-perm.accept.prvb: P0201 P0200 P0205 P0205 P0205 P0205 P0205
+trust-conditional/conditional-result-perm.accept.prvb: P0201 P0205 P0205 P0205 P0205 P0205
 type-numeric/accessor-place.reject.prvb: P0220
 type-numeric/aggregate-equality.reject.prvb: P0206
 type-numeric/cast-domain.reject.prvb: P0206

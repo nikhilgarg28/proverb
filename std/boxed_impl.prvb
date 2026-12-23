@@ -160,7 +160,7 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     h
 }
 
-struct Box<T: ?Discard, A: Allocator = Global> {
+struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
     // the cell
     ptr: Ptr<T>,
     a: Loc,
@@ -172,10 +172,10 @@ struct Box<T: ?Discard, A: Allocator = Global> {
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
-    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
+    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
 }
 
-impl<T: ?Discard, A: Allocator> Box<T, A> {
+impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // the value its cell holds
     logic fn value(self: Snap<Self>) -> Snap<T> {
         self.cell.state.value
@@ -205,7 +205,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         let pow2 = pow2_at(align, layout_align<T>(), _, layout_align_is_pow2<T>());
         // a zero-sized value takes no memory and never fails
         if size == 0 {
-            let (a, p, b, ticket) = nothing(A::id(), align);
+            let (a, p, b, ticket) = nothing(align);
             let raw: Raw<a, 0> = Raw { ptr: p, at: _, bytes: b, ticket, paired: _ };
             Ok(Self::initialize(x, a, 0, raw))
         } else {
@@ -222,7 +222,7 @@ impl<T: ?Discard, A: Allocator> Box<T, A> {
         needs(
             @(n === layout_size<T>()),
             @(layout_align<T>() <= block.bytes.align()),
-            @(block.ticket.issuer() === A::id()),
+            @(n > 0 ==> block.ticket.issuer() === A::id()),
         )
         gives(@(Self::value(snap!(b)) === snap!(x)))
     {
@@ -380,7 +380,7 @@ impl<T: ?Discard> Box<T, Global> {
     }
 }
 
-struct VacantBox<T: ?Discard, A: Allocator = Global> {
+struct VacantBox<T: ?Discard, A: ?Discard + Allocator = Global> {
     ptr: Ptr<T>,
     a: Loc,
     at: @(ptr.loc() === a),
@@ -391,10 +391,10 @@ struct VacantBox<T: ?Discard, A: Allocator = Global> {
     rest: Spent<a, n>,
     carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
-    from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()),
+    from: @((n > 0 ==> ticket.issuer() === A::id()) && ticket.align() === rest.block_align()),
 }
 
-impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
+impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
     fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
         needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
         gives(@(Box::value(snap!(b)) === snap!(x)))
@@ -451,9 +451,12 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
     }
 }
 
-fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
-    b: Box<T, A>,
-) -> (out: Box<U, A>)
+fn convert_box<
+    R: ?Discard,
+    T: ?Discard + Encode<R>,
+    U: ?Discard + Decode<R>,
+    A: ?Discard + Allocator,
+>(b: Box<T, A>) -> (out: Box<U, A>)
     needs(
         valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
         @(layout_size<T>() === layout_size<U>()),

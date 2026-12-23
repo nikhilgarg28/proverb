@@ -94,10 +94,19 @@ impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Share<C, prior, old> {
     ) -> Share<C, prior, stake>;
 
     #[attr(Erase)]
-    pub trusted "Validate-two proves the join of distinct borrowed stakes valid"
-    fn validate_two<other: C>(
+    pub trusted "Two borrowed shares are one share, or two whose join is valid"
+    fn one_or_two<other: C>(first: &Share<C, prior, old>, second: &Share<C, prior, other>) -> @(
+        old === other || C::valid(C::join(old, other))
+    );
+
+    // Validate-two proves the join of distinct borrowed stakes valid.
+    #[attr(Erase)]
+    pub fn validate_two<other: C>(
         first: &Share<C, prior, old>,
         second: &Share<C, prior, other>,
         distinct: @(old !== other),
-    ) -> @(C::valid(C::join(old, other)));
+    ) -> @(C::valid(C::join(old, other))) {
+        let either = Share::one_or_two(&first, &second);
+        _
+    }
 }

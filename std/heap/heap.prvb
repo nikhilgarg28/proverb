@@ -42,10 +42,12 @@ use foundation::mem::{
     layout_align_is_pow2,
     layout_size,
 };
-use std::alloc::{AllocId, Allocator, Raw, System, is_pow2};
+use std::alloc::{AllocId, Allocator, Issuer, Raw, SYS, System, is_pow2};
+use std::loans;
+use std::loans::{Lent, Loans};
 use std::marker::Phantom;
 use std::mem::representation::{Encode, Decode};
-use std::perm::{Charter, Fungible};
+use std::perm::{Asset, Charter, Fungible};
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
 use foundation::corp;
 use foundation::corp::{
@@ -456,14 +458,74 @@ pub struct Receipt<a: Loc, n: Nat> {
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
-    pub logic fn issuer(self: Snap<Self>) -> AllocId;
+    pub logic fn issuer(self: Snap<Self>) -> Issuer;
 
+    // The alignment of the block that `n` bytes at `a` are in.
     pub logic fn align(self: Snap<Self>) -> Nat;
 
-    pub logic fn direct(self: Snap<Self>) -> Prop;
+    // The receipt for a loan of the ledger `k`.
+    pub fn of_loan<k: Asset<Loans>, i: Nat, al: Nat>(entry: Lent<k, i, a, n, al>) -> (ticket: Self)
+        needs(some: @(n > 0), power: @(is_pow2(al)))
+        gives(@(ticket.issuer() === Issuer::Ledger(k) && ticket.align() === al));
+
+    // The loan back, for the allocator that keeps `k`.
+    #[attr(Erase)]
+    pub fn into_loan<k: Asset<Loans>>(self) -> (i: Nat, al: Nat, entry: Lent<k, i, a, n, al>)
+        needs(@(self.issuer() === Issuer::Ledger(k)))
+        gives(@(al === self.align()));
+
+    // The same receipt, where the block's start and length have other
+    // names.
+    pub fn renamed<b: Loc, m: Nat>(self, here: @(a === b), size: @(n === m)) -> (
+        ticket: Receipt<b, m>,
+    )
+        gives(@(ticket.issuer() === self.issuer() && ticket.align() === self.align()));
 }
 
-// `n` uninitialized bytes at `a` in the Heap, from the allocator `origin`.
+// `len` bytes from `at` on, in a block aligned to `align`.
+#[derive(Logical, Copy)]
+pub struct Span {
+    pub at: Loc,
+    pub len: Nat,
+    pub align: Nat,
+}
+
+// The claim to the unused bytes of `x`: none if it has none. An allocator
+// written in Proverb keeps what it has not lent as one such claim.
+pub logic fn bytes_of(x: Span) -> HeapStake;
+
+pub logic fn bytes_none(x: Span, none: @(x.len === 0)) -> @(
+    bytes_of(x) === <HeapStake as Charter>::empty()
+);
+
+// `x` is `l` and, right after it, `r`.
+pub logic fn bytes_cut(
+    x: Span,
+    l: Span,
+    r: Span,
+    start: @(l.at === x.at && l.align === x.align),
+    next: @(r.at === x.at.byte(l.len) && r.align === x.align),
+    total: @(l.len + r.len === x.len),
+) -> @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(r)));
+
+// The alignment of the first byte of `x`.
+pub logic fn first_align(x: Span) -> Nat;
+
+// Of the byte `k` past the start of `page` it is at least any power of two
+// that divides `k` and the alignment of the page's own first byte.
+pub logic fn first_align_least(
+    page: Span,
+    x: Span,
+    k: Nat,
+    d: Nat,
+    whole: @(is_pow2(page.align)),
+    power: @(is_pow2(d)),
+    le: @(d <= first_align(page)),
+    m: @(typed::multiple(k, d)),
+    at: @(x.at === page.at.byte(k) && x.align === page.align),
+) -> @(d <= first_align(x));
+
+// `n` uninitialized bytes at `a` in the Heap.
 #[derive(Phantom, !Discard)]
 pub struct Bytes<a: Loc, n: Nat> {
     ..,
@@ -479,7 +541,9 @@ pub struct Spent<a: Loc, n: Nat> {
 impl<a: Loc, n: Nat> Bytes<a, n> {
     pub logic fn align(self: Snap<Self>) -> Nat;
 
-    pub logic fn origin(self: Snap<Self>) -> AllocId;
+    // The alignment of the block they are in, which its receipt names too.
+    // `align` is that of their first byte.
+    pub logic fn block_align(self: Snap<Self>) -> Nat;
 
     // The alignment of the byte `k` past `a`: the largest power of two that
     // divides both the block's alignment and that byte's offset in it.
@@ -502,25 +566,57 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(
             @(b === a.byte(k) && m === n - k),
             @(m + k === n),
-            @(l.origin() === self.origin() && r.origin() === self.origin()),
+            @(l.block_align() === self.block_align() && r.block_align() === self.block_align()),
             @(l.align() === self.align() && r.align() === self.align_at(k)),
         );
 
     // Bytes that follow others in one block, as one range again.
     pub fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
         needs(
-            @(b === a.byte(n) && l.origin() === r.origin()),
+            @(b === a.byte(n) && l.block_align() === r.block_align()),
             @(n > 0 && m > 0),
             total: @(k === n + m),
         )
-        gives(@(j.origin() === l.origin() && j.align() === l.align()));
+        gives(@(j.block_align() === l.block_align() && j.align() === l.align()));
+
+    // The claim to them, which joins with others whatever lies between, and
+    // back.
+    pub fn into_holding(self, x: Span) -> (
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(x)
+            },
+        >,
+    )
+        needs(
+            at: @(x.at === a),
+            len: @(x.len === n),
+            align: @(x.align === self.block_align()),
+            some: @(n > 0),
+        )
+        gives(@(is_pow2(x.align) && first_align(x) === self.align()));
+
+    pub fn from_holding(
+        x: Span,
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(x)
+            },
+        >,
+    ) -> (b: Self)
+        needs(at: @(x.at === a), len: @(x.len === n), some: @(n > 0), power: @(is_pow2(x.align)))
+        gives(@(b.block_align() === x.align && b.align() === first_align(x)));
 
     // A cell of `T` over the whole block.
     pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(g.slot() === Slot::Uninit),
-            @(rest.origin() === self.origin() && rest.align() === self.align()),
+            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
             @(rest.size() === layout_size<T>() && rest.count() === 1),
         );
 
@@ -531,7 +627,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             @(g.slot() === Slot::Uninit),
             @(rest.size() === layout_size<T>() && rest.count() === 1),
         )
-        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
+        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()));
 
     // `count` empty cells of `T` over the whole block (`heap.grants`).
     pub fn into_grants<T: ?Discard>(self, count: Nat) -> (
@@ -542,7 +638,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(
             @(rest.size() === layout_size<T>() && rest.count() === count),
             @(every_is(g.slots(), snap!(Slot::Uninit))),
-            @(rest.origin() === self.origin() && rest.align() === self.align()),
+            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
         );
 
     // The block back from its cells, all empty.
@@ -554,7 +650,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             @(rest.size() === layout_size<T>() && rest.count() === count),
             @(every_is(g.slots(), snap!(Slot::Uninit))),
         )
-        gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
+        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()));
 }
 
 // Change the element type of a whole, empty, one-cell carve in place.
@@ -574,13 +670,15 @@ pub fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
     gives(
         @(out.slot() === Slot::Uninit),
         @(next.size() === layout_size<U>() && next.count() === 1),
-        @(next.origin() === rest.origin() && next.align() === rest.align()),
+        @(next.block_align() === rest.block_align() && next.align() === rest.align()),
     );
 
 impl<a: Loc, n: Nat> Spent<a, n> {
     pub logic fn align(self: Snap<Self>) -> Nat;
 
-    pub logic fn origin(self: Snap<Self>) -> AllocId;
+    // The alignment of the block they are in, which its receipt names too.
+    // `align` is that of their first byte.
+    pub logic fn block_align(self: Snap<Self>) -> Nat;
 
     // The carve it is the rest of: `count()` cells of `size()` bytes.
     pub logic fn size(self: Snap<Self>) -> Nat;
@@ -694,45 +792,39 @@ impl Heap {
     )
         needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
-            @(ticket.direct() && ticket.issuer() === from && ticket.align() === al),
-            @(b.align() === al && b.origin() === from),
+            @(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
+            @(b.align() === al && b.block_align() === al),
         );
 
     // Gives a block back, with all of its bytes, to the allocator that the
     // receipt names.
-    pub fn release<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
+    pub fn release<a: Loc, n: Nat, from: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
         al: Nat,
-        from: AllocId,
         f: Fresh<a, n, al, from>,
     )
-        needs(@(ticket.direct() && ticket.align() === b.align()))
-        gives(@(al === ticket.align() && from === ticket.issuer()));
+        needs(
+            @(n > 0 && ticket.issuer() === Issuer::Direct(from)),
+            @(ticket.align() === b.block_align()),
+        )
+        gives(@(al === ticket.align()));
 }
 
 // ---------------------------------------------------------------------
 // Zero-sized cells
 // ---------------------------------------------------------------------
 
-// No bytes, at a fresh location aligned to `align`, recorded as if from
-// the allocator `origin`: a zero-sized cell made from it takes no memory
-// (RFC 0082 `mach.model`), and the container that holds it keeps one
-// shape whatever its element's size. The synthetic receipt is consumed
-// by forget_nothing and cannot authorize an allocator free.
-pub fn nothing(origin: AllocId, align: usize) -> (
-    a: Loc,
-    p: Ptr<u8>,
-    b: Bytes<a, 0>,
-    ticket: Receipt<a, 0>,
-)
+// No bytes, at a fresh location aligned to `align`, with a receipt for them:
+// a zero-sized cell made from it takes no memory (RFC 0082 `mach.model`),
+// and the container that holds it keeps one shape whatever its element's
+// size. An allocator takes back only blocks with bytes, so the receipt
+// frees nothing. `forget_nothing` ends it.
+pub fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(
-        @(ticket.issuer() === origin && !ticket.direct() && ticket.align() === b.align()),
-        @(p.loc() === a && b.origin() === origin && b.align() === align),
-    );
+    gives(@(ticket.align() === b.block_align()), @(p.loc() === a && b.align() === align));
 
 // Ends what `nothing` made.
 pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
-    needs(@(n === 0), @(ticket.align() === b.align()));
+    needs(@(n === 0), @(ticket.align() === b.block_align()));
 
 // All cells of a typed move must be initialized. Slots erase at run time.
 pub logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop;
@@ -838,6 +930,15 @@ pub fn relocate<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
         @(every_is(skip(filled.slots(), k), snap!(Slot::Uninit))),
     );
 
+impl Ptr<u8> {
+    // The pointer to `bytes`, which start `k` bytes past this one. A pointer
+    // moves by whole elements, and what a proof knows of a type's size is
+    // what `size_of` gives, so the caller asks it for `one`.
+    pub fn step_to<b: Loc, m: Nat>(self, bytes: &Bytes<b, m>, k: usize) -> (q: Ptr<u8>)
+        needs(here: @(self.loc().byte(k) === b), some: @(m > 0), one: @(layout_size<u8>() === 1))
+        gives(@(q.loc() === b));
+}
+
 impl<T: ?Discard> Ptr<T> {
     // The bound keeps the offset in this run. Forming a pointer does
     // not read the slot or require it to be initialized.
@@ -853,10 +954,7 @@ pub fn system_alloc(size: usize, align: usize) -> Option<
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(
-            n === size && aligned(a, align) && raw.ticket.issuer() === System::id()
-                && raw.bytes.align() >= align
-        ),
+        h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)));

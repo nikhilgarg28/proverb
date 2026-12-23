@@ -164,6 +164,55 @@ impl Loc {
         self.step(1, k)
     }
 
+    pub logic fn byte_zero(a: Loc) -> @(a.byte(0) === a) {
+        rewrite a.byte(0) => a.step(1, 0) by prove!(a.byte(0) === unfold!(a.byte(0)));
+        Loc::step_zero(a, 1)
+    }
+
+    // Byte `k` of the bytes from byte `j` is byte `j + k`.
+    pub logic fn byte_add(a: Loc, j: Nat, k: Nat) -> @(a.byte(j).byte(k) === a.byte(j + k)) {
+        rewrite a.byte(j).byte(k)
+            => a.byte(j).step(1, k)
+            by prove!(a.byte(j).byte(k) === unfold!(a.byte(j).byte(k)));
+        rewrite a.byte(j) => a.step(1, j) by prove!(a.byte(j) === unfold!(a.byte(j)));
+        rewrite a.byte(j + k)
+            => a.step(1, j + k)
+            by prove!(a.byte(j + k) === unfold!(a.byte(j + k)));
+        rewrite a.step(1, j).step(1, k)
+            => unfold!(a.step(1, j).step(1, k))
+            by prove!(a.step(1, j).step(1, k) === unfold!(a.step(1, j).step(1, k)));
+        rewrite a.step(1, j + k)
+            => unfold!(a.step(1, j + k))
+            by prove!(a.step(1, j + k) === unfold!(a.step(1, j + k)));
+        rewrite a.step(1, j)
+            => unfold!(a.step(1, j))
+            by prove!(a.step(1, j) === unfold!(a.step(1, j)));
+        loc_parts(
+            a.addr.blk,
+            a.addr.off + j * 1 + k * 1,
+            a.addr.off + (j + k) * 1,
+            a.cell + j + k,
+            a.cell + (j + k),
+            _,
+            _,
+        )
+    }
+
+    // An element one byte wide is a byte.
+    pub logic fn elem_byte<T: ?Discard>(a: Loc, k: Nat, one: @(layout_size<T>() === 1)) -> @(
+        a.elem<T>(k) === a.byte(k)
+    ) {
+        rewrite a.elem<T>(k)
+            => unfold!(a.elem<T>(k))
+            by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
+        rewrite a.byte(k) => a.step(1, k) by prove!(a.byte(k) === unfold!(a.byte(k)));
+        rewrite a.step(1, k)
+            => unfold!(a.step(1, k))
+            by prove!(a.step(1, k) === unfold!(a.step(1, k)));
+        rewrite layout_size<T>() => 1 by one;
+        _
+    }
+
     pub logic fn byte_addr(a: Loc, k: Nat) -> @(
         a.byte(k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
     ) {
@@ -511,7 +560,7 @@ logic fn scaled(k: Nat, b: Nat, j: Nat, a: Nat, f: @(b === j * a)) -> @(k * b ==
     mul_assoc(k, j, a)
 }
 
-logic fn rem_multiple(n: Nat, a: Nat, p: @(0 < a), e: @(n % a === 0)) -> @(multiple(n, a)) {
+pub logic fn rem_multiple(n: Nat, a: Nat, p: @(0 < a), e: @(n % a === 0)) -> @(multiple(n, a)) {
     multiple_of(n, a, n / a, _)
 }
 
