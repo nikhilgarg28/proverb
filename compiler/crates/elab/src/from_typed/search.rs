@@ -736,6 +736,137 @@ fn comparison(d: &str, x: &c::TmTree, y: &c::TmTree) -> Option<c::TmTree> {
     })
 }
 
+/// The three arguments of an equation of values.
+fn equation_of(t: &c::TmTree) -> Option<[&c::TmTree; 3]> {
+    match spine(t)? {
+        ("Eq", [1], args) => args.try_into().ok(),
+        _ => None,
+    }
+}
+
+/// The type of the model of a snapshot of type `ty`, and the model of the
+/// snapshot `v`. The type of an integer, a `char` or a type parameter names
+/// its model function. The type of a struct or an enum does not, and `at`
+/// gives its model type where one is known.
+fn model_of(
+    ty: &c::TmTree,
+    at: Option<&c::TmTree>,
+    v: c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    match ty {
+        c::TmTree::Var { x: param } => Some((
+            c::tree::var(&c::kernel::model_name(param)),
+            c::tree::app(c::tree::var(&c::kernel::model_fn_name(param)), v),
+        )),
+        c::TmTree::ShapeTy { .. } => {
+            let r = at.filter(|r| *r != ty)?;
+            Some((
+                r.clone(),
+                c::TmTree::Model {
+                    t: Box::new(v),
+                    r: Box::new(r.clone()),
+                },
+            ))
+        }
+        _ => {
+            let ("PSigma", levels @ [1, 0], parts) = spine(ty)? else {
+                return None;
+            };
+            let &[value, fits] = parts.as_slice() else {
+                return None;
+            };
+            let content = apps(
+                c::tree::c("PSigma.fst", levels),
+                [value.clone(), fits.clone(), v],
+            );
+            match spine(value)? {
+                ("Nat" | "Int", _, _) => Some((value.clone(), content)),
+                // a slice's or an array's: the list of its elements' models
+                ("List", _, elem) => {
+                    let &[elem] = elem.as_slice() else {
+                        return None;
+                    };
+                    let at = at.and_then(|r| match spine(r)? {
+                        ("List", _, r) => r.first().copied(),
+                        _ => None,
+                    });
+                    if *elem == c::tree::bool_ty() {
+                        return Some((value.clone(), content));
+                    }
+                    let (to, image) = model_of(elem, at, c::TmTree::Bound { i: 0 })?;
+                    let f = c::tree::lam(elem.clone(), image);
+                    Some((
+                        c::tree::list_ty(to.clone()),
+                        c::tree::list_map(elem.clone(), to, f, content),
+                    ))
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
+/// `h : x === y`, an equation of snapshots, as the equation of their
+/// models (`logic.hole.fact`): by `Eq.rec` along `h`.
+fn equal_models(
+    h: &c::TmTree,
+    t: &c::TmTree,
+    at: Option<&c::TmTree>,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let [ty, x, y] = equation_of(t)?;
+    let (to, from) = model_of(ty, at, x.clone())?;
+    let (_, image) = model_of(ty, at, c::TmTree::Bound { i: 1 })?;
+    let (_, there) = model_of(ty, at, y.clone())?;
+    let motive = c::tree::lam(
+        ty.clone(),
+        c::tree::lam(
+            c::tree::eq(ty.clone(), x.clone(), c::TmTree::Bound { i: 0 }),
+            c::tree::eq(to.clone(), from.clone(), image),
+        ),
+    );
+    let refl = apps(c::tree::c("Eq.refl", &[1]), [to.clone(), from.clone()]);
+    Some((
+        apps(
+            c::tree::c("Eq.rec", &[0, 1]),
+            [ty.clone(), x.clone(), motive, refl, y.clone(), h.clone()],
+        ),
+        c::tree::eq(to, from, there),
+    ))
+}
+
+/// The type of a snapshot that is one value: an integer's, a `char`'s or a
+/// type parameter's.
+fn scalar_snapshot(t: &c::TmTree) -> bool {
+    match equation_of(t) {
+        Some([c::TmTree::Var { .. }, ..]) => true,
+        Some([ty, ..]) => matches!(spine(ty), Some(("PSigma", _, p))
+            if p.first().is_some_and(|v| **v == konst("Nat") || **v == konst("Int"))),
+        None => false,
+    }
+}
+
+/// [`equal_models`] for every other snapshot, at the type of the goal. A
+/// struct's model type is known only from there, and nothing but an equation
+/// of models at that type uses the fact.
+fn models_at_goal(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    known: &Facts,
+) -> Option<c::TmTree> {
+    let [r, ..] = equation_of(goal)?;
+    let models: Vec<_> = known
+        .iter()
+        .filter(|(_, t)| !scalar_snapshot(t))
+        .filter_map(|(h, t)| equal_models(h, t, Some(r)))
+        .collect();
+    let props: Vec<_> = models.iter().map(|(_, t)| t).collect();
+    let i = first_same(k, st, l, goal, &props)?;
+    let a = prop(st, goal);
+    has_type(k, st, l, &models[i].0, &a).then(|| models[i].0.clone())
+}
+
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, a few levels deep.
@@ -760,6 +891,11 @@ fn split_fact(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, 
     if let c::TmTree::IsBool { t: b, value } = &t {
         let v = konst(if *value { "Bool.true" } else { "Bool.false" });
         out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
+    }
+    if scalar_snapshot(&t)
+        && let Some(models) = equal_models(&p, &t, None)
+    {
+        out.push(models);
     }
     // Reflect both forms of a decision through the same checked lemma.
     if let Some((d, value)) = decided(&t)
@@ -2999,6 +3135,7 @@ fn derive_reporting(
     let known = &facts(st, l);
     if let Some(t) = fact_from(k, st, l, id, known)
         .or_else(|| direct_match(k, st, l, id, known))
+        .or_else(|| models_at_goal(k, st, l, goal, known))
         .or_else(|| equation(k, st, l, goal))
         .or_else(|| reflect(k, st, l, goal, known))
         .or_else(|| bool_branch(k, st, l, goal))
