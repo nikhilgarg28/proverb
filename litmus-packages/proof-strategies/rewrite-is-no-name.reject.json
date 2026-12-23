@@ -1,0 +1,18 @@
+{
+  "question": "Is `rewrite` still a keyword, so that no fn has that name?",
+  "spec": [
+    "syntax.lex.names",
+    "syntax.lex.contextual"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn rewrite(n: u32) -> u32 { n }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected the name of the function",
+    "stage": "syntax"
+  }
+}

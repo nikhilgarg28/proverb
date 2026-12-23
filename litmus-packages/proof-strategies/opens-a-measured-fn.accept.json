@@ -1,5 +1,5 @@
 {
-  "question": "Does `open` open a call of a fn with `#[decreases]` once?",
+  "question": "Does `unfold` open a call of a fn with `#[decreases]` once?",
   "spec": [
     "logic.strategy.equation"
   ],
@@ -7,6 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::Goal;\n\n#[decreases(n)]\nlogic fn down(n: Nat) -> Nat {\n    if decide!(n === 0) { 0 } else { down(n - 1) }\n}\n\nlogic fn down_zero() -> @(down(0) === 0) {\n    prove!(_) by |g: Goal| g.open(names!(down)).simplify(List::Nil).known()\n}\n"
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::Goal;\n\n#[decreases(n)]\nlogic fn down(n: Nat) -> Nat {\n    if decide!(n === 0) { 0 } else { down(n - 1) }\n}\n\nlogic fn down_zero() -> @(down(0) === 0) {\n    prove!(_) by |g: Goal| g.unfold(names!(down)).simp(List::Nil).trivial()\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
   }
 }

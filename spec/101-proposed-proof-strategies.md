@@ -23,7 +23,7 @@ parentheses.
 
 ```proverb
 logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {
-    prove!(a <= max(a, b)) by |g: Goal| g.open(names!(max)).cases(|yes| yes.linear(), |no| no.linear())
+    prove!(a <= max(a, b)) by |g: Goal| g.unfold(names!(max)).split(|yes| yes.linear(), |no| no.linear())
 }
 
 logic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }
@@ -100,11 +100,11 @@ r[logic.strategy.equation]
 A name gives equations. A definition `f` gives `f(xs) === body` for one opening
 of a call, as `unfold!` does. When `f` recurses on a parameter, it gives one
 only for a call whose argument there is a known constructor. When `f` recurses
-by `#[decreases]`, it gives one for any call, so `g.open` suits it and
-`g.simplify` may stop only at its limit. A lemma gives an equation when its
+by `#[decreases]`, it gives one for any call, so `g.unfold` suits it and
+`g.simp` may stop only at its limit. A lemma gives an equation when its
 result is one, `l === r`, and every parameter that is not a proof occurs in
 `l`. The equation applies to a term that is `l` for some arguments, when
-`g.known()` would prove each proposition the lemma needs at them.
+`g.trivial()` would prove each proposition the lemma needs at them.
 
 ## The steps
 
@@ -116,26 +116,25 @@ or do not fit the form of the goal:
 
 | Step | What it does |
 |---|---|
-| `g.known()` | Proves a goal that is known (`logic.hole.fact`), or an equation whose sides are the same after evaluation |
+| `g.trivial()` | Proves a goal that is known (`logic.hole.fact`), or an equation whose sides are the same after evaluation |
 | `g.linear()` | The procedure `linear` (`logic.hole.linear`), with the facts of `g` |
-| `g.auto(names)` | The search of `logic.strategy.auto` |
-| `g.cases(yes: Try, no: Try)` | Proves the goal where the condition of its first `if` holds, by `yes`, and where it does not, by `no`. An `if` in the condition of another comes before it; otherwise the first is the outermost, then the leftmost |
-| `g.cases_on(c: Term, yes: Try, no: Try)` | The same for the condition `c`, of type `bool` |
-| `g.both(first: Try, second: Try)` | Proves a goal `p && q` by a strategy for each half |
-| `g.given(rest: Try)` | Proves `forall |x: A| p` or `a ==> p` by a strategy for `p`, with `x` or the fact `a` in its goal |
-| `g.crush(names)` | Simplifies the facts and the goal, rewrites it by the facts, and tries `known` and `linear`. Otherwise it takes the goal apart with `both`, `given` or `cases` and starts again, 8 levels deep at most |
+| `g.grind(names)` | The search of `logic.strategy.grind` |
+| `g.split(yes: Try, no: Try)` | Proves the goal where the condition of its first `if` holds, by `yes`, and where it does not, by `no`. An `if` in the condition of another comes before it; otherwise the first is the outermost, then the leftmost |
+| `g.by_cases(c: Term, yes: Try, no: Try)` | The same for the condition `c`, of type `bool` |
+| `g.constructor(first: Try, second: Try)` | Proves a goal `p && q` by a strategy for each half |
+| `g.intro(rest: Try)` | Proves `forall |x: A| p` or `a ==> p` by a strategy for `p`, with `x` or the fact `a` in its goal |
 
 Steps that change a goal return one from whose proof a proof of `g` is built.
 Where nothing applies, that is `g`:
 
 | Step | What it does |
 |---|---|
-| `g.open(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |
-| `g.simplify(names)` | Rewrites the goal by these equations, and takes the branch of an `if` whose condition the facts decide, until nothing applies or 100 rewrites are made |
-| `g.simplify_facts(names)` | Does the same to each fact, up to 20 rewrites each, and adds what results as a fact |
+| `g.unfold(names)` | For each name in order, rewrites the goal once, by the first equation of that name that applies |
+| `g.simp(names)` | Rewrites the goal by these equations, and takes the branch of an `if` whose condition the facts decide, until nothing applies or 100 rewrites are made |
+| `g.simp_facts(names)` | Does the same to each fact, up to 20 rewrites each, and adds what results as a fact |
 | `g.rewrite_all()` | Rewrites the goal once, left to right, by each fact that is an equation, the newest first |
-| `g.swap(e: Equation)` | Rewrites the goal by `e` |
-| `g.note(f: Fact)` | Adds the fact `f` |
+| `g.rw(e: Equation)` | Rewrites the goal by `e` |
+| `g.have(f: Fact)` | Adds the fact `f` |
 
 The rest are the parts for steps of one's own:
 
@@ -145,15 +144,23 @@ The rest are the parts for steps of one's own:
 | `g.decided(c: Term)` | `c === true` or `c === false`, where the facts of `g` decide it, or `None` |
 | `f.equation()` | The fact `f` as an equation, or `None` |
 | `f.with(e: Equation)` | The fact `f` rewritten by `e` |
-| `f.at(t: Term)` | For a fact `forall |x: A| p`, the fact that `p` holds of `t`; for a fact `a ==> p`, `None`, as for any other form and for a `t` not of type `A` |
+| `f.specialize(t: Term)` | For a fact `forall |x: A| p`, the fact that `p` holds of `t`; for a fact `a ==> p`, `None`, as for any other form and for a `t` not of type `A` |
 | `find(t: Term, f: Term -> Option<Equation>)` | The first equation that `f` gives for a part of `t` |
 | `or_else(p: Option<Proof>, q: Option<Proof>)` | `p` where it is a proof, and otherwise `q` |
 
 The first match is the outermost, then the leftmost. A rewrite replaces every
 occurrence of the equation's left side.
 
-r[logic.strategy.auto]
-`g.auto(names)` uses the facts of `g`, the equations and lemmas of `names`, and
+`std::proof` declares some of these without a body, and the compiler runs them:
+they are its **built-in steps**. `trivial`, `linear`, `grind`, `unfold`,
+`simp`, `simp_facts` and `rewrite_all` are built in, and so are the parts that
+match, rewrite or decide. A step that takes a strategy has a body. A built-in
+step is a logic fn without a body, so nothing can be proved about what it
+returns. It needs no `trusted`: its result type has a value for any arguments,
+and the kernel checks the proof that a run ends with.
+
+r[logic.strategy.grind]
+`g.grind(names)` uses the facts of `g`, the equations and lemmas of `names`, and
 `linear`. It uses no other definition or lemma and does no induction. The
 order in which it tries them is not specified, and may change with the
 compiler. It stops after a fixed amount of work.
@@ -182,7 +189,8 @@ fns and of the logic fns they call. They are there to be run: `unfold!` and
 `names!` may open no more than before (`logic.unfold.dependencies`), so the
 proof found depends on none of them. A declaration that runs a strategy is
 checked again when a body that the run read changes, and only then. Running a
-logic fn that has no body, such as a trusted one, is an error at the strategy.
+logic fn that has no body, such as a trusted one, is an error at the strategy,
+unless it is a built-in step.
 
 r[logic.strategy.erase]
 Nothing of a strategy is in the checked declaration. It holds the proof, a term
@@ -227,6 +235,13 @@ bodies the run read". The signature of a crate gains the bodies of
 `ops.match.exhaustive`: after its list of types, it says: "A `match` on
 `std::proof::Term` covers it only with `_` or a binding, since the type has
 forms that are not listed (`logic.strategy.term`)."
+
+`syntax.lex.names`: `unfold` leaves the list of keywords.
+
+`syntax.lex.contextual`: "`unfold` before `!`" joins the list. `unfold!(..)`
+means what it does now, and elsewhere `unfold` is an ordinary name, as
+`decide` is. `g.unfold(..)` needs this. `rewrite` stays a keyword, so the step that rewrites by one equation is
+`rw`.
 
 `builtin.syntax` gains the form `names!(...)`, and the table of
 `syntax.expr.builtin` gains the row "`names!` | paths to logic fns, up to 32"

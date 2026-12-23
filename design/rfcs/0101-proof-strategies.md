@@ -11,7 +11,7 @@ goal to a proof or nothing. The programmer composes strategies from small
 steps, names the ones worth reusing, and asks for one where it is needed:
 
 ```
-prove!(a <= max(a, b)) by |g: Goal| g.open(names!(max)).cases(|yes| yes.linear(), |no| no.linear())
+prove!(a <= max(a, b)) by |g: Goal| g.unfold(names!(max)).split(|yes| yes.linear(), |no| no.linear())
 ```
 
 The compiler runs the strategy while it checks the program, and the kernel
@@ -37,9 +37,11 @@ below follows the recommended option of each.
 | S3 | What is public in `Goal` and `Proof` | Nothing but the steps that make them, `want()` and `facts()` |
 | S4 | Whether a strategy may look inside a proposition | Yes, by `match` on `Term`, which may gain forms |
 | S5 | Where definitions and lemmas are named | At the proof only |
-| S6 | Whether the large search `auto` is a step, and written in what | Yes, built into the compiler, with its order left open |
+| S6 | Whether the large search `grind` is a step | Yes, with its order left open |
 | S7 | What a strategy returns | `Option<Proof>` |
 | S8 | Whether a strategy of one package runs in another | Yes: a package's signature then holds the bodies of its logic fns, to run and not to open |
+| S9 | Which steps are written in Rust | Those that search or rewrite; a step that takes a strategy is in Proverb |
+| S10 | What the steps are called | As in Lean, except where Proverb has a word |
 
 ## Motivation
 
@@ -74,10 +76,10 @@ goal; the others finish it.
 ```
 logic fn size_append(xs: List<Nat>, ys: List<Nat>) -> @(size(append(xs, ys)) === size(xs) + size(ys)) {
     match xs {
-        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(append, size)).linear(),
+        List::Nil => prove!(_) by |g: Goal| g.simp(names!(append, size)).linear(),
         List::Cons(_x, rest) => {
             let ih = size_append(rest, ys);
-            prove!(_) by |g: Goal| g.simplify(names!(append, size)).linear()
+            prove!(_) by |g: Goal| g.simp(names!(append, size)).linear()
         }
     }
 }
@@ -95,7 +97,7 @@ documented like any other, and needs no attribute.
 ```
 /// The step of an induction on a list: compute, use the hypothesis, compute.
 logic fn step(g: Goal, names: List<Name>) -> Option<Proof> {
-    g.simplify(names).rewrite_all().simplify(names).known()
+    g.simp(names).rewrite_all().simp(names).trivial()
 }
 ```
 
@@ -115,9 +117,9 @@ The fields of `Goal` and `Proof` are private (S3). A strategy then cannot write
 down a wrong proof by accident, and the compiler can change how it describes
 proofs without breaking programs. The cost is that a strategy can do only what
 some step does. The review of this draft found one such case, using a fact
-`forall |x: A| ..` at a chosen value, and `fact.at(t)` was added for it. `Term`
-is the part a strategy may read (S4). It will gain forms, so a `match` on it
-needs an arm for the rest.
+`forall |x: A| ..` at a chosen value, and `fact.specialize(t)` was added for
+it. `Term` is the part a strategy may read (S4). It will gain forms, so a
+`match` on it needs an arm for the rest.
 
 ### Names
 
@@ -128,9 +130,52 @@ place, and a lemma cannot use itself through its names. The cost is that a
 strategy for lists cannot bring the lemmas of lists with it: each use lists
 them.
 
+### What is in Rust
+
+All steps are in `std::proof` and are called alike. Those that search or
+rewrite are declared there without a body, and the compiler runs them in Rust
+(S9): `trivial`, `linear`, `grind`, `unfold`, `simp`, `simp_facts` and
+`rewrite_all`. `or_else` and the steps that take a strategy, `split`,
+`by_cases`, `constructor` and `intro`, are written in Proverb. They do little
+work, and show how a step is made.
+
+A version of `simp` in Rust was measured in the spike. The 45 proofs that take
+steps one by one took 5.0 ms each on average, against 6.9 ms with `simp` in
+Proverb, and all still check. Neither version is trusted. The cost is that the
+source of `simp` cannot be read in Proverb, and that it has to be written again
+if the compiler is ever written in Proverb.
+
+### Names from Lean
+
+A step does what the tactic of the same name does in Lean, so that what is
+written about one helps with the other (S10):
+
+| Step | In Lean | Difference |
+|---|---|---|
+| `simp(names)` | `simp only [..]` | None of the lemmas that Lean marks for `simp` is used |
+| `simp_facts(names)` | `simp only [..] at *` | Leaves the goal alone, and keeps each fact beside its result |
+| `grind(names)` | `grind only [..]` | The same kind of search and a smaller one: some proofs that Lean finds are not found |
+| `unfold(names)` | `unfold` | Opens the first call and what is equal to it, not every call |
+| `rw(e)` | `rw [e]` | Does not try to finish the goal |
+| `split`, `by_cases`, `intro` | the same | Each case is given its own strategy |
+| `constructor` | `constructor` | Only for `&&` |
+| `have(f)`, `specialize(t)` | `have`, `specialize` | They take a fact and a term, and `specialize` keeps the old fact |
+| `trivial` | `trivial` | Looks among the facts as a hole does, where Lean runs a list of small tactics |
+| `linear` | `omega` | Proverb has the name already |
+| `or_else(p, q)` | `first` | A fn, as on Rust's `Option` |
+| `rewrite_all` | `simp only [*]` | Uses each fact once |
+
+Lean's `exact`, `cases` on data and `induction` are ordinary code here: an
+expression, a `match` and a recursive call.
+
+`unfold` and `rewrite` are keywords today, so neither can follow a `.`. This RFC
+makes `unfold` a name wherever no `!` follows it (`syntax.lex.contextual`).
+`rewrite` begins an expression of its own and stays a keyword, which is why the
+step is `rw`.
+
 ### Strategies from another package
 
-`g.simplify(..)` is a logic fn of std, so its body has to be there when a
+`g.split(..)` is a logic fn of std, so its body has to be there when a
 user's package is checked. Today a package's signature holds declarations only.
 S8 proposes that it also holds the bodies of its logic fns, for running and
 nothing else. `unfold!` and `names!` open no more than they do now, and no
@@ -139,9 +184,9 @@ changes is that a proof in another package may no longer be found. The
 alternatives are to allow this for std alone, or to have strategies inside one
 package only.
 
-### `auto`
+### `grind`
 
-`g.auto(names)` is a search built into the compiler. It opens the given
+`g.grind(names)` is a search built into the compiler. It opens the given
 definitions, uses the given lemmas and the equations among the facts, and
 splits on conditions, until the goal follows. It does no induction. Its order
 is not specified, so that it can improve (S6). It is deterministic and does a
@@ -155,7 +200,7 @@ left with:
 ```
 error[P0312]: the strategy found no proof
    |
-12 |     prove!(max(a, b) <= a) by |g: Goal| g.open(names!(max)).cases(..)
+12 |     prove!(max(a, b) <= a) by |g: Goal| g.unfold(names!(max)).split(..)
    |                                                                   ^ `linear` could not prove `b <= a`
    = known here: `a <= b`
 ```
@@ -172,8 +217,8 @@ machine and with 0.2 s for std in each time:
 | The strategy library, which std would check once | none | 0.3 s |
 
 Strategies written in Proverb alone found 36 of the 60 proofs, and the other
-24 call `auto`. The proofs cover lists, sorting, positions, maxima and the
-resolver. `auto` was tuned on the resolver.
+24 call the built-in search. The proofs cover lists, sorting, positions, maxima
+and the resolver. That search was tuned on the resolver.
 
 A strategy can also be slow, like any recursive program, so a run has a limit
 (`logic.strategy.run`). The spike counts evaluation steps only, and stops a run
@@ -193,10 +238,10 @@ longer than a second on that machine.
 | `logic.strategy.term` | `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/forms-without-a-rest.reject.json`, `litmus-packages/proof-strategies/symbol-as-a-name.reject.json` |
 | `logic.strategy.names` | `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/lemma-by-name.accept.json`, `litmus-packages/proof-strategies/generic-definition.accept.json`, `litmus-packages/proof-strategies/names-in-a-strategy.reject.json`, `litmus-packages/proof-strategies/names-itself.reject.json`, `litmus-packages/proof-strategies/names-a-closed-body.reject.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/symbol-as-a-name.reject.json`, `litmus-packages/proof-strategies/names-in-a-circle.reject.json`, `litmus-packages/proof-strategies/too-many-names.reject.json`, `litmus-packages/proof-strategies/names-a-runtime-fn.reject.json`, `litmus-packages/proof-strategies/names-another-package.reject.json` |
 | `logic.strategy.equation` | `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/lemma-by-name.accept.json`, `litmus-packages/proof-strategies/generic-definition.accept.json`, `litmus-packages/proof-strategies/opens-a-measured-fn.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/unknown-argument.reject.json` |
-| `logic.strategy.steps` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/goal-with-parts.accept.json`, `litmus-packages/proof-strategies/fact-at-a-value.accept.json`, `litmus-packages/proof-strategies/if-in-a-condition.accept.json`, `litmus-packages/proof-strategies/step-that-does-not-apply.accept.json`, `litmus-packages/proof-strategies/crush.accept.json`, `litmus-packages/proof-strategies/simplify-a-fact.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/cases-with-no-if.reject.json` |
-| `logic.strategy.auto` | `litmus-packages/proof-strategies/auto-with-names.accept.json`, `litmus-packages/proof-strategies/auto-does-no-induction.reject.json` |
+| `logic.strategy.steps` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/a-strategy-of-ones-own.accept.json`, `litmus-packages/proof-strategies/goal-with-parts.accept.json`, `litmus-packages/proof-strategies/fact-at-a-value.accept.json`, `litmus-packages/proof-strategies/if-in-a-condition.accept.json`, `litmus-packages/proof-strategies/step-that-does-not-apply.accept.json`, `litmus-packages/proof-strategies/simp-a-fact.accept.json`, `litmus-packages/proof-strategies/one-equation.accept.json`, `litmus-packages/proof-strategies/name-not-given.reject.json`, `litmus-packages/proof-strategies/split-with-no-if.reject.json` |
+| `logic.strategy.grind` | `litmus-packages/proof-strategies/grind-with-names.accept.json`, `litmus-packages/proof-strategies/grind-takes-goals-apart.accept.json`, `litmus-packages/proof-strategies/grind-does-no-induction.reject.json` |
 | `logic.strategy.run` | `litmus-packages/proof-strategies/a-few-tries.accept.json`, `litmus-packages/proof-strategies/not-needed-is-not-run.accept.json`, `litmus-packages/proof-strategies/too-many-steps.reject.json`, `litmus-packages/proof-strategies/depends-on-a-value.reject.json` |
-| `logic.strategy.package` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/crush.accept.json`, `litmus-packages/proof-strategies/from-another-package.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/names-another-package.reject.json` |
+| `logic.strategy.package` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/from-another-package.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/names-another-package.reject.json` |
 | `logic.strategy.erase` | `litmus-packages/proof-strategies/proof-is-used-like-any-other.accept.json`, `litmus-packages/proof-strategies/strategy-as-a-proof.reject.json` |
 | `logic.prove` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/due-by-procedure.accept.json`, `litmus-packages/proof-strategies/nothing-due.reject.json` |
 | `logic.prove.procedure` | `litmus-packages/proof-strategies/by-its-name.accept.json`, `litmus-packages/proof-strategies/hole-runs-no-strategy.reject.json` |
@@ -206,7 +251,9 @@ longer than a second on that machine.
 | `logic.unfold.dependencies` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json` |
 | `ops.by` | `litmus-packages/proof-strategies/due-in-an-operation.accept.json`, `litmus-packages/proof-strategies/closure-without-prove.reject.json` |
 | `ops.match.exhaustive` | `litmus-packages/proof-strategies/reads-the-goal.accept.json`, `litmus-packages/proof-strategies/forms-without-a-rest.reject.json` |
-| `mod.signature` | `litmus-packages/proof-strategies/crush.accept.json`, `litmus-packages/proof-strategies/from-another-package.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/names-another-package.reject.json` |
+| `mod.signature` | `litmus-packages/proof-strategies/steps-in-order.accept.json`, `litmus-packages/proof-strategies/from-another-package.accept.json`, `litmus-packages/proof-strategies/opens-a-step.reject.json`, `litmus-packages/proof-strategies/names-another-package.reject.json` |
+| `syntax.lex.names` | `litmus-packages/proof-strategies/unfold-is-a-name.accept.json`, `litmus-packages/proof-strategies/rewrite-is-no-name.reject.json` |
+| `syntax.lex.contextual` | `litmus-packages/proof-strategies/unfold-is-a-name.accept.json`, `litmus-packages/proof-strategies/rewrite-is-no-name.reject.json` |
 
 The amendments to `mod.check`, `builtin.syntax` and `syntax.expr.builtin` add
 the form `names!` and a dependency, and are shown by the examples of
@@ -217,6 +264,7 @@ their text in chapters 5, 16, 20, 22, 30, 31 and 37 until the owner decides.
 
 | Area | Effect |
 |---|---|
+| Syntax | `names!` and `prove!(_)` are new. `unfold` stops being a keyword, and `unfold!` means what it does now. |
 | Types and interfaces | `std::proof` adds seven logical types: `Goal`, `Fact`, `Equation`, `Proof`, `Name`, `Symbol` and `Term`. A `match` on `Term` needs an arm for the rest, which amends `ops.match.exhaustive`; no other type has this. |
 | Contracts, logic and proofs | A strategy may stand after the `by` of any `prove!`, in a lemma or in the body of a runtime fn. Other proof slots take it inside a `(prove!(_) by ..)`. |
 | Holes | None. `_` does not run strategies, and `linear` is the same procedure under both spellings. |
@@ -264,17 +312,19 @@ representation.
 In the sources of Lean 4.36's own library, about 83,000 uses of tactics are of
 142 kinds. Simplifying, rewriting and opening definitions make up 48% of them,
 and 26 kinds make up 90%. That is why the list of steps here is short, and why
-`simplify` is in it.
+`simp` is in it.
 
 ## Unresolved questions
 
-S1 to S9 are on [proof-strategies](../../issues/proof-strategies.md) and block
+S1 to S11 are on [proof-strategies](../../issues/proof-strategies.md) and block
 the build. The RFC leaves these out, and none blocks it:
 
 - a way to write a term of the program inside a strategy, such as
-  `term!(x + 1)`. Without it, `cases_on` and `fact.at` take only terms found in
-  the goal or a fact, and numerals;
-- printing a found proof as source to paste.
+  `term!(x + 1)`. Without it, `by_cases` and `fact.specialize` take only terms
+  found in the goal or a fact, and numerals;
+- printing a found proof as source to paste;
+- whether `_` should do less once these steps exist. That changes what existing
+  code means, so it needs an RFC of its own.
 
 Implementation, after acceptance: the reference model of the typer, then the
 parser's and typer's forms, the evaluator and the steps in elaboration, and
@@ -284,11 +334,11 @@ bench` for elaboration.
 
 ### What has been run
 
-The spike's compiler ran 49 of the 51 examples after a mechanical translation: the
-library is a module of the example, its fields are public, and a strategy that
-is a logic fn is wrapped in a closure. It accepts or rejects 43 of them as
-this RFC says, though most rejections still have another message. The six it
-gets wrong are:
+The spike's compiler ran 50 of the 53 examples after a mechanical translation:
+the library is a module of the example, its fields are public, its steps have
+other names, and a strategy that is a logic fn is wrapped in a closure. It
+accepts or rejects 44 of them as this RFC says, though most rejections still
+have another message. The six it gets wrong are:
 
 - `about-goals.accept.json`, `due-by-procedure.accept.json` and
   `due-in-an-operation.accept.json`: it does not have these forms;
@@ -298,12 +348,18 @@ gets wrong are:
   where it is given;
 - `symbol-as-a-name.reject.json`: names and symbols are both numbers there.
 
-`from-another-package.accept.json` and `names-another-package.reject.json` have
-not been run: the library is part of the program there, so nothing has run a
-body of another package.
+Three have not been run. `from-another-package.accept.json` and
+`names-another-package.reject.json` need two packages, and the library is part
+of the program there, so nothing has run a body of another package.
+`unfold-is-a-name.accept.json` needs `unfold` to stop being a keyword. For the
+same reason, the examples that call `g.unfold(..)` do not parse on `main`.
 
 Three differences do not show in the examples. A path such as
 `names!(inner::next)` is refused. The limit does not count the work of the
 built-in steps. And a lemma with type parameters needs the type of its
 hypothesis written, `let ih: @(..) = lemma(rest);`, which is a bug of `main` in
 typing a recursive call.
+
+The steps of the spike are written in Proverb, except `known`, `linear` and
+`auto`. The version of `simp` in Rust was a trial that is not in the pull
+request.

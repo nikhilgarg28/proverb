@@ -1,5 +1,5 @@
 {
-  "question": "Does `cases` find no proof of a goal that has no `if`?",
+  "question": "Does `split` find no proof of a goal that has no `if`?",
   "spec": [
     "logic.strategy.steps"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.cases(|yes| yes.linear(), |no| no.linear())\n}\n"
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by |g: Goal| g.split(|yes| yes.linear(), |no| no.linear())\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

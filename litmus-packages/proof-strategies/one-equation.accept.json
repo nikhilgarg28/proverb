@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof, find};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\n/// Opens the first call of `name`, then takes its cases.\nlogic fn cases_of(g: Goal, names: List<Name>) -> Option<Proof> {\n    match names {\n        List::Nil => g.linear(),\n        List::Cons(name, _rest) => match find(g.want(), |t| g.equation(name, t)) {\n            Option::Some(e) => g.swap(e).cases(|yes| yes.linear(), |no| no.linear()),\n            Option::None => Option::None,\n        },\n    }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(_) by |g: Goal| cases_of(g, names!(max))\n}\n"
+    "app/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof, find};\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\n/// Opens the first call of `name`, then takes its cases.\nlogic fn cases_of(g: Goal, names: List<Name>) -> Option<Proof> {\n    match names {\n        List::Nil => g.linear(),\n        List::Cons(name, _rest) => match find(g.want(), |t| g.equation(name, t)) {\n            Option::Some(e) => g.rw(e).split(|yes| yes.linear(), |no| no.linear()),\n            Option::None => Option::None,\n        },\n    }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(_) by |g: Goal| cases_of(g, names!(max))\n}\n"
   }
 }

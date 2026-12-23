@@ -9,10 +9,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn finds_nothing(g: Goal) -> @(g.linear() === Option::None) {\n    prove!(g.linear() === unfold!(g.linear()))\n}\n"
+    "app/src/lib.prvb": "use std::proof::{Proof, or_else};\n\nlogic fn first_is_kept(p: Proof, q: Option<Proof>)\n    -> @(or_else(Option::Some(p), q) === Option::Some(p))\n{\n    prove!(or_else(Option::Some(p), q) === unfold!(or_else(Option::Some(p), q)))\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "may not open the body of `linear`"
+    "contains": "may not open the body of `or_else`"
   }
 }
