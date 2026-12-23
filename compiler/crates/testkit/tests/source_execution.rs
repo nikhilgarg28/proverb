@@ -218,6 +218,11 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
 }
 
 #[test]
+fn a_loop_indexes_beside_its_counter() {
+    assert_source_returns_42(include_str!("source-runs/split-keeps-definitions.prvb"));
+}
+
+#[test]
 fn a_shared_accessor_yields_the_chosen_move_only_field() {
     assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
 }
