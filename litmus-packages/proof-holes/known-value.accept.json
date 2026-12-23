@@ -1,0 +1,13 @@
+{
+  "question": "Does a hole use a goal at the known value of a variable?",
+  "spec": [
+    "logic.hole.goal",
+    "logic.hole.principle"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn at(x: Nat, z: Nat, h: @(x === 3)) -> @(x * z <= 3 * z) { _ }\n"
+  }
+}

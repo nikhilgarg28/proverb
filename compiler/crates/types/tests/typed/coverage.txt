@@ -1,7 +1,6 @@
-37: this type
+23: this type
 13: a call whose implementations the compiler could not find
 10: a bound with a logical argument
-10: a proposition with its ways to prove it
 5: a call the compiler could not resolve to a function
 4: a declaration with a logical or const parameter
 4: a result part a later one names, after a part it does not
@@ -10,7 +9,6 @@
 3: a value whose model the compiler does not compute
 3: an index that is not a parameter in scope
 3: this static initializer
-2: a proposition with type parameters
 2: an `extern fn` pointer type
 2: an unrestricted logical type parameter
 2: this name as a value
@@ -19,4 +17,3 @@
 1: a permission the compiler could not type
 1: an assignment to something that is not a local or field
 1: this expression (ClosureExpr)
-1: this pattern for a proof
