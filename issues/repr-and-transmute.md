@@ -18,7 +18,7 @@ these choices.
 | T3 | What `transmute` asks of its caller | Always equal sizes and a proof that the bytes are a value of the target, which the compiler usually finds | the owner's choice, 2026-12-23 16:34Z |
 | T4 | How an enum fixes its tag | `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag values written in the declaration | the owner agreed, 2026-12-23 16:35Z |
 | T5 | Whether `align(N)` and `packed` are in scope | `align(N)` yes, `packed` no | the owner agreed, 2026-12-23 16:42Z |
-| T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, when the alignment of the types allows it | open |
+| T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | open |
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | open |
 
@@ -63,3 +63,8 @@ enum, and no `repr` on enums with payloads.
 ### 2026-12-23 16:42Z, the owner on T5
 `align(N)` is in and `packed` is out. The other two answers were both, and
 neither for now.
+
+### 2026-12-23 16:42Z, the owner on T6
+Views of `&A` as `&B` and of `&mut A` as `&mut B` are in this RFC. The other two
+answers were `&` only, and a later RFC. He was shown `try_view`, which tests a
+slice's address at run time, with the choice.
