@@ -2,10 +2,6 @@
 // an element and a shorter view. Mutable steps also describe restoration.
 use std::option::Option;
 use std::slice::{
-    split_first,
-    split_last,
-    split_first_mut,
-    split_last_mut,
     last_chunk,
     last_chunk_mut,
 };
@@ -42,14 +38,14 @@ pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
     needs(@(0 < a.len()))
     gives(@(x === a[0]), @(rest === a[1..]), @(rest.len() + 1 === a.len()))
 {
-    split_first(&a)
+    a.split_first()
 }
 
 pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
     needs(@(i < a.len()), @(i + 1 === a.len()))
     gives(@(x === a[i]), @(rest === a[..i]), @(rest.len() + 1 === a.len()))
 {
-    split_last(&a, i)
+    a.split_last(i)
 }
 
 pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
@@ -61,7 +57,7 @@ pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
         @(rest.len() + 1 === a.len()),
     )
 {
-    split_first_mut(&mut a)
+    a.split_first_mut()
 }
 
 pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
@@ -73,7 +69,7 @@ pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &m
         @(rest.len() + 1 === a.len()),
     )
 {
-    split_last_mut(&mut a, i)
+    a.split_last_mut(i)
 }
 
 pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len())) {
