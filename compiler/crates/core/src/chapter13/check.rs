@@ -647,7 +647,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 None => Err(None),
             };
             let fs = found.map_err(|why| CoreError {
-                why,
+                why: why.map(Box::new),
                 ..CoreError::new(
                     Rule::ElabHole,
                     "no fact in scope proves what the hole needs",
@@ -675,7 +675,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "no fact in scope proves what the hole needs",
                 )
                 .because(Cause::Hole(id));
-                e.why = why;
+                e.why = why.map(Box::new);
                 return Err(e);
             }
         };
@@ -1975,9 +1975,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
-                        if err.rule == Rule::ElabHole
-                            && super::terms::hole(self.st, *t).is_some()
-                        {
+                        if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
                             proof_argument_error(fs, err)
                         } else {
                             err

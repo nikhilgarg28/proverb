@@ -33,9 +33,7 @@ use c::TmTree as Tm;
 
 use super::holes::{self, instantiate};
 use super::opening::{self, Constructors, Defined};
-use super::search::{
-    self as facts, ProofSearch, has_type, prop, prop_of, spine,
-};
+use super::search::{self as facts, ProofSearch, has_type, prop, prop_of, spine};
 use super::{binding, linear};
 use run::{List, Machine, R, Stop, Thunk, Value};
 use term::{Context, Form, Logic, boolean, closed, conditional, is, konst, size};
@@ -177,11 +175,10 @@ struct Goal {
 enum From {
     /// The goal alone. It is the one that is due, or a part of another.
     Itself(Option<Part>),
-    /// The goal `of`, which this one is after a rewrite.
+    /// The goal `of`, which this one is after a rewrite by the equation.
     Rewritten {
         of: GoalId,
-        by: Equation,
-        rewrite: term::Rewrite,
+        step: Box<(term::Rewrite, Equation)>,
     },
     /// The goal `of`, with these facts.
     Known {
@@ -227,9 +224,9 @@ enum Gives {
         path: String,
         arity: usize,
         /// None where the compiler could not prove the equation.
-        opens: Option<Opening>,
+        opens: Option<Box<Opening>>,
     },
-    Lemma(Rule),
+    Lemma(Box<Rule>),
 }
 
 enum Opening {
@@ -304,7 +301,9 @@ pub(super) fn prove(
 ) -> Result<c::Tm, Why> {
     let (id, args) = arguments(hole);
     let (Tm::Hole { id }, [strategy, place, given @ ..]) = (id, args.as_slice()) else {
-        return Err(Why::Broken("a proof left to find without a strategy".into()));
+        return Err(Why::Broken(
+            "a proof left to find without a strategy".into(),
+        ));
     };
     let Some(want) = prop_of(st, want) else {
         return Err(Why::Broken("a strategy for a value".into()));
@@ -492,7 +491,9 @@ impl Host<'_, '_> {
                 plain(
                     "the strategy runs a logic fn of another crate".into(),
                     &format!("`{last}` is in another crate, `{of}`"),
-                    &format!("A strategy may run the logic fns of this crate and of std. Write the steps that it needs from `{of}` here."),
+                    &format!(
+                        "A strategy may run the logic fns of this crate and of std. Write the steps that it needs from `{of}` here."
+                    ),
                 )
             }
             Some(Stop::Elsewhere) => plain(
@@ -536,7 +537,11 @@ impl Host<'_, '_> {
                 None => format!("nothing tried to prove `{want}`"),
             },
             notes,
-            help: "Add a step that brings the goal closer to what is known, or prove what is missing as a lemma and name it with `names!`.".into(),
+            help: match step {
+                Some("compute") => "`compute` evaluates the goal alone, and uses no facts. `check` uses them, as `_` does.",
+                _ => "Add a step that brings the goal closer to what is known, or prove what is missing as a lemma and name it with `names!`.",
+            }
+            .into(),
         }))
     }
 
@@ -547,7 +552,7 @@ impl Host<'_, '_> {
         GoalId(self.goals.len() - 1)
     }
 
-    fn new(&mut self) -> String {
+    fn fresh(&mut self) -> String {
         self.fresh += 1;
         format!("{NEW}{}", self.fresh)
     }
@@ -559,7 +564,10 @@ impl Host<'_, '_> {
             l: goal.l.clone(),
             added: goal.added.clone(),
             want: r.result.clone(),
-            from: From::Rewritten { of, by, rewrite: r },
+            from: From::Rewritten {
+                of,
+                step: Box::new((r, by)),
+            },
         };
         self.goal(goal)
     }
@@ -573,7 +581,7 @@ impl Host<'_, '_> {
         let mut added = self.goals[of.0].added.clone();
         let mut named = vec![];
         for f in facts {
-            let x = self.new();
+            let x = self.fresh();
             l.push((x.clone(), prop(self.logic.st, &f.says)));
             added.push((var(&x), f.says.clone()));
             named.push((x, f.says, f.proof));
@@ -617,7 +625,8 @@ impl Host<'_, '_> {
         loop {
             match &self.goals[goal.0].from {
                 From::Itself(_) => return Ok((goal, proof)),
-                From::Rewritten { of, by, rewrite } => {
+                From::Rewritten { of, step } => {
+                    let (rewrite, by) = &**step;
                     proof = rewrite.back(by, proof);
                     goal = *of;
                 }
@@ -730,7 +739,11 @@ impl Host<'_, '_> {
             ty.map(|(ty, _)| ty)
         };
         let gives = match args.as_slice() {
-            [Tm::Const { name: proof, .. }, Tm::Nat { n }, Tm::Nat { n: recursive }] => {
+            [
+                Tm::Const { name: proof, .. },
+                Tm::Nat { n },
+                Tm::Nat { n: recursive },
+            ] => {
                 let arity = n.parse().map_err(|_| broken())?;
                 let opens = if proof == "Eq.refl" {
                     let body = self.logic.k.body_of(self.logic.st, path);
@@ -753,13 +766,16 @@ impl Host<'_, '_> {
                         },
                     })
                 };
-                let path = path.clone();
-                Gives::Definition { path, arity, opens }
+                Gives::Definition {
+                    path: path.clone(),
+                    arity,
+                    opens: opens.map(Box::new),
+                }
             }
-            _ => Gives::Lemma({
+            _ => {
                 let states = states(self, path).ok_or_else(broken)?;
-                self.rule(path, states)
-            }),
+                Gives::Lemma(Box::new(self.rule(path, states)))
+            }
         };
         let gives = Rc::new(gives);
         self.gives[name] = Some(gives.clone());
@@ -771,7 +787,7 @@ impl Host<'_, '_> {
         let mut l = vec![];
         let mut binders: Vec<(String, Tm, bool)> = vec![];
         while let Tm::Pi { domain, body } = states {
-            let x = self.new();
+            let x = self.fresh();
             let proof = self.logic.is_prop(&l, &domain);
             states = instantiate(&body, &var(&x));
             l.push((x.clone(), prop(self.logic.st, &domain)));
@@ -806,7 +822,7 @@ impl Host<'_, '_> {
         match &*self.gives(name)? {
             Gives::Definition { path, arity, opens } => {
                 let l = self.goals[goal.0].l.clone();
-                let opens = opens.as_ref();
+                let opens = opens.as_deref();
                 Ok(opens.and_then(|opens| self.opened(&l, path, *arity, opens, t)))
             }
             Gives::Lemma(rule) => self.applied(m, goal, rule, t),
@@ -905,7 +921,9 @@ impl Host<'_, '_> {
             return Ok(None);
         };
         let mut values = vec![];
-        if !self.logic.matches(left, t, &rule.binders, false, &mut values)
+        if !self
+            .logic
+            .matches(left, t, &rule.binders, false, &mut values)
             || !closed(t)
             || !self.in_scope(goal, t)
         {
@@ -958,8 +976,9 @@ impl Host<'_, '_> {
             }
             for (n, gives) in &gives {
                 let may = match &**gives {
-                    Gives::Definition { path, arity, .. } => spine(t)
-                        .is_some_and(|(name, _, args)| name == path && args.len() == *arity),
+                    Gives::Definition { path, arity, .. } => {
+                        spine(t).is_some_and(|(name, _, args)| name == path && args.len() == *arity)
+                    }
                     Gives::Lemma(rule) => rule.states.as_ref().is_some_and(|(_, left, _)| {
                         logic.matches(left, t, &rule.binders, false, &mut vec![])
                     }),
@@ -1067,7 +1086,7 @@ impl Host<'_, '_> {
         {
             return None;
         }
-        let x = self.new();
+        let x = self.fresh();
         let want = self.goals[goal.0].want.clone();
         let kind = PartKind::Case(c.clone(), holds, x.clone());
         let part = self.part(goal, kind, want.clone(), Some((x.clone(), is(c, holds))));
@@ -1091,7 +1110,7 @@ impl Host<'_, '_> {
         let Tm::Pi { domain, body } = self.goals[goal.0].want.clone() else {
             return None;
         };
-        let x = self.new();
+        let x = self.fresh();
         let want = instantiate(&body, &var(&x));
         let kind = PartKind::Rest(x.clone(), (*domain).clone());
         Some(self.part(goal, kind, want, Some((x, *domain))))
@@ -1211,9 +1230,8 @@ impl Host<'_, '_> {
                 Later::Facts(_) => Err(Stop::Broken("a list that is no term")),
             };
         }
-        let index = |i: usize| -> R<Option<usize>> {
-            Ok(usize::try_from(m.read_number(fields[i])?).ok())
-        };
+        let index =
+            |i: usize| -> R<Option<usize>> { Ok(usize::try_from(m.read_number(fields[i])?).ok()) };
         let form = match constructor.rsplit('.').next().unwrap_or_default() {
             "Local" => index(0)?
                 .and_then(|i| self.goals.iter().find_map(|g| g.l.get(i)))
@@ -1561,7 +1579,9 @@ impl Host<'_, '_> {
                 if parts.is_empty() {
                     return Ok(option(m, None));
                 }
-                let parts = parts.into_iter().map(|p| Ok(self.proofs[self.id(m, p)?].clone()));
+                let parts = parts
+                    .into_iter()
+                    .map(|p| Ok(self.proofs[self.id(m, p)?].clone()));
                 let parts: Vec<_> = parts.collect::<R<_>>()?;
                 let proof = self.whole(goal, &parts)?;
                 let proof = self.proof_value(m, goal, proof)?;

@@ -28,8 +28,8 @@ use std::collections::{BTreeMap, HashSet};
 mod admission;
 mod logic;
 
-use logic::Evidence;
 pub use admission::declaration_errors;
+use logic::Evidence;
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.
@@ -2626,7 +2626,7 @@ impl<'a> Emit<'a> {
                 to: Box::new(self.term(to)?),
                 proof: match proof.first() {
                     Some(&p) => Some(Box::new(match self.evidence(p)? {
-                        Evidence::Proof(term) => term,
+                        Evidence::Proof(term) => *term,
                         Evidence::Strategy(strategy) => {
                             self.found_by(p, strategy);
                             self.open_proof(p)
@@ -4228,7 +4228,7 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a proof given with `by` to this operation");
         };
         *proof = Some(match self.evidence(p)? {
-            Evidence::Proof(term) => t::PrimProof::Term(Box::new(term)),
+            Evidence::Proof(term) => t::PrimProof::Term(term),
             Evidence::Strategy(strategy) => t::PrimProof::By(self.found_by(p, strategy)),
         });
         Ok(target)

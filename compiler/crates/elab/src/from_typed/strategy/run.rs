@@ -718,7 +718,11 @@ impl Machine {
         let (a, b) = (&self.numbers[a.at()], &self.numbers[b.at()]);
         let n = match op {
             Arithmetic::Same | Arithmetic::AtMost => {
-                let holds = if op == Arithmetic::Same { a == b } else { a <= b };
+                let holds = if op == Arithmetic::Same {
+                    a == b
+                } else {
+                    a <= b
+                };
                 return Ok(self.boolean(holds));
             }
             Arithmetic::Succ => a + 1u32,

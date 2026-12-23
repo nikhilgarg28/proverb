@@ -683,7 +683,8 @@ fn an_edit_of_a_body_that_a_strategy_ran_checks_its_readers_again() {
     }
     let mut st = c::new_store();
     let mut p = two_bool_functions();
-    p["fns"][0][1]["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    p["fns"][0][1]["gives"] =
+        json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
     p["bodies"][0][1]["ret"]["gives"] = json!([{"term":{"t":{"hole":{"id":0}}}}]);
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let truth = |b: bool| term(if b { "Bool.true" } else { "Bool.false" });

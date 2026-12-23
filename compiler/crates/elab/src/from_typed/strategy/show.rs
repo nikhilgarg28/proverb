@@ -88,7 +88,10 @@ impl Show<'_, '_, '_> {
             },
             Form::If(c, a, b) => {
                 let (c, a, b) = (self.term(&c), self.term(&a), self.term(&b));
-                (format!("if {c} {{ {a} }} else {{ {b} }}"), Tight::Quantifier)
+                (
+                    format!("if {c} {{ {a} }} else {{ {b} }}"),
+                    Tight::Quantifier,
+                )
             }
             Form::Both(p, q) => self.chain(&p, "&&", &q, Tight::And),
             Form::Forall(a, p) => self.forall(&a, &p),
@@ -189,7 +192,9 @@ impl Show<'_, '_, '_> {
 
     fn unlisted(&mut self, t: &Tm) -> (String, Tight) {
         match t {
-            Tm::Field { t, f } => return (format!("{}.{f}", self.at(t, Tight::Whole)), Tight::Whole),
+            Tm::Field { t, f } => {
+                return (format!("{}.{f}", self.at(t, Tight::Whole)), Tight::Whole);
+            }
             Tm::Model { t, .. } => return self.written(t),
             _ => {}
         }
@@ -220,7 +225,7 @@ fn source_name(name: &str) -> String {
         .flat_map(|p| p.split('.'))
         .filter(|p| !matches!(*p, "model" | ""))
         .collect();
-    let member = parts.len() > 1
-        && parts[parts.len() - 2].starts_with(|c: char| c.is_ascii_uppercase());
+    let member =
+        parts.len() > 1 && parts[parts.len() - 2].starts_with(|c: char| c.is_ascii_uppercase());
     parts[parts.len() - if member { 2 } else { 1 }..].join("::")
 }

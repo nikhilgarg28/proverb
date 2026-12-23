@@ -230,10 +230,7 @@ impl<'a, 'p> Logic<'a, 'p> {
                 let motive = lam(c::tree::bool_ty(), pi(same, shift(&ty, 2)));
                 let refl = apps(c::tree::c("Eq.refl", &[1]), [c::tree::bool_ty(), c.clone()]);
                 let (no, yes) = (branch(false, &no)?, branch(true, &yes)?);
-                apps(
-                    c::tree::c("Bool.rec", &[level]),
-                    [motive, no, yes, c, refl],
-                )
+                apps(c::tree::c("Bool.rec", &[level]), [motive, no, yes, c, refl])
             }
             Form::Unlisted => return None,
         })
@@ -469,7 +466,11 @@ impl<'a, 'p> Logic<'a, 'p> {
                     && args.len() > 3
                     && let Tm::Const { name, .. } = args[3]
                 {
-                    let arm = if name == "Bool.true" { args[2] } else { args[1] };
+                    let arm = if name == "Bool.true" {
+                        args[2]
+                    } else {
+                        args[1]
+                    };
                     let arm = apps(arm.clone(), args[4..].iter().map(|a| (*a).clone()));
                     return self.settle(&arm);
                 }

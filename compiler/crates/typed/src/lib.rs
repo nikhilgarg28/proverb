@@ -40,9 +40,7 @@ pub struct TermId(pub u32);
 pub struct LocalId(pub u32);
 
 /// A syntax node of the declaration's file.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
 
 /// One declaration with its tables. The crate holds no hash map, so the

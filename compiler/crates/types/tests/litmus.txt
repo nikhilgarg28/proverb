@@ -354,6 +354,10 @@ types-param/logical-type-arguments.reject.prvb: P0200
 types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-static/reference-field.reject.prvb: P0217
+unfold-term/computation-opened-definitions-variant-2.reject.prvb: P0200 P0200 P0200
+unfold-term/computation-opened-definitions-variant-3.reject.prvb: P0200 P0200 P0200
+unfold-term/computation-opened-definitions-variant-4.reject.prvb: P0200 P0200 P0200
+unfold-term/computation-opened-definitions.accept.prvb: P0200 P0200 P0200
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250

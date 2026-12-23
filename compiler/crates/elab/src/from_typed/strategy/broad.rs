@@ -158,7 +158,7 @@ impl Host<'_, '_> {
 
 impl Broad<'_, '_, '_> {
     fn name(&mut self) -> String {
-        self.host.new()
+        self.host.fresh()
     }
 
     fn is_prop(&mut self, b: &Branch, p: &Tm) -> bool {
@@ -424,8 +424,8 @@ impl Broad<'_, '_, '_> {
                 else {
                     continue;
                 };
-                let calls = spine(call)
-                    .is_some_and(|(head, _, args)| head == path && args.len() == *arity);
+                let calls =
+                    spine(call).is_some_and(|(head, _, args)| head == path && args.len() == *arity);
                 if !calls || !b.made.insert(format!("open {call:?}")) {
                     continue;
                 }
@@ -598,10 +598,7 @@ impl Broad<'_, '_, '_> {
             && let &[ty, x, y] = args.as_slice()
             && self.host.logic.alike(x, y)
         {
-            return Some(apps(
-                c::tree::c("Eq.refl", levels),
-                [ty.clone(), x.clone()],
-            ));
+            return Some(apps(c::tree::c("Eq.refl", levels), [ty.clone(), x.clone()]));
         }
         if arithmetic(p) {
             return self.arithmetic(b, p);
@@ -612,9 +609,7 @@ impl Broad<'_, '_, '_> {
         {
             let mut inner = b.inner();
             let x = self.name();
-            inner
-                .l
-                .push((x.clone(), prop(self.host.logic.st, domain)));
+            inner.l.push((x.clone(), prop(self.host.logic.st, domain)));
             self.learn(&mut inner, var(&x), (**domain).clone());
             // what the condition gives at once
             for p in std::mem::take(&mut inner.pending) {
@@ -747,10 +742,7 @@ impl Broad<'_, '_, '_> {
                     shift(&call, 2),
                     at(Tm::Bound { i: 1 }, 2),
                 );
-                let refl = apps(
-                    c::tree::c("Eq.refl", &[1]),
-                    [result.clone(), call.clone()],
-                );
+                let refl = apps(c::tree::c("Eq.refl", &[1]), [result.clone(), call.clone()]);
                 let p = eq(result, call.clone(), at(y.clone(), 0));
                 self.bind(b, forward(ty, x, y, h, body, refl), p);
             }
@@ -1061,7 +1053,10 @@ impl Broad<'_, '_, '_> {
         let left = self.case(b, goal, x.clone(), depth)?;
         let right = self.case(b, goal, y.clone(), depth)?;
         let parts = [x, y, goal, h].map(Tm::clone);
-        Some(apps(konst("Or.elim"), parts.into_iter().chain([left, right])))
+        Some(apps(
+            konst("Or.elim"),
+            parts.into_iter().chain([left, right]),
+        ))
     }
 
     /// `goal` by cases on the condition `d`.

@@ -53,7 +53,8 @@ fn source_error(error: &SourceError, at: Node<'_>) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    Diagnostic::new(Code(error.code), error.message.render(), at.span(), "here").help(error.help.clone())
+    Diagnostic::new(Code(error.code), error.message.render(), at.span(), "here")
+        .help(error.help.clone())
 }
 
 /// A strategy that found no proof, at the strategy.
@@ -70,10 +71,7 @@ pub fn elaboration(
     if let Some((error, node)) = &stop.diagnostic
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
-        return Ok((
-            error.file,
-            source_error(error, f.parsed.tree.node(node.0)),
-        ));
+        return Ok((error.file, source_error(error, f.parsed.tree.node(node.0))));
     }
     let failure = if stop.internal {
         Failure::new(
@@ -110,7 +108,7 @@ pub fn rejection<'a>(
     file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
 ) -> Result<(u32, Diagnostic), Failure> {
     let mut failure = chapter13_failure(e);
-    match &e.why {
+    match e.why.as_deref() {
         Some(Why::Note(why)) => failure.notes.push(why.to_string()),
         Some(Why::Broken(what)) => {
             failure = Failure::new(
@@ -169,7 +167,7 @@ pub fn rejection<'a>(
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
     };
-    if let Some(Why::Strategy(e)) = &e.why {
+    if let Some(Why::Strategy(e)) = e.why.as_deref() {
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
     }
@@ -239,6 +237,10 @@ pub fn rejection<'a>(
 /// different premise of the same rule can still be a compiler error.
 /// A proof a path carries to a join or a return that does not prove what
 /// is due there.
+/// A `let` whose value is not of the type written for it.
+pub(crate) const BINDING_TYPE: &str = "the term does not have the expected logical type";
+pub(crate) const BINDING_TYPE_HELP: &str = "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.";
+
 const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
 const JOIN_PROOF_HELP: &str =
     "After changing a value, update the proof about it on every path before continuing.";
@@ -383,21 +385,17 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
         // a written proof met along the rewrites in force that does not
         // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
+        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => {
+            Failure::new(200, BINDING_TYPE, BINDING_TYPE_HELP)
+        }
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",
             "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
         ),
-        Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
+        Some(Cause::BindingType | Cause::LogicalBinding(_)) => {
+            Failure::new(200, BINDING_TYPE, BINDING_TYPE_HELP)
+        }
         Some(Cause::TraitSignature | Cause::TraitGuarantee(_)) => Failure::new(
             200,
             "this method's `needs` and `gives` are not the contract its trait declares",

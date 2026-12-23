@@ -1,0 +1,78 @@
+error[P0200]: a strategy returns `Option<Proof>`
+  --> app/main.prvb:11:68
+   |
+11 | logic fn returns_a_goal(n: Nat) -> @(n === n) { prove!(n === n) by |g: Goal| g.open(names!(double)) }
+   |                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this returns `Goal`
+help: end with a step that finishes the goal, such as `.check()` or `.linear()`
+
+error[P0200]: expected a proof or a strategy after `by`
+  --> app/main.prvb:12:62
+   |
+12 | logic fn a_number(n: Nat) -> @(n === n) { prove!(n === n) by n }
+   |                                                              ^ this is `Nat`
+help: write a proof, or a function from `Goal` to `Option<Proof>`
+
+error[P0270]: `prove!(_)` asks for nothing more than `_`
+  --> app/main.prvb:13:47
+   |
+13 | logic fn nothing_more(n: Nat) -> @(n === n) { prove!(_) }
+   |                                               ^^^^^^^^^ nothing says how to prove what is due here
+help: write `_`
+   |
+13 | logic fn nothing_more(n: Nat) -> @(n === n) { _ }
+
+error[P0270]: `prove!(_)` asks for nothing more than `_`
+  --> app/main.prvb:14:44
+   |
+14 | logic fn as_a_hole(n: Nat) -> @(n === n) { prove!(_) by _ }
+   |                                            ^^^^^^^^^^^^^^ nothing says how to prove what is due here
+help: write `_`
+   |
+14 | logic fn as_a_hole(n: Nat) -> @(n === n) { _ }
+
+warning[W0002]: the parameter `n` is never used
+  --> app/main.prvb:15:16
+   |
+15 | fn nothing_due(n: u32) { let h = prove!(_) by linear; }
+   |                ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+15 | fn nothing_due(_n: u32) { let h = prove!(_) by linear; }
+
+error[P0270]: no proof is due here
+  --> app/main.prvb:15:34
+   |
+15 | fn nothing_due(n: u32) { let h = prove!(_) by linear; }
+   |                                  ^^^^^^^^^^^^^^^^^^^ nothing says what this proves
+help: write the proposition, `prove!(P) by ..`, or state the type of what it is part of
+
+error[P0327]: `names!` is written in the strategy after `by`
+  --> app/main.prvb:16:54
+   |
+16 | logic fn no_names(g: Goal) -> Option<Proof> { g.open(names!(double)).check() }
+   |                                                      ^^^^^^^^^^^^^^ not in a closure that follows `by`
+help: take the names as a parameter, `names: List<Name>`, and write `names!(..)` where the strategy is used
+
+error[P0249]: `run_time` is not a logic fn
+  --> app/main.prvb:18:88
+   |
+18 | logic fn a_run_time_fn(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(run_time)) }
+   |                                                                                        ^^^^^^^^ a run-time fn
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+
+error[P0200]: expected a proof or a strategy after `by`
+  --> app/main.prvb:19:63
+   |
+19 | logic fn a_literal(n: Nat) -> @(n === n) { prove!(n === n) by 3 }
+   |                                                               ^ this is `{integer}`
+help: write a proof, or a function from `Goal` to `Option<Proof>`
+
+error[P0249]: `n` is not a logic fn
+  --> app/main.prvb:20:82
+   |
+20 | logic fn a_local(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(n)) }
+   |                                                                                  ^ not a logic fn
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+

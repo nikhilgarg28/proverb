@@ -16,7 +16,7 @@ use proverb_typed as t;
 
 /// What follows `by` (`logic.prove.strategy`).
 pub(super) enum Evidence {
-    Proof(t::Expr),
+    Proof(Box<t::Expr>),
     /// None for std's `check`.
     Strategy(Option<t::Strategy>),
 }
@@ -761,9 +761,9 @@ impl<'a> Emit<'a> {
     pub(super) fn applies_function(&self, n: Node<'a>) -> bool {
         n.kind() == K::CallExpr
             && n.children()
-            .find(|c| super::is_expr(c.kind()))
-            .and_then(|callee| self.body.exprs.get(&callee.index()))
-            .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
+                .find(|c| super::is_expr(c.kind()))
+                .and_then(|callee| self.body.exprs.get(&callee.index()))
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Arrow(..)))
     }
 
     /// `p(a, ..)` where `p` is a function of the logic.
@@ -931,7 +931,7 @@ impl<'a> Emit<'a> {
         let term = term?;
         if !strategy {
             return match term.role {
-                t::Role::Proof => Ok(Evidence::Proof(term)),
+                t::Role::Proof => Ok(Evidence::Proof(Box::new(term))),
                 _ => unsupported(e, "a proof after `by` that is not a proof"),
             };
         }
@@ -998,7 +998,7 @@ impl<'a> Emit<'a> {
         };
         if crate::check::strategy::proves_due(n) {
             return match by {
-                Some(Evidence::Proof(proof)) => Ok(proof),
+                Some(Evidence::Proof(proof)) => Ok(*proof),
                 Some(Evidence::Strategy(strategy)) => {
                     self.found_by(n, strategy);
                     self.hole(n)
@@ -1016,7 +1016,7 @@ impl<'a> Emit<'a> {
         let kind = match (n.kind(), by) {
             // `prove!(P) by e`: `e` is the proof, at `P`; nothing is
             // searched (`logic.prove`), and Core checks that `e` proves `P`.
-            (_, Some(Evidence::Proof(proof))) => t::ExprKind::ByProof(Box::new(proof)),
+            (_, Some(Evidence::Proof(proof))) => t::ExprKind::ByProof(proof),
             (K::ProveExpr, by) => {
                 if let Some(Evidence::Strategy(strategy)) = by {
                     self.found_by(n, strategy);

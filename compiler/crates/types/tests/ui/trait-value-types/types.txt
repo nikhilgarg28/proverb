@@ -4068,6 +4068,63 @@ std/perm.prvb:
   58:34 b: Snap<Globals>
   100:19 a: Snap<Share<C, asset, stake>>
   100:34 b: Snap<Share<C, asset, stake>>
+std/proof.prvb:
+  86:20 g: Goal
+  92:22 g: Goal
+  98:21 g: Goal
+  103:23 self: Goal
+  108:24 self: Goal
+  130:9 self: Goal
+  131:9 c: Term
+  132:9 yes: Goal -> Option<Proof>
+  133:9 no: Goal -> Option<Proof>
+  139:24 self: Goal
+  139:30 yes: Goal -> Option<Proof>
+  139:58 no: Goal -> Option<Proof>
+  141:26 c: Term
+  147:22 self: Goal
+  147:28 first: Goal -> Option<Proof>
+  147:58 second: Goal -> Option<Proof>
+  152:24 self: Goal
+  152:30 rest: Goal -> Option<Proof>
+  154:26 p: Proof
+  214:23 self: Fact
+  236:22 p: Option<Proof>
+  236:40 q: Option<Proof>
+  238:22 p: Proof
+  244:19 t: Term
+  244:28 f: Term -> Option<Equation>
+  246:20 a: Term
+  246:23 b: Term
+  247:20 a: Term
+  247:23 b: Term
+  248:18 c: Term
+  248:21 a: Term
+  248:24 b: Term
+  249:20 p: Term
+  249:23 q: Term
+  250:22 a: Term
+  250:25 p: Term
+  257:28 a: Option<T>
+  257:42 b: Option<T>
+  259:22 a: T
+  266:20 t: Term
+  268:18 c: Term
+  269:20 f: Term
+  269:23 a: Term
+  270:20 a: Term
+  270:23 b: Term
+  271:20 p: Term
+  271:23 q: Term
+  272:22 a: Term
+  272:25 p: Term
+  278:13 part: Option<Goal>
+  278:33 s: Goal -> Option<Proof>
+  280:22 g: Goal
+  286:15 p: Option<Proof>
+  286:33 q: Option<Proof>
+  288:22 p: Proof
+  289:26 q: Proof
 std/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool

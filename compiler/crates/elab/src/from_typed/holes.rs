@@ -558,9 +558,7 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let proof = self
-            .search
-            .solution(id, hole, self.k, self.st, &l, &goal)?;
+        let proof = self.search.solution(id, hole, self.k, self.st, &l, &goal)?;
         super::binding::lets(proof, facts).ok_or(None)
     }
 

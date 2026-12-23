@@ -304,7 +304,7 @@ pub struct CoreError {
     /// Why elaboration's search found no proof, for the diagnostic only.
     /// Like `cause`, outside equality and the comparison with the model.
     #[serde(skip)]
-    pub why: Option<Why>,
+    pub why: Option<Box<Why>>,
 }
 
 /// Why elaboration's search found no proof.

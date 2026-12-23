@@ -1501,9 +1501,7 @@ impl Elaborated {
                     }
                 }
             }
-            Elaborated::Definitions(..)
-            | Elaborated::Inductive(_)
-            | Elaborated::Nothing => {}
+            Elaborated::Definitions(..) | Elaborated::Inductive(_) | Elaborated::Nothing => {}
         }
     }
 }
@@ -2352,6 +2350,30 @@ impl FnOrigins {
         failed_annotation(self.file, &self.proof_sites, term)
     }
 
+    /// The written proof for which the definition is not admitted: the
+    /// typer checks every logical type but a proof's proposition, so a
+    /// value of another type is the program's error (`logic.prop`).
+    fn mistyped(&self, e: &c::kernel::Unadmitted) -> Option<(SourceError, t::NodeId)> {
+        use proverb_core::proof_kernel::{FailedBinding, WRONG_VALUE};
+        let at = match e.binding.as_ref() {
+            Some(FailedBinding::Nested(term)) => self.failed_annotation(term),
+            Some(FailedBinding::Leading(index)) => self.logical_bindings.get(*index).map(|&node| {
+                let e = SourceError {
+                    file: self.file,
+                    code: proverb_types::codes::MISMATCH.0,
+                    message: SourceMessage::Plain(crate::diagnostics::BINDING_TYPE),
+                    help: crate::diagnostics::BINDING_TYPE_HELP.into(),
+                };
+                (e, node)
+            }),
+            None => None,
+        };
+        at.or_else(|| {
+            self.rejected_proof()
+                .filter(|_| e.why.ends_with(WRONG_VALUE))
+        })
+    }
+
     /// Point at the submitted proof without guessing which premise was missing.
     pub fn rejected_proof(&self) -> Option<(SourceError, t::NodeId)> {
         Some((
@@ -2599,7 +2621,11 @@ pub(crate) fn elaborate_program_over(
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
+        let sites = Sites {
+            definitions: &sites,
+            functions: &origins,
+        };
+        fill_definitions(st, &mut p, pending, sigs, base, env, sites)?;
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2689,7 +2715,7 @@ fn fill_definitions(
     sigs: Vec<PendingSig>,
     base: &c::Program,
     env: &Env,
-    sites: &BTreeMap<String, (u32, t::NodeId)>,
+    sites: Sites<'_>,
 ) -> R<()> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
@@ -2746,8 +2772,9 @@ fn fill_definitions(
         let Some(i) = order.next() else { break };
         if i < ready.len() {
             let d = ready[i].take().unwrap();
-            k.admit_definition_located(st, d.clone())
-                .map_err(|error| not_admitted(env, error, sites.get(&d.name).copied()))?;
+            k.admit_definition_located(st, d.clone()).map_err(|error| {
+                sites.not_admitted(error, sites.definitions.get(&d.name).copied())
+            })?;
             p.definitions.push(d);
             continue;
         }
@@ -2786,7 +2813,7 @@ fn fill_definitions(
             }
             for d in defs {
                 k.admit_definition_located(st, d.clone())
-                    .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+                    .map_err(|error| sites.not_admitted(error, Some((file, decl))))?;
                 p.definitions.push(d);
             }
             if shape.level == 1 {
@@ -2857,7 +2884,7 @@ fn fill_definitions(
             opaque_body: def.opaque,
         };
         k.admit_definition_located(st, d.clone())
-            .map_err(|error| not_admitted(env, error, Some((file, decl))))?;
+            .map_err(|error| sites.not_admitted(error, Some((file, decl))))?;
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
@@ -2912,7 +2939,12 @@ fn unfilled(
         },
         Some(Why::Note(_)) | None => {
             let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
-            error(node, "a proof", Some(Unproved { file, callee }.into()), false)
+            error(
+                node,
+                "a proof",
+                Some(Unproved { file, callee }.into()),
+                false,
+            )
         }
     }
 }
@@ -3058,39 +3090,44 @@ pub fn pow2_lemma(pow: &str) -> String {
     format!("{pow}.pow2")
 }
 
-/// The proof checker rejected a definition the compiler built: the
-/// compiler's fault (`design/diagnostics.md`), located where known.
-fn not_admitted(
-    env: &Env,
-    error: c::kernel::Unadmitted,
-    at: Option<(u32, t::NodeId)>,
-) -> Unsupported {
-    let c::kernel::Unadmitted {
-        decl: name,
-        why,
-        binding,
-    } = error;
-    if let Some((file, _)) = at
-        && let Some(proverb_core::proof_kernel::FailedBinding::Nested(term)) = binding
-        && let Some(def) = env.logic_fns.get(&name)
-        && let Some((diagnostic, node)) = failed_annotation(file, &def.proof_sites, &term)
-    {
-        return Unsupported {
-            node,
-            construct: "a proof".into(),
-            internal: false,
-            file: Some(file),
-            diagnostic: Some(diagnostic),
-        };
-    }
+/// Where the definitions of a program come from.
+#[derive(Clone, Copy)]
+struct Sites<'a> {
+    definitions: &'a BTreeMap<String, (u32, t::NodeId)>,
+    /// The logic fns whose written proofs can be located.
+    functions: &'a [FnOrigins],
+}
 
-    // The typer checks every logical type but a proof's proposition, so
-    // a proof of another proposition in a definition from source is the
-    // program's error (`logic.prop`).
-    if let Some((file, node)) = at
-        && why.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
-    {
-        return Unsupported {
+impl Sites<'_> {
+    /// The proof checker rejected a definition the compiler built: the
+    /// compiler's fault (`design/diagnostics.md`), located where known, unless
+    /// a proof in the source is of another proposition than is due.
+    fn not_admitted(
+        self,
+        error: c::kernel::Unadmitted,
+        at: Option<(u32, t::NodeId)>,
+    ) -> Unsupported {
+        let origin = self.functions.iter().find(|f| f.name == error.decl);
+        if let Some((diagnostic, node)) = origin.and_then(|f| f.mistyped(&error)) {
+            return Unsupported {
+                node,
+                construct: "a proof".into(),
+                internal: false,
+                file: Some(diagnostic.file),
+                diagnostic: Some(diagnostic),
+            };
+        }
+        let c::kernel::Unadmitted {
+            decl: name, why, ..
+        } = error;
+
+        // The typer checks every logical type but a proof's proposition, so
+        // a proof of another proposition in a definition from source is the
+        // program's error (`logic.prop`).
+        if let Some((file, node)) = at
+            && why.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
+        {
+            return Unsupported {
             node,
             construct: "a proof".into(),
             internal: false,
@@ -3104,13 +3141,15 @@ fn not_admitted(
                 help: "Check each proof passed to a call against the proposition its parameter states.".into(),
             }),
         };
-    }
-    Unsupported {
-        node: at.map_or(t::NodeId(0), |a| a.1),
-        construct: format!("the proof checker rejected the definition of `{name}`: {why}").into(),
-        internal: true,
-        file: at.map(|a| a.0),
-        diagnostic: None,
+        }
+        Unsupported {
+            node: at.map_or(t::NodeId(0), |a| a.1),
+            construct: format!("the proof checker rejected the definition of `{name}`: {why}")
+                .into(),
+            internal: true,
+            file: at.map(|a| a.0),
+            diagnostic: None,
+        }
     }
 }
 
@@ -3270,9 +3309,7 @@ fn logical_cycles(
             ),
             format!(
                 "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
-                names[0],
-                names[1],
-                names[0]
+                names[0], names[1], names[0]
             ),
         ),
     };

@@ -28,6 +28,8 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// of another one. In a definition from source this is the program's
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+/// The rejection of a definition whose value is not of its type.
+pub const WRONG_VALUE: &str = "inferred and claimed types differ";
 
 /// Diagnostic evidence from a failed annotation. A nested let has no
 /// index in the leading chain. Export it only when admission fails.
@@ -1674,7 +1676,7 @@ impl Kernel {
         self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(WRONG_VALUE.into());
         }
         Ok(())
     }
@@ -2484,7 +2486,7 @@ impl CheckedLogicEnv {
             k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
-                return Err("inferred and claimed types differ".into());
+                return Err(WRONG_VALUE.into());
             }
             Ok(())
         })
@@ -2727,7 +2729,7 @@ fn check_judgements<'t>(
         let value = k.input(term)?;
         let inferred = k.infer(context, value)?;
         if !k.equal(context, inferred, expected)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(WRONG_VALUE.into());
         }
     }
     Ok(())

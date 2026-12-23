@@ -481,40 +481,41 @@ mod tests {
 
     #[test]
     fn locate_only_the_failed_certificate_in_a_rejected_definition() {
-        // Both definitions are rejected. In the second, the computation
-        // succeeds but proves a proposition other than the declared one.
-        for (rhs, blame) in [(3, true), (2, false)] {
-            let text = format!("logic fn bad() -> @(2 === 3) {{ prove!(2 === {rhs}) by compute }}");
+        // In the first the computation fails. In the others it succeeds, but
+        // proves a proposition other than the declared one: that is the
+        // program's error also where the definition leaves proofs to find.
+        let other = "this proof could not be checked against the declared result";
+        for (text, expected) in [
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 3) by compute }",
+                "the strategy found no proof",
+            ),
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 2) by compute }",
+                other,
+            ),
+            (
+                "logic fn bad(n: Nat, h: @(n < 1)) -> @(2 === 3) { let k = prove!(n < 1); prove!(2 === 2) }",
+                other,
+            ),
+        ] {
             let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
             let checked = proverb_types::check_with_locals(&resolved, 1);
-            let own = own_trees(&resolved, &checked).expect(&text);
+            let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let result = elaborate_program_with_origins(st, &env, &own);
-            let diagnostic = if blame {
-                result
-                    .expect_err("false computation")
-                    .diagnostic
-                    .expect("source diagnostic")
-            } else {
-                let (p, origins) = result.expect(&text);
-                let mut program = p.after(c::prelude());
-                let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
-                assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
-                let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
-                origin.rejected_proof().expect("a rejected proof result").0
-            };
-            assert_eq!(diagnostic.code, 312);
-            let left = match &diagnostic.message {
-                SourceMessage::Unfound(e) => Some(e.label.as_str()),
-                _ => None,
-            };
-            let expected = blame.then_some("`compute` could not prove `2 === 3`");
-            assert_eq!(left, expected);
+            let error = elaborate_program_with_origins(st, &env, &own).expect_err(text);
+            assert!(!error.internal, "{text}: {error:?}");
+            let diagnostic = error.diagnostic.expect(text);
+            assert_eq!(diagnostic.code, 312, "{text}");
+            assert_eq!(diagnostic.message.render(), expected, "{text}");
         }
     }
 
+    /// Whether `text` checks: a proof of another proposition is found where
+    /// its definition is admitted, which elaboration does itself when the
+    /// definition leaves proofs to find.
     fn check_logical_definition(text: &str, valid: bool) {
         let r = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         assert_eq!(r.errors(), 0, "{}", r.render());
@@ -523,9 +524,14 @@ mod tests {
         let own = own_trees(&r, &checked).expect(text);
         let st = &mut c::new_store();
         let env = Env::empty(64).source(&own).with(st, &own);
-        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(text);
-        let mut program = p.after(c::prelude());
-        let result = crate::from_typed::fill_holes(st, &mut program);
+        let result = match elaborate_program_with_origins(st, &env, &own) {
+            Ok((p, _)) => crate::from_typed::fill_holes(st, &mut p.after(c::prelude()))
+                .map_err(|e| format!("{e:?}")),
+            Err(e) => {
+                assert!(!e.internal, "{text}: {e:?}");
+                Err(format!("{e:?}"))
+            }
+        };
         assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
     }
 

@@ -5,8 +5,8 @@
 //! strategy, and what it may read, are elaboration's.
 
 use super::{Exp, Fcx, Method, OpenHole, Reason, VarKind, exprs, last_segment, segments, unparen};
-use crate::Mode;
 use crate::FnId;
+use crate::Mode;
 use crate::codes;
 use crate::ty::{Kind, Ty};
 use proverb_resolve::{Def, ItemId, ItemKind};
@@ -48,9 +48,7 @@ impl<'r> Fcx<'_, 'r> {
         let proof = self.mk(Kind::Proof);
         match self.kind(found) {
             // An expression of any type its place asks for is a proof.
-            Kind::Var(_) => {
-                self.unify(found, proof);
-            }
+            Kind::Var(_) if self.unify(found, proof) => {}
             Kind::Proof | Kind::Unknown | Kind::Error | Kind::Never => {}
             Kind::Arrow(from, to) if self.is_std_type(from, "proof.goal") => {
                 self.strategy_result(e, to);
@@ -212,7 +210,9 @@ impl<'r> Fcx<'_, 'r> {
                 span,
                 "nothing says what this proves",
             )
-            .help("write the proposition, `prove!(P) by ..`, or state the type of what it is part of"),
+            .help(
+                "write the proposition, `prove!(P) by ..`, or state the type of what it is part of",
+            ),
         );
     }
 
@@ -260,30 +260,47 @@ impl<'r> Fcx<'_, 'r> {
         let shown = n.text(self.text).trim().to_string();
         let refuse = |s: &mut Self, message: String, label: &str| {
             s.report(
-                Diagnostic::new(codes::UNFOLD_NOT_OPENABLE, message, n.span(), label.to_string())
-                    .note("`names!` names lemmas, and logic fns whose bodies the strategy may open"),
+                Diagnostic::new(
+                    codes::UNFOLD_NOT_OPENABLE,
+                    message,
+                    n.span(),
+                    label.to_string(),
+                )
+                .note("`names!` names lemmas, and logic fns whose bodies the strategy may open"),
             );
             None
         };
         if n.kind() != K::PathExpr {
-            return refuse(self, format!("`{shown}` is not a logic fn"), "not a path to a logic fn");
+            return refuse(
+                self,
+                format!("`{shown}` is not a logic fn"),
+                "not a path to a logic fn",
+            );
         }
         let fid = match self.named_fn(n) {
             Named::Fn(fid) => fid,
             Named::Reported => return None,
             Named::Other => {
-                return refuse(self, format!("`{shown}` is not a logic fn"), "not a logic fn");
+                return refuse(
+                    self,
+                    format!("`{shown}` is not a logic fn"),
+                    "not a logic fn",
+                );
             }
         };
         let f = &self.cx.sigs.fns[fid.0 as usize];
         if !f.logic {
-            return refuse(self, format!("`{shown}` is not a logic fn"), "a run-time fn");
+            return refuse(
+                self,
+                format!("`{shown}` is not a logic fn"),
+                "a run-time fn",
+            );
         }
         if f.ret_mode == Mode::Val && self.kind(f.ret) == Kind::Proof {
             let permission = f.receiver.is_some_and(|(mode, _)| mode != Mode::Val)
-                || f.params.iter().any(|p| {
-                    p.mode != Mode::Val || self.permission(p.ty)
-                })
+                || f.params
+                    .iter()
+                    .any(|p| p.mode != Mode::Val || self.permission(p.ty))
                 || f.needs.iter().any(|need| need.permission.is_some())
                 || !f.unit_needs.is_empty();
             if permission {

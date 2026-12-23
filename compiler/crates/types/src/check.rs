@@ -1839,12 +1839,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
                 let kind = match (vi, vj) {
                     (VarKind::Any, k) | (k, VarKind::Any) => k,
+                    (VarKind::Evidence, k) | (k, VarKind::Evidence) => k,
                     (k, l) if k == l => k,
                     _ => return false,
                 };
                 let numeral = match (vi, vj) {
-                    (VarKind::Any, _) => self.vars[j as usize].numeral,
-                    (_, VarKind::Any) => self.vars[i as usize].numeral,
+                    (VarKind::Any | VarKind::Evidence, _) => self.vars[j as usize].numeral,
+                    (_, VarKind::Any | VarKind::Evidence) => self.vars[i as usize].numeral,
                     _ => self.vars[i as usize].numeral && self.vars[j as usize].numeral,
                 };
                 self.vars[j as usize].kind = kind;
@@ -6009,9 +6010,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
-            K::ProveExpr if strategy::proves_due(n) => {
-                self.due_proof(n, exp)
-            }
+            K::ProveExpr if strategy::proves_due(n) => self.due_proof(n, exp),
             K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
                 let parts = exprs(n);

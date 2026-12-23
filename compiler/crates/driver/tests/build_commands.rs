@@ -8676,6 +8676,19 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-slots", &[]), 42);
 }
 
+/// The examples of proof strategies (RFC 0101), each checked the same way.
+/// Two are rejected as they should be, but the first error is not the one
+/// whose text they expect: that a field is missing where they expect that
+/// one is private, and `List<Name>` where they expect `Name`.
+#[test]
+fn proof_strategy_packages_reach_their_verdicts() {
+    let pending = ["builds-a-goal.reject.json", "symbol-as-a-name.reject.json"];
+    assert_eq!(
+        packages_reach_their_verdicts("proof-strategies", &pending),
+        67
+    );
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]
