@@ -111,11 +111,17 @@ structure Frame where
   names : List (String × Binding) := []
   /-- The type arguments of the function running. -/
   types : List (String × Kernel.Ty) := []
+  /-- Its logical arguments. Only an array's length is read from them. -/
+  indices : List (String × KTm) := []
 
-/-- A type as it is at run time: its type parameters replaced by the
-frame's arguments and its associated types normalized. -/
+/-- The frame of a function called at type and logical arguments. -/
+def Frame.of (sig : FnSig KTm KTy) (types : List Kernel.Ty) (indices : List KTm) : Frame :=
+  { types := (sig.typeParams.map TyParam.name).zip types, indices := (sig.generic.map Prod.fst).zip indices }
+
+/-- A type as it is at run time: its type and length parameters replaced by
+the frame's arguments and its associated types normalized. -/
 def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
-  normTy P (T.subst fr.types id id)
+  normTy P (T.subst fr.types (Len.subst Len.atIndex fr.indices) id id)
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
@@ -355,26 +361,29 @@ def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
 
 /-- The function and type arguments a call P target names in a frame; none
 for an erased function. -/
-def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (String × List Kernel.Ty)) := do
+def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
+    M (Option (String × List Kernel.Ty × List KTm)) := do
   let types := f.types.map (close P fr)
+  let indices := f.indices.map (KTm.subst fr.indices)
   match f.callee with
-  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types))
-  | .member I args m _ =>
+  | .fn g => pure ((runtimeSig P g).map fun _ => (g, types, indices))
+  | .member I args m at_ =>
     match args.map (close P fr) with
     | recv :: rest =>
       -- The implementation's function takes its parameters first; a member
       -- it names no function for is the trait's default, which takes the
       -- receiver and the trait's arguments first (`core.check.trait`).
-      let some (i, σ, _) := implAt P recv I rest | stuck "a member call P with no implementation"
+      let some (i, σ, ι) := implAt P recv I rest | stuck "a member call P with no implementation"
       match i.members.lookup m with
       | some g =>
         let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
           | stuck "an implementation parameter its head does not fix"
-        pure ((runtimeSig P g).map fun _ => (g, ps ++ types))
+        let own := i.indices.map fun (x, _) => (ι.lookup x).getD (.var x)
+        pure ((runtimeSig P g).map fun _ => (g, ps ++ types, own ++ indices))
       | none =>
         let some g := (P.traits.find? (·.name == I)).bind (·.defaults.lookup m)
           | stuck "a member its implementation does not name"
-        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types))
+        pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, at_.map (KTm.subst fr.indices) ++ indices))
     | [] => stuck "a member call P with no receiver"
 
 /-- The cells of a primitive operation's result; its abort, or its
@@ -621,8 +630,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     pure (.retPlaces [.at l T none])
   | _, _ => stuck "a memory operation with the wrong arguments"
 
-/-- Run a function at type arguments with its parameters bound. -/
-partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
+/-- Run a function at type and logical arguments with its parameters bound. -/
+partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding)
+    (indices : List KTm := []) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
   -- `drop<T>` (`core.ctx.drop`) ends a whole value.
@@ -638,26 +648,23 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     if let some cs ← environment g (← args.mapM (read P)) then return .ret cs
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
-    let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
+    let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id id)
     return .ret (← prim i R ins (← args.mapM (read P)))
   let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
-  let fr : Frame := {
-    types := (sig.typeParams.map TyParam.name).zip types
-    names := (sig.params.map Prod.fst).zip args }
-  exec P fr body
+  exec P { Frame.of sig types indices with names := (sig.params.map Prod.fst).zip args } body
 
 
 /-- A call: its arguments bound in the caller's frame, then the callee run.
 `none` for a call P of an erased function. -/
 partial def call (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) (args : List (Arg KTm KTy)) :
     M (Option Flow) := do
-  let some (g, types) ← resolve P fr f | pure none
+  let some (g, types, indices) ← resolve P fr f | pure none
   let some sig := runtimeSig P g | pure none
-  let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip types }
+  let callee := Frame.of sig types indices
   let params := sig.params.map fun p => close P callee p.2.2
   if params.length != args.length then stuck "a call P with the wrong number of arguments"
   let bs ← (params.zip args).mapM fun (T, a) => bindArg P fr T a
-  return some (← callFn P g types bs)
+  return some (← callFn P g types bs indices)
 
 partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List Cell)
   | .term _ => pure []
@@ -670,7 +677,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .callPtr o args => do
     let [.fn g ts] ← operand P fr o | stuck "a call P through a value P that is not a function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
-    let callee : Frame := { types := (sig.typeParams.map TyParam.name).zip ts }
+    let callee := Frame.of sig ts []
     let params := sig.params.map fun p => close P callee p.2.2
     let bs ← (params.zip args).mapM fun (U, a) => bindArg P fr U a
     match ← callFn P g ts bs with

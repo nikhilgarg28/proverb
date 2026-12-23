@@ -36,6 +36,25 @@ pub struct Inst {
 }
 
 impl Len {
+    /// The parameter the length is, if it is one.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Self::Word { name, .. } | Self::Param { name } => Some(name),
+            Self::Lit { .. } => None,
+        }
+    }
+
+    /// The length with the parameters `s` names replaced (`Len.subst`).
+    /// An index that is no length leaves the name, which could then be
+    /// read as another variable of the scope the index is from, so
+    /// whoever puts indices in asks [`lens_given`] first.
+    fn subst(&self, st: &Store, s: &[(String, Tm)]) -> Self {
+        self.param()
+            .and_then(|x| lookup(s, x))
+            .and_then(|&t| self.at_index(st, t))
+            .unwrap_or_else(|| self.clone())
+    }
+
     /// Decode a checked array index. A word literal is a bounded
     /// natural, the value field of a PSigma constructor.
     pub fn at_index(&self, st: &Store, t: Tm) -> Option<Self> {
@@ -78,6 +97,24 @@ impl Len {
             _ => None,
         }
     }
+}
+
+/// Each array length in `tys` that is a parameter `s` names has an index
+/// there that is itself a length: a literal or a parameter
+/// (`core.syntax.types`, `lensGiven`).
+pub fn lens_given<'t>(
+    st: &Store,
+    s: &[(String, Tm)],
+    tys: impl IntoIterator<Item = &'t Ty>,
+) -> bool {
+    s.is_empty()
+        || tys.into_iter().all(|t| {
+            t.all_lens(&mut |n| {
+                n.param()
+                    .and_then(|x| lookup(s, x))
+                    .is_none_or(|&t| n.at_index(st, t).is_some())
+            })
+        })
 }
 
 impl Inst {
@@ -815,21 +852,32 @@ impl Ty {
         })
     }
 
-    /// The type with type parameters replaced and the terms in it substituted.
-    /// The type with type parameters replaced, its terms as they are.
+    /// The type with type parameters replaced, its terms and array lengths
+    /// as they are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
         if types.is_empty() {
             return self.clone();
         }
-        let one = |t: &Ty| Box::new(t.subst_types(types));
-        let all = |ts: &[Ty]| ts.iter().map(|t| t.subst_types(types)).collect::<Vec<_>>();
+        self.subst_types_lens(types, &Len::clone)
+    }
+
+    /// The type with type parameters replaced and `ln` applied to its array
+    /// lengths, its terms as they are. A type put in for a parameter is the
+    /// caller's own, so nothing in it is replaced.
+    pub fn subst_types_lens(&self, types: &[(String, Ty)], ln: &dyn Fn(&Len) -> Len) -> Ty {
+        let one = |t: &Ty| Box::new(t.subst_types_lens(types, ln));
+        let all = |ts: &[Ty]| {
+            ts.iter()
+                .map(|t| t.subst_types_lens(types, ln))
+                .collect::<Vec<_>>()
+        };
         match self {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(target),
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
-                len: len.clone(),
+                len: ln(len),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
@@ -887,6 +935,33 @@ impl Ty {
         }
     }
 
+    /// `p` holds of every array length the type mentions, at every depth
+    /// (`CTy.lens`).
+    pub fn all_lens(&self, p: &mut dyn FnMut(&Len) -> bool) -> bool {
+        match self {
+            Ty::Array { elem, len } => p(len) && elem.all_lens(p),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.all_lens(p),
+            Ty::Tuple { elems: ts, .. }
+            | Ty::Named { args: ts, .. }
+            | Ty::Assoc { args: ts, .. } => ts.iter().all(|t| t.all_lens(p)),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                params.iter().all(|t| t.all_lens(p)) && ret.all_lens(p)
+            }
+            Ty::Any { binders, body, .. } => {
+                binders
+                    .iter()
+                    .flat_map(|b| &b.0)
+                    .flat_map(|e| &e.1)
+                    .all(|t| t.all_lens(p))
+                    && body.all_lens(p)
+            }
+            _ => true,
+        }
+    }
+
+    /// The type with type parameters replaced, and the terms and array
+    /// lengths in it substituted. A type put in for a parameter is the
+    /// caller's own, so nothing in it is replaced.
     pub fn subst(&self, st: &mut Store, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
         if s.is_empty() {
             return self.subst_types(types);
@@ -903,7 +978,7 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.clone(),
+                len: len.subst(st, s),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
@@ -2082,8 +2157,11 @@ impl<'p> Impls<'p, '_> {
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
         let iota = impl_indices(st, m, ts, idx)?;
-        self.impl_bounds_hold(st, m, &s, &iota, idx.is_some())
-            .then_some((s, iota))
+        let bounds = m.type_params.iter().flat_map(|q| &q.bounds);
+        let written = m.assoc_tys.iter().map(|a| &a.1);
+        (lens_given(st, &iota, written.chain(bounds.flat_map(Bound::types)))
+            && self.impl_bounds_hold(st, m, &s, &iota, idx.is_some()))
+        .then_some((s, iota))
     }
 
     /// The bounds of an implementation's parameters hold at the types `s`
@@ -2652,6 +2730,10 @@ impl<'p> Kernel<'p> {
             return None;
         }
         let sig = lookup(&t.members, m)?;
+        let given = index_names(&t.indices, idx);
+        if !lens_given(st, &given, sig.types()) {
+            return None;
+        }
         match recv {
             // an abstract receiver: a type parameter, or an associated type
             // of one, by its declared bounds
@@ -2677,7 +2759,7 @@ impl<'p> Kernel<'p> {
         let mut types = vec![("Self".to_string(), recv.clone())];
         types.extend(t.params.iter().cloned().zip(args.iter().cloned()));
         let lead = lead(st, t);
-        Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx)))
+        Some(self.subst_sig(st, &types, &lead, sig, &given))
     }
 
     fn bound_key(&self, st: &mut Store, a: &str, i: &str, args: &[Ty]) -> String {
@@ -2795,8 +2877,15 @@ impl<'p> Kernel<'p> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
+        let given = d
+            .indices
+            .iter()
+            .cloned()
+            .zip(indices.iter().copied())
+            .collect::<Vec<_>>();
         let fits = indices.len() == d.indices.len()
             && types.len() == d.type_params.len()
+            && lens_given(st, &given, d.fields.iter().map(|f| &f.1))
             && d.type_params.iter().zip(types).all(|(q, t)| {
                 q.bounds.iter().all(|b| {
                     let b = b.subst(&sigma);
@@ -2814,7 +2903,7 @@ impl<'p> Kernel<'p> {
             let m = model(st, t);
             s.push((model_name(a), m));
         }
-        s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
+        s.extend(given);
         Some(
             d.fields
                 .iter()
@@ -3891,18 +3980,7 @@ impl<'p> Kernel<'p> {
 
     pub fn subst_ty(&self, st: &mut Store, s: &Inst, t: &Ty) -> Ty {
         let terms = self.terms_of(st, s);
-        let mut out = t.subst(st, &s.types, &terms);
-        if let Ty::Array {
-            len: size @ (Len::Param { name } | Len::Word { name, .. }),
-            ..
-        } = t
-            && let Some(&arg) = lookup(&s.terms, name.as_str())
-            && let Some(size) = size.at_index(st, arg)
-            && let Ty::Array { len, .. } = &mut out
-        {
-            *len = size;
-        }
-        out
+        t.subst(st, &s.types, &terms)
     }
 
     pub fn mentions_final(&self, st: &mut Store, a: &LogicalTy) -> bool {

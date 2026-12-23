@@ -12,7 +12,7 @@ use proverb_core::intern::FxMap;
 
 mod shared;
 
-use super::ty::{RTy, Subst, bind};
+use super::ty::{RTy, Subst, bind, length_key, length_params};
 use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
@@ -543,34 +543,17 @@ impl Fx<'_, '_> {
             return Ok(None);
         };
         if matches!(f.callee, Callee::Fn { .. }) && !f.indices.is_empty() {
-            // Retain only indices that affect the layout. The checked
-            // signature determines their order, independently of how many
-            // proof arguments the caller also supplies.
-            for ((name, _), &index) in sig.generic.iter().zip(&f.indices) {
-                let Some((elem, size)) = sig.params.iter().find_map(|(_, (_, t))| match t {
-                    Ty::Array {
-                        elem,
-                        len: size @ (c::Len::Param { name: x } | c::Len::Word { name: x, .. }),
-                    } if x == name => Some((elem, size)),
-                    _ => None,
-                }) else {
-                    continue;
-                };
-                let len = size
-                    .at_index(self.cx.st, index)
+            // Retain only the indices that fix the layout, in the order of
+            // the checked signature, whatever proofs the caller also gives.
+            for (x, size) in length_params(sig) {
+                let len = sig
+                    .generic
+                    .iter()
+                    .zip(&f.indices)
+                    .find(|((y, _), _)| y == x)
+                    .and_then(|(_, &index)| size.at_index(self.cx.st, index))
                     .ok_or_else(|| unsupported("a computed array length"))?;
-                let subst = bind(
-                    &sig.type_params,
-                    types
-                        .get(..sig.type_params.len())
-                        .ok_or_else(|| unsupported("missing type arguments"))?,
-                )?;
-                let array = Ty::Array {
-                    elem: Box::new(self.cx.close(elem, &subst)),
-                    len,
-                };
-                let array = self.close(&array);
-                types.push(array);
+                types.push(self.close(&length_key(len)));
             }
         }
         let s = bind_member(sig, &types)?;
@@ -2218,35 +2201,32 @@ pub(crate) fn member_fn(
     Ok((g.clone(), all))
 }
 
-/// Lengths affecting the ABI follow the ordinary type arguments. A
-/// repeated length binder contributes exactly one specialization key.
+/// The arguments of an instance by parameter: its types, then a
+/// [`length_key`] for each of its [`length_params`]. A member of an
+/// implementation for `[T; N]` has its receiver as that key.
 fn bind_member(sig: &c::FnSig, args: &[Ty]) -> Result<Subst> {
     if args.len() <= sig.type_params.len() {
         return bind(&sig.type_params, args);
     }
-    let (types, arrays) = args.split_at(sig.type_params.len());
+    let (types, lengths) = args.split_at(sig.type_params.len());
     let mut subst = bind(&sig.type_params, types)?;
-    let mut arrays = arrays.iter();
-    for (name, _) in &sig.generic {
-        if !sig.params.iter().any(|(_, (_, t))|
-            matches!(t, Ty::Array { len: c::Len::Param { name: x } | c::Len::Word { name: x, .. }, .. } if x == name)) {
-            continue;
-        }
+    let mut lengths = lengths.iter();
+    for (name, _) in length_params(sig) {
         let Some(
-            actual @ Ty::Array {
+            key @ Ty::Array {
                 len: c::Len::Lit { .. },
                 ..
             },
-        ) = arrays.next()
+        ) = lengths.next()
         else {
             return Err(unsupported("an open array length"));
         };
-        if sig.type_params.iter().any(|p| p.name == *name) {
+        if sig.type_params.iter().any(|p| p.name == name) {
             return Err(unsupported("an invalid array length binder"));
         }
-        subst.push((name.clone(), actual.clone()));
+        subst.push((name.to_owned(), key.clone()));
     }
-    if arrays.next().is_some() {
+    if lengths.next().is_some() {
         return Err(unsupported("an extra array length"));
     }
     Ok(subst)

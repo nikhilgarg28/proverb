@@ -596,35 +596,43 @@ def bindTypes' (params : List Kernel.TyParam) (args : List Kernel.Ty) :
 section
 variable (P : Kernel.Program)
 
-/-- A member with a length-polymorphic array receiver specializes
-on the closed receiver in addition to its ordinary type arguments.
-Only a direct array parameter in the ABI can introduce this binding. -/
+/-- The parameters of a signature that are the length of an array in one of
+its types, at any depth. They fix the layout, so an instance is keyed by
+them; no other logical index changes a runtime type. -/
+def lengthParams (sig : FnSig KTm KTy) : List String :=
+  let ns := sig.lens.filterMap Len.name?
+  (sig.generic.map Prod.fst).filter ns.contains
+
+/-- The instance argument that gives a length parameter the length `n`: an
+array type of that length, of which only the length is read. -/
+def lengthKey (n : Len) : Kernel.Ty := .array (.tuple []) n
+
+/-- The arguments of an instance by parameter: its types, then a
+`lengthKey` for each of its `lengthParams`. A member of an implementation
+for `[T; N]` has its receiver as that key. -/
 def bindMember (sig : FnSig KTm KTy) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) := do
   let mut subst ← bindTypes' sig.typeParams (args.take sig.typeParams.length)
-  let mut arrays := args.drop sig.typeParams.length
-  if arrays.isEmpty then return subst
-  for (x, _) in sig.generic do
-    if sig.params.any (fun (_, _, t) => match t with
-      | .array _ (.param y) | .array _ (.word y _) => x == y
-      | _ => false) then
-      let t@(.array _ (.lit _)) :: rest := arrays | throw (unsupported "an open array length")
-      if sig.typeParams.any (·.name == x) then throw (unsupported "an invalid array length binder")
-      subst := subst ++ [(x, t)]
-      arrays := rest
-  if !arrays.isEmpty then throw (unsupported "an extra array length")
+  let mut lengths := args.drop sig.typeParams.length
+  if lengths.isEmpty then return subst
+  for x in lengthParams sig do
+    let t@(.array _ (.lit _)) :: rest := lengths | throw (unsupported "an open array length")
+    if sig.typeParams.any (·.name == x) then throw (unsupported "an invalid array length binder")
+    subst := subst ++ [(x, t)]
+    lengths := rest
+  if !lengths.isEmpty then throw (unsupported "an extra array length")
   return subst
 
-def closeReceiver (t : Kernel.Ty) (s : List (String × Kernel.Ty)) : Kernel.Ty :=
-  match t with
-  | .array e (.word x _) | .array e (.param x) =>
-    match s.lookup x with
-    | some (.array _ (.lit n)) => .array e (.lit n)
-    | _ => t
-  | _ => t
+/-- `t` at the arguments `s` of a function's type and length parameters. A
+length parameter is bound to `lengthKey` of its length. -/
+def atArgs (s : List (String × Kernel.Ty)) (t : Kernel.Ty) : Kernel.Ty :=
+  let len : Len → Len := fun n => match n.name?.bind (s.lookup ·) with
+    | some (.array _ m) => m
+    | _ => n
+  t.subst s len id id
 
 def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
-  return normTy { P with scope := (← get).scope } ((closeReceiver t (← get).types).subst (← get).types id id)
+  return normTy { P with scope := (← get).scope } (atArgs (← get).types t)
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -659,7 +667,7 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
   | .named n args _ => match P.structs.find? (·.name == n) with
     | some d => do
       let s ← bindTypes' d.typeParams args
-      pure (d.fields.map fun (f, ft) => (f, normTy P (ft.subst s id id)))
+      pure (d.fields.map fun (f, ft) => (f, normTy P (ft.subst s id id id)))
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
 
@@ -669,7 +677,7 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
   | .named n args _ => match P.enums.find? (·.name == n) with
     | some d => do
       let s ← bindTypes' d.typeParams args
-      pure (d.variants.map fun (v, ts) => (v, ts.map fun t => normTy P (t.subst s id id)))
+      pure (d.variants.map fun (v, ts) => (v, ts.map fun t => normTy P (t.subst s id id id)))
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
 
@@ -794,14 +802,7 @@ def mentionsParam : Kernel.Ty → Bool :=
 
 /-- A bound length in the ABI requires a concrete instance, unlike an
 ordinary logical index. -/
-def hasOpenLength (sig : FnSig KTm KTy) : Bool :=
-  let depends := anyComponent fun
-    | .array _ (.word name _) | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
-    | _ => false
-  !sig.generic.isEmpty && (sig.params.any (fun (_, _, t) => depends t) ||
-    match sig.ret with
-    | .owned t => depends t
-    | .places cs => cs.any fun (_, t) => depends t)
+def hasOpenLength (sig : FnSig KTm KTy) : Bool := !(lengthParams sig).isEmpty
 
 /-- A key for a type, up to its indices (which do not change a layout). -/
 partial def tyKey : Kernel.Ty → String
@@ -841,8 +842,8 @@ def boundTables (p : Kernel.TyParam) : List String :=
 /-- The bound `b` with the type parameters of `s` replaced in its arguments,
 each normalized. -/
 def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :=
-  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id),
-    bindings := b.bindings.map fun (n, t) => (n, normTy P (t.subst s id id)) }
+  { trait := b.trait, args := b.args.map fun t => normTy P (atArgs s t),
+    bindings := b.bindings.map fun (n, t) => (n, normTy P (atArgs s t)) }
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -1694,7 +1695,7 @@ the type parameters `scope` of a shared body. -/
 def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
     (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy { P with scope } ((closeReceiver t types).subst types id id)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (atArgs types t)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1757,18 +1758,16 @@ def target (f : Target KTm KTy) :
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
-  let mut keys := types
-  if let .fn _ := f.callee then
-    for ((x, _), idx) in sig.generic.zip f.indices do
-      let some (elem, size) := sig.params.findSome? (fun (_, _, t) => match t with
-        | .array e l@(.param y) | .array e l@(.word y _) => if x == y then some (e, l) else none
-        | _ => none) | continue
-      let s ← liftE (bindTypes' sig.typeParams types)
-      let some len := (Kernel.logic P).indexLen size idx
-        | liftE (.error (unsupported "a computed array length"))
-      let key ← liftM (closeTy P (.array (elem.subst s id id) len))
-      keys := keys ++ [key]
-  let types := keys
+  let types ← match f.callee with
+    | .member .. => pure types
+    | .fn _ => do
+      let given := (sig.generic.map Prod.fst).zip f.indices
+      let lengths ← (lengthParams sig).mapM fun x => do
+        let some n := (sig.lens.find? (·.name? == some x)).bind fun n =>
+            (given.lookup x).bind (Len.atIndex n)
+          | liftE (.error (unsupported "a computed array length"))
+        liftM (closeTy P (lengthKey n))
+      pure (types ++ lengths)
   let s ← liftE (bindMember sig types)
   let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))

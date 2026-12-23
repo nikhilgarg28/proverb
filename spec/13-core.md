@@ -819,7 +819,8 @@ bound by a hold of a place or an accessor call so rooted, or in storage
 reached through a permission held by `&` or `&mut`. A `&mut` result needs a
 `&mut` root, and a static is never one. A local, including a by-value
 parameter, is not a root. A trusted declaration has no body, and this rule
-does not apply to it. The rule applies to every yielded component, and two
+does not apply to it. It does apply to a trusted function that has one
+([mod.std.trusted.checked](16-modules.md)). The rule applies to every yielded component, and two
 yielded components of which one is exclusive are apart
 ([fn.accessor.one](04-functions.md)). The
 body additionally proves [fn.accessor.restore](04-functions.md) for the

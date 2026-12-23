@@ -233,9 +233,8 @@ impl Ty {
         let is = |x: &str| x == a;
         let all = |ts: &[Ty]| ts.iter().any(|t| t.mentions(st, a));
         match self {
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                t.mentions(st, a)
-            }
+            Ty::Array { elem, len } => len.param() == Some(a) || elem.mentions(st, a),
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } => t.mentions(st, a),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(|t| t.any_var(st, &is))
@@ -688,7 +687,24 @@ fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     }
 }
 
+impl super::Bound {
+    /// The types the bound mentions (`Bound.tys`).
+    pub(super) fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.args.iter().chain(self.bindings.iter().map(|b| &b.1))
+    }
+}
+
 impl FnSig {
+    /// The types a call replaces the generic parameters in: those of the
+    /// parameters' bounds, then [`Self::signature_types`].
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.type_params
+            .iter()
+            .flat_map(|q| &q.bounds)
+            .flat_map(super::Bound::types)
+            .chain(self.signature_types())
+    }
+
     /// Parameter types followed by the owned result or each place result.
     pub(super) fn signature_types(&self) -> impl Iterator<Item = &Ty> {
         let (owned, places): (_, &[(bool, Ty)]) = match &self.ret {

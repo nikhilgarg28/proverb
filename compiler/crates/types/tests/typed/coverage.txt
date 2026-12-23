@@ -1,4 +1,4 @@
-trees: 5391
+trees: 5428
 37: this type
 13: a call whose implementations the compiler could not find
 10: a bound with a logical argument

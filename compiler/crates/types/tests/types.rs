@@ -2236,3 +2236,153 @@ logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
         }
     }
 }
+
+/// `mod.std.trusted.checked`: privacy keeps other modules from building a
+/// reference, and this keeps the rest of `std::lifetime` from it.
+#[test]
+fn only_the_three_projections_build_or_change_a_reference() {
+    let built = "this function cannot build a `Ref`";
+    let marked = "pub trusted \"Project: a part of a shared place is valid while the whole is\"";
+    let relabel = "fn relabel<k: Lifetime, j: Lifetime, T: ?Discard>(";
+    // what is added to the module, what replaces the mark of
+    // `project_ref`, and the error, if any
+    let cases = [
+        (String::new(), marked, None),
+        (
+            format!("{relabel}r: Ref<j, T>) -> Ptr<T> {{ r.pointer }}"),
+            marked,
+            None,
+        ),
+        (
+            format!(
+                "{relabel}r: Ref<j, T>) -> Ref<k, T> {{ \
+                 Ref {{ pointer: r.pointer, captured: r.captured }} }}"
+            ),
+            marked,
+            Some(built),
+        ),
+        // a fourth function marked `trusted`
+        (
+            "trusted \"any reason\" fn forge<k: Lifetime, T>(x: &T) -> Ref<k, T> { \
+             using x.lend() as r { \
+             return Ref { pointer: r.pointer, captured: r.captured } } }"
+                .to_string(),
+            marked,
+            Some(built),
+        ),
+        // one of the three without the mark
+        (String::new(), "pub", Some(built)),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 a.pointer = b.pointer; a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be assigned"),
+        ),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 {{ let p = &mut a.pointer; p = b.pointer; }} a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be borrowed by `&mut`"),
+        ),
+        (
+            format!(
+                "{relabel}mut a: RefMut<k, T>, b: RefMut<j, T>) -> RefMut<k, T> {{ \
+                 match &mut a {{ RefMut {{ pointer }} => {{ pointer = b.pointer; }} }} a }}"
+            ),
+            marked,
+            Some("a field of a `RefMut` cannot be borrowed by `&mut`"),
+        ),
+    ];
+    for (added, mark, error) in cases {
+        let mut packages = with_std(PackageSource::from_example("fn main() {}"));
+        let std = packages
+            .iter_mut()
+            .find(|p| p.standard && p.name == "std")
+            .unwrap();
+        let (_, text) = std
+            .files
+            .iter_mut()
+            .find(|(path, _)| path.ends_with("lifetime.prvb"))
+            .unwrap();
+        assert_eq!(text.matches(marked).count(), 1);
+        *text = text.replace(marked, mark) + &added;
+        let resolved = resolve(packages);
+        assert_eq!(resolved.errors(), 0, "{added}: {}", resolved.render());
+        let checked = check(&resolved, 1);
+        let rendered = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(error.is_some()),
+            "{added}: {rendered}"
+        );
+        if let Some(error) = error {
+            assert!(rendered.contains("error[P0115]"), "{rendered}");
+            assert!(rendered.contains(error), "{added}: {rendered}");
+        }
+    }
+}
+
+#[test]
+fn a_static_is_never_written() {
+    let cases = [
+        ("fn f() { TABLE[0] = 1; }", "cannot be assigned"),
+        ("fn f() { TABLE[0] += 1; }", "cannot be assigned"),
+        ("fn f() { let x = &mut TABLE; }", "cannot be borrowed"),
+        (
+            "fn g(x: &mut [u32; 2]) {} fn f() { g(&mut TABLE); }",
+            "cannot be borrowed",
+        ),
+        (
+            "fn f(x: &mut u32) -> &mut u32 { &mut TABLE[0] }",
+            "cannot be borrowed",
+        ),
+        (
+            "fn f(x: &mut u32) -> &mut u32 { TABLE[0] }",
+            "cannot be borrowed",
+        ),
+    ];
+    for (body, error) in cases {
+        let source = format!("static TABLE: [u32; 2] = [1, 2];\n{body}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        let rendered = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{body}: {rendered}");
+        assert!(rendered.contains("error[P0228]"), "{body}: {rendered}");
+        assert!(rendered.contains(error), "{body}: {rendered}");
+    }
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "static TABLE: [u32; 2] = [1, 2]; fn f(x: &u32) -> &u32 { TABLE[0] }",
+    ));
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+}
+
+#[test]
+fn a_write_to_an_immutable_element_is_reported_once() {
+    for (source, error) in [
+        (
+            "fn f() { let a = [1u32, 2]; a[0] = 3; }",
+            "`a[0]` cannot be assigned",
+        ),
+        (
+            "fn f() { let a = [[1u32]]; a[0][0] += 3; }",
+            "`a[0][0]` cannot be assigned",
+        ),
+        (
+            "fn f(a: &[u32; 2]) -> &mut u32 { a[0] }",
+            "`a[0]` cannot be borrowed by `&mut`",
+        ),
+        (
+            "fn f(a: &[u32; 2]) -> &mut u32 { &mut a[0] }",
+            "`a[0]` cannot be borrowed by `&mut`",
+        ),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+        let rendered = checked.render(&resolved);
+        assert_eq!(checked.errors(), 1, "{source}: {rendered}");
+        assert!(rendered.contains("error[P0210]"), "{source}: {rendered}");
+        assert!(rendered.contains(error), "{source}: {rendered}");
+    }
+}
