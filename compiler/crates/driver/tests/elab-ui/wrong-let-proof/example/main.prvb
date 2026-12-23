@@ -1,0 +1,4 @@
+logic fn larger(m: Nat, least: @(1 <= m)) -> @(2 <= m) {
+    let more: @(2 <= m) = least;
+    more
+}

@@ -1,0 +1,14 @@
+//~ question: Is a kept binding refused after a `match` when one arm writes a place it reads and does not assign it again?
+//~ spec: logic.kept, elab.join
+
+fn pick(xs: &[u32], to: Option<usize>) -> u32 needs(@(xs.len() > 0)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    match to {
+        Option::Some(i) => { at = i; },
+        Option::None => { at = 0; inside = _; },
+    }
+    let now: @(at < xs.len()) = inside; //~ error[P0200]: the term does not have the expected logical type
+    xs[at]
+}
+//~ if-run: reads past the end of `xs` where `to` holds its length
