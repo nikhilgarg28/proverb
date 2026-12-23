@@ -470,6 +470,21 @@ impl Complement for Int {
     }
 }
 
+// `p || q` is `Or(p, q)` (`logic.prop.or`): Core's disjunction, whose
+// readable source this is, as `List` below is of Core's list. A `match` on
+// a proof of `p || q` has these two arms.
+#[attr(Lang { item: "or" })]
+pub prop Or(p: Prop, q: Prop) {
+    Left => { p }
+    Right => { q }
+}
+
+// `exists |x: T| p` is `Exists<T>(|x: T| p)` (`logic.prop.exists`).
+#[attr(Lang { item: "exists" })]
+pub prop Exists<T: Logical>(p: T -> Prop) {
+    Witness(x: T) => { p(x) }
+}
+
 // The logical model of array and slice contents (RFC 0031): Core's
 // prelude list, the logical twin of arrays and slices. This declaration is
 // its readable source: the compiler checks it is exactly Core's, then uses

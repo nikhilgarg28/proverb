@@ -458,9 +458,18 @@ impl<'r> Fcx<'_, 'r> {
             .flatten()
             .enumerate()
             .filter(|(i, _)| !seen.contains(i))
-            .map(|(_, a)| format!("`{name}::{}`", a.name))
+            .map(|(_, a)| format!("{name}::{}", a.name))
             .collect();
         self.missing_arms(n.children().next().map_or(n.span(), |m| m.span()), name, &missing);
+    }
+
+    /// Whether the pattern `p` takes a proof apart.
+    pub(super) fn takes_proof(&self, p: Node<'r>) -> bool {
+        let arm = match p.kind() {
+            K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind())),
+            _ => Some(p),
+        };
+        arm.is_some_and(|a| self.arm_of(self.pattern_def(a)).is_some())
     }
 
     /// `let P::Arm(..) @ h = e;`: `P` has no other arm.
@@ -479,7 +488,7 @@ impl<'r> Fcx<'_, 'r> {
             .flatten()
             .enumerate()
             .filter(|&(j, _)| j != i)
-            .map(|(_, a)| format!("`{name}::{}`", a.name))
+            .map(|(_, a)| format!("{name}::{}", a.name))
             .collect();
         self.missing_arms(p.span(), name, &missing);
     }
@@ -506,6 +515,12 @@ impl<'r> Fcx<'_, 'r> {
     /// A `match` or `let` on a proof gives a proof
     /// (`logic.prop.match.proof`): `at` is a value.
     pub(super) fn proof_gives_value(&mut self, at: Span, ty: Ty) {
+        if matches!(
+            self.kind(ty),
+            Kind::Proof | Kind::Never | Kind::Error | Kind::Var(_)
+        ) {
+            return;
+        }
         let shown = self.show(ty);
         self.report(
             Diagnostic::new(

@@ -4586,6 +4586,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
+        // (`logic.prop.match.proof`)
+        if n.children().any(|c| {
+            c.kind() == K::LetStmt
+                && c.children()
+                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+        }) {
+            let tail = n.children().filter(|c| !c.is_token()).last();
+            self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
+        }
         if self.reject_escaping_index(t, n.span().start, body, n.span()) {
             t = self.error_ty();
         }
@@ -12105,6 +12115,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 result = Some((t, self.why(body.span(), Reason::FirstArm)));
             }
             self.end_opened(arm.span(), t, body.span());
+            if pat.is_some_and(|p| self.takes_proof(p)) {
+                self.proof_gives_value(body.span(), t);
+            }
             out = Some(match out {
                 None => t,
                 Some(o) => self.join(o, t),
