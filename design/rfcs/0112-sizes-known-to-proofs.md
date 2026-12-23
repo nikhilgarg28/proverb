@@ -93,14 +93,16 @@ RFC 0111's subject, as is which bytes are a valid value.
 
 **The size limit.** No value is larger than the target's `isize` allows, so
 that every size fits `usize`. A type over that limit gets the layout of a
-type without bytes. The compiler refuses to build a program that has a
-value of such a type or asks for its size. A proof may still name one,
-since proofs are erased first, so the limit has to be part of what is
-computed for a generic type as well. `layout_size<[T; 2]>() === 2 *
-layout_size<T>()` is not provable by itself: at `T = [u8; 2^62]` it would
-say `0 === 2^63`. It is provable from `2 * layout_size<T>() <= isize::MAX`.
-The backends today refuse any object over `2^31 - 1` bytes, which is a
-limit of the implementation and not of the rule.
+type without bytes, also where it is a part of another type: the size of a
+type is always computed from the sizes of its parts. The compiler refuses to
+build a program with a run-time type that is over the limit or has a part
+that is, even if the program only borrows it or points to it. A proof may
+still name one, since proofs are erased first, so the limit has to be part
+of what is computed for a generic type as well.
+`layout_size<[T; 2]>() === 2 * layout_size<T>()` is not provable by itself:
+at `T = [u8; 2^62]` it would say `0 === 2^63`. It is provable from `2 * layout_size<T>() <= isize::MAX`.
+The backends today refuse any object over `2^31 - 1` bytes, which is a limit
+of the implementation and not of the rule.
 
 ### What it costs
 

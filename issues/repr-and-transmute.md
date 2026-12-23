@@ -121,9 +121,9 @@ closed list of steps in RFC 0104, accepted the same day.
   built.
 - An enum's payload counts where a derive looks at the fields, so a proof in one
   is refused.
-- `layout_fits` counts a variant's payload. The build of RFC 0112 gives an enum with a
-  payload over the limit the size of its tag, and `mach.value.size` gives it 0. The
-  thread that owns RFC 0112 was told.
+- `layout_fits` counts a variant's payload, since a payload over the limit has no
+  bytes while its enum still has a tag. RFC 0112 now says so too, and refuses a
+  program with a type over the limit behind a borrow or a pointer.
 - The conditions of a hole's second step leave out a bound that the integer type
   gives.
 

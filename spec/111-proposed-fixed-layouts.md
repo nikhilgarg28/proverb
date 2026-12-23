@@ -217,7 +217,8 @@ after another. With `TryFromBytes` it is the one list from which `x` is read.
 
 A type whose own size is over the limit of `mach.value.size` has a layout with
 no bytes in a proof. For it `bytes(x)` is the empty list, and `valid(b)` and
-`reads(b, x)` say only that `b` is empty. No program has a place of such a type.
+`reads(b, x)` say only that `b` is empty. The same holds for a variant's payload
+whose size as a struct is over it. No program has a place of such a type.
 
 `part(b, i, n)` of `foundation::mem` is the `n` entries of `b` from entry `i`.
 The table is written with it: the bytes of a field at offset `o` are
@@ -471,10 +472,7 @@ alignment that its form gives (`layout.repr.c`, `layout.repr.transparent`,
 `layout.repr.tag`, `layout.repr.align`). An enum of nothing and one pointer has
 no tag only if the structs and tuples around the pointer have its size and
 alignment, so `Option<Line>` has a tag for
-`#[repr(align(64))] struct Line { p: Ptr<u32> }`. And "a program that has a
-value of the type or asks for its size is not built" becomes "a program is not
-built if a run-time type in it, also one behind a borrow or a pointer, is over
-the limit or has a part that is".
+`#[repr(align(64))] struct Line { p: Ptr<u32> }`.
 
 `types.class.derive.compiler`: `IntoBytes`, `TryFromBytes` and `FromBytes` join the
 classes that the compiler derives, with what `bytes.class.derive` requires.
