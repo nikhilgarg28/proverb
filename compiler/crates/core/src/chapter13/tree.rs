@@ -187,6 +187,28 @@ pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     }
 }
 
+/// `lo..hi` is written as the whole of an array of length `n`
+/// ([`super::kernel::covers`]).
+pub fn covers(lo: &Tm, hi: &Tm, n: &Tm) -> bool {
+    fn constant(t: &Tm) -> &Tm {
+        let Tm::App { f, a: x } = t else { return t };
+        let Tm::App { f, .. } = &**f else { return t };
+        let Tm::App { f, .. } = &**f else { return t };
+        if !matches!(&**f, Tm::Const { name, .. } if &**name == "PSigma.fst") {
+            return t;
+        }
+        let Tm::App { f, .. } = &**x else { return t };
+        let Tm::App { f, a: n } = &**f else { return t };
+        let Tm::App { f, .. } = &**f else { return t };
+        let Tm::App { f, .. } = &**f else { return t };
+        match &**f {
+            Tm::Const { name, .. } if &**name == "PSigma.mk" => n,
+            _ => t,
+        }
+    }
+    *constant(lo) == nat(0) && constant(hi) == constant(n)
+}
+
 /// The numeral `2^n`, for `n <= 128`.
 pub fn pow2(n: u32) -> Tm {
     let n = match 1u128.checked_shl(n) {

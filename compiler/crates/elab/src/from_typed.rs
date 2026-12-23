@@ -10947,6 +10947,7 @@ impl<'a> Body<'a> {
         let [lo, hi] = [lo, hi].map(|n| tr::int_model_of(width, false, n));
         let nat = || tr::c("Nat", &[]);
         // the content of `p`, its length, and that it has that length
+        let array = len.is_some();
         let (list, len, fits) = match len {
             Some(n) => {
                 let fits = arrays::snd(&elem, &n, &at);
@@ -10967,6 +10968,12 @@ impl<'a> Body<'a> {
         let given = tr::tree(self.st, proof);
         self.ranges.push(self.at);
         self.known(bounds.clone(), &goal, &given);
+        if array && tr::covers(&lo, &hi, &len) {
+            let x = self.fresh("range");
+            let length = tr::nat_op("Nat.add", tr::list_len(elem, list), lo);
+            self.known(x, &tr::eq(nat(), length, hi), &fits);
+            return self.id(&tr::var(&bounds));
+        }
         let taken = tr::apps(
             tr::c("List.take", &[]),
             [elem.clone(), hi.clone(), list.clone()],

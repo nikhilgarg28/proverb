@@ -469,6 +469,54 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     mk::lam(st, domain, body)
 }
 
+/// `n` of the model of a constant, `PSigma.fst (PSigma.mk n _)`, or `t`.
+fn constant(st: &Store, t: Tm) -> Tm {
+    let View::App { f, a } = st.tm_view(t) else {
+        return t;
+    };
+    let View::App { f, .. } = st.tm_view(f) else {
+        return t;
+    };
+    let View::App { f, .. } = st.tm_view(f) else {
+        return t;
+    };
+    match st.tm_view(f) {
+        View::Const { name, .. } if st.name(name) == "PSigma.fst" => {
+            seq_pair(st, a).map_or(t, |(n, _)| n)
+        }
+        _ => t,
+    }
+}
+
+/// `lo..hi` is written as the whole of an array of length `n`: from the
+/// constant 0 to `n` itself.
+pub fn covers(st: &mut Store, lo: Tm, hi: Tm, n: Tm) -> bool {
+    let zero = mk::nat(st, 0);
+    constant(st, lo) == zero && constant(st, hi) == constant(st, n)
+}
+
+/// `fits (len xs)` from `had : len xs = n` and `f : fits n`.
+fn whole_fits(st: &mut Store, width: u32, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
+    let nat = c(st, "Nat", &[]);
+    let fits = c(st, &fits_name(width, false), &[]);
+    let len = list_len(st, e, xs);
+    let goal = app(st, fits, len);
+    let id = mk::bound(st, 0);
+    let id = mk::lam(st, goal, id);
+    // fun b _ => fits b -> fits (len xs)
+    let b1 = mk::bound(st, 1);
+    let from = app(st, fits, b1);
+    let up = super::terms::shift(st, goal, 3);
+    let body = mk::pi(st, from, up);
+    let up = super::terms::shift(st, len, 1);
+    let b0 = mk::bound(st, 0);
+    let same = eq(st, nat, up, b0);
+    let body = mk::lam(st, same, body);
+    let motive = mk::lam(st, nat, body);
+    let rec = c(st, "Eq.rec", &[0, 1]);
+    apps(st, rec, [nat, len, motive, id, n, had, f])
+}
+
 /// The snapshot type of a slice of elements of snapshot type `E`.
 pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
     let r = slice_range(st, width, e);
@@ -4325,8 +4373,15 @@ impl<'p> Kernel<'p> {
     /// given `f`, a proof that `hi` fits `usize`.
     pub fn range(&self, st: &mut Store, ty: &Ty, t: &Tm, lo: &Tm, hi: &Tm, f: Tm) -> Tm {
         match self.seq_parts(st, ty) {
-            Some((e, r, _, _)) => {
+            Some((e, r, _, n)) => {
                 let xs = seq_list(st, e, r, *t);
+                // a range of the whole array has the array's own list
+                if let Some(n) = n.filter(|n| covers(st, *lo, *hi, *n)) {
+                    let had = seq_proof(st, e, r, *t);
+                    let h = whole_fits(st, self.usize(), e, xs, n, had, f);
+                    let sr = slice_range(st, self.usize(), e);
+                    return seq_mk(st, e, sr, xs, h);
+                }
                 let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
                 let taken = apps(st, take, [e, *hi, xs]);
                 let sub = apps(st, drop, [e, *lo, taken]);

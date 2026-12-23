@@ -1338,6 +1338,30 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The element type and the length of an array or a slice whose content
     /// is `t`.
+    /// Where `p` is a range written as the whole of an array: the array's
+    /// type, the range, and that its bound fits `usize`.
+    fn whole_array(&mut self, s: &State, p: &Place) -> Chk<Option<(Ty, RProj, Tm)>> {
+        let Place::Range { p, lo, hi, .. } = p else {
+            return Ok(None);
+        };
+        let (_, t, c) = self.place(s, p)?;
+        let (Ty::Array { .. }, Content::Whole(w)) = (&t, &c) else {
+            return Ok(None);
+        };
+        let Some((_, n)) = self.elems(&t, w) else {
+            return Ok(None);
+        };
+        let (t1, lo, _) = self.operand(s.clone(), lo)?;
+        let (_, hi, _) = self.operand(s.clone(), hi)?;
+        let Some(iw) = unsigned_width(&t1) else {
+            return Ok(None);
+        };
+        let fits = self.k.index_fits(self.st, iw, &hi);
+        let lo = self.k.index_model(self.st, iw, &lo);
+        let hi = self.k.index_model(self.st, iw, &hi);
+        Ok(super::kernel::covers(self.st, lo, hi, n).then_some((t, RProj::Range(lo, hi), fits)))
+    }
+
     fn elems(&mut self, ty: &Ty, t: &Tm) -> Option<(Ty, Tm)> {
         match ty {
             Ty::Array { elem, len } => Some(((**elem).clone(), self.k.len_of(self.st, len))),
@@ -1872,9 +1896,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     let fv = self.fresh(&s)?;
-                    s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
-                    inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
-                    ws.push((rp.clone(), var(self.st, &fv)));
+                    let new = var(self.st, &fv);
+                    if let Some((array, last, fits)) = self.whole_array(&s, place)? {
+                        // the array gets a fresh value, and the callee's
+                        // final slice is that array's elements
+                        s = s.add_logic([(fv.clone(), k.snap(self.st, &array))]);
+                        let RProj::Range(lo, hi) = &last else {
+                            unreachable!("a range")
+                        };
+                        let part = k.range(self.st, &array, &new, lo, hi, fits);
+                        inst = inst.bind(x, v).bind(&final_name(x), part);
+                        let mut whole = rp.clone();
+                        whole.path.pop();
+                        ws.push((whole, new));
+                    } else {
+                        s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
+                        inst = inst.bind(x, v).bind(&final_name(x), new);
+                        ws.push((rp.clone(), new));
+                    }
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
                 }
