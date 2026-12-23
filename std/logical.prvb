@@ -598,7 +598,8 @@ logic fn transfer_index(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(
     next
 }
 
-logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat| p(n + 1))) -> @(
+// A property of zero and of every successor holds of every number.
+pub logic fn index_cases(p: Nat -> Prop, i: Nat, z: @(p(0)), s: @(forall |n: Nat| p(n + 1))) -> @(
     p(i)
 ) {
     if decide!(i === 0) {
@@ -977,7 +978,7 @@ pub logic fn view_length<T: Logical + Copy>(
 
 use std::logical::False as Impossible;
 
-logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
+pub logic fn drop_zero<X: Logical + Copy>(xs: List<X>) -> @(drop_list(0, xs) === xs) {
     match xs {
         List::Nil => _,
         List::Cons(_x, _s) => _,
@@ -1026,6 +1027,42 @@ pub logic fn take_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
             ),
         ),
     }
+}
+
+// What is left from an index is the element there and what is left after it.
+pub logic fn drop_next<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(
+    forall |h: @(i < length(xs))|
+        drop_list(i, xs) === List::Cons(read_at(xs, i, h), drop_list(i + 1, xs))
+) {
+    match xs {
+        List::Nil => |_h| {
+            let z: @(length(xs) === 0) = _;
+            let no: @(False) = _;
+            _
+        },
+        List::Cons(x, rest) => index_cases(
+            |j: Nat| forall |h: @(j < length(List::Cons(x, rest)))|
+                drop_list(j, List::Cons(x, rest))
+                    === List::Cons(
+                        read_at(List::Cons(x, rest), j, h),
+                        drop_list(j + 1, List::Cons(x, rest)),
+                    ),
+            i,
+            |_h| cons_same(x, rest),
+            |k, _h| {
+                let l: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+                let lower: @(k < length(rest)) = _;
+                drop_next(rest, k)(lower)
+            },
+        ),
+    }
+}
+
+logic fn cons_same<X: Logical + Copy>(x: X, rest: List<X>) -> @(
+    List::Cons(x, rest) === List::Cons(x, drop_list(0, rest))
+) {
+    rewrite drop_list(0, rest) => rest by drop_zero(rest);
+    _
 }
 
 pub logic fn drop_index<X: Logical + Copy>(xs: List<X>, i: Nat) -> @(

@@ -8,6 +8,16 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
+use std::num::{
+    self,
+    IntErrorKind,
+    Magnitude,
+    Signed,
+    unsigned_value,
+    signed_value,
+    above,
+    outside,
+};
 use std::logical::{
     TotalOrder,
     pow,
@@ -19,6 +29,8 @@ use std::logical::{
     widen,
     integer_bits,
     ModelOf,
+    subst,
+    trans,
 };
 use std::ops::{
     Assurance,
@@ -1007,3 +1019,181 @@ impl ProductItem for {T} {
         if overflow { None } else { Some(product) }
     }
 }
+
+// Numbers from text (`std::num`). A text is read as a 64-bit number, and
+// for the 128-bit types as a 128-bit one, never past the greatest value of
+// the type asked for.
+#wide
+impl {T} {
+    // The number `Magnitude` reads a value as is the value.
+    logic fn same_size(v: Nat) -> @(<{T} as Magnitude>::size(v) === v) {
+        prove!(<{T} as Magnitude>::size(v) === unfold!(<{T} as Magnitude>::size(v)))
+    }
+
+    // A number that fits is its own remainder.
+    logic fn below(n: Nat, r: Nat, e: @(r === n % pow(2, {W})), h: @(n < pow(2, {W}))) -> @(r === n) { _ }
+}
+
+impl Magnitude for {T} {
+    logic fn size(v: Nat) -> Nat { v }
+
+    fn small(n: u32) -> (r: Self) needs(@(n <= 36)) gives(@(Self::size(r) === n)) {
+        let r = n as {T};
+        let _size: @(Self::size(r) === r) = {T}::same_size(r);
+        r
+    }
+
+    fn with_digit(self, radix: Self, d: Self, most: Self) -> (r: Option<Self>)
+        gives(@(match r {
+            Some(v) => Self::size(v) === Self::size(self) * Self::size(radix) + Self::size(d)
+                && Self::size(v) <= Self::size(most),
+            None => Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d),
+        }))
+    {
+        let ea: @(Self::size(self) === self) = {T}::same_size(self);
+        let er: @(Self::size(radix) === radix) = {T}::same_size(radix);
+        let ed: @(Self::size(d) === d) = {T}::same_size(d);
+        let em: @(Self::size(most) === most) = {T}::same_size(most);
+        let room: @(most < pow(2, {W})) = _;
+        let (scaled, over) = self.overflowing_mul(radix);
+        if over {
+            let big: @(self * radix >= pow(2, {W})) = _;
+            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
+                num::step_above(em, ea, er, ed, num::refl(self * radix), num::past(model!(most), pow(2, {W}), self * radix, model!(d), room, big));
+            return None;
+        }
+        let scales: @(scaled === self * radix) =
+            {T}::below(self * radix, model!(scaled), _, num::no_carry(self * radix, pow(2, {W}), over, _, _));
+        let (value, carry) = scaled.overflowing_add(d);
+        if carry {
+            let big: @(scaled + d >= pow(2, {W})) = _;
+            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
+                num::step_above(em, ea, er, ed, scales, num::past_all(model!(most), pow(2, {W}), scaled + d, room, big));
+            return None;
+        }
+        let adds: @(value === scaled + d) =
+            {T}::below(scaled + d, model!(value), _, num::no_carry(scaled + d, pow(2, {W}), carry, _, _));
+        if value > most {
+            let high: @(most < value) = _;
+            let _above: @(Self::size(most) < Self::size(self) * Self::size(radix) + Self::size(d)) =
+                num::step_above(em, ea, er, ed, scales, num::less_same(adds, high));
+            return None;
+        }
+        let ev: @(Self::size(value) === value) = {T}::same_size(value);
+        let _exact: @(Self::size(value) === Self::size(self) * Self::size(radix) + Self::size(d)) =
+            num::step_exact(ev, ea, er, ed, scales, adds);
+        Some(value)
+    }
+}
+#end
+#unsigned
+impl {T} {
+    // The number a text of ASCII digits is written for, in base ten. The
+    // digits may follow a `+`.
+    pub fn from_ascii(text: &[u8]) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r {
+            Ok(v) => unsigned_value(text, 10) === Some(v),
+            Err(_) => above(unsigned_value(text, 10), {MAX}),
+        }))
+    {
+        {T}::from_ascii_radix(&text, 10)
+    }
+
+    // The same in another base. The digits above 9 are letters of either
+    // case.
+    pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<{T}, IntErrorKind>)
+        needs(@(2 <= radix && radix <= 36))
+        gives(@(match r {
+            Ok(v) => unsigned_value(text, radix) === Some(v),
+            Err(_) => above(unsigned_value(text, radix), {MAX}),
+        }))
+    {
+        let most = {MAX}{WIDE};
+        let em: @(<{WIDE} as Magnitude>::size(most) === {MAX}) = {WIDE}::same_size(most);
+        match num::unsigned<{WIDE}>(&text, radix, most) {
+            Ok(n) => {
+                let en: @(<{WIDE} as Magnitude>::size(n) === n) = {WIDE}::same_size(n);
+                let _fits: @(n <= {MAX}) = num::size_within(en, em, _);
+                let v = n as {T};
+                let same: @(n === v) = _;
+                let _value: @(unsigned_value(text, radix) === Some(v)) =
+                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
+                Ok(v)
+            }
+            Err(e) => {
+                let _above: @(above(unsigned_value(text, radix), {MAX})) =
+                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
+                Err(e)
+            }
+        }
+    }
+}
+#end
+#signed
+impl {T} {
+    // `-m`. The least `{T}` is not the negation of one, so what is negated
+    // is one less than `m`.
+    fn negated(m: {WIDE}) -> (r: {T}) needs(@(m <= {LOW})) gives(@(r === -m)) {
+        if m == 0 {
+            return 0;
+        }
+        let less = m - 1;
+        let c = less as {T};
+        let _same: @(c === less) = _;
+        let _room: @({MIN} <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
+    }
+
+    // The number a text of ASCII digits is written for, in base ten. The
+    // digits may follow a `+` or a `-`.
+    pub fn from_ascii(text: &[u8]) -> (r: Result<{T}, IntErrorKind>)
+        gives(@(match r {
+            Ok(v) => signed_value(text, 10) === Some(v),
+            Err(_) => outside(signed_value(text, 10), {MIN}, {MAX}),
+        }))
+    {
+        {T}::from_ascii_radix(&text, 10)
+    }
+
+    // The same in another base. The digits above 9 are letters of either
+    // case.
+    pub fn from_ascii_radix(text: &[u8], radix: u32) -> (r: Result<{T}, IntErrorKind>)
+        needs(@(2 <= radix && radix <= 36))
+        gives(@(match r {
+            Ok(v) => signed_value(text, radix) === Some(v),
+            Err(_) => outside(signed_value(text, radix), {MIN}, {MAX}),
+        }))
+    {
+        let least = {LOW}{WIDE};
+        let most = {MAX}{WIDE};
+        let el: @(<{WIDE} as Magnitude>::size(least) === {LOW}) = {WIDE}::same_size(least);
+        let em: @(<{WIDE} as Magnitude>::size(most) === {MAX}) = {WIDE}::same_size(most);
+        let read = num::signed<{WIDE}>(&text, radix, least, most);
+        match read {
+            Ok(Signed::Positive(m)) => {
+                let ev: @(<{WIDE} as Magnitude>::size(m) === m) = {WIDE}::same_size(m);
+                let _fits: @(m <= {MAX}) = num::size_within(ev, em, _);
+                let v = m as {T};
+                let _same: @(v === m) = _;
+                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
+                Ok(v)
+            }
+            Ok(Signed::Negative(m)) => {
+                let ev: @(<{WIDE} as Magnitude>::size(m) === m) = {WIDE}::same_size(m);
+                let _fits: @(m <= {LOW}) = num::size_within(ev, el, _);
+                let v = {T}::negated(m);
+                let _same: @(v === -m) = _;
+                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
+                Ok(v)
+            }
+            Err(e) => {
+                let _outside: @(outside(signed_value(text, radix), {MIN}, {MAX})) =
+                    num::bounds(el, em, _);
+                Err(e)
+            }
+        }
+    }
+}
+#end

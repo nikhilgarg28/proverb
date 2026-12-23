@@ -104,6 +104,7 @@ pub fn integer_for_target(
         match line.trim() {
             "#signed" => keep = signed,
             "#unsigned" => keep = !signed,
+            "#wide" => keep = matches!(name, "u64" | "u128"),
             "#end" => keep = true,
             "#truncate" if keep => {
                 out.push_str(&truncate_impls(name, width, signed, pointer_width))
@@ -143,7 +144,10 @@ pub fn integer_for_target(
                     .replace("{U}", &unsigned_of)
                     .replace("{S}", &signed_of)
                     .replace("{MIN}", &min)
-                    .replace("{MAX}", &max);
+                    .replace("{MAX}", &max)
+                    .replace("{WIDE}", if width == 128 { "u128" } else { "u64" })
+                    .replace("{LOW}", min.trim_start_matches('-'))
+                    .replace("{Name}", &(name[..1].to_uppercase() + &name[1..]));
                 out.push_str(&line);
                 out.push('\n');
             }

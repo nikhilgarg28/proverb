@@ -42,6 +42,9 @@ pub fn combined_primitives(template: &str, little_endian: bool, pointer_width: u
     // The Boolean implementations share the integer imports on every target.
     out.push('\n');
     out.push_str(include_str!("../../../../std/prim-bool.template"));
+    // So do the methods that only bytes have.
+    out.push('\n');
+    out.push_str(include_str!("../../../../std/prim-u8.template"));
     out
 }
 
