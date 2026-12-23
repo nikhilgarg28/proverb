@@ -4479,6 +4479,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// A struct type with a `Drop` implementation.
+    pub fn has_drop_impl(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.drop.is_some()),
+            _ => false,
+        }
+    }
+
     /// A sealed aggregate is visible only inside the declaring module
     /// or a descendant. Compare components so vault2 cannot open vault.
     pub fn destructible(&self, t: &Ty, module: Option<&str>) -> bool {

@@ -1,6 +1,6 @@
 # RFC 0109: A `using` block may use up the permission it holds, if it holds one again at every exit
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/using-permission-back.md
 - **Supersedes:** none
 
@@ -222,7 +222,7 @@ permission. Rust itself has no such permission in the surface language.
 
 ## Unresolved questions
 
-None for the owner beyond acceptance. The questions settled while writing
+None. The questions settled while writing
 are in [the issue](../../issues/using-permission-back.md).
 
 Implementation order: the Lean core rule and its cases, the Rust core with

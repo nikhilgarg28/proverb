@@ -1,8 +1,9 @@
 # May a `using` block use up its permission, if it holds an equal one at every exit?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** lending a stack block to an allocator through `using`; the build of RFC 0109
+- **Status:** closed
+- **Closed by:** RFC 0109, accepted 2026-12-23
+- **Blocks:** lending a stack block to an allocator through `using`
 - **Rules:** `ops.using.deed`, `core.check.enter.pinned`
 
 ## Question
@@ -29,3 +30,6 @@ U2 (b), relied on a rule for joins that does not exist, and that examples
 decided earlier say the opposite. U2 (a) replaced it. It also found places
 that still stated the old rule, and two examples with unrelated errors; all
 are fixed. The text after these fixes has not been reviewed again.
+
+10:28Z: the owner accepted RFC 0109 on a decision card, U2 and U3 included:
+`design/decisions/rfc-0109-accepted.md`.
