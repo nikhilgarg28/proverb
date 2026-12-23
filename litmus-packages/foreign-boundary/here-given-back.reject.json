@@ -1,0 +1,20 @@
+{
+  "question": "Is a trusted declaration rejected that gives a `Here`?",
+  "spec": [
+    "foreign.thread.here"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/thread.h": "#include <stdint.h>\nuint64_t this_thread(void);\n",
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nimport c \"thread.h\" {\n    trusted \"the number of the thread that calls\"\n    fn this_thread() -> (t: ThreadId, id: u64, here: Here<t>);\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `Here` is only lent, with `&`"
+  }
+}

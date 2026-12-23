@@ -337,8 +337,8 @@ It is an error if the type of a parameter lists a root, as
 `f: extern fn(&u32) needs(&Abort)` does, at any depth, that the declaration does not
 borrow. It may list another permission. If the declaration has that in its own `needs`
 block, in that mode or a stronger one, the function may call the pointer. If not, it does
-not call it, but may keep it for an imported function that has the permission. (`tick`
-also names the thread to which the loop is tied, which the import block leaves out,
+not call it, but may keep it for an imported function that has the permission. (The loop
+is tied to a thread, which only `timer_start` has to name, for its callback,
 `foreign.thread.object`.)
 
 ```proverb
@@ -347,9 +347,10 @@ import c "loop.h" {
     pub struct timer<id: Nat>;
 
     trusted "keeps ctx, and calls due with it and the timer from loop_run"
-    fn timer_start<id: Nat, C>(t: &timer<id>, ctx: Box<C>,
-                               due: extern fn(&mut C, &timer<id>) needs(&mut Timers<id>))
-        needs(&mut Timers<id>);
+    fn timer_start<id: Nat, t: ThreadId, C>(
+        of: &timer<id, t>, ctx: Box<C>,
+        due: extern fn(&mut C, &timer<id, t>) needs(&mut Timers<id>, &Here<t>),
+    ) needs(&mut Timers<id>, &Here<t>);
     trusted "the timer is not due any more"
     fn timer_stop<id: Nat>(t: &timer<id>) needs(&mut Timers<id>);
     trusted "calls what is due, one after the other"
@@ -393,8 +394,9 @@ Each thread has one `Here`, for a `t` that no other thread has while the program
 What is entered from outside checked code borrows it: `main`, a test entry and a defined
 `extern fn` may have a logical parameter `t: ThreadId` and the entry `&Here<t>` in the
 `needs` block. `t` is then the thread that runs the call. A `Here` comes to exist in no
-other way, so it is only ever lent, with `&`. To ask for one by value or with `&mut` is an
-error.
+other way, so it is only ever lent, with `&`. A parameter, a result or an entry of a
+`needs` or `gives` block that has one by value or with `&mut` is an error, in a trusted
+declaration too.
 
 ```proverb
 use std::ffi::Own;
@@ -419,14 +421,23 @@ r[types.class.send]
 `Send` is the class of types whose values and loans may be used on every thread. Every
 type has it but `Here<t>`, a type with a part that lacks it, which is a field, a payload, a
 component or an element, and the type of a closure that captures a value without it, also
-by borrow. The compiler works this out, and no declaration states it.
+by borrow. The compiler works this out for each instantiation, and no declaration states
+it. `Snap<T>` and `ModelOf<T>` have it for every `T`.
 
-A type parameter, an associated type, a hidden type of a trait value and the `Self` of a
-trait have `Send` unless they are marked `?Send`, as in `T: ?Send`, `type Needs: ?Send` and
-`trait Fungible: ?Send`. Only a marked one can stand for a type without `Send`, and a
-marked one counts as such a type. The standard library marks `Self` in `Fungible`, the
-parameters of `Snap` and `ModelOf`, and the associated types that say which permissions a
-closure, an iterator, an index or a scope needs.
+A type parameter, an associated type and the `Self` of a trait have `Send` unless they are
+marked `?Send`, as in `T: ?Send`, `type Needs: ?Send` and `trait Fungible: ?Send`. Only a
+marked one can stand for a type without `Send`, and a marked one counts as such a type.
+Beside the mark, a bound or a supertrait whose own `Self` is not marked is an error. A
+hidden type of a trait value has no mark and always has `Send`.
+
+A parameter of a closure type, such as `f: |u32|`, takes any closure and counts as lacking
+`Send`. A permission that a closure borrows when it is called (`fn.closure.move.needs`) is
+part of its `Needs` and not a capture.
+
+The standard library marks the parameters of `Snap` and `ModelOf`, the associated types
+that say which permissions a closure, an iterator, an index or an allocator needs, and
+`Self` in `Fungible`, in `Model` and in the traits through which closure parameters are
+called.
 
 r[foreign.thread.other]
 An imported function may call Proverb functions on other threads, with what it was given
@@ -474,8 +485,17 @@ parameter does one of two things:
   thread.
 - It lists none, and leaves the arguments out. Then it gets a last logical parameter of
   the type `ThreadId`, which has no name, as the argument of each such type. `&Here<..>`
-  of it is added as the last entry of the function's `needs` block, and of that of each
-  function pointer type in its signature.
+  of it is added as the last entry of the function's `needs` block.
+
+Nothing is added to a function pointer type, since a library may call a callback on a
+thread of its own. A declaration whose callback runs on the thread of the object lists
+that thread and says so.
+
+A struct that is not a foreign object may do the first of the two as well, and has to if
+one of its fields is a function pointer that needs a `Here`. A foreign object may list a
+`ThreadId` only if it is `trusted`. Each `ThreadId` that an imported function lists occurs
+in the type of a parameter, outside every function pointer type, or in the `Here` that the
+function borrows. Otherwise the caller could choose any thread for it.
 
 ```proverb
 import c "loop.h" {
@@ -754,16 +774,15 @@ without a visibility. In `syntax.type`, the function pointer type becomes
 
 where `needs` is allowed only after `extern fn`. In `syntax.item`, `struct` may have
 `trusted string` before it, after the visibility, as `fn` may (`foreign.thread.object`).
-`?Send` may stand wherever `?Discard` may, and in the list of bounds after the name of a
-trait (`types.class.send`).
+`?Send` may stand wherever `?Discard` may, but not in the bound of a binder of `Any`, and
+in the list of bounds after the name of a trait (`types.class.send`).
 
 `mod.std.builtin`: `Send` joins the names declared in `std::marker`, and `Here` and
 `ThreadId` are declared in `std::thread`. `mod.prelude`: `Send` joins the names of
 `std::marker`. `core.check.generic`: "Its Copy and Discard guarantees" becomes "Its Copy,
-Discard and Send guarantees". `gen.any.type` and `core.any.type` name `?Send` beside
-`?Discard` in what makes two bounds the same. `gen.any.class` gains "It is `Send` unless its
-bound includes `?Send`", and in `gen.any.construct` and `core.any.construct` a witness is
-also `Send` unless the bound has `?Send`.
+Discard and Send guarantees". In `gen.any.construct` and `core.any.construct`, each type
+witness also has `Send`. `elab.capture.environment` declares `Shared: ?Discard + ?Send` and
+`Excl: ?Discard + ?Send`.
 
 `trust.abi`: "Every input and result type qualifies as an extern type under the
 rules below (unit is allowed only as a void result)" becomes "Every parameter and

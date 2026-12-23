@@ -143,5 +143,11 @@ the hidden type of a trait value could be a `Here`. It also showed that nothing 
 to do if a `Ref` cannot stand for a loan of a `Here`. So a `Here` is only lent with `&`,
 and only it lacks the class. The owner asked whether `Move` is not the same as `Send`
 (19:54Z). It is, but for which types lack it, so the class is now called `Send`. What is
-left is in the RFC's "What does not fit yet". The answers to this review were checked by
-their author only.
+left is in the RFC's "What does not fit yet".
+
+A third fresh review read the class in this form. It found no checked program that breaks
+it, and reported 10 findings on declarations and clarity. Two let a declaration promise a
+`Here` that its author never thought of: the compiler added one to each callback, and a
+thread could be named in a callback alone. Both are refused now. Closure parameters, the
+model of a permission and structs with callbacks got the rules they lacked, and a hidden
+type of a trait value needs no mark. These answers were checked by their author only.
