@@ -1,8 +1,7 @@
 {
   "question": "May a logic fn be the strategy without a closure around it?",
   "spec": [
-    "logic.prove.strategy",
-    "logic.prove.procedure"
+    "logic.prove.strategy"
   ],
   "rfc": "0101",
   "entry": "app",

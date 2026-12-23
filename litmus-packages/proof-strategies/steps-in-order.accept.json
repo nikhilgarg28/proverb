@@ -3,8 +3,8 @@
   "spec": [
     "logic.prove.strategy",
     "logic.strategy.steps",
-    "logic.strategy.package",
-    "mod.signature",
+    "logic.strategy.crate",
+    "mod.check",
     "logic.prove",
     "logic.hole.narrow",
     "logic.unfold.scope",

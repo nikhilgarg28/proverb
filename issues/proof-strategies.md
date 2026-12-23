@@ -3,26 +3,27 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
-- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.grind`, `logic.strategy.run`, `logic.strategy.package`, `logic.strategy.erase`, `logic.prove`, `logic.prove.procedure`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.match.exhaustive`, `mod.signature`, `syntax.lex.names`, `syntax.lex.contextual`
+- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.grind`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `syntax.lex.names`, `syntax.lex.contextual`, `logic.prove.procedure`
 
 ## Question
 
 [RFC 0101](../design/rfcs/0101-proof-strategies.md) proposes that a proof
 strategy is a `logic fn` from a goal to a proof or nothing. The owner has
-chosen S1 to S10 as recommended, and S11 is open. The first four and S10 shape
-the public interface, so changing them later breaks people's strategies.
+chosen S1 to S10, the recommended option each time, and S11 is open. The first
+four and S10 shape the public interface, so changing them later breaks people's
+strategies.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
-| S1 | What marks a strategy after `by`? | (a) its type, `Goal -> Option<Proof>`: `prove!(P) by \|g: Goal\| g.linear()`; (b) a word: `prove!(P) by strategy g => g.linear()`; (c) an attribute on the fn, which then gets the goal by itself: `prove!(P) by step(names)` | (a): no new word, and nothing else has that type |
+| S1 | What marks a strategy after `by`? `compute` and `linear` are strategies too | (a) its type, `Goal -> Option<Proof>`: `prove!(P) by \|g: Goal\| g.linear()`; (b) a word: `prove!(P) by strategy g => g.linear()`; (c) an attribute on the fn, which then gets the goal by itself: `prove!(P) by step(names)` | (a): no new word, and nothing else has that type |
 | S2 | How does a proof ask for "whatever is due here"? | (a) `prove!(_) by ..`, as `assume!(_)` does; (b) the strategy stands where the proof is due, `let h: @(P) = \|g: Goal\| ..`; (c) the proposition is always written | (a) |
 | S3 | How much of `Goal` and `Proof` is public? | (a) their fields are private: steps make them, `g.want()` and `g.facts()` read a goal; (b) all fields and forms are public, as in the spike | (a): the compiler can change them, and a wrong proof can only come from a bug in a step. The cost: a strategy can do only what some step does |
 | S4 | May a strategy look inside a proposition? | (a) yes, by `match` on `Term`, with an arm for the forms not listed; (b) no, `Term` is closed and only steps look; (c) yes, and the list of forms never changes | (a) |
 | S5 | Where may definitions and lemmas be named? | (a) only at the proof, with `names!(..)`, and passed on as a parameter; (b) in any strategy, so that one can bring its own lemmas | (a): the proof shows all it depends on, and (b) can be added later |
 | S6 | Is the large search `grind` one of the steps? | (a) yes, with its order left open; (b) no | (a): 24 of the spike's 60 proofs use it |
 | S7 | What does a strategy return? | (a) `Option<Proof>`; the compiler's error shows the goal that the last step was left with; (b) `Result<Proof, Stuck>`, so that a strategy can write the message | (a) |
-| S8 | May a package run a strategy of another? | (a) yes: a package's signature holds the bodies of its logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only | (a): one rule for std and everyone else, and no proof depends on such a body. The cost: larger signatures, and a new version of a package may find fewer proofs |
-| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `trivial`, `linear`, `grind`, `unfold`, `simplify`, `simplify_facts`, `rewrite_all`; (b) only `trivial`, `linear` and `grind`, as in the spike; (c) as few as possible, `grind` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
+| S8 | May a crate run a strategy of another? | (a) yes: a crate's signature holds the bodies of its public logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only; (d) those that their author marks `open` (RFC 0063), with the bodies kept beside the signature | (b) now, and (d) once `open logic fn` is accepted. With (a), a change to a private helper would recheck every crate that uses the first one |
+| S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `trivial`, `compute`, `linear`, `grind`, `unfold`, `simplify`, `simplify_facts`, `rewrite_all`; (b) only `trivial`, `compute`, `linear` and `grind`; (c) as few as possible, `grind` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
 | S10 | What are the steps called? | (a) as in Lean, except `linear`, `or_else`, `rewrite_all`, and `simplify` and `simplify_facts` in full; (b) plain words, as in the spike: `simplify`, `auto`, `open`, `cases`, `both`, `given`, `known` | (a): people and models know these names. The cost: `unfold` stops being a keyword, `rewrite` is taken so that step is `rw`, and a step is not always the same as its namesake |
 | S11 | Accept RFC 0101? | accept; reject | accept, once S1 to S10 are chosen |
 
@@ -58,3 +59,21 @@ Of that text the owner said: "Everything else about your proposal is okay -
 except maybe we should keep calling it simplify - all our names are
 imperatives." S1 to S10 are therefore chosen as recommended, and what Lean
 calls `simp` is `simplify` here. S11 stays open until the text has had its last review.
+
+The owner then asked to go through the choices one at a time, with examples and
+alternatives. The answers:
+
+- S1 (a). "Wait what's the difference between procedure and strategy? Aren't
+  they both they same". They are, so `compute` and `linear` become ordinary
+  strategies of std, and "procedure" goes. A strategy with more inputs than the
+  goal is called in a closure. A logic fn that returns a strategy, for
+  `by step(names!(..))`, was offered and left out.
+- S2 (a), S3 (a) "for now", S4 (a), S5 (a), S7 (a).
+- S6 (a), after asking how Lean copes with a new version that finds fewer proofs.
+  A file of found proofs, kept with the source and readable by later versions, is
+  left to another RFC.
+- S8. "Doesn't this have consequences for compilation pipeline too? Because this
+  makes cross crate compillation depend on lots of potentially internal code?" It
+  does, and the recommendation changed from (a) to (d). The owner: "Yes we can take
+  d but until that rfc lands we can stick with a more restrictive option say b".
+- S9 (a).

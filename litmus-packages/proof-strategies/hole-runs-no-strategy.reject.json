@@ -1,8 +1,7 @@
 {
   "question": "Does `_` leave alone a goal that only a strategy proves?",
   "spec": [
-    "logic.hole.narrow",
-    "logic.prove.procedure"
+    "logic.hole.narrow"
   ],
   "rfc": "0101",
   "entry": "app",

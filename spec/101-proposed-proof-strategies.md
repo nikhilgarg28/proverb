@@ -3,23 +3,30 @@
 **Every rule in this chapter is proposed by
 [RFC 0101](../design/rfcs/0101-proof-strategies.md), a draft. None is
 accepted or implemented.** If it is accepted, these rules join chapter 5
-after `logic.prove.procedure`, and the amendments at the end are made. The
+after `logic.prove`, and the amendments at the end are made. The
 rules follow the options that the owner chose on
 [proof-strategies](../issues/proof-strategies.md).
 
 ## Asking for a strategy
 
 r[logic.prove.strategy]
-`prove!(P) by s`, where `s` is a function value from `Goal` to
-`Option<Proof>`, runs `s` on the goal `P` when the declaration is checked.
-When `s` returns `Some(p)`, the compiler builds the proof that `p` describes,
-the kernel checks it as it checks any proof, and it is the proof of `P`. When
-`s` returns `None`, or `p` describes no proof of `P`, the program is rejected,
-at `s`. `s` is an ordinary logical value: a closure whose parameter is written
-`g: Goal`, or a logic fn of that type. Its type alone marks it: a proof is
-never a value of this type. A closure that is a strategy stands directly after
-the `by` of a `prove!`. In any other proof slot (`ops.by`) the `prove!` is in
-parentheses.
+What follows `by` is a proof or a **strategy**: a function value from `Goal` to
+`Option<Proof>`. Its type alone tells which, since a proof is never a value of
+this type. `by s`, for a strategy `s`, runs `s` on the goal due there when the
+declaration is checked. When `s` returns `Some(p)`, the compiler builds the
+proof that `p` describes, the kernel checks it as it checks any proof, and it is
+the proof. When `s` returns `None`, or `p` describes no proof of the goal, the
+program is rejected, at `s`. No strategy is trusted.
+
+`s` is an ordinary logical value: a logic fn of that type, or a closure whose
+parameter is written `g: Goal`. This holds wherever a proof follows `by`: after
+`prove!`, after an operation (`ops.by`) and after a rewrite
+(`logic.rewrite.by`). In the last two a closure is in parentheses, since a
+postfix expression stands there.
+
+`compute` and `linear` are strategies of `std::proof` that the compiler runs
+(`logic.strategy.steps`), and the prelude has both names. Like any prelude name,
+they give way to a declaration of the module with the same name.
 
 ```proverb
 logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {
@@ -29,14 +36,16 @@ logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {
 logic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }
 logic fn weaker(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(a <= b) by arithmetic }
 
-let i = a + b by (prove!(_) by |g: Goal| fits(g, names!(bound)));
+let i = a + b by linear;
+let j = a + b by arithmetic;
+let k = a + b by (|g: Goal| fits(g, names!(bound)));
 ```
 
 r[logic.prove.due]
 `prove!(_) by e` means `prove!(P) by e`, where `@(P)` is the expected type at
 the expression, as for `assume!(_)` (`trust.assume.local`). `P` is what a hole
-at that place would have to prove, after each active `rewrite`. `e` is a proof,
-a procedure or a strategy. Where the expected type is not that of a proof, or
+at that place would have to prove, after each active `rewrite`. `e` is a proof
+or a strategy. Where the expected type is not that of a proof, or
 there is none, as in a statement or a `let` with no type, the error is that no
 proof is due here. `prove!(_)` without `by`, and `prove!(_) by _`, ask for
 nothing more than `_` and are errors that say to write `_`.
@@ -117,7 +126,8 @@ or do not fit the form of the goal:
 | Step | What it does |
 |---|---|
 | `g.trivial()` | Proves a goal that is known (`logic.hole.fact`), or an equation whose sides are the same after evaluation |
-| `g.linear()` | The procedure `linear` (`logic.hole.linear`), with the facts of `g` |
+| `g.compute()` | Evaluates the goal, and proves it when the result is `True` |
+| `g.linear()` | Linear arithmetic (`logic.hole.linear`), with the facts of `g` |
 | `g.grind(names)` | The search of `logic.strategy.grind` |
 | `g.split(yes: Try, no: Try)` | Proves the goal where the condition of its first `if` holds, by `yes`, and where it does not, by `no`. An `if` in the condition of another comes before it; otherwise the first is the outermost, then the leftmost |
 | `g.by_cases(c: Term, yes: Try, no: Try)` | The same for the condition `c`, of type `bool` |
@@ -152,10 +162,11 @@ The first match is the outermost, then the leftmost. A rewrite replaces every
 occurrence of the equation's left side.
 
 `std::proof` declares some of these without a body, and the compiler runs them:
-they are its **built-in steps**. `trivial`, `linear`, `grind`, `unfold`,
-`simplify`, `simplify_facts` and `rewrite_all` are built in, and so are the
-parts that match, rewrite or decide. A step that takes a strategy has a body. A built-in
-step is a logic fn without a body, so nothing can be proved about what it
+they are its **built-in steps**. `trivial`, `compute`, `linear`, `grind`,
+`unfold`, `simplify`, `simplify_facts` and `rewrite_all` are built in, and so are
+the parts that match, rewrite or decide. A step that takes a strategy has a
+body. `linear` and `compute` are also fns, `linear(g)` and `compute(g)`, so that
+each can follow `by`. A built-in step is a logic fn without a body, so nothing can be proved about what it
 returns. It needs no `trusted`: its result type has a value for any arguments,
 and the kernel checks the proof that a run ends with.
 
@@ -182,15 +193,18 @@ the time. A run past the limit is an error that says so. The limit is one
 number for every strategy of a compiler. The count does not depend on the
 machine or its load, so a compiler gives one answer everywhere.
 
-r[logic.strategy.package]
-Running a strategy reads the bodies of the logic fns it calls. The signature
-of a package (`mod.signature`) therefore holds the bodies of its public logic
-fns and of the logic fns they call. They are there to be run: `unfold!` and
-`names!` may open no more than before (`logic.unfold.dependencies`), so the
-proof found depends on none of them. A declaration that runs a strategy is
-checked again when a body that the run read changes, and only then. Running a
-logic fn that has no body, such as a trusted one, is an error at the strategy,
-unless it is a built-in step.
+r[logic.strategy.crate]
+Running a strategy reads the bodies of the logic fns it calls. They are those
+of the crate being checked and of std. A run that reaches a logic fn of any
+other crate is an error at the strategy, which names that fn and its crate; so is
+one that reaches a logic fn without a body, such as a trusted one, unless it is a
+built-in step.
+
+A body is read to be run: `unfold!` and `names!` may open no more than before
+(`logic.unfold.dependencies`), so the proof found depends on none of these
+bodies. They are no part of a signature (`mod.signature`). A declaration that
+runs a strategy records the bodies the run read, and is checked again when one of
+them changes. Only such a declaration waits for a body.
 
 r[logic.strategy.erase]
 Nothing of a strategy is in the checked declaration. It holds the proof, a term
@@ -199,21 +213,23 @@ that calls no strategy, which may be stored as any found proof is
 
 ## Amended rules
 
-`logic.prove`: after "name one procedure instead of a proof", it says: "`by`
-a strategy runs it (`logic.prove.strategy`). `prove!(_) by e` takes the
-proposition from its place (`logic.prove.due`)."
+`logic.prove`: "`by compute` and `by linear` name one procedure instead of a
+proof" becomes "`by` a strategy, such as `compute` or `linear`, runs it
+(`logic.prove.strategy`). `prove!(_) by e` takes the proposition from its place
+(`logic.prove.due`)".
 
-`logic.prove.procedure`: after "The procedures are `compute` and `linear`", it
-says: "A strategy (`logic.prove.strategy`) is a procedure that is written in
-Proverb."
+`logic.prove.procedure` is replaced by `logic.prove.strategy`. Chapters 5 and 37
+say "strategy" where they say "procedure".
 
-`logic.hole.narrow`: "The list of procedures is closed" becomes "The list of
-procedures that a hole tries is closed", and "never instantiates a quantifier"
-becomes "never instantiates a quantifier, and never runs a strategy".
+`logic.hole.narrow`: "The list of procedures is closed" becomes "Of the
+strategies, a hole runs `compute` and `linear` and no other".
 
-`ops.by`: after the list of what `p` is, it says: "A
-strategy is none of these, since its value is no proof. One is asked for in
-parentheses, `e by (prove!(_) by s)`."
+`ops.by`: the first form of `p` has a value that is "a proof or a strategy", and
+the third, "`compute` or `linear`, to name one procedure", goes, since the first
+covers it. `logic.rewrite.by` changes in the same way.
+
+`ops.by.operands`: "a named procedure is allowed there" becomes "a strategy is
+allowed there".
 
 `logic.unfold.scope`: "a goal is proved through a body only where
 `unfold!` names it" becomes "a goal is proved through a body only where
@@ -225,12 +241,13 @@ folds an application that no written `unfold!` names" gains "or `names!`".
 `logic.unfold.dependencies`: a definition in `names!` records what an
 `unfold!` of it does. After "no opening authorizes importing an external
 compilation unit's bodies for checking", it says: "Running a strategy reads
-bodies across packages and opens none (`logic.strategy.package`)."
+bodies of std and opens none (`logic.strategy.crate`)."
 
-`mod.check` and `mod.signature`: "Ordinary calls to unchanged signatures remain
-signature-only" gains "; a declaration that runs a strategy also depends on the
-bodies the run read". The signature of a crate gains the bodies of
-`logic.strategy.package`.
+`mod.check`: "Ordinary calls to unchanged signatures remain signature-only"
+gains "; a declaration that runs a strategy also depends on the bodies the run
+read (`logic.strategy.crate`)".
+
+`mod.prelude`: the table gains the row "`compute`, `linear` | `std::proof`".
 
 `ops.match.exhaustive`: after its list of types, it says: "A `match` on
 `std::proof::Term` covers it only with `_` or a binding, since the type has
@@ -246,4 +263,4 @@ means what it does now, and elsewhere `unfold` is an ordinary name, as
 `builtin.syntax` gains the form `names!(...)`, and the table of
 `syntax.expr.builtin` gains the row "`names!` | paths to logic fns, up to 32"
 and reads "one proposition, then optionally `by` and a proof; or `_`, then `by`
-and a proof, a procedure or a strategy" for `prove!`.
+and a proof or a strategy" for `prove!`.

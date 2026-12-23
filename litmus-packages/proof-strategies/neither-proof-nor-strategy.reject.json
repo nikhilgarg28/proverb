@@ -1,0 +1,17 @@
+{
+  "question": "Is a fn that is neither a proof nor a strategy rejected after `by`?",
+  "spec": [
+    "logic.prove.strategy",
+    "mod.prelude"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn compute(n: Nat) -> @(n === n) { _ }\n\nlogic fn sum() -> @(2 + 5 === 7) { prove!(2 + 5 === 7) by compute }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected a proof or a strategy after `by`"
+  }
+}

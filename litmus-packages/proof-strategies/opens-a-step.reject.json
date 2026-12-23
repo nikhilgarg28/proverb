@@ -1,9 +1,9 @@
 {
-  "question": "Is a body of another package, which a strategy may run, still closed to `unfold!`?",
+  "question": "Is the body of a step of std, which a strategy may run, still closed to `unfold!`?",
   "spec": [
-    "logic.strategy.package",
+    "logic.strategy.crate",
     "logic.unfold.dependencies",
-    "mod.signature"
+    "mod.check"
   ],
   "rfc": "0101",
   "entry": "app",

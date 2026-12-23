@@ -1,8 +1,8 @@
 {
-  "question": "May a proof run a strategy of a dependency, with a definition of its own?",
+  "question": "Is a strategy of another crate, which is not std, rejected?",
   "spec": [
-    "logic.strategy.package",
-    "mod.signature"
+    "logic.strategy.crate",
+    "mod.check"
   ],
   "rfc": "0101",
   "entry": "app",
@@ -10,7 +10,11 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nsteps = { path = \"../steps\" }\n",
     "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {\n    prove!(_) by |g: Goal| steps::unfold_and_split(g, names!(max))\n}\n",
     "steps/Proverb.toml": "manifest-version = 1\n[package]\nname = \"steps\"\nversion = \"0.1.0\"\n",
-    "steps/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof};\n\n/// Opens the names, then splits on the first `if`.\npub logic fn unfold_and_split(g: Goal, names: List<Name>) -> Option<Proof> {\n    finish(g.unfold(names))\n}\n\nlogic fn finish(g: Goal) -> Option<Proof> {\n    g.split(|yes| yes.linear(), |no| no.linear())\n}\n\npub logic fn largest(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n"
+    "steps/src/lib.prvb": "use std::logical::List;\nuse std::proof::{Goal, Name, Proof};\n\n/// Opens the names, then splits on the first `if`.\npub logic fn unfold_and_split(g: Goal, names: List<Name>) -> Option<Proof> {\n    g.unfold(names).split(|yes| yes.linear(), |no| no.linear())\n}\n\npub logic fn largest(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`unfold_and_split` is in another crate"
   },
   "unparsed": {
     "steps/src/lib.prvb": "`unfold` is a keyword until RFC 0101 is built"
