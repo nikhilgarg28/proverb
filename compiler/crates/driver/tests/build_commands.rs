@@ -8248,6 +8248,113 @@ fn main() -> u32 {
     }
 }
 
+/// A package declares its own scopes, with its own key and permission, and
+/// another package enters them: directly, in a tuple, in generic functions,
+/// and in a block left early.
+#[test]
+fn a_package_enters_scopes_another_declares_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("src")).unwrap();
+    fs::create_dir_all(w.0.join("gate/src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\ngate = { path = \"gate\" }\n",
+    );
+    w.write("gate/Proverb.toml", "[package]\nname = \"gate\"\n");
+    w.write(
+        "gate/src/lib.prvb",
+        r#"
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+use std::marker::{Copy, Logical, Phantom};
+use std::perm::Fungible;
+
+/// Names one visit of a gate.
+#[derive(Logical, Copy)]
+pub struct Visit { pub n: Nat }
+
+/// Held while a gate is open.
+#[derive(Phantom, !Discard)]
+pub struct Pass<v: Visit> { _s: () }
+impl<v: Visit> Fungible for Pass<v> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+/// Counts its visitors.
+pub struct Gate { pub inside: u32, pub visits: u32 }
+impl ScopeMut for Gate {
+    type Key = Visit;
+    type Inside<v: Visit> = u32;
+    type Held<v: Visit> = Pass<v>;
+    logic fn entered<v: Visit>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.visits }
+    fn enter(&mut self) -> (v: Visit, x: u32) gives(Pass<v>, @(x === self.visits)) {
+        let was = self.visits;
+        self.inside = self.inside.wrapping_add(1u32);
+        self.visits = was.wrapping_add(1u32);
+        let v = Visit { n: 3 };
+        let pass: Pass<v> = Pass { _s: () };
+        (v, was) # (pass, _)
+    }
+    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>) {
+        let Pass { _s } = pass;
+        self.inside = self.inside.wrapping_sub(1u32);
+    }
+}
+/// Can be called only while a gate is open.
+pub fn admit<v: Visit>(n: u32) -> u32 needs(_pass: &Pass<v>) { n.wrapping_mul(10u32) }
+
+/// A value read inside a scope.
+pub struct Cell { pub v: u32 }
+impl Scope for Cell {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(h: ()) { }
+}
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+use gate::{admit, Cell, Gate};
+use std::lifetime::{Scope, ScopeMut};
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn both(t: &(Cell, Cell)) -> (r: u32) gives(@(r === t.1.v)) { using t as (_a, b) { b } }
+fn early(g: &mut Gate, stop: bool) -> u32 {
+    using g as x { if stop { return x; } }
+    100u32
+}
+fn main() -> u32 {
+    let mut g = Gate { inside: 0u32, visits: 0u32 };
+    let a = using<v> &mut g as x { admit<v>(x.wrapping_add(1u32)) };   // 10
+    let b = within_mut(&mut g, 5u32);                                  // 5
+    let c = early(&mut g, true);                                       // 2
+    let t = (Cell { v: 1u32 }, Cell { v: 7u32 });
+    let d = both(&t).wrapping_add(within(&t, 4u32));                   // 11
+    let e = using (&mut g, t.0) as (x, y) { x.wrapping_add(y) };       // 3 + 1
+    // every visit left again, and there were four
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e)
+        .wrapping_add(g.inside.wrapping_mul(50u32)).wrapping_add(g.visits)
+        .wrapping_add(6u32)
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Explicit entry still checks the handle method’s Copy bound.
 #[test]
 fn explicit_lending_requires_copy_for_get() {

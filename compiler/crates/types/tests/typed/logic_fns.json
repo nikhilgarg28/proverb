@@ -783,7 +783,7 @@
                   "role": "runtime",
                   "kind": {
                     "use": {
-                      "mode": "move",
+                      "mode": "copy",
                       "place": {
                         "node": 216,
                         "ty": 1,
@@ -811,7 +811,7 @@
                       "role": "runtime",
                       "kind": {
                         "use": {
-                          "mode": "move",
+                          "mode": "copy",
                           "place": {
                             "node": 224,
                             "ty": 1,
@@ -1183,7 +1183,7 @@
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "move",
+              "mode": "copy",
               "place": {
                 "node": 420,
                 "ty": 0,
