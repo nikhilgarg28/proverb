@@ -1,0 +1,17 @@
+{
+  "question": "Does a hole leave a chain of three equations to the programmer?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.eq.use"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\n\nlogic fn chain(a: List<Nat>, b: List<Nat>, c: List<Nat>, d: List<Nat>, h: @(a === b), k: @(b === c), g: @(c === d)) -> @(a === d) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}
