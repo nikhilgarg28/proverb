@@ -5,7 +5,7 @@ a proof, so that people compose their own from small steps, with no new kind
 of function? What does that cost in compile time next to `auto!`, which is
 all Rust?
 
-**Answer.** Yes. The library here is 314 lines of Proverb, and the compiler
+**Answer.** Yes. The library here is 311 lines of Proverb, and the compiler
 runs it. All 60 proofs of `spikes/auto-strategy` check with it. In 36 of them
 the whole search is written in Proverb; the others call `auto`. The resolver
 takes 0.2 s longer than with `auto!`, plus 0.3 s to check the library, which
