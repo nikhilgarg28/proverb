@@ -1,0 +1,49 @@
+//~ exit 42
+// What a function writes through one borrow shows in the caller's place and
+// nowhere else: not in another field, another element, or a copy made before
+// the call.
+#[derive(Copy)]
+struct Pair { a: u32, b: u32 }
+
+fn swap_into(old: Pair, new: &mut Pair, count: &mut u32) -> u32 {
+    new.a = old.b;
+    count = count.wrapping_add(1);
+    new.b = old.a;
+    count = count.wrapping_add(1);
+    new.a ^ new.b
+}
+
+fn add_first(from: &[u32; 3], to: &mut [u32; 3]) -> u32 {
+    let mut i = 0usize;
+    while i < 3 {
+        to[i] = from[0].wrapping_add(from[i]);
+        i = i + 1;
+    }
+    from[0]
+}
+
+fn same(x: &Pair, y: &Pair) -> u32 { x.a.wrapping_add(y.b) }
+
+fn put<T: Copy>(old: T, place: &mut T, count: &mut u32) -> T {
+    let before = place;
+    place = old;
+    count = count.wrapping_add(1);
+    before
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1, b: 2 };
+    let old = p;
+    let mut n = 0u32;
+    if swap_into(old, &mut p, &mut n) != 3 { return 1; }
+    if p.a != 2 || p.b != 1 || old.a != 1 || n != 2 { return 2; }
+    if same(&p, &p) != 3 { return 3; }
+    let was = put<Pair>(old, &mut p, &mut n);
+    if was.a != 2 || p.a != 1 || n != 3 { return 4; }
+    if put<u32>(7, &mut p.a, &mut p.b) != 1 || p.a != 7 || p.b != 3 { return 5; }
+    let from = [5u32, 6, 7];
+    let mut to = [0u32; 3];
+    if add_first(&from, &mut to) != 5 { return 6; }
+    if to[0] != 10 || to[1] != 11 || to[2] != 12 { return 7; }
+    42
+}
