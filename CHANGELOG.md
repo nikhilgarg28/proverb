@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### Equal snapshots give equal models (RFC 0110, proposed)
+### Equal snapshots give equal models (RFC 0110, accepted, being built)
 
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
   Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.

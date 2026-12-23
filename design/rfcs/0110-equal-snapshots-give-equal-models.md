@@ -1,6 +1,6 @@
 # RFC 0110: Equal snapshots give equal models
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/equal-snapshots-equal-models.md
 - **Supersedes:** none
 
@@ -8,7 +8,8 @@
 
 When a fact says that two values have equal snapshots, `_` knows that they
 have equal models. This adds one sentence to `logic.hole.fact`. It adds no
-rule and no trust. A trial of the compiler runs this RFC's examples with the
+rule and no trust. The owner accepted it on 2026-12-23
+([record](../decisions/equal-snapshots-give-equal-models.md)). A trial of the compiler runs this RFC's examples with the
 outcomes given here; the compiler on `main` rejects the accepted ones.
 
 ## Motivation
@@ -132,8 +133,7 @@ only the model function is used, and only forward from a fact.
 
 ## Unresolved questions
 
-None blocks the rule. Whether to accept it is
-[the decision issue](../../issues/equal-snapshots-equal-models.md). The build
+None. The build
 exists as a trial on the branch `claude/snapshot-model-facts`: about 270 lines
 of the proof search, without its tests yet. After it, the second equation can
 be dropped from the contracts of `std::slice` and `std::array`.

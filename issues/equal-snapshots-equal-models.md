@@ -1,7 +1,8 @@
 # Does a hole know that equal snapshots have equal models?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0110 (PR #503)
 - **Blocks:** contracts in `std::slice` and `std::array` (PR #472) that promise only a snapshot
 - **Rules:** `logic.hole.fact`
 
@@ -23,3 +24,7 @@ proposes?
 
 The owner asked in the project thread "Build std slices and arrays" why the
 compiler does not provide this.
+
+### 2026-12-23, RFC 0110 accepted
+
+The owner chose option 1 on a decision card at 09:59Z.
