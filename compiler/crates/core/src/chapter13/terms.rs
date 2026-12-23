@@ -1297,6 +1297,12 @@ pub fn terms_in_json(v: &serde_json::Value, out: &mut Vec<Tm>) {
     }
 }
 
+/// Every term of the exported chapter 13 corpus, for tests.
+#[cfg(test)]
+pub(crate) fn corpus_terms_for_tests() -> Vec<Tm> {
+    tests::corpus_terms()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1327,8 +1333,7 @@ mod tests {
         );
     }
 
-    /// Every term of the exported chapter 13 corpus.
-    pub(crate) fn corpus_terms() -> Vec<Tm> {
+    pub(super) fn corpus_terms() -> Vec<Tm> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../litmus-chapter13");
         let mut out = vec![];
         let mut paths: Vec<_> = std::fs::read_dir(dir)

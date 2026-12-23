@@ -12,15 +12,16 @@
 //! `issues/core-relations-readings.md`).
 
 use super::context::RProj;
+use super::lower::{Memo, Scope, lower_id, lower_ty_id};
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Program, Shape, StructDecl, Tm, Ty,
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term};
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Inductive, Term, stored};
 use crate::runtime_model;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -168,14 +169,14 @@ fn embed_named_id(st: &mut Store, t: Tm, names: &[String]) -> Tm {
     )
 }
 
-pub(super) fn kc(name: &str, levels: &[u32]) -> Term {
+pub(crate) fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
         levels: levels.to_vec(),
     }
 }
 
-pub(super) fn kapps(f: Term, xs: impl IntoIterator<Item = Term>) -> Term {
+pub(crate) fn kapps(f: Term, xs: impl IntoIterator<Item = Term>) -> Term {
     xs.into_iter().fold(f, |f, a| Term::App {
         r#fn: Box::new(f),
         arg: Box::new(a),
@@ -4423,7 +4424,7 @@ impl<'p> Kernel<'p> {
     /// represent, such as a value of a type that contains itself. Such a
     /// variable is not bound, and nothing about it can be proved.
     pub fn mentions_unrepresented(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> bool {
-        let names = self.under(st, l, |_, names, _, _| Ok(names.to_vec()));
+        let names = self.under(st, l, |scope, _, _| Ok(scope.names.to_vec()));
         names.is_ok_and(|names| {
             t.any_var(st, &|x| {
                 l.iter().any(|(y, _)| y == x) && !names.iter().any(|y| y == x)
@@ -4433,18 +4434,14 @@ impl<'p> Kernel<'p> {
 
     /// Run `f` with the proof kernel's kept telescope set to the scope's
     /// context then `l`, lowered (`Kernel.telescope`): `f` is given that
-    /// context and the names bound, to lower its terms under. The prefix
+    /// context and the names bound, to lower its terms under, and what was
+    /// lowered there before. The prefix
     /// shared with the last context is neither lowered nor checked again.
     fn under<T>(
         &self,
         st: &mut Store,
         l: &[(String, LogicalTy)],
-        f: impl FnOnce(
-            &[(String, LogicalTy)],
-            &[String],
-            &mut Ids,
-            &mut CheckedLogicEnv,
-        ) -> Result<T, String>,
+        f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         let inds = &self.program.inductives;
         let scope = self.scope_context(st);
@@ -4465,6 +4462,14 @@ impl<'p> Kernel<'p> {
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         // the tables of the telescopes `wanted` shares
         tele.ids.truncate(p + 1);
+        if !proverb_store::terms::grown(&tele.lineage, &lineage) {
+            // what the store's new lineage keeps of the old keeps its id
+            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            for ids in &mut tele.ids {
+                ids.taken.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
+                ids.memo = Memo::default();
+            }
+        }
         tele.lineage = lineage;
         tele.full.truncate(p);
         tele.before.truncate(p);
@@ -4474,16 +4479,19 @@ impl<'p> Kernel<'p> {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
-            let scope = super::lower::Scope {
+            let scope = Scope {
                 inds,
                 l: &tele.full,
                 names: &tele.names,
             };
-            if let Ok(t) = super::lower::lower_type_id(st, &scope, a) {
+            let before = tele.full.len() - 1;
+            if tele.ids.len() <= before {
+                tele.ids.resize_with(before + 1, Ids::default);
+            }
+            let memo = &mut tele.ids[before].memo;
+            if let Ok(t) = lower_ty_id(st, &scope, memo, a) {
                 let value = match a {
-                    LogicalTy::Defined { value, .. } => {
-                        super::lower::lower_id(st, &scope, *value).ok()
-                    }
+                    LogicalTy::Defined { value, .. } => lower_id(st, &scope, memo, *value).ok(),
                     _ => None,
                 };
                 tele.names.push(x.clone());
@@ -4500,7 +4508,12 @@ impl<'p> Kernel<'p> {
             if tele.ids.len() <= at {
                 tele.ids.resize_with(at + 1, Ids::default);
             }
-            f(&tele.full, &tele.names, &mut tele.ids[at], env)
+            let scope = Scope {
+                inds,
+                l: &tele.full,
+                names: &tele.names,
+            };
+            f(&scope, &mut tele.ids[at], env)
         });
         if bad {
             // forget the context: the kernel kept only part of it
@@ -4521,9 +4534,9 @@ impl<'p> Kernel<'p> {
         st: &mut Store,
         l: &[(String, LogicalTy)],
     ) -> Option<(String, String)> {
-        self.under(st, l, |_, _, _, _| Ok(())).err()?;
+        self.under(st, l, |_, _, _| Ok(())).err()?;
         (0..l.len()).find_map(|i| {
-            self.under(st, &l[..=i], |_, _, _, _| Ok(()))
+            self.under(st, &l[..=i], |_, _, _| Ok(()))
                 .err()
                 .map(|why| (l[i].0.clone(), why))
         })
@@ -4537,13 +4550,9 @@ impl<'p> Kernel<'p> {
         t: &Tm,
         a: &LogicalTy,
     ) -> Result<(), String> {
-        let inds = &self.program.inductives;
-        self.under(st, l, |l, names, ids, env| {
-            let term = interned(ids, env, inds, l, names, *t)?;
-            let ty = match a {
-                LogicalTy::Ty { r#type } => interned(ids, env, inds, l, names, *r#type)?,
-                _ => taken_type(env, inds, l, names, a)?,
-            };
+        self.under(st, l, |scope, ids, env| {
+            let term = interned(ids, env, scope, *t)?;
+            let ty = interned_ty(ids, env, scope, a)?;
             env.check_ids_here(term, ty)
         })
     }
@@ -4558,13 +4567,9 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
         b: &LogicalTy,
     ) -> Result<(), String> {
-        let inds = &self.program.inductives;
-        self.under(st, l, |l, names, ids, env| {
-            let mut id = |a: &LogicalTy| match a {
-                LogicalTy::Ty { r#type } => interned(ids, env, inds, l, names, *r#type),
-                _ => taken_type(env, inds, l, names, a),
-            };
-            let (a, b) = (id(a)?, id(b)?);
+        self.under(st, l, |scope, ids, env| {
+            let a = interned_ty(ids, env, scope, a)?;
+            let b = interned_ty(ids, env, scope, b)?;
             if env.equal_types_here(a, b)? {
                 Ok(())
             } else {
@@ -4618,14 +4623,13 @@ impl<'p> Kernel<'p> {
         if let Some(i) = candidates.iter().position(|u| *u == t) {
             return Some(i);
         }
-        let inds = &self.program.inductives;
-        self.under(st, l, |l, names, ids, env| {
-            let t = interned(ids, env, inds, l, names, *t)?;
+        self.under(st, l, |scope, ids, env| {
+            let t = interned(ids, env, scope, *t)?;
             // a candidate the kernel does not represent is left out, by index
             let (index, us): (Vec<usize>, Vec<_>) = candidates
                 .iter()
                 .enumerate()
-                .filter_map(|(i, u)| Some((i, interned(ids, env, inds, l, names, **u).ok()?)))
+                .filter_map(|(i, u)| Some((i, interned(ids, env, scope, **u).ok()?)))
                 .unzip();
             Ok(env.first_equal_ids_here(t, &us)?.map(|j| index[j]))
         })
@@ -4637,10 +4641,9 @@ impl<'p> Kernel<'p> {
         if t == u {
             return true;
         }
-        let inds = &self.program.inductives;
-        self.under(st, l, |l, names, ids, env| {
-            let t = interned(ids, env, inds, l, names, *t)?;
-            let u = interned(ids, env, inds, l, names, *u)?;
+        self.under(st, l, |scope, ids, env| {
+            let t = interned(ids, env, scope, *t)?;
+            let u = interned(ids, env, scope, *u)?;
             env.equal_ids_here(t, u)
         })
         .unwrap_or(false)
@@ -4651,12 +4654,11 @@ impl<'p> Kernel<'p> {
     /// represent it or it is already in that form. A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, ids, env| {
-                let lowered = interned(ids, env, inds, l, names, *t)?;
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
                 let w = env.whnf_opaque_id_here(lowered)?;
-                Ok(((w != lowered).then_some(w), names.to_vec()))
+                Ok(((w != lowered).then_some(w), scope.names.to_vec()))
             })
             .ok()?;
         Some(embed_named_id(st, w?.into(), &names))
@@ -4668,11 +4670,10 @@ impl<'p> Kernel<'p> {
     /// not represent it. A proof-search convenience: it states a term the
     /// way the facts in scope state it.
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
-        let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, ids, env| {
-                let lowered = interned(ids, env, inds, l, names, *t)?;
-                Ok((lowered, names.to_vec()))
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
+                Ok((lowered, scope.names.to_vec()))
             })
             .ok()?;
         Some(embed_named_id(st, w.into(), &names))
@@ -4696,12 +4697,11 @@ impl<'p> Kernel<'p> {
         t: &Tm,
         name: &str,
     ) -> Option<Tm> {
-        let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, ids, env| {
-                let lowered = interned(ids, env, inds, l, names, *t)?;
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
                 let w = env.whnf_unfolding_id_here(lowered, name)?;
-                Ok((w, names.to_vec()))
+                Ok((w, scope.names.to_vec()))
             })
             .ok()?;
         Some(embed_named_id(st, w.into(), &names))
@@ -4709,26 +4709,25 @@ impl<'p> Kernel<'p> {
 
     /// The type `A` of `t` under `l`, and the universe `A` is in
     /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
+    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
+        let (a, w, names) = self
+            .under(st, l, |scope, ids, env| {
+                let lowered = interned(ids, env, scope, *t)?;
+                let (a, w) = env.infer_sort_id_here(lowered)?;
+                Ok((a, w, scope.names.to_vec()))
+            })
+            .ok()?;
+        Some((embed_named_id(st, a.into(), &names), w))
+    }
+
     /// `t` as the kernel spells it, snapshot types as their runtime models.
     pub fn lowered(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> Option<Tm> {
-        let inds = &self.program.inductives;
         let (a, names) = self
-            .under(st, l, |l, names, _, env| {
-                Ok((taken(env, inds, l, names, t)?, names.to_vec()))
+            .under(st, l, |scope, ids, env| {
+                Ok((interned(ids, env, scope, t)?, scope.names.to_vec()))
             })
             .ok()?;
         Some(embed_named_id(st, a.into(), &names))
-    }
-
-    pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
-        let inds = &self.program.inductives;
-        let r = self.under(st, l, |l, names, _, env| {
-            let lowered = taken(env, inds, l, names, *t)?;
-            let (a, w) = env.infer_sort_here(lowered)?;
-            Ok((a, w, names.to_vec()))
-        });
-        let (a, w, names) = r.ok()?;
-        Some((embed_named_id(st, a.into(), &names), w))
     }
 
     /// `w`, a value of the type `motive` states with `z := a`, cast along
@@ -4748,7 +4747,6 @@ impl<'p> Kernel<'p> {
         motive: &LogicalTy,
         w: Tm,
     ) -> Result<Tm, String> {
-        let inds = &self.program.inductives;
         let zv = mk::var(st, z);
         let at_z = {
             let e = c(st, "Eq", &[w_univ]);
@@ -4759,23 +4757,26 @@ impl<'p> Kernel<'p> {
         let mut inner = l.to_vec();
         inner.push((z.to_string(), LogicalTy::Ty { r#type: a_ty }));
         inner.push((hz.to_string(), LogicalTy::Ty { r#type: at_z }));
-        let (body, u) = self.under(st, &inner, |l, names, _, env| {
-            let body = taken_type(env, inds, l, names, motive)?;
-            let u = env.sort_here(body)?;
-            Ok((body, u))
+        let (body, u) = self.under(st, &inner, |scope, ids, env| {
+            let body = interned_ty(ids, env, scope, motive)?;
+            let u = env.sort_id_here(body)?;
+            Ok((Tm::from(body), u))
         })?;
-        let (parts, names) = self.under(st, l, |l, names, _, env| {
-            let mut low = |t: Tm| taken(env, inds, l, names, t).map(Tm::from);
-            let parts = [low(a_ty)?, low(a)?, low(w)?, low(b)?, low(h)?];
-            Ok((parts, names.to_vec()))
+        let ([a_ty, a, b, h, w], names) = self.under(st, l, |scope, ids, env| {
+            let mut low = |t: Tm| interned(ids, env, scope, t).map(Tm::from);
+            let parts = [low(a_ty)?, low(a)?, low(b)?, low(h)?, low(w)?];
+            Ok((parts, scope.names.to_vec()))
         })?;
-        let [a_ty, a, w, b, h] = parts;
         let eq_z = {
-            let (eq, z) = (c(st, "Eq", &[w_univ]), mk::bound(st, 0));
-            let under = [a_ty, a].map(|t| super::terms::shift(st, t, 1));
-            apps(st, eq, under.into_iter().chain([z]))
+            let e = c(st, "Eq", &[w_univ]);
+            let (a_ty, a) = (
+                super::terms::shift(st, a_ty, 1),
+                super::terms::shift(st, a, 1),
+            );
+            let z = mk::bound(st, 0);
+            apps(st, e, [a_ty, a, z])
         };
-        let motive = mk::lam(st, eq_z, body.into());
+        let motive = mk::lam(st, eq_z, body);
         let motive = mk::lam(st, a_ty, motive);
         let rec = c(st, "Eq.rec", &[u, w_univ]);
         let term = apps(st, rec, [a_ty, a, motive, w, b, h]);
@@ -5827,16 +5828,6 @@ impl<'p> Kernel<'p> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Lowering to the kernel
-
-pub(super) fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
-    match names.iter().rev().position(|n| n == x) {
-        Some(i) => Ok(i as u32 + depth),
-        None => Err(format!("no logical variable {x} in scope")),
-    }
-}
-
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
 pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
@@ -5866,57 +5857,44 @@ fn lower_tree(
     names: &[String],
     t: Tm,
 ) -> Result<Term, String> {
-    let scope = super::lower::Scope {
+    let scope = Scope {
         inds,
         l: &[],
         names,
     };
-    let id = super::lower::lower_id(st, &scope, t)?;
-    Ok(crate::proof_kernel::stored::unfold(st, id).expect("lowering leaves kernel terms only"))
+    let id = lower_id(st, &scope, &mut Memo::default(), t)?;
+    Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
 }
 
-/// [`Telescope::ids`].
-type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
+/// The terms lowered under one telescope ([`Telescope::ids`]).
+#[derive(Default)]
+struct Ids {
+    /// By Core id, those the kernel took in.
+    taken: std::collections::HashMap<Tm, Id>,
+    memo: Memo,
+}
 
 /// `t` lowered and interned under the kept telescope, once per telescope.
-fn interned(
-    ids: &mut Ids,
-    env: &mut CheckedLogicEnv,
-    inds: &LayeredVec<Inductive>,
-    l: &[(String, LogicalTy)],
-    names: &[String],
-    t: Tm,
-) -> Result<proverb_store::terms::Id, String> {
-    if let Some(&id) = ids.get(&t) {
+fn interned(ids: &mut Ids, env: &mut CheckedLogicEnv, scope: &Scope, t: Tm) -> Result<Id, String> {
+    if let Some(&id) = ids.taken.get(&t) {
         return Ok(id);
     }
-    let id = taken(env, inds, l, names, t)?;
-    ids.insert(t, id);
+    let id = env.take_here(|st| lower_id(st, scope, &mut ids.memo, t))?;
+    ids.taken.insert(t, id);
     Ok(id)
 }
 
-/// `t` lowered and interned under the kept telescope.
-fn taken(
+/// [`interned`] for a type.
+fn interned_ty(
+    ids: &mut Ids,
     env: &mut CheckedLogicEnv,
-    inds: &LayeredVec<Inductive>,
-    l: &[(String, LogicalTy)],
-    names: &[String],
-    t: Tm,
-) -> Result<proverb_store::terms::Id, String> {
-    let scope = super::lower::Scope { inds, l, names };
-    env.take_here(|st| super::lower::lower_id(st, &scope, t))
-}
-
-/// The type `a`, likewise.
-fn taken_type(
-    env: &mut CheckedLogicEnv,
-    inds: &LayeredVec<Inductive>,
-    l: &[(String, LogicalTy)],
-    names: &[String],
+    scope: &Scope,
     a: &LogicalTy,
-) -> Result<proverb_store::terms::Id, String> {
-    let scope = super::lower::Scope { inds, l, names };
-    env.take_here(|st| super::lower::lower_type_id(st, &scope, a))
+) -> Result<Id, String> {
+    match a {
+        LogicalTy::Ty { r#type } => interned(ids, env, scope, *r#type),
+        _ => env.take_here(|st| lower_ty_id(st, scope, &mut ids.memo, a)),
+    }
 }
 
 /// The record shape of a tuple or a payload: its components named by
@@ -5980,10 +5958,14 @@ mod graph_tests {
     use super::*;
 
     fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
-        let tree = lower_under(st, names, t);
         env.with_store(st, |env| {
-            let got = interned(&mut Ids::new(), env, &LayeredVec::new(), &[], names, t);
-            let expected = tree.and_then(|tree| env.input_here(&tree));
+            let scope = Scope {
+                inds: &LayeredVec::new(),
+                l: &[],
+                names,
+            };
+            let got = interned(&mut Ids::default(), env, &scope, t);
+            let expected = env.take_here(|st| lower_id(st, &scope, &mut Memo::default(), t));
             assert_eq!(got, expected);
         });
     }
@@ -6090,14 +6072,12 @@ mod graph_tests {
             expected = st.app(expected, expected);
         }
         env.with_store(st, |env| {
-            let out = interned(
-                &mut Ids::new(),
-                env,
-                &LayeredVec::new(),
-                &[],
-                &["x".into()],
-                t,
-            );
+            let scope = Scope {
+                inds: &LayeredVec::new(),
+                l: &[],
+                names: &["x".into()],
+            };
+            let out = interned(&mut Ids::default(), env, &scope, t);
             assert_eq!(out, Ok(expected));
         });
     }

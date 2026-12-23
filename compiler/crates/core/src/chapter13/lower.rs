@@ -12,7 +12,7 @@
 //!
 //! [`Info`]: proverb_store::terms::Info
 
-use super::kernel::{model_fn_name, var_index};
+use super::kernel::model_fn_name;
 use super::terms::{ShapeView, Terms, TmId as Tm, View, instantiate, map_free, mk, shift, unshift};
 use super::{LogicalTy, Shape};
 use crate::layered::LayeredVec;
@@ -31,18 +31,50 @@ pub struct Scope<'a> {
     pub names: &'a [String],
 }
 
+/// What is kept between the terms lowered in one scope: each part they
+/// share is lowered once. It says nothing in another scope, nor once the
+/// store has dropped a term it holds.
+#[derive(Default)]
+pub struct Memo {
+    /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
+    /// depth.
+    binders: Vec<(Binder, u32)>,
+    contexts: FxMap<Binder, Ctx>,
+    /// [`Lo::seen`] of a context, by how many binders a part mentions and
+    /// whether it has a variable.
+    seen: FxMap<(Ctx, u32, bool), Ctx>,
+    /// Lowered terms and shapes, by what each sees of its context.
+    parts: FxMap<(Id, Ctx), Tm>,
+    products: FxMap<(Shape, Ctx, At), Rc<Product>>,
+    ctors: FxMap<Tm, Rc<CtorsAt>>,
+    /// The field values an [`At`] reads a shape at.
+    fills: Vec<Rc<Vec<Tm>>>,
+}
+
 /// `t` lowered to a kernel term, in `st`.
-pub fn lower_id(st: &mut Store, scope: &Scope, t: Tm) -> Result<Id, String> {
-    Ok(Lo::new(st, scope).tm(Ctx::OUTSIDE, t)?.0)
+pub fn lower_id(st: &mut Store, scope: &Scope, memo: &mut Memo, t: Tm) -> Result<Id, String> {
+    Ok(Lo { st, scope, memo }.tm(Ctx::OUTSIDE, t)?.0)
 }
 
 /// The type `a` lowered to a kernel term, in `st`.
-pub fn lower_type_id(st: &mut Store, scope: &Scope, a: &LogicalTy) -> Result<Id, String> {
-    Ok(Lo::new(st, scope).ty(a)?.0)
+pub fn lower_ty_id(
+    st: &mut Store,
+    scope: &Scope,
+    memo: &mut Memo,
+    a: &LogicalTy,
+) -> Result<Id, String> {
+    Ok(Lo { st, scope, memo }.ty(a)?.0)
+}
+
+fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
+    match names.iter().rev().position(|n| n == x) {
+        Some(i) => Ok(i as u32 + depth),
+        None => Err(format!("no logical variable {x} in scope")),
+    }
 }
 
 /// The binders a part of the term being lowered is under, by its place in
-/// [`Lo::binders`]: how many, and the snapshot shape of each whose domain
+/// [`Memo::binders`]: how many, and the snapshot shape of each whose domain
 /// is one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Ctx(u32);
@@ -72,7 +104,7 @@ struct At {
 }
 
 /// Values of field binders, outermost first, by their place in
-/// [`Lo::fills`]. They were lowered `out` binders out from here.
+/// [`Memo::fills`]. They were lowered `out` binders out from here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Fill {
     at: u32,
@@ -131,41 +163,15 @@ enum ProductKind {
 struct Lo<'a> {
     st: &'a mut Store,
     scope: &'a Scope<'a>,
-    /// Each context but [`Ctx::OUTSIDE`] by its innermost binder, and its
-    /// depth.
-    binders: Vec<(Binder, u32)>,
-    contexts: FxMap<Binder, Ctx>,
-    /// [`Lo::seen`] of a context, by how many binders a part mentions and
-    /// whether it has a variable.
-    seen: FxMap<(Ctx, u32, bool), Ctx>,
-    /// Lowered terms and shapes, by what each sees of its context.
-    parts: FxMap<(Id, Ctx), Tm>,
-    products: FxMap<(Shape, Ctx, At), Rc<Product>>,
-    ctors: FxMap<Tm, Rc<CtorsAt>>,
-    /// The field values an [`At`] reads a shape at.
-    fills: Vec<Rc<Vec<Tm>>>,
+    memo: &'a mut Memo,
 }
 
-impl<'a> Lo<'a> {
-    fn new(st: &'a mut Store, scope: &'a Scope<'a>) -> Self {
-        Lo {
-            st,
-            scope,
-            binders: vec![],
-            contexts: FxMap::default(),
-            seen: FxMap::default(),
-            parts: FxMap::default(),
-            products: FxMap::default(),
-            ctors: FxMap::default(),
-            fills: vec![],
-        }
-    }
-
+impl Lo<'_> {
     // -- Contexts ---------------------------------------------------------
 
     fn depth(&self, ctx: Ctx) -> u32 {
         match ctx.0.checked_sub(1) {
-            Some(i) => self.binders[i as usize].1,
+            Some(i) => self.memo.binders[i as usize].1,
             None => 0,
         }
     }
@@ -173,12 +179,12 @@ impl<'a> Lo<'a> {
     /// `ctx` under one more binder.
     fn under(&mut self, outer: Ctx, shape: Option<Shape>) -> Ctx {
         let b = Binder { outer, shape };
-        if let Some(&c) = self.contexts.get(&b) {
+        if let Some(&c) = self.memo.contexts.get(&b) {
             return c;
         }
-        self.binders.push((b, self.depth(outer) + 1));
-        let c = Ctx(self.binders.len() as u32);
-        self.contexts.insert(b, c);
+        self.memo.binders.push((b, self.depth(outer) + 1));
+        let c = Ctx(self.memo.binders.len() as u32);
+        self.memo.contexts.insert(b, c);
         c
     }
 
@@ -199,7 +205,7 @@ impl<'a> Lo<'a> {
 
     fn binder(&self, ctx: Ctx) -> Option<Binder> {
         let i = ctx.0.checked_sub(1)?;
-        Some(self.binders[i as usize].0)
+        Some(self.memo.binders[i as usize].0)
     }
 
     /// The binders outside the last `k`.
@@ -227,7 +233,7 @@ impl<'a> Lo<'a> {
             0
         };
         let key = (ctx, mentioned, info.has_var());
-        if let Some(&c) = self.seen.get(&key) {
+        if let Some(&c) = self.memo.seen.get(&key) {
             return c;
         }
         let (mut reach, mut var) = (mentioned, info.has_var());
@@ -249,7 +255,7 @@ impl<'a> Lo<'a> {
         for shape in shapes.into_iter().rev() {
             c = self.under(c, shape);
         }
-        self.seen.insert(key, c);
+        self.memo.seen.insert(key, c);
         c
     }
 
@@ -258,7 +264,7 @@ impl<'a> Lo<'a> {
     fn here(&mut self, k: At, t: Tm, depth: u32) -> Result<Tm, String> {
         let fill = k
             .fill
-            .map(|f| (Rc::clone(&self.fills[f.at as usize]), f.out));
+            .map(|f| (Rc::clone(&self.memo.fills[f.at as usize]), f.out));
         let mut named = false;
         let out = map_free(self.st, t, depth, &mut |st, r, d| {
             if r >= k.under {
@@ -450,7 +456,7 @@ impl<'a> Lo<'a> {
         name: Sym,
         fields: &[(Sym, Shape)],
     ) -> Result<Rc<Product>, String> {
-        if let Some(p) = self.products.get(&(s, ctx, k)) {
+        if let Some(p) = self.memo.products.get(&(s, ctx, k)) {
             return Ok(Rc::clone(p));
         }
         let (tail, unit) = self.marker(name);
@@ -471,7 +477,7 @@ impl<'a> Lo<'a> {
             ProductKind::Telescope(types)
         };
         let p = Rc::new(Product { kind, tail, unit });
-        self.products.insert((s, ctx, k), Rc::clone(&p));
+        self.memo.products.insert((s, ctx, k), Rc::clone(&p));
         Ok(p)
     }
 
@@ -514,7 +520,7 @@ impl<'a> Lo<'a> {
             return self.tm(ctx, r#type);
         }
         let ctx = self.seen(ctx, self.st.info(s.0));
-        if let Some(&t) = self.parts.get(&(s.0, ctx)) {
+        if let Some(&t) = self.memo.parts.get(&(s.0, ctx)) {
             return Ok(t);
         }
         let t = match self.st.shape_view(s) {
@@ -535,7 +541,7 @@ impl<'a> Lo<'a> {
                 }
             }
         };
-        self.parts.insert((s.0, ctx), t);
+        self.memo.parts.insert((s.0, ctx), t);
         Ok(t)
     }
 
@@ -585,11 +591,11 @@ impl<'a> Lo<'a> {
             return Ok(t);
         }
         let ctx = self.seen(ctx, info);
-        if let Some(&r) = self.parts.get(&(t.0, ctx)) {
+        if let Some(&r) = self.memo.parts.get(&(t.0, ctx)) {
             return Ok(r);
         }
         let r = self.lower(ctx, t)?;
-        self.parts.insert((t.0, ctx), r);
+        self.memo.parts.insert((t.0, ctx), r);
         Ok(r)
     }
 
@@ -771,7 +777,7 @@ impl Lo<'_> {
 
     /// The constructors of the inductive type that `r` names.
     fn ctors_at(&mut self, r: Tm) -> Result<Rc<CtorsAt>, String> {
-        if let Some(c) = self.ctors.get(&r) {
+        if let Some(c) = self.memo.ctors.get(&r) {
             return Ok(Rc::clone(c));
         }
         let (head, args) = mk::spine(self.st, r);
@@ -810,7 +816,7 @@ impl Lo<'_> {
             ctors.push((k.name.clone(), fields));
         }
         let c = Rc::new(CtorsAt { ctors, args });
-        self.ctors.insert(r, Rc::clone(&c));
+        self.memo.ctors.insert(r, Rc::clone(&c));
         Ok(c)
     }
 
@@ -1001,7 +1007,7 @@ impl Lo<'_> {
     fn filled(&mut self, k: At, values: &[Tm]) -> At {
         let mut fill = match k.fill {
             Some(f) => {
-                let outer = Rc::clone(&self.fills[f.at as usize]);
+                let outer = Rc::clone(&self.memo.fills[f.at as usize]);
                 outer.iter().map(|&v| shift(self.st, v, f.out)).collect()
             }
             None => vec![],
@@ -1009,10 +1015,10 @@ impl Lo<'_> {
         let unnamed = mk::c(self.st, "PUnit.unit", &[1]);
         fill.resize(k.under as usize, unnamed);
         fill.extend_from_slice(values);
-        self.fills.push(Rc::new(fill));
+        self.memo.fills.push(Rc::new(fill));
         At {
             fill: Some(Fill {
-                at: self.fills.len() as u32 - 1,
+                at: self.memo.fills.len() as u32 - 1,
                 out: 0,
             }),
             ..k.after(values.len())
@@ -1081,13 +1087,15 @@ impl Lo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chapter13::terms::{corpus_terms_for_tests, intern};
 
-    fn alone<'a>(inds: &'a LayeredVec<Inductive>, names: &'a [String]) -> Scope<'a> {
-        Scope {
-            inds,
+    fn alone(st: &mut Store, names: &[String], t: Tm) -> Result<Id, String> {
+        let scope = Scope {
+            inds: &LayeredVec::new(),
             l: &[],
             names,
-        }
+        };
+        lower_id(st, &scope, &mut Memo::default(), t)
     }
 
     /// A variable is the innermost binder of its name, as many binders out
@@ -1118,9 +1126,8 @@ mod tests {
             let pi = mk::pi(st, x1, lam);
             mk::let_e(st, y0, x0, pi)
         };
-        let inds = LayeredVec::new();
-        assert_eq!(lower_id(st, &alone(&inds, &names), named), Ok(lowered.0));
-        assert!(lower_id(st, &alone(&inds, &[]), named).is_err());
+        assert_eq!(alone(st, &names, named), Ok(lowered.0));
+        assert!(alone(st, &[], named).is_err());
     }
 
     /// A struct of two fields of the struct before it, `levels` deep: its
@@ -1166,12 +1173,85 @@ mod tests {
                     names: &names,
                 };
                 let before = st.len();
-                lower_type_id(st, &scope, &l[0].1).unwrap();
-                lower_id(st, &scope, value).unwrap();
+                let memo = &mut Memo::default();
+                lower_ty_id(st, &scope, memo, &l[0].1).unwrap();
+                lower_id(st, &scope, memo, value).unwrap();
                 st.len() - before
             };
             let (small, large) = (made(10), made(40));
             assert!(large < 40 * small, "10 levels {small}, 40 levels {large}");
         }
+    }
+
+    /// One field read under binders of two struct types is a different
+    /// projection under each, though the two reads are one term.
+    #[test]
+    fn a_field_is_read_from_the_shape_of_its_own_binder() {
+        let st = &mut Store::new();
+        let nat = mk::c(st, "Nat", &[]);
+        let nat = mk::scalar(st, nat);
+        let first = mk::record_shape(st, "S", &[("f".into(), nat), ("g".into(), nat)]);
+        let second = mk::record_shape(st, "S", &[("g".into(), nat), ("f".into(), nat)]);
+        let value = mk::bound(st, 0);
+        let read = mk::field(st, value, "f");
+        let [first, second] = [first, second].map(|s| {
+            let ty = mk::shape_ty(st, s);
+            mk::lam(st, ty, read)
+        });
+        let both = mk::app(st, first, second);
+        let (a, b) = (
+            alone(st, &[], first).unwrap(),
+            alone(st, &[], second).unwrap(),
+        );
+        let expected = st.app(a, b);
+        assert_eq!(alone(st, &[], both), Ok(expected));
+        let head = |st: &Store, t| match st.view(t) {
+            proverb_store::terms::View::Lam { body, .. } => match st.view(body) {
+                proverb_store::terms::View::App { arg, .. } => arg,
+                _ => panic!("a projection"),
+            },
+            _ => panic!("a function"),
+        };
+        // the first field of the binder, and the first of what is left of it
+        assert_eq!(head(st, a), value.0);
+        assert_ne!(head(st, b), value.0);
+    }
+
+    /// What is kept from the terms lowered before never changes a term's
+    /// lowering, or why it has none.
+    #[test]
+    fn a_kept_memo_changes_no_lowering() {
+        let st = &mut Store::new();
+        let terms: Vec<Tm> = corpus_terms_for_tests()
+            .iter()
+            .map(|t| intern(st, t).unwrap())
+            .collect();
+        let names = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        for t in &terms {
+            t.any_var(st, &|x| {
+                names.borrow_mut().insert(x.to_string());
+                false
+            });
+        }
+        let names: Vec<String> = names.into_inner().into_iter().collect();
+        let mut memo = Memo::default();
+        let (mut lowered, mut refused) = (0, 0);
+        for &t in &terms {
+            let scope = Scope {
+                inds: &LayeredVec::new(),
+                l: &[],
+                names: &names,
+            };
+            let kept = lower_id(st, &scope, &mut memo, t);
+            match &kept {
+                Ok(id) => {
+                    assert!(!st.info(*id).has_core());
+                    lowered += 1;
+                }
+                Err(_) => refused += 1,
+            }
+            assert_eq!(kept, alone(st, &names, t), "{t:?}");
+        }
+        assert!(lowered > 1000, "lowered {lowered}, refused {refused}");
     }
 }

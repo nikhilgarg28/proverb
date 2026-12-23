@@ -727,6 +727,15 @@ pub struct Layer {
     pub counts: (u32, u32, u32),
 }
 
+/// Whether everything made under the lineage `old` keeps its meaning under
+/// `new`: `old`'s top layer is one of `new`'s, and a store only grows.
+pub fn grown(old: &[Layer], new: &[Layer]) -> bool {
+    old.last().is_some_and(|top| {
+        new.get(old.len() - 1)
+            .is_some_and(|l| l.serial == top.serial)
+    })
+}
+
 /// How many nodes, names and lists made under the lineage `old` keep their
 /// meaning under `new`: those of the layers the two share from the bottom.
 /// What a cache keyed by id holds past these counts names something else.
