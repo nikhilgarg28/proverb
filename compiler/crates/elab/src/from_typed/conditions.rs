@@ -448,7 +448,7 @@ impl Body<'_> {
             let mut entries = vec![];
             let mut enter = |fx: &mut Self, first: bool, p: Option<c::Tm>| {
                 let proof = p.and_then(|p| cond.by_one(fx.st, first, p));
-                fx.enter(&j, depth, carried.as_ref(), proof, &mut entries)
+                fx.enter_join(&j, depth, carried.as_ref(), proof, &mut entries)
             };
             let path = fx.path_w(|fx| {
                 let p = fx.test(first, !on, &mut |fx, p| enter(fx, true, p))?;
@@ -498,7 +498,7 @@ impl Body<'_> {
 
     /// Jump to the join point `j`, made where `depth` locals were in scope,
     /// with the proposition it carries, by `proof` or what the search finds.
-    fn enter(
+    fn enter_join(
         &mut self,
         j: &str,
         depth: usize,
@@ -592,7 +592,7 @@ impl Body<'_> {
             let mut entries = vec![];
             let tests = fx.aside(|fx| {
                 fx.test(cond, on, &mut |fx, p| {
-                    fx.enter(&j, scope.len(), carried.as_ref(), p, &mut entries)
+                    fx.enter_join(&j, scope.len(), carried.as_ref(), p, &mut entries)
                 })
             })?;
             Ok((tests, entries))
