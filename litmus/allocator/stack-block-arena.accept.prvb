@@ -4,7 +4,7 @@
 
 use foundation::mem::{StackBlock};
 use std::alloc::{Allocator, Arena, Global, Raw};
-use std::heap::Heap;
+use std::perm::Heap;
 use std::vec::Vec;
 
 fn fill<A: Allocator>() -> u32 needs(&Heap, &mut A) {

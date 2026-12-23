@@ -5,7 +5,7 @@
 use foundation::mem::StackBlock;
 use std::alloc::{Arena, Raw};
 use std::boxed::Box;
-use std::heap::Heap;
+use std::perm::Heap;
 
 fn main() -> u32 needs(Heap) {
     let mut page = StackBlock<64, 16>::new();

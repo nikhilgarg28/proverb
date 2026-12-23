@@ -2,9 +2,11 @@
 //~ spec: heap.grants
 //~ rfc: 0090
 
-use std::heap::{Grants, split_at, join};
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join, split_at};
 
-fn past<T, a: Loc, n: Nat>(g: Grants<T, a, n, 1>) -> (k: Nat, h: Grants<T, a, k, 1>) {
+fn past<T, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (k: Nat, h: Grants<T, a, k, FULL>) {
     let (b, m, l, r) = split_at(g, n + 1); //~ error[P0312]: cannot prove
     join(l, r)
 }

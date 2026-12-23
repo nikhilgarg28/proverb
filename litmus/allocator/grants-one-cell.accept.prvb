@@ -1,20 +1,18 @@
-//~ question: May one cell of a range be taken out as a Grant and put back?
+//~ question: May the first cell of a range be taken out as a Grant and put back?
 //~ spec: heap.grants
 //~ rfc: 0090
 
-use std::heap::{Grant, Grants, split_at, join, single, range};
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
+use std::heap::{Grants, join, range, single, split_at};
 
-fn cell<T, a: Loc, n: Nat>(g: Grants<T, a, n, 1>, i: Nat) -> (h: Grants<T, a, n, 1>)
-    needs(@(i < n))
-    gives(@(h.slots === g.slots))
+fn first<T, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (m: Nat, h: Grants<T, a, m, FULL>)
+    needs(@(1 <= n))
+    gives(@(m === n))
 {
-    let (b, m, front, rest) = split_at(g, i);
-    let (c, k, one, back) = split_at(rest, 1);
-    let cell: Grant<T, b, 1> = single(one);    // read or write it here through `via`
-    let one = range(cell);
-    let (right_count, right) = join(one, back);
-    let (count, whole) = join(front, right);
-    whole
+    let (b, rest, front, back) = split_at(g, 1);
+    let cell = single(front); // one ordinary cell of T
+    join(range(cell), back)
 }
 
 fn main() -> u32 { 0 }

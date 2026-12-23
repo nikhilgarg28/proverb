@@ -3,7 +3,7 @@
 //~ rfc: 0090
 
 use std::boxed::Box;
-use std::ops::Abort;
+use std::perm::Abort;
 
 fn boxed(x: u32) -> u32 needs(&Abort) {
     let b = Box::new(x); //~ error[P0224]: `Heap`

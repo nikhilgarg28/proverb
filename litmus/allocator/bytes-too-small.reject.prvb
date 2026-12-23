@@ -2,14 +2,16 @@
 //~ spec: heap.bytes
 //~ rfc: 0090
 
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc, layout_align, layout_size};
 use std::heap::{Bytes, Grant, Spent};
 
-fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (Grant<T, a, 1>, Spent<a, n>)
-    needs(@(size_of<T>() <= n && align_of<T>() <= b.align()))
+fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+    needs(@(n <= layout_size<T>() && layout_align<T>() <= b.align()))
 {
     b.into_grant<T>() //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 { 0 }
 
-//~ if-run: when n is less than T's size, a store of the T would write past the block; when greater, from_grant could never give the whole block back
+//~ if-run: a store of the T would write past the block

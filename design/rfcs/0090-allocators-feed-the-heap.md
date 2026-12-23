@@ -16,7 +16,7 @@ recorded for later (`issues/containers-generic-over-corp.md`).
 
 This RFC splits birth in two:
 
-1. **A fresh block belongs to no Corp.** `foundation::mem::Fresh<a, n, al, from>`
+1. **A fresh block belongs to no Corp.** `foundation::corp::Fresh<a, n, al, from>`
    is the right to a live block at `a` that no Corp keeps yet. Any
    module's trusted declaration may give or take one, because it holds no
    Corp's Shares. A static and a local of the current function give one too.
@@ -30,9 +30,9 @@ public interval claim `Bytes<a, n>` and a separate receipt for the
 whole block. An allocator (chapter 9's `Allocator` trait, revised) hands out
 `Raw<a, n>` containing Heap `Bytes` and a receipt naming the allocator
 that takes them back. `Box<T, A>` turns
-whole `Bytes` into a `Grant<T, a, 1>` by an exchange in Heap's books, as
+whole `Bytes` into a `Grant<T, a, FULL>` by an exchange in Heap's books, as
 RFC 0082's `try_alloc` does today. `Vec<T, A>` holds a range of cells,
-`Grants<T, a, n, 1>`, the range permission RFC 0082 left as Q4.
+`Grants<T, a, n, FULL>`, the range permission RFC 0082 left as Q4.
 
 A container stores no allocator (the owner's decision, 2026-12-19). There
 is one `Box<T, A = Global>` and one `Vec<T, A = Global>`. Every call that
@@ -77,7 +77,7 @@ written over `Grant`.
 ### Fresh blocks (`env.fresh`)
 
 ```
-// foundation::mem
+// foundation::corp
 #[derive(Phantom, !Discard)]
 pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> { _seal: () }
 ```
@@ -87,7 +87,8 @@ aligned to `al`, while no Corp keeps it: its bytes are uninitialized and it
 has no ghost record. `from` is the allocator it goes back to. All four are
 part of its type, so no code can change what a `Fresh` claims. It is sealed
 (RFC 0080 `perm.struct`) and linear, so a fresh block is never lost without
-an explicit `leak`. A location includes the allocation's identity, so the
+an explicit `leak`. It is `Fungible`: its type says all there is to know
+of it, so two `Fresh` of one type are equal, and `needs` may name one. A location includes the allocation's identity, so the
 `a` of a new block is new even where its address was used before.
 
 The machine's invariant (`mach.model`) gains one clause: every live block
@@ -97,7 +98,7 @@ size and alignment are the block's.
 `env.fresh`: a trusted declaration in any module may give a `Fresh` in its
 results or `gives`; giving one states that the block is fresh, with the
 size, alignment and origin its type names. A trusted declaration may take
-a `Fresh` by value, and must then name its origin with a constant: that is
+a `Fresh` by value, as a parameter or in `needs`, and must then name its origin with a constant: that is
 the C function's statement of which allocator it returns memory to. No trusted
 declaration takes a `&mut Fresh`. `Fresh` is the only sealed type a
 trusted declaration outside its declaring module may give, and that is
@@ -107,10 +108,11 @@ on it.
 ```
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned, or MAP_FAILED"
-    fn mmap_anon(n: usize) -> Option<(a: Loc, p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>, at: @(p.loc() === a))>
-        needs(@(n > 0));
+    fn mmap_anon(size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>, at: @(p.loc() === a && n === size))>
+        needs(@(size > 0));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat>(p: Ptr<u8>, f: Fresh<a, n, PAGE, MMAP>) needs(@(p.loc() === a));
+    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>) needs(Fresh<a, n, al, MMAP>, @(p.loc() === a));
 }
 ```
 
@@ -187,32 +189,36 @@ releases it keeps it for the whole run.
 ```
 // foundation::corp
 #[derive(Phantom, !Discard)]
-pub struct Born<K: Corp, a: Loc, n: Nat, al: Nat, from: AllocId> { _seal: () }
+pub struct Born<K: ?Discard, a: Loc, n: Nat, al: Nat, from: AllocId> { _seal: () }
 
-trusted #[attr(Erase)]
-pub fn adopt<K: Corp, a: Loc, n: Nat, al: Nat, from: AllocId, x: K::Stake>(
-    at: @(x === K::born(a, n, al)), f: Fresh<a, n, al, from>)
-    -> (born: Born<K, a, n, al, from>, claim: Share<K::Stake, corp_asset<K>(), x>);
+#[attr(Erase)]
+pub trusted "Every Corp keeps its books when a fresh block is born to it"
+fn adopt<S: Charter, K: Corp<Stake = S>>(
+    a: Loc, n: Nat, al: Nat, from: AllocId, x: S, f: Fresh<a, n, al, from>)
+    -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>)
+    needs(@(x === K::born(a.start(), n, al)));
 
-trusted #[attr(Erase)]
-pub fn release<K: Corp, a: Loc, n: Nat, al: Nat, from: AllocId, x: K::Stake>(
-    at: @(x === K::born(a, n, al)), clean: @(clean_on_return<K>(a, x)),
-    born: Born<K, a, n, al, from>, claim: Share<K::Stake, corp_asset<K>(), x>)
-    -> Fresh<a, n, al, from>;
+#[attr(Erase)]
+pub trusted "Every Corp keeps its books when a block's whole born stake retires"
+fn release<S: Charter, K: Corp<Stake = S>, x: S, a: Loc, n: Nat, al: Nat, from: AllocId>(
+    born: Born<K, a, n, al, from>, claim: Holding<S, K, x>) -> Fresh<a, n, al, from>
+    needs(@(x === K::born(a.start(), n, al)), @(clean_on_return<K>(a.start().blk, x)));
 ```
 
-`adopt` tags the block `K`'s and gives the Share at its born stake,
+`Holding<S, K, x>` is the claim to the stake `x` in `K`'s books, and
+`a.start()` is the block's first address, `Addr { blk: a.addr().blk, off: 0 }`.
+`adopt` tags the block `K`'s and gives the Holding of its born stake,
 together with `Born`, a sealed linear record of the block. `release` needs
 both: the record, so that the `Fresh` it gives back is the one that was
-adopted, and the Share with the whole born stake, so that no part of the
-block stays in a live Share.
+adopted, and the Holding of the whole born stake, so that no part of the
+block stays in a live claim.
 
 Both are declared once, in foundation, for every Corp, and any module may
 call them. That is safe because the caller chooses nothing. The stake is
-`K::born(a, n, al)`, which `K`'s own module defines, and the laws that make
+`K::born(a.start(), n, al)`, which `K`'s own module defines, and the laws that make
 an adoption keep the books are obligations of the `Corp` trait, proved once
 in the implementation. A module that adopts a block into a Corp it does not
-own holds a Share at a born stake, and can do with it only what the Corp's
+own holds a claim to a born stake, and can do with it only what the Corp's
 public functions allow. Checking the caller's module would add a rule to
 the compiler and no safety.
 
@@ -222,7 +228,7 @@ untagged block is in no Corp's memory. So `K`'s books hold afterwards by
 `born_ok`, and after a release by `retire_ok`, with `born_live` showing the
 block is live. These laws do not say that the block has no records left, and
 the next Corp to adopt it must find none, so `release` takes a proof of
-`clean_on_return<K>(a, x)`: in every view and frame that the books allow
+`clean_on_return<K>(a.start().blk, x)`: in every view and frame that the books allow
 with that stake, the block at `a` has no records. A Corp that cannot prove
 it cannot use `release`. Releasing clears byte initialization before
 removing the tag.
@@ -276,12 +282,12 @@ impl Heap {
 
 impl<a: Loc, n: Nat> Bytes<a, n> {
     // a cell of T over the whole block: the exchange RFC 0082's try_alloc makes
-    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, 1>, rest: Spent<a, n>)
-        needs(@(size_of<T>() === n && align_of<T>() <= self.align()))
-        gives(@(rest.size() === size_of<T>() && rest.count() === 1),
-              @(!ready(g) && rest.origin() === self.origin() && rest.align() === self.align()));
-    pub fn from_grant<T: ?Discard>(g: Grant<T, a, 1>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
-        needs(@(!ready(g)), @(rest.size() === size_of<T>() && rest.count() === 1))
+    pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)
+        needs(@(layout_size<T>() === n &&layout_align<T>() <= self.align()))
+        gives(@(rest.size() === layout_size<T>() && rest.count() === 1),
+              @(g.slot() === Slot::Uninit && rest.origin() === self.origin() && rest.align() === self.align()));
+    pub fn from_grant<T: ?Discard>(g: Grant<T, a, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(g.slot() === Slot::Uninit), @(rest.size() === layout_size<T>() && rest.count() === 1))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
 }
 ```
@@ -312,7 +318,7 @@ allocation does (D169, `heap.grant`).
 // std::alloc
 #[derive(!Discard)]
 pub struct Raw<a: Loc, n: Nat> {
-    pub ptr: Ptr<u8>, pub at: @(ptr.loc === a),
+    pub ptr: Ptr<u8>, pub at: @(ptr.loc() === a),
     pub bytes: Bytes<a, n>, pub ticket: Receipt<a, n>,
 }
 
@@ -321,9 +327,9 @@ impl<a: Loc, n: Nat> Raw<a, n> {
     pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> Self
         needs(&Heap, Fresh<a, n, al, from>, @(p.loc() === a && n > 0))
         gives(@(result.ticket.direct() && result.ticket.issuer() === from && result.bytes.align() === al));
-    pub fn release<al: Nat, from: AllocId>(self) -> Ptr<u8>
+    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>)
         needs(@(self.ticket.direct() && self.ticket.issuer() === from && self.bytes.align() === al))
-        gives(Fresh<a, n, al, from>);
+        gives(Fresh<a, n, al, from>, @(p.loc() === a));
 }
 
 pub trait Allocator: Fungible {
@@ -452,13 +458,12 @@ impl Allocator for System {
     fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
         needs(&Heap)
     {
-        let (x, ptr, fresh) = aligned_alloc(align, size)?;     // trusted: gives Fresh, origin SYS
-        let (a, n, bytes, ticket) = Heap::adopt(ptr, fresh);
-        Some((a, n, Raw { ptr, at: _, bytes, ticket }))
+        let (a, n, p, f, at) = aligned_alloc(align, size)?; // trusted: gives Fresh<a, n, align, SYS>
+        Some((a, n, Raw::adopt(p)))
     }
     fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) {
-        let (x, fresh) = Heap::release(r.bytes, r.ticket);
-        free(r.ptr, fresh)                                     // trusted: takes Fresh, origin SYS
+        let p = r.release();
+        free(p)                                            // trusted: needs Fresh<a, n, al, SYS>
     }
 }
 
@@ -486,10 +491,10 @@ and the other roots are not, since they are made only by `start`.
 ```
 // std::boxed
 pub struct Box<T: ?Discard, A: Allocator = Global> {
-    ptr: Ptr<T>, a: Loc, at: @(ptr.loc === a),
-    grant: Grant<T, a, 1>, full: @(ready(grant)),
-    n: Nat, sized: @(n === size_of<T>()),
-    rest: Spent<a, n>, carved: @(rest.size() === size_of<T>() && rest.count() === 1),
+    ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
+    grant: Grant<T, a, FULL>, full: @(matches!(grant.slot(), Slot::Init(_))),
+    n: Nat, sized: @(n === layout_size<T>()),
+    rest: Spent<a, n>, carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
     ticket: Receipt<a, n>,
     from: @(ticket.issuer() === A::id()),
     _alloc: PhantomData<A>,
@@ -551,12 +556,12 @@ in place of one `Grant`:
 ```
 // std::vec
 pub struct Vec<T: ?Discard, A: Allocator = Global> {
-    ptr: Ptr<T>, a: Loc, at: @(ptr.loc === a),
+    ptr: Ptr<T>, a: Loc, at: @(ptr.loc() === a),
     cap: usize, len: usize, fits: @(len <= cap),
-    cells: Grants<T, a, cap, 1>,
-    filled: @(forall i: Nat. i < cap ==> (i < len <==> cells.slots[i] is Init)),
-    n: Nat, sized: @(n === cap * size_of<T>()),
-    rest: Spent<a, n>, carved: @(rest.size() === size_of<T>() && rest.count() === cap),
+    cells: Grants<T, a, cap, FULL>,
+    filled: @(forall i: Nat. i < cap ==> (i < len <==> matches!(cells.slots()[i], Slot::Init(_)))),
+    n: Nat, sized: @(n === cap * layout_size<T>()),
+    rest: Spent<a, n>, carved: @(rest.size() === layout_size<T>() && rest.count() === cap),
     ticket: Receipt<a, n>,
     from: @(ticket.issuer() === A::id()),
     _alloc: PhantomData<A>,
@@ -585,21 +590,28 @@ block: `cap` is the largest `usize` and every cell is a zero-sized cell.
 ```
 // std::heap
 #[derive(Phantom, !Discard)]
-pub struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> {
-    pub slots: Snap<Seq<Slot<T>>>, pub count: @(slots.len() === n),
-    ...                                   // private: one Share at stake cells<T>(a, n, f, slots)
+pub struct Grants<T: ?Discard, a: Loc, n: Nat, f: Frac> { .. }   // private: one Holding at the stake of its cells
+impl<T: ?Discard, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
+    pub logic fn slots(self: Snap<Self>) -> List<Snap<Slot<T>>>;
+    pub fn counted(&self) -> @(len(self.slots()) === n);
+
+    // a borrowed cell, without splitting the run (RFC 0107)
+    pub fn get(&self, p: Ptr<T>, i: usize) -> (e: &T);      // cell i is initialized; e is its value
+}
+impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
+    pub fn get_mut(&mut self, p: Ptr<T>, i: usize) -> (e: &mut T);   // and the run follows e
 }
 
 impl<a: Loc, n: Nat> Bytes<a, n> {
     // n bytes as `count` empty cells of T
-    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, 1>, rest: Spent<a, n>)
-        needs(@(count * size_of<T>() === n && align_of<T>() <= self.align()))
-        gives(@(forall i: Nat. i < count ==> g.slots[i] === Slot::Uninit),
-              @(rest.size() === size_of<T>() && rest.count() === count),
+    pub fn into_grants<T: ?Discard>(self, count: Nat) -> (g: Grants<T, a, count, FULL>, rest: Spent<a, n>)
+        needs(@(count * layout_size<T>() === n && layout_align<T>() <= self.align()))
+        gives(@(every_is(g.slots(), snap!(Slot::Uninit))),
+              @(rest.size() === layout_size<T>() && rest.count() === count),
               @(rest.origin() === self.origin() && rest.align() === self.align()));
-    pub fn from_grants<T: ?Discard, m: Nat>(g: Grants<T, a, m, 1>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
-        needs(@(forall i: Nat. i < m ==> g.slots[i] === Slot::Uninit),
-              @(rest.size() === size_of<T>() && rest.count() === m))
+    pub fn from_grants<T: ?Discard, m: Nat>(g: Grants<T, a, m, FULL>, rest: Spent<a, n>) -> (b: Bytes<a, n>)
+        needs(@(every_is(g.slots(), snap!(Slot::Uninit))),
+              @(rest.size() === layout_size<T>() && rest.count() === m))
         gives(@(b.origin() === rest.origin() && b.align() === rest.align()));
     // the first k bytes, and the rest at a.offset + k
     pub fn split_at(self, k: Nat) -> (l: Bytes<a, k>, b: Loc, m: Nat, r: Bytes<b, m>)
@@ -616,45 +628,34 @@ pub fn split_at<T: ?Discard, a: Loc, n: Nat, f: Frac>(g: Grants<T, a, n, f>, k: 
     -> (b: Loc, m: Nat, l: Grants<T, a, k, f>, r: Grants<T, b, m, f>)
     needs(@(k <= n))
     gives(@(b === a.elem<T>(k) && m === n - k
-            && l.slots === g.slots.take(k) && r.slots === g.slots.drop(k)));
+            && l.slots() === take(g.slots(), k) && r.slots() === skip(g.slots(), k)));
 pub fn join<T: ?Discard, a: Loc, n: Nat, b: Loc, m: Nat, f: Frac>(
     l: Grants<T, a, n, f>, r: Grants<T, b, m, f>) -> (k: Nat, g: Grants<T, a, k, f>)
     needs(@(b === a.elem<T>(n)))
-    gives(@(k === n + m && g.slots === l.slots ++ r.slots));
+    gives(@(k === n + m && g.slots() === append(l.slots(), r.slots())));
 // one cell as a range of one, and back
 pub fn single<T: ?Discard, a: Loc, f: Frac>(g: Grants<T, a, 1, f>) -> (c: Grant<T, a, f>)
-    gives(@(c.slot === g.slots[0]));
+    gives(@(g.slots() === List::Cons(c.slot(), List::Nil)));
 pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1, f>)
-    gives(@(g.slots === [c.slot]));
+    gives(@(g.slots() === List::Cons(c.slot(), List::Nil)));
 // halves and whole as for Grant
-
-// a borrowed cell of a range, without splitting it (RFC 0082's `via`)
-impl<T: ?Discard> Ptr<T> {
-    pub fn via_at<a: Loc, n: Nat, f: Frac>(self, g: &Grants<T, a, n, f>, i: usize) -> (e: &T)
-        needs(@(self.loc === a && i < n), r: @(g.slots[i] is Init))
-        gives(@(g.slots[i] === Slot::Init(snap!(e))));
-    pub fn via_at_mut<a: Loc, n: Nat>(self, g: &mut Grants<T, a, n, 1>, i: usize) -> (e: &mut T)
-        needs(@(self.loc === a && i < n), r: @(g.slots[i] is Init))
-        gives(@(g.slots[i] === Slot::Init(snap!(e))),
-              @(final!(g).slots === g.slots.set(i, Slot::Init(snap!(final!(e))))));
-}
 
 // `count` slots moved from one run to another, records with them
 // (typed `move`, `mach.model`)
 pub fn move_cells<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Ptr<T>, dst: Ptr<T>, count: usize,
-    from: Grants<T, a, n, 1>, to: Grants<T, b, n, 1>)
-    -> (emptied: Grants<T, a, n, 1>, filled: Grants<T, b, n, 1>)
-    needs(@(src.loc === a && dst.loc === b && count === n),
-          @(forall i: Nat. i < n ==> matches!(from.slots[i], Slot::Init(_))),
-          @(forall i: Nat. i < n ==> to.slots[i] === Slot::Uninit))
-    gives(@(forall i: Nat. i < n ==> emptied.slots[i] === Slot::Uninit),
-          @(filled.slots === from.slots));
+    from: Grants<T, a, n, FULL>, to: Grants<T, b, n, FULL>)
+    -> (emptied: Grants<T, a, n, FULL>, filled: Grants<T, b, n, FULL>)
+    needs(@(src.loc() === a && dst.loc() === b && count === n),
+          @(all_init(from.slots())),
+          @(every_is(to.slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(emptied.slots(), snap!(Slot::Uninit))),
+          @(filled.slots() === from.slots()));
 
 // a zero-sized block, for a container of a zero-sized T: no allocation
 pub fn nothing(origin: AllocId, align: Nat) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(@(!ticket.direct() && ticket.issuer() === origin), @(p.loc === a && b.origin() === origin && b.align() === align));
+    gives(@(!ticket.direct() && ticket.issuer() === origin), @(p.loc() === a && b.origin() === origin && b.align() === align));
 pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@(n === 0));
 ```
 
@@ -682,7 +683,7 @@ join of the `n` single-cell stakes, so a structural rearrangement is an
 `via` or `via_mut`, then the inverse, and all of that erases.
 
 Cell `i` is at `a.elem<T>(i)`, the machine model's `Loc.elem`
-(offset `a.offset + i * size_of<T>()`, cell `a.cell + i`). The split
+(offset `a.offset + i * layout_size<T>()`, cell `a.cell + i`). The split
 results' address and count are bound by name and tied by a fact, since
 RFC 0080 allows only variables, constants and literals as logical type
 arguments. `Bytes::split_at` keeps the left part's alignment and gives
@@ -709,13 +710,13 @@ carries the Corp too.
 | `mem.stack-block` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/stack-block-in-use.reject.prvb`, `litmus/allocator/stack-block-early-return.reject.prvb` |
 | `static.mut.block` | `litmus/allocator/static-block-arena.accept.prvb`, `litmus/allocator/static-block-other-static.reject.prvb` |
 | `mem.alloc.arena` | `litmus/allocator/stack-block-arena.accept.prvb`, `litmus/allocator/arena-finish-in-use.reject.prvb` |
-| `corp.adopt` | `litmus/allocator/adopt-own-corp.accept.prvb`, `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
+| `corp.adopt` | `litmus/allocator/adopt-any-corp.accept.prvb`, `litmus/allocator/release-partial-stake.reject.prvb` |
 | `env.birth` | `litmus/allocator/fresh-from-any-module.accept.prvb`, `litmus/allocator/birth-share-from-c.reject.prvb` |
-| `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb`, `litmus/allocator/zero-release.reject.prvb`, `litmus/allocator/zero-split.reject.prvb` |
+| `heap.bytes` | `litmus/allocator/bytes-into-grant.accept.prvb`, `litmus/allocator/bytes-too-small.reject.prvb`, `litmus/allocator/bytes-too-large.reject.prvb`, `litmus/allocator/zero-release.reject.prvb`, `litmus/allocator/zero-split.reject.prvb` |
 | `mem.alloc.trait` | `litmus/allocator/mmap-allocator.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.alloc.sys` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/free-to-other-allocator.reject.prvb` |
 | `mem.containers` | `litmus/allocator/box-new-in.accept.prvb`, `litmus/allocator/box-not-allocator.reject.prvb`, `litmus/allocator/box-drop-without-arena.reject.prvb` |
-| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-one.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
+| `heap.grants` | `litmus/allocator/grants-split-join.accept.prvb`, `litmus/allocator/grants-split-past-end.reject.prvb`, `litmus/allocator/grants-one-cell.accept.prvb`, `litmus/allocator/grants-join-not-adjacent.reject.prvb`, `litmus/allocator/move-run.accept.prvb`, `litmus/allocator/move-occupied.reject.prvb`, `litmus/allocator/move-hole.reject.prvb` |
 | `fn.contract.ambient` | `litmus/allocator/global-is-ambient.accept.prvb`, `litmus/allocator/heap-not-ambient.reject.prvb`, `litmus/allocator/ambient-with-private-field.reject.prvb` |
 | `perm.fungible.held` | `litmus/perm-fungible/held-values-law.accept.prvb`, `litmus/perm-fungible/held-values-from-logic.reject.prvb`, `litmus/perm-fungible/held-values-differ.reject.prvb` |
 

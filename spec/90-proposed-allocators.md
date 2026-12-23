@@ -7,10 +7,10 @@ built, `env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
 `mem.alloc.sys` and `mem.containers` keep their current text.
 
 r[env.fresh]
-`foundation::mem::Fresh<a, n, al, from>` is the right to a live block of `n`
+`foundation::corp::Fresh<a, n, al, from>` is the right to a live block of `n`
 bytes at `a`, aligned to `al`, that no Corp keeps: its bytes are
 uninitialized and it has no ghost record. `from` is the allocator it goes
-back to. It is sealed and linear. Every live block is
+back to. It is sealed, linear and `Fungible`. Every live block is
 tagged by exactly one Corp or held by exactly one `Fresh`, whose size and
 alignment are the block's. A trusted declaration in any module may give a
 `Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
@@ -37,10 +37,11 @@ that `Fresh`.
 
 r[corp.adopt]
 `foundation::corp::adopt<K>` takes a `Fresh<a, n, al, from>` and a proof that
-a stake `x` is `K::born(a, n, al)`. It tags the block `K`'s and gives a
-sealed linear record `Born<K, a, n, al, from>` and the Share at
-`corp_asset<K>()` with the stake `x`. `release<K>` takes that record, that
-Share, and a proof of `clean_on_return<K>(a, x)`, and gives the `Fresh`
+a stake `x` is `K::born(a.start(), n, al)`, where `a.start()` is the
+block's first address. It tags the block `K`'s and gives a sealed linear
+record `Born<K, a, n, al, from>` and `Holding<K::Stake, K, x>`, the claim to
+`x` in `K`'s books. `release<K>` takes that record, that claim, and a proof
+of `clean_on_return<K>(a.start().blk, x)`, and gives the `Fresh`
 back: every view and frame accepted with this stake must give a live block
 of the recorded extent and alignment with no records. Release clears byte
 initialization. Each is declared once, for every Corp, and any module may

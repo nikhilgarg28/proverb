@@ -1,16 +1,15 @@
-//~ question: Can a synthetic empty allocation be released to a C allocator?
+//~ question: Can a synthetic empty allocation be given back to the allocator it names?
 //~ spec: heap.bytes
 //~ rfc: 0090
 
-use foundation::mem::Fresh;
-use std::alloc::AllocId;
-use std::heap::{Heap, nothing};
+use std::alloc::{Allocator, Raw, System, is_pow2};
+use std::heap::nothing;
 
-fn fake(origin: AllocId) -> (x: Addr, f: Fresh<x>) {
-    let (a, p, b, ticket) = nothing(origin, 1);
-    Heap::release(b, ticket) //~ error[P0312]: cannot prove
+fn fake(sys: &mut System, align: usize) needs(@(is_pow2(align))) {
+    let (a, ptr, bytes, ticket) = nothing(System::id(), align);
+    sys.free(Raw { ptr, at: _, bytes, ticket, paired: _ }) //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 { 0 }
 
-//~ if-run: a C allocator would receive a pointer it never issued
+//~ if-run: the C allocator would receive a pointer it never issued

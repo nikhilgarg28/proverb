@@ -4,7 +4,7 @@
 
 use std::alloc::{Allocator, System};
 use std::boxed::Box;
-use std::heap::Heap;
+use std::perm::Heap;
 
 fn boxed<A: Allocator>(x: u32) -> u32 needs(&Heap, &mut A) {
     match Box<u32, A>::try_new_in(x) {
@@ -14,7 +14,7 @@ fn boxed<A: Allocator>(x: u32) -> u32 needs(&Heap, &mut A) {
 }
 
 fn main() -> u32 needs(Heap) {
-    let mut sys = System;
+    let mut sys = System {};
     boxed<System>(7)
 }
 

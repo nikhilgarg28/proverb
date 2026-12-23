@@ -4,7 +4,7 @@
 
 use foundation::mem::{StackBlock};
 use std::alloc::{Allocator, Arena, Global, Raw};
-use std::heap::Heap;
+use std::perm::Heap;
 
 fn try_it(stop: bool) -> u32 needs(&Heap) {
     let mut page = StackBlock<64, 16>::new();

@@ -2,6 +2,8 @@
 //~ spec: heap.bytes
 //~ rfc: 0090
 
+use foundation::logical::Nat;
+use foundation::mem::Loc;
 use std::heap::Bytes;
 
 fn duplicate<a: Loc>(b: Bytes<a, 0>) -> (l: Bytes<a, 0>, x: Loc, n: Nat, r: Bytes<x, n>) {

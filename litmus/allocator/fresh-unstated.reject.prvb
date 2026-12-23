@@ -1,12 +1,14 @@
-//~ question: Is a trusted declaration that takes a Fresh block without stating which allocator it returns it to rejected?
+//~ question: Is a trusted declaration that takes a Fresh block of any origin rejected?
 //~ spec: env.fresh
 //~ rfc: 0090
 
-use foundation::mem::Fresh;
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
 
 use "pool.h" {
     trusted "pool_put: returns 64 bytes to the C pool"
-    fn pool_put<a: Addr>(f: Fresh<a>); //~ error[P0290]: origin
+    fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>) //~ error[P0290]: `from`
+        needs(@(p.loc() === a));
 }
 
 fn main() -> u32 { 0 }

@@ -1,11 +1,13 @@
-//~ question: Is joining two ranges that do not meet rejected?
+//~ question: Is joining two ranges that may not meet rejected?
 //~ spec: heap.grants
 //~ rfc: 0090
 
+use foundation::logical::Nat;
+use foundation::mem::{FULL, Loc};
 use std::heap::{Grants, join};
 
-fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, 1>, r: Grants<T, b, m, 1>)
-    -> (k: Nat, g: Grants<T, a, k, 1>)
+fn glue<T, a: Loc, n: Nat, b: Loc, m: Nat>(l: Grants<T, a, n, FULL>, r: Grants<T, b, m, FULL>)
+    -> (k: Nat, g: Grants<T, a, k, FULL>)
 {
     join(l, r) //~ error[P0312]: cannot prove
 }

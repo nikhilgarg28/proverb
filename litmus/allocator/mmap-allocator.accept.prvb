@@ -2,40 +2,49 @@
 //~ spec: mem.alloc.trait
 //~ rfc: 0090
 
-use foundation::mem::Fresh;
-use std::alloc::{Allocator, AllocId, MMAP, Raw};
-use std::heap::Heap;
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical::Nat;
+use foundation::mem::{Loc, aligned};
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Raw, is_pow2};
+use std::perm::Heap;
+
+logic fn mmap() -> AllocId { AllocId::named(1) }
 
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned"
-    fn mmap_anon(n: usize) -> (r: Option<(a: Addr, p: Ptr<u8>, f: Fresh<a>)>)
-        needs(@(n > 0))
-        gives(@(match r {
-            Some((a, p, f)) => p.addr === a && f.size() === n && f.align() === 4096 && f.origin() === MMAP,
-            None => true }));
+    fn mmap_anon(size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, 4096, {mmap()}>, at: @(p.loc() === a && n === size))>
+        needs(@(size > 0));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>) needs(@(p.addr === a && f.origin() === MMAP));
+    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>)
+        needs(Fresh<a, n, al, {mmap()}>, @(p.loc() === a));
 }
 
-pub struct Pages;
+pub struct Pages {}
 
 impl Fungible for Pages {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
 impl Allocator for Pages {
-    logic fn id() -> AllocId { MMAP }
-    fn alloc(&mut self, size: usize, align: usize) -> Option<(a: Loc, n: Nat, r: Raw<a, n>)>
-        needs(&Heap)
+    logic fn id() -> AllocId { mmap() }
+
+    fn alloc(&mut self, size: usize, align: usize)
+        -> Option<(a: Loc, n: Nat, r: Raw<a, n>, h: @(n === size && aligned(a, align)
+            && r.ticket.issuer() === Self::id() && r.bytes.align() >= align))>
+        needs(&Heap, @(size > 0 && is_pow2(align)))
     {
-        if align > 4096 { return None; }    // a page is the most alignment mmap promises
-        let (x, ptr, fresh) = mmap_anon(size)?;
-        let (a, n, bytes, ticket) = Heap::adopt(ptr, fresh);
-        Some((a, n, Raw { ptr, at: _, bytes, ticket }))
+        if align > 4096 { return None; } // a page is the most alignment mmap promises
+        let (a, n, p, f, at) = mmap_anon(size)?;
+        Some((a, n, Raw::adopt(p), _))
     }
-    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>) {
-        let (x, fresh) = Heap::release(r.bytes, r.ticket);
-        munmap(r.ptr, fresh)
+
+    fn free<a: Loc, n: Nat>(&mut self, r: Raw<a, n>)
+        needs(@(n > 0 && r.ticket.issuer() === Self::id()))
+    {
+        let p = r.release();
+        munmap(p)
     }
 }
 

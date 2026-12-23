@@ -3,8 +3,8 @@
 //~ rfc: 0090
 
 use std::boxed::Box;
-use std::heap::Heap;
-use std::ops::Abort;
+use std::perm::Heap;
+use std::perm::Abort;
 
 fn twice(x: u32) -> u32 needs(&Heap, &Abort) {
     let b = Box::new(x);      // needs &mut Global: made at the call

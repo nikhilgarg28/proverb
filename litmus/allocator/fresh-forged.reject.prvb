@@ -2,11 +2,11 @@
 //~ spec: env.fresh
 //~ rfc: 0090
 
-use foundation::mem::Fresh;
-use std::alloc::SYS;
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
 
-fn forge<a: Addr>() -> Fresh<a> {
-    Fresh { size: 64, align: 8, origin: SYS, _seal: () } //~ error[P0204]: `size`
+fn forge<a: Loc>() -> Fresh<a, 64, 8, {AllocId::named(0)}> {
+    Fresh { _seal: () } //~ error[P0204]: `_seal`
 }
 
 fn main() -> u32 { 0 }

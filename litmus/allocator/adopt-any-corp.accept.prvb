@@ -2,19 +2,20 @@
 //~ spec: corp.adopt
 //~ rfc: 0090
 
-use foundation::corp::{Corp, adopt, clean_on_return, release};
+use foundation::corp::{AllocId, Corp, Fresh, adopt, clean_on_return, release};
 use foundation::logical::Nat;
-use foundation::mem::Fresh;
-use foundation::typed::Loc;
-use std::alloc::AllocId;
+use foundation::mem::{Addr, Loc};
+use foundation::perm::Charter;
 
 #[attr(Erase)]
-fn cycle<K: Corp, a: Loc, n: Nat, al: Nat, from: AllocId, x: K::Stake>(
-    at: @(x === K::born(a, n, al)), clean: @(clean_on_return<K>(a, x)), f: Fresh<a, n, al, from>)
-    -> Fresh<a, n, al, from>
+fn cycle<S: Charter, K: Corp<Stake = S>, a: Loc, n: Nat, al: Nat, from: AllocId>(
+    x: S,
+    f: Fresh<a, n, al, from>,
+) -> Fresh<a, n, al, from>
+    needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)), @(clean_on_return<K>(a.addr().blk, x)))
 {
-    let (born, claim) = adopt<K>(at, f);
-    release<K>(at, clean, born, claim)
+    let (born, claim) = adopt<S, K>(a, n, al, from, x, f);
+    release(born, claim)
 }
 
 fn main() -> u32 { 0 }

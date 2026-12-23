@@ -2,23 +2,24 @@
 //~ spec: env.fresh, env.birth
 //~ rfc: 0090
 
-use foundation::mem::Fresh;
-use std::alloc::{AllocId, MMAP};
+use foundation::corp::{AllocId, Fresh};
+use foundation::mem::Loc;
+
+logic fn mmap() -> AllocId { AllocId::named(1) }
 
 use "sys/mman.h" {
     trusted "mmap: n fresh bytes, page aligned"
-    fn mmap_anon(n: usize) -> (r: Option<(a: Addr, p: Ptr<u8>, f: Fresh<a>)>)
-        needs(@(n > 0))
-        gives(@(match r {
-            Some((a, p, f)) => p.addr === a && f.size() === n && f.align() === 4096 && f.origin() === MMAP,
-            None => true }));
+    fn mmap_anon(size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, 4096, {mmap()}>, at: @(p.loc() === a && n === size))>
+        needs(@(size > 0));
     trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Addr>(p: Ptr<u8>, f: Fresh<a>) needs(@(p.addr === a && f.origin() === MMAP));
+    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>)
+        needs(Fresh<a, n, al, {mmap()}>, @(p.loc() === a));
 }
 
 fn main() -> u32 {
     match mmap_anon(4096) {
-        Some((a, p, f)) => { munmap(p, f); 0 }
+        Some((a, n, p, f, at)) => { munmap(p); 0 }
         None => 1,
     }
 }
