@@ -19,10 +19,10 @@ use super::{
     TyParam,
 };
 use crate::layered::LayeredVec;
-use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, Definition, Term, stored};
+use crate::proof_kernel::{AdmissionReuse, Certified, CheckedLogicEnv, Definition, Term, stored};
 use crate::runtime_model;
 use proverb_store::terms::{Id, Store, Sym};
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 /// Type and term arguments for the parameters of a signature.
@@ -1233,6 +1233,40 @@ enum Scalar {
     Char(u32),
 }
 
+/// A kernel whose workers are about to start ([`Kernel::shared`]).
+pub struct Shared<'k, 'p> {
+    program: &'p Program,
+    declarations: std::sync::Arc<Declarations<'p>>,
+    logic: Ref<'k, CheckedLogicEnv>,
+}
+
+impl<'p> Shared<'_, 'p> {
+    /// Makes one worker's kernel, on that worker: the caches it starts
+    /// with are large, so the workers copy them side by side. The
+    /// telescope and the scoped views stay with the worker that owns them.
+    pub fn worker(&self) -> impl FnOnce() -> Kernel<'p> + Send + use<'_, 'p> {
+        let logic: &CheckedLogicEnv = &self.logic;
+        let declarations = self.declarations.clone();
+        let program = self.program;
+        move || Kernel {
+            program,
+            declarations,
+            env: Rc::new(RefCell::new(Ok(logic.fork()))),
+            signature_reads: None,
+            held: Rc::default(),
+            tele: Rc::default(),
+            constants: Rc::default(),
+            scope: vec![],
+        }
+    }
+
+    /// The same as [`Self::worker`], for a worker that admits definitions.
+    pub fn admission(&self) -> impl FnOnce() -> Admission<'p> + Send + use<'_, 'p> {
+        let worker = self.worker();
+        move || Admission(worker())
+    }
+}
+
 /// The logical context of the last judgement the kernel checked, lowered:
 /// the proof kernel keeps its entries checked
 /// ([`CheckedLogicEnv::set_telescope`]), and a judgement under a context
@@ -2424,6 +2458,40 @@ impl<'p> Admission<'p> {
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
     }
+    /// This admission, for workers to each make their own copy of. What a
+    /// copy admits reaches this one through [`Self::certified`].
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        self.0.shared()
+    }
+
+    /// Evidence, for [`Self::admit_certified`] of another copy, that the
+    /// kernel checked the definition `name` here.
+    pub fn certified(&self, name: &str) -> Option<Certified> {
+        self.0.env.borrow().as_ref().ok()?.certified(name)
+    }
+
+    /// Admit a definition another copy of this admission checked, without
+    /// checking it again. It is refused unless every definition it names
+    /// is the same here.
+    pub fn admit_certified(
+        &mut self,
+        st: &mut Store,
+        definition: &Certified,
+    ) -> Result<(), Unadmitted> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| {
+                env.admit_certified(definition)
+                    .map_err(|why| Unadmitted::definition(definition.name(), why, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)
+            }),
+            Err(e) => Err(Unadmitted::definition(
+                definition.name(),
+                e.why.clone(),
+                None,
+            )),
+        }
+    }
+
     /// The logic as admitted so far. Only the kernel can add to it.
     pub fn logic(&self) -> CheckedLogicEnv {
         self.0.fork_logic()
@@ -2535,21 +2603,16 @@ impl<'p> Kernel<'p> {
             .fork()
     }
 
-    /// Fork only after global checks. Construct the non-Send telescope
-    /// and scoped views on the worker that owns them.
-    pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
-        let program = self.program;
-        let declarations = self.declarations.clone();
-        let logic = self.fork_logic();
-        move || Kernel {
-            program,
-            declarations,
-            env: Rc::new(RefCell::new(Ok(logic))),
-            signature_reads: None,
-            held: Rc::default(),
-            tele: Rc::default(),
-            constants: Rc::default(),
-            scope: vec![],
+    /// This kernel, for the workers of a pass to each make their own copy
+    /// of. Call it only after the global checks. Nothing can be admitted
+    /// while it is held.
+    pub fn shared(&self) -> Shared<'_, 'p> {
+        Shared {
+            program: self.program,
+            declarations: self.declarations.clone(),
+            logic: Ref::map(self.env.borrow(), |env| {
+                env.as_ref().expect("admission checked before dispatch")
+            }),
         }
     }
 

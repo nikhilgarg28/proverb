@@ -18,7 +18,7 @@ use crate::intern::FxMap as HashMap;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 /// The rejection of an application whose argument is not of the
@@ -76,6 +76,37 @@ pub enum Term {
     Nat {
         value: String,
     },
+}
+impl Term {
+    /// The names the term mentions.
+    pub fn constants(&self) -> BTreeSet<&str> {
+        fn go<'t>(t: &'t Term, out: &mut BTreeSet<&'t str>) {
+            match t {
+                Term::Constant { name, .. } => {
+                    out.insert(name);
+                }
+                Term::App { r#fn: a, arg: b }
+                | Term::Lam { domain: a, body: b }
+                | Term::Pi { domain: a, body: b } => {
+                    go(a, out);
+                    go(b, out);
+                }
+                Term::LetE {
+                    r#type,
+                    value,
+                    body,
+                } => {
+                    go(r#type, out);
+                    go(value, out);
+                    go(body, out);
+                }
+                Term::Sort { .. } | Term::Bound { .. } | Term::Nat { .. } => {}
+            }
+        }
+        let mut out = BTreeSet::new();
+        go(self, &mut out);
+        out
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
@@ -231,6 +262,9 @@ enum Node {
 }
 #[derive(Clone)]
 struct Admitted {
+    /// The definition itself. Copies of an environment share it, so one
+    /// can tell that another has the same definition.
+    source: Arc<Definition>,
     ty: Id,
     value: Id,
     opaque: bool,
@@ -1780,14 +1814,20 @@ impl Kernel {
     /// (`proverb std build`): its type and value are taken as checked
     /// then, so only read in. A proof's value is not stored: the library
     /// keeps the statement, opaque, so nothing unfolds it.
-    fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
-        if self.definitions.contains_key(&d.name)
-            || self.checked_defs.contains_key(&d.name)
-            || prelude::arity(&d.name).is_some()
-            || self.inductive_of(&d.name).is_some()
+    /// Whether `name` is free for a new definition.
+    fn fresh(&self, name: &str) -> Result<()> {
+        if self.definitions.contains_key(name)
+            || self.checked_defs.contains_key(name)
+            || prelude::arity(name).is_some()
+            || self.inductive_of(name).is_some()
         {
-            return Err(format!("duplicate logical definition {}", d.name));
+            return Err(format!("duplicate logical definition {name}"));
         }
+        Ok(())
+    }
+
+    fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
+        self.fresh(&d.name)?;
         self.checked_defs.insert(d.name.clone(), d);
         Ok(())
     }
@@ -1805,6 +1845,7 @@ impl Kernel {
         self.definitions.insert(
             d.name.clone(),
             Admitted {
+                source: d.clone(),
                 ty,
                 value,
                 opaque: d.opaque_body,
@@ -1814,17 +1855,15 @@ impl Kernel {
         Ok(())
     }
 
-    fn admit(&mut self, d: &Definition) -> Result<()> {
+    fn admit(&mut self, d: &Arc<Definition>) -> Result<()> {
         self.admit_located(d, &mut None)
     }
-    fn admit_located(&mut self, d: &Definition, binding: &mut Option<FailedBinding>) -> Result<()> {
-        if self.definitions.contains_key(&d.name)
-            || self.checked_defs.contains_key(&d.name)
-            || prelude::arity(&d.name).is_some()
-            || self.inductive_of(&d.name).is_some()
-        {
-            return Err(format!("duplicate logical definition {}", d.name));
-        }
+    fn admit_located(
+        &mut self,
+        d: &Arc<Definition>,
+        binding: &mut Option<FailedBinding>,
+    ) -> Result<()> {
+        self.fresh(&d.name)?;
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
         let mut context = Context::default();
@@ -1850,6 +1889,13 @@ impl Kernel {
             }
             return Err(why);
         }
+        self.publish(d, ty, value);
+        Ok(())
+    }
+
+    /// Make the checked definition `d`, read in as `ty` and `value`,
+    /// visible.
+    fn publish(&mut self, d: &Arc<Definition>, ty: Id, value: Id) {
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
@@ -1868,13 +1914,21 @@ impl Kernel {
         self.definitions.insert(
             d.name.clone(),
             Admitted {
+                source: d.clone(),
                 ty,
                 value,
                 opaque: d.opaque_body,
                 native,
             },
         );
-        Ok(())
+    }
+
+    /// The definition `name` as admitted here, or taken as checked.
+    fn source(&self, name: &str) -> Option<&Arc<Definition>> {
+        match self.definitions.get(name) {
+            Some(admitted) => Some(&admitted.source),
+            None => self.checked_defs.get(name),
+        }
     }
 }
 
@@ -1906,6 +1960,26 @@ impl NotAdmitted<'_> {
             why,
             binding: None,
         }
+    }
+}
+
+/// A definition an environment checked, with the exact definitions and
+/// inductive declarations it names ([`CheckedLogicEnv::certified`]). Only
+/// the kernel makes one, so a copy of that environment on another thread can
+/// hand its work back ([`CheckedLogicEnv::admit_certified`]).
+pub struct Certified {
+    definition: Arc<Definition>,
+    uses: Vec<Arc<Definition>>,
+    inductives: Vec<Arc<Inductive>>,
+    reserved: Arc<Vec<String>>,
+}
+
+impl Certified {
+    pub fn name(&self) -> &str {
+        &self.definition.name
+    }
+    pub fn definition(&self) -> &Definition {
+        &self.definition
     }
 }
 
@@ -2030,6 +2104,7 @@ impl CheckedLogicEnv {
         definitions: Vec<Definition>,
     ) -> Result<Self> {
         let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
+        let definitions: Vec<_> = definitions.into_iter().map(Arc::new).collect();
         let mut kernel = Kernel::default();
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
@@ -2045,7 +2120,7 @@ impl CheckedLogicEnv {
         admitted?;
         Ok(Self {
             inductives: Arc::new(inductives),
-            definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
+            definitions: Arc::new(definitions),
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
@@ -2297,8 +2372,69 @@ impl CheckedLogicEnv {
         binding: &mut Option<FailedBinding>,
     ) -> Result<()> {
         self.own();
+        let definition = Arc::new(definition);
         self.kernel.admit_located(&definition, binding)?;
-        Arc::make_mut(&mut self.definitions).push(Arc::new(definition));
+        Arc::make_mut(&mut self.definitions).push(definition);
+        Ok(())
+    }
+
+    /// Evidence that this environment checked its definition `name`;
+    /// `None` when it has none, or took it as checked.
+    pub fn certified(&self, name: &str) -> Option<Certified> {
+        if self.kernel.checked_defs.contains_key(name) {
+            return None;
+        }
+        let definition = self.kernel.definitions.get(name)?.source.clone();
+        let (mut uses, mut inductives) = (vec![], vec![]);
+        let mut names = definition.r#type.constants();
+        names.extend(definition.value.constants());
+        for used in names {
+            if let Some(d) = self.kernel.source(used) {
+                uses.push(d.clone());
+            } else if let Some(i) = self.kernel.inductive_of(used) {
+                inductives.push(self.kernel.inductives[i].source.clone());
+            }
+        }
+        Some(Certified {
+            uses,
+            definition,
+            inductives,
+            reserved: self.reserved.clone(),
+        })
+    }
+
+    /// Admit a definition another environment checked, without checking it
+    /// again.
+    ///
+    /// A judgement about a term depends only on the inductive declarations
+    /// and the definitions the term reaches. This accepts the definition only
+    /// when every one it names is here, and is the very one it was checked
+    /// with. What those name in turn was fixed when each was admitted, so all
+    /// it reaches is the same. What follows this definition is not admitted
+    /// yet ([`Self::admit_following`]).
+    pub fn admit_certified(&mut self, certified: &Certified) -> Result<()> {
+        self.own();
+        let same = |used: &Arc<Definition>| {
+            self.kernel
+                .source(&used.name)
+                .is_some_and(|here| Arc::ptr_eq(here, used))
+        };
+        let same_type = |used: &Arc<Inductive>| {
+            let here = self.kernel.inductives.get(&used.name);
+            here.is_some_and(|here| Arc::ptr_eq(&here.source, used))
+        };
+        if !Arc::ptr_eq(&self.reserved, &certified.reserved)
+            || !certified.uses.iter().all(same)
+            || !certified.inductives.iter().all(same_type)
+        {
+            return Err("it was checked in another environment".into());
+        }
+        let d = &certified.definition;
+        self.kernel.fresh(&d.name)?;
+        let ty = self.kernel.input(&d.r#type)?;
+        let value = self.kernel.input(&d.value)?;
+        self.kernel.publish(d, ty, value);
+        Arc::make_mut(&mut self.definitions).push(d.clone());
         Ok(())
     }
     /// Admit a definition of a library checked when it was built, without
@@ -3027,7 +3163,7 @@ mod quotient_tests {
             unfold_quotients: true,
             ..Kernel::default()
         };
-        for d in prelude::quotient_definitions() {
+        for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
             native.admit(&d).unwrap();
             unfolded.admit(&d).unwrap();
         }
@@ -3173,7 +3309,7 @@ mod quotient_tests {
     #[test]
     fn a_wide_mask_of_an_open_value_compares_shallowly() {
         let mut k = Kernel::default();
-        for d in prelude::quotient_definitions() {
+        for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
             k.admit(&d).unwrap();
         }
         let nat = k
@@ -3232,8 +3368,8 @@ mod quotient_tests {
                 body: Box::new(Term::Nat { value: "0".into() }),
             }),
         };
-        for d in &ds {
-            k.admit(d).unwrap();
+        for d in ds {
+            k.admit(&Arc::new(d)).unwrap();
         }
         assert!(!k.definitions["Nat.div"].native);
         assert_eq!(quotient(&mut k, "Nat.div", "17", "5"), BigUint::zero());
@@ -3389,7 +3525,7 @@ mod let_tests {
             ("sealed_identity", b(0), true),
             ("constant_zero", Term::Nat { value: "0".into() }, false),
         ] {
-            k.admit(&Definition {
+            k.admit(&Arc::new(Definition {
                 name: name.into(),
                 r#type: Term::Pi {
                     domain: Box::new(c("Nat")),
@@ -3400,7 +3536,7 @@ mod let_tests {
                     body: Box::new(body),
                 },
                 opaque_body,
-            })
+            }))
             .unwrap();
         }
         let mut context = Context::default();
@@ -3445,12 +3581,12 @@ mod let_tests {
     #[test]
     fn a_kept_comparison_is_of_its_context_and_mode() {
         let mut k = Kernel::default();
-        k.admit(&Definition {
+        k.admit(&Arc::new(Definition {
             name: "five".into(),
             r#type: c("Nat"),
             value: Term::Nat { value: "5".into() },
             opaque_body: false,
-        })
+        }))
         .unwrap();
         let nat = k.constant("Nat");
         let x = k.intern(Node::Bound(0));
@@ -3843,6 +3979,201 @@ mod store_tests {
                 assert!(env.with_store(&mut decl, |e| e.check(t, ty)).is_err());
             }
         }
+    }
+
+    fn constant(name: &str, levels: &[u32]) -> Term {
+        Term::Constant {
+            name: name.into(),
+            levels: levels.to_vec(),
+        }
+    }
+
+    fn apply(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
+        args.into_iter().fold(f, |f, arg| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(arg),
+        })
+    }
+
+    fn numeral(n: u32) -> Term {
+        Term::Nat {
+            value: n.to_string(),
+        }
+    }
+
+    /// `name : Nat := n`
+    fn number(name: &str, n: u32) -> Definition {
+        Definition {
+            name: name.into(),
+            r#type: constant("Nat", &[]),
+            value: numeral(n),
+            opaque_body: false,
+        }
+    }
+
+    /// `name : of = n := refl`, which holds by unfolding `of`.
+    fn is_number(name: &str, of: &str, n: u32) -> Definition {
+        let nat = || constant("Nat", &[]);
+        Definition {
+            name: name.into(),
+            r#type: apply(constant("Eq", &[1]), [nat(), constant(of, &[]), numeral(n)]),
+            value: apply(constant("Eq.refl", &[1]), [nat(), numeral(n)]),
+            opaque_body: true,
+        }
+    }
+
+    const OTHER: &str = "it was checked in another environment";
+
+    /// What copies of an environment check, each in its own store, the
+    /// environment admits from their certificates, and can then use.
+    #[test]
+    fn a_copys_checked_definitions_are_admitted_from_certificates() {
+        let mut st = Store::new();
+        let mut env =
+            CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![number("two", 2)]).unwrap();
+        let base = Arc::new(st);
+        let mut made = vec![];
+        for (n, name) in [(2, "a"), (2, "b")] {
+            let mut own = Store::over_sealed(base.clone());
+            own.nat(&format!("{}", 100 + made.len()));
+            let mut copy = env.fork();
+            let (helper, proof) = (format!("{name}.helper"), format!("{name}.proof"));
+            copy.with_store(&mut own, |e| {
+                e.admit(number(&helper, n)).unwrap();
+                e.admit(is_number(name, "two", n)).unwrap();
+                e.admit(is_number(&proof, &helper, n)).unwrap();
+            });
+            for d in [&helper, name, &proof] {
+                made.push(copy.certified(d).unwrap());
+            }
+        }
+        let mut st = Store::over_sealed(base);
+        env.with_store(&mut st, |e| {
+            // its helper is not here yet
+            assert_eq!(e.admit_certified(&made[2]).unwrap_err(), OTHER);
+            for d in &made {
+                e.admit_certified(d).unwrap();
+            }
+            let again = e.admit_certified(&made[0]).unwrap_err();
+            assert_eq!(again, "duplicate logical definition a.helper");
+            e.admit(is_number("after", "b.helper", 2)).unwrap();
+            assert!(e.admit(is_number("wrong", "b.helper", 3)).is_err());
+        });
+    }
+
+    /// A type declared after a definition stands for what that definition
+    /// was: a certificate that names only the type is refused where the type
+    /// was admitted after another definition, and accepted in every copy of
+    /// the environment that admitted it, whatever was declared there since.
+    #[test]
+    fn a_certificate_counts_what_its_types_name() {
+        let ends = |t: Term| Term::Pi {
+            domain: Box::new(t),
+            body: Box::new(constant("Boxed", &[])),
+        };
+        let is_n = |n| apply(constant("Eq", &[1]), [constant("Nat", &[]), n, numeral(2)]);
+        let boxed = Inductive {
+            name: "Boxed".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: vec![Ctor {
+                name: "Boxed.mk".into(),
+                r#type: ends(is_n(constant("n", &[]))),
+            }],
+            after: Some("n".into()),
+        };
+        // `made : Boxed`, which names `n` through `Boxed` alone
+        let made = Definition {
+            name: "made".into(),
+            r#type: constant("Boxed", &[]),
+            value: apply(
+                constant("Boxed.mk", &[]),
+                [apply(
+                    constant("Eq.refl", &[1]),
+                    [constant("Nat", &[]), numeral(2)],
+                )],
+            ),
+            opaque_body: false,
+        };
+        let mut st = Store::new();
+        let env = CheckedLogicEnv::with_inductives_in(&mut st, [&boxed], vec![]).unwrap();
+        let base = Arc::new(st);
+        let with_n = |n: u32| {
+            let mut st = Store::over_sealed(base.clone());
+            let mut env = env.fork();
+            env.with_store(&mut st, |e| e.admit(number("n", n)))
+                .unwrap();
+            (Arc::new(st), env)
+        };
+        let (st, mut env) = with_n(2);
+        let mut copy = env.fork();
+        copy.with_store(&mut Store::over_sealed(st.clone()), |e| e.admit(made))
+            .unwrap();
+        let made = copy.certified("made").unwrap();
+
+        let (st3, mut other) = with_n(3);
+        let refused = other.with_store(&mut Store::over_sealed(st3), |e| e.admit_certified(&made));
+        assert_eq!(refused.unwrap_err(), OTHER);
+        env.with_store(&mut Store::over_sealed(st), |e| {
+            e.admit_inductive(corpus::list_inductive()).unwrap();
+            e.admit_certified(&made).unwrap();
+        });
+    }
+
+    /// A certificate speaks for the definitions, inductive types and
+    /// reserved names it was made with, and for no others.
+    #[test]
+    fn a_certificate_from_another_environment_is_refused() {
+        let env = |st: &mut Store, d: Definition| {
+            CheckedLogicEnv::with_inductives_in(st, &[], vec![d]).unwrap()
+        };
+        let mut st = Store::new();
+        let original = env(&mut st, number("two", 2));
+        let base = Arc::new(st);
+        let mut own = Store::over_sealed(base.clone());
+        let mut copy = original.fork();
+        copy.with_store(&mut own, |e| e.admit(is_number("p", "two", 2)))
+            .unwrap();
+        let p = copy.certified("p").unwrap();
+
+        // a different `two`, under which `p` is false
+        let mut st = Store::new();
+        let mut other = env(&mut st, number("two", 3));
+        let refused = other.with_store(&mut st, |e| e.admit_certified(&p));
+        assert_eq!(refused.unwrap_err(), OTHER);
+
+        // copies that then define one name differently
+        let mut left = original.fork();
+        let mut right = original.fork();
+        let mut own = Store::over_sealed(base.clone());
+        left.with_store(&mut own, |e| {
+            e.admit(number("n", 2)).unwrap();
+            e.admit(is_number("q", "n", 2)).unwrap();
+        });
+        let mut own = Store::over_sealed(base.clone());
+        right.with_store(&mut own, |e| {
+            e.admit(number("n", 3)).unwrap();
+            let q = left.certified("q").unwrap();
+            assert_eq!(e.admit_certified(&q).unwrap_err(), OTHER);
+        });
+
+        // a copy that reserved a name since
+        let mut own = Store::over_sealed(base);
+        let mut reserved = original.fork();
+        reserved.reserve([&"Hidden".to_string()]);
+        let refused = reserved.with_store(&mut own, |e| e.admit_certified(&p));
+        assert_eq!(refused.unwrap_err(), OTHER);
+    }
+
+    /// No certificate for what the environment did not check itself.
+    #[test]
+    fn a_definition_taken_as_checked_has_no_certificate() {
+        let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        env.admit_checked(number("two", 2)).unwrap();
+        env.admit(is_number("p", "two", 2)).unwrap();
+        assert!(env.certified("two").is_none());
+        assert!(env.certified("missing").is_none());
+        assert!(env.certified("p").is_some());
     }
 
     #[test]

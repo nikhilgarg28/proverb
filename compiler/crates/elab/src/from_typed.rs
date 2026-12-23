@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
-use proverb_core::proof_kernel::CheckedLogicEnv;
+use proverb_core::proof_kernel::{Certified, CheckedLogicEnv};
 use std::fmt;
 use std::mem;
 
@@ -1676,6 +1676,16 @@ struct Selected {
     indices: Vec<c::Tm>,
 }
 
+/// What is left of a program's logic once each declaration is elaborated.
+struct Open {
+    /// Logic definitions that leave proofs to the search.
+    pending: Vec<Pending>,
+    /// Declared propositions, whose conditions may.
+    propositions: Vec<props::PendingProp>,
+    /// Contracts that do.
+    sigs: Vec<PendingSig>,
+}
+
 /// Local slot in the program being assembled. Proofs are filled before
 /// primitive signatures are prepended. The slot never enters a cache.
 struct PendingSig {
@@ -1849,7 +1859,7 @@ fn elaborate_with_reads(
                 })
             };
             let value = lower(&value)?;
-            if constants(&value).contains(name.as_str()) {
+            if value.constants().contains(name.as_str()) {
                 return unsupported(d.node, "a recursive logic fn");
             }
             let definition = proverb_core::proof_kernel::Definition {
@@ -2853,12 +2863,15 @@ pub(crate) fn elaborate_program_over(
         logic = Some(fill_definitions(
             st,
             &mut p,
-            pending,
-            propositions,
-            sigs,
+            Open {
+                pending,
+                propositions,
+                sigs,
+            },
             base,
             env,
             &sources,
+            schedule.threads,
         )?);
     }
     in_admission_order(&mut p, base);
@@ -2889,37 +2902,6 @@ pub(crate) fn elaborate_program_over(
     Ok((p, origins, logic))
 }
 
-/// The constants a kernel term names.
-fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
-    use proverb_core::proof_kernel::Term as T;
-    fn go<'t>(t: &'t T, out: &mut BTreeSet<&'t str>) {
-        match t {
-            T::Constant { name, .. } => {
-                out.insert(name);
-            }
-            T::App { r#fn: a, arg: b }
-            | T::Lam { domain: a, body: b }
-            | T::Pi { domain: a, body: b } => {
-                go(a, out);
-                go(b, out);
-            }
-            T::LetE {
-                r#type,
-                value,
-                body,
-            } => {
-                go(r#type, out);
-                go(value, out);
-                go(body, out);
-            }
-            T::Sort { .. } | T::Bound { .. } | T::Nat { .. } => {}
-        }
-    }
-    let mut out = BTreeSet::new();
-    go(t, &mut out);
-    out
-}
-
 /// An inductive may name itself in its constructors.
 fn inductives_in_order(
     items: Vec<proverb_core::proof_kernel::Inductive>,
@@ -2930,7 +2912,7 @@ fn inductives_in_order(
         |i| {
             let mut used = BTreeSet::new();
             for ctor in &i.ctors {
-                used.extend(constants(&ctor.r#type));
+                used.extend(ctor.r#type.constants());
             }
             used.remove(i.name.as_str());
             used
@@ -2939,9 +2921,9 @@ fn inductives_in_order(
 }
 
 fn inductive_constants(i: &proverb_core::proof_kernel::Inductive) -> BTreeSet<&str> {
-    let mut used = constants(&i.r#type);
+    let mut used = i.r#type.constants();
     for k in &i.ctors {
-        used.extend(constants(&k.r#type));
+        used.extend(k.r#type.constants());
     }
     used
 }
@@ -2977,13 +2959,17 @@ fn uses_definitions(
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
-    pending: Vec<Pending>,
-    propositions: Vec<props::PendingProp>,
-    sigs: Vec<PendingSig>,
+    open: Open,
     base: &c::Program,
     env: &Env,
     sources: &Sources,
+    threads: usize,
 ) -> R<CheckedLogicEnv> {
+    let Open {
+        pending,
+        propositions,
+        sigs,
+    } = open;
     let (early, late) = uses_definitions(
         mem::take(p.inductives.make_mut()),
         p.definitions
@@ -3022,10 +3008,8 @@ fn fill_definitions(
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
     let ready = mem::take(p.definitions.make_mut());
-    let names = ready
-        .iter()
-        .map(|d| d.name.as_str())
-        .chain(pending.iter().map(|d| d.name.as_str()));
+    // A declaration admits all its names at once: a proposition, its
+    // constructors and what is derived from it.
     let declared: Vec<Vec<String>> = propositions
         .iter()
         .map(|d| d.names())
@@ -3035,38 +3019,41 @@ fn fill_definitions(
                 .collect()
         }))
         .collect();
-    let names = names.chain(declared.iter().flatten().map(String::as_str));
-    let mut order = order::AdmissionOrder::new(names, ready.len());
+    let mut items: Vec<order::Item<'_>> = vec![];
     for d in &ready {
-        let mut used = constants(&d.r#type);
-        used.extend(constants(&d.value));
-        used.remove(d.name.as_str());
-        order.push(used);
+        let mut uses = d.r#type.constants();
+        uses.extend(d.value.constants());
+        items.push(order::Item::new([d.name.as_str()], uses));
     }
     for d in &pending {
-        let mut used = holes::constants(&d.def.ty);
-        used.extend(holes::constants(&d.def.value));
-        used.remove(d.name.as_str());
-        order.push(used);
+        let mut uses = holes::constants(&d.def.ty);
+        uses.extend(holes::constants(&d.def.value));
+        items.push(order::Item::new([d.name.as_str()], uses));
     }
-    for d in &propositions {
-        order.push(d.uses());
+    let uses = propositions
+        .iter()
+        .map(|d| d.uses())
+        .chain(late.iter().map(inductive_constants));
+    for (names, uses) in declared.iter().zip(uses) {
+        items.push(order::Item::new(names.iter().map(String::as_str), uses));
     }
-    for (i, own) in late.iter().zip(&declared[propositions.len()..]) {
-        let mut used = inductive_constants(i);
-        used.retain(|u| !own.iter().any(|x| x == u));
-        order.push(used);
-    }
+    let steps = order::steps(&items, ready.len());
+    drop(items);
+    // The pending definitions, those that can be filled first at the end.
+    let parallel = proverb_work::workers(threads) > 1;
+    let mut waiting: Vec<_> = steps
+        .iter()
+        .filter_map(|s| Some((s.after, s.item.checked_sub(ready.len())?)))
+        .filter(|&(_, slot)| slot < pending.len())
+        .collect();
+    waiting.sort_by_key(|&(after, _)| std::cmp::Reverse(after));
+    let mut ahead: Vec<Option<Vec<Certified>>> = pending.iter().map(|_| None).collect();
+    let mut tried = vec![false; pending.len()];
     let mut ready: Vec<_> = ready.into_iter().map(Some).collect();
     let mut pending: Vec<_> = pending.into_iter().map(Some).collect();
-    let mut published = 0;
     let first_declared = ready.len() + pending.len();
-    loop {
-        for i in published..p.definitions.len() {
-            order.resolve(&p.definitions[i].name);
-        }
-        published = p.definitions.len();
-        let Some(i) = order.next() else { break };
+    for (turn, step) in steps.iter().enumerate() {
+        let i = step.item;
         if i < ready.len() {
             let d = ready[i].take().unwrap();
             k.admit_definition_located(st, d.clone())
@@ -3114,151 +3101,73 @@ fn fill_definitions(
                     p.inductives.push(i);
                 }
             }
-            for name in &declared[i] {
-                order.resolve(name);
-            }
             continue;
         }
-        let Pending {
-            name,
-            file,
-            node: decl,
-            def,
-        } = pending[i - ready.len()].take().unwrap();
-        let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = match holes::fill(k.view(), st, &def.value) {
-            Ok(v) => Ok(v),
-            Err(holes::Unfilled::Unproved(id, l)) => {
-                if let Some(failed) = holes::misstated(k.view(), st, &l)
-                    && let Some(error) = sources.failed_annotation(&name, &failed)
-                {
-                    return Err(error);
-                }
-                let h = def.holes.iter().find(|h| h.id == id);
-                Err(Unsupported {
-                    node: h.map(|h| h.node).unwrap_or(node),
-                    construct: "a proof".into(),
-                    internal: false,
-                    file: None,
-                    diagnostic: Some(
-                        Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                        }
-                        .into(),
-                    ),
-                })
+        let slot = i - ready.len();
+        // Every definition that uses only what is admitted by now can be
+        // filled and checked on its own, so the workers take them all.
+        if parallel && !tried[slot] {
+            let from = waiting.partition_point(|&(after, _)| after > turn);
+            let batch = waiting.split_off(from);
+            for &(_, slot) in &batch {
+                tried[slot] = true;
             }
-            Err(holes::Unfilled::Form) => {
-                unsupported(node, "a logic fn whose proofs stand under this form")
-            }
-        }?;
-        let lower = |t: &c::TmTree| {
-            c::tree::lower_closed(t)
-                .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
-        };
-        if let Some(shape) = &def.fuel {
-            // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
-            // (`logic.fn.total`).
-            let functional = lower(&value)?;
-            let mut defs = vec![proverb_core::proof_kernel::Definition {
-                name: fuel::body_name(&name),
-                r#type: lower(&fuel::body_type(shape))?,
-                value: functional.clone(),
-                opaque_body: false,
-            }];
-            for f in fuel::definitions(&name, shape) {
-                defs.push(proverb_core::proof_kernel::Definition {
-                    name: f.name,
-                    r#type: lower(&f.ty)?,
-                    value: lower(&f.value)?,
-                    opaque_body: false,
-                });
-            }
-            for d in defs {
-                k.admit_definition_located(st, d.clone())
-                    .map_err(|error| sources.not_admitted(&name, error, Some((file, decl))))?;
-                p.definitions.push(d);
-            }
-            if shape.level == 1 {
-                let functional = c::tree::embed(&functional);
-                // A body congruence does not pass leaves the fn without its
-                // equation: `unfold!` of it then finds no proof.
-                let mut equation = false;
-                if let Ok(theorems) =
-                    fuel::equation(k.view(), st, &p.inductives, &name, shape, &functional)
-                {
-                    equation = true;
-                    for t in theorems {
-                        let d = proverb_core::proof_kernel::Definition {
-                            name: t.name,
-                            r#type: lower(&t.ty)?,
-                            value: lower(&t.value)?,
-                            opaque_body: false,
-                        };
-                        if k.admit_definition(st, d.clone()).is_err() {
-                            equation = false;
-                            break;
-                        }
-                        p.definitions.push(d);
-                    }
-                }
-                // The standard library's power (language item
-                // `logic.pow`): its recursion equations, from its equation,
-                // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
-                // which the search moves between the library's statements
-                // and Core's shifts, stated with the prelude's `pow2`.
-                if env.pow_fn.as_deref() == Some(name.as_str()) {
-                    let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
-                        ds.into_iter()
-                            .map(|(n, ty, v)| {
-                                let d = proverb_core::proof_kernel::Definition {
-                                    name: n,
-                                    r#type: c::tree::lower_closed(&ty).ok()?,
-                                    value: c::tree::lower_closed(&v).ok()?,
-                                    opaque_body: false,
-                                };
-                                k.admit_definition(st, d.clone()).ok()?;
-                                Some(d)
-                            })
-                            .collect::<Option<Vec<_>>>()
-                    });
-                    match named {
-                        Some(ds) => {
-                            p.definitions.extend(ds);
-                        }
-                        None => {
-                            return Err(Unsupported {
-                                node,
-                                construct: "a power whose recursion equations are not shown".into(),
-                                internal: false,
-                                file: None,
-                                diagnostic: None,
-                            });
-                        }
-                    }
+            if batch.len() > 1 {
+                let shared = k.shared();
+                let inductives = &p.inductives;
+                let found = holes::each(
+                    st,
+                    threads,
+                    batch.len(),
+                    || shared.admission(),
+                    |k, st, i| {
+                        let job = pending[batch[i].1].as_ref().expect("not admitted yet");
+                        let made = fill_definition(k, st, env, sources, inductives, job).ok()?;
+                        made.iter().map(|d| k.certified(&d.name)).collect()
+                    },
+                );
+                drop(shared);
+                for ((_, slot), found) in batch.into_iter().zip(found) {
+                    ahead[slot] = found;
                 }
             }
-            continue;
         }
-        let d = proverb_core::proof_kernel::Definition {
-            r#type: lower(&def.ty)?,
-            value: lower(&value)?,
-            name,
-            opaque_body: def.opaque,
-        };
-        k.admit_definition_located(st, d.clone())
-            .map_err(|error| sources.not_admitted(&d.name, error, Some((file, decl))))?;
-        p.definitions.push(d);
+        // They still become visible one definition at a time, in order. One
+        // no worker finished is done again here, for its error.
+        let job = pending[slot].take().unwrap();
+        match ahead[slot].take() {
+            Some(made) => {
+                for d in made {
+                    k.admit_certified(st, &d).map_err(|error| {
+                        sources.not_admitted(&job.name, error, Some((job.file, job.node)))
+                    })?;
+                    p.definitions.push(d.definition().clone());
+                }
+            }
+            None => {
+                let made = fill_definition(&mut k, st, env, sources, &p.inductives, &job)?;
+                p.definitions.extend(made);
+            }
+        }
     }
     // Then the contracts, with every definition admitted.
     let logic = k.logic();
     let mut k = k.finish();
-    for PendingSig { slot, file, holes } in sigs {
-        let (_, sig) = &mut p.fns[slot];
-        let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
+    let fns = &p.fns;
+    let find = |k: &mut c::kernel::Kernel<'_>, st: &mut Store, i: usize| {
+        let (_, sig) = &fns[sigs[i].slot];
         k.scope = sig.type_params.clone();
-        fill_sig(&k, st, sig).map_err(|e| match e {
+        fill_sig(k, st, sig)
+    };
+    let found = if parallel && sigs.len() > 1 {
+        let shared = k.shared();
+        holes::each(st, threads, sigs.len(), || shared.worker(), find)
+    } else {
+        (0..sigs.len()).map(|i| find(&mut k, st, i)).collect()
+    };
+    for (PendingSig { slot, file, holes }, found) in sigs.into_iter().zip(found) {
+        let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
+        let found = found.map_err(|e| match e {
             holes::Unfilled::Unproved(id, _) => {
                 let h = holes.iter().find(|h| h.id == id);
                 Unsupported {
@@ -3283,8 +3192,162 @@ fn fill_definitions(
                 diagnostic: None,
             },
         })?;
+        let (_, sig) = &mut p.fns[slot];
+        let entries = sig.needs.iter_mut().map(|q| &mut q.ty);
+        let entries = entries.chain(sig.gives.iter_mut().map(|(_, a)| a));
+        for (entry, filled) in entries.zip(found) {
+            if let (c::LogicalTy::Ty { r#type }, Some(filled)) = (entry, filled) {
+                *r#type = c::tree::id(st, &filled);
+            }
+        }
     }
     Ok(logic)
+}
+
+/// Find the proofs the pending definition leaves to the search, and admit
+/// it with what comes with it, such as the equation of a recursive logic
+/// fn. The answer is each definition admitted, in order.
+fn fill_definition(
+    k: &mut c::kernel::Admission<'_>,
+    st: &mut Store,
+    env: &Env,
+    sources: &Sources,
+    inductives: &LayeredVec<proverb_core::proof_kernel::Inductive>,
+    pending: &Pending,
+) -> R<Vec<proverb_core::proof_kernel::Definition>> {
+    let mut made = vec![];
+    let Pending {
+        name,
+        file,
+        node: decl,
+        def,
+    } = pending;
+    let (file, decl) = (*file, *decl);
+    let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
+    let value = match holes::fill(k.view(), st, &def.value) {
+        Ok(v) => Ok(v),
+        Err(holes::Unfilled::Unproved(id, l)) => {
+            if let Some(failed) = holes::misstated(k.view(), st, &l)
+                && let Some(error) = sources.failed_annotation(name, &failed)
+            {
+                return Err(error);
+            }
+            let h = def.holes.iter().find(|h| h.id == id);
+            Err(Unsupported {
+                node: h.map(|h| h.node).unwrap_or(node),
+                construct: "a proof".into(),
+                internal: false,
+                file: None,
+                diagnostic: Some(
+                    Unproved {
+                        file,
+                        callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                    }
+                    .into(),
+                ),
+            })
+        }
+        Err(holes::Unfilled::Form) => {
+            unsupported(node, "a logic fn whose proofs stand under this form")
+        }
+    }?;
+    let lower = |t: &c::TmTree| {
+        c::tree::lower_closed(t)
+            .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
+    };
+    if let Some(shape) = &def.fuel {
+        // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`
+        // (`logic.fn.total`).
+        let functional = lower(&value)?;
+        let mut defs = vec![proverb_core::proof_kernel::Definition {
+            name: fuel::body_name(name),
+            r#type: lower(&fuel::body_type(shape))?,
+            value: functional.clone(),
+            opaque_body: false,
+        }];
+        for f in fuel::definitions(name, shape) {
+            defs.push(proverb_core::proof_kernel::Definition {
+                name: f.name,
+                r#type: lower(&f.ty)?,
+                value: lower(&f.value)?,
+                opaque_body: false,
+            });
+        }
+        for d in defs {
+            k.admit_definition_located(st, d.clone())
+                .map_err(|error| sources.not_admitted(name, error, Some((file, decl))))?;
+            made.push(d);
+        }
+        if shape.level == 1 {
+            let functional = c::tree::embed(&functional);
+            // A body congruence does not pass leaves the fn without its
+            // equation: `unfold!` of it then finds no proof.
+            let mut equation = false;
+            if let Ok(theorems) = fuel::equation(k.view(), st, inductives, name, shape, &functional)
+            {
+                equation = true;
+                for t in theorems {
+                    let d = proverb_core::proof_kernel::Definition {
+                        name: t.name,
+                        r#type: lower(&t.ty)?,
+                        value: lower(&t.value)?,
+                        opaque_body: false,
+                    };
+                    if k.admit_definition(st, d.clone()).is_err() {
+                        equation = false;
+                        break;
+                    }
+                    made.push(d);
+                }
+            }
+            // The standard library's power (language item
+            // `logic.pow`): its recursion equations, from its equation,
+            // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
+            // which the search moves between the library's statements
+            // and Core's shifts, stated with the prelude's `pow2`.
+            if env.pow_fn.as_deref() == Some(name.as_str()) {
+                let named = equation.then(|| pow_equations(name)).and_then(|ds| {
+                    ds.into_iter()
+                        .map(|(n, ty, v)| {
+                            let d = proverb_core::proof_kernel::Definition {
+                                name: n,
+                                r#type: c::tree::lower_closed(&ty).ok()?,
+                                value: c::tree::lower_closed(&v).ok()?,
+                                opaque_body: false,
+                            };
+                            k.admit_definition(st, d.clone()).ok()?;
+                            Some(d)
+                        })
+                        .collect::<Option<Vec<_>>>()
+                });
+                match named {
+                    Some(ds) => {
+                        made.extend(ds);
+                    }
+                    None => {
+                        return Err(Unsupported {
+                            node,
+                            construct: "a power whose recursion equations are not shown".into(),
+                            internal: false,
+                            file: None,
+                            diagnostic: None,
+                        });
+                    }
+                }
+            }
+        }
+        return Ok(made);
+    }
+    let d = proverb_core::proof_kernel::Definition {
+        r#type: lower(&def.ty)?,
+        value: lower(&value)?,
+        name: name.clone(),
+        opaque_body: def.opaque,
+    };
+    k.admit_definition_located(st, d.clone())
+        .map_err(|error| sources.not_admitted(name, error, Some((file, decl))))?;
+    made.push(d);
+    Ok(made)
 }
 
 /// The natural exponent `W - 1` for a positive width `W = e + 1`.
@@ -3516,28 +3579,34 @@ fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
 /// logical parameters and the parameters' snapshots as locals, and the
 /// entries before it as facts; each `gives` entry's also with every
 /// `needs` entry, the result and each `&mut` parameter's final value.
+/// The answer has each entry of `needs`, then of `gives`, that had holes.
 fn fill_sig(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
-    sig: &mut c::FnSig,
-) -> Result<(), holes::Unfilled> {
+    sig: &c::FnSig,
+) -> Result<Vec<Option<c::TmTree>>, holes::Unfilled> {
     let mut l: Vec<(String, c::LogicalTy)> = sig.generic.clone();
     for (x, (_, ty)) in &sig.params {
         l.push((x.clone(), k.snap(st, ty)));
     }
-    let fill = |st: &mut Store, l: &[(String, c::LogicalTy)], a: &mut c::LogicalTy| {
-        if let c::LogicalTy::Ty { r#type } = a
+    let mut out = vec![];
+    let mut fill = |st: &mut Store, l: &mut Vec<_>, x: &str, a: &c::LogicalTy| {
+        let mut a = a.clone();
+        let mut found = None;
+        if let c::LogicalTy::Ty { r#type } = &mut a
             && st.info(r#type.0).has_hole()
         {
             let t = c::tree::tree(st, *r#type);
             let filled = holes::fill_in(k, st, l, &t)?;
             *r#type = c::tree::id(st, &filled);
+            found = Some(filled);
         }
+        out.push(found);
+        l.push((x.to_owned(), a));
         Ok(())
     };
-    for q in &mut sig.needs {
-        fill(st, &l, &mut q.ty)?;
-        l.push((q.name.clone(), q.ty.clone()));
+    for q in &sig.needs {
+        fill(st, &mut l, &q.name, &q.ty)?;
     }
     if let c::FnResult::Owned { ty } = &sig.ret {
         l.push((sig.result.clone(), k.snap(st, ty)));
@@ -3547,11 +3616,10 @@ fn fill_sig(
             l.push((c::kernel::final_name(x), k.snap(st, ty)));
         }
     }
-    for (x, a) in &mut sig.gives {
-        fill(st, &l, a)?;
-        l.push((x.clone(), a.clone()));
+    for (x, a) in &sig.gives {
+        fill(st, &mut l, x, a)?;
     }
-    Ok(())
+    Ok(out)
 }
 
 /// A definition can use only definitions already admitted by the kernel.
@@ -3575,8 +3643,8 @@ fn logical_cycles(
     // each definition of this batch, where it is written and what it uses
     let mut defs: Vec<Dependent<'_>> = vec![];
     for d in p.definitions.iter() {
-        let mut used = constants(&d.r#type);
-        used.extend(constants(&d.value));
+        let mut used = d.r#type.constants();
+        used.extend(d.value.constants());
         defs.push((d.name.as_str(), sites.get(&d.name).copied(), used));
     }
     for d in pending {
@@ -3769,8 +3837,8 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
             (i.name.clone(), used, Item::Inductive(i))
         })
         .chain(definitions.into_iter().map(|d| {
-            let mut used = constants(&d.r#type);
-            used.extend(constants(&d.value));
+            let mut used = d.r#type.constants();
+            used.extend(d.value.constants());
             let used = used.into_iter().map(belongs).collect();
             (d.name.clone(), used, Item::Definition(d))
         }))
