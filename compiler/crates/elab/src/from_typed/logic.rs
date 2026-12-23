@@ -588,6 +588,49 @@ impl<'s> Scope<'s> {
     }
 }
 
+/// `if c { then } else { els }` of type `ty`, each branch under the fact of
+/// what `c` is: `Bool.rec` into `c = b -> ty` at `c`, then `Eq.refl c`.
+/// `then` and `els` stand under that fact, `ty` and `c` outside it. `level`
+/// is 1 for values and 0 for proofs.
+fn branch(ty: &c::TmTree, c: c::TmTree, level: u32, then: c::TmTree, els: c::TmTree) -> c::TmTree {
+    let bool_ = || t_::c("Bool", &[]);
+    let motive = c::TmTree::Lam {
+        domain: Box::new(bool_()),
+        body: Box::new(pi(
+            t_::eq(
+                bool_(),
+                super::holes::shift(&c, 1),
+                c::TmTree::Bound { i: 0 },
+            ),
+            super::holes::shift(ty, 2),
+        )),
+    };
+    let arm = |value: bool, body: c::TmTree| c::TmTree::Lam {
+        domain: Box::new(c::TmTree::IsBool {
+            t: Box::new(c.clone()),
+            value,
+        }),
+        body: Box::new(body),
+    };
+    let refl = t_::apps(t_::c("Eq.refl", &[1]), [bool_(), c.clone()]);
+    let (els, then) = (arm(false, els), arm(true, then));
+    t_::apps(t_::c("Bool.rec", &[level]), [motive, els, then, c, refl])
+}
+
+/// The decider of `a op b` for `&&`, `||` and `==>` where `b`, the decider
+/// of the right side, stands under the fact that the left side holds, or
+/// for `||` that it does not (`logic.facts.flow`): `b` where `a` leaves the
+/// answer to it, else the value `a` settles.
+fn decided_under(op: t::LogicOp, a: c::TmTree, b: c::TmTree) -> c::TmTree {
+    let bool_ = |name: &str| t_::c(name, &[]);
+    let (then, els) = match op {
+        t::LogicOp::And => (b, bool_("Bool.false")),
+        t::LogicOp::Or => (bool_("Bool.true"), b),
+        _ => (b, bool_("Bool.true")),
+    };
+    branch(&bool_("Bool"), a, 1, then, els)
+}
+
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
 fn shape_type(s: c::ShapeTree) -> c::TmTree {
@@ -5930,20 +5973,7 @@ impl Types<'_> {
         let level = u32::from(!proves);
         // the condition is a `bool`; a proposition is decided where it is
         // written, with `decide!` (`logic.decide`)
-        let decided = |s: &mut Scope| self.term(cond, s);
-        let c = decided(s)?;
-        let under_c = s.under(None, decided)?;
-        let motive = c::TmTree::Lam {
-            domain: Box::new(t_::c("Bool", &[])),
-            body: Box::new(pi(
-                t_::eq(t_::c("Bool", &[]), under_c, c::TmTree::Bound { i: 0 }),
-                super::holes::shift(&ty, 2),
-            )),
-        };
-        let fact = |value: bool| c::TmTree::IsBool {
-            t: Box::new(c.clone()),
-            value,
-        };
+        let c = self.term(cond, s)?;
         let due = proves.then(|| super::holes::shift(&ty, 1));
         let a = s.under(None, |s| match (&then.tail, &due) {
             (Some(tail), Some(g)) => self.logic_stmts(&then.stmts, tail, Some(g), s),
@@ -5953,15 +5983,7 @@ impl Types<'_> {
             s.goal = due.clone();
             self.term(els, s)
         })?;
-        let arm = |fact: c::TmTree, body: c::TmTree| c::TmTree::Lam {
-            domain: Box::new(fact),
-            body: Box::new(body),
-        };
-        let refl = t_::apps(t_::c("Eq.refl", &[1]), [t_::c("Bool", &[]), c.clone()]);
-        Ok(t_::apps(
-            t_::c("Bool.rec", &[level]),
-            [motive, arm(fact(false), b), arm(fact(true), a), c, refl],
-        ))
+        Ok(branch(&ty, c, level, a, b))
     }
 
     /// The proposition of a proof by `if` that the typer left open
@@ -6031,16 +6053,34 @@ impl Types<'_> {
         };
         let op = *op;
         let not = |b: c::TmTree| t_::app(t_::c("Bool.not", &[]), b);
-        if matches!(op, O::And | O::Or | O::Implies | O::Iff | O::Not) {
+        if let (O::And | O::Or | O::Implies, [left, right]) = (op, &args[..]) {
+            // The right side may rest on the left, as in the proposition
+            // (`logic.facts.flow`). It is then decided in the branch where
+            // the left side has the value it is checked under; otherwise
+            // `Bool.and` and `Bool.or` take both.
+            let a = self.decide(left, s)?;
+            let holes = s.holes.as_ref().map(Vec::len);
+            let b = self.decide(right, s)?;
+            if s.holes.as_ref().map(Vec::len) == holes {
+                return Ok(match op {
+                    O::And => t_::nat_op("Bool.and", a, b),
+                    O::Or => t_::nat_op("Bool.or", a, b),
+                    _ => t_::nat_op("Bool.or", not(a), b),
+                });
+            }
+            if let (Some(hs), Some(n)) = (&mut s.holes, holes) {
+                hs.truncate(n);
+            }
+            let b = s.under(None, |s| self.decide(right, s))?;
+            return Ok(decided_under(op, a, b));
+        }
+        if matches!(op, O::Iff | O::Not) {
             let bs = args
                 .iter()
                 .map(|a| self.decide(a, s))
                 .collect::<R<Vec<_>>>()?;
             return Ok(match (op, &bs[..]) {
                 (O::Not, [a]) => not(a.clone()),
-                (O::And, [a, b]) => t_::nat_op("Bool.and", a.clone(), b.clone()),
-                (O::Or, [a, b]) => t_::nat_op("Bool.or", a.clone(), b.clone()),
-                (O::Implies, [a, b]) => t_::nat_op("Bool.or", not(a.clone()), b.clone()),
                 (O::Iff, [a, b]) => bool_eq(a.clone(), b.clone()),
                 _ => return unsupported(node, "an operator with this many operands"),
             });
@@ -7652,6 +7692,44 @@ mod model_tests {
                     actual, expected,
                     "edges: {mask:09b}, removed: {omitted:03b}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod decided_under_tests {
+    use super::{c, decided_under, t, t_};
+    use crate::from_typed::search::{has_type, prop, same};
+    use t::LogicOp as O;
+
+    /// The choice on the left side is a `bool` for any operands, and has the
+    /// value of the operator at each value of them.
+    #[test]
+    fn a_choice_on_the_left_side_has_the_value_of_its_operator() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let bool_ = prop(st, &t_::c("Bool", &[]));
+        let var = |x: &str| c::TmTree::Var { x: x.into() };
+        let l = vec![
+            ("a".to_string(), bool_.clone()),
+            ("b".into(), bool_.clone()),
+        ];
+        let known = |v: bool| t_::c(if v { "Bool.true" } else { "Bool.false" }, &[]);
+        type Table = fn(bool, bool) -> bool;
+        let ops: [(O, Table); 3] = [
+            (O::And, |a, b| a && b),
+            (O::Or, |a, b| a || b),
+            (O::Implies, |a, b| !a || b),
+        ];
+        for (op, value) in ops {
+            let open = decided_under(op, var("a"), var("b"));
+            assert!(has_type(&k, st, &l, &open, &bool_), "{op:?}");
+            for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
+                let d = decided_under(op, known(a), known(b));
+                let (is, other) = (known(value(a, b)), known(!value(a, b)));
+                assert!(same(&k, st, &[], &d, &is), "{op:?} at {a} and {b}");
+                assert!(!same(&k, st, &[], &d, &other), "{op:?} at {a} and {b}");
             }
         }
     }
