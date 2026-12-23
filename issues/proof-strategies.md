@@ -94,3 +94,10 @@ the names `check`, `compute` and `linear`; a declaration that depends on itself
 through a run is an error too; the error of a run that finds nothing is a rule; four
 decided examples would change and not one; and `ops.by.prop`, `mod.std.trusted` and
 `core.syntax.functions` are amended. Nine examples were added.
+
+The build found two rejected examples whose expected message no part of the
+compiler gives, and their texts were changed; both are rejected as before.
+`builds-a-goal.reject.json` expects what a struct literal without a hidden field
+says elsewhere (`module-specs/struct-literal-outside.reject.json`), without the name
+of the field, which is std's own. `symbol-as-a-name.reject.json` expects the types
+of the whole list.
