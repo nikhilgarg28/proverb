@@ -352,12 +352,21 @@ is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
 field's equation, and the fields' equations prove it. Each case is searched
 like the hole itself. Reading a fact this way never opens a definition.
+An equation between the snapshots of two values of one type also gives the
+equation between their models: from `snap!(a) === snap!(b)`, `a === b` is
+known. This is read from a fact in scope and from an equation that the
+steps above read out of one, never from another equation of models. It is
+not used the other way: equal models do not give equal snapshots, and to
+prove an equation of models search does not look for one of snapshots that
+is not such a fact.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+
+fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
 ```
 
 r[logic.hole.length]

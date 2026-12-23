@@ -1,0 +1,47 @@
+//~ question: Does it for a type that declares its own model, alone and inside other types?
+//~ spec: logic.hole.fact, types.logical.model.replace
+//~ rfc: 0110
+
+use std::logical::{Model, Snap};
+
+struct Counter {
+    count: u32,
+    cache: u32,
+}
+
+impl Model for Counter {
+    type M = Snap<u32>;
+
+    logic fn model(s: Snap<Self>) -> Snap<u32> {
+        s.count
+    }
+}
+
+struct Named<T> {
+    value: T,
+    name: u32,
+}
+
+fn alone(a: &Counter, b: &Counter)
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
+
+fn field(a: &Named<Counter>, b: &Named<Counter>)
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
+
+fn payload(a: &Option<Counter>, b: &Option<Counter>)
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
+
+fn elements(a: &[Counter], b: &[Counter])
+    needs(@(snap!(a) === snap!(b)))
+{
+    prove!(a === b);
+}
