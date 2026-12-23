@@ -8197,8 +8197,22 @@ fn check_local(
         if checked {
             continue;
         }
+        if let Some(f) = std::env::var_os("PDBG_ONLY") {
+            if !f.to_str().unwrap().split(',').any(|f| name.contains(f)) {
+                continue;
+            }
+        }
         k.scope = super::any::fn_scope(st, sig, body);
-        match check_job(&k, st, sig, body, search) {
+        let __t = std::time::Instant::now();
+        let __n = st.len();
+        eprintln!("START {name}");
+        let __r = check_job(&k, st, sig, body, search);
+        if std::env::var_os("PDBG_BODIES").is_some() {
+            let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|x| x.split(' ').nth(1).and_then(|y| y.parse::<u64>().ok())).unwrap_or(0) / 256;
+            eprintln!("BODY {:.2} {} {} {} {name} {}", __t.elapsed().as_secs_f64(), st.len() - __n, st.len(), rss, __r.is_ok());
+            if __r.is_err() { continue; }
+        }
+        match __r {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {
