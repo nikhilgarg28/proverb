@@ -13162,8 +13162,10 @@ impl<'a> Body<'a> {
                 indices,
             });
         }
-        // the implementation the call selects, when it selects one
-        let selected = match callee.impls.first() {
+        // the implementation the call selects, when it is of a trait member
+        // and selects one; other calls list what their bounds need
+        let member = self.tys.env.members.contains_key(&path);
+        let selected = match callee.impls.first().filter(|_| member) {
             Some(t::ImplRef::Impl {
                 path,
                 args,

@@ -615,7 +615,7 @@ name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
 name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
-ops-for/for-lend-holds.reject.prvb:7 P0307: not yet: a scope this stage did not type
+ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member.reject.prvb:4 P0224: reported
