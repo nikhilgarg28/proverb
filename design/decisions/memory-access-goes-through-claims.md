@@ -5,5 +5,5 @@
 - **Rules or area:** `corp.claim`, `ptr.borrow`, `ptr.offset`, `heap.grant`
 - **Source:** project thread "Remove Core's path matching for heap laws" (card "Borrow through a claim")
 - **Serves:** issues/access-through-claims.md
-- **Recorded in:** RFC 0107 (proposed)
+- **Recorded in:** RFC 0107
 - **Audit:** —

@@ -1,6 +1,6 @@
 # RFC 0107: Access to memory through a claim
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/access-through-claims.md
 - **Supersedes:** none
 
@@ -333,8 +333,7 @@ state, which its library chooses and not the user.
 
 ## Unresolved questions
 
-No choice is left to the owner beyond accepting the text.
-[The decision issue](../../issues/access-through-claims.md) records what
+None. [The decision issue](../../issues/access-through-claims.md) records what
 was chosen.
 
 The build comes in this order: the Lean theorems, then the functions in

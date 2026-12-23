@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### Memory is reached through a claim (RFC 0107, proposed)
+### Memory is reached through a claim (RFC 0107, accepted, being built)
 
 - Before, a permission lent memory by implementing `Place` or `PlaceMut`
   (RFC 0082), stated with a join of stakes and a frame that the compiler

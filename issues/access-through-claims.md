@@ -1,7 +1,8 @@
 # Access to memory through a claim
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0107 (PR #492)
 - **Blocks:** merging the build of the Heap, `Box` and `Vec`
 - **Rules:** `corp.claim`, `ptr.borrow`, `ptr.offset`, `heap.grant`
 
@@ -25,3 +26,6 @@ with a state, and two generic functions lend through one. It replaces RFC
 Raised because Core recognized std's `Place` implementations by path and
 shape. The owner chose claims (05:44Z), knowing A2. The text of the RFC
 awaits acceptance.
+
+### 2026-12-23, PR #492
+The owner accepted RFC 0107 (09:14Z).
