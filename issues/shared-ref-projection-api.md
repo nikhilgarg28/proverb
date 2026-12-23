@@ -53,3 +53,6 @@ for field selectors is left for later: a program writes them by hand.
 
 [RFC 0105](../design/rfcs/0105-references-to-parts.md) states the rules. This
 issue closes when the owner accepts their wording.
+
+Left to build: `Split` implemented for a type with no type parameters stops
+with P0300, "a restated accessor with multiple results".

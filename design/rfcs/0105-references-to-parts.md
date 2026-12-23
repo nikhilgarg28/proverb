@@ -50,23 +50,33 @@ using p.lend_mut() as r {
 }
 ```
 
-The core already checks that an accessor's result comes from what it was
-given by `&` or `&mut`, or from a static where the result is shared, and
-that two results of which one is exclusive are apart
-(`core.check.accessor-def`). So a selector, which any package may write,
-cannot yield a dangling or overlapping place. What the core cannot see is
+The core requires that an accessor's result comes from what it was given by
+`&` or `&mut`, or from a static where the result is shared, and that two
+results of which one is exclusive are apart (`core.check.accessor-def`). So
+a selector, which any package may write, cannot yield a dangling or
+overlapping place. This design relies on that rule. The review of this RFC
+found that the checker and the Lean model apply it too weakly: with
+`let x = &mut p.a`, they accept `(x, p.a)` as two places. The defect is on
+main and needs no lifetimes. `split_mut` is sound only once it is fixed.
+
+What the core cannot see is
 the lifetime: inside `project_ref` the whole is held for the length of a
 call, and the result claims `k`. That step is the trusted one.
 
 The bodies are checked like any other, so the contracts are proved. The
 trusted mark lets the three build a `Ref` or a `RefMut` from its fields,
-which no other function may do, in `std::lifetime` or outside it. Without
-that limit any trusted function there could give a dead local a live
-lifetime.
+which no other function that runs may do, in `std::lifetime` or outside it.
+Without that limit any trusted function there could give a dead local a live
+lifetime. The type checker applies the limit and the core does not repeat it,
+so that check joins the trusted components (`trusted.reference-check`).
+Outside `std::lifetime` the fields are private, so it matters only for the
+code of that module.
 
 An exclusive selector consumes the whole and is given it back when the
-part does not exist. The parts are not joined again: the owner has its
-place when the lifetime ends, and lends for a shorter one to have it sooner.
+part does not exist. Giving up the whole does not settle its final value,
+because the part can still be written. The parts are not joined again: the
+owner has its place when the lifetime ends, and lends for a shorter one to
+have it sooner.
 
 The slice operations of `lifetime-projections.md` keep their signatures
 and are ordinary functions over four selectors.
@@ -76,16 +86,26 @@ and are ordinary functions over four selectors.
 | Rule | Examples |
 |---|---|
 | `life.rules` | `litmus/life-project/shared-field.accept.prvb`, `litmus/life-project/reference-by-hand.reject.prvb` |
-| `life.project` | `litmus/life-project/shared-field.accept.prvb`, `litmus/life-project/shared-static.accept.prvb`, `litmus/life-project/shared-local.reject.prvb`, `litmus/life-project/shared-other-lifetime.reject.prvb` |
-| `life.project.exclusive` | `litmus/life-project/exclusive-field.accept.prvb`, `litmus/life-project/exclusive-static.reject.prvb`, `litmus/life-project/part-outlives-lifetime.reject.prvb` |
+| `life.project` | `litmus/life-project/shared-field.accept.prvb`, `litmus/life-project/shared-static.accept.prvb`, `litmus/life-project/shared-known.accept.prvb`, `litmus/life-project/part-not-shown.reject.prvb`, `litmus/life-project/shared-local.reject.prvb`, `litmus/life-project/shared-other-lifetime.reject.prvb` |
+| `life.project.exclusive` | `litmus/life-project/exclusive-field.accept.prvb`, `litmus/life-project/exclusive-absent.accept.prvb`, `litmus/life-project/exclusive-static.reject.prvb`, `litmus/life-project/part-outlives-lifetime.reject.prvb` |
 | `life.split` | `litmus/life-project/split-fields.accept.prvb`, `litmus/life-project/split-same-field.reject.prvb` |
 | `mod.std.trusted` | `litmus/life-project/shared-field.accept.prvb`, `litmus/life-project/reference-by-hand.reject.prvb` |
 | `mod.std.trusted.checked` | `litmus/life-project/exclusive-field.accept.prvb`, `litmus/life-project/reference-by-hand.reject.prvb` |
 | `core.check.accessor-def` | `litmus/life-project/shared-static.accept.prvb`, `litmus/life-project/shared-local.reject.prvb`, `litmus/life-project/split-same-field.reject.prvb` |
 
 A fourth trusted function inside `std::lifetime` cannot be written in an
-example, which is a program outside std. The type checker's own tests
-hold that case.
+example, which is a program outside std: `reference-by-hand` is refused
+because the fields are private. The type checker's own tests hold the case
+inside the module.
+
+## Reworded rules
+
+| Rule |
+|---|
+| `fn.accessor.origin` |
+
+`static.read` already lets a static be the root of an accessor's result. The
+list in `fn.accessor.origin` now names it.
 
 ## Interactions
 
@@ -98,7 +118,7 @@ hold that case.
 | Modules, compilation and caching | The functions are ordinary dependencies. The elaborator no longer reads std's bodies to recognise a projection. |
 | C interoperability | None. |
 | Diagnostics | Building a reference by hand outside std is P0204, inside it P0115. A selector that yields a local is P0315, overlapping parts P0307, writing to a static P0228. |
-| Trust model and Lean model | *Project* and *Split* stay two of the eleven lifetime rules. Their contracts are now proved rather than assumed. No change to the Lean model. |
+| Trust model and Lean model | *Project* and *Split* stay two of the eleven lifetime rules, and their contracts are proved rather than assumed. One new trusted component, `trusted.reference-check`. The Lean model does not change for this RFC; the accessor defect above is fixed there first. |
 
 ## Alternatives
 
@@ -124,6 +144,14 @@ step that is trusted here.
 
 ## Unresolved questions
 
+- The rules are marked proposed until the owner accepts them. The owner asked
+  for the implementation along with the text, so a build pull request exists.
+- A `Split` for a struct with no type parameters is refused today as not yet
+  supported (P0300). It is a gap in the elaborator and not in the rule
+  ([issue](../../issues/shared-ref-projection-api.md)).
+- `life.lend.several` splits a shared reference to a tuple with
+  `r.split()`. Nothing provides that method yet. A `Ref` is `Copy`, so two
+  calls of `project_ref` with selectors for the components would do it.
 - A derive that writes field selectors. A program writes about twenty
   lines for one today. This blocks nothing.
 - What a caller may conclude about the whole from a write through an

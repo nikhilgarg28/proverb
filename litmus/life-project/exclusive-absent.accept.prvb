@@ -1,0 +1,77 @@
+//~ question: Is the whole usable again when the exclusive part does not exist?
+//~ spec: life.project.exclusive
+//~ rfc: 0105
+
+use std::lifetime::{Part, PartMut, project_mut};
+use std::logical::{ModelOf, subst, sym};
+
+pub struct Pair {
+    a: u32,
+    b: u32,
+}
+
+#[derive(Copy)]
+struct Second {}
+
+impl Part<Pair> for Second {
+    type Out = u32;
+
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Pair>) -> Prop {
+        w.a === 9
+    }
+
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Pair>, v: ModelOf<u32>) -> Prop {
+        w.b === v
+    }
+
+    fn check(self, whole: &Pair) -> (b: bool)
+        gives(
+            @(b === true ==> Self::ok(self, whole)),
+            @(b === false ==> !Self::ok(self, whole)),
+        )
+    {
+        let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole)));
+        if whole.a == 9 {
+            let h: @(whole.a === 9) = _;
+            let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, h);
+            true
+        } else {
+            let h: @(!(whole.a === 9)) = _;
+            let ok: @(!Self::ok(self, whole)) = subst(sym(e), |p: Prop| !p, h);
+            false
+        }
+    }
+
+    fn get(self, whole: &Pair) -> (r: &u32)
+        needs(@(Self::ok(self, whole)))
+        gives(@(Self::shows(self, whole, r)))
+    {
+        let x = &whole.b;
+        let holds: @(whole.b === x) = _;
+        let e = prove!(Self::shows(self, whole, x) === unfold!(Self::shows(self, whole, x)));
+        let shows: @(Self::shows(self, whole, x)) = subst(sym(e), |p: Prop| p, holds);
+        x # (shows)
+    }
+}
+
+impl PartMut<Pair> for Second {
+    fn get_mut(self, whole: &mut Pair) -> &mut u32 needs(@(<Self as Part<Pair>>::ok(self, whole))) {
+        &mut whole.b
+    }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1, b: 2 };
+    using p.lend_mut() as r {
+        match project_mut(r, Second {}) {
+            Ok(_) => {}
+            Err(mut whole) => {
+                let x = &mut whole.deref_mut();
+                x.a = 40;
+            }
+        }
+    }
+    p.a + p.b
+}
+
+//~ run: main() => 42
