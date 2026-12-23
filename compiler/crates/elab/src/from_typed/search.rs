@@ -163,6 +163,21 @@ fn solve_t(
     solve(k, st, l, &prop(t))
 }
 
+/// [`solve_t`] in the scope `inner`, which a step made of `l` by adding
+/// facts: what the snapshot equations among those say of the models is
+/// known too ([`models_step`]). A step on the goal alone uses [`solve_t`],
+/// since the search it is part of takes that step on the facts of `l`.
+fn solve_grown(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    inner: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Tm> {
+    let a = prop(t);
+    solve(k, st, inner, &a).or_else(|| models_step(k, st, l, inner, &a))
+}
+
 /// Both modes search the same visible facts. At an explicit or automatic
 /// linear step for the requested hole, reuse only the cancellation plan.
 /// Speculative subgoals and failure diagnostics stay off the store.
@@ -208,7 +223,7 @@ impl ProofSearch {
             Some(proverb_typed::Procedure::Linear) => {
                 super::linear::prove_id(k, st, l, prop_of(a)?, plans).ok()
             }
-            None => solve_reporting(k, st, l, a, plans, &mut None)
+            None => solve_whole(k, st, l, a, plans, &mut None)
                 .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans)),
         }
     }
@@ -237,7 +252,7 @@ fn written(
         .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
         .cloned()
         .collect();
-    let p = solve(k, st, &only, a)?;
+    let p = solve_whole(k, st, &only, a, None, &mut None)?;
     let x = mk::var(st, x);
     occurs(st, x, p).then_some(p)
 }
@@ -340,7 +355,7 @@ fn solve_id(
         Some(proverb_typed::Procedure::Compute) => {
             by_compute(st, prop_of(a).ok_or(None)?).ok_or(None)
         }
-        None => solve_reporting(k, st, l, a, plans, &mut failure)
+        None => solve_whole(k, st, l, a, plans, &mut failure)
             .or_else(|| read_known_facts(k, st, l, prop_of(a)?, plans))
             .ok_or(failure),
     }
@@ -936,11 +951,12 @@ fn models_of_equations(
     l: &[(String, c::LogicalTy)],
     goal: Tm,
     known: &Facts,
+    new: &[Tm],
 ) -> Vec<(Tm, Tm)> {
     let equations: Vec<(Tm, [Tm; 3])> = known
         .iter()
         .filter_map(|&(h, t)| Some((h, eq_parts(st, t)?)))
-        .filter(|&(_, [ty, ..])| snapshot_type(st, ty))
+        .filter(|&(h, [ty, ..])| snapshot_type(st, ty) && new.iter().any(|&x| occurs(st, x, h)))
         .collect();
     if equations.is_empty() {
         return vec![];
@@ -1833,7 +1849,19 @@ fn solve_reporting(
             }
             along(k, st, l, goal, &eqs, CASE_VALUE)
         })
-        .or_else(|| models_step(k, st, l, a))
+}
+
+/// [`solve_reporting`] for the goal of a hole, then once more with what all
+/// the snapshot equations in scope say of the models.
+fn solve_whole(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+    plans: Option<&super::linear::Plans>,
+    failure: &mut Option<super::linear::GaveUp>,
+) -> Option<Tm> {
+    solve_reporting(k, st, l, a, plans, failure).or_else(|| models_step(k, st, &[], l, a))
 }
 
 /// The prefix of a fact restated at a matched value ([`case_values`]).
@@ -2105,7 +2133,7 @@ fn bounded_numerals(
     // which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance
     if let Some(sides) = bounded_equation(st, goal) {
         let sub = values(st, sides);
-        let Some(h) = solve_t(k, st, &inner, sub) else {
+        let Some(h) = solve_grown(k, st, l, &inner, sub) else {
             return Some(None);
         };
         let [ty, a, b, x, y] = sides;
@@ -2132,7 +2160,7 @@ fn bounded_numerals(
     if moved.is_empty() {
         return None;
     }
-    Some(solve_t(k, st, &inner, goal).and_then(|p| lets(st, p, &moved)))
+    Some(solve_grown(k, st, l, &inner, goal).and_then(|p| lets(st, p, &moved)))
 }
 
 /// The head of `t`, where it is a constant at no universe level.
@@ -2530,7 +2558,7 @@ fn along(
     prefix: &str,
 ) -> Option<Tm> {
     let read = read_along(k, st, l, goal, eqs, prefix, moved_to_arm)?;
-    let p = solve_t(k, st, &read.scope, read.goal)?;
+    let p = solve_grown(k, st, l, &read.scope, read.goal)?;
     read.prove(st, p)
 }
 
@@ -2976,10 +3004,14 @@ const MODELS: &str = "$models";
 
 /// The goal with what the equations of snapshots in scope, and those that
 /// [`forward_facts`] reads out of a fact, say of the models
-/// (`logic.hole.fact`). Once per search, and the last thing tried.
+/// (`logic.hole.fact`). The last thing tried, for the equations that a fact
+/// of `l` not in the scope `outer` gives: the search in `outer` takes this
+/// step on its own. Taken on all of them in every subgoal, it would double
+/// the work of a failing search at each level.
 fn models_step(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    outer: &[(String, c::LogicalTy)],
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<Tm> {
@@ -2990,7 +3022,12 @@ fn models_step(
     let mut known = facts(st, l);
     let read = forward_facts(k, st, l, &known);
     known.extend(read);
-    let added = models_of_equations(k, st, l, goal, &known);
+    let new: Vec<Tm> = l
+        .iter()
+        .filter(|(x, _)| !outer.iter().any(|(y, _)| x == y))
+        .map(|(x, _)| mk::var(st, x))
+        .collect();
+    let added = models_of_equations(k, st, l, goal, &known, &new);
     with_facts(st, l, MODELS, added, |st, wider| {
         solve(k, st, wider, a).or_else(|| read_known_facts(k, st, wider, goal, None))
     })
@@ -3437,7 +3474,7 @@ fn intro(
     let var = mk::var(st, &h);
     let body = instantiate(st, body, var);
     // a new fact, so the forward step is taken again
-    let proof = solve_t(k, st, &inner, body)?;
+    let proof = solve_grown(k, st, l, &inner, body)?;
     let proof = bind_var(st, proof, &h)?;
     Some(mk::lam(st, domain, proof))
 }
@@ -3958,7 +3995,7 @@ fn decided_as(st: &mut Store, b: bool) -> Tm {
 
 /// The decider of a comparison `goal` and its two operands: `Nat.le`,
 /// `Int.le`, `Int.lt`, and `=` on `Nat` and `Int`.
-fn decider(st: &Store, goal: Tm) -> Option<(&'static str, Tm, Tm)> {
+pub(super) fn decider(st: &Store, goal: Tm) -> Option<(&'static str, Tm, Tm)> {
     if let Some([ty, x, y]) = eq_parts(st, goal) {
         return match mk::as_const(st, ty)? {
             "Nat" => Some(("Nat.beq", x, y)),
@@ -4177,7 +4214,7 @@ fn or_cases(
             let h = format!("{name}.case");
             let mut inner = rest.clone();
             inner.push((h.clone(), prop(side)));
-            let proof = solve_t(k, st, &inner, goal)?;
+            let proof = solve_grown(k, st, l, &inner, goal)?;
             let proof = bind_var(st, proof, &h)?;
             Some(mk::lam(st, side, proof))
         };
@@ -4317,7 +4354,7 @@ fn bool_split(
         }
         // a case adds a fact, so the forward step is taken again
         let goal = at(st, goal, v)?;
-        let p = solve_t(k, st, &inner, goal)?;
+        let p = solve_grown(k, st, l, &inner, goal)?;
         // none of the hypotheses names another
         let p = under(st, p, &names)?;
         let ps: Vec<Tm> = (0..).zip(ps).map(|(i, p)| shift(st, p, i)).collect();
@@ -5454,7 +5491,8 @@ fn known_values_read(
         }
     }
     let last = reads.last()?;
-    let p = solve_reporting(k, st, &last.scope, &prop(last.goal), plans, &mut None)?;
+    let p = solve_reporting(k, st, &last.scope, &prop(last.goal), plans, &mut None)
+        .or_else(|| models_step(k, st, l, &last.scope, &prop(last.goal)))?;
     reads
         .into_iter()
         .rev()

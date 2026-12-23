@@ -13,6 +13,7 @@ pub use foundation::logical::{
     pow,
     pow2,
     pow_int,
+    remainder_is,
     to_nat,
     integer_bits,
     bit_and,

@@ -182,14 +182,20 @@ pub enum Kind {
     /// a struct, enum or union of the program, with its arguments
     Adt(ItemId, List),
     Std(Std, List),
-    /// An abstract associated type: trait declaration, member token and
-    /// [receiver, ordinary trait arguments]. Logical indices stay separate.
-    Associated(ItemId, u32, List),
+    /// An abstract associated type: trait declaration, member token,
+    /// [receiver, ordinary trait arguments], and the arguments of the
+    /// member's own logical parameters (`Inside<k>`), which are part of
+    /// its identity (`gen.assoc`).
+    Associated(ItemId, u32, List, List),
     /// the generic parameter with this position among the parameters in
     /// scope (an `impl`'s, then its function's)
     Param(u32),
     /// An opaque key introduced by a checked using binding in this body.
     ScopedIndex(u32, ItemId),
+    /// The key of the `using` block at this node, of a logical type that
+    /// is not opaque (a parameter's `<S as Scope>::Key`), as an index
+    /// argument (`ops.using.key`, `gen.assoc`).
+    ScopeKey(u32),
     /// `!`
     Never,
     /// an inference variable of the body being checked
@@ -437,9 +443,9 @@ impl Interner {
                 Kind::Tuple(l)
                 | Kind::Adt(_, l)
                 | Kind::Std(_, l)
-                | Kind::Associated(_, _, l)
                 | Kind::Hidden(l, _)
                 | Kind::Trait(_, l) => list(l),
+                Kind::Associated(_, _, l, own) => list(l) && list(own),
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
                 Kind::FieldOf(_, _, ty)
                 | Kind::Array(ty, _)
@@ -475,7 +481,7 @@ impl Interner {
                 Kind::Adt(id, _) | Kind::Trait(id, _) => {
                     *id = f(*id, None)?;
                 }
-                Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
+                Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
                 _ => {}
             }
         }
@@ -603,7 +609,12 @@ pub(crate) fn import_type(
         ),
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(into, from, l, memo),
+            list(into, from, own, memo),
+        ),
         Kind::Any(l, body) => Kind::Any(
             list(into, from, l, memo),
             import_type(into, from, body, memo),
@@ -747,6 +758,67 @@ pub trait Store {
                 let l = each(self, l, depth);
                 self.mk(Kind::Std(st, l))
             }
+            Kind::Associated(id, m, l, own) => {
+                let l = each(self, l, depth);
+                let own = each(self, own, depth);
+                self.mk(Kind::Associated(id, m, l, own))
+            }
+            _ => ty,
+        }
+    }
+
+    /// Replace each associated type member's own logical parameter,
+    /// `LocalIndex(decls[i], _)`, by `values[i]`: an implementation's
+    /// value of the member (`type Inside<k> = Ref<k, T>`) at the index
+    /// arguments of a projection (`gen.assoc`).
+    fn subst_own(&mut self, ty: Ty, decls: &[u32], values: &[Ty]) -> Ty {
+        if decls.is_empty() {
+            return ty;
+        }
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = (0..s.len(l))
+                .map(|i| {
+                    let t = s.at(l, i);
+                    s.subst_own(t, decls, values)
+                })
+                .collect();
+            s.mk_list(&parts)
+        };
+        match self.kind(ty) {
+            Kind::LocalIndex(decl, _) => decls
+                .iter()
+                .position(|&d| d == decl)
+                .and_then(|i| values.get(i).copied())
+                .unwrap_or(ty),
+            Kind::Tuple(l) => {
+                let l = each(self, l);
+                self.mk(Kind::Tuple(l))
+            }
+            Kind::Array(e, n) => {
+                let e = self.subst_own(e, decls, values);
+                self.mk(Kind::Array(e, n))
+            }
+            Kind::Slice(e) => {
+                let e = self.subst_own(e, decls, values);
+                self.mk(Kind::Slice(e))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst_own(t, decls, values);
+                self.mk(Kind::Lent(t, m))
+            }
+            Kind::Adt(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Adt(id, l))
+            }
+            Kind::Std(st, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Std(st, l))
+            }
+            Kind::Associated(id, m, l, own) => {
+                let l = each(self, l);
+                let own = each(self, own);
+                self.mk(Kind::Associated(id, m, l, own))
+            }
             _ => ty,
         }
     }
@@ -792,9 +864,10 @@ pub trait Store {
                 let l = each(self, l);
                 self.mk(Kind::Std(s, l))
             }
-            Kind::Associated(id, m, l) => {
+            Kind::Associated(id, m, l, own) => {
                 let l = each(self, l);
-                self.mk(Kind::Associated(id, m, l))
+                let own = each(self, own);
+                self.mk(Kind::Associated(id, m, l, own))
             }
             // a binder is not a parameter: only the parameters around the
             // trait value type are replaced

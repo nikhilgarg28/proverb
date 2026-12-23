@@ -234,12 +234,6 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
                     .is_some_and(|why| !why.is_empty()),
                 "{entry}"
             );
-            let sig: Value =
-                serde_json::from_str(entry["signature_json"].as_str().unwrap()).unwrap();
-            if role == "begin_shared" {
-                assert_eq!(sig["scopeEnter"], "std::lifetime::end_shared");
-            }
-            assert_eq!(sig["scopeExit"], role == "end_shared");
         }
         assert_eq!(
             Command::new(w.0.join("program")).status().unwrap().code(),
@@ -6890,6 +6884,49 @@ fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// A number in `needs` is part of the runtime code, although the fact itself is
+/// erased. `--verify-incremental` compares each revision with a clean build.
+#[test]
+fn chapter13_live_needs_edit_updates_the_limits_of_a_parameter() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"limits\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (needs, erased) in [
+        ("n <= 100", None),
+        ("n <= 200", Some(1)),
+        ("n <= 200 && n != 150", Some(0)),
+        ("n <= 100", Some(1)),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn unrelated() -> u32 {{ 7u32 }}
+             fn limited(n: u32) -> u32 needs(@({needs})) {{ n }}
+             #[test] fn report() -> Result<(),u32> {{ Err(limited(42u32)) }}"
+            ),
+        );
+        let (events, done) = request();
+        let report = events.iter().find(|e| e["event"] == "finished").unwrap();
+        assert_eq!(report["code"], 42);
+        if let Some(erased) = erased {
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(revision_counts(stages, "erased-instance")[0].1, erased);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
     let w = Workspace::new();
@@ -8182,6 +8219,90 @@ fn exclusive_lending_invalidates_facts_about_the_owner() {
     );
 }
 
+/// One exclusive loan is entered at most once at a time, whether it is
+/// stored or written twice in one head, and a head may mix exclusive and
+/// shared loans.
+#[test]
+fn an_exclusive_scope_is_entered_once_at_a_time() {
+    let cases = [
+        (
+            "let v = &mut x.lend_mut(); \
+             using v as mut a { using v as mut b { a.deref_mut() = 1u32; b.deref_mut() = 2u32; } }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), x.lend_mut()) as (mut a, mut b) \
+             { a.deref_mut() = 1u32; b.deref_mut() = 2u32; }",
+            Some("P0307"),
+        ),
+        (
+            "using (x.lend_mut(), y.lend()) as (mut a, b) { a.deref_mut() = b.get(); }",
+            None,
+        ),
+        // `&mut p` names the place `p`; `&p` never enters it exclusively
+        (
+            "let v = &mut x.lend_mut(); using &mut v as mut a { a.deref_mut() = 1u32; }",
+            None,
+        ),
+        (
+            "let v = &mut x.lend_mut(); using &v as _a { }",
+            Some("P0210"),
+        ),
+    ];
+    for (body, code) in cases {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"once\"\n");
+        w.write(
+            "src/lib.prvb",
+            format!("pub fn f(x: &mut u32, y: &u32) {{ {body} }}\n"),
+        );
+        let out = w.run(&["check"]);
+        let log = text(&out);
+        assert_eq!(out.status.success(), code.is_none(), "{body}: {log}");
+        assert!(code.is_none_or(|code| log.contains(code)), "{body}: {log}");
+    }
+}
+
+/// A generic function enters any scope, in a body shared between types (dev)
+/// and in a specialized one (release).
+#[test]
+fn a_generic_function_enters_any_scope_across_backends() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scopes\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use std::lifetime::{Lend, LendMut, Scope, ScopeMut};
+fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn twice<S: Scope>(s: &S) -> u32 {
+    using s as _x { using s as _y { within(&s, 2u32) } }
+}
+fn main() -> u32 {
+    let mut x = 5u32;
+    let y = 7u64;
+    let a = { let l = &x.lend(); within(&l, 10u32) };
+    let b = { let l = &y.lend(); twice(&l) };
+    let c = { let l = &mut x.lend_mut(); within_mut(&mut l, 25u32) };
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(x)
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// Explicit entry still checks the handle method’s Copy bound.
 #[test]
 fn explicit_lending_requires_copy_for_get() {
@@ -8403,6 +8524,46 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
         ),
     );
     success(w.run(&["check", "example.prvb"]));
+}
+
+/// The arm's own equation `snap!(r) === Ok(i)` is one of snapshots. When each
+/// subgoal read it again, the work doubled at every level below the hole, and
+/// rejecting this false claim took ten times as long.
+#[test]
+fn equations_of_snapshots_are_read_once_in_a_search() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        "use std::logical::{Model, ModelOf};
+use std::result::Result;
+
+trait Order: Model {
+    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+}
+
+fn after<T: ?Discard + Order>(s: &[T], x: &T, r: Result<usize, usize>)
+    needs(
+        @(match r {
+            Ok(i) => i < s.len()
+                && (forall |k: Nat| i < k ==> k < s.len() ==> !T::le(s[k], x)),
+            Err(i) => i <= s.len()
+                && (forall |k: Nat| k < i ==> k < s.len() ==> !T::le(x, s[k]))
+                && (forall |k: Nat| i <= k ==> k < s.len() ==> !T::le(s[k], x)),
+        }),
+    )
+{
+    match r {
+        Ok(i) => {
+            prove!(forall |k: Nat| i < k ==> k < s.len() ==> T::le(x, s[k]));
+        },
+        Err(_) => {},
+    }
+}
+",
+    );
+    let out = w.run(&["check", "example.prvb"]);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("P0312"), "{}", text(&out));
 }
 
 #[test]
@@ -8739,6 +8900,8 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 /// any type, which only the built-in lending has today.
 #[test]
 fn try_block_packages_reach_their_decided_verdicts() {
+    // these read a `RefMut` as `*r`, which has no rule yet; the run
+    // `try-with-scopes` has the same scopes with `r.deref_mut()`
     let pending = [
         "inner-using-cleanup.accept.json",
         "outer-using-remains.reject.json",

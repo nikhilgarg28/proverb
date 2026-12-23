@@ -70,9 +70,10 @@ fn a_page_comes_back_from_an_arena_as_the_block_it_was() {
     let adopt = "Raw<a, 64>::adopt<16, {POOL}>(p)";
     instead(adopt, "Raw::adopt(p) # {f: f}").unwrap();
     let error = instead(adopt, "Raw::adopt(p)").unwrap_err();
-    assert!(error.contains("the call does not determine"), "{error}");
-    // the block is aligned to 16, not to 32
-    let error = instead("page.release<16, {POOL}>()", "page.release<32, {POOL}>()").unwrap_err();
+    assert!(error.contains("an undetermined key"), "{error}");
+    // nothing says that the block is aligned to 16
+    let of = "Bytes::block_align(snap!(raw.bytes));";
+    let error = instead(of, "16;").unwrap_err();
     assert!(error.contains("no fact in scope proves"), "{error}");
 }
 
@@ -698,6 +699,13 @@ fn proofs_know_the_sizes_the_backends_use() {
     assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
 }
 
+/// `rem_once` agrees with `%` below twice the divisor, on every unsigned
+/// type. Its contract says so, and is enough to index with the result.
+#[test]
+fn a_remainder_by_one_subtraction_is_the_remainder() {
+    assert_source_returns_42(include_str!("source-runs/rem-once.prvb"));
+}
+
 #[test]
 fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
     assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
@@ -711,4 +719,9 @@ fn a_search_reads_no_more_than_the_slice_it_borrows() {
 #[test]
 fn array_fills_store_the_value_in_every_element() {
     assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
+}
+
+#[test]
+fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
+    assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
 }

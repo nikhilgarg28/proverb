@@ -307,6 +307,8 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
             ));
         }
     }
+    // The values of a loaded `bool`, 0 and 1: a range excludes its end.
+    ir.push_str("!0 = !{i8 0, i8 2}\n");
     let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
     let out = llvm::compile(&ir, native.optimize, native.retain_ir, native.cpu)?;
     Ok(Output {

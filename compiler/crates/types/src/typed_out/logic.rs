@@ -272,6 +272,38 @@ impl<'a> Emit<'a> {
                 }));
             }
         }
+        // `ModelOf<X>`: `X` as written, so an indexed projection inside
+        // (`ModelOf<Self::Inside<{k}>>`) keeps its index terms
+        if syntax.kind() == K::PathType
+            && let Kind::Associated(tr, _, l, _) = self.view.kind(ty)
+            && Some(tr) == self.sigs.model_trait
+            && let Some(Def::Planned(i)) = self.def_of_path(syntax)
+            && proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf"
+            && let [inner] = self.view.list(l)[..]
+            && let Some(args) = crate::items::last_args(syntax)
+            && let [arg] = args
+                .children()
+                .filter(|c| c.kind().is_type_node())
+                .collect::<Vec<_>>()[..]
+        {
+            let id = self.ty(syntax, ty)?;
+            if let t::Ty::Assoc {
+                r#trait,
+                name,
+                indices,
+                ..
+            } = self.tys[id.0 as usize].clone()
+            {
+                let inner = self.written_ty(arg, inner)?;
+                return Ok(self.intern(t::Ty::Assoc {
+                    r#trait,
+                    name,
+                    args: vec![inner],
+                    indices,
+                }));
+            }
+            return Ok(id);
+        }
         if let Some(id) = self.written_logical_args(syntax, ty)? {
             return Ok(id);
         }
@@ -1297,6 +1329,12 @@ impl<'a> Emit<'a> {
         let e = self.expr(n);
         self.logic = was;
         let mut e = e?;
+        // A local is read at its declared type, which keeps what the
+        // compact type forgets, such as an indexed member's index terms
+        // (`x: Self::Inside<{k}>`).
+        if let t::ExprKind::Local(id) = e.kind {
+            e.ty = self.locals[id.0 as usize].ty;
+        }
         // a logical value, of a built-in or a declared logical type
         let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
@@ -1354,6 +1392,15 @@ impl<'a> Emit<'a> {
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
+            // a member bounded by `Logical` names a logical type, as a
+            // scope's `Key` (`types.logical.opaque`)
+            Kind::Associated(id, token, ..)
+                if self.sigs.traits.get(&id).is_some_and(|tr| {
+                    tr.associated.iter().any(|a| a.token == token && a.logical)
+                }) =>
+            {
+                return Ok(None);
+            }
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)

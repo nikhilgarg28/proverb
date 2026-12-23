@@ -155,15 +155,6 @@
         "name": "Bound",
         "args": [
           1
-        ]
-      }
-    },
-    {
-      "assoc": {
-        "trait": 1,
-        "name": "Bound",
-        "args": [
-          1
         ],
         "indices": [
           0
@@ -171,7 +162,19 @@
       }
     },
     {
-      "proof": 1
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          1
+        ]
+      }
+    },
+    {
+      "proof": 2
     },
     {
       "assoc": {
@@ -181,12 +184,32 @@
           1
         ],
         "indices": [
-          2
+          3
+        ]
+      }
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          4
         ]
       }
     }
   ],
   "terms": [
+    {
+      "node": 30,
+      "ty": 0,
+      "role": "term",
+      "kind": {
+        "local": 0
+      }
+    },
     {
       "node": 60,
       "ty": 0,
@@ -221,6 +244,14 @@
             }
           ]
         }
+      }
+    },
+    {
+      "node": 39,
+      "ty": 0,
+      "role": "term",
+      "kind": {
+        "local": 1
       }
     },
     {
@@ -271,7 +302,7 @@
         }
       ],
       "needs": [],
-      "ret": 5,
+      "ret": 6,
       "result": null,
       "gives": [],
       "attrs": {

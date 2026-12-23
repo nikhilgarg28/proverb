@@ -1845,6 +1845,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     expect_source_error(&stronger, "P0312");
 }
 
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
@@ -2900,5 +2961,179 @@ fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
     expect_source_error(
         &make("let p = right.et; change(&mut right); read(&mut right.owned) # (p)"),
         "P0200",
+    );
+}
+
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
+/// The model of a struct that holds a pointer names a definition, so it is
+/// admitted among the definitions. A tuple that holds the struct names its
+/// model only inside the tuple's snapshot type.
+#[test]
+fn a_tuple_that_holds_a_struct_with_a_pointer_is_a_type_argument() {
+    for argument in [
+        "P",
+        "(u8, P)",
+        "(P, P)",
+        "(u8, (P, bool))",
+        "Option<(u8, P)>",
+    ] {
+        expect_accepted(&format!(
+            "use std::mem::Ptr; struct P {{ a: Ptr<i64> }} \
+             logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}"
+        ));
+    }
+}
+
+/// A pointer in a field names its target's model, whatever the target is
+/// and whichever type parameter it is written with, in an enum as in a
+/// struct. Logic and running code then see the value at one type.
+#[test]
+fn a_pointer_in_a_generic_type_names_its_target_s_model() {
+    let types = "use std::mem::Ptr; \
+                 struct S { a: u8, b: bool } \
+                 struct At<T> { at: Ptr<T> } \
+                 enum Maybe<T> { Missing, At(Ptr<T>) } \
+                 enum Nested<T> { No, Yes(Maybe<T>, At<At<T>>) } \
+                 enum Fixed { Missing, At(At<u8>) } \
+                 struct Targets<T> { \
+                     one: Ptr<S>, two: Ptr<(T, u8)>, three: At<S>, four: Ptr<Option<T>>, \
+                     five: Ptr<Maybe<T>>, six: At<Option<Ptr<T>>>, \
+                 }";
+    for ty in [
+        "Fixed",
+        "Maybe<u8>",
+        "Maybe<S>",
+        "(u8, Maybe<Fixed>)",
+        "Nested<bool>",
+        "Targets<u8>",
+        "Targets<(u8, S)>",
+        "Option<Ptr<u8>>",
+        "Ptr<Option<Ptr<u8>>>",
+    ] {
+        expect_accepted(&format!(
+            "{types} logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{ty}>() === f<{ty}>()) {{ _ }} \
+             fn same(x: {ty}) -> (r: {ty}) gives(@(snap!(r) === snap!(x))) {{ x }}"
+        ));
+    }
+}
+
+/// The model of a struct with its own model beside a pointer, which has
+/// none: the pointer is seen by its snapshot.
+#[test]
+fn a_struct_s_own_model_beside_a_pointer() {
+    let types = "use std::logical::{Model, Snap}; use std::mem::Ptr; \
+                 struct Meter { cm: u32 } \
+                 impl Model for Meter { \
+                     type M = Snap<u32>; \
+                     logic fn model(s: Snap<Self>) -> Snap<u32> { s.cm } \
+                 } \
+                 struct Pair<A, B> { a: A, b: B }";
+    expect_accepted(&format!(
+        "{types} fn f(p: &Pair<Meter, Ptr<u8>>) -> (r: bool, pf: @(p === p)) {{ (true, _) }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{types} fn f(p: &Pair<Meter, Ptr<u8>>, q: &Pair<Meter, Ptr<u8>>) \
+             -> (r: bool, pf: @(p === q)) {{ (true, _) }}"
+        ),
+        "P0312",
+    );
+}
+
+/// A value whose type holds a proof has a model wherever the proof sits:
+/// in an enum's payload, a list's element or a tuple's component, and
+/// where the proof is about a field before it. A changed value is told
+/// apart from the old one.
+#[test]
+fn a_proof_held_at_any_depth_does_not_hide_the_model() {
+    let types = "struct S { x: u32, y: u32, h: @(x <= y) } \
+                 struct Cell<k: Nat> { v: bool, at: @(k === k) } \
+                 struct Indexed { m: Snap<Nat>, all: [Cell<m>; 2] }";
+    for ty in [
+        "Option<S>",
+        "(u8, Option<S>)",
+        "[S; 2]",
+        "Option<[(bool, S); 2]>",
+        "Indexed",
+    ] {
+        expect_accepted(&format!(
+            "{types} fn f(o: &{ty}) -> (r: bool, pf: @(o === o)) {{ (true, _) }}"
+        ));
+        expect_source_error(
+            &format!(
+                "{types} fn f(o: &{ty}, p: &{ty}) -> (r: bool, pf: @(o === p)) {{ (true, _) }}"
+            ),
+            "P0312",
+        );
+    }
+}
+
+/// A loop over an iterator whose permission holds a struct of the library:
+/// the implementation's associated types are read again once the structs
+/// they name are declared.
+#[test]
+fn a_loop_over_an_iterator_that_needs_a_lifetime_and_its_source() {
+    expect_accepted(
+        "use std::lifetime::Lend; use std::iter::once; \
+         fn f(x: &u32) -> u32 { \
+             let mut total = 0u32; \
+             using x.lend() as r { \
+                 for n in once(r).copied() { total = total.wrapping_add(n); } \
+             } \
+             total \
+         }",
+    );
+}
+
+/// A `?` that leaves to a `try` block inside a scope leaves the scope
+/// entered, so its place is still held (`ops.try.cleanup`).
+#[test]
+fn a_try_block_does_not_leave_the_scope_around_it() {
+    expect_source_error(
+        "use std::lifetime::LendMut;
+         fn f(input: Option<()>) -> Option<u32> {
+             let mut n = 1u32;
+             using n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; r.deref_mut() };
+                 n = 2u32;
+                 got
+             }
+         }",
+        "P0307",
     );
 }
