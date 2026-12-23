@@ -2500,6 +2500,11 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Whether `name` is one of the type parameters this kernel is under.
+    fn has_type_param(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name)
+    }
+
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
     pub fn admission_error(&self) -> Option<Unadmitted> {
