@@ -37,6 +37,9 @@ pub const LOGICAL_CYCLE: Code = Code(326);
 /// `logic.strategy.run`: a strategy that is stopped, or that reaches a
 /// value or a body that is not known
 pub const STRATEGY_NOT_RUN: Code = Code(328);
+/// `logic.prop.decl.mutual`: propositions declared in terms of each other
+/// (types reports the other misplaced uses)
+pub const RECURSIVE_PROP: Code = Code(239);
 
 /// RFC 0080 `logic.transport`: `o by h` where a proof `h` is not of an
 /// equality
@@ -65,5 +68,6 @@ pub const ALL: &[Code] = &[
     NO_DECIDER,
     LOGICAL_CYCLE,
     STRATEGY_NOT_RUN,
+    RECURSIVE_PROP,
     NOT_AN_EQUALITY,
 ];

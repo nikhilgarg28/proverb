@@ -623,9 +623,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// a value the ones before it do not.
     pub(super) fn check_arms(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
         match self.kind(sty) {
-            // which arms a proof has is its proposition's, and the
-            // proposition is outside its type (`logic.prop.match.proof`)
-            Kind::Proof | Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
+            Kind::Proof => return self.check_proof_arms(n, arms),
+            Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
             _ => {}
         }
         let mut rows: Vec<Pat> = Vec::new();
@@ -739,7 +738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn unreachable(&mut self, p: Node<'r>, what: &str) {
+    pub(super) fn unreachable(&mut self, p: Node<'r>, what: &str) {
         self.report(
             Diagnostic::new(
                 codes::UNREACHABLE,
@@ -791,6 +790,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `let p = e;`, a `for` pattern, a parameter: `p` matches every value
     /// (`ops.pat.refutable`).
     pub(super) fn require_irrefutable(&mut self, p: Node<'r>, ty: Ty, what: &str) {
+        if self.kind(ty) == Kind::Proof {
+            return self.only_arm(p);
+        }
         let Some(missing) = self.unmatched(p, ty) else {
             return;
         };

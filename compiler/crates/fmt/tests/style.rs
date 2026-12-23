@@ -268,11 +268,12 @@ fn canonical_commas_keep_singletons_and_comments() {
 #[test]
 fn nested_permissions_and_witnesses() {
     golden(
-        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,None=>fallback()#(h)}}",
+        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,Via(m)@(a,_,)=>k(a),None=>fallback()#(h)}}",
         "fn run() {
     let v # { own: h } = get<T>(xs[i]) # { own: p };
     match v {
         Some(x) => Ctor(x) @ h,
+        Via(m) @ (a, _) => k(a),
         None => fallback() # (h),
     }
 }

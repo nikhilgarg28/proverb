@@ -132,7 +132,8 @@ also describe a hidden type with bounds. Resolution distinguishes these.
 
 ```
 pattern     = alternative (`|` alternative)*
-alternative = name `@` alternative | pattern1 (`@` (name | `_`))?
+alternative = name `@` alternative | pattern1 (`@` proof-names)?
+proof-names = name | `_` | `(` list(name | `_`) `)`                   -- at least one
 pattern1    = `_` | literal | `-` number | `mut`? name
             | `&` `mut`? alternative
             | `(` list(pattern | `..`) `)`

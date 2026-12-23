@@ -1229,7 +1229,11 @@ partial def pat : P Nat := do
     if ← atPatStart then discard pat else expected
     close m "BindPat"
   else
-    if !(← eat "Ident") then
+    -- one name for the proof, or `(h1, .., hn)`, one for each part
+    -- (`logic.prop.match.parts`)
+    if (← at_ "LParen") && (← nth 1) != "RParen" then
+      listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+    else if !(← eat "Ident") then
       if !(← eat "Underscore") then expected
     close m "WitnessPat"
 

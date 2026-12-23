@@ -1,7 +1,8 @@
 # Proof strategies written in Proverb
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0101 (PR #502)
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
 - **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.by.prop`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `mod.std.trusted`, `core.syntax.functions`, `logic.prove.procedure`
 
@@ -9,8 +10,7 @@
 
 [RFC 0101](../design/rfcs/0101-proof-strategies.md) proposes that a proof
 strategy is a `logic fn` from a goal to a proof or nothing. The owner has chosen
-S1 to S10 and S12, the recommended option each time, and S11 is open. S1 to S4 and
-S10 shape the public interface, so changing them later breaks people's strategies.
+the recommended option each time, and accepted the RFC. S1 to S4 and S10 shape the public interface, so changing them later breaks people's strategies.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -24,7 +24,7 @@ S10 shape the public interface, so changing them later breaks people's strategie
 | S8 | May a crate run a strategy of another? | (a) yes: a crate's signature holds the bodies of its public logic fns, to run and not to open; (b) only strategies of std; (c) no, and std has built-in steps only; (d) those that their author marks `open` (RFC 0063), with the bodies kept beside the signature | (b) now, and (d) once `open logic fn` is accepted. With (a), a change to a private helper would recheck every crate that uses the first one |
 | S9 | Which steps are written in Rust, inside the compiler? | (a) those that search or rewrite: `check`, `compute`, `linear`, `search`, `open`, `simplify`, `learn`, `substitute`; (b) only `check`, `compute`, `linear` and `search`; (c) as few as possible, `search` in Proverb too | (a): `simplify` in Rust took a proof from 6.9 to 5.0 ms. The cost: its source cannot be read in Proverb |
 | S10 | What are the steps called? | (a) as in Lean, whatever the difference; (b) plain words, as in the spike: `auto`, `open`, `cases`, `both`, `given`, `known`; (c) as in Lean where a step does exactly the same, and otherwise a short imperative | (c), the owner's rule: `by_cases`, `intro`, `have`, `specialize` and `split` as in Lean; `simplify`, `learn`, `substitute`, `swap`, `open`, `search`, `check`, `and`, `linear`, `compute` and `or_else` |
-| S11 | Accept RFC 0101? | accept; reject | accept, once the other choices are made |
+| S11 | Accept RFC 0101? | accept; reject | accept: the owner did, once the other choices were made |
 | S12 | What does `_` mean, once strategies exist? | (a) `prove!(_) by check`, where `check` is a step like the others; (b) a search of its own, with `check` a smaller step | (a): `_` then has one definition, and a strategy can end the way `_` would. A `check` that fails costs more than in (b), since it tries `linear` |
 
 ## Fixed by the owner
@@ -95,13 +95,21 @@ through a run is an error too; the error of a run that finds nothing is a rule; 
 decided examples would change and not one; and `ops.by.prop`, `mod.std.trusted` and
 `core.syntax.functions` are amended. Nine examples were added.
 
+The build found two rejected examples whose expected message no part of the
+compiler gives, and their texts were changed; both are rejected as before.
+`builds-a-goal.reject.json` expects what a struct literal without a hidden field
+says elsewhere (`module-specs/struct-literal-outside.reject.json`), without the name
+of the field, which is std's own. `symbol-as-a-name.reject.json` expects the types
+of the whole list.
+
+S11: asked "Do you accept RFCs 0101 and 0104?", with accept recommended for both, the
+owner answered "Yep I accept all your recommendations". That also approved the two
+messages above. With the RFC, `computation-opened-definitions` and its variants 2 to
+4 no longer give a fn of their own the name `compute`.
+
 ### 2026-12-23, project thread "Build proof strategies"
 
-RFC 0101 is built on branch `claude/project-thread-uwy26i`, not to be merged before
-S11. 67 of the 69 examples give the verdict they state. The other two,
-`builds-a-goal.reject` and `symbol-as-a-name.reject`, are refused as they should be
-and expect another text than the compiler's. Their new texts are on branch
-`claude/rfc-0101-example-texts` and need the owner's agreement, together with S11.
+RFC 0101 is built on branch `claude/project-thread-uwy26i`, PR 534.
 
 The RFC leaves these to the build. Each was chosen as follows, for the owner to
 review:
@@ -119,9 +127,3 @@ review:
 | A lemma that only a trait states | `names!` refuses it, both through a bound (`T::comm`) and where a type takes the trait's default. The rule allows it, as it allows any lemma that may be called, so this is still to build. Until then a call of it bound with `let` is a fact that a strategy has |
 | The fields of a struct in an error | A strategy that fails shows `match a { .. }` for a field `a.left` that it opened, since the terms it works on do not hold the names of fields |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
-
-`mod.prelude` and `syntax.expr.builtin` change when the RFC is accepted. Until then
-`cargo xtask check` has three errors on the branch, one for each of `check`,
-`compute` and `linear`, which the prelude of std has and the rule does not list. The
-four variants of `litmus/unfold-term/computation-opened-definitions.accept` are
-refused on the branch, as the RFC says they would be.
