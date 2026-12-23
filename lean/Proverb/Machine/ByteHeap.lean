@@ -11,6 +11,11 @@ or as part of a run of cells. Each cell is held as before, in fractions.
 An empty block still has one claim, at its offset: without it a stake could
 say nothing of the block, and the cells made from it could be made twice.
 That claim says it stands on no byte, so it is never taken for a real one.
+
+The books say two things. What each claim says is so (`books`), and the
+claims that are out account for all of the Heap's memory (`Accounted`). The
+second is what makes a claim linear in more than its type: no exchange can
+turn the claim to a value into a claim to nothing (`never_lost`).
 -/
 import Proverb.Machine.Contiguous
 
@@ -176,6 +181,17 @@ theorem drop {v : View V} {x y : Stake V} (h : books v (join x y)) : books v x w
     | none => exact .inl rfl
     | held p => exact .inr (Own.keep (h.ok.2.1 b) e).symm
     | bad => exact absurd (valid_part _ _ (h.ok.2.1 b)) (by rw [e]; simp [valid])
+
+/-- The claims out leave nothing in the Heap's memory unclaimed: each block,
+    each of its bytes, and each cell of the runs cut from them, whole. A run
+    is cut from all of the bytes it spans, and no others say they are of it. -/
+structure Accounted (v : View V) (x : Stake V) : Prop where
+  blk : ∀ {i b}, v i = some b → ∃ p, x.blk i = .held p
+  byte : ∀ {a b}, v a.blk = some b → a.off < span b.size → ∃ p, x.byte a = .held p
+  run : ∀ {a al real base size count}, x.byte a = .held ⟨al, real, .cells base size count⟩ →
+    Spans base (count * size) a ∧ ∀ b, Spans base (count * size) b → x.byte b = x.byte a
+  cell : ∀ {a al real base size count l}, x.byte a = .held ⟨al, real, .cells base size count⟩ →
+    InRun l base size count → ∃ t s, x.cell l = .part t .one s
 
 /-- `n` bytes from `a` of a block aligned to `al`, all used like `c`. -/
 def fill (a : Loc) (n al : Nat) (c : Carve) : Stake V :=
@@ -397,6 +413,140 @@ theorem born_ok {v : View V} {x : Stake V} {i n al : Nat} (tag : Nat) (h : books
     rw [bytes, ite_eq_right (fun k => free l w (less l w u) (s.1.symm.trans k.1))]
     exact old.fits u s
 
+theorem Accounted.empty : Accounted (fun _ => none) (empty : Stake V) :=
+  ⟨fun h => (by cases h), fun h => (by cases h), fun h => (by cases h), fun h => (by cases h)⟩
+
+theorem Accounted.born {v : View V} {x : Stake V} {i n al : Nat} (tag : Nat) (h : books v x)
+    (hi : v i = none) (all : Accounted v x) :
+    Accounted (v.put i (Block.fresh tag n al)) (join x (born ⟨i, 0⟩ n al)) := by
+  have ok := (born_ok (n := n) (al := al) tag h hi).ok
+  rw [ByteHeap.born, ← assoc] at ok ⊢
+  have blks : ∀ j, (join (join x (token i n al)) (fill ⟨⟨i, 0⟩, 0⟩ n al .raw)).blk j =
+      join (x.blk j) (if j = i then .held (n, al) else .none) := fun j => unit _
+  have none : x.blk i = .none := by
+    refine Own.alone (a := (n, al)) ?_
+    have := ok.1 i
+    rwa [blks, ite_eq_left rfl] at this
+  have off : ∀ {b}, ¬ Spans ⟨⟨i, 0⟩, 0⟩ n b →
+      (join (join x (token i n al)) (fill ⟨⟨i, 0⟩, 0⟩ n al .raw)).byte b = x.byte b :=
+    fun s => (fill_out s).trans (unit _)
+  have old : ∀ {a p}, (join (join x (token i n al)) (fill ⟨⟨i, 0⟩, 0⟩ n al .raw)).byte a = .held p →
+      p.use ≠ .raw → x.byte a = .held p := by
+    intro a p e use
+    by_cases s : Spans ⟨⟨i, 0⟩, 0⟩ n a
+    · rw [fill_in ok s] at e; cases e; exact absurd rfl use
+    · rwa [off s] at e
+  have away : ∀ {a p}, x.byte a = .held p → ¬ Spans ⟨⟨i, 0⟩, 0⟩ n a := by
+    intro a p e s
+    obtain ⟨_, hb, _⟩ := h.byte a p e
+    rw [s.1, hi] at hb; cases hb
+  refine ⟨fun {j b} hb => ?_, fun {a b} hb lt => ?_, fun {a _ _ base size count} e => ?_,
+    fun {a _ _ base size count l} e hl => ?_⟩
+  · rw [blks]
+    by_cases ej : j = i
+    · subst j; rw [none, ite_eq_left rfl]; exact ⟨_, rfl⟩
+    · rw [show (v.put i (Block.fresh tag n al)) j = v j from ite_eq_right ej] at hb
+      rw [ite_eq_right ej, show join (x.blk j) Own.none = x.blk j from unit _]
+      exact all.blk hb
+  · by_cases ej : a.blk = i
+    · rw [ej, show (v.put i (Block.fresh tag n al)) i = _ from ite_eq_left rfl] at hb
+      cases hb
+      exact ⟨_, fill_in ok ⟨ej, Nat.zero_le _, by simpa [Block.fresh] using lt⟩⟩
+    · rw [show (v.put i (Block.fresh tag n al)) a.blk = v a.blk from ite_eq_right ej] at hb
+      rw [off fun s => ej s.1]; exact all.byte hb lt
+  · have was := old e (by simp)
+    obtain ⟨here, same⟩ := all.run was
+    refine ⟨here, fun b sb => ?_⟩
+    rw [off (away was), ← same b sb]
+    exact off (away ((same b sb).trans was))
+  · obtain ⟨t, s, hc⟩ := all.cell (old e (by simp)) hl
+    refine ⟨t, s, ?_⟩
+    rw [cell_fill]; exact (unit _).trans hc
+
+theorem Accounted.retire {v : View V} {x : Stake V} {i n al : Nat}
+    (h : books v (join x (ByteHeap.born ⟨i, 0⟩ n al)))
+    (all : Accounted v (join x (ByteHeap.born ⟨i, 0⟩ n al))) : Accounted (v.drop i) x := by
+  obtain ⟨_, _, _, blk, hblk, size, _, _⟩ := at_born h
+  have ok := h.ok
+  rw [ByteHeap.born, ← assoc] at ok all
+  have there : ∀ {j b}, (v.drop i) j = some b → j ≠ i ∧ v j = some b := by
+    intro j b hb
+    by_cases e : j = i
+    · simp [View.drop, e] at hb
+    · exact ⟨e, by rwa [show (v.drop i) j = v j from ite_eq_right e] at hb⟩
+  have off : ∀ {b}, ¬ Spans ⟨⟨i, 0⟩, 0⟩ n b →
+      (join (join x (token i n al)) (fill ⟨⟨i, 0⟩, 0⟩ n al .raw)).byte b = x.byte b :=
+    fun s => (fill_out s).trans (unit _)
+  have away : ∀ {a p}, x.byte a = .held p → ¬ Spans ⟨⟨i, 0⟩, 0⟩ n a := by
+    intro a p e s
+    have := fill_alone ok s
+    rw [show (join x (token i n al)).byte a = x.byte a from unit _, e] at this
+    cases this
+  refine ⟨fun {j b} hb => ?_, fun {a b} hb lt => ?_, fun {a _ _ base size count} e => ?_,
+    fun {a _ _ base size count l} e hl => ?_⟩
+  · obtain ⟨ne, hb⟩ := there hb
+    obtain ⟨p, e⟩ := all.blk hb
+    refine ⟨p, ?_⟩
+    rw [← e, blk_fill]
+    exact ((congrArg (join (x.blk j)) (ite_eq_right ne)).trans (unit _)).symm
+  · obtain ⟨ne, hb⟩ := there hb
+    rw [← off fun s => ne s.1]; exact all.byte hb lt
+  · obtain ⟨here, same⟩ := all.run ((off (away e)).trans e)
+    refine ⟨here, fun b sb => ?_⟩
+    have was := same b sb
+    rw [off (away e)] at was
+    by_cases s : Spans ⟨⟨i, 0⟩, 0⟩ n b
+    · rw [fill_in ok s, e] at was; cases was
+    · rwa [off s] at was
+  · obtain ⟨t, s, hc⟩ := all.cell ((off (away e)).trans e) hl
+    refine ⟨t, s, ?_⟩
+    rw [cell_fill] at hc; rw [← hc]; exact (unit _).symm
+
+/-- Every record is of a cell whose whole claim is out, and says what the
+    record holds. -/
+theorem claimed {v : View V} {x : Stake V} (h : books v x) (all : Accounted v x) {l : Loc}
+    {b : Block V} {r : Rec V} (hb : v l.addr.blk = some b) (hr : r ∈ b.recs)
+    (key : r.key = (l.addr.off, l.cell)) : ∃ t u, x.cell l = .part t .one (some u) := by
+  have u : used v x.cell l (V.size r.ty) := .inl ⟨b, r, hb, hr, key, rfl⟩
+  obtain ⟨b', hb', lt⟩ := h.laid.inside u
+  rw [hb] at hb'; cases hb'
+  obtain ⟨⟨al, real, use⟩, e⟩ := all.byte hb lt
+  have ok := h.laid.fits u (spans_start _ _)
+  rw [e] at ok
+  cases use with
+  | raw => exact ok.elim
+  | cells base size count =>
+    obtain ⟨t, s, hc⟩ := all.cell e ok.2
+    cases s with
+    | some u => exact ⟨t, u, hc⟩
+    | none =>
+      obtain ⟨b'', hb'', _, vacant⟩ := h.cell l t _ _ hc
+      rw [hb] at hb''; cases hb''
+      have := List.find?_eq_none.mp vacant r hr
+      simp only [Rec.key, Prod.mk.injEq] at key
+      simp [Block.isAt, key.1, key.2] at this
+
+/-- The claim to a value cannot be left out of the books: whatever the other
+    claims, they do not account for the memory it is in. So no exchange gives
+    `empty` for it, or anything else that does not claim the value. -/
+theorem never_lost {v : View V} {x rest : Stake V} (h : books v (join x rest)) {l : Loc} {t : V.Ty}
+    {u : V.V} (e : x.cell l = .part t .one (some u)) : ¬ (books v rest ∧ Accounted v rest) := by
+  rintro ⟨ok, all⟩
+  obtain ⟨g, hg⟩ := cell_part (b := rest.cell l) (h.ok.2.2 l) e
+  have free : rest.cell l = .none := cell_whole (by have := h.ok.2.2 l; rwa [show
+    (join x rest).cell l = join (x.cell l) (rest.cell l) from rfl, e] at this)
+  obtain ⟨b, hb, _, there⟩ := h.cell l t g _ hg
+  have seen : b.observe t l = some u := there
+  unfold Block.observe at seen
+  have ⟨r, hr⟩ : ∃ r, b.recs.find? (Block.isAt l.addr.off l.cell) = some r := by
+    cases k : b.find l.addr.off l.cell with
+    | some r => exact ⟨r, k⟩
+    | none => rw [k] at seen; split at seen <;> cases seen
+  have at_l := List.find?_some hr
+  simp only [Block.isAt, Bool.and_eq_true, beq_iff_eq] at at_l
+  obtain ⟨_, _, hc⟩ := claimed ok all hb (List.mem_of_find?_eq_some hr) (Prod.ext at_l.1 at_l.2)
+  rw [free] at hc; cases hc
+
 noncomputable def family (V : Values) (R : Nat → Type _) [∀ i, Charter (R i)] : Family where
   S := fun | 0 => Stake V | i+1 => R i
   ch := fun | 0 => inferInstanceAs (Charter (Stake V)) | i+1 => inferInstanceAs (Charter (R i))
@@ -414,15 +564,14 @@ theorem books_empty : books (fun _ => none) (empty : Stake V) := by
 
 noncomputable def corp (V : Values) (R : Nat → Type _) [∀ i, Charter (R i)] :
     Corp V (family V R) 0 where
-  books := books
+  books v x := books v x ∧ Accounted v x
   born := born
-  books_empty := books_empty
-  books_valid _ _ h := h.ok
-  books_drop _ _ _ := drop
-  born_ok _ _ _ _ _ h hi := born_ok 0 h hi
-  retire_ok _ _ _ _ _ := retire_ok
+  books_empty := ⟨books_empty, .empty⟩
+  books_valid _ _ h := h.1.ok
+  born_ok _ _ _ _ _ h hi := ⟨born_ok 0 h.1 hi, h.2.born 0 h.1 hi⟩
+  retire_ok _ _ _ _ _ h := ⟨retire_ok h.1, h.2.retire h.1⟩
   born_live _ _ _ _ _ h := by
-    obtain ⟨_, _, _, b, hb, _⟩ := at_born h
+    obtain ⟨_, _, _, b, hb, _⟩ := at_born h.1
     exact ⟨b, hb⟩
 
 /-! ### Cutting a range into cells, and back -/
@@ -619,6 +768,134 @@ theorem uncarve (h : books v (join (join x (spent t a al count)) (cells t a coun
   · rw [cell_fill]
     refine ⟨old.laid.inside, fun {l w b} u s => ?_, old.laid.apart⟩
     rw [bytes, ite_eq_right (clean l w b u s)]; exact old.laid.fits u s
+
+section accounted
+
+theorem over_cells (h : books v (join (join x (spent t a al count)) (cells t a count))) {l : Loc}
+    (hl : InRun l a (V.size t) count) :
+    x.cell l = .none ∧
+      (join (join x (spent t a al count)) (cells t a count)).cell l = .part t .one none := by
+  have e : (join (join x (spent t a al count)) (cells t a count)).cell l =
+      join (x.cell l) (.part t .one none) := by
+    change join (join (x.cell l) CellPart.none) ((cells t a count).cell l) = _
+    rw [cells_in hl, show join (x.cell l) CellPart.none = x.cell l from unit _]
+  have free : x.cell l = .none := cell_whole (by
+    have := h.ok.2.2 l
+    rw [e, comm] at this; exact this)
+  exact ⟨free, by rw [e, free]; rfl⟩
+
+theorem off_cells {l : Loc} (hl : ¬ InRun l a (V.size t) count) :
+    (join (join x (spent t a al count)) (cells t a count)).cell l = x.cell l := by
+  change join (join (x.cell l) CellPart.none) ((cells t a count).cell l) = _
+  rw [cells_out hl]; exact (unit _).trans (unit _)
+
+theorem byte_cells (b : Addr) : (join (join x (spent t a al count)) (cells t a count)).byte b =
+    (join x (spent t a al count)).byte b := unit _
+
+theorem Accounted.carve (fit : V.align t ∣ al) (start : V.align t ∣ a.addr.off)
+    (h : books v (join x (fill a (count * V.size t) al .raw)))
+    (all : Accounted v (join x (fill a (count * V.size t) al .raw))) :
+    Accounted v (join (join x (spent t a al count)) (cells t a count)) := by
+  have new := ByteHeap.carve fit start h
+  have mid := drop new
+  -- A byte cut before is off the range, and so is all of its run.
+  have was : ∀ {b p}, x.byte b = .held p → ¬ Spans a (count * V.size t) b := by
+    intro b p e s
+    rw [fill_alone h.ok s] at e; cases e
+  refine ⟨fun hb => ?_, fun {b _} hb lt => ?_, fun {b _ _ base size n} e => ?_,
+    fun {b _ _ base size n l} e hl => ?_⟩
+  · obtain ⟨p, e⟩ := all.blk hb
+    exact ⟨p, by rw [← e, blk_fill]; exact (unit _).trans (unit _)⟩
+  · rw [byte_cells]
+    by_cases s : Spans a (count * V.size t) b
+    · exact ⟨_, fill_in mid.ok s⟩
+    · rw [spent, fill_out s, ← fill_out s]; exact all.byte hb lt
+  · rw [byte_cells] at e
+    by_cases s : Spans a (count * V.size t) b
+    · rw [spent, fill_in mid.ok s] at e
+      cases e
+      refine ⟨s, fun c sc => ?_⟩
+      rw [byte_cells, byte_cells, spent, fill_in mid.ok s, fill_in mid.ok sc]
+    · rw [spent, fill_out s] at e
+      obtain ⟨here, same⟩ := all.run ((fill_out s).trans e)
+      refine ⟨here, fun c sc => ?_⟩
+      have k := same c sc
+      rw [fill_out s] at k
+      by_cases s' : Spans a (count * V.size t) c
+      · rw [fill_in h.ok s', e] at k; cases k
+      · rw [byte_cells, byte_cells, spent, fill_out s, fill_out s']
+        rwa [fill_out s'] at k
+  · rw [byte_cells] at e
+    by_cases s : Spans a (count * V.size t) b
+    · rw [spent, fill_in mid.ok s] at e
+      cases e
+      exact ⟨t, _, (over_cells new hl).2⟩
+    · rw [spent, fill_out s] at e
+      obtain ⟨t', c, hc⟩ := all.cell ((fill_out s).trans e) hl
+      rw [cell_fill] at hc
+      have out : ¬ InRun l a (V.size t) count := fun k => by
+        rw [(over_cells new k).1] at hc; cases hc
+      exact ⟨t', c, (off_cells out).trans hc⟩
+
+theorem Accounted.uncarve (h : books v (join (join x (spent t a al count)) (cells t a count)))
+    (all : Accounted v (join (join x (spent t a al count)) (cells t a count))) :
+    Accounted v (join x (fill a (count * V.size t) al .raw)) := by
+  have new := ByteHeap.uncarve h
+  have mid := drop h
+  have before : ∀ {b}, ¬ Spans a (count * V.size t) b →
+      (join (join x (spent t a al count)) (cells t a count)).byte b = x.byte b :=
+    fun s => (byte_cells _).trans (fill_out s)
+  refine ⟨fun hb => ?_, fun {b _} hb lt => ?_, fun {b _ _ base size n} e => ?_,
+    fun {b _ _ base size n l} e hl => ?_⟩
+  · obtain ⟨p, e⟩ := all.blk hb
+    exact ⟨p, by rw [← e, blk_fill]; exact ((unit _).trans (unit _)).symm⟩
+  · by_cases s : Spans a (count * V.size t) b
+    · exact ⟨_, fill_in new.ok s⟩
+    · rw [fill_out s, ← before s]; exact all.byte hb lt
+  all_goals
+    have s : ¬ Spans a (count * V.size t) b := fun s => by
+      rw [fill_in new.ok s] at e; cases e
+    rw [fill_out s] at e
+    have here := all.run ((before s).trans e)
+    -- the byte's run is not the one that goes, so no byte is of both
+    have off : ∀ c, Spans base (n * size) c → ¬ Spans a (count * V.size t) c := by
+      intro c sc s'
+      have k := here.2 c sc
+      rw [before s, e, byte_cells, spent, fill_in mid.ok s'] at k
+      cases k
+      exact s here.1
+  · refine ⟨here.1, fun c sc => ?_⟩
+    have k := here.2 c sc
+    rw [before s, before (off c sc)] at k
+    rw [fill_out s, fill_out (off c sc)]; exact k
+  · obtain ⟨t', c, hc⟩ := all.cell ((before s).trans e) hl
+    have out : ¬ InRun l a (V.size t) count := fun k =>
+      off _ (run_spans hl (spans_start _ _)) (run_spans k (spans_start _ _))
+    rw [off_cells out] at hc
+    exact ⟨t', c, by rw [cell_fill]; exact hc⟩
+
+/-- What a cell holds may change under the same claims: a store or a take
+    leaves all accounted for. -/
+theorem Accounted.set {w : View V} {y : Stake V} (all : Accounted v x)
+    (there : ∀ i b, w i = some b → ∃ b', v i = some b' ∧ b'.size = b.size)
+    (blk : y.blk = x.blk) (byte : y.byte = x.byte)
+    (cell : ∀ l t s, x.cell l = .part t .one s → ∃ s', y.cell l = .part t .one s') :
+    Accounted w y where
+  blk hb := by
+    obtain ⟨_, hv, _⟩ := there _ _ hb
+    rw [blk]; exact all.blk hv
+  byte hb lt := by
+    obtain ⟨_, hv, size⟩ := there _ _ hb
+    rw [byte]; exact all.byte hv (by rwa [size])
+  run e := by
+    rw [byte] at e ⊢; exact all.run e
+  cell e hl := by
+    rw [byte] at e
+    obtain ⟨t, s, hc⟩ := all.cell e hl
+    obtain ⟨s', hc'⟩ := cell _ _ _ hc
+    exact ⟨t, s', hc'⟩
+
+end accounted
 
 /-- One range, cut into cells of two types side by side. -/
 theorem side_by_side {u : V.Ty} {k m n : Nat} (left : k * V.size t = m) (more : count * V.size u = n)

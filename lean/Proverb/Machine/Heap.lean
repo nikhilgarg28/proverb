@@ -336,7 +336,6 @@ noncomputable def heapCorp : Corp Vs (heapFamily Vs R) 0 where
     · cases h
     · cases h
   books_valid _ _ h := h.1
-  books_drop := hbooks_drop
   born_ok v x i n al h hi := hborn_ok 0 v x i n al h hi
   retire_ok := hretire_ok
   born_live v x i n al h := by
@@ -356,7 +355,6 @@ noncomputable def heapCorpSucc (n : Nat) : Corp Vs (heapFamily Vs (fun _ => HSta
     · cases h
     · cases h
   books_valid _ _ h := h.1
-  books_drop := hbooks_drop
   born_ok v x i n al h hi := hborn_ok _ v x i n al h hi
   retire_ok := hretire_ok
   born_live v x i n al h := by

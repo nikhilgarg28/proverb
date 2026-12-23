@@ -19,6 +19,7 @@ It assigns the new value to `*A` (`mach.assign`: replace, then drop):
 
 No step faults and the global invariant holds after each one.
 -/
+import Proverb.Machine.Adoption
 import Proverb.Machine.HeapOps
 
 namespace Proverb.Machine
@@ -197,7 +198,8 @@ theorem replace_then_drop {w : World ES} (hw : Inv ES w) (a : Loc) (iB iC : Nat)
     (y := hborn (Vs := EVs) ⟨iB, 0⟩ 1 1)
     (fun v rest h => uncarve (Vs := EVs) ETy.byte iB 1 1 v rest h)
   -- 4. the retire takes the whole `born` stake back
-  have rs := retire_step (c := 0) (i := iB) (n := 1) (al := 1) inv3' rfl
+  have rs := retire_step (c := 0) (i := iB) (n := 1) (al := 1) inv3'
+    (fun v rest h => Adoption.heap_clean_on_return v rest h) rfl
   exact ⟨rs.1, fun r' m4 s4 => rs.2 r' m4 s4⟩
 
 end

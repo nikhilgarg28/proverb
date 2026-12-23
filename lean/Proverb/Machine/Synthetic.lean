@@ -60,9 +60,9 @@ theorem forget_ok {rest : Holding S.F} (hw : Inv S w) (clean : Clean S d c)
         exact ⟨by assumption, by assumption⟩
       · cases seen
     · cases seen
-  have step := Step.retire w.mem c d.base b live.1 live.2
+  have step := Step.retire w.mem c d.base b live.1 live.2 (by simp [empty])
   have back := (retire_step (c := c) (i := d.base) (n := 0) (al := d.align) (o := rest) hw
-    (by rw [whole]; unfold stake; ac_rfl)).2 _ _ step
+    clean (by rw [whole]; unfold stake; ac_rfl)).2 _ _ step
   refine ⟨_, step, back, by simp [Mem.live, Mem.set_blocks], rfl, fun t => ?_⟩
   obtain ⟨_, before, after⟩ := recTotal_split (S := S) hw.1 (Mem.live_some live.1).1 t
   rw [after, before]
@@ -72,7 +72,7 @@ theorem cannot_repeat {V : Values} {m : Mem V} (dead : m.live d.base = none) :
     Faults m (.retire c d.base) := by
   rintro ⟨_, _, step⟩
   cases step with
-  | retire _ _ _ live _ => simp [dead] at live
+  | retire _ _ _ live _ _ => simp [dead] at live
 
 /-- The empty allocation round trip returns the original holdings and
     consumes exactly one identity. Nothing can retire that identity again. -/
