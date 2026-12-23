@@ -435,3 +435,8 @@ fn comparison_direction_matches_rust_through_twelve_fields() {
     program.push_str("42\n}\n");
     assert_source_returns_42(&program);
 }
+
+#[test]
+fn array_fills_store_the_value_in_every_element() {
+    assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
+}

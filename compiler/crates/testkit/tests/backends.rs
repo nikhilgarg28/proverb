@@ -3,7 +3,7 @@
 //! count, malformed IR is refused before it is indexed, and zero-sized
 //! fields take no storage.
 use proverb_erase::chapter13::{Erasure, Specialization};
-use proverb_erase::{Program, StmtId};
+use proverb_erase::{Linkage, Program, StmtId};
 use proverb_target::Target;
 use proverb_testkit::{checked, run_c, test_options};
 
@@ -84,6 +84,39 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
         .err()
         .unwrap();
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
+}
+
+/// The release code for `[x; N]` must not grow with `N`: compile time would
+/// grow with it.
+#[test]
+fn llvm_array_fills_have_the_same_code_size_at_every_length() {
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize: true,
+        retain_ir: true,
+        ..Default::default()
+    };
+    let lines = |fill: &str, count: u32| {
+        let mut ir = erase(&format!(
+            "pub fn kernel(n: u32) -> u32 {{
+    let xs = [{fill}; {count}];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < {count} {{ sum = sum.wrapping_add(xs[i]); i = i + 1; }}
+    sum
+}}
+pub fn main() -> u32 {{ kernel(7) }}"
+        ));
+        // LLVM keeps the body of an export, whose argument it does not know.
+        let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
+        kernel.unwrap().linkage = Linkage::Export("kernel".into());
+        let out = proverb_backend_llvm::emit(&ir, &test_options(), &native).unwrap();
+        let text = out.ir.unwrap();
+        assert!(text.contains("@kernel"), "{text}");
+        text.lines().count()
+    };
+    for fill in ["0u32", "1u32", "n"] {
+        assert_eq!(lines(fill, 1 << 12), lines(fill, 1 << 14), "{fill}");
+    }
 }
 
 #[test]

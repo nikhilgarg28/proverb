@@ -18,6 +18,11 @@ only the current rules; the history lives here.
 - A shared part may be a static; an exclusive part always comes from the
   whole. Writing to a `static` is reported as P0228.
 
+### Equal snapshots give equal models (RFC 0110, accepted, being built)
+
+- From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
+  Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
+
 ### Memory is reached through a claim (RFC 0107, accepted, being built)
 
 - Before, a permission lent memory by implementing `Place` or `PlaceMut`
