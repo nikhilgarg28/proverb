@@ -145,9 +145,9 @@ impl<'a> Lift<'a> {
             }
         };
         let depth = self.around.len();
-        let variables = self.around.iter().enumerate().filter_map(|(at, a)| {
-            matches!(a, Around::Variable(_)).then(|| t_::bound((depth - 1 - at) as u32))
-        });
+        let variables = (self.around.iter().enumerate())
+            .filter(|(_, around)| matches!(around, Around::Variable(_)))
+            .map(|(at, _)| t_::bound((depth - 1 - at) as u32));
         t_::apps((self.fact)(&name), variables)
     }
 }
