@@ -62,3 +62,32 @@ of these four files.
 **What it cannot catch.** `EncodeVarint32(char* dst, ..)` gets no length, so
 C++ still promises that there is room. Decoding in `memtable.cc` passes `p + 5`
 as the end of the buffer without knowing that five bytes are there.
+
+## Chunk 2: keys and Bloom filters
+
+`util/comparator.cc`, `util/bloom.cc`, `db/dbformat.cc`,
+`table/filter_block.cc`.
+
+**What it was like.** These are C++ classes with virtual functions. The class
+stays in C++ and its methods call Proverb.
+
+- A proof does not survive being stored in a C++ object.
+  `FilterBlockReader` checks its block once, keeps the numbers in its fields,
+  and has to have them checked again on each lookup.
+- `InternalKeyComparator::Compare` calls the user's comparator, which is C++.
+  Proverb cannot call it yet, so C++ makes that call and Proverb does the
+  parts before and after it.
+
+**What the compiler now catches.** Two mistakes in the C++ version, which
+`compare/broken.sh` shows:
+
+- **A read past the end.** An internal key ends in eight bytes of LevelDB's
+  own. The only check for that is an `assert`, which a release build leaves
+  out. A damaged table with a shorter key makes `Seek` read past the block.
+  Proverb refuses `fixed64(&key, n - 8)` until the short key is handled.
+- **A shift by up to 255 bits.** The last byte of a filter block is used as a
+  shift count. C++ leaves shifts of 64 and more undefined, and Proverb gives 0.
+
+**A decision for the owner.** `Compare` has no way to report a bad key, so the
+port treats a key that is too short as an empty user key. It sorts first and
+the lookup goes on. Reporting corruption would mean changing the interface.

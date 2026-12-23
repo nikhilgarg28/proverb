@@ -6,6 +6,7 @@
 
 #include "leveldb/filter_policy.h"
 #include "util/coding.h"
+#include "util/proverb.h"
 
 namespace leveldb {
 
@@ -77,30 +78,24 @@ void FilterBlockBuilder::GenerateFilter() {
 FilterBlockReader::FilterBlockReader(const FilterPolicy* policy,
                                      const Slice& contents)
     : policy_(policy), data_(nullptr), offset_(nullptr), num_(0), base_lg_(0) {
-  size_t n = contents.size();
-  if (n < 5) return;  // 1 byte for base_lg_ and 4 for start of offset array
-  base_lg_ = contents[n - 1];
-  uint32_t last_word = DecodeFixed32(contents.data() + n - 5);
-  if (last_word > n - 5) return;
+  const FilterShape shape =
+      filter_block_shape(In(contents.data()), contents.size());
   data_ = contents.data();
-  offset_ = data_ + last_word;
-  num_ = (n - 5 - last_word) / 4;
+  offset_ = data_ + shape.offsets;
+  num_ = shape.count;
+  base_lg_ = shape.base_lg;
 }
 
 bool FilterBlockReader::KeyMayMatch(uint64_t block_offset, const Slice& key) {
-  uint64_t index = block_offset >> base_lg_;
-  if (index < num_) {
-    uint32_t start = DecodeFixed32(offset_ + index * 4);
-    uint32_t limit = DecodeFixed32(offset_ + index * 4 + 4);
-    if (start <= limit && limit <= static_cast<size_t>(offset_ - data_)) {
-      Slice filter = Slice(data_ + start, limit - start);
-      return policy_->KeyMayMatch(key, filter);
-    } else if (start == limit) {
-      // Empty filters do not match any keys
-      return false;
-    }
-  }
-  return true;  // Errors are treated as potential matches
+  if (num_ == 0) return true;  // Errors are treated as potential matches
+  // What Proverb knew about these numbers did not survive being stored in a C++
+  // object, so filter_block_find() checks them again.
+  const size_t offsets = offset_ - data_;
+  const FilterShape shape = {offsets, num_, static_cast<uint8_t>(base_lg_)};
+  const FilterRange r = filter_block_find(
+      In(data_), offsets + num_ * 4 + 4, shape, block_offset);
+  if (!r.ask) return r.present;
+  return policy_->KeyMayMatch(key, Slice(data_ + r.start, r.len));
 }
 
 }  // namespace leveldb

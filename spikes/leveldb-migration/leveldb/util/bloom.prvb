@@ -1,0 +1,68 @@
+//! `util/bloom.cc`: setting and testing the bits of a Bloom filter.
+use super::hash::hash_bytes;
+
+/// The byte that holds bit `h` of a filter, counting round and round.
+fn byte_of(h: usize, bytes: usize) -> (at: usize)
+    needs(@(0 < bytes), @(bytes <= 0x0100000000000000))
+    gives(@(at < bytes))
+{
+    let bits = bytes * 8;
+    prove(0 < bits);
+    let bit = h % bits;
+    prove(h % bits < bits);
+    bit / 8
+}
+
+/// `bits` is a multiple of 8, so the low three bits of `h % bits` are those of `h`.
+fn mask_of(h: usize) -> u8 {
+    let low = h % 8;
+    1u8.wrapping_shl(low as u32)
+}
+
+pub extern fn bloom_add(filter: &mut [u8], probes: u32, key: &[u8]) {
+    let mut h = hash_bytes(&key, 0xbc9f1d34u32);
+    let delta = (h >> 17) | h.wrapping_shl(15);
+    let mut j = 0u32;
+    while j < probes {
+        let bytes = filter.len();
+        if bytes == 0 {
+            return;
+        }
+        if bytes > 0x0100000000000000 {
+            return;
+        }
+        let at = byte_of(h as usize, bytes);
+        filter[at] = filter[at] | mask_of(h as usize);
+        h = h.wrapping_add(delta);
+        j = j + 1;
+    }
+}
+
+/// The last byte of `filter` says how many probes it was built with.
+pub extern fn bloom_match(filter: &[u8], key: &[u8]) -> bool {
+    let len = filter.len();
+    if len < 2 {
+        return false;
+    }
+    if len > 0x0100000000000000 {
+        return true;
+    }
+    let last = len - 1;
+    let probes = filter[last];
+    // Reserved for new encodings: consider it a match.
+    if probes > 30 {
+        return true;
+    }
+    let mut h = hash_bytes(&key, 0xbc9f1d34u32);
+    let delta = (h >> 17) | h.wrapping_shl(15);
+    let mut j = 0u8;
+    while j < probes {
+        let at = byte_of(h as usize, last);
+        if filter[at] & mask_of(h as usize) == 0 {
+            return false;
+        }
+        h = h.wrapping_add(delta);
+        j = j + 1;
+    }
+    true
+}

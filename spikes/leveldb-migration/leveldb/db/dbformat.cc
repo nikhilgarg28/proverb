@@ -9,8 +9,15 @@
 
 #include "port/port.h"
 #include "util/coding.h"
+#include "util/proverb.h"
 
 namespace leveldb {
+
+// ExtractUserKey(), for a key that may be too short because it came from a
+// file. The user key is then empty.
+static Slice UserKey(const Slice& key) {
+  return Slice(key.data(), dbformat_split(In(key.data()), key.size()).user);
+}
 
 static uint64_t PackSequenceAndType(uint64_t seq, ValueType t) {
   assert(seq <= kMaxSequenceNumber);
@@ -49,15 +56,12 @@ int InternalKeyComparator::Compare(const Slice& akey, const Slice& bkey) const {
   //    increasing user key (according to user-supplied comparator)
   //    decreasing sequence number
   //    decreasing type (though sequence# should be enough to disambiguate)
-  int r = user_comparator_->Compare(ExtractUserKey(akey), ExtractUserKey(bkey));
+  const InternalParts a = dbformat_split(In(akey.data()), akey.size());
+  const InternalParts b = dbformat_split(In(bkey.data()), bkey.size());
+  int r = user_comparator_->Compare(Slice(akey.data(), a.user),
+                                    Slice(bkey.data(), b.user));
   if (r == 0) {
-    const uint64_t anum = DecodeFixed64(akey.data() + akey.size() - 8);
-    const uint64_t bnum = DecodeFixed64(bkey.data() + bkey.size() - 8);
-    if (anum > bnum) {
-      r = -1;
-    } else if (anum < bnum) {
-      r = +1;
-    }
+    r = dbformat_newer_first(a.tag, b.tag);
   }
   return r;
 }
@@ -65,8 +69,8 @@ int InternalKeyComparator::Compare(const Slice& akey, const Slice& bkey) const {
 void InternalKeyComparator::FindShortestSeparator(std::string* start,
                                                   const Slice& limit) const {
   // Attempt to shorten the user portion of the key
-  Slice user_start = ExtractUserKey(*start);
-  Slice user_limit = ExtractUserKey(limit);
+  Slice user_start = UserKey(*start);
+  Slice user_limit = UserKey(limit);
   std::string tmp(user_start.data(), user_start.size());
   user_comparator_->FindShortestSeparator(&tmp, user_limit);
   if (tmp.size() < user_start.size() &&
@@ -82,7 +86,7 @@ void InternalKeyComparator::FindShortestSeparator(std::string* start,
 }
 
 void InternalKeyComparator::FindShortSuccessor(std::string* key) const {
-  Slice user_key = ExtractUserKey(*key);
+  Slice user_key = UserKey(*key);
   std::string tmp(user_key.data(), user_key.size());
   user_comparator_->FindShortSuccessor(&tmp);
   if (tmp.size() < user_key.size() &&
@@ -104,14 +108,14 @@ void InternalFilterPolicy::CreateFilter(const Slice* keys, int n,
   // adjusting keys[].
   Slice* mkey = const_cast<Slice*>(keys);
   for (int i = 0; i < n; i++) {
-    mkey[i] = ExtractUserKey(keys[i]);
+    mkey[i] = UserKey(keys[i]);
     // TODO(sanjay): Suppress dups?
   }
   user_policy_->CreateFilter(keys, n, dst);
 }
 
 bool InternalFilterPolicy::KeyMayMatch(const Slice& key, const Slice& f) const {
-  return user_policy_->KeyMayMatch(ExtractUserKey(key), f);
+  return user_policy_->KeyMayMatch(UserKey(key), f);
 }
 
 LookupKey::LookupKey(const Slice& user_key, SequenceNumber s) {
