@@ -54,6 +54,20 @@ pub logic fn pow2_is_pow2(k: Nat) -> @(is_pow2(pow(2, k))) {
     }
 }
 
+// To show a power of two, show that not every exponent misses it.
+pub logic fn pow2_from(n: Nat, h: @(!(forall |k: Nat| n !== pow(2, k)))) -> @(is_pow2(n)) {
+    let p: @(!(forall |k: Nat| n !== pow(2, k))) = h;
+    rewrite is_pow2(n) => unfold!(is_pow2(n)) by prove!(is_pow2(n) === unfold!(is_pow2(n)));
+    _
+}
+
+// What being a power of two says: some exponent gives it.
+pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== pow(2, k))) {
+    let p: @(is_pow2(n)) = h;
+    rewrite is_pow2(n) => unfold!(is_pow2(n)) by prove!(is_pow2(n) === unfold!(is_pow2(n)));
+    _
+}
+
 // `T`'s alignment is a power of two.
 pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
     rewrite layout_align<T>() => pow(2, layout_log<T>()) by layout_align_pow<T>();

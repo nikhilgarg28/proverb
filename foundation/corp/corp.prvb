@@ -1287,6 +1287,7 @@ impl<at: Loc, n: Nat, al: Nat, from: AllocId> Fungible for Fresh<at, n, al, from
 
 // Gives a fresh block to `K`. In `K`'s view it is a birth, so by `born_ok`
 // its books hold with the stake it states for one, whatever else is out.
+// A `Fresh` is for the start of its block, which `start` says of `a`.
 #[attr(Erase)]
 pub trusted "Every Corp keeps its books when a fresh block is born to it"
 fn adopt<S: Charter, K: Corp<Stake = S>>(
@@ -1296,7 +1297,7 @@ fn adopt<S: Charter, K: Corp<Stake = S>>(
     from: AllocId,
     x: S,
     f: Fresh<a, n, al, from>,
-) -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>)
+) -> (born: Born<K, a, n, al, from>, claim: Holding<S, K, x>, start: @(a.addr().off === 0))
     needs(@(x === K::born(Addr { blk: a.addr().blk, off: 0 }, n, al)));
 
 // Takes a block back from `K`, given the whole stake it was born with and

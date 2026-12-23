@@ -157,6 +157,66 @@ pub logic fn pow2(n: Nat) -> Nat {
     pow(2, n)
 }
 
+pub logic fn pow_zero(b: Nat) -> @(pow(b, 0) === 1) {
+    prove!(pow(b, 0) === unfold!(pow(b, 0)))
+}
+
+pub logic fn pow_next(b: Nat, e: Nat) -> @(pow(b, e + 1) === b * pow(b, e)) {
+    let open: @(
+        pow(b, e + 1)
+            === if decide!(e + 1 === 0) {
+                1
+            } else {
+                b * pow(b, e + 1 - 1)
+            }
+    ) = prove!(pow(b, e + 1) === unfold!(pow(b, e + 1)));
+    let back: @(e + 1 - 1 === e) = _;
+    rewrite pow(b, e + 1)
+        => if decide!(e + 1 === 0) {
+            1
+        } else {
+            b * pow(b, e + 1 - 1)
+        }
+        by open;
+    rewrite decide!(e + 1 === 0) => false;
+    rewrite e + 1 - 1 => e by back;
+    _
+}
+
+// Twice the power, for an exponent one larger.
+pub logic fn pow2_next(e: Nat, k: Nat, next: @(k + 1 === e)) -> @(pow(2, e) === 2 * pow(2, k)) {
+    rewrite e => k + 1 by sym(next);
+    pow_next(2, k)
+}
+
+#[decreases(e)]
+pub logic fn pow2_pos(e: Nat) -> @(1 <= pow(2, e)) {
+    if decide!(e === 0) {
+        rewrite e => 0 by prove!(e === 0);
+        let one = pow_zero(2);
+        _
+    } else {
+        let dec: @(pred(e) + 1 === e) = pred_pos(e, _);
+        let less: @(1 <= pow(2, pred(e))) = pow2_pos(pred(e));
+        let last: @(pow(2, e) === 2 * pow(2, pred(e))) = pow2_next(e, pred(e), dec);
+        _
+    }
+}
+
+// A larger exponent, a larger power.
+#[decreases(j)]
+pub logic fn pow2_grows(i: Nat, j: Nat, h: @(i < j)) -> @(2 * pow(2, i) <= pow(2, j)) {
+    let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
+    let last: @(pow(2, j) === 2 * pow(2, pred(j))) = pow2_next(j, pred(j), dec);
+    if decide!(i === pred(j)) {
+        rewrite i => pred(j) by prove!(i === pred(j));
+        _
+    } else {
+        let less: @(2 * pow(2, i) <= pow(2, pred(j))) = pow2_grows(i, pred(j), _);
+        _
+    }
+}
+
 // `b` to the power `e` over the integers, for the signed `pow` methods.
 #[decreases(e)]
 pub logic fn pow_int(b: Int, e: Nat) -> Int {
