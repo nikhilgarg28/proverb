@@ -1,0 +1,12 @@
+//~ question: Can a field be read off a value whose own type is linear?
+//~ spec: values.place.fresh.rest
+//~ rfc: 0100
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn make(k: u32) -> Ticket { Ticket { n: k } }
+
+fn f(k: u32) -> u32 {
+    make(k).n //~ error[P0311]: the ticket itself is not consumed
+}
