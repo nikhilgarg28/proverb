@@ -77,7 +77,7 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
-    proof_sites: Vec<(t::NodeId, c::TmTree)>,
+    proof_sites: Vec<super::ProofSite>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -109,10 +109,6 @@ pub(super) struct Scope<'s> {
     /// type, the domain of the proposition's binder, over the binders
     /// before it (`logic.prop.forall`).
     inferred: Vec<(t::LocalId, usize, c::TmTree)>,
-    /// The type of each recursive call elaborated so far, which its value,
-    /// a hypothesis, does not show: the call's node, the depth of
-    /// `binders` it stands at, and the fn's result at its arguments.
-    recursive_types: Vec<(t::NodeId, usize, c::TmTree)>,
     /// Oriented equalities active in the continuation, in the order
     /// written (`logic.rewrite.compare`).
     rewrites: Vec<Rewrite>,
@@ -328,6 +324,40 @@ impl This {
         Some(rebase(&self.ret, self.locals.len(), &vals))
     }
 
+    /// The result's type at `value`, a recursive call. The recursion of a
+    /// measure takes every binder of the fn; a hypothesis is that of its
+    /// field, and takes the other binders when it is general.
+    fn result_of(&self, value: &c::TmTree, s: &Scope) -> Option<c::TmTree> {
+        let mut args = vec![];
+        let mut head = value;
+        while let c::TmTree::App { f, a } = head {
+            args.push((**a).clone());
+            head = f;
+        }
+        let c::TmTree::Bound { i } = head else {
+            return None;
+        };
+        let mut args = args.into_iter().rev();
+        let vals: Option<Vec<_>> = if self.fuel.is_some() {
+            Some(args.take(self.locals.len()).collect())
+        } else {
+            let at = s.binders.len() - 1 - *i as usize;
+            let h = s.ih.iter().find(|h| h.at == at)?;
+            (0..self.locals.len())
+                .map(|j| {
+                    if j == self.logical + h.param {
+                        s.local_at(h.field)
+                    } else if h.general.as_ref().is_some_and(|g| g.contains(&j)) {
+                        args.next()
+                    } else {
+                        s.local_at(self.locals[j])
+                    }
+                })
+                .collect()
+        };
+        Some(rebase(&self.ret, self.locals.len(), &vals?))
+    }
+
     /// Whether the type of one of the binders `g`, or the result's,
     /// mentions binder `p`.
     fn depends_on(&self, p: t::LocalId, g: &[usize]) -> bool {
@@ -416,7 +446,6 @@ impl<'s> Scope<'s> {
             unnamed: vec![],
             stated: &[],
             inferred: vec![],
-            recursive_types: vec![],
             rewrites: vec![],
         }
     }
@@ -464,6 +493,25 @@ impl<'s> Scope<'s> {
     /// Whether `x` is a tuple's component bound here: a snapshot.
     fn is_component(&self, x: t::LocalId) -> bool {
         self.components.contains(&x) && self.binders.contains(&Some(x))
+    }
+
+    /// Remember where `value`, a proof written for the stated `prop`, comes
+    /// from, for the error if it proves something else. A hole is its own.
+    fn stated_proof(
+        &mut self,
+        e: &t::Expr,
+        written: super::Written,
+        prop: &c::TmTree,
+        value: &c::TmTree,
+    ) {
+        if self.holes.is_some() && !matches!(e.kind, t::ExprKind::Hole) {
+            self.proof_sites.push(super::ProofSite {
+                node: e.node,
+                written,
+                prop: prop.clone(),
+                proof: value.clone(),
+            });
+        }
     }
 
     /// How many binders stand around the term being read.
@@ -3371,15 +3419,12 @@ impl Types<'_> {
                 let expected = self.written_goal(self.d.term(*p), s)?;
                 s.goal = Some(expected.clone());
                 let value = self.term(proof, s)?;
-                let check = c::TmTree::LetE {
+                s.stated_proof(proof, super::Written::Prove, &expected, &value);
+                Ok(c::TmTree::LetE {
                     ty: Box::new(expected),
                     value: Box::new(value),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
-                };
-                if s.holes.is_some() {
-                    s.proof_sites.push((proof.node, check.clone()));
-                }
-                Ok(check)
+                })
             }
             K::ByProcedure(t::Procedure::Linear, p) => {
                 let goal = self.written_goal(p, s)?;
@@ -3575,20 +3620,18 @@ impl Types<'_> {
         if !at_impl && !matches!(self.d.term(*p).kind, t::ExprKind::Hole) {
             return self.stated_or_term(*p, s);
         }
-        if let Some((_, depth, ty)) = s.recursive_types.iter().rev().find(|(n, ..)| *n == e.node) {
-            return Ok(super::holes::shift(ty, (s.binders.len() - depth) as u32));
-        }
         match &e.kind {
-            t::ExprKind::Call { callee, .. } => self
-                .call_result_at(
-                    self.d.path_of(callee.item),
-                    value,
-                    s.width_predecessor.is_some(),
-                )
+            t::ExprKind::Call { callee, .. } => {
+                let path = self.d.path_of(callee.item);
+                match &s.this {
+                    Some(this) if this.path == path => this.result_of(value, s),
+                    _ => self.call_result_at(path, value, s.width_predecessor.is_some()),
+                }
                 .map_or_else(
                     || unsupported(e.node, "a lemma whose result is not known"),
                     Ok,
-                ),
+                )
+            }
             t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
             t::ExprKind::If {
                 then,
@@ -5581,35 +5624,15 @@ impl Types<'_> {
             }
             Some(_) => "a recursive call that changes a parameter of an outer `match`",
         };
-        let Some(Hypothesis {
-            at,
-            param: fp,
-            general,
-            ..
-        }) = at_fields.find(means_the_call)
+        let Some(Hypothesis { at, general, .. }) = at_fields.find(means_the_call)
         else {
             return unsupported(e.node, otherwise);
         };
-        let (at, fp, general) = (*at, *fp, general.clone());
+        let (at, general) = (*at, general.clone());
         let ih = c::TmTree::Bound {
             i: (s.binders.len() - 1 - at) as u32,
         };
         let Some(g) = general else {
-            // every binder is itself, but the matched one is its field
-            let (locals, ret) = (this.locals.clone(), this.ret.clone());
-            let field = named_local(&args[fp]);
-            let vals = locals
-                .iter()
-                .enumerate()
-                .map(|(j, x)| match field {
-                    Some(f) if j == logical + fp => s.local_at(f),
-                    _ => s.local_at(*x),
-                })
-                .collect::<Option<Vec<_>>>();
-            if let Some(vals) = vals {
-                let ty = rebase(&ret, locals.len(), &vals);
-                s.recursive_types.push((e.node, s.binders.len(), ty));
-            }
             return Ok(ih);
         };
         let (locals, domains, logical) = {
@@ -5649,9 +5672,6 @@ impl Types<'_> {
         if vals.len() != locals.len() {
             return unsupported(e.node, "a recursive call with this many proofs");
         }
-        let ret = s.this.as_ref().expect("in a logic fn").ret.clone();
-        let ty = rebase(&ret, vals.len(), &vals);
-        s.recursive_types.push((e.node, s.binders.len(), ty));
         // The hypothesis takes the generalized binders in order.
         let taken = g.iter().map(|&j| vals[j].clone());
         Ok(t_::apps(ih, taken))
@@ -6020,6 +6040,7 @@ impl Types<'_> {
         let ty = match (annotation, self.d.ty(e.ty)) {
             (Some(goal), _) => {
                 value = self.transport(e, value, &goal, s);
+                s.stated_proof(e, super::Written::Let, &goal, &value);
                 goal
             }
             // a lemma's result arrives read along the rewrites in force,
@@ -6508,12 +6529,16 @@ impl Types<'_> {
                     .tail
                     .as_ref()
                     .is_some_and(|t| matches!(self.d.ty(t.ty), t::Ty::Never));
-                let expect = (proof || never).then_some(&ret);
+                // It and the result's openings are stated over the fn's
+                // binders, and the functional of a measure has one more.
+                let under = u32::from(measure.is_some());
+                let expect = (proof || never).then(|| super::holes::shift(&ret, under));
                 scope.goal_is_type = never && !proof;
                 let lower_body = |s: &mut Scope| {
-                    s.openings.extend(return_openings);
+                    s.openings
+                        .extend(return_openings.iter().map(|o| o.shift(under)));
                     match &b.tail {
-                        Some(tail) => self.logic_stmts(&b.stmts, tail, expect, s),
+                        Some(tail) => self.logic_stmts(&b.stmts, tail, expect.as_ref(), s),
                         None => self.logic_block(b, s),
                     }
                 };

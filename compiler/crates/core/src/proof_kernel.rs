@@ -28,6 +28,11 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// of another one. In a definition from source this is the program's
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+/// The rejection of a definition whose value is not of its type.
+pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The rejection of a defined variable of a context whose value is not of
+/// its type.
+pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
 /// A value whose inferred type is not its claimed one, whose sort is
 /// `sort`: for a proof, one of another proposition ([`WRONG_PROOF`]),
@@ -36,15 +41,16 @@ fn mismatch(sort: u32) -> String {
     if sort == 0 {
         WRONG_PROOF.into()
     } else {
-        "inferred and claimed types differ".into()
+        WRONG_VALUE.into()
     }
 }
 
-/// Diagnostic evidence from a failed annotation. A nested let has no
-/// index in the leading chain. Export it only when admission fails.
+/// Diagnostic evidence from a failed annotation: the `let`, and its index
+/// in the leading chain where it has one. Export it only when admission
+/// fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailedBinding {
-    Leading(usize),
+    Leading(usize, Box<Term>),
     Nested(Box<Term>),
 }
 
@@ -1741,6 +1747,7 @@ impl Kernel {
         let mut context = Context::default();
         if let Err(why) = self.check_in(&mut context, value, ty) {
             if let Some(failed) = context.mismatched_let {
+                let term = Box::new(self.output(failed));
                 let mut body = value;
                 while let Node::Lam(_, inner) = self.node(body) {
                     body = inner;
@@ -1748,14 +1755,14 @@ impl Kernel {
                 let mut index = 0;
                 while let Node::Let(_, _, inner) = self.node(body) {
                     if body == failed {
-                        *binding = Some(FailedBinding::Leading(index));
+                        *binding = Some(FailedBinding::Leading(index, term.clone()));
                         break;
                     }
                     body = inner;
                     index += 1;
                 }
                 if binding.is_none() {
-                    *binding = Some(FailedBinding::Nested(Box::new(self.output(failed))));
+                    *binding = Some(FailedBinding::Nested(term));
                 }
             }
             return Err(why);
@@ -2726,7 +2733,7 @@ fn check_entry_with<T>(
             let value = input(k, value)?;
             let inferred = k.infer(context, value)?;
             if !k.equal(context, inferred, domain)? {
-                return Err("a defined variable's value has another type".into());
+                return Err(WRONG_ENTRY.into());
             }
             k.bind_let(context, domain, value);
         }
@@ -3293,7 +3300,7 @@ mod take_tests {
                 &[(nat, Some(zero)), (nat, Some(prev)), (nat, Some(sort))],
             )
             .unwrap_err();
-        assert_eq!(err, "a defined variable's value has another type");
+        assert_eq!(err, WRONG_ENTRY);
         assert_eq!(env.telescope_len(), 2);
         env.set_stored_telescope(1, &[(nat, Some(prev))]).unwrap();
         assert_eq!(env.telescope_len(), 2);
