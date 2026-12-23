@@ -2923,6 +2923,10 @@ def coverCases : List TraitCase :=
     case "a range of an array read as a slice has not all its elements"
       (main read (listOf sl (fin "b")) (listOf three (v "a")))
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "core.check.join",
+    case "a range of an array read as a slice has the elements of that range"
+      (main read (listOf sl (fin "b"))
+        (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
+      (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
     case "an array of a const length lent whole"
       (main [("n", .val, .int 64 false false), ("a", .mut, wide), ("s", .shr, sl)]
         (listOf wide (fin "a")) (listOf sl (v "s")))
