@@ -8941,18 +8941,25 @@ impl<'a> Body<'a> {
         // the key is a logical local of the body from here on
         let key = self.local(head.key);
         self.contract.push(head.key);
-        // the selected implementation's own fns, or the trait's members
-        // where only a bound says the type is a scope
+        // the fns the selected implementation names in Core, or the trait's
+        // members where only a bound says the type is a scope
         let selected = self.selected(head.place.node, Some(&head.scope))?;
         let key_id = self.id(&c::TmTree::Var { x: key.clone() });
-        let member = |m: &str, indices: Vec<c::Tm>| {
-            self.tys.call_target(
+        let env = self.tys.env;
+        let member = |m: &str, indices: Vec<c::Tm>| -> R<c::Target> {
+            let mut target = self.tys.call_target(
                 head.place.node,
                 format!("{scope_trait}::{m}"),
                 vec![scope.clone()],
                 indices,
                 selected.clone(),
-            )
+            )?;
+            if let c::Callee::Fn { g } = &mut target.callee
+                && env.restated.contains(g)
+            {
+                *g = restate::name(g);
+            }
+            Ok(target)
         };
         let enter = member("enter", vec![])?;
         let exit = member("exit", vec![key_id])?;
@@ -8963,11 +8970,10 @@ impl<'a> Body<'a> {
         };
         // what entering states of what is inside (`Scope::entered`): a
         // fact of the body, after the held permission
-        let gives = match &enter.callee {
-            c::Callee::Fn { g } => self.tys.gives_count(g),
-            _ => self.tys.gives_count(&format!("{scope_trait}::enter")),
-        };
-        let own = matches!(enter.callee, c::Callee::Fn { .. });
+        let gives = self.tys.gives_count(&format!("{scope_trait}::enter"));
+        // a restated `enter` states the trait's proposition, as the trait
+        // does, and any other its own
+        let own = matches!(&enter.callee, c::Callee::Fn { g } if env.gives.contains_key(g));
         let facts: Vec<_> = (1..gives.immediate)
             .map(|_| self.fresh("entered"))
             .collect();
@@ -9081,8 +9087,8 @@ impl<'a> Body<'a> {
     /// The facts of entering a scope, as its implementation writes them:
     /// where its `enter` states the trait's predicate written out, a user of
     /// the scope sees that proposition too (`gen.trait.contract.restate`).
-    /// With `own`, the block calls the implementation's own `enter`, whose
-    /// facts are written out already.
+    /// With `own`, the block calls the implementation's `enter` as it is
+    /// written, whose facts are written out already.
     fn open_entered(
         &mut self,
         head: &t::UsingHead,
