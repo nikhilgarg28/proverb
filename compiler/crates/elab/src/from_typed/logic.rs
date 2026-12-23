@@ -35,6 +35,14 @@ enum Sort {
     Other(t::TyId),
 }
 
+/// A recursive call of a logic fn, where it stands under `depth` binders:
+/// the hypothesis that it is, and its arguments.
+struct Recursion {
+    hypothesis: c::TmTree,
+    depth: usize,
+    args: Vec<c::TmTree>,
+}
+
 /// Where a term is lowered: which locals it may name, and the binders of
 /// the quantifiers and implications around it, innermost last (`None`
 /// for a binder no source name refers to).
@@ -78,6 +86,10 @@ pub(super) struct Scope<'s> {
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
     proof_sites: Vec<(t::NodeId, c::TmTree)>,
+    /// The recursive calls lowered to induction hypotheses. A hypothesis
+    /// leaves out the parameter that the `match` is on, which what the call
+    /// proves still names.
+    recursions: Vec<Recursion>,
     /// The holes that a strategy fills, and where it is written.
     pub(super) strategies: Vec<(u32, t::NodeId)>,
     /// What each name of the strategy being lowered gives, by its number
@@ -380,6 +392,7 @@ impl<'s> Scope<'s> {
             next_id: None,
             holes: None,
             proof_sites: vec![],
+            recursions: vec![],
             strategies: vec![],
             given: vec![],
             interface: None,
@@ -3364,16 +3377,19 @@ impl Types<'_> {
             return self.stated_or_term(*p, s);
         }
         match &e.kind {
-            t::ExprKind::Call { callee, .. } => self
-                .call_result_at(
-                    self.d.path_of(callee.item),
-                    value,
-                    s.width_predecessor.is_some(),
-                )
-                .map_or_else(
-                    || unsupported(e.node, "a lemma whose result is not known"),
-                    Ok,
-                ),
+            t::ExprKind::Call { callee, .. } => {
+                let path = self.d.path_of(callee.item);
+                let mut calls = s.recursions.iter().rev();
+                let call = calls
+                    .find(|r| r.depth == s.binders.len() && r.hypothesis == *value)
+                    .map(|r| t_::apps(t_::c(path, &[]), r.args.iter().cloned()));
+                let call = call.as_ref().unwrap_or(value);
+                self.call_result_at(path, call, s.width_predecessor.is_some())
+                    .map_or_else(
+                        || unsupported(e.node, "a lemma whose result is not known"),
+                        Ok,
+                    )
+            }
             t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
             t::ExprKind::If {
                 then,
@@ -3634,6 +3650,14 @@ impl Types<'_> {
         });
         let hole = self.hole_at(id, node, s)?;
         Ok(super::holes::written(goal, hole))
+    }
+
+    /// The proof `p` written for `goal`, which a proof left to find is of.
+    fn given_proof(&self, p: &t::Expr, goal: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+        match p.kind {
+            t::ExprKind::Hole => self.hole(p.node, goal, "", s),
+            _ => self.term(p, s),
+        }
     }
 
     /// The hole `id`, left at `node`, with what the strategy written there
@@ -4331,7 +4355,9 @@ impl Types<'_> {
                 &proverb_core::proof_kernel::unfold::equation_name(path),
                 &[],
             );
-            let mut body = super::opening::one_layer(self.env, head, value, spine.clone());
+            let recursion = super::opening::recursion();
+            let f = if def.recursive { &recursion } else { head };
+            let mut body = super::opening::one_layer(self.env, f, value, spine.clone());
             if !needs.is_empty() && (s.prerequisites.is_none() || !s.binders.is_empty()) {
                 // Beta reduction can drop an unused proof parameter. Keep
                 // the original application in a checked let so its needs
@@ -4345,7 +4371,7 @@ impl Types<'_> {
                     body: Box::new(super::holes::shift(&body, 1)),
                 };
             }
-            let proof = if def.recursive {
+            let (body, proof) = if def.recursive {
                 let Some(result) = self.call_result(path, &lhs) else {
                     return unsupported(call.node, "the type of this recursive opening");
                 };
@@ -4354,14 +4380,15 @@ impl Types<'_> {
                     value,
                     level: def.level,
                 };
-                let Some(proof) =
-                    super::opening::recursive_equation(defined, equation, head, spine, result, &body)
-                else {
+                let equation = super::opening::recursive_equation(
+                    defined, equation, head, spine, result, &body,
+                );
+                let Some(opened) = equation else {
                     return unsupported(call.node, "this recursive opening");
                 };
-                proof
+                opened
             } else {
-                t_::apps(equation, spine)
+                (body, t_::apps(equation, spine))
             };
             s.openings.push(super::opening::Opening {
                 ty: self.call_result(path, &lhs),
@@ -5190,7 +5217,7 @@ impl Types<'_> {
                 return unsupported(e.node, "a call of a logic fn with this many proofs");
             };
             let proof = match n {
-                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Given(p) => self.given_proof(p, *domain, s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
                     self.hole(e.node, *domain, callee, s)?
@@ -5441,13 +5468,26 @@ impl Types<'_> {
         let ih = c::TmTree::Bound {
             i: (s.binders.len() - 1 - at) as u32,
         };
-        if !general {
-            return Ok(ih);
-        }
         let (locals, domains, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
             (this.locals.clone(), this.domains.clone(), this.logical)
         };
+        if !general {
+            // each argument is a variable in scope, and the parameter's is
+            // the part of it
+            let own = locals[..logical].iter().map(|x| s.local_at(*x));
+            if let Some(mut vals) = own.collect::<Option<Vec<_>>>() {
+                for a in args {
+                    vals.push(self.term(a, s)?);
+                }
+                s.recursions.push(Recursion {
+                    hypothesis: ih.clone(),
+                    depth: s.binders.len(),
+                    args: vals,
+                });
+            }
+            return Ok(ih);
+        }
         // Each of the fn's binders at the call: the arguments, then the
         // proofs, each due at its `needs` over those before it.
         let mut vals: Vec<c::TmTree> = vec![];
@@ -5473,7 +5513,7 @@ impl Types<'_> {
             }
             let goal = rebase(&domains[j], j, &vals);
             let proof = match n {
-                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Given(p) => self.given_proof(p, goal, s)?,
                 t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -5489,7 +5529,13 @@ impl Types<'_> {
         let taken = (logical..locals.len())
             .filter(|&j| locals[j] != p_local)
             .map(|j| vals[j].clone());
-        Ok(t_::apps(ih, taken))
+        let hypothesis = t_::apps(ih, taken);
+        s.recursions.push(Recursion {
+            hypothesis: hypothesis.clone(),
+            depth: s.binders.len(),
+            args: vals,
+        });
+        Ok(hypothesis)
     }
 
     /// A recursive call of a fn with a measure: the recursion applied to
@@ -5536,7 +5582,7 @@ impl Types<'_> {
             }
             let goal = rebase(&domains[j], j, &vals);
             let proof = match need {
-                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Given(p) => self.given_proof(p, goal, s)?,
                 t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } => {
                     return unsupported(e.node, "a permission passed to a logic fn");

@@ -360,7 +360,13 @@ pub(super) fn prove(
         return Err(host.left(due, reason));
     }
     match host.found(due, strategy) {
-        Ok(proof) => Ok(c::tree::id(host.logic.st, &proof)),
+        Ok(proof) => {
+            debug_assert!(
+                host.proves(due, &proof),
+                "a step made a proof of something else: {proof:?}"
+            );
+            Ok(c::tree::id(host.logic.st, &proof))
+        }
         Err(stop) => Err(host.why(stop, due)),
     }
 }
@@ -566,6 +572,11 @@ impl Host<'_, '_> {
             want,
             from: From::Itself(Some(Part { of, is })),
         })
+    }
+
+    fn proves(&mut self, goal: GoalId, proof: &Tm) -> bool {
+        let goal = &self.goals[goal.0];
+        self.logic.has_type(&goal.l, proof, &goal.want)
     }
 
     /// The goal that a proof of `goal` proves in the end, and its proof.
@@ -808,7 +819,7 @@ impl Host<'_, '_> {
                 value,
                 level,
             } => {
-                let layer = layer(&head, value, args.clone());
+                let layer = layer(&opening::recursion(), value, args.clone());
                 if !layer.taken {
                     return None;
                 }
@@ -817,10 +828,8 @@ impl Host<'_, '_> {
                     value,
                     level: *level,
                 };
-                let proof = konst(proof);
-                let proof =
-                    opening::recursive_equation(def, proof, &head, args, ty.clone(), &layer.body)?;
-                (layer.body, proof)
+                let (ty, arm) = (ty.clone(), &layer.body);
+                opening::recursive_equation(def, konst(proof), &head, args, ty, arm)?
             }
             Opening::Call { proof, states } => {
                 let mut states = states.clone();
@@ -1558,6 +1567,10 @@ impl Host<'_, '_> {
             }
         };
         self.tried = Some((step, goal));
+        debug_assert!(
+            proof.as_ref().is_none_or(|p| self.proves(goal, p)),
+            "`{step}` proved something else: {proof:?}"
+        );
         Ok(proof)
     }
 

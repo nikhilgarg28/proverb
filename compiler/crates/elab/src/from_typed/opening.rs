@@ -298,24 +298,36 @@ pub(super) struct Defined<'a> {
     pub level: u32,
 }
 
+/// What the recursive calls of a layer call, for [`recursive_equation`]:
+/// a call of the function in one of the arguments is not one of them.
+const RECURSION: &str = "$recursion";
+
+pub(super) fn recursion() -> c::TmTree {
+    c::tree::var(RECURSION)
+}
+
 /// The kernel equation for a structural definition relates the whole
 /// function f to its recursor v. For P(g) = (g args = arm[g]), P(v)
 /// holds by reduction. Transport that proof back to P(f) so recursive
 /// calls in the exposed arm stay closed. This proof never enters search
 /// as a general equation about f.
+///
+/// `arm` calls [`recursion`] for g. The result is arm[f] and the proof.
 pub(super) fn recursive_equation(
     def: Defined<'_>,
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
     result: c::TmTree,
-    body: &c::TmTree,
-) -> Option<c::TmTree> {
+    arm: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
     use super::holes::shift;
     use c::TmTree::Bound;
     use c::tree::{app, c, eq, lam, pi};
-    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
-    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let equal = eq(result.clone(), apps(recursion(), args.clone()), arm.clone());
+    let at_g = super::search::abstract_term(&shift(&equal, 2), &recursion(), 1)?;
+    let at_f = [(RECURSION.to_string(), f.clone())];
+    let goal = equal.subst(&at_f);
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
         def.ty.clone(),
@@ -339,7 +351,7 @@ pub(super) fn recursive_equation(
         ],
     );
     let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
-    Some(app(back, refl))
+    Some((arm.subst(&at_f), app(back, refl)))
 }
 
 /// Evidence for a single explicit instance of a definition equation.
