@@ -616,6 +616,8 @@ ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
+ops-try/block-as-result-end.reject.prvb:7 P0312: reported
+ops-try/block-as-result.reject.prvb:5 P0312: reported
 ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/continuing-fact-one.reject.prvb:9 P0201: reported
 ops-try/continuing-fact.reject.prvb:7 P0312: reported
