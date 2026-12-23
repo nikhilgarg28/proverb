@@ -11,6 +11,7 @@ use proverb_types::{Body, Checked, codes};
 pub(crate) fn validate(
     resolved: &mut Resolved,
     checked: &Checked,
+    names: &super::Names,
     first: usize,
 ) -> Vec<super::immediate::Expansion> {
     let mut expansions = Vec::new();
@@ -52,14 +53,18 @@ pub(crate) fn validate(
             if target.logic || target.erase {
                 continue;
             }
+            let round = super::Round {
+                resolved,
+                checked,
+                names,
+            };
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
                 let stored = super::immediate::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
                         if *lit != c.index() {
                             return false;
                         }
-                        let Some(found) =
-                            super::immediate::expand(resolved, checked, id, body, at, call, *pos)
+                        let Some(found) = super::immediate::expand(round, id, body, at, call, *pos)
                         else {
                             return true;
                         };

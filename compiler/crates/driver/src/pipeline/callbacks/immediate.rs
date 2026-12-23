@@ -658,14 +658,18 @@ impl Chain<'_> {
 }
 
 pub(super) fn expand(
-    r: &Resolved,
-    checked: &Checked,
+    round: super::Round<'_>,
     id: FnId,
     body: &Body,
     at: u32,
     call: &BodyCall,
     pos: usize,
 ) -> Option<Expansion> {
+    let super::Round {
+        resolved: r,
+        checked,
+        names,
+    } = round;
     let sigs = &checked.sigs;
     let owner = &sigs.fns[id.0 as usize];
     let site = owner.file;
@@ -713,7 +717,7 @@ pub(super) fn expand(
         .node(method.node)
         .child(K::Params)?
         .child(K::SelfParam)?;
-    let mut prefix = format!("ProverbBorrow{}At{}", site.0, at);
+    let mut prefix = format!("ProverbBorrow{}_{}", site.0, names.site(owner, at));
     while src.contains(&prefix)
         || r.world.file(f.file).text.contains(&prefix)
         || tf.text.contains(&prefix)
@@ -743,8 +747,8 @@ pub(super) fn expand(
             .or_else(|| entry.child(K::SelfLower))?;
         receiver_loan |= ident.kind() == K::SelfLower;
         let arg = super::capture_name(ident, src);
-        let t = Tokens::ident(format!("{prefix}T{}", entry.index()));
-        let p = Tokens::ident(format!("{prefix}Place{}", entry.index()));
+        let t = Tokens::ident(format!("{prefix}T{}", entry.index() - at));
+        let p = Tokens::ident(format!("{prefix}Place{}", entry.index() - at));
         let mode = if entry.child(K::Mut).is_some() {
             quote!("&mut")
         } else {
@@ -755,7 +759,7 @@ pub(super) fn expand(
         reborrow.splice(&quote!(","[mode][p]));
         forwards.splice(&quote!([mode] [p] ","));
         loans.splice(&quote!([arg] ","));
-        let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index()));
+        let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index() - at));
         holds.splice(&quote!("let" [alias] "=" [capture] ";"));
         arguments.splice(&quote!(","[mode][alias]));
     }
@@ -872,7 +876,7 @@ pub(super) fn expand(
     // later arguments. Preserve effects of the receiver and earlier args.
     let mut earlier = Vec::new();
     for arg in args.children().filter(|a| !a.is_token()).take(pos) {
-        let temp = Tokens::ident(format!("{prefix}Before{}", arg.index()));
+        let temp = Tokens::ident(format!("{prefix}Before{}", arg.index() - at));
         let value = Tokens::capture(arg, src);
         setup.splice(&quote!("let" [temp] "=" [value] ";"));
         let mode = if arg.kind() != K::RefExpr {

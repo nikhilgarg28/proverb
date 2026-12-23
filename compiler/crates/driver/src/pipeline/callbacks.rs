@@ -9,7 +9,7 @@ use proverb_syntax::{
 use proverb_types::{
     Body, BodyCall, Checked, FnId, FnSig, Generic, GenericKind, Kind, Mode, Sigs, View,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) mod diagnostics;
 pub(super) mod immediate;
@@ -217,14 +217,18 @@ struct Callback {
 }
 
 fn callback(
-    resolved: &Resolved,
-    checked: &Checked,
+    round: Round<'_>,
     owner: &FnSig,
     enclosing: &Body,
     call: &BodyCall,
     position: usize,
     closure: Node<'_>,
 ) -> Option<Callback> {
+    let Round {
+        resolved,
+        checked,
+        names,
+    } = round;
     let sigs = &checked.sigs;
     let file_id = owner.file;
     let scope = Scope::of(owner, resolved);
@@ -360,7 +364,7 @@ fn callback(
     }
     let mut parameters = params.children().filter(|n| n.kind() == K::ClosureParam);
     let mut arguments = Tokens::default();
-    let mut names = Vec::new();
+    let mut inputs_named = Vec::new();
     let mut params_by_decl = Vec::new();
     for input in &method.params {
         let ty = signature_type(input.ty)?;
@@ -376,9 +380,9 @@ fn callback(
         } else {
             return None;
         };
-        names.push(name.text(&file.text));
+        inputs_named.push(name.text(&file.text));
         let arg = if name.kind() == K::Underscore {
-            let mut unused = format!("_ignored{}", name.index());
+            let mut unused = format!("_ignored{}", name.index() - closure.index());
             while file.text.contains(&unused) {
                 unused.push('_');
             }
@@ -428,7 +432,7 @@ fn callback(
                 .find(|(at, _)| *at < params.index() && tree.node(*at).text(&file.text) == name)?;
             Some((*decl, enclosing.locals.get(decl)?.mutable))
         },
-        |name| names.contains(&name),
+        |name| inputs_named.contains(&name),
         outer.iter().copied(),
     )
     .ok()?;
@@ -452,7 +456,7 @@ fn callback(
         let field = capture_name(tree.node(entry.token), &file.text);
         let t = indexed_type(&view, local.ty, scope.params, &path, &mut |key, id| {
             let binder = indices.entry(key).or_insert_with(|| {
-                let mut name = format!("ProverbIndex{key}");
+                let mut name = format!("ProverbIndex{}", key.wrapping_sub(owner.node));
                 while file.text.contains(&name) {
                     name.push('_');
                 }
@@ -477,11 +481,8 @@ fn callback(
             bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
         }
     }
-    let mut fresh = format!("ProverbCallback{}", closure.span().start);
-    while file.text.contains(&fresh) {
-        fresh.push('_');
-    }
-    let record = Tokens::ident(fresh);
+    let record = names.fresh("ProverbCallback", owner, closure.index(), &file.text);
+    let record = Tokens::ident(record);
     let apply = Tokens::ident(&method.name);
     let body = Tokens::capture_with(expr, &file.text, |at| {
         if state.contains(&at) {
@@ -663,13 +664,12 @@ fn callback(
 
 // A pointer has no environment or contract. Emit a private function
 // and let the existing function-address checks validate its signature.
-fn pointer(
-    r: &Resolved,
-    checked: &Checked,
-    owner: &FnSig,
-    body: &Body,
-    c: Node<'_>,
-) -> Option<Edit> {
+fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<Edit> {
+    let Round {
+        resolved: r,
+        checked,
+        names,
+    } = round;
     let view = View {
         global: &checked.sigs.interner,
         local: &body.local,
@@ -684,10 +684,7 @@ fn pointer(
     }
     let file = r.world.file(owner.file);
     let src = &file.text;
-    let mut prefix = format!("ProverbPointer{}", c.index());
-    while src.contains(&prefix) {
-        prefix.push('_');
-    }
+    let prefix = names.fresh("ProverbPointer", owner, c.index(), src);
     let name = Tokens::ident(&prefix);
     let params = c.child(K::Params)?;
     let mut actual = params.children().filter(|p| p.kind() == K::ClosureParam);
@@ -722,6 +719,57 @@ fn pointer(
     let decl = quote!("fn" [name][scope.declarations] "(" [args] ") ->" [ty] "{" [expr] "}");
     // The expected pointer type instantiates generic function items.
     Some((c.index(), name, decl))
+}
+
+/// What one round of expansion reads: a resolution of the package and a check
+/// of the bodies it needs.
+#[derive(Clone, Copy)]
+pub(super) struct Round<'a> {
+    pub(super) resolved: &'a Resolved,
+    pub(super) checked: &'a Checked,
+    pub(super) names: &'a Names,
+}
+
+/// Names for generated items, `kind` with the function that writes the
+/// callback and the callback's place in it. An edit of one function leaves
+/// the names of every other function's items as they were.
+pub(super) struct Names {
+    /// Which of its file's functions of the same name each function is.
+    ordinals: HashMap<(FileId, u32), u32>,
+}
+
+impl Names {
+    pub(super) fn new(sigs: &Sigs, first: usize) -> Self {
+        let mut functions = (sigs.fns.beside_image())
+            .filter(|(_, f)| f.file.0 as usize >= first)
+            .map(|(_, f)| (f.file.0, f.node, f.name.as_str()))
+            .collect::<Vec<_>>();
+        functions.sort_unstable();
+        let mut seen: HashMap<(u32, &str), u32> = HashMap::new();
+        let ordinals = (functions.into_iter())
+            .map(|(file, node, name)| {
+                let next = seen.entry((file, name)).or_default();
+                *next += 1;
+                ((FileId(file), node), *next - 1)
+            })
+            .collect();
+        Self { ordinals }
+    }
+
+    /// The name for what stands at the node `at` of the function's file,
+    /// not yet used in `text`.
+    fn fresh(&self, kind: &str, f: &FnSig, at: u32, text: &str) -> String {
+        let mut name = format!("{kind}{}", self.site(f, at));
+        while text.contains(&name) {
+            name.push('_');
+        }
+        name
+    }
+
+    fn site(&self, f: &FnSig, at: u32) -> String {
+        let ordinal = self.ordinals.get(&(f.file, f.node)).copied().unwrap_or(0);
+        format!("{ordinal}_{}_{}", at - f.node, f.name)
+    }
 }
 
 /// Each checked body with its signature. A function without one is not
@@ -796,13 +844,16 @@ pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnI
 /// Every function takes its next step in every round, unless that step
 /// reads a function that the round also changes.
 pub(super) fn lower(
-    resolved: &Resolved,
-    checked: &Checked,
+    round: Round<'_>,
     sources: &mut [PackageSource],
     parsed: &mut [Parsed],
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
     immediate: Vec<immediate::Expansion>,
+    trace: &mut super::expansion::Trace,
 ) -> bool {
+    let Round {
+        resolved, checked, ..
+    } = round;
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
     let slot = |file: FileId| file.0 as usize - start;
@@ -816,12 +867,12 @@ pub(super) fn lower(
         let before = edits.len();
         edits.extend(body.exprs.keys().filter_map(|&i| {
             let c = tree.node(i);
-            (c.kind() == K::ClosureExpr).then(|| pointer(resolved, checked, f, body, c))?
+            (c.kind() == K::ClosureExpr).then(|| pointer(round, f, body, c))?
         }));
         // A binding can be passed to several immediate callbacks. Lower it
         // before erasing their closure types, so each use can reborrow it.
         if edits.len() == before {
-            edits.extend(local::lower(resolved, checked, f, body));
+            edits.extend(local::lower(round, f, body));
         }
         if edits.len() != before {
             busy.insert(id);
@@ -834,13 +885,20 @@ pub(super) fn lower(
     if !held.is_empty() && held.is_disjoint(&busy) {
         let count = |edits: &[Vec<Edit>]| edits.iter().map(Vec::len).sum::<usize>();
         let before = count(&edits);
-        scoped.lower(&mut edits, resolved, checked);
+        scoped.lower(&mut edits, round);
         // None of them can be rewritten. The later steps may still apply.
         if count(&edits) == before {
             held.clear();
         }
     }
     busy.extend(held);
+    // Expansion treats these together with other functions.
+    let shared = (immediate.iter())
+        .flat_map(|e| e.copied.iter().chain(&e.extended))
+        .chain(scoped.declaring());
+    for &id in shared {
+        trace.name(&checked.sigs.fns[id.0 as usize].name);
+    }
     // A helper copies the bodies it passes the places through, and a
     // dispatch family is extended as whole methods.
     let mut extended: HashSet<FnId> = HashSet::new();
@@ -872,15 +930,8 @@ pub(super) fn lower(
         for (_, call) in calls {
             for &(pos, at, _) in &call.callback_inputs {
                 if !edits.iter().any(|edit| edit.0 == at)
-                    && let Some(callback) = callback(
-                        resolved,
-                        checked,
-                        f,
-                        body,
-                        call,
-                        pos,
-                        file.parsed.tree.node(at),
-                    )
+                    && let Some(callback) =
+                        callback(round, f, body, call, pos, file.parsed.tree.node(at))
                 {
                     edits.push(callback.edit);
                 }
@@ -905,8 +956,10 @@ pub(super) fn lower(
         if changes.is_empty() {
             continue;
         }
+        trace.begin(slot, &p.tree);
         changed |= text.edit_string(|text| {
             expand_expressions(p, text, changes, |indices, translate| {
+                trace.moved(slot, translate);
                 if let Some(tests) = wrappers.get_mut(slot) {
                     for test in tests {
                         test.remap(indices, translate);

@@ -1,6 +1,8 @@
 mod callbacks;
+mod expansion;
 mod selection;
 use crate::{build_options::Options, timings::Timings};
+use expansion::{Expanded, ExpansionSession, Trace, expand_callbacks};
 use proverb_syntax::{Code, Diagnostic, Span};
 use std::path::{Path, PathBuf};
 
@@ -674,24 +676,24 @@ struct RootSource {
 }
 
 struct RootMetadata {
-    siblings: Vec<(
-        proverb_resolve::organization::ModuleInput,
-        proverb_syntax::SourceText,
-    )>,
-    layout: proverb_syntax::Tree,
     name: String,
     trusted: Option<crate::dependency_trust::Declaration>,
-    reports: Option<Reports>,
+    tests: bool,
+    files: Vec<FileMetadata>,
 }
 
-struct Reports {
-    reserved: bool,
+/// One file as it was selected, and with the test bridges after it.
+struct FileMetadata {
+    logical_path: Vec<String>,
+    layout: proverb_syntax::Tree,
     suffix: String,
     tree: proverb_syntax::Tree,
-    wrappers: crate::testing::ReportWrappers,
+    wrappers: Vec<crate::testing::ReportWrapper>,
 }
 
-impl RootMetadata {
+impl FileMetadata {
+    /// Follow an edit inside one function. A tree records none that adds or
+    /// removes a declaration or an attribute.
     fn advance(
         &mut self,
         layout: &proverb_syntax::Tree,
@@ -701,30 +703,25 @@ impl RootMetadata {
             return true;
         }
         let body = layout.body_since(&self.layout);
-        let Some(edit) = layout
-            .edit_since(&self.layout)
-            .or_else(|| body.map(|b| b.bytes()))
-        else {
+        let edit = layout.edit_since(&self.layout);
+        let Some(edit) = edit.or_else(|| body.map(|b| b.bytes())) else {
             return false;
         };
-        if let Some(reports) = &mut self.reports {
-            let projected = if body.is_some() {
-                if reports.reserved
-                    || text
-                        .slice(edit.old().start as usize..edit.end() as usize)
-                        .is_none_or(|s| s.contains(crate::testing::BRIDGE_PREFIX))
-                {
-                    return false;
-                }
-                layout.project_body(&self.layout, &reports.tree)
-            } else {
-                reports.tree.project_edit(edit)
-            };
-            let Some(tree) = projected else { return false };
-            reports.tree = tree;
-            for wrapper in reports.wrappers.files.iter_mut().flatten() {
-                wrapper.project(edit, body);
+        let projected = if body.is_some() {
+            if text
+                .slice(edit.old().start as usize..edit.end() as usize)
+                .is_none_or(|s| s.contains(crate::testing::BRIDGE_PREFIX))
+            {
+                return false;
             }
+            layout.project_body(&self.layout, &self.tree)
+        } else {
+            self.tree.project_edit(edit)
+        };
+        let Some(tree) = projected else { return false };
+        self.tree = tree;
+        for wrapper in &mut self.wrappers {
+            wrapper.project(edit, body);
         }
         self.layout = layout.clone();
         true
@@ -740,61 +737,62 @@ impl RootSource {
         tests: bool,
         wrappers: &mut crate::testing::ReportWrappers,
     ) -> Result<Option<crate::dependency_trust::Declaration>> {
-        if self.projection.reused()
-            && let Some(meta) = &mut self.metadata
+        let old = self.metadata.take().filter(|_| self.projection.reused());
+        if let Some(mut meta) = old
             && meta.name == input.source.name
-            && meta.siblings.len() + 1 == input.modules.len()
-            && meta.siblings.iter().enumerate().all(|(i, (module, text))| {
-                module == &input.modules[i + 1] && text == &input.source.files[i + 1].1
-            })
-            && tests == meta.reports.is_some()
-            && meta.advance(&input.parsed[0].tree, &input.source.files[0].1)
+            && meta.tests == tests
+            && meta.files.len() == input.modules.len()
+            && (meta.files.iter_mut().zip(&input.modules))
+                .zip(input.parsed.iter().zip(&input.source.files))
+                .all(|((file, module), (parsed, (_, text)))| {
+                    file.logical_path == module.logical_path && file.advance(&parsed.tree, text)
+                })
         {
-            if let Some(reports) = &meta.reports {
-                input.source.files[0].1.append_generated(&reports.suffix);
-                input.parsed[0].tree = reports.tree.clone();
-                wrappers.clone_from(&reports.wrappers);
+            if tests {
+                for (file, (parsed, (_, text))) in
+                    (meta.files.iter()).zip(input.parsed.iter_mut().zip(&mut input.source.files))
+                {
+                    text.append_generated(&file.suffix);
+                    parsed.tree = file.tree.clone();
+                }
+                *wrappers = crate::testing::ReportWrappers::of(
+                    input,
+                    meta.files.iter().map(|f| f.wrappers.clone()).collect(),
+                );
             }
-            return Ok(meta.trusted.clone());
+            let trusted = meta.trusted.clone();
+            self.metadata = Some(meta);
+            return Ok(trusted);
         }
         let trusted = crate::dependency_trust::Declaration::first(input);
-        self.metadata = None;
-        let candidate = (!input.parsed.is_empty()
-            && input.parsed.iter().all(|p| p.diags.is_empty()))
-        .then(|| (input.parsed[0].tree.clone(), input.source.files[0].1.len()));
+        // A name that looks like a bridge anywhere decides every bridge's.
+        let clean = !input.parsed.is_empty()
+            && input.parsed.iter().all(|p| p.diags.is_empty())
+            && !(input.source.files.iter())
+                .any(|(_, text)| text.contains(crate::testing::BRIDGE_PREFIX));
+        let selected = clean.then(|| {
+            let texts = input.source.files.iter().map(|(_, text)| text.len());
+            let trees = input.parsed.iter().map(|p| p.tree.clone());
+            trees.zip(texts).collect::<Vec<_>>()
+        });
         if tests {
             *wrappers = crate::testing::add_report_wrappers(input)?;
         }
-        // Sibling tests can add generated suffixes of their own. Only
-        // reuse the root bridge when the other files need no rewriting.
-        if let Some((layout, len)) = candidate
-            && (!tests || wrappers.files.iter().skip(1).all(Vec::is_empty))
-        {
-            let siblings = input
-                .modules
-                .iter()
-                .zip(&input.source.files)
-                .skip(1)
-                .map(|(module, (_, text))| (module.clone(), text.clone()))
+        if let Some(selected) = selected {
+            let files = (selected.into_iter().enumerate())
+                .map(|(i, (layout, len))| FileMetadata {
+                    logical_path: input.modules[i].logical_path.clone(),
+                    layout,
+                    suffix: input.source.files[i].1.as_str()[len..].to_owned(),
+                    tree: input.parsed[i].tree.clone(),
+                    wrappers: wrappers.files.get(i).cloned().unwrap_or_default(),
+                })
                 .collect();
             self.metadata = Some(RootMetadata {
-                siblings,
-                layout,
                 name: input.source.name.clone(),
                 trusted: trusted.clone(),
-                reports: tests.then(|| Reports {
-                    reserved: input.source.files.iter().enumerate().any(|(i, (_, text))| {
-                        let bytes = if i == 0 {
-                            &text.as_str()[..len]
-                        } else {
-                            text.as_str()
-                        };
-                        bytes.contains(crate::testing::BRIDGE_PREFIX)
-                    }),
-                    suffix: input.source.files[0].1.as_str()[len..].to_owned(),
-                    tree: input.parsed[0].tree.clone(),
-                    wrappers: wrappers.clone(),
-                }),
+                tests,
+                files,
             });
         }
         Ok(trusted)
@@ -1169,29 +1167,6 @@ struct ResolverInputs {
 }
 
 impl ResolverInputs {
-    /// Whether every file, module and edge is the one `other` has. An
-    /// unedited file normally shares its text and tree with the last request.
-    fn same(&self, other: &Self) -> bool {
-        use proverb_resolve::package::Layout;
-        self.sources.len() == other.sources.len()
-            && self.parsed.len() == other.parsed.len()
-            && self.edges == other.edges
-            && self.organization == other.organization
-            && self.sources.iter().zip(&other.sources).all(|(a, b)| {
-                matches!((&a.layout, &b.layout), (Layout::Root, Layout::Root))
-                    && a.name == b.name
-                    && a.standard == b.standard
-                    && a.shown_under == b.shown_under
-                    && a.files == b.files
-            })
-            && self.parsed.iter().zip(&other.parsed).all(|(a, b)| {
-                a.tree.same_layout(&b.tree)
-                    && a.ordinals == b.ordinals
-                    && a.diags.is_empty()
-                    && b.diags.is_empty()
-            })
-    }
-
     /// Resolve after the library's `prefix`, or with a library already
     /// among the sources.
     fn resolve(
@@ -1217,145 +1192,6 @@ impl ResolverInputs {
             ),
         }
     }
-}
-
-enum Expanded {
-    /// No callback literal is left to expand. The inputs are not resolved.
-    Ready(ResolverInputs),
-    /// A callback is invalid. The diagnostics are in this resolution.
-    Rejected(Box<proverb_resolve::Resolved>),
-}
-
-/// The last expansion of a session's target. Expansion resolves and checks
-/// the whole package to infer callback signatures, and it writes new trees.
-/// A target whose files did not change gets its earlier trees back, which
-/// every later stage then recognizes as unchanged.
-#[derive(Default)]
-struct ExpansionSession(Option<Expansion>);
-
-struct Expansion {
-    from: ResolverInputs,
-    from_wrappers: Vec<Vec<crate::testing::ReportWrapper>>,
-    to: ResolverInputs,
-    to_wrappers: Vec<Vec<crate::testing::ReportWrapper>>,
-}
-
-impl ExpansionSession {
-    /// Expand beside the shipped library, or repeat the last expansion.
-    fn expand(
-        &mut self,
-        options: &Options,
-        prefix: &proverb_sysroot::Prefix,
-        inputs: ResolverInputs,
-        wrappers: &mut Vec<Vec<crate::testing::ReportWrapper>>,
-        timings: &mut Timings,
-    ) -> Result<Expanded> {
-        if !requires_expansion(&inputs.parsed) {
-            self.0 = None;
-            return Ok(Expanded::Ready(inputs));
-        }
-        let last = self
-            .0
-            .take()
-            .filter(|last| last.from_wrappers == *wrappers && last.from.same(&inputs));
-        timings.reuse(
-            "callback-expansion",
-            usize::from(last.is_some()),
-            usize::from(last.is_none()),
-        );
-        if let Some(last) = last {
-            if options.verify_incremental {
-                let mut fresh = wrappers.clone();
-                let Expanded::Ready(expanded) =
-                    expand_callbacks(options, Some(prefix), inputs, &mut fresh)?
-                else {
-                    return Err(Failure::mismatch("callback expansion"));
-                };
-                let texts = |inputs: &ResolverInputs| {
-                    let files = inputs.sources.iter().flat_map(|s| &s.files);
-                    files.map(|(_, text)| text.clone()).collect::<Vec<_>>()
-                };
-                if fresh != last.to_wrappers || texts(&expanded) != texts(&last.to) {
-                    return Err(Failure::mismatch("callback expansion"));
-                }
-            }
-            wrappers.clone_from(&last.to_wrappers);
-            let inputs = last.to.clone();
-            self.0 = Some(last);
-            return Ok(Expanded::Ready(inputs));
-        }
-        let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
-        let expanded = expand_callbacks(options, Some(prefix), inputs, wrappers)?;
-        if let Expanded::Ready(to) = &expanded {
-            self.0 = Some(Expansion {
-                from,
-                from_wrappers,
-                to: to.clone(),
-                to_wrappers: wrappers.clone(),
-            });
-        }
-        Ok(expanded)
-    }
-}
-
-fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
-    parsed.iter().any(|p| p.tree.has_callbacks())
-}
-
-/// Lower callback literals of packages with manifests to ordinary items,
-/// after adding the library that `--std` names where there is no `prefix`.
-fn expand_callbacks(
-    options: &Options,
-    prefix: Option<&proverb_sysroot::Prefix>,
-    mut inputs: ResolverInputs,
-    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
-) -> Result<Expanded> {
-    let clients = inputs.parsed.len();
-    let packages = inputs.sources.len();
-    if prefix.is_none() {
-        add_manifest_std(
-            options,
-            &mut inputs.sources,
-            &mut inputs.parsed,
-            &mut inputs.organization,
-        )?;
-    }
-    // Infer contextual callback signatures from ordinary calls. This pass
-    // never admits code. Resolve and check the expanded package as usual.
-    // An earlier callback may determine the input of a later one through
-    // an associated output. Bindings and closure-typed parameters acquire
-    // their call signatures before the literals become concrete records.
-    let first = inputs.parsed.len() - clients;
-    let first_package = inputs.sources.len() - packages;
-    while requires_expansion(&inputs.parsed[first..]) {
-        let mut provisional = inputs.clone().resolve(prefix, options.threads);
-        if provisional.errors() != 0 {
-            break;
-        }
-        let start = provisional.world.files.len() - clients;
-        let checked = proverb_types::check_selected(
-            prefix.map(|p| &p.types),
-            &provisional,
-            options.threads,
-            options.target,
-            &|sigs| callbacks::readers(&provisional, sigs, start),
-        );
-        let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
-        if provisional.errors() != 0 {
-            return Ok(Expanded::Rejected(Box::new(provisional)));
-        }
-        if !callbacks::lower(
-            &provisional,
-            &checked,
-            &mut inputs.sources[first_package..],
-            &mut inputs.parsed[first..],
-            wrappers,
-            immediate,
-        ) {
-            break;
-        }
-    }
-    Ok(Expanded::Ready(inputs))
 }
 
 pub fn resolve_manifest(
@@ -1386,7 +1222,13 @@ pub fn resolve_manifest(
         edges: graph.edges,
     };
     Ok(
-        match expand_callbacks(options, prefix.as_deref(), inputs, &mut [])? {
+        match expand_callbacks(
+            options,
+            prefix.as_deref(),
+            inputs,
+            &mut [],
+            &mut Trace::default(),
+        )? {
             Expanded::Ready(inputs) => inputs.resolve(prefix.as_deref(), options.threads),
             Expanded::Rejected(resolved) => *resolved,
         },
@@ -1544,9 +1386,13 @@ pub fn load_in(
                 &mut report_wrappers.files,
                 timings,
             ),
-            (_, prefix) => {
-                expand_callbacks(options, prefix, inputs_before, &mut report_wrappers.files)
-            }
+            (_, prefix) => expand_callbacks(
+                options,
+                prefix,
+                inputs_before,
+                &mut report_wrappers.files,
+                &mut Trace::default(),
+            ),
         }?;
         timings.add("expand-callbacks", start.elapsed().as_secs_f64() * 1000.0);
         // Callback expansion is the last structural rewrite.

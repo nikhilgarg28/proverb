@@ -8223,6 +8223,90 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
     child.wait().unwrap();
 }
 
+/// An edit in a function that expansion ignores keeps every expansion, in
+/// the root and in a module file, before and after the callbacks. An edit
+/// that could change one expands again. A debug build repeats each expansion
+/// that was kept and compares it; `--verify-incremental` would keep none here,
+/// since it reads every file afresh.
+#[test]
+fn chapter13_live_callbacks_follow_edits_in_other_functions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"followed\"\n");
+    let file = |head: &str, edited: &str| {
+        format!(
+            "{head}
+             fn before(n: u32) -> u32 {{ let f = [n] |x| x.wrapping_add(n); f(1u32) }}
+             fn apply(f: |u32| -> u32) -> u32 {{ f(2u32) }}
+             pub fn edited(n: u32) -> u32 {{ {edited} }}
+             pub fn after(n: u32) -> u32 {{ apply([n] |x| x.wrapping_mul(n)).wrapping_add(before(n)) }}
+             #[test] fn holds() -> Result<(), u32> {{
+                 let k = after(3u32);
+                 let f = [k] |x| x.wrapping_add(k);
+                 if f(edited(1u32)) == 17u32 {{ Ok(()) }} else {{ Err(f(edited(1u32))) }}
+             }}"
+        )
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let (kept, new) = ((1, 0), (0, 1));
+    let same = "n.wrapping_add(6u32)";
+    w.write("src/lib.prvb", file("mod inner;", same));
+    w.write("src/inner.prvb", file("", same));
+    let (events, done) = request();
+    assert_eq!(done["success"], true, "{events:?}");
+    for name in ["src/lib.prvb", "src/inner.prvb"] {
+        let head = if name == "src/lib.prvb" {
+            "mod inner;"
+        } else {
+            ""
+        };
+        for (body, success, expansions) in [
+            // one token, of the same length and of another
+            ("n.wrapping_add(5u32)", false, kept),
+            ("n.wrapping_add(1006u32)", false, kept),
+            ("n.wrapping_add(6u32)", true, kept),
+            // a longer body, a shorter one, and one that is not valid
+            (
+                "let m = n.wrapping_add(4u32); m.wrapping_add(2u32)",
+                true,
+                kept,
+            ),
+            ("7u32", true, kept),
+            ("n.missing(6u32)", false, kept),
+            ("let m = 7u32; m", true, kept),
+            // a callback, then a call that takes one, then neither
+            ("let g = [n] |x| x.wrapping_add(n); g(6u32)", true, new),
+            ("let g = [n] |x| x.wrapping_add(n); g(5u32)", false, new),
+            ("n.wrapping_add(6u32)", true, new),
+            (
+                "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
+                true,
+                new,
+            ),
+            ("n.wrapping_add(6u32)", true, new),
+            ("n.wrapping_add(5u32)", false, kept),
+            ("n.wrapping_add(6u32)", true, kept),
+        ] {
+            w.write(name, file(head, body));
+            let (events, done) = request();
+            let stages = done["stages"].as_array().unwrap();
+            assert_eq!(done["success"], success, "{name}: {body}: {events:?}");
+            let counts = revision_counts(stages, "callback-expansion");
+            // An invalid library stops the request before the test target,
+            // which is then two edits behind.
+            let expected = match body {
+                "n.missing(6u32)" => vec![kept],
+                "let m = 7u32; m" => vec![kept, new],
+                _ => vec![expansions; 2],
+            };
+            assert_eq!(counts, expected, "{name}: {body}");
+        }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 #[test]
 fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     let w = Workspace::new();
@@ -9435,7 +9519,7 @@ fn equations_of_snapshots_do_not_crowd_out_what_linear_reads() {
     let w = Workspace::new();
     w.write(
         "example.prvb",
-        &format!(
+        format!(
             "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
             list(26, &|i| format!("x{i}: u32")),
             list(8, &|i| format!("y{i}: u32")),

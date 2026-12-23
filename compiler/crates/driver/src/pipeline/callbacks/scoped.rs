@@ -1,7 +1,7 @@
 //! Closure-typed parameters. Owned state travels in the ordinary callback
 //! record. A borrowed capture travels as a separate place parameter for the
 //! duration of the call, so the normal alias checker sees every loan.
-use super::{Edit, K, Node, Tokens};
+use super::{Edit, K, Node, Round, Tokens};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::quote;
 use proverb_types::{Body, Checked, FnId, Kind, View};
@@ -67,25 +67,28 @@ impl Scoped {
         }
     }
 
+    pub(super) fn declaring(&self) -> &[FnId] {
+        &self.declaring
+    }
+
     /// These functions and all their callers.
     pub(super) fn involved(&self) -> HashSet<FnId> {
         let callers = self.calls.values().flatten().map(|&(caller, _)| caller);
         self.declaring.iter().copied().chain(callers).collect()
     }
 
-    pub(super) fn lower(&self, edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Checked) {
+    pub(super) fn lower(&self, edits: &mut [Vec<Edit>], round: Round<'_>) {
         for &id in &self.declaring {
-            self.lower_one(edits, resolved, checked, id);
+            self.lower_one(edits, round, id);
         }
     }
 
-    fn lower_one(
-        &self,
-        edits: &mut [Vec<Edit>],
-        resolved: &Resolved,
-        checked: &Checked,
-        id: FnId,
-    ) -> Option<()> {
+    fn lower_one(&self, edits: &mut [Vec<Edit>], round: Round<'_>, id: FnId) -> Option<()> {
+        let Round {
+            resolved,
+            checked,
+            names,
+        } = round;
         let sigs = &checked.sigs;
         let f = &sigs.fns[id.0 as usize];
         let (file, start) = (f.file, self.start);
@@ -152,7 +155,11 @@ impl Scoped {
         // Spec and implementation share one callback interface. The
         // callable declaration determines the public name and visibility.
         let header = f.restates.map_or(f, |i| &checked.sigs.fns[i.0 as usize]);
-        let mut prefix = format!("ProverbFn{}At{}", header.file.0, header.node);
+        let mut prefix = format!(
+            "ProverbFn{}_{}",
+            header.file.0,
+            names.site(header, header.node)
+        );
         while resolved.world.file(header.file).text.contains(&prefix) {
             prefix.push('_');
         }
@@ -179,6 +186,7 @@ impl Scoped {
                 site: caller.file,
                 ..signature
             };
+            let prefix = format!("{prefix}From{}_{}", caller.file.0, names.site(caller, at));
             if let Some((edit, decl)) =
                 site.at_call(&prefix, call, c, body, checked, f.restates.is_some())
             {
@@ -420,7 +428,6 @@ impl Signature<'_> {
             return None;
         }
         let params = c.child(K::Params)?;
-        let prefix = format!("{prefix}From{}At{}", self.site.0, call.index());
         let mut setup = Tokens::default();
         let mut earlier = Vec::new();
         // Evaluate earlier arguments before taking loans. The aliases
@@ -440,7 +447,7 @@ impl Signature<'_> {
             {
                 continue;
             }
-            let tmp = Tokens::ident(format!("{prefix}Earlier{}", arg.index()));
+            let tmp = Tokens::ident(format!("{prefix}Earlier{}", arg.index() - call.index()));
             let value = Tokens::capture(arg, src);
             setup.splice(&quote!("let" [tmp] "=" [value] ";"));
             let mode = if arg.kind() != K::RefExpr {

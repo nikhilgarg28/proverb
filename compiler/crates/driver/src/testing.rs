@@ -81,6 +81,16 @@ pub struct ReportWrappers {
 }
 
 impl ReportWrappers {
+    pub(crate) fn of(
+        input: &proverb_resolve::organization::OrganizedCrate,
+        files: Vec<Vec<ReportWrapper>>,
+    ) -> Self {
+        Self {
+            standard: input.source.standard,
+            files,
+        }
+    }
+
     fn package(&self, world: &proverb_resolve::World) -> proverb_resolve::PackageId {
         if self.standard {
             world.std.expect("test --std loaded the standard library")

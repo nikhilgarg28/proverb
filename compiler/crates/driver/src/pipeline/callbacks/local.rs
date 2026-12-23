@@ -109,11 +109,15 @@ pub(super) fn sites<'a>(
 }
 
 pub(super) fn lower(
-    resolved: &Resolved,
-    checked: &Checked,
+    round: super::Round<'_>,
     f: &proverb_types::FnSig,
     body: &Body,
 ) -> Option<Edit> {
+    let super::Round {
+        resolved,
+        checked,
+        names,
+    } = round;
     let owner = f.node;
     let file = f.file;
     let tree = &resolved.world.file(file).parsed.tree;
@@ -179,7 +183,7 @@ pub(super) fn lower(
                 edit: (_, init, decl),
                 qualified,
                 mode,
-            } = super::callback(resolved, checked, f, body, call, pos, c)?;
+            } = super::callback(round, f, body, call, pos, c)?;
             let expanded = Tokens::capture_with(block, src, |at| {
                 if at == c.index() {
                     return Some(quote!([init]));
@@ -198,10 +202,7 @@ pub(super) fn lower(
             return Some((block.index(), expanded, decl));
         }
         let scope = super::Scope::of(f, resolved);
-        let mut prefix = format!("ProverbLocal{}", c.index());
-        while src.contains(&prefix) {
-            prefix.push('_');
-        }
+        let prefix = names.fresh("ProverbLocal", f, c.index(), src);
         let make = Tokens::ident(format!("{prefix}Make"));
         let interface = Tokens::ident(format!("{prefix}Target"));
         let invoke = Tokens::ident(format!("{prefix}Invoke"));
@@ -250,7 +251,7 @@ pub(super) fn lower(
                 let ty = input_type(&view, body.locals.get(&l.decl)?.ty, scope.params, &|id| {
                     item_path(resolved, file, id)
                 })?;
-                let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index()));
+                let alias = Tokens::ident(format!("{prefix}Alias{}", entry.index() - c.index()));
                 let mode = if entry.child(K::Mut).is_some() {
                     quote!("&mut")
                 } else {
@@ -331,7 +332,7 @@ pub(super) fn lower(
                     })
                 })?
             };
-            let id = Tokens::ident(format!("{prefix}Arg{}", p.index()));
+            let id = Tokens::ident(format!("{prefix}Arg{}", p.index() - c.index()));
             inputs.splice(&quote!("," [id] ":" [ty]));
             forward_params.splice(&quote!([id] ","));
             let mode = annotation
