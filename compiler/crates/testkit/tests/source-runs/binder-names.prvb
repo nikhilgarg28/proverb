@@ -1,0 +1,67 @@
+//~ exit 42
+// An implementation, its trait and a caller each name their parameters as
+// they like: a name put in for `Self` is never taken for one the member
+// binds (`core.check.trait`, `core.check.call`).
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+struct Tag<n: Nat> { v: u32 }
+struct Foo<n: Nat> { v: u32 }
+
+// The caller's `n` is not the member's.
+trait Conv { fn conv<n: Nat>(self, t: Tag<n>) -> u32; }
+impl<a: Nat> Conv for Foo<a> {
+    fn conv<m: Nat>(self, t: Tag<m>) -> u32 { self.v.wrapping_add(t.v) }
+}
+fn convert<n: Nat>(s: Foo<n>, t: Tag<5>) -> u32 { <Foo<n> as Conv>::conv<5>(s, t) }
+
+// Nor is its `T`, nor the implementation's.
+struct Wrap<T> { x: T }
+trait Pair { fn pair<T>(&self, t: T) -> T; }
+impl<T> Pair for Wrap<T> { fn pair<T>(&self, t: T) -> T { t } }
+fn paired<T>(w: &Wrap<T>, t: u32) -> u32 { <Wrap<T> as Pair>::pair<u32>(&w, t) }
+
+// A parameter may have the name of a type parameter.
+fn same<T>(T: u32, _x: T) -> (r: u32) gives(@(r === T)) { T }
+
+// The key has the name of the implementation's index, and what is inside
+// is at that index.
+pub struct View<n: Nat> { v: u32 }
+struct Named<k: Nat> { v: u32 }
+impl<k: Nat> Scope for Named<k> {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: ()) {}
+}
+struct Shown<n: Nat> { v: u32 }
+impl<n: Nat> Scope for Shown<n> {
+    type Key = Nat;
+    type Inside<j: Nat> = View<n>;
+    type Held<j: Nat> = ();
+    logic fn entered<j: Nat>(s: ModelOf<Self>, x: ModelOf<View<n>>) -> Prop { x.v === s.v }
+    fn enter(&self) -> (j: Nat, x: View<n>) gives((), @(x.v === self.v)) {
+        (0, View { v: self.v })
+    }
+    fn exit<j: Nat>(&self) needs(_h: ()) {}
+}
+fn named(s: &Named<3>) -> (r: u32) gives(@(r === s.v)) { using s as x { x } }
+fn shown(s: &Shown<3>) -> u32 { using s as x { let y: View<3> = x; y.v } }
+
+// A member that never names its implementation's index still takes it.
+trait Fixed { fn give(x: u32) -> u32; }
+impl<n: Nat> Fixed for Foo<n> { fn give(x: u32) -> u32 { x } }
+fn given<T: Fixed>() -> u32 { T::give(1u32).wrapping_sub(<Foo<4> as Fixed>::give(1u32)) }
+
+fn main() -> u32 {
+    let f: Foo<3> = Foo { v: 1u32 };
+    let a = convert(f, Tag { v: 2u32 });
+    let w = Wrap { x: 9u64 };
+    let b = paired(&w, 4u32);
+    let c = same(5u32, 1u8);
+    let n: Named<3> = Named { v: 10u32 };
+    let s: Shown<3> = Shown { v: 20u32 };
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(given<Foo<3>>()).wrapping_add(named(&n)).wrapping_add(shown(&s))
+}
