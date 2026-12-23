@@ -6490,9 +6490,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ty: self.bool(),
                     why: self.why(n.span(), why),
                 };
-                for cond in exprs(n) {
-                    self.check(cond, Some(&cexp));
-                }
+                self.check(exprs(n)[0], Some(&cexp));
                 self.calls_abort(n);
                 self.unit()
             }
