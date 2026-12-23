@@ -9,6 +9,7 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use std::borrow::Cow;
 use std::fmt;
 
 use super::{Cx, unsupported};
@@ -168,7 +169,7 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
 /// lowered, at the type [`Subst`] gives it (`core.check.evidence`).
 pub(crate) type EvSubst = Vec<(String, Vec<c::Ev>)>;
 
-impl Cx<'_> {
+impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -323,21 +324,22 @@ impl Cx<'_> {
 
     /// The implementation the evidence names, the types its parameters
     /// take, and the evidence for their bounds.
-    fn named_impl(&self, e: &c::Ev) -> Option<(&c::Impl, Subst, EvSubst)> {
+    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
         let c::Ev::Impl {
             name, types, reqs, ..
         } = e
         else {
             return None;
         };
-        let m = self.impls().impl_named(name)?;
+        let m = self.impl_named(name)?;
         let s = m
             .type_params
             .iter()
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        Some((m, s, c::kernel::evidence_for(&m.type_params, reqs)))
+        let evs = c::kernel::evidence_for(&m.type_params, reqs);
+        Some((m, s, evs))
     }
 
     /// Evidence for the supertrait at position `j` of the trait `e` proves

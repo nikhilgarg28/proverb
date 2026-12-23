@@ -249,6 +249,7 @@ impl TraitDecl {
             super_dicts,
             members,
             defaults: _,
+            assoc_params,
         } = self;
         *interface = m.tm(*interface);
         logical(indices, m);
@@ -256,6 +257,7 @@ impl TraitDecl {
         supers.iter_mut().for_each(|b| b.ids(m));
         super_dicts.iter_mut().for_each(|b| b.ids(m));
         named(members, m, FnSig::ids);
+        named(assoc_params, m, |ps, m| named(ps, m, Ty::ids));
     }
 }
 
@@ -271,6 +273,7 @@ impl Impl {
             args,
             trait_indices,
             assoc_tys,
+            assoc_binders: _,
             members: _,
             supers,
             assoc_evidence,

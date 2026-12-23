@@ -1,0 +1,15 @@
+{
+  "question": "May a proposition refer to itself inside an argument of a logic fn?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn holds(p: Prop) -> Prop { p }\n\nprop Loop(n: Nat) {\n    L => { holds(Loop(n)) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Loop` cannot appear in an argument of `holds` in the condition of `Loop::L`"
+  }
+}

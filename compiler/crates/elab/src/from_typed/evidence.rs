@@ -13,8 +13,8 @@ impl Types<'_> {
     /// The evidence for a requirement the type checker met as `r`: an
     /// implementation by its path, at its type arguments and its opaque
     /// indices, with the evidence of its own bounds; or a bound in scope.
-    /// What the compiler provides (`ImplRef::Builtin`) has no evidence in
-    /// Core, and a requirement Core sees is not met that way here.
+    /// The compiler's implementation of `Scope` for a tuple has a name of
+    /// its own in Core (`gen.scope.tuple`).
     pub(super) fn evidence(&self, st: &mut Store, node: t::NodeId, r: &t::ImplRef) -> R<c::Ev> {
         match r {
             t::ImplRef::Impl {
@@ -41,9 +41,15 @@ impl Types<'_> {
                 };
                 Ok(c::Ev::Bound { recv, k, via })
             }
-            t::ImplRef::Builtin { .. } => {
-                unsupported(node, "a bound met by a class the compiler provides")
-            }
+            t::ImplRef::Builtin { elems, impls, .. } => Ok(c::Ev::Impl {
+                name: c::kernel::tuple_scope_impl_name(elems.len()),
+                types: self.tys(st, node, elems)?,
+                indices: vec![],
+                reqs: impls
+                    .iter()
+                    .map(|r| self.evidence(st, node, r))
+                    .collect::<R<Vec<_>>>()?,
+            }),
         }
     }
 

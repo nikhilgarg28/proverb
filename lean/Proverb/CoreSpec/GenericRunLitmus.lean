@@ -78,6 +78,7 @@ def callEv (f : String) (types : List Ty) : List Ev :=
   | "both", [t] => [bigEv t]
   | "pass_dyn", t :: _ | "pass_u32", t :: _ | "keep_dyn", t :: _ => [passEv t]
   | "by_byte", [_] => [.impl "mix_u32_mix8" [] [] []]
+  | "within", [_] => [.impl "scope_u8" [] [] []]
   | "by_half", [_] => [.impl "mix_u32_mix16" [] [] []]
   | _, _ => []
 
@@ -359,6 +360,48 @@ def pairSumBody : S :=
   .var "r" u32 (.assign (loc "r") (call "sum" [gpair T] [.shr (loc "p"), .shr (loc "p")])
     (.ret (.copy (loc "r")) []))
 
+/-! A scope entered through a bound (`core.check.enter`): `enter` gives a
+logical key, a value of an associated type and a pin held until `exit`. The
+trait and its implementation for `u8`, whose inside is a `u32`:
+
+    trait Scope {
+        type Inside;
+        fn enter(&self) -> (k: Nat; (Self::Inside, Pin));
+        fn exit(&self, p: Pin) -> bool;
+    }
+-/
+def pinTy : Ty := .named "Pin" [] [] []
+def pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
+def enterSig (recv inside : Ty) : Sg :=
+  { params := [("x", .shr, recv)], ret := .owned (.tuple [inside, pinTy]), gives := [("k", .ty (c "Nat"))]
+    results := 1 }
+def exitSig (recv : Ty) : Sg :=
+  { params := [("x", .shr, recv), ("p", .val, pinTy)], generic := [("k", .ty (c "Nat"))], ret := .owned .bool }
+def scopeTrait : TraitDecl :=
+  { name := "Scope", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Inside"]
+    members := [("enter", enterSig (.param "Self") (.assoc "Scope" "Inside" [.param "Self"] [] [])),
+      ("exit", exitSig (.param "Self"))] }
+def scopeImpl : Impl :=
+  { name := "scope_u8", ty := u8, trait := "Scope", witness := star, assocTys := [("Inside", u32)]
+    members := [("enter", "u8_enter"), ("exit", "u8_exit")] }
+def enterBody : S :=
+  .var "p" pinTy <| .assign (loc "p") (.struct pinTy [("_seal", .const .unit)] []) <|
+  .var "r" (.tuple [u32, pinTy]) <| .assign (loc "r") (.tuple [int 40 32 false, .move (loc "p")]) <|
+  .ret (.move (loc "r")) [.term (.nat 0)]
+
+/-- `fn within<T: Scope>(x: &T, n: u32) -> u32 { using x as _ { n } }` -/
+def withinSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Scope"] }], params := [("x", .shr, T), ("n", .val, u32)]
+    ret := .owned u32 }
+def withinBody : S :=
+  .hold "held" false (loc "x") [] <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" (.field (loc "in") "1") [] <|
+  .var "out" .bool <|
+  .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
+    [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|
+  .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [.assoc "Scope" "Inside" [T] [] [.bound T 0 []]] [.val (.move (.field (loc "in") "0"))]) <|
+  .release "held" [] <| .ret (.copy (loc "n")) []
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
@@ -521,7 +564,23 @@ def cases : List (String × Ty × S) := [
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) [])))))]
 
+/-- A program whose `main` calls `within` on a `u8`, which it enters through
+its bound: in a shared body no implementation is chosen until run time. -/
+def scopeProgram (P : Program) : Program :=
+  let P := { P with
+    structs := P.structs ++ [pinDecl]
+    traits := P.traits ++ [scopeTrait]
+    impls := P.impls ++ [scopeImpl]
+    scopeTrait := some "Scope"
+    fns := P.fns ++ [("u8_enter", enterSig u8 u32), ("u8_exit", exitSig u8), ("within", withinSig)]
+    bodies := P.bodies ++ [("u8_enter", enterBody), ("u8_exit", .ret (.const (.bool true)) []),
+      ("within", withinBody)] }
+  program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <|
+    addCalls ("within", [u8], [.shr (loc "x"), .val (int 2 32 false)])
+      ("within", [u8], [.shr (loc "x"), .val (int 5 32 false)])
+
 def programs (base : Program) : List (String × Program) :=
-  cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body)
+  (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
+    ++ [("generic runs, a scope entered through a bound", scopeProgram base)]
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

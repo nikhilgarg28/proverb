@@ -1289,6 +1289,10 @@ structure TraitDecl where
   copyAssocs : List String := []
   /-- Bounds on the associated value, in the trait's type scope. -/
   assocBounds : List (String × Bound) := []
+  /-- The logical parameters of an associated type that takes them
+  (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
+  `Self` and the trait's parameters as a member's signature is. -/
+  assocParams : List (String × List (String × Ty)) := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
   implements and every bound `a: I` brings (`core.check.trait`). -/
   supers : List Bound := []
@@ -1342,6 +1346,9 @@ structure Impl where
   traitIndices : List KTm := []
   /-- The associated types it gives. -/
   assocTys : List (String × Ty) := []
+  /-- For an associated type with logical parameters, the names its
+  definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`). -/
+  assocBinders : List (String × List String) := []
   /-- The function it names for each runtime member. -/
   members : List (String × String) := []
   /-- The evidence that its receiver meets each supertrait of its trait, in
@@ -1431,6 +1438,12 @@ structure Program where
   /-- The prelude's inductive types no program builds or takes apart:
   their constructors and recursor may not be named (`core.check.bound`). -/
   reserved : List String := []
+  /-- The trait that is `std`'s language item `scope` (`core.check.enter`),
+  if the program has it. -/
+  scopeTrait : Option String := none
+  /-- The trait that is `std`'s language item `scope_mut`: a scope entered
+  through an exclusive hold (`core.check.enter`), if the program has it. -/
+  scopeTraitMut : Option String := none
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1546,9 +1559,42 @@ def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
     guard (pairs.all fun (p, t) => p.subst σ == t)
     pure σ
 
-/-- The implementation evidence names (`core.check.evidence`). -/
+/-- The name of the built-in implementation of `Scope` for tuples of `n`
+scopes (`gen.scope.tuple`), by which evidence names it. -/
+def tupleScopeImplName (n : Nat) : String := s!"scope.tuple.{n}"
+
+/-- The name of the function that runs the member `m` (`enter` or `exit`)
+of the built-in implementation of `Scope` for tuples of `n` scopes
+(`gen.scope.tuple`). -/
+def tupleScopeName (n : Nat) (m : String) : String := s!"{tupleScopeImplName n}.{m}"
+
+/-- The implementation `tupleScopeImplName n` names (`gen.scope.tuple`):
+for the tuple of its `n` parameters, each bounded by `Scope`. Each
+associated type is the tuple of the components', at the components of the
+key where it has one. Its logical members have no term here. -/
+def Program.tupleScopeImpl (P : Program) (name : String) : Option Impl := do
+  let I ← P.scopeTrait
+  let ["scope", "tuple", n] := name.splitOn "." | none
+  let n ← n.toNat?
+  guard (n ≥ 2 && name == tupleScopeImplName n)
+  let t ← P.traits.find? (·.name == I)
+  let names := (List.range n).map fun j => s!"A{j}"
+  let ty : Ty := .tuple (names.map .param)
+  let keys (N : String) : List String :=
+    (List.range ((t.assocParams.lookup N).getD []).length).map fun l => s!"k{l}"
+  pure {
+    name, ty, trait := I
+    typeParams := names.map fun a => { name := a, bounds := [{ trait := I }] }
+    witness := .unrepresented "the logical members of a tuple of scopes"
+    assocTys := t.assocs.map fun N => (N, .tuple (names.zipIdx.map fun (a, j) =>
+      .assoc I N [.param a] ((keys N).map fun k => .field (.var k) (toString j)) [.bound (.param a) 0 []]))
+    assocBinders := t.assocs.map fun N => (N, keys N)
+    members := ["enter", "exit"].map fun m => (m, tupleScopeName n m) }
+
+/-- The implementation evidence names (`core.check.evidence`): one the
+program declares, or the built-in one for tuples of scopes. -/
 def Program.implNamed (P : Program) (m : String) : Option Impl :=
-  P.impls.find? (·.name == m)
+  P.tupleScopeImpl m <|> P.impls.find? (·.name == m)
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -1631,7 +1677,7 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
         -- by its evidence (`core.check.evidence`): the implementation's
         -- definition, once the evidence proves the receiver meets the trait
         | [e@(.impl m types idx reqs)] =>
-          match P.evAssoc e recv I args N m types idx reqs with
+          match P.evAssoc e recv I args N is m types idx reqs with
           | some T => normTyIn P seen T
           | none => .assoc I N ts is es
         -- a bound's stays abstract, and so does one without evidence: no
@@ -1752,7 +1798,7 @@ partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List 
     let recv' := P.substTyEv σ ι evs params recv
     let kept := Ev.bound recv' k via
     match σ.lookup a, recv' with
-    | some T, .assoc _ _ (_ :: js') _ _ =>
+    | some T, .assoc _ _ (_ :: js') own _ =>
       let byImpl := ((evs.lookup a).getD []).findSome? fun e => do
         let .impl m ts is _ := e | none
         let i ← P.implNamed m
@@ -1765,8 +1811,8 @@ partial def Program.substEv (P : Program) (σ : List (String × Ty)) (ι : List 
       | some (Ev.impl m ts is rs) => do
         let i ← P.implNamed m
         let e ← ((i.assocEvidence.lookup N).getD [])[k]?
-        let e ← P.substEv ((i.typeParams.map (·.name)).zip ts) ((i.indices.map (·.1)).zip is)
-          (evidenceFor i.typeParams rs) i.typeParams e
+        let ι := (i.indices.map (·.1)).zip is ++ ((i.assocBinders.lookup N).getD []).zip own
+        let e ← P.substEv ((i.typeParams.map (·.name)).zip ts) ι (evidenceFor i.typeParams rs) i.typeParams e
         via.foldlM P.followEv e
       | _ => pure kept
     | _, _ => pure kept
@@ -1818,17 +1864,18 @@ partial def Program.broughtEv (P : Program) (p : TyParam) (es : List Ev) (found 
   let e ← es[k]?
   via.foldlM (fun e j => P.followEv e j) e
 
-/-- What `<recv as I<args..>>::N[e]` is by the implementation evidence `e`
-names (`core.check.evidence`): its definition of `N`, at the evidence's
-types, indices and requirements, once `e` proves the receiver meets the
-trait there. -/
+/-- What `<recv as I<args..>>::N<own..>[e]` is by the implementation evidence
+`e` names (`core.check.evidence`): its definition of `N`, at the evidence's
+types, indices and requirements and with the definition's own logical
+parameters at `own`, once `e` proves the receiver meets the trait there. -/
 partial def Program.evAssoc (P : Program) (e : Ev) (recv : Ty) (I : String) (args : List Ty) (N : String)
-    (m : String) (types : List Ty) (idx : List KTm) (reqs : List Ev) : Option Ty := do
+    (own : List KTm) (m : String) (types : List Ty) (idx : List KTm) (reqs : List Ev) : Option Ty := do
   let i ← P.implNamed m
   let ι := (i.indices.map (·.1)).zip idx
   guard (checkEvidence P e recv { trait := I, args, indices := i.traitIndices.map (KTm.subst ι) })
   let D ← i.assocTys.lookup N
   let σ := (i.typeParams.map (·.name)).zip types
+  let ι := ι ++ ((i.assocBinders.lookup N).getD []).zip own
   pure (P.substTyEv σ ι (evidenceFor i.typeParams reqs) i.typeParams D)
 
 /-- A type with the type parameters of `σ` replaced and the indices of `ι`,
@@ -1870,6 +1917,16 @@ partial def Program.annotateEv (P : Program) (params : List TyParam)
     | _, _ => .assoc I N ts is es
   | T => T
 end
+
+/-- The types of the logical parameters of the associated type `N` of `t`
+at the receiver `T` and the trait's arguments `args`, where `self` is the
+evidence that `T` meets the trait there: a parameter's type may be another
+associated type of `Self`, which that evidence works out
+(`core.check.evidence`). -/
+def Program.assocIndexTys (P : Program) (t : TraitDecl) (N : String) (T : Ty) (args : List Ty)
+    (self : Option Ev) : List Ty :=
+  ((t.assocParams.lookup N).getD []).map fun (_, A) =>
+    normTy P (P.substTyEv (("Self", T) :: t.params.zip args) [] [("Self", self.toList)] t.lead A)
 
 /-- Number distinct bounds of a family before substituting actual types.
 Direct bounds come first so inherited bounds cannot shift their names. -/
@@ -1942,7 +1999,18 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       match P.traits.find? (·.name == b.trait), dictOf formal b with
       -- each associated type of the bound by its evidence
       | some t, some w => (dictName a key, w) ::
-          t.assocs.flatMap fun N => vars (assocName a key N) (.assoc b.trait N (T :: b.args) [] (evOf formal).toList)
+          t.assocs.flatMap fun N =>
+            -- an indexed one's are functions of its indices, each of its
+            -- type's model, as the trait's interface takes them, where
+            -- `vars` gives models (`typeModelTerms`); else of the snapshot
+            -- type it gives
+            let As := (P.assocIndexTys t N T b.args (evOf formal)).map fun U =>
+              let us := vars "" U
+              ((us.lookup (modelName "")) <|> (us.head?.map (·.2))).getD
+                (.unrepresented "an index type")
+            let idx := (List.range As.length).reverse.map KTm.bound
+            (vars (assocName a key N) (.assoc b.trait N (T :: b.args) idx (evOf formal).toList)).map fun (x, m) =>
+              (x, As.foldr (fun A body => .lam A body) m)
       | _, _ => []
 end
 
@@ -2186,8 +2254,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     some (.record n (.ofList shapes))
   | fuel + 1, .assoc I N ts is _ =>
     match normTy P (.assoc I N ts is []) with
-    | .assoc I N (.param a :: args) _ _ =>
-      if implementsTy P (.param a) I args then some (.scalar (.var (assocName a (boundKey P a I args) N))) else none
+    | .assoc I N (.param a :: args) is _ =>
+      if implementsTy P (.param a) I args then some (.scalar (apps (.var (assocName a (boundKey P a I args) N)) is)) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
   -- RFC 0031: a slice's contents are a list of its elements' snapshots with
@@ -2238,8 +2306,8 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     some (apps (c m) args)
   | fuel + 1, .assoc I N ts is _ =>
     match normTy P (.assoc I N ts is []) with
-    | .assoc I N (.param a :: args) _ _ =>
-      if implementsTy P (.param a) I args then some (.var (modelName (assocName a (boundKey P a I args) N))) else none
+    | .assoc I N (.param a :: args) is _ =>
+      if implementsTy P (.param a) I args then some (apps (.var (modelName (assocName a (boundKey P a I args) N))) is) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
   -- a tuple's is the tuple of its components' models, each a component's
@@ -2321,7 +2389,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   match normTy P T with
   | .char => .lam charTy (charModel (.bound 0))
   | .param a => .var (modelFnName a)
-  | .assoc I N (.param a :: args) _ _ => .var (modelFnName (assocName a (boundKey P a I args) N))
+  | .assoc I N (.param a :: args) is _ => apps (.var (modelFnName (assocName a (boundKey P a I args) N))) is
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
   | .str =>
     let E := intTy 8 false
@@ -2359,6 +2427,15 @@ type in `Type` but the function. -/
 def typeVarContext (v : String) : List (String × KTy) :=
   [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
    (modelFnName v, .ty (.pi (.var v) (.var (modelName v))))]
+
+/-- The variables of an associated type of a type variable that takes
+logical parameters of types `As` (`gen.assoc`): each a function of the
+indices, the model function taking them before the snapshot. -/
+def indexedVarContext (v : String) (As : List KTm) : List (String × KTy) :=
+  let pis (body : KTm) : KTm := As.foldr (fun A b => .pi A b) body
+  let args (lift : Nat) : List KTm := (List.range As.length).reverse.map (.bound <| · + lift)
+  [(v, .ty (pis (.sort 1))), (modelName v, .ty (pis (.sort 1))),
+   (modelFnName v, .ty (pis (.pi (apps (.var v) (args 0)) (apps (.var (modelName v)) (args 1)))))]
 
 /-- What a type variable `v` instantiated at `T` replaces: its snapshot
 type, model type and model function. -/
@@ -2418,17 +2495,27 @@ def scopeContext (P : Program) : List (String × KTy) :=
     typeVarContext a.name ++ (dictOrder P (boundSlots P a)).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
-        let assocs := t.assocs.map (assocName a.name key)
+        let own := a.bounds.zipIdx.map fun (_, k) => Ev.bound (.param a.name) k []
+        let indexTys (N : String) : List KTm :=
+          (P.assocIndexTys t N (.param a.name) b.args
+            (P.broughtEv a own (Bound.isAt b.trait b.args))).map (modelImage P)
         let models := t.assocs.map fun n =>
           match b.bindings.lookup n with
-          | some u => modelImage P u
+          -- an indexed one's is a function of its indices, constant at
+          -- the bound's type
+          | some u => (indexTys n).foldr (fun A body => .lam A body) (modelImage P u)
           | none => .var (modelName (assocName a.name key n))
         -- each super-dictionary is the slot of its application
         let dicts := (t.superDictsAt (.param a.name) b.args).map fun S =>
           let key := (((boundSlots P a).find? fun x => x.2.trait == S.trait && x.2.args == S.args).map
             Prod.fst).getD S.trait
           KTm.var (dictName a.name key)
-        assocs.flatMap typeVarContext ++
+        (t.assocs.flatMap fun N =>
+          match indexTys N with
+          | [] => typeVarContext (assocName a.name key N)
+          -- its indices are logical values, of their types' models, as
+          -- the trait's interface takes them
+          | As => indexedVarContext (assocName a.name key N) As) ++
           [(dictName a.name key,
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
       | none => []
@@ -3223,6 +3310,52 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
     gives := sig.gives.map fun e => (e.1, lt e.2) }
 
+/-- The function `tupleScopeName n m` names, generic over the `n`
+component types, each bounded by `Scope`: its signature is the trait's
+member at the tuple, and its body calls the member of each component on
+its component place, `enter` in order and `exit` in reverse
+(`core.check.enter.tuple`). It is not checked as a body: the rule checks
+the tuple's `enter` and `exit` where they are called. It only runs. -/
+def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × Stmt KTm KTy) := do
+  let ["scope", "tuple", n, m] := g.splitOn "." | none
+  let n ← n.toNat?
+  guard (g == tupleScopeName n m)
+  let i ← P.implNamed (tupleScopeImplName n)
+  let I := i.trait
+  let _ ← i.members.lookup m
+  let t ← P.traits.find? (·.name == I)
+  let msig ← t.members.lookup m
+  let own (j : Nat) : Ev := .bound (.param s!"A{j}") 0 []
+  let self : Ev := .impl i.name (i.typeParams.map (.param ·.name)) [] ((List.range n).map own)
+  let sig := substSig { P with scope := i.typeParams } [("Self", i.ty)] t.lead msig [] [("Self", [self])]
+  let self ← sig.params.head?.map (·.1)
+  let sig := { sig with typeParams := i.typeParams }
+  let part (j : Nat) : Target KTm KTy := { callee := .member I [.param s!"A{j}"] m [], evidence := [own j] }
+  let arg (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
+  let order := if m == "enter" then List.range n else (List.range n).reverse
+  let out (j : Nat) : String := s!"part{j}"
+  let R : Ty := match sig.ret with | .owned R => R | _ => .tuple []
+  let partTy (j : Nat) : Ty := match R with
+    | .tuple Rs => Rs.getD j (.tuple [])
+    | _ => .tuple []
+  let done : Stmt KTm KTy :=
+    if m == "enter" then
+      .var "result" R (.assign (.loc "result") (.tuple (List.range n |>.map fun j => .move (.loc (out j))))
+        (.ret (.move (.loc "result")) []))
+    else .ret (.const .unit) []
+  let body := order.foldr (fun j rest =>
+    .var (out j) (if m == "enter" then partTy j else .tuple [])
+      (.assign (.loc (out j)) (.call (part j) [arg j] [] [] []) rest)) done
+  pure (sig, body)
+
+/-- A function's signature: declared, or the built-in tuple scope's. -/
+def Program.fnSig (P : Program) (g : String) : Option (FnSig KTm KTy) :=
+  (P.fns.lookup g) <|> (P.tupleScopeFn g).map (·.1)
+
+/-- A function's body: declared, or the built-in tuple scope's. -/
+def Program.bodyOf (P : Program) (g : String) : Option (Stmt KTm KTy) :=
+  (P.bodies.lookup g) <|> (P.tupleScopeFn g).map (·.2)
+
 /-- The signature of `I::m` for a full trait application, receiver first,
 at the trait's indices `idx`: the member's declaration with `Self`, the
 trait's parameters and its indices replaced, `Self`'s dictionary the one
@@ -3337,6 +3470,34 @@ def TraitDecl.ownEv (t : TraitDecl) (m : String) (evs : List Ev) : List Ev :=
   let own := ((t.members.lookup m).map (·.typeParams)).getD []
   evs.drop (evs.length - (own.map (·.bounds.length)).sum)
 
+/-- The trait `I` is a scope trait: the language item `scope` or
+`scope_mut`. -/
+def isScopeTrait (P : Program) (I : String) : Bool :=
+  P.scopeTrait == some I || P.scopeTraitMut == some I
+
+/-- The callee is the member `m` of a scope trait: a call of the trait's
+member, or of the function an implementation of it names for `m`
+(`core.check.enter`, `core.check.enter.pinned`). -/
+def scopeMember (P : Program) (m : String) : Callee KTm KTy → Bool
+  | .member I _ m' _ => isScopeTrait P I && m' == m
+  | .fn g => P.impls.any fun i => isScopeTrait P i.trait && i.members.lookup m == some g
+
+/-- For a target of `enter` of a scope trait and the key it gave, the `exit` of the
+same implementation at that key: the member at the same receiver, or the
+function the implementation names, at the same arguments and evidence, the
+key its last logical argument (`core.check.enter.pinned`). -/
+def scopeExitOf (P : Program) (f : Target KTm KTy) (key : KTm) : Option (Target KTm KTy) :=
+  match f.callee with
+  | .member I ts "enter" idx =>
+    if isScopeTrait P I then
+      some { f with callee := .member I ts "exit" idx, indices := f.indices ++ [key] }
+    else none
+  | .fn g => do
+    let i ← P.impls.find? fun i => isScopeTrait P i.trait && i.members.lookup "enter" == some g
+    let e ← i.members.lookup "exit"
+    some { f with callee := .fn e, indices := f.indices ++ [key] }
+  | _ => none
+
 /-- A trait member call's receiver and trait arguments meet the bounds of
 the member's enclosing parameters, by the first pieces of the call's
 evidence (`core.check.trait`, `core.check.evidence`): `Self: I`, then what
@@ -3391,6 +3552,9 @@ def decls (P : Program) : Decls KTm KTy where
     | _ => none
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
     (d.ty, (logic P).const d.init)
+  scopeEnter := scopeMember P "enter"
+  scopeExit := scopeMember P "exit"
+  exitOf f k := scopeExitOf P f k
   usize := P.usize
   complete T := foreignValue P P.structs.length T = true
   erasable T := isPhantom P T = true
@@ -3810,8 +3974,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
         match w with
         | some w => pure w
         | none => throw (err "core.check.evidence" s!"the implementation of {i.trait} has no evidence for its supertrait {S.trait}")
-      let A := t.dictTy (modelImage under i.ty) (i.args.map (modelImage under))
-        (t.assocs.map fun N => modelImage under ((i.assocTys.lookup N).getD .never)) dicts
+      -- an associated type with logical parameters is a function of them
+      let assocModel (N : String) : KTm :=
+        let T := (i.assocTys.lookup N).getD .never
+        let As := (under.assocIndexTys t N i.ty i.args i.selfEv).map (modelImage under)
+        let bs := (i.assocBinders.lookup N).getD []
+        let σ := bs.zipIdx.map fun (b, j) => (b, KTm.bound (bs.length - 1 - j))
+        As.foldr (fun A body => .lam A body) (modelImage under (T.subst [] (KTm.subst σ) (KTy.subst σ)))
+      let A := t.dictTy (modelImage under i.ty) (i.args.map (modelImage under)) (t.assocs.map assocModel) dicts
       unless accepted (check under (scopeContext under) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do

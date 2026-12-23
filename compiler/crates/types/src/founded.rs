@@ -70,7 +70,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             }
         }
         Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
         }
@@ -225,7 +225,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // indexed by P.. (RFC 0044 T6). Only its representation here
         // uses a projection. A replacement model is a real projection.
         let structural = reader.resolved().world.is_model_relation(*interface)
-            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args)
+            && matches!(store.kind(imp.self_ty), Kind::Associated(tr, _, args, _)
             if Some(tr) == sigs.model_trait && store.len(args) == 1
             && matches!(store.kind(store.at(args, 0)), Kind::Adt(id, _)
                 if sigs.adts.get(&id).is_some_and(|a| !a.logical))
@@ -438,7 +438,7 @@ fn definition(
             .collect::<Vec<_>>()
     };
     match store.kind(value) {
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             let goal = list(store, l);
             let shown = crate::show_in(reader, store, generics, value);
             if goal.iter().any(|t| names_associated(store, *t)) {
@@ -791,7 +791,7 @@ impl Solver<'_> {
         if self.assumed.contains(goal) {
             return true;
         }
-        let Kind::Associated(owner, token, parts) = store.kind(goal.receiver) else {
+        let Kind::Associated(owner, token, parts, _) = store.kind(goal.receiver) else {
             return false;
         };
         let Some(member) = self
@@ -1036,7 +1036,10 @@ pub(crate) fn assoc_evidence(
         if a.bounds.is_empty() || a.logical {
             continue;
         }
-        let Some(value) = imp.associated_value(&a.name) else {
+        // one with its own logical parameters is met at each of them
+        let own = imp.associated.iter().find(|v| v.name == a.name);
+        let value = own.and_then(|v| v.indexed_value);
+        let Some(value) = value.or_else(|| imp.associated_value(&a.name)) else {
             continue;
         };
         let met = a
@@ -1146,7 +1149,7 @@ pub(crate) fn member_evidence(
     // the projection's trait, receiver and arguments, where it is of an
     // associated type of the head
     let of_head = |store: &crate::ty::Types<'_>, t: Ty| {
-        let Kind::Associated(item, _, args) = store.kind(t) else {
+        let Kind::Associated(item, _, args, _) = store.kind(t) else {
             return None;
         };
         let parts = store.list(args).to_vec();
@@ -1154,7 +1157,7 @@ pub(crate) fn member_evidence(
         if matches!(store.kind(root), Kind::Param(_)) {
             return None;
         }
-        while let Kind::Associated(_, _, args) = store.kind(root) {
+        while let Kind::Associated(_, _, args, _) = store.kind(root) {
             root = *store.list(args).first()?;
         }
         match store.kind(root) {
@@ -1265,8 +1268,8 @@ pub(crate) fn matches(
     match (store.kind(pattern), store.kind(actual)) {
         (Kind::Tuple(p), Kind::Tuple(a)) => lists(p, a, subst),
         (Kind::Adt(x, p), Kind::Adt(y, a)) if x == y => lists(p, a, subst),
-        (Kind::Associated(x, m, p), Kind::Associated(y, n, a)) if x == y && m == n => {
-            lists(p, a, subst)
+        (Kind::Associated(x, m, p, po), Kind::Associated(y, n, a, ao)) if x == y && m == n => {
+            lists(p, a, subst) && lists(po, ao, subst)
         }
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
         (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),

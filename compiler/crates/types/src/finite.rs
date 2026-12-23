@@ -286,7 +286,7 @@ fn held(
                 }
             }
         }
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             let parts = list(l);
             // fixed by the bound: its definition, in the binders' own frame
             if let Some(&receiver) = parts.first()
@@ -332,7 +332,7 @@ fn fixed(
     };
     (0..store.len(entries)).find_map(|k| match store.kind(store.at(entries, k)) {
         Kind::Equal(projection, value) => match store.kind(projection) {
-            Kind::Associated(t, m, _) if t == tr && m == member => Some(value),
+            Kind::Associated(t, m, ..) if t == tr && m == member => Some(value),
             _ => None,
         },
         _ => None,
@@ -380,7 +380,7 @@ fn reach(
                 }
             }
         }
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, _) => {
             f(Reach::Associated(tr, member));
             for p in list(l) {
                 reach(store, inline, p, f);
