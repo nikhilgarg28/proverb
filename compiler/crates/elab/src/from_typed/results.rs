@@ -141,7 +141,7 @@ impl Types<'_> {
                     t::ImplRef::Impl {
                         path, args, impls, ..
                     } => {
-                        self.witness_selected(node, self.d.path_of(*path), args, impls, None)?
+                        self.witness_selected(node, self.d.path_of(*path), &[u], args, impls, None)?
                             .0
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {

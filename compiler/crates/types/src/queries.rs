@@ -578,21 +578,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        self.generic_bounds_at(file, ps, &[])
+        self.generic_bounds_at(file, ps, |_| false)
     }
 
-    fn generic_bounds_at(&self, file: FileId, ps: &[Generic], actual: &[Ty]) -> Result<()> {
+    /// The written bounds of `ps`, where `logical` says that the parameter
+    /// at a position is known to stand for a logical type.
+    fn generic_bounds_at(
+        &self,
+        file: FileId,
+        ps: &[Generic],
+        logical: impl Fn(usize) -> bool,
+    ) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
             if p.kind == GenericKind::Logical {
                 continue;
             }
-            let logical = || {
-                actual
-                    .get(i)
-                    .is_some_and(|&ty| known_logical(self.sigs, self.store, ty))
-            };
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, logical)?;
+                self.written_bound_at(file, n, || logical(i))?;
             }
         }
         Ok(())
@@ -979,7 +981,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 return Err("unrepresented data class requirement".into());
             }
         }
-        self.generic_bounds(a.file, &a.generics)?;
+        // `T: Logical` is asked of each argument where the type is written,
+        // and adds nothing to the data's other classes.
+        self.generic_bounds_at(a.file, &a.generics, |_| true)?;
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
@@ -2115,7 +2119,11 @@ pub(crate) fn parameter_requirements(
         });
     let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
         let mut b = Builder::new(reader, sigs, store);
-        b.generic_bounds_at(file, generics, actual)?;
+        b.generic_bounds_at(file, generics, |i| {
+            actual
+                .get(i)
+                .is_some_and(|&ty| known_logical(sigs, store, ty))
+        })?;
         let trait_scope = scope.trait_owner.is_some();
         let context = if direct {
             b.parameter_scope(scope)?

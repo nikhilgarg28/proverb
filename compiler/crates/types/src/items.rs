@@ -1825,7 +1825,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.mk(Kind::Numeral(n));
         }
         // a logical constant, by its name (`const.logical`)
-        if arg.kind() == K::PathType
+        if matches!(arg.kind(), K::PathType | K::PathExpr)
             && let Some(Def::Item(id)) =
                 last_segment(arg).and_then(|tok| self.reader.def(self.file, tok.index()))
             && self.reader.item(id).kind == ItemKind::Const

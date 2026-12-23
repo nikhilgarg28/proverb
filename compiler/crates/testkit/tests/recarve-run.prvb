@@ -1,5 +1,5 @@
 // Proof client. Even if the stride changes, returning a whole empty
-// run and issuing a new one preserves origin and alignment.
+// run and issuing a new one preserves both alignments.
 use foundation::logical;
 use foundation::logical::{every_is, Nat};
 use foundation::mem::{Loc, FULL, layout_size, layout_align};
@@ -16,18 +16,18 @@ fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
     gives(
         @(next.size() === layout_size<U>() && next.count() === total),
         @(every_is(out.slots(), snap!(Slot::Uninit))),
-        @(next.origin() === rest.origin() && next.align() === rest.align()),
+        @(next.block_align() === rest.block_align() && next.align() === rest.align()),
     )
 {
     let old = snap!(rest);
     let bytes = Bytes::from_grants(g, rest);
     let raw = snap!(bytes);
-    let from: @(Bytes::origin(raw) === Spent::origin(old)) = _;
+    let from: @(Bytes::block_align(raw) === Spent::block_align(old)) = _;
     let aligned: @(Bytes::align(raw) === Spent::align(old)) = _;
     let (out, next) = bytes.into_grants<U>(total);
-    let issued: @(next.origin() === Bytes::origin(raw)) = _;
+    let issued: @(next.block_align() === Bytes::block_align(raw)) = _;
     let kept: @(next.align() === Bytes::align(raw)) = _;
-    let same_origin: @(next.origin() === Spent::origin(old)) = logical::trans(issued, from);
+    let same_block: @(next.block_align() === Spent::block_align(old)) = logical::trans(issued, from);
     let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
     (out, next)
 }

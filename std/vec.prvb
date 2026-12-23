@@ -15,11 +15,11 @@ use std::perm::{Abort, Heap};
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` drops the
 // elements and gives the block back to `A`.
 #[derive(!Discard)]
-pub struct Vec<T: ?Discard, A: Allocator = Global> {
+pub struct Vec<T: ?Discard, A: ?Discard + Allocator = Global> {
     ..,
 }
 
-impl<T: ?Discard, A: Allocator> Vec<T, A> {
+impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
     // The elements, in order.
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
@@ -111,7 +111,7 @@ impl<T: ?Discard> Vec<T, Global> {
 }
 
 // Elements that may be let go.
-impl<T, A: Allocator> Vec<T, A> {
+impl<T, A: ?Discard + Allocator> Vec<T, A> {
     // Drops every element; the block stays.
     pub fn clear(&mut self) gives(@(Self::elems(snap!(final!(self))) === List::Nil));
 }

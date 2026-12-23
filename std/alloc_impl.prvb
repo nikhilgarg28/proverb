@@ -6,21 +6,44 @@ impl<a: Loc, n: Nat> Raw<a, n> {
     fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
         needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
-            @(raw.ticket.direct() && raw.ticket.issuer() === from),
-            @(raw.bytes.align() === al && raw.bytes.origin() === from),
+            @(raw.ticket.issuer() === Issuer::Direct(from)),
+            @(raw.bytes.align() === al && raw.bytes.block_align() === al),
         )
     {
         let (bytes, ticket) = Heap::adopt(p, f);
         Raw { ptr: p, at: _, bytes, ticket, paired: _ }
     }
 
-    fn release(self) -> (al: Nat, from: AllocId, p: Ptr<u8>, f: Fresh<a, n, al, from>)
-        needs(@(self.ticket.direct()))
-        gives(@(p.loc() === a), @(al === self.bytes.align() && from === self.ticket.issuer()))
+    fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(
+            @(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
+            aligned: @(al === self.bytes.block_align()),
+        )
+        gives(@(p.loc() === a))
     {
         let Raw { ptr, at, bytes, ticket, paired } = self;
-        let (al, from, f) = Heap::release(bytes, ticket);
-        (al, from, ptr, f)
+        let f =
+            Heap::release<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+                {
+                    from
+                },
+            >(bytes, ticket);
+        (ptr, f)
+    }
+}
+
+impl System {
+    logic fn id_is() -> @(<System as Allocator>::id() === Issuer::Direct(SYS)) {
+        prove!(<System as Allocator>::id() === unfold!(<System as Allocator>::id()))
     }
 }
 
@@ -31,8 +54,8 @@ impl Fungible for System {
 }
 
 impl Allocator for System {
-    logic fn id() -> AllocId {
-        AllocId::named(0)
+    logic fn id() -> Issuer {
+        Issuer::Direct(SYS)
     }
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
@@ -40,10 +63,7 @@ impl Allocator for System {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
-                    && raw.bytes.align() >= align
-            ),
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
         needs(&Heap, @(size > 0 && is_pow2(align)))
@@ -67,7 +87,7 @@ impl Fungible for Global {
 // The program names no allocator yet (D168 is not built), so `Global` is
 // `System`.
 impl Allocator for Global {
-    logic fn id() -> AllocId {
+    logic fn id() -> Issuer {
         System::id()
     }
 
@@ -76,10 +96,7 @@ impl Allocator for Global {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
-                    && raw.bytes.align() >= align
-            ),
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
         needs(&Heap, @(size > 0 && is_pow2(align)))

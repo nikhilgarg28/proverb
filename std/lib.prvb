@@ -11,6 +11,11 @@ impl mod alloc;
 
 pub mod any;
 
+pub spec mod arena;
+
+#[path = "arena_impl.prvb"]
+impl mod arena;
+
 pub spec mod boxed;
 
 #[path = "boxed_impl.prvb"]
@@ -46,6 +51,11 @@ impl mod iter;
 pub use self::iter::Consume as IntoIterator;
 
 pub mod lifetime;
+
+pub spec mod loans;
+
+#[path = "loans_impl.prvb"]
+impl mod loans;
 
 pub mod mem;
 

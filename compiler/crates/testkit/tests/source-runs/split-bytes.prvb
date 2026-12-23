@@ -22,7 +22,7 @@ fn front(a: Loc, n: Nat, block: Raw<a, n>, size: usize, system: &mut System) -> 
     )
 {
     let Raw { ptr, at, bytes, ticket, paired } = block;
-    let from = Bytes::origin(snap!(bytes));
+    let whole = Bytes::block_align(snap!(bytes));
     let (_b, _m, first, rest) = bytes.split_at(layout_size<u32>());
     let front = snap!(first);
     let back = snap!(rest);
@@ -36,12 +36,12 @@ fn front(a: Loc, n: Nat, block: Raw<a, n>, size: usize, system: &mut System) -> 
     let (x, empty) = take(p, full);
     let first = Bytes::from_grant(empty, spent);
 
-    // the two parts still name the allocator that gave the block
-    let kept: @(first.origin() === used.origin()) = _;
-    let same: @(used.origin() === front.origin()) = _;
-    let left: @(front.origin() === from) = _;
-    let right: @(back.origin() === from) = _;
-    let ours: @(first.origin() === back.origin()) = trans(kept, trans(same, trans(left, sym(right))));
+    // the two parts still know the alignment of the block they are from
+    let kept: @(first.block_align() === used.block_align()) = _;
+    let same: @(used.block_align() === front.block_align()) = _;
+    let left: @(front.block_align() === whole) = _;
+    let right: @(back.block_align() === whole) = _;
+    let ours: @(first.block_align() === back.block_align()) = trans(kept, trans(same, trans(left, sym(right))));
     let bytes: Bytes<a, n> = Bytes::join(first, rest);
     system.free(Raw { ptr, at, bytes, ticket, paired: _ });
     x

@@ -14,11 +14,11 @@ use foundation::mem::{layout_align, layout_size};
 // Linear until `Drop` may take `needs` (RFC 0049): then `drop` gives the
 // block back to `A`, and a box is dropped as any value is.
 #[derive(!Discard)]
-pub struct Box<T: ?Discard, A: Allocator = Global> {
+pub struct Box<T: ?Discard, A: ?Discard + Allocator = Global> {
     ..,
 }
 
-impl<T: ?Discard, A: Allocator> Box<T, A> {
+impl<T: ?Discard, A: ?Discard + Allocator> Box<T, A> {
     // The value as it is in the box.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
 
@@ -65,11 +65,11 @@ impl<T: ?Discard> Box<T, Global> {
 // An exclusive allocation between taking its old value and putting a
 // new one back. The receipt and empty cell stay together.
 #[derive(!Discard)]
-pub struct VacantBox<T: ?Discard, A: Allocator = Global> {
+pub struct VacantBox<T: ?Discard, A: ?Discard + Allocator = Global> {
     ..,
 }
 
-impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
+impl<T: ?Discard, A: ?Discard + Allocator> VacantBox<T, A> {
     pub fn fill<U: ?Discard>(self, x: U) -> (b: Box<U, A>)
         needs(@(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()))
         gives(@(Box::value(snap!(b)) === snap!(x)));
@@ -81,9 +81,12 @@ impl<T: ?Discard, A: Allocator> VacantBox<T, A> {
 // Convert the payload through R while keeping the same allocation.
 // Layout equality allows reuse. The destination's predicate separately
 // authorizes reconstruction of the value and its logical fields.
-pub fn convert_box<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, A: Allocator>(
-    b: Box<T, A>,
-) -> (out: Box<U, A>)
+pub fn convert_box<
+    R: ?Discard,
+    T: ?Discard + Encode<R>,
+    U: ?Discard + Decode<R>,
+    A: ?Discard + Allocator,
+>(b: Box<T, A>) -> (out: Box<U, A>)
     needs(
         valid: @(U::accepts(T::encoded(Box::value(snap!(b))))),
         @(layout_size<T>() === layout_size<U>()),

@@ -195,12 +195,10 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
-                Some(SourceProblem::UndeterminedNeed) => (
+                Some(SourceProblem::UndeterminedNeed(key)) => (
                     crate::codes::UNDETERMINED_NEED.0,
-                    SourceMessage::Plain(
-                        "the call does not determine the lifetime its `needs` entry names",
-                    ),
-                    "Write the lifetime as a generic argument to the call.",
+                    SourceMessage::Undetermined(key.as_str().into()),
+                    "Write it as a generic argument to the call, or pass the permission with `#`.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     proverb_types::codes::RUNTIME_CALL_IN_LOGIC.0,
@@ -549,21 +547,47 @@ mod tests {
         let std = std_trees(&resolved, &checked).unwrap();
         let st = &mut c::new_store();
         let mut env = Env::of(st, 64, &std);
-        // Check the real id definitions in isolation. The full view resolves
-        // trait selections, but only the identity type and these definitions
-        // enter Core.
-        let ids: Vec<_> = std
+        // Check the real id definitions with what they name and nothing else
+        // of std. The view resolves trait selections, so no implementation
+        // enters Core, nor the trait, whose other members name all of typed
+        // memory.
+        let (selection, std_part): (Vec<_>, Vec<_>) = std
             .iter()
-            .filter(|d| {
-                let name = d.path_of(d.path);
-                name.starts_with("foundation::corp::AllocId")
-                    || (name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
-            })
-            .cloned()
+            .map(|d| (d.path_of(d.path), d))
+            .partition(|(name, d)| {
+                matches!(d.kind, proverb_typed::DeclKind::Impl(_))
+                    || name.starts_with("std::alloc::Allocator")
+            });
+        let mut wanted: std::collections::BTreeSet<&str> = std_part
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| name.starts_with("std::alloc::impl#") && name.ends_with("::id"))
             .collect();
-        assert_eq!(ids.len(), 5);
+        assert_eq!(wanted.len(), 2);
+        loop {
+            let before = wanted.len();
+            for (name, d) in &std_part {
+                if wanted.contains(name) {
+                    wanted.extend(d.paths.iter().map(String::as_str));
+                }
+            }
+            if wanted.len() == before {
+                break;
+            }
+        }
+        let ids: Vec<_> = std_part
+            .into_iter()
+            .filter(|(name, _)| wanted.contains(name))
+            .map(|(_, d)| d.clone())
+            .collect();
+        let selection = selection
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("std::alloc::"))
+            .map(|(_, d)| d.clone());
+        let part: Vec<_> = ids.iter().cloned().chain(selection).collect();
+        let part = Env::of(st, 64, &part);
         env.freeze();
-        let (p, _) = elaborate_program_with_origins(st, &env, &ids).unwrap();
+        let (p, _) = elaborate_program_with_origins(st, &part, &ids).unwrap();
         let mut library = p.after(c::prelude());
         let logic = c::check::check_and_fill_library(
             st,

@@ -5190,16 +5190,19 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             )
         }
         // each index is fixed where the head stands (`kernel::impl_indices`)
-        let mut positions: Vec<Tm> = i.trait_indices.clone();
+        let mut positions = vec![];
         for h in std::iter::once(&i.ty).chain(&i.args) {
-            let mut pairs = vec![];
-            super::kernel::index_pairs(h, h, &mut pairs);
-            positions.extend(pairs.into_iter().map(|(p, _)| p));
+            super::kernel::index_pairs(h, h, &mut positions);
         }
+        let stands = |st: &Store, p: Tm, x: &str| super::terms::mk::as_var(st, p) == Some(x);
+        let by_types: Vec<&str> = i
+            .indices
+            .iter()
+            .map(|(x, _)| x.as_str())
+            .filter(|x| positions.iter().any(|(p, _)| stands(st, *p, x)))
+            .collect();
         if !i.indices.iter().all(|(x, _)| {
-            positions
-                .iter()
-                .any(|p| super::terms::mk::as_var(st, *p) == Some(x.as_str()))
+            by_types.contains(&x.as_str()) || i.trait_indices.iter().any(|p| stands(st, *p, x))
         }) {
             fail!(
                 Rule::CheckTrait,
@@ -5207,10 +5210,15 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                 i.r#trait
             )
         }
-        if i.witness.any_var(st, &|v| i.indices.iter().any(|(x, _)| x == v)) {
+        // The witness may name an index the types fix, which selecting the
+        // implementation there gives (`Kernel::witness_of`). One only the
+        // trait's indices fix is not known there.
+        if i.witness.any_var(st, &|v| {
+            i.indices.iter().any(|(x, _)| x == v) && !by_types.contains(&v)
+        }) {
             fail!(
                 Rule::CheckTrait,
-                "the witness of the implementation of {} mentions one of its indices; a logical member takes the trait's indices as its own first arguments",
+                "the witness of the implementation of {} mentions an index only the trait's indices fix; a logical member takes the trait's indices as its own first arguments",
                 i.r#trait
             )
         }
@@ -5281,7 +5289,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             }
         }
         // The witness has the trait's interface type at the implementation's
-        // receiver, arguments and associated types, under its parameters.
+        // receiver, arguments and associated types, under its parameters
+        // and indices.
         {
             // an associated type with logical parameters is a function of
             // them
@@ -5321,7 +5330,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             }
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
-            let scope = under.scope_context(st);
+            let mut scope = under.scope_context(st);
+            scope.extend(i.indices.iter().cloned());
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()

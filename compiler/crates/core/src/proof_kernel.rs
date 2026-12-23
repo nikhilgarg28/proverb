@@ -404,6 +404,24 @@ impl Kernel {
             .retain(|(t, v, _), u| ok(t) && kept[v.0 as usize] && ok(u));
     }
 
+    /// Whether `e` stands under binders and mentions none of them. A
+    /// judgement reads the context only where its term names a binder, so
+    /// what holds of such a term is what holds in the empty context.
+    fn ignores(&self, context: &Context, e: Id) -> bool {
+        !context.entries.is_empty() && self.binders(e) == 0
+    }
+    /// `judge` in the empty context, for terms that ignore this one: its
+    /// answer is remembered once for every place they stand in.
+    fn outside<T>(
+        &mut self,
+        context: &mut Context,
+        judge: impl FnOnce(&mut Self, &mut Context) -> Result<T>,
+    ) -> Result<T> {
+        let mut empty = Context::default();
+        let judged = judge(self, &mut empty);
+        context.mismatched_let = empty.mismatched_let.or(context.mismatched_let);
+        judged
+    }
     fn bind(&mut self, context: &mut Context, domain: Id) {
         self.bind_entry(context, domain, None);
     }
@@ -1407,6 +1425,9 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        if self.ignores(context, e) {
+            return self.outside(context, |k, empty| k.infer(empty, e));
+        }
         let key = (context.id(), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
@@ -1542,6 +1563,9 @@ impl Kernel {
     /// term, so conversion, which starts from checked terms, asks here:
     /// a term it unfolds may hold large proofs that a check would walk.
     fn type_of(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        if self.ignores(context, e) {
+            return self.outside(context, |k, empty| k.type_of(empty, e));
+        }
         let key = (context.id(), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key).or_else(|| self.types.get(&key)) {
             return Ok(ty);
@@ -1678,6 +1702,9 @@ impl Kernel {
     fn equal(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         if a == b {
             return Ok(true);
+        }
+        if self.ignores(context, a) && self.ignores(context, b) {
+            return self.outside(context, |k, empty| k.equal(empty, a, b));
         }
         let key = (context.id(), a, b, self.preserve_definitions);
         if let Some(&same) = self.compared.get(&key) {

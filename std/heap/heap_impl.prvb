@@ -905,18 +905,19 @@ fn recarve<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(g: Grant<T, a, FULL>, rest:
     gives(
         @(out.slot() === Slot::Uninit),
         @(next.size() === layout_size<U>() && next.count() === 1),
-        @(next.origin() === rest.origin() && next.align() === rest.align()),
+        @(next.block_align() === rest.block_align() && next.align() === rest.align()),
     )
 {
     let old = snap!(rest);
     let bytes = Bytes::from_grant(g, rest);
     let raw = snap!(bytes);
-    let from: @(Bytes::origin(raw) === Spent::origin(old)) = _;
+    let whole: @(Bytes::block_align(raw) === Spent::block_align(old)) = _;
     let aligned: @(Bytes::align(raw) === Spent::align(old)) = _;
     let (out, next) = bytes.into_grant<U>();
-    let issued: @(next.origin() === Bytes::origin(raw)) = _;
+    let kept_whole: @(next.block_align() === Bytes::block_align(raw)) = _;
     let kept: @(next.align() === Bytes::align(raw)) = _;
-    let same_origin: @(next.origin() === Spent::origin(old)) = logical::trans(issued, from);
+    let same_whole: @(next.block_align() === Spent::block_align(old)) =
+        logical::trans(kept_whole, whole);
     let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
     (out, next)
 }
@@ -946,66 +947,795 @@ logic fn init_contents<T: ?Discard>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Ini
 
 // The right to give a whole block back: the machine's record of its birth,
 // and the block's token in the Heap's books. Bytes, however they are cut,
-// never hold either. A synthetic empty block has a receipt that is not
-// direct, so it never goes to a C allocator.
-struct Receipt<a: Loc, n: Nat> {
-    owner: AllocId,
-    backing: Nat,
+// never hold either.
+
+// What a receipt records: who takes the block back and its alignment, the
+// birth the receipt holds (`width` bytes at `root`, from the C allocator
+// `from`), and its entry in a ledger. A receipt keeps them in one value,
+// because every fact about a container repeats the parts of its receipt.
+#[derive(Logical, Copy)]
+struct Terms {
+    issuer: Issuer,
     al: Nat,
-    start: @(a.addr().off === 0),
-    born: Born<Heap, a, n, al, owner>,
+    root: Loc,
+    width: Nat,
+    from: AllocId,
+    ledger: Asset<Loans>,
+    number: Nat,
+}
+
+// A receipt from a C allocator holds the birth of the block itself. One for
+// a loan holds the loan's entry in its ledger, and the birth of an empty
+// block in place of its own: `stands` says which.
+struct Receipt<a: Loc, n: Nat> {
+    w: Terms,
+    start: @(w.root.addr().off === 0),
+    born: Born<
+        Heap,
+        {
+            w.root
+        },
+        {
+            w.width
+        },
+        {
+            w.al
+        },
+        {
+            w.from
+        },
+    >,
     token: Holding<
         HeapStake,
         Heap,
         {
-            token(a.addr().blk, n, al)
+            record(w)
         },
     >,
+    entry: Lent<
+        {
+            w.ledger
+        },
+        {
+            w.number
+        },
+        a,
+        n,
+        {
+            w.al
+        },
+    >,
+    says: @(stands(w, a, n)),
+}
+
+// How the parts of a receipt for `n` bytes at `a` fit together.
+logic fn stands(w: Terms, a: Loc, n: Nat) -> Prop {
+    match w.issuer {
+        Issuer::Direct(d) => (w.root === a && w.width === n) && w.from === d,
+        Issuer::Ledger(k) => (w.width === 0 && n > 0) && w.ledger === k,
+    }
+}
+
+// What a receipt keeps of a block's birth: its token, or for an empty
+// block that stands in, all of it.
+logic fn record(w: Terms) -> HeapStake {
+    match w.issuer {
+        Issuer::Direct(_d) => token(w.root.addr().blk, w.width, w.al),
+        Issuer::Ledger(_k) => hborn(w.root.addr().blk, w.width, w.al),
+    }
+}
+
+// The terms of a block from the C allocator `from`. Its entry is in a
+// ledger that nobody keeps.
+logic fn direct_terms(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    from: AllocId,
+    ledger: Asset<Loans>,
+    number: Nat,
+) -> Terms {
+    Terms {
+        issuer: Issuer::Direct(from),
+        al: al,
+        root: a,
+        width: n,
+        from: from,
+        ledger: ledger,
+        number: number,
+    }
+}
+
+// The terms of loan `number` of `ledger`, with the birth of an empty block.
+logic fn loan_terms(root: Loc, al: Nat, ledger: Asset<Loans>, number: Nat) -> Terms {
+    Terms {
+        issuer: Issuer::Ledger(ledger),
+        al: al,
+        root: root,
+        width: 0,
+        from: SYS,
+        ledger: ledger,
+        number: number,
+    }
+}
+
+logic fn direct_is(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    from: AllocId,
+    ledger: Asset<Loans>,
+    number: Nat,
+    is: @(w === direct_terms(a, n, al, from, ledger, number)),
+) -> @(
+    (w.root === a && w.width === n && w.al === al && w.from === from)
+        && (w.ledger === ledger && w.number === number)
+        && w.issuer === Issuer::Direct(from)
+) {
+    rewrite w => direct_terms(a, n, al, from, ledger, number) by is;
+    rewrite direct_terms(a, n, al, from, ledger, number)
+        => unfold!(direct_terms(a, n, al, from, ledger, number));
+    _
+}
+
+logic fn loan_is(
+    w: Terms,
+    root: Loc,
+    al: Nat,
+    ledger: Asset<Loans>,
+    number: Nat,
+    is: @(w === loan_terms(root, al, ledger, number)),
+) -> @(
+    (w.root === root && w.width === 0 && w.al === al && w.from === SYS)
+        && (w.ledger === ledger && w.number === number)
+        && w.issuer === Issuer::Ledger(ledger)
+) {
+    rewrite w => loan_terms(root, al, ledger, number) by is;
+    rewrite loan_terms(root, al, ledger, number) => unfold!(loan_terms(root, al, ledger, number));
+    _
+}
+
+// What the receipt of a block from the C allocator `d` holds.
+logic fn stands_direct(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    d: AllocId,
+    is: @(w.issuer === Issuer::Direct(d)),
+) -> @(stands(w, a, n) ==> ((w.root === a && w.width === n) && w.from === d)) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    rewrite w.issuer => Issuer::Direct(d) by is;
+    |h: @(((w.root === a && w.width === n) && w.from === d))| h
+}
+
+logic fn direct_stands(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    d: AllocId,
+    is: @(w.issuer === Issuer::Direct(d)),
+) -> @(((w.root === a && w.width === n) && w.from === d) ==> stands(w, a, n)) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    rewrite w.issuer => Issuer::Direct(d) by is;
+    |h: @(((w.root === a && w.width === n) && w.from === d))| h
+}
+
+// What the receipt for a loan of the ledger `k` holds.
+logic fn stands_ledger(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    k: Asset<Loans>,
+    is: @(w.issuer === Issuer::Ledger(k)),
+) -> @(stands(w, a, n) ==> ((w.width === 0 && n > 0) && w.ledger === k)) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    rewrite w.issuer => Issuer::Ledger(k) by is;
+    |h: @(((w.width === 0 && n > 0) && w.ledger === k))| h
+}
+
+logic fn ledger_stands(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    k: Asset<Loans>,
+    is: @(w.issuer === Issuer::Ledger(k)),
+) -> @(((w.width === 0 && n > 0) && w.ledger === k) ==> stands(w, a, n)) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    rewrite w.issuer => Issuer::Ledger(k) by is;
+    |h: @(((w.width === 0 && n > 0) && w.ledger === k))| h
+}
+
+// Nothing with no bytes is lent.
+logic fn stands_on_nothing(w: Terms, a: Loc, n: Nat, empty: @(n === 0)) -> @(
+    stands(w, a, n) ==> w.issuer === Issuer::Direct(w.from)
+) {
+    rewrite stands(w, a, n) => unfold!(stands(w, a, n));
+    match w.issuer {
+        Issuer::Direct(d) => |h: @((w.root === a && w.width === n) && w.from === d)| {
+            let same: @(w.from === d) = _;
+            rewrite w.from => d by same;
+            _
+        },
+        Issuer::Ledger(k) => |h: @((w.width === 0 && n > 0) && w.ledger === k)| unreachable(_),
+    }
+}
+
+logic fn record_direct(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    d: AllocId,
+    is: @(w.issuer === Issuer::Direct(d)),
+    here: @(w.root === a),
+    size: @(w.width === n),
+    align: @(w.al === al),
+) -> @(record(w) === token(a.addr().blk, n, al)) {
+    rewrite record(w) => unfold!(record(w));
+    rewrite w.issuer => Issuer::Direct(d) by is;
+    rewrite w.root => a by here;
+    rewrite w.width => n by size;
+    rewrite w.al => al by align;
+    _
+}
+
+logic fn record_ledger(w: Terms, k: Asset<Loans>, is: @(w.issuer === Issuer::Ledger(k))) -> @(
+    record(w) === hborn(w.root.addr().blk, w.width, w.al)
+) {
+    rewrite record(w) => unfold!(record(w));
+    rewrite w.issuer => Issuer::Ledger(k) by is;
+    _
+}
+
+// A birth and an entry under equal indices.
+#[attr(Erase)]
+fn born_as<a: Loc, n: Nat, al: Nat, from: AllocId>(
+    x: Born<Heap, a, n, al, from>,
+    b: Loc,
+    m: Nat,
+    bl: Nat,
+    by: AllocId,
+    e: @(a === b && n === m),
+    f: @(al === bl && from === by),
+) -> Born<Heap, b, m, bl, by> {
+    x by (prove!(a === b), prove!(n === m), prove!(al === bl), prove!(from === by))
+}
+
+#[attr(Erase)]
+fn entry_as<k: Asset<Loans>, i: Nat, al: Nat, a: Loc, n: Nat>(
+    x: Lent<k, i, a, n, al>,
+    q: Asset<Loans>,
+    j: Nat,
+    bl: Nat,
+    e: @(k === q),
+    f: @(i === j && al === bl),
+) -> Lent<q, j, a, n, bl> {
+    x by (e, prove!(i === j), prove!(al === bl))
+}
+
+#[attr(Erase)]
+fn entry_at<k: Asset<Loans>, i: Nat, al: Nat, a: Loc, n: Nat, b: Loc, m: Nat>(
+    x: Lent<k, i, a, n, al>,
+    here: @(a === b),
+    size: @(n === m),
+) -> Lent<k, i, b, m, al> {
+    x by (here, size)
+}
+
+logic fn stands_at(
+    w: Terms,
+    a: Loc,
+    n: Nat,
+    b: Loc,
+    m: Nat,
+    here: @(a === b),
+    size: @(n === m),
+    says: @(stands(w, a, n)),
+) -> @(stands(w, b, m)) {
+    rewrite b => a by logical::sym(here);
+    rewrite m => n by logical::sym(size);
+    says
+}
+
+// Ends the birth of an empty block.
+#[attr(Erase)]
+fn end_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(
+    born: Born<Heap, a, n, al, from>,
+    whole: Holding<
+        HeapStake,
+        Heap,
+        {
+            hborn(a.addr().blk, n, al)
+        },
+    >,
+    none: @(n === 0),
+) {
+    let made = born_clean(a.addr().blk, n, al);
+    let f = release(born, whole) # (stake_sym(Heap::born_at(a.addr().blk, n, al)), made);
+    corp::forget_empty(f)
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
-    logic fn issuer(self: Snap<Self>) -> AllocId {
-        self.owner
+    logic fn issuer(self: Snap<Self>) -> Issuer {
+        self.w.issuer
     }
 
     logic fn align(self: Snap<Self>) -> Nat {
-        self.al
+        self.w.al
     }
 
-    logic fn direct(self: Snap<Self>) -> Prop {
-        self.backing === 1
-    }
-
-    logic fn parts(s: Snap<Self>) -> @(Self::issuer(s) === s.owner && Self::align(s) === s.al) {
+    logic fn parts(s: Snap<Self>) -> @(
+        Self::issuer(s) === s.w.issuer && Self::align(s) === s.w.al
+    ) {
         rewrite Self::issuer(s) => unfold!(Self::issuer(s));
         rewrite Self::align(s) => unfold!(Self::align(s));
         _
     }
 
-    logic fn kind(s: Snap<Self>) -> @(
-        (s.backing === 1 ==> Self::direct(s)) && (s.backing === 0 ==> !Self::direct(s))
+    fn of_loan<k: Asset<Loans>, i: Nat, al: Nat>(entry: Lent<k, i, a, n, al>) -> (ticket: Self)
+        needs(some: @(n > 0), power: @(is_pow2(al)))
+        gives(@(ticket.issuer() === Issuer::Ledger(k) && ticket.align() === al))
+    {
+        let (root, _p, fresh) = fresh_empty(al, SYS);
+        let (born, whole, start) = adopt<HeapStake, Heap>(
+            root,
+            0,
+            al,
+            SYS,
+            hborn(root.addr().blk, 0, al),
+            fresh,
+        )
+            # (stake_sym(Heap::born_at(root.addr().blk, 0, al)));
+        let w: Terms = loan_terms(root, al, k, i);
+        let is = loan_is(w, root, al, k, i, _);
+        let lent: @(w.issuer === Issuer::Ledger(k)) = _;
+        let held =
+            Holding::exchange(
+                whole,
+                record(w),
+                exchanges_equal<Heap>(
+                    hborn(root.addr().blk, 0, al),
+                    record(w),
+                    stake_sym(loan_record(w, root, al, k, lent, _, _, _)),
+                ),
+            );
+        let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
+        let filed = entry_as(entry, w.ledger, w.number, w.al, _, _);
+        let ticket: Receipt<a, n> = Receipt {
+            w,
+            start: begins_as(root, w.root, _, start),
+            born: birth,
+            token: held,
+            entry: filed,
+            says: ledger_stands(w, a, n, k, lent)(_),
+        };
+        let shape = Receipt::parts(snap!(ticket));
+        ticket
+    }
+
+    #[attr(Erase)]
+    fn into_loan<k: Asset<Loans>>(self) -> (i: Nat, al: Nat, entry: Lent<k, i, a, n, al>)
+        needs(@(self.issuer() === Issuer::Ledger(k)))
+        gives(@(al === self.align()))
+    {
+        let t = snap!(self);
+        let shape = Receipt::parts(t);
+        let Receipt { w, start, born, token, entry, says } = self;
+        let lent: @(w.issuer === Issuer::Ledger(k)) = _;
+        let holds: @((w.width === 0 && n > 0) && w.ledger === k) =
+            stands_ledger(w, a, n, k, lent)(says);
+        let whole =
+            Holding::exchange(
+                token,
+                hborn(w.root.addr().blk, w.width, w.al),
+                exchanges_equal<Heap>(
+                    record(w),
+                    hborn(w.root.addr().blk, w.width, w.al),
+                    record_ledger(w, k, lent),
+                ),
+            );
+        let _ended =
+            end_empty<
+                {
+                    w.root
+                },
+                {
+                    w.width
+                },
+                {
+                    w.al
+                },
+                {
+                    w.from
+                },
+            >(born, whole, _);
+        let i: Nat = terms_number(w);
+        let al: Nat = terms_align(w);
+        let mine: Lent<k, i, a, n, al> = entry
+            by (prove!(w.ledger === k), terms_number_is(w), terms_align_is(w));
+        (i, al, mine)
+    }
+
+    fn renamed<b: Loc, m: Nat>(self, here: @(a === b), size: @(n === m)) -> (ticket: Receipt<b, m>)
+        gives(@(ticket.issuer() === self.issuer() && ticket.align() === self.align()))
+    {
+        let was = Receipt::parts(snap!(self));
+        let Receipt { w, start, born, token, entry, says } = self;
+        let entry = entry_at(entry, here, size);
+        let ticket: Receipt<b, m> = Receipt {
+            w,
+            start,
+            born,
+            token,
+            entry,
+            says: stands_at(w, a, n, b, m, here, size, says),
+        };
+        let is = Receipt::parts(snap!(ticket));
+        ticket
+    }
+
+    // The C allocator of the block it holds the birth of.
+    logic fn source(s: Snap<Self>) -> AllocId {
+        s.w.from
+    }
+
+    // The receipt for no bytes names the C allocator it was born with.
+    logic fn on_nothing(s: Snap<Self>, empty: @(n === 0)) -> @(
+        Self::issuer(s) === Issuer::Direct(Self::source(s))
     ) {
-        rewrite Self::direct(s) => unfold!(Self::direct(s));
-        let whole: @(s.backing === 1 ==> s.backing === 1) = |h| h;
-        let empty: @(s.backing === 0 ==> !(s.backing === 1)) =
-            |h: @(s.backing === 0)| |k: @(s.backing === 1)| unreachable(_);
-        _
+        rewrite Self::issuer(s)
+            => s.w.issuer
+            by prove!(Self::issuer(s) === unfold!(Self::issuer(s)));
+        rewrite Self::source(s) => s.w.from by prove!(Self::source(s) === unfold!(Self::source(s)));
+        stands_on_nothing(s.w, a, n, empty)(s.says)
     }
 }
 
-// Unused bytes: the alignment of the block they are in, the allocator the
-// block came from, and the Heap's claim to each of them.
+logic fn terms_number(w: Terms) -> Nat {
+    w.number
+}
+
+logic fn terms_align(w: Terms) -> Nat {
+    w.al
+}
+
+logic fn terms_number_is(w: Terms) -> @(w.number === terms_number(w)) {
+    rewrite terms_number(w) => unfold!(terms_number(w));
+    _
+}
+
+logic fn terms_align_is(w: Terms) -> @(w.al === terms_align(w)) {
+    rewrite terms_align(w) => unfold!(terms_align(w));
+    _
+}
+
+logic fn loan_record(
+    w: Terms,
+    root: Loc,
+    al: Nat,
+    k: Asset<Loans>,
+    is: @(w.issuer === Issuer::Ledger(k)),
+    here: @(w.root === root),
+    none: @(w.width === 0),
+    align: @(w.al === al),
+) -> @(record(w) === hborn(root.addr().blk, 0, al)) {
+    rewrite record(w) => hborn(w.root.addr().blk, w.width, w.al) by record_ledger(w, k, is);
+    rewrite w.root => root by here;
+    rewrite w.width => 0 by none;
+    rewrite w.al => al by align;
+    _
+}
+
 struct Bytes<a: Loc, n: Nat> {
     al: Nat,
     power: @(is_pow2(al)),
-    from: AllocId,
-    claim: Holding<
-        HeapStake,
+    claim: corp::Claim<
         Heap,
+        (Loc, Nat, Nat),
+        Unused,
         {
-            fill(a.addr(), n, al, Carve::Raw)
+            (a, n, al)
         },
     >,
+}
+
+// The state of unused bytes. The index says it all: where they start, how
+// many they are and the alignment of their block.
+#[derive(Phantom)]
+struct Unused {}
+
+impl State<HeapStake, (Loc, Nat, Nat)> for Unused {
+    logic fn holds(self: Snap<Self>, i: (Loc, Nat, Nat)) -> Prop {
+        i === i
+    }
+
+    logic fn stake(self: Snap<Self>, i: (Loc, Nat, Nat)) -> HeapStake {
+        fill(i.0.addr(), i.1, i.2, Carve::Raw)
+    }
+}
+
+impl Unused {
+    logic fn state() -> Snap<Self> {
+        Unused {}
+    }
+
+    logic fn stake_is(s: Snap<Self>, a: Loc, n: Nat, al: Nat) -> @(
+        Self::holds(s, (a, n, al))
+            && Self::stake(s, (a, n, al)) === fill(a.addr(), n, al, Carve::Raw)
+    ) {
+        rewrite Self::holds(s, (a, n, al)) => unfold!(Self::holds(s, (a, n, al)));
+        rewrite Self::stake(s, (a, n, al)) => unfold!(Self::stake(s, (a, n, al)));
+        _
+    }
+
+    // The holding of unused bytes as a claim that lends a pointer into
+    // them, and back.
+    fn cover<a: Loc, n: Nat, al: Nat>(
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                fill(a.addr(), n, al, Carve::Raw)
+            },
+        >,
+    ) -> (
+        c: corp::Claim<
+            Heap,
+            (Loc, Nat, Nat),
+            Unused,
+            {
+                (a, n, al)
+            },
+        >,
+    ) {
+        let state = Unused::state();
+        let is = Unused::stake_is(state, a, n, al);
+        corp::claim<
+            HeapStake,
+            Heap,
+            (Loc, Nat, Nat),
+            Unused,
+            {
+                fill(a.addr(), n, al, Carve::Raw)
+            },
+            {
+                (a, n, al)
+            },
+        >(h, state)
+    }
+
+    fn uncover<a: Loc, n: Nat, al: Nat>(
+        c: corp::Claim<
+            Heap,
+            (Loc, Nat, Nat),
+            Unused,
+            {
+                (a, n, al)
+            },
+        >,
+    ) -> (
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                fill(a.addr(), n, al, Carve::Raw)
+            },
+        >,
+    ) {
+        let is = Unused::stake_is(c.state, a, n, al);
+        corp::holding<
+            HeapStake,
+            Heap,
+            (Loc, Nat, Nat),
+            Unused,
+            {
+                fill(a.addr(), n, al, Carve::Raw)
+            },
+            {
+                (a, n, al)
+            },
+        >(c)
+    }
+}
+
+logic fn bytes_of(x: Span) -> HeapStake {
+    if decide!(x.len === 0) {
+        hempty()
+    } else {
+        fill(x.at.addr(), x.len, x.align, Carve::Raw)
+    }
+}
+
+logic fn bytes_none(x: Span, none: @(x.len === 0)) -> @(
+    bytes_of(x) === <HeapStake as Charter>::empty()
+) {
+    rewrite bytes_of(x)
+        => if decide!(x.len === 0) {
+            hempty()
+        } else {
+            fill(x.at.addr(), x.len, x.align, Carve::Raw)
+        }
+        by prove!(bytes_of(x) === unfold!(bytes_of(x)));
+    rewrite decide!(x.len === 0) => true by eq_decide(x.len, 0, none);
+    stake_sym(HeapStake::empty_is())
+}
+
+logic fn bytes_some(x: Span, some: @(x.len > 0)) -> @(
+    bytes_of(x) === fill(x.at.addr(), x.len, x.align, Carve::Raw)
+) {
+    rewrite bytes_of(x)
+        => if decide!(x.len === 0) {
+            hempty()
+        } else {
+            fill(x.at.addr(), x.len, x.align, Carve::Raw)
+        }
+        by prove!(bytes_of(x) === unfold!(bytes_of(x)));
+    rewrite decide!(x.len === 0) => false by ne_decide(x.len, 0, _);
+    _
+}
+
+// The bytes of a span with its parts apart.
+logic fn bytes_at(
+    x: Span,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    at: @(x.at === a),
+    len: @(x.len === n),
+    align: @(x.align === al),
+    some: @(n > 0),
+) -> @(bytes_of(x) === fill(a.addr(), n, al, Carve::Raw)) {
+    rewrite a => x.at by logical::sym(at);
+    rewrite n => x.len by logical::sym(len);
+    rewrite al => x.align by logical::sym(align);
+    bytes_some(x, _)
+}
+
+logic fn bytes_cut(
+    x: Span,
+    l: Span,
+    r: Span,
+    start: @(l.at === x.at && l.align === x.align),
+    next: @(r.at === x.at.byte(l.len) && r.align === x.align),
+    total: @(l.len + r.len === x.len),
+) -> @(bytes_of(x) === <HeapStake as Charter>::join(bytes_of(l), bytes_of(r))) {
+    let there: @(r.at.addr() === Addr { blk: x.at.addr().blk, off: x.at.addr().off + l.len }) =
+        following(x.at, r.at, l.len, _);
+    if decide!(l.len === 0) {
+        let none: @(l.len === 0) = _;
+        let same: @(r.at.addr() === x.at.addr()) =
+            begins_same(x.at.addr(), r.at.addr(), l.len, there, none);
+        rewrite bytes_of(l) => <HeapStake as Charter>::empty() by bytes_none(l, none);
+        let whole: @(bytes_of(r) === bytes_of(x)) = bytes_same(r, x, same, _, _);
+        rewrite bytes_of(r) => bytes_of(x) by whole;
+        stake_sym(
+            stake_trans(
+                <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), bytes_of(x)),
+                <HeapStake as Charter>::unit(bytes_of(x)),
+            ),
+        )
+    } else {
+        if decide!(r.len === 0) {
+            let none: @(r.len === 0) = _;
+            rewrite bytes_of(r) => <HeapStake as Charter>::empty() by bytes_none(r, none);
+            let whole: @(bytes_of(l) === bytes_of(x)) =
+                bytes_same(l, x, same_addr(l.at, x.at, _), _, _);
+            rewrite bytes_of(l) => bytes_of(x) by whole;
+            stake_sym(<HeapStake as Charter>::unit(bytes_of(x)))
+        } else {
+            rewrite bytes_of(x)
+                => fill(x.at.addr(), x.len, x.align, Carve::Raw)
+                by bytes_some(x, _);
+            rewrite bytes_of(l)
+                => fill(x.at.addr(), l.len, x.align, Carve::Raw)
+                by bytes_at(l, x.at, l.len, x.align, _, _, _, _);
+            rewrite bytes_of(r)
+                => fill(r.at.addr(), r.len, x.align, Carve::Raw)
+                by bytes_at(r, r.at, r.len, x.align, _, _, _, _);
+            fill_cut(x.at, r.at, x.len, l.len, r.len, x.align, there, _, _, _)
+        }
+    }
+}
+
+logic fn begins_same(
+    a: Addr,
+    b: Addr,
+    k: Nat,
+    there: @(b === Addr { blk: a.blk, off: a.off + k }),
+    none: @(k === 0),
+) -> @(b === a) {
+    rewrite b => Addr { blk: a.blk, off: a.off + k } by there;
+    rewrite k => 0 by none;
+    match a {
+        Addr { blk: _blk, off } => {
+            let same: @(off + 0 === off) = _;
+            _
+        },
+    }
+}
+
+logic fn same_addr(a: Loc, b: Loc, same: @(a === b)) -> @(a.addr() === b.addr()) {
+    rewrite a => b by same;
+    _
+}
+
+logic fn span_pow2(x: Span, al: Nat, same: @(x.align === al), power: @(is_pow2(al))) -> @(
+    is_pow2(x.align)
+) {
+    rewrite x.align => al by same;
+    power
+}
+
+logic fn bytes_same(
+    x: Span,
+    y: Span,
+    at: @(x.at.addr() === y.at.addr()),
+    len: @(x.len === y.len),
+    align: @(x.align === y.align),
+) -> @(bytes_of(x) === bytes_of(y)) {
+    rewrite bytes_of(x) => unfold!(bytes_of(x)) by prove!(bytes_of(x) === unfold!(bytes_of(x)));
+    rewrite bytes_of(y) => unfold!(bytes_of(y)) by prove!(bytes_of(y) === unfold!(bytes_of(y)));
+    rewrite x.at.addr() => y.at.addr() by at;
+    rewrite x.len => y.len by len;
+    rewrite x.align => y.align by align;
+    _
+}
+
+logic fn first_align(x: Span) -> Nat {
+    typed::common_align(x.align, x.at.addr().off)
+}
+
+logic fn first_align_is(x: Span) -> @(
+    first_align(x) === typed::common_align(x.align, x.at.addr().off)
+) {
+    prove!(first_align(x) === unfold!(first_align(x)))
+}
+
+logic fn first_align_least(
+    page: Span,
+    x: Span,
+    k: Nat,
+    d: Nat,
+    whole: @(is_pow2(page.align)),
+    power: @(is_pow2(d)),
+    le: @(d <= first_align(page)),
+    m: @(typed::multiple(k, d)),
+    at: @(x.at === page.at.byte(k) && x.align === page.align),
+) -> @(d <= first_align(x)) {
+    let there: @(x.at.addr() === Addr { blk: page.at.addr().blk, off: page.at.addr().off + k }) =
+        following(page.at, x.at, k, _);
+    let of_page = first_align_is(page);
+    let own: @(d <= typed::common_align(page.align, page.at.addr().off)) = _;
+    rewrite first_align(x) => typed::common_align(x.align, x.at.addr().off) by first_align_is(x);
+    let same: @(x.align === page.align) = _;
+    rewrite x.align => page.align by same;
+    rewrite x.at.addr() => Addr { blk: page.at.addr().blk, off: page.at.addr().off + k } by there;
+    typed::common_align_further(page.align, page.at.addr().off, k, d, whole, power, own, m)
+}
+
+logic fn first_align_at(
+    x: Span,
+    a: Loc,
+    al: Nat,
+    got: Nat,
+    at: @(x.at === a),
+    align: @(x.align === al),
+    is: @(got === typed::common_align(al, a.addr().off)),
+) -> @(first_align(x) === got) {
+    rewrite first_align(x) => typed::common_align(x.align, x.at.addr().off) by first_align_is(x);
+    rewrite x.align => al by align;
+    rewrite x.at => a by at;
+    logical::sym(is)
+}
+
+// `x.align`, as run-time code can name it.
+logic fn span_align(x: Span) -> Nat {
+    x.align
+}
+
+logic fn span_align_is(x: Span) -> @(span_align(x) === x.align) {
+    prove!(span_align(x) === unfold!(span_align(x)))
 }
 
 // What cells made from `Bytes` leave: the claim to the bytes under them,
@@ -1013,7 +1743,6 @@ struct Bytes<a: Loc, n: Nat> {
 struct Spent<a: Loc, n: Nat> {
     al: Nat,
     power: @(is_pow2(al)),
-    from: AllocId,
     // the carve: `cnt` cells of `sz` bytes, filling the bytes.
     sz: Nat,
     cnt: Nat,
@@ -1028,11 +1757,13 @@ struct Spent<a: Loc, n: Nat> {
 }
 
 impl<a: Loc, n: Nat> Bytes<a, n> {
-    // What its alignment and origin are.
+    // What its alignments are.
     logic fn parts(s: Snap<Self>) -> @(
-        Self::origin(s) === s.from && Self::align(s) === typed::common_align(s.al, a.addr().off)
+        Self::block_align(s) === s.al && Self::align(s) === typed::common_align(s.al, a.addr().off)
     ) {
-        rewrite Self::origin(s) => s.from by prove!(Self::origin(s) === unfold!(Self::origin(s)));
+        rewrite Self::block_align(s)
+            => s.al
+            by prove!(Self::block_align(s) === unfold!(Self::block_align(s)));
         rewrite Self::align(s)
             => typed::common_align(s.al, a.addr().off)
             by prove!(Self::align(s) === unfold!(Self::align(s)));
@@ -1043,8 +1774,8 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         typed::common_align(self.al, a.addr().off)
     }
 
-    logic fn origin(self: Snap<Self>) -> AllocId {
-        self.from
+    logic fn block_align(self: Snap<Self>) -> Nat {
+        self.al
     }
 
     logic fn align_at(self: Snap<Self>, k: Nat) -> Nat {
@@ -1077,15 +1808,27 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(
             @(b === a.byte(k) && m === n - k),
             @(m + k === n),
-            @(l.origin() === self.origin() && r.origin() === self.origin()),
+            @(l.block_align() === self.block_align() && r.block_align() === self.block_align()),
             @(l.align() === self.align() && r.align() === self.align_at(k)),
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, power, from, claim } = self;
+        let Bytes { al, power, claim: cover } = self;
+        let claim =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(cover);
         let mine = Bytes::parts(s0);
         let there = Bytes::at_parts(s0, k);
-        let link: @(from === s0.from && al === s0.al) = _;
+        let link: @(al === s0.al) = _;
         let le: @(k <= n) = _;
         let m: Nat = logical::to_nat(n - k);
         let total: @(m + k === n) = _;
@@ -1098,8 +1841,36 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let whole: @(fill(a.addr(), n, al, Carve::Raw) === <HeapStake as Charter>::join(x, y)) =
             fill_cut(a, b, n, k, m, al, at, total, _, _);
         let (first, second) = Holding::split(x, y, claim);
-        let l: Bytes<a, k> = Bytes { al, power, from, claim: first };
-        let r: Bytes<b, m> = Bytes { al, power, from, claim: second };
+        let l: Bytes<a, k> = Bytes {
+            al,
+            power,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    k
+                },
+                {
+                    al
+                },
+            >(first),
+        };
+        let r: Bytes<b, m> = Bytes {
+            al,
+            power,
+            claim: Unused::cover<
+                {
+                    b
+                },
+                {
+                    m
+                },
+                {
+                    al
+                },
+            >(second),
+        };
         let left = Bytes::parts(snap!(l));
         let right = Bytes::parts(snap!(r));
         let further: @(Bytes::align(snap!(r)) === Bytes::align_at(s0, k)) = {
@@ -1111,17 +1882,41 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
 
     fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
         needs(
-            @(b === a.byte(n) && l.origin() === r.origin()),
+            @(b === a.byte(n) && l.block_align() === r.block_align()),
             @(n > 0 && m > 0),
             total: @(k === n + m),
         )
-        gives(@(j.origin() === l.origin() && j.align() === l.align()))
+        gives(@(j.block_align() === l.block_align() && j.align() === l.align()))
     {
         let l0 = snap!(l);
         let mine = Bytes::parts(l0);
-        let Bytes { al, power, from, claim: first } = l;
-        let Bytes { al: other, power: _power, from: _from, claim: second } = r;
-        let link: @(from === l0.from && al === l0.al) = _;
+        let Bytes { al, power, claim: left } = l;
+        let Bytes { al: other, power: _power, claim: right } = r;
+        let first =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(left);
+        let second =
+            Unused::uncover<
+                {
+                    b
+                },
+                {
+                    m
+                },
+                {
+                    other
+                },
+            >(right);
+        let link: @(al === l0.al) = _;
         let next: @(b === a.byte(n)) = _;
         let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }) =
             following(a, b, n, next);
@@ -1142,9 +1937,120 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                     long,
                 ),
             );
-        let j: Bytes<a, k> = Bytes { al, power, from, claim };
+        let j: Bytes<a, k> = Bytes {
+            al,
+            power,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    k
+                },
+                {
+                    al
+                },
+            >(claim),
+        };
         let shape = Bytes::parts(snap!(j));
         j
+    }
+
+    fn into_holding(self, x: Span) -> (
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(x)
+            },
+        >,
+    )
+        needs(
+            at: @(x.at === a),
+            len: @(x.len === n),
+            align: @(x.align === self.block_align()),
+            some: @(n > 0),
+        )
+        gives(@(is_pow2(x.align) && first_align(x) === self.align()))
+    {
+        let s0 = snap!(self);
+        let shape = Bytes::parts(s0);
+        let Bytes { al, power, claim: cover } = self;
+        let same: @(x.align === al) = _;
+        let pow = span_pow2(x, al, same, power);
+        let first: @(first_align(x) === Bytes::align(s0)) =
+            first_align_at(x, a, al, Bytes::align(s0), at, same, _);
+        let claim =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(cover);
+        Holding::exchange(
+            claim,
+            bytes_of(x),
+            exchanges_equal<Heap>(
+                fill(a.addr(), n, al, Carve::Raw),
+                bytes_of(x),
+                stake_sym(bytes_at(x, a, n, al, at, len, same, some)),
+            ),
+        )
+    }
+
+    fn from_holding(
+        x: Span,
+        h: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(x)
+            },
+        >,
+    ) -> (b: Self)
+        needs(at: @(x.at === a), len: @(x.len === n), some: @(n > 0), power: @(is_pow2(x.align)))
+        gives(@(b.block_align() === x.align && b.align() === first_align(x)))
+    {
+        let al: Nat = span_align(x);
+        let al_is: @(x.align === al) = logical::sym(span_align_is(x));
+        let pow: @(is_pow2(al)) = {
+            rewrite al => x.align by logical::sym(al_is);
+            power
+        };
+        let claim =
+            Holding::exchange(
+                h,
+                fill(a.addr(), n, al, Carve::Raw),
+                exchanges_equal<Heap>(
+                    bytes_of(x),
+                    fill(a.addr(), n, al, Carve::Raw),
+                    bytes_at(x, a, n, al, at, len, al_is, some),
+                ),
+            );
+        let b: Bytes<a, n> = Bytes {
+            al: al,
+            power: pow,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(claim),
+        };
+        let shape = Bytes::parts(snap!(b));
+        let first: @(first_align(x) === Bytes::align(snap!(b))) =
+            first_align_at(x, a, al, Bytes::align(snap!(b)), at, al_is, _);
+        b
     }
 
     // One cell is a run of one.
@@ -1152,7 +2058,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         needs(@(layout_size<T>() === n && layout_align<T>() <= self.align()))
         gives(
             @(g.slot() === Slot::Uninit),
-            @(rest.origin() === self.origin() && rest.align() === self.align()),
+            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
             @(rest.size() === layout_size<T>() && rest.count() === 1),
         )
     {
@@ -1172,7 +2078,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             @(g.slot() === Slot::Uninit),
             @(rest.size() === layout_size<T>() && rest.count() === 1),
         )
-        gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
+        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()))
     {
         let empty: @(Grant::slot(snap!(g)) === Slot::Uninit) = _;
         let s0 = Grant::slot(snap!(g));
@@ -1193,13 +2099,25 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         gives(
             @(rest.size() === layout_size<T>() && rest.count() === total),
             @(every_is(g.slots(), snap!(Slot::Uninit))),
-            @(rest.origin() === self.origin() && rest.align() === self.align()),
+            @(rest.block_align() === self.block_align() && rest.align() === self.align()),
         )
     {
         let s0 = snap!(self);
-        let Bytes { al, power, from, claim } = self;
+        let Bytes { al, power, claim: cover } = self;
+        let claim =
+            Unused::uncover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(cover);
         let shape = Bytes::parts(s0);
-        let link: @(from === s0.from && al === s0.al) = _;
+        let link: @(al === s0.al) = _;
         let enough: @(layout_align<T>() <= typed::common_align(al, a.addr().off)) = _;
         let fits: @(layout_size<T>() * total === n) = {
             rewrite layout_size<T>() * total
@@ -1219,11 +2137,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                 carve_exchange<T>(a, n, al, total, slots, power, enough, fits, length, empty),
             );
         let (cells, left) = Holding::split(run_of<T>(a, slots), under, cut);
-        let rest = Spent { al, power, from, sz: layout_size<T>(), cnt: total, fits, claim: left };
+        let rest = Spent { al, power, sz: layout_size<T>(), cnt: total, fits, claim: left };
         let o = Spent::parts(snap!(rest));
         let c: @(rest.size() === layout_size<T>() && rest.count() === total) =
             Spent::carve(snap!(rest));
-        let k1: @(rest.origin() === Bytes::origin(s0)) = _;
+        let k1: @(rest.block_align() === Bytes::block_align(s0)) = _;
         let k2: @(rest.align() === Bytes::align(s0)) = _;
         let sides = logical::repeat(total, Side { first: true });
         let side_spec = logical::repeat_spec(total, Side { first: true });
@@ -1245,18 +2163,15 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
             @(rest.size() === layout_size<T>() && rest.count() === total),
             @(every_is(g.slots(), snap!(Slot::Uninit))),
         )
-        gives(@(b.origin() === rest.origin() && b.align() === rest.align()))
+        gives(@(b.block_align() === rest.block_align() && b.align() === rest.align()))
     {
         let r0 = snap!(rest);
         let g0 = snap!(g);
         let slots = Grants::slots(snap!(g));
         let length = g.counted();
         let cells = g.into_holding(slots);
-        let Spent { al, power, from, sz, cnt, fits, claim: left } = rest;
-        let link: @(
-            from === r0.from && al === r0.al && sz === r0.sz && cnt === r0.cnt
-                && slots === g0.slots()
-        ) = _;
+        let Spent { al, power, sz, cnt, fits, claim: left } = rest;
+        let link: @(al === r0.al && sz === r0.sz && cnt === r0.cnt && slots === g0.slots()) = _;
         let c = Spent::carve(r0);
         let size: @(r0.sz === layout_size<T>()) = _;
         let number: @(r0.cnt === total) = _;
@@ -1290,10 +2205,24 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                 joined,
             );
         let claim = Holding::exchange(both, fill(a.addr(), n, r0.al, Carve::Raw), ok);
-        let b = Bytes { al, power, from, claim };
+        let b = Bytes {
+            al,
+            power,
+            claim: Unused::cover<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    al
+                },
+            >(claim),
+        };
         let o = Bytes::parts(snap!(b));
         let p = Spent::parts(r0);
-        let m1: @(b.origin() === Spent::origin(r0)) = _;
+        let m1: @(b.block_align() === Spent::block_align(r0)) = _;
         let m2: @(b.align() === Spent::align(r0)) = _;
         b
     }
@@ -1420,11 +2349,13 @@ logic fn join_exchange(
 }
 
 impl<a: Loc, n: Nat> Spent<a, n> {
-    // What its alignment and origin are.
+    // What its alignments are.
     logic fn parts(s: Snap<Self>) -> @(
-        Self::origin(s) === s.from && Self::align(s) === typed::common_align(s.al, a.addr().off)
+        Self::block_align(s) === s.al && Self::align(s) === typed::common_align(s.al, a.addr().off)
     ) {
-        rewrite Self::origin(s) => s.from by prove!(Self::origin(s) === unfold!(Self::origin(s)));
+        rewrite Self::block_align(s)
+            => s.al
+            by prove!(Self::block_align(s) === unfold!(Self::block_align(s)));
         rewrite Self::align(s)
             => typed::common_align(s.al, a.addr().off)
             by prove!(Self::align(s) === unfold!(Self::align(s)));
@@ -1450,8 +2381,8 @@ impl<a: Loc, n: Nat> Spent<a, n> {
         typed::common_align(self.al, a.addr().off)
     }
 
-    logic fn origin(self: Snap<Self>) -> AllocId {
-        self.from
+    logic fn block_align(self: Snap<Self>) -> Nat {
+        self.al
     }
 }
 
@@ -2677,18 +3608,68 @@ logic fn born_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i,
     )
 }
 
-// Takes a fresh block into the Heap: its bytes, and the right to give it
-// back. `backing` is 1 for a block that goes back to whoever gave it.
-fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>, backing: Nat) -> (
+// The receipt for a block from the C allocator `from`.
+fn direct_receipt<a: Loc, n: Nat, al: Nat, from: AllocId>(
+    born: Born<Heap, a, n, al, from>,
+    mine: Holding<
+        HeapStake,
+        Heap,
+        {
+            token(a.addr().blk, n, al)
+        },
+    >,
+    start: @(a.addr().off === 0),
+) -> (ticket: Receipt<a, n>)
+    gives(@(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al))
+{
+    let (ledger, number, entry) =
+        loans::unclaimed<
+            {
+                a
+            },
+            {
+                n
+            },
+            {
+                al
+            },
+        >();
+    let w: Terms = direct_terms(a, n, al, from, ledger, number);
+    let is = direct_is(w, a, n, al, from, ledger, number, _);
+    let own: @(w.issuer === Issuer::Direct(from)) = _;
+    let held =
+        Holding::exchange(
+            mine,
+            record(w),
+            exchanges_equal<Heap>(
+                token(a.addr().blk, n, al),
+                record(w),
+                stake_sym(record_direct(w, a, n, al, from, own, _, _, _)),
+            ),
+        );
+    let birth = born_as(born, w.root, w.width, w.al, w.from, _, _);
+    let filed = entry_as(entry, w.ledger, w.number, w.al, _, _);
+    let ticket: Receipt<a, n> = Receipt {
+        w,
+        start: begins_as(a, w.root, _, start),
+        born: birth,
+        token: held,
+        entry: filed,
+        says: direct_stands(w, a, n, from, own)(_),
+    };
+    let shape = Receipt::parts(snap!(ticket));
+    ticket
+}
+
+// Takes a whole block into the Heap, with a receipt from its allocator.
+fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>) -> (
     b: Bytes<a, n>,
     ticket: Receipt<a, n>,
 )
     needs(power: @(is_pow2(al)))
     gives(
-        @(b.align() === al && b.origin() === from),
-        @(ticket.align() === al && ticket.issuer() === from),
-        @(backing === 1 ==> ticket.direct()),
-        @(backing === 0 ==> !ticket.direct()),
+        @(b.align() === al && b.block_align() === al),
+        @(ticket.align() === al && ticket.issuer() === Issuer::Direct(from)),
     )
 {
     let (born, whole, start) = adopt<HeapStake, Heap>(a, n, al, from, hborn(a.addr().blk, n, al), f)
@@ -2699,44 +3680,84 @@ fn take_in<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>, bac
         whole,
     )
         # (stake_sym(born_is(a, n, al, start)));
-    let b: Bytes<a, n> = Bytes { al: al, power, from: from, claim };
+    let b: Bytes<a, n> = Bytes {
+        al: al,
+        power,
+        claim: Unused::cover<
+            {
+                a
+            },
+            {
+                n
+            },
+            {
+                al
+            },
+        >(claim),
+    };
     let facts = Bytes::parts(snap!(b));
     let top = start_align(a, al, start);
-    let ticket: Receipt<a, n> = Receipt { owner: from, backing, al: al, start, born, token: mine };
-    let shape = Receipt::parts(snap!(ticket));
-    let kind = Receipt::kind(snap!(ticket));
+    let ticket = direct_receipt(born, mine, start);
     (b, ticket)
 }
 
 // Gives a whole block back out of the Heap, with all of its bytes.
-fn give_back<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
+fn give_back<a: Loc, n: Nat, by: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
     al: Nat,
-    from: AllocId,
-    f: Fresh<a, n, al, from>,
+    f: Fresh<a, n, al, by>,
 )
-    needs(@(ticket.align() === b.align()))
-    gives(@(al === ticket.align() && from === ticket.issuer()))
+    needs(@(ticket.align() === b.block_align()), named: @(ticket.issuer() === Issuer::Direct(by)))
+    gives(@(al === ticket.align()))
 {
     let t = snap!(ticket);
     let b0 = snap!(b);
     let facts = Bytes::parts(b0);
     let shape = Receipt::parts(t);
-    let Receipt { owner, backing: _backing, al, start, born, token: mine } = ticket;
-    let Bytes { al: own, power: _power, from: _from, claim } = b;
-    let top = start_align(a, own, start);
-    let exact: @(own === al) = _;
+    let Receipt { w, start, born, token: held, entry, says } = ticket;
+    let _ended = loans::abandon(entry);
+    let Bytes { al: own_al, power: _power, claim: cover } = b;
+    let claim =
+        Unused::uncover<
+            {
+                a
+            },
+            {
+                n
+            },
+            {
+                own_al
+            },
+        >(cover);
+    let al: Nat = terms_align(w);
+    let al_is = terms_align_is(w);
+    let exact: @(own_al === al) = _;
     let bytes =
         Holding::exchange(
             claim,
             fill(a.addr(), n, al, Carve::Raw),
             exchanges_equal<Heap>(
-                fill(a.addr(), n, own, Carve::Raw),
+                fill(a.addr(), n, own_al, Carve::Raw),
                 fill(a.addr(), n, al, Carve::Raw),
-                fill_as(a.addr(), n, own, al, Carve::Raw, exact),
+                fill_as(a.addr(), n, own_al, al, Carve::Raw, exact),
+            ),
+        );
+    let own: @(w.issuer === Issuer::Direct(by)) = _;
+    let holds: @((w.root === a && w.width === n) && w.from === by) =
+        stands_direct(w, a, n, by, own)(says);
+    let root_is: @(w.root === a) = _;
+    let mine =
+        Holding::exchange(
+            held,
+            token(a.addr().blk, n, al),
+            exchanges_equal<Heap>(
+                record(w),
+                token(a.addr().blk, n, al),
+                record_direct(w, a, n, al, by, own, root_is, _, al_is),
             ),
         );
     let (j, jt, whole) = Holding::join(mine, bytes);
-    let is: @(j === hborn(a.addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, start));
+    let begins: @(a.addr().off === 0) = begins_as(w.root, a, root_is, start);
+    let is: @(j === hborn(a.addr().blk, n, al)) = stake_trans(jt, born_is(a, n, al, begins));
     let born_as: @(j === <Heap as Corp>::born(Addr { blk: a.addr().blk, off: 0 }, n, al)) =
         stake_trans(is, stake_sym(Heap::born_at(a.addr().blk, n, al)));
     let made = born_clean(a.addr().blk, n, al);
@@ -2744,8 +3765,17 @@ fn give_back<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
         rewrite j => hborn(a.addr().blk, n, al) by is;
         _
     };
-    let f = release(born, whole) # (born_as, clean);
-    (al, owner, f)
+    let birth: Born<Heap, a, n, al, by> = born
+        by (root_is, prove!(w.width === n), al_is, prove!(w.from === by));
+    let f = release(birth, whole) # (born_as, clean);
+    (al, f)
+}
+
+logic fn begins_as(root: Loc, a: Loc, same: @(root === a), start: @(root.addr().off === 0)) -> @(
+    a.addr().off === 0
+) {
+    rewrite a => root by logical::sym(same);
+    start
 }
 
 impl Heap {
@@ -2755,23 +3785,38 @@ impl Heap {
     )
         needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
-            @(ticket.direct() && ticket.issuer() === from && ticket.align() === al),
-            @(b.align() === al && b.origin() === from),
+            @(ticket.issuer() === Issuer::Direct(from) && ticket.align() === al),
+            @(b.align() === al && b.block_align() === al),
         )
     {
-        let (b, ticket) = take_in(f, 1) # (power);
+        let (b, ticket) = take_in(f);
         (b, ticket)
     }
 
-    fn release<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
-        al: Nat,
-        from: AllocId,
-        f: Fresh<a, n, al, from>,
-    )
-        needs(@(ticket.direct() && ticket.align() === b.align()))
-        gives(@(al === ticket.align() && from === ticket.issuer()))
+    fn release<a: Loc, n: Nat, al: Nat, from: AllocId>(
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    ) -> Fresh<a, n, al, from>
+        needs(
+            @(n > 0 && ticket.issuer() === Issuer::Direct(from)),
+            @(ticket.align() === b.block_align()),
+            aligned: @(al === ticket.align()),
+        )
     {
-        give_back(b, ticket)
+        let (found, f) =
+            give_back<
+                {
+                    a
+                },
+                {
+                    n
+                },
+                {
+                    from
+                },
+            >(b, ticket);
+        let same: @(found === al) = _;
+        f by (same)
     }
 }
 
@@ -2784,29 +3829,36 @@ logic fn as_alignment_eq(n: Nat) -> @(as_alignment(n) === n) {
     _
 }
 
-fn nothing(origin: AllocId, align: usize) -> (
-    a: Loc,
-    p: Ptr<u8>,
-    b: Bytes<a, 0>,
-    ticket: Receipt<a, 0>,
-)
+fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Receipt<a, 0>)
     needs(@(is_pow2(align)))
-    gives(
-        @(ticket.issuer() === origin && !ticket.direct() && ticket.align() === b.align()),
-        @(p.loc() === a && b.origin() === origin && b.align() === align),
-    )
+    gives(@(ticket.align() === b.block_align()), @(p.loc() === a && b.align() === align))
 {
     let al: Nat = as_alignment(align);
     let eq = as_alignment_eq(align);
-    let (a, p, fresh) = fresh_empty(al, origin);
-    let (b, ticket) = take_in(fresh, 0);
+    let (a, p, fresh) = fresh_empty(al, SYS);
+    let (b, ticket) = take_in(fresh);
     (a, p, b, ticket)
 }
 
 fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
-    needs(@(n === 0), @(ticket.align() === b.align()))
+    needs(@(n === 0), @(ticket.align() === b.block_align()))
 {
-    let (_al, _from, f) = give_back(b, ticket);
+    let t = snap!(ticket);
+    let shape = Receipt::parts(t);
+    let from: AllocId = Receipt::source(t);
+    let named: @(Receipt::issuer(t) === Issuer::Direct(from)) = Receipt::on_nothing(t, _);
+    let (_al, f) = give_back<
+        {
+            a
+        },
+        {
+            n
+        },
+        {
+            from
+        },
+    >(b, ticket)
+        # (_, named);
     corp::forget_empty(f)
 }
 
@@ -4724,6 +5776,91 @@ impl<T: ?Discard, a: Loc, n: Nat> Grants<T, a, n, FULL> {
         let sides = logical::repeat(n, Side { first: true });
         let spec = logical::repeat_spec(n, Side { first: true });
         Grants::of_run(slots, sides, h)
+    }
+}
+
+// A block that has room at `off` contains what is there.
+logic fn contained(ob: Option<Block>, off: Nat, sz: Nat) -> @(
+    there(ob) === true && off + sz <= room(ob)
+        ==> (
+            match ob {
+                Option::Some(b) => b.live === true && off + sz <= b.size,
+                Option::None => true === false,
+            }
+        )
+) {
+    rewrite there(ob) => unfold!(there(ob));
+    rewrite room(ob) => unfold!(room(ob));
+    match ob {
+        Option::Some(_b) => |h| h,
+        Option::None => |h: @(false === true && off + sz <= 0)| unreachable(_),
+    }
+}
+
+// The first byte claimed is inside its block.
+logic fn fill_extent(a: Loc, n: Nat, al: Nat, some: @(n > 0)) -> @(
+    corp::within<Heap>(fill(a.addr(), n, al, Carve::Raw), a, 1)
+) {
+    let x = fill(a.addr(), n, al, Carve::Raw);
+    corp::within_of<Heap>(
+        x,
+        a,
+        1,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | {
+            let books: @(hbooks(v, hjoin(x, rest))) = {
+                rewrite <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))
+                    => hbooks(v, <HeapStake as Charter>::join(x, rest))
+                    by Heap::books_is(v, <HeapStake as Charter>::join(x, rest));
+                rewrite <HeapStake as Charter>::join(x, rest)
+                    => hjoin(x, rest)
+                    by HeapStake::join_is(x, rest);
+                h
+            };
+            let facts = fill_block(v, a.addr(), n, al, Carve::Raw, rest, books);
+            corp::contains_of(v, a, 1, contained((v.blocks)(a.addr().blk), a.addr().off, 1)(_))
+        },
+    )
+}
+
+impl Ptr<u8> {
+    fn step_to<b: Loc, m: Nat>(self, bytes: &Bytes<b, m>, k: usize) -> (q: Ptr<u8>)
+        needs(here: @(self.loc().byte(k) === b), some: @(m > 0), one: @(layout_size<u8>() === 1))
+        gives(@(q.loc() === b))
+    {
+        let there: @(self.loc().elem<u8>(k) === b) =
+            trans(Loc::elem_byte<u8>(self.loc(), k, one), here);
+        let is = Unused::stake_is(bytes.claim.state, b, m, bytes.al);
+        let extent = fill_extent(b, m, bytes.al, some);
+        let ok: @(
+            corp::within<Heap>(
+                Unused::stake(bytes.claim.state, (b, m, bytes.al)),
+                self.loc().elem<u8>(k),
+                layout_size<u8>(),
+            )
+        ) = {
+            rewrite Unused::stake(bytes.claim.state, (b, m, bytes.al))
+                => fill(b.addr(), m, bytes.al, Carve::Raw)
+                by _;
+            rewrite self.loc().elem<u8>(k) => b by there;
+            rewrite layout_size<u8>() => 1 by one;
+            _
+        };
+        let q = corp::offset<
+            u8,
+            HeapStake,
+            Heap,
+            (Loc, Nat, Nat),
+            Unused,
+            {
+                (b, m, bytes.al)
+            },
+        >(self, &bytes.claim, k)
+            # (ok);
+        let moved: @(q.loc() === self.loc().elem<u8>(k)) = _;
+        let out: @(q.loc() === b) = trans(moved, there);
+        q
     }
 }
 
@@ -11680,8 +12817,7 @@ fn reserve_system(size: usize, align: usize) -> Option<
         ptr: Ptr<u8>,
         fresh: Fresh<a, n, al, from>,
         h: @(
-            (n === size && al === align && from === System::id())
-                && (ptr.loc() === a && aligned(a, align))
+            (n === size && al === align && from === SYS) && (ptr.loc() === a && aligned(a, align))
                 && same(cell_at(a.addr().blk, n, 0), a) === true
         ),
     ),
@@ -11690,7 +12826,7 @@ fn reserve_system(size: usize, align: usize) -> Option<
 
 #[attr(Lang { item: "mem.return_system" })]
 fn return_system<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>)
-    needs(@(n > 0), @(from === System::id()), @(p.loc() === a));
+    needs(@(n > 0), @(from === SYS), @(p.loc() === a));
 
 logic fn same_power(
     al: Nat,
@@ -11707,10 +12843,7 @@ fn system_alloc(size: usize, align: usize) -> Option<
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(
-            n === size && aligned(a, align) && raw.ticket.issuer() === System::id()
-                && raw.bytes.align() >= align
-        ),
+        h: @(n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)))
@@ -11719,26 +12852,28 @@ fn system_alloc(size: usize, align: usize) -> Option<
         None => None,
         Some((a, n, al, origin, ptr, fresh, h)) => {
             let power = same_power(al, align, _, _);
-            let (bytes, ticket) = take_in(fresh, 1) # (power);
-            let named: @(origin === System::id()) = _;
-            let issued: @(ticket.issuer() === System::id()) = trans(_, named);
+            let (bytes, ticket) = take_in(fresh) # (power);
+            let named: @(origin === SYS) = _;
+            let source: @(System::id() === Issuer::Direct(SYS)) = System::id_is();
+            let issued: @(ticket.issuer() === System::id()) = {
+                rewrite System::id() => Issuer::Direct(SYS) by source;
+                rewrite origin => SYS by named;
+                _
+            };
             let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
             let size_eq: @(n === size) = _;
             let al_eq: @(al === align) = _;
-            let aligned_at: @(aligned(a, align)) = _;
             let owner: @(raw.ticket.issuer() === System::id()) = _;
             let ok: @(raw.bytes.align() >= align) = _;
             let proof: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === System::id()
-                    && raw.bytes.align() >= align
+                n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align
             ) = _;
             let got: (
                 a: Loc,
                 n: Nat,
                 raw: Raw<a, n>,
                 h: @(
-                    n === size && aligned(a, align) && raw.ticket.issuer() === System::id()
-                        && raw.bytes.align() >= align
+                    n === size && raw.ticket.issuer() === System::id() && raw.bytes.align() >= align
                 ),
             ) = (a, n, raw, proof);
             Some(got)
@@ -11750,11 +12885,23 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
     needs(@(n > 0 && raw.ticket.issuer() === System::id()))
 {
     let r0 = snap!(raw);
-    let named: @(Receipt::issuer(r0.ticket) === System::id()) = _;
+    let source: @(System::id() === Issuer::Direct(SYS)) = System::id_is();
+    let whose: @(Receipt::issuer(r0.ticket) === Issuer::Direct(SYS)) = _;
     let Raw { ptr, at: base, bytes, ticket, paired } = raw;
-    let (_al, from, f) = give_back(bytes, ticket);
-    let issued: @(from === Receipt::issuer(r0.ticket)) = _;
-    return_system(ptr, f) # (_, trans(issued, named), base)
+    let source: AllocId = SYS;
+    let (_al, f) =
+        give_back<
+            {
+                a
+            },
+            {
+                n
+            },
+            {
+                source
+            },
+        >(bytes, ticket);
+    return_system(ptr, f) # (_, _, base)
 }
 
 logic fn cons_init<T: ?Discard>(

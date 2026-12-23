@@ -2291,6 +2291,30 @@ fn replay_keeps_logical_definitions_separate_from_erased_functions() {
 }
 
 #[test]
+fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::iter::Iterator;
+         use std::marker::Logical;
+         use std::perm::Fungible;
+         struct Tag<T: Logical> { mark: u8 }
+         struct Held { tag: Tag<Nat> }
+         impl Fungible for Held {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn check_item<I: Iterator>(source: I) {
+             for value in source { let _wrong: bool = value; }
+         }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
     let (resolved, checked) = after_prefix(PackageSource::from_example(
         "use std::perm::{Asset, Charter, Share};

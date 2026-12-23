@@ -10,14 +10,27 @@
 // Global is an ambient entry (`fn.contract.ambient`).
 
 use foundation::logical::Nat;
-use foundation::mem::{Loc, aligned};
+use foundation::mem::Loc;
 use foundation::corp::Fresh;
-use foundation::perm::Fungible;
-use foundation::marker::Ambient;
+use foundation::perm::{Asset, Fungible};
+use foundation::marker::{Ambient, Copy, Logical};
 use std::heap::{Bytes, Receipt};
+use std::loans::Loans;
 use std::perm::Heap;
 
 pub use foundation::corp::AllocId;
+pub use std::arena::Arena;
+
+// The C library's allocator, as the source of a `Fresh`.
+pub const SYS: AllocId = AllocId::named(0);
+
+// Who takes a block back: the C allocator that a `Fresh` names, or the
+// allocator written in Proverb that keeps this ledger.
+#[derive(Logical, Copy)]
+pub enum Issuer {
+    Direct(AllocId),
+    Ledger(Asset<Loans>),
+}
 
 // `n` is a power of two (foundation's).
 pub use foundation::mem::is_pow2;
@@ -29,7 +42,7 @@ pub struct Raw<a: Loc, n: Nat> {
     pub at: @(ptr.loc() === a),
     pub bytes: Bytes<a, n>,
     pub ticket: Receipt<a, n>,
-    pub paired: @(ticket.align() === bytes.align()),
+    pub paired: @(ticket.align() === bytes.block_align()),
 }
 
 impl<a: Loc, n: Nat> Raw<a, n> {
@@ -37,22 +50,25 @@ impl<a: Loc, n: Nat> Raw<a, n> {
     pub fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
         needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
         gives(
-            @(raw.ticket.direct() && raw.ticket.issuer() === from),
-            @(raw.bytes.align() === al && raw.bytes.origin() === from),
+            @(raw.ticket.issuer() === Issuer::Direct(from)),
+            @(raw.bytes.align() === al && raw.bytes.block_align() === al),
         );
 
     // The block back out of the Heap, for the allocator that its receipt
     // names (`Heap::release`).
-    pub fn release(self) -> (al: Nat, from: AllocId, p: Ptr<u8>, f: Fresh<a, n, al, from>)
-        needs(@(self.ticket.direct()))
-        gives(@(p.loc() === a), @(al === self.bytes.align() && from === self.ticket.issuer()));
+    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(
+            @(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
+            aligned: @(al === self.bytes.block_align()),
+        )
+        gives(@(p.loc() === a));
 }
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
 // allocator type never exist together, so `needs(&mut A)` finds the one.
 pub trait Allocator: Fungible {
     // the identity every block this allocator hands out records
-    logic fn id() -> AllocId;
+    logic fn id() -> Issuer;
 
     // `size` bytes aligned to `align`, or none if there is no room; the
     // block comes with what is known of it
@@ -61,10 +77,7 @@ pub trait Allocator: Fungible {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
-                    && raw.bytes.align() >= align
-            ),
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
         needs(&Heap, @(size > 0 && is_pow2(align)));
@@ -77,22 +90,24 @@ pub trait Allocator: Fungible {
 // The C library's allocator (`mem.alloc.sys`).
 pub struct System {}
 
+impl System {
+    // Its blocks go back to the C library.
+    pub logic fn id_is() -> @(<System as Allocator>::id() === Issuer::Direct(SYS));
+}
+
 impl Fungible for System {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
 
 impl Allocator for System {
-    logic fn id() -> AllocId;
+    logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
         (
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
-                    && raw.bytes.align() >= align
-            ),
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
         needs(&Heap, @(size > 0 && is_pow2(align)));
@@ -112,17 +127,14 @@ impl Fungible for Global {
 }
 
 impl Allocator for Global {
-    logic fn id() -> AllocId;
+    logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
         (
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(
-                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
-                    && raw.bytes.align() >= align
-            ),
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
         needs(&Heap, @(size > 0 && is_pow2(align)));

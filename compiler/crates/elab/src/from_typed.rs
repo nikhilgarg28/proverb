@@ -178,6 +178,11 @@ pub struct Env {
     /// place of the field (`logic.model`). A recursive declaration, or one
     /// with a field whose model is not represented, has none.
     pub models: LayeredMap<String, LogicalAdt>,
+    /// The runtime structs and enums whose model may still come, while the
+    /// environment is made. A type that names the model of one waits for
+    /// it: read before, it would name the snapshot instead.
+    #[serde(skip)]
+    awaited: BTreeSet<String>,
     pub model_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
@@ -237,12 +242,10 @@ pub struct Env {
     /// and `S`'s: at `S<A..>` it is the one that applies, at `P.. := A..`
     /// (`gen.trait.contract.restate`). The key is [`impl_head`]'s.
     pub impl_heads: LayeredMap<String, String>,
-    /// The index parameters of an implementation that its self type fixes
-    /// (`impl<key: Asset<R>> Tr for Right<R>(key)`), by the path of each
-    /// logic fn the implementation names. Its witness is over the model
-    /// types alone, which do not depend on them (`core.check.trait`), so
-    /// these logic fns do not take them.
-    pub member_indices: LayeredMap<String, Vec<String>>,
+    /// The index parameters of each implementation of a trait that has
+    /// some (`impl<key: Asset<R>> Tr for Right<R>(key)`), by its path, in
+    /// declaration order.
+    pub impl_indices: LayeredMap<String, Vec<ImplIndex>>,
     /// The type parameters of an implementation that its logic fns take
     /// as a run-time function takes them, by each logic fn's path: a
     /// snapshot type, a model type, a model function and a layout, as the trait's
@@ -491,7 +494,7 @@ impl Env {
         self.logic_decls.freeze();
         self.impl_members.freeze();
         self.impl_heads.freeze();
-        self.member_indices.freeze();
+        self.impl_indices.freeze();
         self.runtime_params.freeze();
         self.param_indices.freeze();
         self.dependent_results.freeze();
@@ -751,16 +754,35 @@ struct DeclarationIndex<'a> {
     functions: Vec<(&'a t::TypedDecl, &'a t::FnDecl)>,
 }
 
-/// An implementation's logical index parameters that its self type fixes
-/// and its trait does not name (`Env::member_indices`). Only a trait's
-/// witness is over the model types alone; an index the trait's arguments
-/// name is a parameter of the witness, and an inherent implementation's
-/// members are ordinary logic fns over all of its parameters.
-fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
+/// An index parameter of an implementation of a trait, and what fixes it
+/// (`core.check.trait`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ImplIndex {
+    pub name: String,
+    /// The position of the trait's index it is, if it is one
+    /// (`impl<i: Nat> Tr<i> for X`): the implementation's logical members
+    /// take it as their own first argument, as the trait's do. Its
+    /// witness is open over any other.
+    pub of_trait: Option<usize>,
+    /// Where the types it is for have it, if they do.
+    pub place: Option<IndexPlace>,
+}
+
+/// An index of a type an implementation is for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct IndexPlace {
+    /// The receiver's type, 0, or the trait's argument before this one.
+    pub of: usize,
+    /// The way from there to the type that has the index, through type
+    /// arguments and the parts of tuples.
+    pub way: Vec<usize>,
+    /// Its position among that type's indices.
+    pub at: usize,
+}
+
+/// The index parameters of the implementation `i` of a trait.
+fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<ImplIndex> {
     let Some(tr) = &i.r#trait else {
-        return vec![];
-    };
-    let t::Ty::Adt { indices, .. } = d.ty(i.self_ty) else {
         return vec![];
     };
     let is = |id: t::TermId, q: &t::LogicalParam| {
@@ -769,27 +791,61 @@ fn impl_indices(d: &t::TypedDecl, i: &t::ImplDecl) -> Vec<String> {
     };
     i.indices
         .iter()
-        .filter(|q| indices.iter().any(|&id| is(id, q)))
-        .filter(|q| {
-            !tr.indices.iter().any(|&id| is(id, q))
-                && !tr
-                    .args
-                    .iter()
-                    .any(|&a| ty_names_index(d, a, &|id| is(id, q)))
+        .map(|q| ImplIndex {
+            name: q.name.clone(),
+            of_trait: tr.indices.iter().position(|&id| is(id, q)),
+            place: std::iter::once(&i.self_ty)
+                .chain(&tr.args)
+                .enumerate()
+                .find_map(|(of, &ty)| {
+                    let mut way = vec![];
+                    let at = index_place(d, ty, &|id| is(id, q), &mut way)?;
+                    Some(IndexPlace { of, way, at })
+                }),
         })
-        .map(|q| q.name.clone())
         .collect()
 }
 
-/// `ty` has an index, at any depth, that `is` holds of.
-fn ty_names_index(d: &t::TypedDecl, ty: t::TyId, is: &dyn Fn(t::TermId) -> bool) -> bool {
-    match d.ty(ty) {
+/// The way to the first type in `ty` with an index `is` holds of, and that
+/// index's position.
+fn index_place(
+    d: &t::TypedDecl,
+    ty: t::TyId,
+    is: &dyn Fn(t::TermId) -> bool,
+    way: &mut Vec<usize>,
+) -> Option<usize> {
+    let parts = match d.ty(ty) {
         t::Ty::Adt { args, indices, .. } => {
-            indices.iter().any(|&id| is(id)) || args.iter().any(|&a| ty_names_index(d, a, is))
+            if let Some(at) = indices.iter().position(|&id| is(id)) {
+                return Some(at);
+            }
+            args
         }
-        t::Ty::Tuple(ts) => ts.iter().any(|&a| ty_names_index(d, a, is)),
-        t::Ty::Snap(a) => ty_names_index(d, *a, is),
-        _ => false,
+        t::Ty::Tuple(parts) => parts,
+        _ => return None,
+    };
+    parts.iter().enumerate().find_map(|(k, &part)| {
+        way.push(k);
+        let at = index_place(d, part, is, way);
+        if at.is_none() {
+            way.pop();
+        }
+        at
+    })
+}
+
+/// The index at `place` of the types `at`, the receiver's first.
+fn index_at(d: &t::TypedDecl, at: &[t::TyId], place: &IndexPlace) -> Option<t::TermId> {
+    let mut ty = *at.get(place.of)?;
+    for &k in &place.way {
+        ty = match d.ty(ty) {
+            t::Ty::Adt { args: parts, .. } | t::Ty::Tuple(parts) => *parts.get(k)?,
+            _ => return None,
+        };
+    }
+    match d.ty(ty) {
+        t::Ty::Adt { indices, .. } => indices.get(place.at).copied(),
+        _ => None,
     }
 }
 
@@ -954,6 +1010,7 @@ impl Env {
             lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
+            awaited: BTreeSet::new(),
             model_inductives: LayeredVec::new(),
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
@@ -975,7 +1032,7 @@ impl Env {
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
             impl_heads: LayeredMap::new(),
-            member_indices: LayeredMap::new(),
+            impl_indices: LayeredMap::new(),
             runtime_params: LayeredMap::new(),
             param_indices: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
@@ -1150,11 +1207,9 @@ impl Env {
                         let generics = logic_generics(d, &i.type_params);
                         env.logic_generics.insert(path.clone(), generics);
                     }
-                    let fixed = impl_indices(d, i);
-                    if !fixed.is_empty() {
-                        for f in members.values() {
-                            env.member_indices.insert(f.clone(), fixed.clone());
-                        }
+                    let indices = impl_indices(d, i);
+                    if !indices.is_empty() {
+                        env.impl_indices.insert(path.clone(), indices);
                     }
                     // its witness, open over its run-time parameters
                     let runtime = runtime_type_params(&i.type_params);
@@ -1268,20 +1323,9 @@ impl Env {
             }
         }
         // The fields' types name other logical types, so all are known
-        // first; a declaration whose fields do not lower keeps none, and
-        // its own elaboration reports why.
-        let mut ctors = vec![];
-        for &d in &aggregates {
-            let tys = Types::new(&env, d);
-            if let Some(Ok(cs)) = tys.logical_ctors() {
-                ctors.push((d.path_of(d.path).to_string(), cs));
-            }
-        }
-        for (path, cs) in ctors {
-            if let Some(a) = env.logical_adts.get_mut(&path) {
-                a.ctors = cs;
-            }
-        }
+        // first. A declaration whose fields do not lower keeps none until
+        // the rounds below, and its own elaboration reports why.
+        let mut unshaped = env.lower_logical(aggregates.clone());
         // A struct's own model, from its `Model` implementation, replaces
         // its structural one (`types.logical.model.replace`).
         for &(d, i, tr) in &implementations {
@@ -1306,6 +1350,7 @@ impl Env {
             })
             .collect();
         env.declare_models(&aggregates);
+        let mut waiting = true;
         // Each trait member, by its path: its type parameters start with
         // the trait's.
         for &(d, tr) in &traits {
@@ -1588,6 +1633,12 @@ impl Env {
             })
             .collect();
         loop {
+            env.awaited = declared
+                .iter()
+                .map(|(path, _)| path)
+                .filter(|path| waiting && !env.models.contains_key(*path))
+                .cloned()
+                .collect();
             let mut added = false;
             let mut rest = vec![];
             for d in pending {
@@ -1655,10 +1706,21 @@ impl Env {
                     .iter()
                     .any(|d| env.models.contains_key(d.path_of(d.path)));
             }
-            if !added || pending.is_empty() && missing.is_empty() {
+            // A logical type's field may be the snapshot of an aggregate
+            // that this round made.
+            let before = unshaped.len();
+            unshaped = env.lower_logical(unshaped);
+            added |= unshaped.len() < before;
+            // The models that did not come by now are not coming.
+            if !added && waiting && !env.awaited.is_empty() {
+                waiting = false;
+                added = true;
+            }
+            if !added || pending.is_empty() && missing.is_empty() && unshaped.is_empty() {
                 break;
             }
         }
+        env.awaited.clear();
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -1965,6 +2027,9 @@ pub enum SourceMessage {
     /// A binding lent by `&mut` to an entry that is not declared `mut`
     /// (M1-137).
     NotMut(Box<str>),
+    /// The callee's logical parameter a call leaves open, which an entry of
+    /// its `needs` names (`fn.contract.determined`).
+    Undetermined(Box<str>),
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -2011,6 +2076,9 @@ impl SourceMessage {
             Self::CannotCompute => format!("cannot prove {source} by compute"),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
+            }
+            Self::Undetermined(key) => {
+                format!("the call does not determine `{key}`, which an entry of its `needs` names")
             }
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
@@ -9022,8 +9090,80 @@ impl<'a> Body<'a> {
             if let Some(ty) = self.struct_literal_ty(e)? {
                 return Ok(ty);
             }
+            if let Some(ty) = self.struct_field_ty(e)? {
+                return Ok(ty);
+            }
         }
         self.body_ty(e.node, e.ty)
+    }
+
+    /// The Core type of the struct field `e` names, moves or borrows, whose
+    /// type has an index the typer keeps no term for: each such index is
+    /// the one the struct declares the field's type with, at the struct's
+    /// own indices (`share: Share<C, { k.state }, s>`). `None` where that
+    /// index names another field.
+    fn struct_field_ty(&mut self, e: &t::Expr) -> R<Option<c::Ty>> {
+        let place = match &e.kind {
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => place,
+            _ => e,
+        };
+        let t::ExprKind::Field { base, field } = &place.kind else {
+            return Ok(None);
+        };
+        let (t::Ty::Adt { args, indices, .. }, t::Ty::Adt { .. }) =
+            (self.tys.d.ty(e.ty).clone(), self.tys.d.ty(base.ty))
+        else {
+            return Ok(None);
+        };
+        let of = self.ty(base)?;
+        let c::Ty::Named { name, .. } = &of else {
+            return Ok(None);
+        };
+        let Some(decl) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+            return Ok(None);
+        };
+        let written = decl.fields.iter().find(|(f, _)| f == field);
+        let Some((_, c::Ty::Named { indices: at, .. })) = written else {
+            return Ok(None);
+        };
+        let names_a_field: Vec<bool> = at
+            .iter()
+            .map(|t| t.any_var(self.st, &|x| decl.fields.iter().any(|(f, _)| f == x)))
+            .collect();
+        let declared = self.fields_of(&of)?;
+        let Some((
+            _,
+            c::Ty::Named {
+                name, indices: at, ..
+            },
+        )) = declared.into_iter().find(|(f, _)| f == field)
+        else {
+            return Ok(None);
+        };
+        if at.len() != indices.len() {
+            return Ok(None);
+        }
+        let mut found = vec![];
+        for ((id, t), other) in indices.iter().zip(at).zip(names_a_field) {
+            if matches!(self.tys.d.term(*id).kind, t::ExprKind::Hole) {
+                if other {
+                    return Ok(None);
+                }
+                found.push(t);
+                continue;
+            }
+            let known = self.tys.index_ids(self.st, e.node, &[*id])?[0];
+            found.push(known.subst(self.st, &self.let_values));
+        }
+        let mut core_args = vec![];
+        for a in &args {
+            core_args.push(self.body_ty(e.node, *a)?);
+        }
+        Ok(Some(c::Ty::Named {
+            name,
+            args: core_args,
+            indices: found,
+        }))
     }
 
     /// The Core type of the struct literal `e` whose type has an index the
@@ -10883,10 +11023,10 @@ impl<'a> Body<'a> {
                 init: Some(e),
                 els: None,
                 name: None,
-            } if e.role == t::Role::Term || self.logical_read(e) => {
+            } if e.role == t::Role::Term || self.logical_read(e).is_some() => {
                 let ty = self.logical_let_ty(*node, *ty)?;
                 let x = self.local(*local);
-                let value = self.logic_term(e)?;
+                let value = self.logic_term(self.logical_read(e).unwrap_or(e))?;
                 let value = self.id(&value);
                 let defined = value.subst(self.st, &self.let_values);
                 self.let_values.retain(|(y, _)| *y != x);
@@ -13179,7 +13319,7 @@ impl<'a> Body<'a> {
             Some(t::ImplRef::Impl {
                 path,
                 args,
-                indices,
+                indices: solved,
                 ..
             }) => Some(Selected {
                 path: self.tys.path(*path),
@@ -13187,16 +13327,59 @@ impl<'a> Body<'a> {
                     .iter()
                     .map(|t| self.body_ty(node, *t))
                     .collect::<R<_>>()?,
-                indices: self
-                    .tys
-                    .index_ids(self.st, node, indices)?
-                    .into_iter()
-                    .map(|t| t.subst(self.st, &self.let_values))
-                    .collect(),
+                indices: self.impl_index_args(node, *path, solved, callee, &indices)?,
             }),
             _ => None,
         };
         self.tys.call_target(node, path, types, indices, selected)
+    }
+
+    /// The indices of the implementation `path` that `callee` selects, in
+    /// the order its members take them. The typed tree has the ones
+    /// selection solves for. When there are others, each is read where the
+    /// types selected at have it, or else from `given`, the trait's
+    /// indices at the call (`gen.impl.coherence`).
+    fn impl_index_args(
+        &mut self,
+        node: t::NodeId,
+        path: t::PathId,
+        solved: &[t::TermId],
+        callee: &t::Callee,
+        given: &[c::Tm],
+    ) -> R<Vec<c::Tm>> {
+        let tys = self.tys;
+        let declared = tys.env.impl_indices.get(tys.d.path_of(path));
+        let Some(declared) = declared.filter(|xs| xs.len() != solved.len()) else {
+            return self.index_args(node, solved);
+        };
+        let mut out = vec![];
+        for x in declared {
+            let known = x
+                .place
+                .as_ref()
+                .and_then(|place| index_at(tys.d, &callee.types, place))
+                .filter(|&id| !matches!(tys.d.term(id).kind, t::ExprKind::Hole));
+            out.push(match (known, x.of_trait.and_then(|k| given.get(k))) {
+                (Some(id), _) => self.index_args(node, &[id])?[0],
+                (None, Some(&t)) => t,
+                (None, None) => {
+                    return unsupported(
+                        node,
+                        "an implementation for a type with an index left to find here",
+                    );
+                }
+            });
+        }
+        Ok(out)
+    }
+
+    /// The index terms `ids` in this body.
+    fn index_args(&mut self, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::Tm>> {
+        let ids = self.tys.index_ids(self.st, node, ids)?;
+        Ok(ids
+            .into_iter()
+            .map(|t| t.subst(self.st, &self.let_values))
+            .collect())
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {
@@ -14073,17 +14256,50 @@ impl<'a> Body<'a> {
         self.entries(self.at, &entries)
     }
 
+    /// The logical term a `let` in run-time code binds, where it stands for
+    /// a value that has no place to read (`logic.classify`):
+    /// * a copy or move of a logical local or of a field of one (`let k: Nat
+    ///   = j`, `let loans: Asset<Loans> = key.loans`);
+    /// * a read of a field of a logical type of a run-time local (`let says:
+    ///   Says = body.says`), the value it has now;
+    /// * a value of a logical type built here (`let s: State = State { of:
+    ///   snap!(p) }`).
+    fn logical_read<'e>(&self, e: &'e t::Expr) -> Option<&'e t::Expr> {
+        let logical = self.tys.env.logical(self.tys.d, e.ty);
+        let read = match &e.kind {
+            t::ExprKind::Use { place, .. } => &**place,
+            t::ExprKind::Struct { .. } | t::ExprKind::Variant { .. } => {
+                return logical.then_some(e);
+            }
+            _ => return None,
+        };
+        let mut root = read;
+        while let t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } =
+            &root.kind
+        {
+            root = base;
+        }
+        let t::ExprKind::Local(l) = root.kind else {
+            return None;
+        };
+        if self.contract.contains(&l) {
+            return Some(e);
+        }
+        // a permission moves, and a proof is a fact
+        let value = logical
+            && match self.tys.d.ty(e.ty) {
+                t::Ty::Proof(_) => false,
+                t::Ty::Adt { path, .. } => {
+                    !(self.tys.env.perms).contains(self.tys.d.path_of(*path))
+                }
+                _ => true,
+            };
+        (value && matches!(read.kind, t::ExprKind::Field { .. })).then_some(read)
+    }
+
     /// A logical term of the body, its current values numbered on.
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`quotient::quotients`]).
-    /// A copy or move of a logical local of the body (`let k: Nat = j`):
-    /// a logical value has no place to read, so it is the local's value
-    /// (`logic.classify`).
-    fn logical_read(&self, e: &t::Expr) -> bool {
-        matches!(&e.kind, t::ExprKind::Use { place, .. }
-            if matches!(place.kind, t::ExprKind::Local(l) if self.contract.contains(&l)))
-    }
-
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
         self.logic_with_openings(e).map(|(t, _)| t)
     }

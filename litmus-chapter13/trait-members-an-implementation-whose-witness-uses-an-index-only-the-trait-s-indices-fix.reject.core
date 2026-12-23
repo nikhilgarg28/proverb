@@ -31,7 +31,7 @@ trait Tagged {
     fn tag(x: &Self) -> (result: val bool);
 }
 
-impl Tagged for Owned<; a> {
+impl Tagged for Pair {
     witness := Nat.succ a;
     tag = owned_tag;
 }

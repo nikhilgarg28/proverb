@@ -3300,8 +3300,9 @@ impl<'p> Kernel<'p> {
 
     /// The dictionary of `T` for `I<args..>`: a bound's variable, or the
     /// witness of the implementation that applies, with its parameters'
-    /// logical variables replaced as [`Self::type_terms`] gives them
-    /// (`Kernel.witnessOf`, `core.check.trait`).
+    /// logical variables replaced as [`Self::type_terms`] gives them and
+    /// its indices as `T` and `args` fix them (`Kernel.witnessOf`,
+    /// `core.check.trait`).
     pub(super) fn witness_of(
         &self,
         st: &mut Store,
@@ -3344,11 +3345,12 @@ impl<'p> Kernel<'p> {
                 Some(mk::apps(st, ctor, [me, k]))
             }
             _ => {
-                let (m, sigma) = self.impl_at(st, t, i, args)?;
-                if m.type_params.is_empty() {
+                let (m, sigma, iota) = self.impls().impl_at_indices(st, t, i, args, None)?;
+                if sigma.is_empty() && iota.is_empty() {
                     return Some(m.witness);
                 }
-                let terms = self.type_terms(st, image, &sigma, &m.type_params, models);
+                let mut terms = self.type_terms(st, image, &sigma, &m.type_params, models);
+                terms.extend(iota);
                 Some(m.witness.subst(st, &terms))
             }
         }
@@ -6014,6 +6016,17 @@ pub fn lower_closed_at(
 /// by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
     lower_tree(st, &LayeredVec::new(), names, t)
+}
+
+/// [`lower_under`] with the model inductives `inds` known
+/// ([`lower_closed_at`]).
+pub fn lower_under_at(
+    st: &mut Store,
+    inds: &LayeredVec<Inductive>,
+    names: &[String],
+    t: Tm,
+) -> Result<Term, String> {
+    lower_tree(st, inds, names, t)
 }
 
 fn lower_tree(

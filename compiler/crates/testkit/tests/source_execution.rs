@@ -44,6 +44,124 @@ fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
 }
 
 #[test]
+fn an_arena_lends_from_its_first_page_and_from_later_ones() {
+    assert_source_returns_42(include_str!("source-runs/arena-loans.prvb"));
+}
+
+#[test]
+fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
+    assert_source_returns_42(include_str!("source-runs/arena-vec.prvb"));
+}
+
+#[test]
+fn a_page_comes_back_from_an_arena_as_the_block_it_was() {
+    let text = include_str!("source-runs/block-returns.prvb");
+    assert_source_returns_42(text);
+    let instead = |old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        proverb_testkit::checked::with_program(
+            &text.replace(old, new),
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+    };
+    // the call that starts the arena names the block's alignment and source,
+    // or passes the block
+    let adopt = "Raw<a, 64>::adopt<16, {POOL}>(p)";
+    instead(adopt, "Raw::adopt(p) # {f: f}").unwrap();
+    let error = instead(adopt, "Raw::adopt(p)").unwrap_err();
+    assert!(error.contains("an undetermined key"), "{error}");
+    // nothing says that the block is aligned to 16
+    let of = "Bytes::block_align(snap!(raw.bytes));";
+    let error = instead(of, "16;").unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn an_arena_ends_only_after_it_said_that_nothing_is_lent() {
+    let text = include_str!("source-runs/arena-loans.prvb");
+    let asks = "            if !arena.is_unused() {\n                abort()\n            }\n";
+    assert_eq!(text.matches(asks).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(asks, ""),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn an_implementation_names_the_indices_its_type_fixes() {
+    let text = include_str!("../../elab/tests/implementation-indices.prvb");
+    assert_source_returns_42(text);
+    let of = |j: &str| {
+        format!(
+            "{text}\nlogic fn ids<k: Nat, j: Nat>() -> \
+             @(<X<k> as Named>::id() === <X<{j}> as Named>::id()) {{ _ }}\n"
+        )
+    };
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(&of("k")).unwrap();
+    let error = check(&of("j")).unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn logical_structs_are_read_built_and_compared() {
+    let text = include_str!("../../elab/tests/logical-structs.prvb");
+    assert_source_returns_42(text);
+    // without the equation of one field's data, the structs may differ
+    let equation = "    m: @(s.m === t.m),\n";
+    assert_eq!(text.matches(equation).count(), 1);
+    let error = proverb_testkit::checked::with_program(
+        &text.replace(equation, ""),
+        proverb_target::Target::host(),
+        |_, _| (),
+    )
+    .unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
+fn a_constant_is_rewritten_beside_a_result_whose_type_names_it() {
+    assert_source_returns_42(include_str!("../../elab/tests/rewritten-constant.prvb"));
+}
+
+#[test]
+fn a_block_goes_back_to_the_arena_that_lent_it() {
+    let text = r#"
+use foundation::logical::Nat;
+use foundation::mem::{Loc, is_pow2, pow2_is_pow2};
+use std::alloc::Allocator;
+use std::arena::{Arena, ArenaKey};
+use std::perm::Heap;
+
+fn lend_and_return<k: ArenaKey, j: ArenaKey, page: Loc, room: Nat>(
+    one: &mut Arena<k, page, room>,
+    two: &mut Arena<j, page, room>,
+)
+    needs(&Heap)
+{
+    let power: @(is_pow2(4)) = pow2_is_pow2(2);
+    match one.alloc(8, 4) {
+        Some((_a, _n, raw, _h)) => one.free(raw),
+        None => {},
+    }
+}
+fn main() {}
+"#;
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(text).unwrap();
+    let error = check(&text.replace("one.free(raw)", "two.free(raw)")).unwrap_err();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
 fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
     let source = r#"
 use foundation::mem::Loc;
@@ -51,7 +169,7 @@ use std::alloc::Raw;
 use std::heap::{Bytes, Receipt};
 
 fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
-    needs(@(ptr.loc() === a), @(ticket.align() === bytes.align()))
+    needs(@(ptr.loc() === a), @(ticket.align() === bytes.block_align()))
 {
     Raw { ptr, at: _, bytes, ticket, paired: _ }
 }
@@ -62,7 +180,7 @@ fn main() {}
         proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
     };
     check(source).unwrap();
-    let missing = source.replace(", @(ticket.align() === bytes.align())", "");
+    let missing = source.replace(", @(ticket.align() === bytes.block_align())", "");
     let error = check(&missing).unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
 }
