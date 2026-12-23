@@ -24,6 +24,7 @@ use std::logical::{
     count_finite,
     widen,
     integer_bits,
+    remainder_is,
     ModelOf,
     subst,
 };
@@ -7831,6 +7832,23 @@ impl u128 {
         0u128
     }
 
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: u128) -> (r: u128)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
+    }
+
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
@@ -9016,6 +9034,23 @@ impl u16 {
         0u16
     }
 
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: u16) -> (r: u16)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
+    }
+
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
@@ -10074,6 +10109,23 @@ impl u32 {
 
     pub fn saturating_neg(self) -> (r: u32) gives(@(r === 0)) {
         0u32
+    }
+
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: u32) -> (r: u32)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
     }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
@@ -11136,6 +11188,23 @@ impl u64 {
 
     pub fn saturating_neg(self) -> (r: u64) gives(@(r === 0)) {
         0u64
+    }
+
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: u64) -> (r: u64)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
     }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
@@ -12258,6 +12327,23 @@ impl u8 {
         0u8
     }
 
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: u8) -> (r: u8)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
+    }
+
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
@@ -13308,6 +13394,23 @@ impl usize {
 
     pub fn saturating_neg(self) -> (r: usize) gives(@(r === 0)) {
         0usize
+    }
+
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: usize) -> (r: usize)
+        needs(@(self < 2 * m))
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
     }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,

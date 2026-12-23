@@ -50,6 +50,7 @@ Zero-sized values consume no storage or ABI payload; effects still execute.
 Lowering passes what core proved on to LLVM, and never searches for a proof:
 
 - An operation or conversion proved in range carries `nuw`, `nsw` or `nneg`.
+- A loaded `bool` is 0 or 1.
 - A borrowed parameter is `noalias` and `dereferenceable`, and `readonly` for
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
@@ -59,6 +60,9 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   This needs LLVM 23: LLVM 19 accepts only a constant size there.
   LLVM 23 uses it only where it cannot see how the slice was cut out of a
   larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.
+- A parameter that `needs` compares with a number, as in `0 < n && n <= 4096`,
+  carries a `range`. Erasure reads the numbers off the signature
+  (`Param::limits`), so other facts about a parameter are not passed on.
 - An `absurd` statement is `unreachable`. A match checks its tag apart from
   choosing an arm, so that an impossible arm leaves no test behind. A tag that
   names no variant still aborts.
