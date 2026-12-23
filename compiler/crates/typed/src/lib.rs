@@ -923,17 +923,6 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// Compiler-selected lending. The key and its capability
-    /// are distinct locals even when the key has no source name.
-    Lend {
-        #[serde(default)]
-        exclusive: bool,
-        place: Box<Expr>,
-        key: LocalId,
-        pin: LocalId,
-        reference: LocalId,
-        body: Block,
-    },
     /// `try { body }` (`ops.try.block`): the body runs once; its tail is
     /// already the carrier's `Try::from_output` of the written tail, and
     /// each `?` that fails inside leaves to it as a `break` with `label`,
@@ -947,12 +936,14 @@ pub enum ExprKind {
     /// which the `gives` of `Try::branch` proves of the branch it returned,
     /// read where that branch is known to be `Continue(x)`.
     Continued(LocalId),
-    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several,
+    /// each a place entered as a scope (`std::lifetime::Scope`, the
+    /// language item `scope`); a tuple of them is entered part by part,
+    /// left to right, and exited right to left (`gen.scope.tuple`). `P`
+    /// binds what is inside: the one head's, or the tuple of each head's.
     Using {
-        key: Option<Pat>,
-        heads: Vec<Expr>,
+        heads: Vec<UsingHead>,
         pat: Option<Pat>,
-        scope: ImplRef,
         body: Block,
     },
     Break {
@@ -1184,6 +1175,29 @@ pub enum Stmt {
         to: Box<Expr>,
         proof: Option<Box<Expr>>,
     },
+}
+
+/// One place a `using` block enters (`ExprKind::Using`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingHead {
+    /// The place: a written `&p` or `&mut p` stands for `p`.
+    pub place: Expr,
+    /// The scope is entered by `&mut`, as `std::lifetime::ScopeMut`, not
+    /// by `&`, as `Scope` (`ops.using.exclusive`).
+    #[serde(default)]
+    pub exclusive: bool,
+    /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
+    /// at its key (`ops.using.head`).
+    pub inside: TyId,
+    /// What is held while inside: `<S as Scope>::Held<k>` at its key
+    /// (`ops.using.deed`).
+    pub held: TyId,
+    /// The local that is the scope's key: named by `using<k>`, or by a
+    /// type that mentions it (`ops.using.key`).
+    pub key: LocalId,
+    /// The local that is what is held while inside, which calls in the body
+    /// that need it are passed (`ops.using.deed`).
+    pub pin: LocalId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
