@@ -127,7 +127,9 @@ While a place is open, each initialized field may be used on its own.
 
 r[values.open.assign]
 Assigning to a moved-out field initializes it. Assigning to an initialized
-field drops the old value first; that is an error if the old value is linear.
+field puts the new value in its place and then drops the old one, as every
+assignment does ([mach.assign](82-proposed-machine-model.md)); that is an
+error if the old value is linear.
 
 r[values.open.close]
 Using a place as a whole closes it: passing it, borrowing it, calling a

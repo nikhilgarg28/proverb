@@ -441,8 +441,8 @@ D; J; G1[p -> t]; L1 |- s : R
 D; J; G; L |- p := r; s : R
 ```
 
-Assignment never drops. Elaboration writes the drop of an old value before
-it.
+Assignment never drops. Elaboration takes the old value out of `p` before
+the write and drops it after ([mach.assign](82-proposed-machine-model.md)).
 
 r[core.check.unpack]
 
@@ -626,10 +626,13 @@ place `p` may meet are forgotten ([core.check.case](13-core.md)). It never
 drops: the old value, with everything `Held<T>` lists of it, is the result,
 owned by the target of the `:=` ([core.ctx.own](13-core.md)).
 
-Elaboration writes a place this way, and only this way, when the place is
-not a local or a field path of one: an element, a place under an element,
-and a payload. A local or a field path of one is moved out and assigned as
-before ([core.check.assign](13-core.md)).
+Elaboration writes a place that holds a value this way, and drops the old
+value it yields afterwards ([mach.assign](82-proposed-machine-model.md)).
+An element, a place under an element and a payload are written in no other
+way. A local or a field path of one is assigned with `:=`
+([core.check.assign](13-core.md)) when it is moved-out, when its old value
+is plain and so has no drop, or when some of its fields are moved out: the
+fields still in it are then moved to temporaries first.
 
 ```
 o has type T' and value t under G, L, leaving G1, L1     T' converts to T
