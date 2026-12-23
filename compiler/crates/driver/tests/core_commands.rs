@@ -386,3 +386,52 @@ fn main() -> u32 { 0 }
     writes_and_drops(body("main::field"), &place, &mut order);
     assert_eq!(order, ["write", "drop main::Seal"]);
 }
+
+/// A pattern that only copies fields leaves the value whole, at every
+/// depth, so its own `drop` still runs where it ends (`values.open.owned`).
+#[test]
+fn a_pattern_that_only_copies_keeps_the_drop() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Doc { seal: Seal, n: u32 }
+struct Desk { doc: Doc, n: u32 }
+impl Drop for Desk {
+    fn drop(&mut self) { }
+}
+
+fn flat(s: Seal) -> u32 { let Seal { n, .. } = s; n }
+
+fn deep(k: Desk) -> u32 {
+    let Desk { doc: Doc { seal: Seal { n, .. }, .. }, .. } = k;
+    n
+}
+
+fn overwritten(k: Desk, new: Desk) -> u32 {
+    let mut k = k;
+    let Desk { doc: Doc { seal: Seal { n, .. }, .. }, .. } = k;
+    k = new;
+    n
+}
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let drops = |name: &str| {
+        let body = &bodies.iter().find(|b| b[0] == json!(name)).unwrap()[1];
+        let mut order = Vec::new();
+        writes_and_drops(body, &Value::Null, &mut order);
+        order
+    };
+    assert_eq!(drops("main::flat"), ["drop main::Seal"]);
+    assert_eq!(drops("main::deep"), ["drop main::Desk"]);
+    assert_eq!(
+        drops("main::overwritten"),
+        ["drop main::Desk", "drop main::Desk"]
+    );
+}
