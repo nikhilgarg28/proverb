@@ -1010,6 +1010,24 @@ impl Kernel {
             }
         }
     }
+    /// `e` as `n` units of `Nat.succ` over `t`, or over `0` for `None`: a
+    /// numeral, or [`Self::offset`].
+    fn units(&self, e: Id) -> (Option<Id>, BigUint) {
+        match self.node(e) {
+            Node::Nat(n) => (None, (*n).clone()),
+            _ => {
+                let (t, n) = self.offset(e);
+                (Some(t), n)
+            }
+        }
+    }
+    /// `n` units over `t`, as [`Self::units`] reads them.
+    fn over(&mut self, t: Option<Id>, n: BigUint) -> Id {
+        match t {
+            Some(t) => self.add_numeral(t, n),
+            None => self.mk_nat(n),
+        }
+    }
     /// `e` as `t - n` for a numeral `n`, as written: through `Nat.pred` and
     /// `Nat.sub` of a numeral.
     fn pred_offset(&self, mut e: Id) -> (Id, BigUint) {
@@ -1207,7 +1225,16 @@ impl Kernel {
                 (Some(None), Some(None)) => return bool_(self, true),
                 (Some(None), Some(Some(_))) => return bool_(self, false),
                 (Some(Some(_)), Some(None)) => return bool_(self, false),
-                (Some(Some(x)), Some(Some(y))) => return Ok(Some(self.apps(head, &[x, y]))),
+                (Some(Some(_)), Some(Some(_))) => {
+                    // The last equation once for each unit both sides have,
+                    // in one step: a bound can be any machine integer.
+                    let (t, j) = self.units(a);
+                    let (u, k) = self.units(b);
+                    let m = (&j).min(&k).clone();
+                    let a = self.over(t, j - &m);
+                    let b = self.over(u, k - &m);
+                    return Ok(Some(self.apps(head, &[a, b])));
+                }
                 _ => {}
             }
         }
@@ -2900,6 +2927,42 @@ mod quotient_tests {
             .input(&add(add(x, big("18446744073709551615")), big("1")))
             .unwrap();
         assert!(k.equal(&mut context, one, other).unwrap());
+    }
+
+    /// `x + 2^64` against a numeral or `y + 2^64`: every unit both sides
+    /// have goes at once, and what is left is compared as before.
+    #[test]
+    fn comparing_an_open_sum_with_a_large_bound_takes_one_step() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let width = BigUint::one() << 64usize;
+        let zero = k.mk_nat(BigUint::zero());
+        let one = k.mk_nat(BigUint::one());
+        let bound = k.mk_nat(width.clone());
+        let above = k.mk_nat(&width + BigUint::one());
+        let sum = k.add_numeral(x, width.clone());
+        let other = k.add_numeral(y, width);
+        let (yes, no) = (k.constant("Bool.true"), k.constant("Bool.false"));
+        for (name, a, b, want) in [
+            ("Nat.ble", bound, sum, Ok(yes)),
+            ("Nat.ble", above, sum, Err((one, x))),
+            ("Nat.ble", sum, bound, Err((x, zero))),
+            ("Nat.ble", sum, other, Err((x, y))),
+            ("Nat.beq", sum, bound, Err((x, zero))),
+            ("Nat.beq", above, sum, Err((one, x))),
+            ("Nat.beq", one, sum, Ok(no)),
+        ] {
+            let head = k.constant(name);
+            let e = k.apps(head, &[a, b]);
+            let got = k.whnf(&mut context, e).unwrap();
+            let want = want.unwrap_or_else(|(a, b)| k.apps(head, &[a, b]));
+            assert!(got == want, "{name}");
+        }
     }
 
     #[test]
