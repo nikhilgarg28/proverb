@@ -1,0 +1,63 @@
+//~ question: Does a try block that is the function's result prove its guarantee at each `?` and at its end?
+//~ spec: ops.try.block, ops.try.join, ops.try.fact
+
+struct Slot { n: u32, m: u32 }
+
+fn same(i: Option<u32>) -> (o: Option<u32>) gives(@(o === i)) {
+    try { i? }
+}
+
+fn returned(i: Result<u32, u32>) -> (r: Result<u32, u32>) gives(@(r === i)) {
+    if matches!(i, Ok(3)) {
+        return try { i? };
+    }
+    let r: Result<u32, u32> = try {
+        let x = i?;
+        x
+    };
+    r
+}
+
+// The value before the block is known where a `?` leaves it.
+fn stored(s: &mut Slot, i: Option<u32>) -> (o: Option<u32>)
+    gives(
+        @(o === i),
+        @(match model!(i) {
+            Some(x) => model!(final!(s)).n === x,
+            None => model!(final!(s)).n === 9,
+        }),
+    )
+{
+    s.n = 9;
+    try {
+        let x = i?;
+        s.n = x;
+        x
+    }
+}
+
+// A borrow bound outside the block is released at each of its exits.
+fn through(s: &mut Slot, i: Option<u32>) -> (o: Option<u32>)
+    gives(@(match model!(o) { Some(x) => model!(final!(s)).m === x, None => i === None }))
+{
+    let q = &mut s.m;
+    try {
+        let x = i?;
+        q = x;
+        x
+    }
+}
+
+fn get(k: u32) -> Option<u32> { if k == 0 { None } else { Some(k) } }
+
+fn f(k: u32) -> u32 {
+    let mut s = Slot { n: 1, m: 2 };
+    let a = stored(&mut s, get(k));
+    let b = through(&mut s, same(get(k)));
+    let c = match returned(if k == 0 { Err(7) } else { Ok(k) }) { Ok(x) => x, Err(e) => e };
+    if a == b && s.n < 100 && s.m < 100 && c < 100 { s.n * 10000 + s.m * 100 + c } else { 1 }
+}
+
+//~ run: f(0) => 90207
+//~ run: f(3) => 30303
+//~ run: f(42) => 424242
