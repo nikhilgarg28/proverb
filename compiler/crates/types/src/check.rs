@@ -6481,12 +6481,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `abort!()` calls std's `abort`, whose `needs` is the
             // caller's `&Abort` (`ops.abort`)
             K::AbortExpr => {
-                if let Some(id) = self.cx.reader.std().lang_item("abort")
-                    && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
-                {
-                    self.calls.push((n.index(), fid, Vec::new()));
-                }
+                self.calls_abort(n);
                 self.never()
+            }
+            // `assert!(c)` is `if c {} else { abort!() }`, so what follows
+            // knows what the condition came to (`builtin.assert`)
+            K::AssertExpr if !self.logic && exprs(n).len() == 1 => {
+                let why = Reason::Said("the condition of `assert!` is a `bool`");
+                let cexp = Exp {
+                    ty: self.bool(),
+                    why: self.why(n.span(), why),
+                };
+                self.check(exprs(n)[0], Some(&cexp));
+                self.calls_abort(n);
+                self.unit()
             }
             K::ReturnExpr => {
                 let f = self.sig;
@@ -12202,6 +12210,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("bind the value first: `let v = e;`, then name `let p = v`"),
             );
+        }
+    }
+
+    /// Record that `n` calls std's `abort`.
+    fn calls_abort(&mut self, n: Node<'r>) {
+        if let Some(id) = self.cx.reader.std().lang_item("abort")
+            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+        {
+            self.calls.push((n.index(), fid, Vec::new()));
         }
     }
 
