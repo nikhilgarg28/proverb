@@ -1118,7 +1118,8 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let total: @(m + k === n) = _;
         let b: Loc = a.byte(k);
         let next: @(b === a.byte(k)) = _;
-        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }) = following(a, b, k, next);
+        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }) =
+            following(a, b, k, next);
         let x = fill(a.addr(), k, al, Carve::Raw);
         let y = fill(b.addr(), m, al, Carve::Raw);
         let whole: @(fill(a.addr(), n, al, Carve::Raw) === <HeapStake as Charter>::join(x, y)) =
@@ -1145,7 +1146,8 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let Bytes { al: other, power: _power, from: _from, claim: second } = r;
         let link: @(from === l0.from && al === l0.al) = _;
         let next: @(b === a.byte(n)) = _;
-        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }) = following(a, b, n, next);
+        let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }) =
+            following(a, b, n, next);
         let k: Nat = n + m;
         let (both, is, whole) = Holding::join(first, second);
         let ok = join_exchange(both, a, b, n, m, al, other, at, _, _, is);
@@ -1341,10 +1343,7 @@ logic fn fill_cut(
         fill(b.addr(), m, al, Carve::Raw),
     )
         => hjoin(fill(a.addr(), k, al, Carve::Raw), fill(b.addr(), m, al, Carve::Raw))
-        by HeapStake::join_is(
-            fill(a.addr(), k, al, Carve::Raw),
-            fill(b.addr(), m, al, Carve::Raw),
-        );
+        by HeapStake::join_is(fill(a.addr(), k, al, Carve::Raw), fill(b.addr(), m, al, Carve::Raw));
     stake_sym(fill_split(a.addr(), b.addr(), k, m, al, Carve::Raw, at, left, right))
 }
 
@@ -1365,11 +1364,15 @@ logic fn fills_agree(
     let y = fill(b, m, other, Carve::Raw);
     let books: @(hbooks(v, hjoin(hjoin(x, y), rest))) = h;
     let first: @(hbooks(v, hjoin(x, hjoin(y, rest)))) = {
-        rewrite hjoin(x, hjoin(y, rest)) => hjoin(hjoin(x, y), rest) by stake_sym(hassoc(x, y, rest));
+        rewrite hjoin(x, hjoin(y, rest))
+            => hjoin(hjoin(x, y), rest)
+            by stake_sym(hassoc(x, y, rest));
         books
     };
     let second: @(hbooks(v, hjoin(y, hjoin(x, rest)))) = {
-        rewrite hjoin(y, hjoin(x, rest)) => hjoin(hjoin(y, x), rest) by stake_sym(hassoc(y, x, rest));
+        rewrite hjoin(y, hjoin(x, rest))
+            => hjoin(hjoin(y, x), rest)
+            by stake_sym(hassoc(y, x, rest));
         rewrite hjoin(y, x) => hjoin(x, y) by hcomm(y, x);
         books
     };
@@ -1415,7 +1418,8 @@ logic fn join_exchange(
         fill(a.addr(), n + m, al, Carve::Raw),
         |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(x, y), rest)))| {
             let books: @(hbooks(v, hjoin(hjoin(x, y), rest))) = h;
-            let same: @(other === al) = fills_agree(v, a.addr(), b.addr(), n, m, al, other, rest, here, books);
+            let same: @(other === al) =
+                fills_agree(v, a.addr(), b.addr(), n, m, al, other, rest, here, books);
             rewrite fill(a.addr(), n + m, al, Carve::Raw)
                 => hjoin(x, fill(b.addr(), m, al, Carve::Raw))
                 by stake_sym(fill_split(a.addr(), b.addr(), n, m, al, Carve::Raw, at, left, right));
@@ -2753,6 +2757,33 @@ fn give_back<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
     };
     let f = release(born, whole) # (born_as, clean);
     (al, owner, f)
+}
+
+impl Heap {
+    fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> (
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    )
+        needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(ticket.direct() && ticket.issuer() === from && ticket.align() === al),
+            @(b.align() === al && b.origin() === from),
+        )
+    {
+        let (b, ticket) = take_in(f, 1) # (power);
+        (b, ticket)
+    }
+
+    fn release<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
+        al: Nat,
+        from: AllocId,
+        f: Fresh<a, n, al, from>,
+    )
+        needs(@(ticket.direct() && ticket.align() === b.align()))
+        gives(@(al === ticket.align() && from === ticket.issuer()))
+    {
+        give_back(b, ticket)
+    }
 }
 
 logic fn as_alignment(n: Nat) -> Nat {

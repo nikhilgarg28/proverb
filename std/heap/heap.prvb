@@ -682,6 +682,34 @@ pub fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a
     gives(@(g.slots() === List::Cons(c.slot(), List::Nil)));
 
 // ---------------------------------------------------------------------
+// Whole blocks, taken in and given back
+// ---------------------------------------------------------------------
+
+impl Heap {
+    // Takes in a fresh block from the allocator `from`: its bytes, and the
+    // right to give the block back.
+    pub fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> (
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    )
+        needs(&Heap, power: @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(ticket.direct() && ticket.issuer() === from && ticket.align() === al),
+            @(b.align() === al && b.origin() === from),
+        );
+
+    // Gives a block back, with all of its bytes, to the allocator that the
+    // receipt names.
+    pub fn release<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
+        al: Nat,
+        from: AllocId,
+        f: Fresh<a, n, al, from>,
+    )
+        needs(@(ticket.direct() && ticket.align() === b.align()))
+        gives(@(al === ticket.align() && from === ticket.issuer()));
+}
+
+// ---------------------------------------------------------------------
 // Zero-sized cells
 // ---------------------------------------------------------------------
 

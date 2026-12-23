@@ -2,6 +2,29 @@
 
 use std::heap::{system_alloc, system_free};
 
+impl<a: Loc, n: Nat> Raw<a, n> {
+    fn adopt<al: Nat, from: AllocId>(p: Ptr<u8>) -> (raw: Raw<a, n>)
+        needs(&Heap, f: Fresh<a, n, al, from>, @(is_pow2(al)), @(p.loc() === a && n > 0))
+        gives(
+            @(raw.ticket.direct() && raw.ticket.issuer() === from),
+            @(raw.bytes.align() === al && raw.bytes.origin() === from),
+        )
+    {
+        let (bytes, ticket) = Heap::adopt(p, f);
+        Raw { ptr: p, at: _, bytes, ticket, paired: _ }
+    }
+
+    fn release(self) -> (al: Nat, from: AllocId, p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(@(self.ticket.direct()))
+        gives(@(p.loc() === a), @(al === self.bytes.align() && from === self.ticket.issuer()))
+    {
+        let r0 = snap!(self);
+        let Raw { ptr, at, bytes, ticket, paired } = self;
+        let (al, from, f) = Heap::release(bytes, ticket);
+        (al, from, ptr, f)
+    }
+}
+
 impl Fungible for System {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
