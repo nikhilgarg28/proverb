@@ -19,6 +19,10 @@ trusted declaration gives a `Fresh` block, a Corp adopts it, and `Box` and
 | D2 | `Allocator` methods keep `&mut self`, or move to `&self` | Keep `&mut self`: the first version has no interior mutability; `&self` needs the RFC that adds it |
 | D3 | Containers store their allocator, or take it through `needs` at each call | **Decided 2026-12-19:** one `Box`/`Vec` storing no allocator; allocating calls and `Drop` take `needs(&mut A)`; allocators are `Fungible` (arenas branded by their ledger asset); `Global` is ambient |
 | D5 | RFC 0082's Q4, the range permission `Vec` needs: `Grants<T, a, n, f>` with `Seq` state, a ghost sequence of single `Grant`s, or `Bytes` ranges only | `Grants`: one Share per range, so `Vec`'s proofs are per range; `Bytes::split_at` serves arenas with the same rules |
+| D6 | What `Fungible` promises | **Decided 2026-12-23:** two values held at once are equal, `fn same(a: &Self, b: &Self)` |
+| D7 | Who may call `adopt` and `release` | **Decided 2026-12-23:** any module; each is declared once in foundation, for every Corp |
+| D8 | How a function lends its stack to an allocator | **Decided 2026-12-23:** by a `using` block over `StackBlock` |
+| D9 | Where an arena gets its later pages | From `Global` only, because `Allocator::alloc` has one contract and an arena cannot add a need to it |
 | D4 | Ambient entries through a derived marker `Ambient`, or a `#[lang]` exception for `Global` only | `Ambient` marker: a general rule, checked at the derive, no special case |
 
 ## Log
@@ -99,3 +103,10 @@ table. Both now separate issuer from origin, require interior byte splits
 and restrict Ambient to fieldless constructs. #359 also checks contiguous
 typed moves and neighbor preservation for indexed writes. The actual
 source bindings and their checked proofs are still outstanding.
+
+### 2026-12-23, PR #331
+Nikhil asked for an allocator whose first page is a stack page and whose
+later pages come from the heap on demand, with stack and static memory
+worked out, and for it to be built as a stress test. The RFC now covers
+stack blocks, static blocks and the arena (`mem.stack-block`,
+`static.mut.block`, `mem.alloc.arena`).

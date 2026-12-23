@@ -1,0 +1,20 @@
+//~ question: May a module adopt a fresh block into a Corp that another module declares?
+//~ spec: corp.adopt
+//~ rfc: 0090
+
+use foundation::corp::{Corp, adopt, clean_on_return, release};
+use foundation::logical::Nat;
+use foundation::mem::Fresh;
+use foundation::typed::Loc;
+use std::alloc::AllocId;
+
+#[attr(Erase)]
+fn cycle<K: Corp, a: Loc, n: Nat, al: Nat, from: AllocId, x: K::Stake>(
+    at: @(x === K::born(a, n, al)), clean: @(clean_on_return<K>(a, x)), f: Fresh<a, n, al, from>)
+    -> Fresh<a, n, al, from>
+{
+    let (born, claim) = adopt<K>(at, f);
+    release<K>(at, clean, born, claim)
+}
+
+fn main() -> u32 { 0 }

@@ -8,6 +8,7 @@ when it is out of date.
 | Decision | Date (UTC) | Rules or area | Aliases |
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
+| [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
 | [An allocator names the Corp that adopts its memory as an associated type, `type Corp: Corp = Heap`; a container's cells are Shares at `A::Corp`, so containers keep one allocator parameter. Built after Heap-only Box and Vec](allocator-names-its-corp.md) | 2026-12-19 19:52Z | `corp.trait`, `mem.containers` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
@@ -194,6 +195,7 @@ when it is out of date.
 | [Search splits cases on enum/struct values (outermost, ≤3 deep); dependent Core `cases` (RFC 0076)](search-splits-cases-on-values.md) (superseded by [Explicit value cases](explicit-value-cases.md) (automatic splitting only)) | 2026-12-13 06:03Z, 09:20Z | search, Core | D74 |
 | [`union Slot<T> { Uninit, Init(T) }`; one cell permission `Grant<T, a, f>` with `slot: Snap<Slot<T>>`; the memset operation is `write_bytes`](slot-union-and-grant.md) | 2026-12-18 04:58Z-06:08Z | `heap.grant`, `mach.model` | D157 |
 | [Decision 10: source prelude unchanged; `use std::logical::pow2;`](source-prelude-unchanged-pow2.md) | 2026-12-15 | ch16 | D94 |
+| [A stack block is lent to an allocator by a `using` block, which may consume its permission if it holds an equal one at every exit](stack-blocks-are-lent-by-using.md) | 2026-12-23 07:10Z | `mem.stack-block`, `ops.using.deed` | — |
 | [An implementation's stake is bounded by the compiler-computed `stakes<C>`: the `C`-Shares a type owns, never counting a `Snap`, logical or proof field](stakes-bound-implementation.md) | 2026-12-18 20:39Z | `corp.trait`, `place.trait` | D166 |
 | [Std checked once at compiler build (rlib-style), never per user build](std-checked-once-at-compiler-build.md) | 2026-12-10 16:41Z | build | D50 |
 | [Std items marked by a language attribute; attributes a closed table](std-items-marked-by-language-attribute.md) | 2026-12-08 | std, resolve | D8 |

@@ -7,30 +7,46 @@ built, `env.birth` (chapter 82) and chapter 9's `mem.alloc.trait`,
 `mem.alloc.sys` and `mem.containers` keep their current text.
 
 r[env.fresh]
-`foundation::mem::Fresh<a>` is the right to a live block at `a` that no
-Corp keeps: its bytes are uninitialized and it has no ghost record. Its
-size, alignment and origin (the allocator it goes back to) are private,
-read through logic accessors. It is sealed and linear. Every live block is
+`foundation::mem::Fresh<a, n, al, from>` is the right to a live block of `n`
+bytes at `a`, aligned to `al`, that no Corp keeps: its bytes are
+uninitialized and it has no ghost record. `from` is the allocator it goes
+back to. It is sealed and linear. Every live block is
 tagged by exactly one Corp or held by exactly one `Fresh`, whose size and
 alignment are the block's. A trusted declaration in any module may give a
-`Fresh` in its results or `gives`, and must state its size, alignment and
-origin there. A trusted declaration may take a `Fresh` by value, and must
-need a fact on its origin. No trusted declaration takes a `&mut Fresh`.
+`Fresh` in its results or `gives`. A trusted declaration may take a `Fresh`
+by value, and its type must then name the origin with a constant. No
+trusted declaration takes a `&mut Fresh`.
+
+r[mem.stack-block]
+`foundation::mem::StackBlock<N, ALIGN>` is `N` uninitialized bytes, aligned
+to `ALIGN`, in the frame of the function that declares it. It implements
+`ScopeMut`. Entering it gives a pointer to the bytes, a new location `a`
+that is the pointer's, and a `Fresh<a, N, ALIGN, STACK>`; leaving it takes
+a `Fresh` of that type. No trusted C declaration takes a `Fresh` whose
+origin is `STACK`. A function whose frame is larger than a page writes to
+each page of it in order before its body runs, so a frame that does not fit
+reaches the guard page.
+
+r[static.mut.block]
+A `static mut` of type `foundation::mem::StaticBlock<N, ALIGN>` declares
+`N` uninitialized bytes aligned to `ALIGN` and takes no space in the program
+file. Its initializer is `StaticBlock::uninit()`. Its `acquire` gives a pointer, its location `a`,
+and a `Fresh<a, N, ALIGN, NAME>`, where `NAME` is the identity of that
+static, or `None` if it was acquired and not released. Its `release` needs
+that `Fresh`.
 
 r[corp.adopt]
-`foundation::corp::adopt<C>(f: Fresh<a>)` tags the block `C`'s and gives a
-sealed linear record `Born<C, a>` of the block's size, alignment and
-origin, and a Share at an asset `c` with a stake `s`, with the fact that
-`c` is `corp_asset<C>()` and `s` is `C::born(a, size, align)`.
-`release<C>` needs that record and a Share whose asset and stake are
-exactly those, and gives back a `Fresh` with the record's size, alignment
-and origin. Release also requires `clean_on_return<C>`. Every view and frame
-accepted with this stake must give a live block of the recorded extent
-and alignment with no records. Release clears byte initialization.
-Both operations are accepted only in the module that implements `Corp`
-for `C`, or a descendant. An adoption is a
-birth into `Mem<C>`, so `adopt` keeps `C`'s books by `born_ok`, and
-`release` by `retire_ok` and `born_live` together with `clean_on_return<C>`.
+`foundation::corp::adopt<K>` takes a `Fresh<a, n, al, from>` and a proof that
+a stake `x` is `K::born(a, n, al)`. It tags the block `K`'s and gives a
+sealed linear record `Born<K, a, n, al, from>` and the Share at
+`corp_asset<K>()` with the stake `x`. `release<K>` takes that record, that
+Share, and a proof of `clean_on_return<K>(a, x)`, and gives the `Fresh`
+back: every view and frame accepted with this stake must give a live block
+of the recorded extent and alignment with no records. Release clears byte
+initialization. Each is declared once, for every Corp, and any module may
+call them. An adoption is a
+birth into `Mem<K>`, so `adopt` keeps `K`'s books by `born_ok`, and
+`release` by `retire_ok` and `born_live` together with `clean_on_return<K>`.
 
 r[heap.bytes]
 `std::heap::Bytes<a, n>` is an interval of uninitialized bytes at
@@ -56,6 +72,13 @@ cannot be freed, split or joined to another interval.
 `size_of<T>() === n` and `align_of<T>()` at most the block's alignment, and
 gives an empty `Grant<T, a, 1>` with a `Spent<a, n>`; `from_grant` takes
 an empty Grant with its matching `Spent` of count one and the same width and gives the `Bytes` back.
+
+r[mem.alloc.arena]
+`std::alloc::Arena<k, a, n>` is an allocator made from a `Raw<a, n>` that its
+caller gives it, its first page. When its current page cannot hold a
+request, it takes another from `Global` that can. A returned allocation is
+not reused. `finish` needs `live() === 0`, no allocation still out; it
+returns every later page to `Global` and gives back the `Raw<a, n>` whole.
 
 r[fn.contract.ambient]
 `foundation::marker::Ambient` is derived, and the derive is accepted only

@@ -1,0 +1,20 @@
+//~ question: Is ending an arena rejected while a box is still in it?
+//~ spec: mem.alloc.arena
+//~ rfc: 0090
+
+use foundation::mem::StackBlock;
+use std::alloc::{Arena, Raw};
+use std::boxed::Box;
+use std::heap::Heap;
+
+fn main() -> u32 needs(Heap) {
+    let mut page = StackBlock<64, 16>::new();
+    using<a> &mut page as p {
+        let (k, mut arena) = Arena::new(Raw::adopt(p));
+        let b: Result<Box<u32, Arena<k, a, 64>>, u32> = Box::try_new_in(7);
+        Raw::release(arena.finish()); //~ error[P0312]: cannot prove
+        0
+    }
+}
+
+//~ if-run: the box would point into a page its owner has taken back

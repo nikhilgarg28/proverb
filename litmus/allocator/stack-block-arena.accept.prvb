@@ -1,0 +1,28 @@
+//~ question: May a stack block be an arena's first page, with later pages from Global, and be whole again when its block ends?
+//~ spec: mem.stack-block, mem.alloc.arena
+//~ rfc: 0090
+
+use foundation::mem::{StackBlock};
+use std::alloc::{Allocator, Arena, Global, Raw};
+use std::heap::Heap;
+use std::vec::Vec;
+
+fn fill<A: Allocator>() -> u32 needs(&Heap, &mut A) {
+    let mut v: Vec<u32, A> = Vec::new();
+    v.push(40);
+    v.push(2);
+    let sum = v[0] + v[1];
+    sum
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut page = StackBlock<64, 16>::new();
+    using<a> &mut page as p {
+        let (k, mut arena) = Arena::new(Raw::adopt(p));
+        let sum = fill<Arena<k, a, 64>>();
+        Raw::release(arena.finish());
+        sum
+    }
+}
+
+//~ run: main() => 42

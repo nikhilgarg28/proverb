@@ -1,0 +1,21 @@
+//~ question: Is a return between adopting a stack block and giving it back rejected?
+//~ spec: mem.stack-block
+//~ rfc: 0090
+
+use foundation::mem::{StackBlock};
+use std::alloc::{Allocator, Arena, Global, Raw};
+use std::heap::Heap;
+
+fn try_it(stop: bool) -> u32 needs(&Heap) {
+    let mut page = StackBlock<64, 16>::new();
+    using<a> &mut page as p {
+        let (k, mut arena) = Arena::new(Raw::adopt(p));
+        if stop { return 1; } //~ error[P0224]: `Fresh<a, 64, 16, STACK>`
+        Raw::release(arena.finish());
+        0
+    }
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the early return would end the frame while the arena holds its bytes

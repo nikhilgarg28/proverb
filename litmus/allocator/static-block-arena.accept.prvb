@@ -1,0 +1,33 @@
+//~ question: May an arena start from a static's memory, and give it back?
+//~ spec: static.mut.block
+//~ rfc: 0090
+
+use foundation::mem::{StaticBlock};
+use std::alloc::{Allocator, Arena, Global, Raw};
+use std::heap::Heap;
+use std::vec::Vec;
+
+static mut POOL: StaticBlock<4096, 4096> = StaticBlock::uninit();
+
+fn fill<A: Allocator>() -> u32 needs(&Heap, &mut A) {
+    let mut v: Vec<u32, A> = Vec::new();
+    v.push(40);
+    v.push(2);
+    let sum = v[0] + v[1];
+    sum
+}
+
+fn main() -> u32 needs(Heap, Globals) {
+    match POOL.acquire() {
+        None => 0,
+        Some((a, p, block)) => {
+            let (k, mut arena) = Arena::new(Raw::adopt(p));
+            let sum = fill<Arena<k, a, 4096>>();
+            Raw::release(arena.finish());
+            POOL.release(p);
+            sum
+        }
+    }
+}
+
+//~ run: main() => 42
