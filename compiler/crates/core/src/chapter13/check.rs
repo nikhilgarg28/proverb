@@ -8071,17 +8071,20 @@ fn check_local(
             },
             Some(&locate),
             || {
-                // Fork the admitted logic once per worker. Its cached
-                // judgments and telescope never leave its own term store.
+                // Fork the admitted logic once per worker. What it caches
+                // never leaves its own term store.
                 let logic = k.worker();
                 move || {
                     let mut kernel = logic();
                     if tracking {
                         kernel.record_signatures();
                     }
-                    let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
                         let job = &jobs[i];
+                        // A body's own terms, most of them its proofs
+                        // unfolded and reduced, go when it is checked, and
+                        // with them what the kernel kept about them.
+                        let mut local = Store::over_sealed(shared.clone());
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.sig, job.body, search)?;
