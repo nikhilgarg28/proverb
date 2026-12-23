@@ -1,0 +1,34 @@
+//~ question: Can a `for` over a range assign a kept binding, as a `while` can?
+//~ spec: logic.kept.loop, ops.for.kept
+
+fn last(xs: &[u32], steps: u32) -> u32 needs(@(xs.len() > 0)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    for _ in 0u32..steps {
+        at = xs.len() - 1;
+        inside = _;
+    }
+    xs[at]
+}
+
+// in a loop inside a loop, on paths that leave or go on early
+fn nested(xs: &[u32], steps: u32) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    for i in 0u32..steps {
+        for j in 0u32..i {
+            if j == 2 { at = 1; inside = _; break; }
+            if j == 1 { continue; }
+            at = 0;
+            inside = _;
+        }
+    }
+    xs[at]
+}
+
+fn main() -> u32 {
+    let xs = [10u32, 42];
+    let none = last(&xs[..], 0) == 10 && nested(&xs[..], 1) == 10;
+    if none && nested(&xs[..], 2) == 10 && nested(&xs[..], 4) == 42 { last(&xs[..], 3) } else { 0 }
+}
+//~ run: main() => 42

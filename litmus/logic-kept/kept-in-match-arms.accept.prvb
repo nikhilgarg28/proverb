@@ -1,0 +1,35 @@
+//~ question: Does a kept binding assigned in the arms of a `match` or an `if let` prove its template after it?
+//~ spec: logic.kept, elab.join, ops.match.if-let
+
+enum Step { Back, Stay, To(usize), Skip(usize) }
+
+fn arms(xs: &[u32], step: Step) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    match step {
+        Step::Back => { at = 0; inside = _; },
+        Step::Stay => {},
+        Step::To(i) if i < 3 => { at = i; inside = _; },
+        Step::To(_) | Step::Skip(_) => { at = 2; inside = _; },
+    }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn no_else(xs: &[u32], to: Option<usize>) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if let Option::Some(i) = to && i < 3 { at = i; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn main() -> u32 {
+    let xs = [10u32, 20, 42];
+    let known = arms(&xs[..], Step::Back) == 10 && arms(&xs[..], Step::Stay) == 20;
+    let given = arms(&xs[..], Step::To(2)) == 42 && arms(&xs[..], Step::To(1)) == 20;
+    let last = arms(&xs[..], Step::To(9)) == 42 && arms(&xs[..], Step::Skip(0)) == 42;
+    let some = no_else(&xs[..], Option::Some(0)) == 10 && no_else(&xs[..], Option::Some(3)) == 20;
+    if known && given && last && some && no_else(&xs[..], Option::None) == 20 { 42 } else { 0 }
+}
+//~ run: main() => 42
