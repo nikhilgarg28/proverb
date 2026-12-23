@@ -3592,6 +3592,45 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The base of the field expression `n`, and the field it names.
+    fn field_step(&self, n: Node<'a>) -> R<(Node<'a>, String)> {
+        let base = n.children().find(|c| !c.is_token()).unwrap();
+        let field = n
+            .children()
+            .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+            .last()
+            .ok_or_else(|| Unsupported::new(n.index(), "a field with no name"))?;
+        Ok((base, field.text(self.text).to_string()))
+    }
+
+    /// `n`, the field `field` of `base`, which is not a place
+    /// (`values.place.fresh`). A path of fields is one read, so what lies on
+    /// the way to the last is not moved out; parentheses end the path.
+    fn fresh_field(&mut self, n: Node<'a>, base: Node<'a>, field: String) -> R<t::ExprKind> {
+        let mut path = vec![field];
+        let mut value = base;
+        while value.kind() == K::FieldExpr {
+            let (base, field) = self.field_step(value)?;
+            path.push(field);
+            value = base;
+        }
+        path.reverse();
+        let copy = self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.is_copy(ty));
+        Ok(t::ExprKind::FreshField {
+            mode: if copy {
+                t::UseMode::Copy
+            } else {
+                t::UseMode::Move
+            },
+            value: Box::new(self.value(value)?),
+            path,
+        })
+    }
+
     /// The checker's bare Proof kind omits the proposition. Follow a
     /// projection through the written tuple type to keep each component's
     /// own proof, including when the tuple is forwarded to another call.
@@ -3830,18 +3869,14 @@ impl<'a> Emit<'a> {
             K::MatchExpr => self.match_expr(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
-                let base = n.children().find(|c| !c.is_token()).unwrap();
-                let field = n
-                    .children()
-                    .filter(|c| matches!(c.kind(), K::Ident | K::Int))
-                    .last()
-                    .ok_or_else(|| Unsupported::new(n.index(), "a field with no name"))?;
-                if !self.place_expr(base) {
-                    return unsupported(n, "a field of a value that is not a place");
-                }
-                t::ExprKind::Field {
-                    base: Box::new(self.expr(base)?),
-                    field: field.text(self.text).to_string(),
+                let (base, field) = self.field_step(n)?;
+                if self.place_expr(base) {
+                    t::ExprKind::Field {
+                        base: Box::new(self.expr(base)?),
+                        field,
+                    }
+                } else {
+                    self.fresh_field(n, base, field)?
                 }
             }
             K::TupleExpr => {
