@@ -10021,6 +10021,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // methods of `[u8]` and of `[u16]` here (`mod.method.clash`).
         let applicable: Vec<_>;
         if methods.len() > 1 {
+            let receiver = self.zonk(receiver);
             applicable = methods
                 .iter()
                 .filter(|(fid, owner)| {

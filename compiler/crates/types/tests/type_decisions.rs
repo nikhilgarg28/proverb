@@ -61,6 +61,7 @@ fn integer_methods_use_declared_signatures() {
 fn slice_methods_are_found_by_their_element() {
     assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u16) }").is_empty());
     assert!(errors("fn f(xs: &[i64]) -> usize { xs.count(-7i64) }").is_empty());
+    assert!(errors("fn f() -> usize { [7i8, 7][..].count(7) }").is_empty());
     assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u8) }").contains("P0200"));
     assert!(errors("fn f(xs: &[bool]) -> usize { xs.count(true) }").contains("P0203"));
     assert!(errors("fn f(xs: &[u32]) -> u64 { xs.wrapping_sum() }").contains("P0203"));
