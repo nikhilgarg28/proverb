@@ -51,7 +51,7 @@ fn below(goal: &[Ty], head: &[Ty]) -> bool {
     sized_below(true, x, h) || (sized_below(false, x, h) && sized_below(true, goal, head))
 }
 
-fn names_assoc(t: &Ty) -> bool {
+pub(super) fn names_assoc(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),

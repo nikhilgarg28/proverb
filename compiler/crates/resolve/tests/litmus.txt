@@ -72,8 +72,8 @@ mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
 mod-std/body-to-come-outside-std.reject.prvb: P0111
 mod-std/impl-on-primitive-outside-std.reject.prvb: P0109
 mod-std/package-named-std.reject.prvb: P0110
-mod-std/pending-std-function.reject.prvb: P0103 pending retain key expose P0110 P0111
-mod-std/reachable-std-functions-compile.reject.prvb: P0103 entry retain key expose P0110 P0111
+mod-std/pending-std-function.reject.prvb: P0103 pending retain expose P0110 P0111
+mod-std/reachable-std-functions-compile.reject.prvb: P0103 entry retain expose P0110 P0111
 mod-std/std-aggregate-selection.reject.prvb: P0103 Envelope
 mod-std/std-inherent-methods-callees.reject.prvb: P0103 Sample
 mod-use/import-keyword.reject.prvb: P0017

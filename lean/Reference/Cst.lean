@@ -76,6 +76,22 @@ tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=
   f.kind n == "StructItem" && f.has n "PermWord"
 
+/-- The type a parenthesized type `(T)` stands for; any other type is
+itself. -/
+partial def unparenthesized (f : SFile) (n : Nat) : Nat :=
+  if f.kind n != "TupleType" || f.has n "Comma" then n else
+  match f.nodes n with
+  | #[only] => if f.kind only == "Param" then n else f.unparenthesized only
+  | _ => n
+
+/-- Whether a parameter's bound can only be a type, never a trait:
+`<S as Scope>::Key`, or a tuple type such as `()`. The parameter is a
+logical value of that type (`types.param.logical`). -/
+def isTypeBound (f : SFile) (bound : Nat) : Bool :=
+  (f.nodes bound).any fun c =>
+    f.kind c == "QualifiedType" ||
+    (f.kind c == "TupleType" && f.kind (f.unparenthesized c) != "PathType")
+
 /-- The text of an element. -/
 def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!

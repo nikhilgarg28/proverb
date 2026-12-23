@@ -2977,6 +2977,44 @@ fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
     );
 }
 
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
 /// A logic function that leaves a proof to the search is admitted after
 /// every definition it names, wherever the name stands: here only inside
 /// the snapshot type of a type argument, as a struct's proof field, alone
@@ -3149,4 +3187,66 @@ fn a_try_block_does_not_leave_the_scope_around_it() {
          }",
         "P0307",
     );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
 }

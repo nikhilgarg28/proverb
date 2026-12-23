@@ -692,7 +692,7 @@ impl<'w> R<'w> {
         let Some(bounds) = p.child(Kind::Bounds) else {
             return true;
         };
-        self.bounds_name_type(bound_paths(bounds))
+        !bounds.children().any(Node::is_type_bound) && self.bounds_name_type(bound_paths(bounds))
     }
 
     /// Whether a parameter with bounds whose paths are `paths` is a type:
@@ -1002,11 +1002,26 @@ impl<'w> R<'w> {
         self.arguments_in(n, &spaces);
     }
 
+    /// Whether `arg` is one name that is a value and no type: the argument
+    /// of a member only types can find (`guard.exit<k>()`), so whether it
+    /// takes a type or a logical value is not known here
+    /// (`types.param.index`).
+    fn names_only_a_value(&self, arg: Node<'w>) -> bool {
+        let [name] = self.segments(arg)[..] else {
+            return false;
+        };
+        let name = self.text(name);
+        self.existing(name, true).is_none() && self.existing(name, false).is_some()
+    }
+
     fn arguments_in(&mut self, n: Node<'w>, spaces: &[bool]) {
         for (i, arg) in n.children().filter(|n| !n.is_token()).enumerate() {
             if arg.kind() == Kind::PathType {
                 let old = self.type_namespace;
-                self.type_namespace = spaces.get(i).copied().unwrap_or(true);
+                self.type_namespace = match spaces.get(i) {
+                    Some(&space) => space,
+                    None => !self.names_only_a_value(arg),
+                };
                 self.path_type(arg);
                 self.type_namespace = old;
             } else {
@@ -4126,7 +4141,11 @@ impl<'w> R<'w> {
             Kind::FieldExpr | Kind::MethodCall => {
                 // the name after the dot is a member: types decide it
                 for c in n.children() {
-                    self.walk(c);
+                    if c.kind() == Kind::GenericArgs {
+                        self.arguments_in(c, &[]);
+                    } else {
+                        self.walk(c);
+                    }
                 }
             }
             _ => self.children(n),

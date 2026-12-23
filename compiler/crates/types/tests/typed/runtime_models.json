@@ -151,6 +151,7 @@
     "runtime_models::step",
     "foundation::logical::Model",
     "runtime_models::R",
+    "std::logical::Model",
     "runtime_models::Opt"
   ],
   "file": 48,
@@ -162,7 +163,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -171,7 +172,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -189,7 +190,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           3
@@ -374,7 +375,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -383,7 +384,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -441,19 +442,9 @@
               "scrutinee": {
                 "node": 181,
                 "ty": 2,
-                "role": "runtime",
+                "role": "term",
                 "kind": {
-                  "use": {
-                    "mode": "move",
-                    "place": {
-                      "node": 181,
-                      "ty": 2,
-                      "role": "term",
-                      "kind": {
-                        "local": 0
-                      }
-                    }
-                  }
+                  "local": 0
                 }
               },
               "arms": [
@@ -487,7 +478,7 @@
                     "role": "runtime",
                     "kind": {
                       "use": {
-                        "mode": "move",
+                        "mode": "copy",
                         "place": {
                           "node": 195,
                           "ty": 3,
@@ -548,7 +539,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           1
         ],
@@ -557,7 +548,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           2
