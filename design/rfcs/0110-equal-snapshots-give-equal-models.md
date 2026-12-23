@@ -67,9 +67,12 @@ every type has exactly one model function, and it is total on snapshots.
   false. For one that does not, such as an integer's, it is true, but the
   search does not know which models those are. (A `bool` is its own model, so
   there the two equations are one.)
-- **No rewriting.** `f(a) === f(b)` is not proved for a logic fn `f`, and
-  `a === c` is not proved through a `b` in between. Both are so for any
-  other equation, and `rewrite` or `congr` is the way to write them.
+- **No rewriting.** The goal is not rewritten with the new equation:
+  `f(a) <= f(b)` is not proved for a logic fn `f`, as from any other
+  equation. `rewrite` is the way to write that.
+- **Nothing on chains and calls.** Whether a hole proves `f(a) === f(b)` from
+  `a === b`, or `a === c` through a `b` in between, is decided for every
+  equation alike by RFC 0104, and this RFC says nothing about it.
 
 ## Rules
 
@@ -116,9 +119,10 @@ facts today, so this measures the cost where the rule is not used.
   `rewrite snap!(a) => snap!(b);`, proves the step today for every type. The
   user has to know that the snapshot and the model are two things, at the
   place where a proof that looks finished fails.
-- **Let the search apply `congr` generally**, for any function. The search
-  would have to choose the function, which makes its cost and its outcome hard
-  to predict. `congr` stays explicit.
+- **Let general steps cover it.** RFC 0104 proposes that a hole proves
+  `f(a) === f(b)` from `a === b`. That does not give this equation: a hole
+  would have to see that a model is a function of the snapshot, and the
+  equation would serve only as a goal, not as a fact.
 
 ## Prior art
 

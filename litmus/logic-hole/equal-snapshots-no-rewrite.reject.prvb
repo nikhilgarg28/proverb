@@ -1,4 +1,4 @@
-//~ question: Does the equation of the models rewrite what is to be proved?
+//~ question: Does the equation of the models rewrite inside what is to be proved?
 //~ spec: logic.hole.fact, logic.rewrite
 //~ rfc: 0110
 
@@ -11,5 +11,5 @@ logic fn weight<T>(_m: ModelOf<T>) -> Nat {
 fn inside<T>(a: &T, b: &T)
     needs(@(snap!(a) === snap!(b)))
 {
-    prove!(weight<T>(a) === weight<T>(b)); //~ error[P0312]: cannot prove
+    prove!(weight<T>(a) <= weight<T>(b)); //~ error[P0312]: cannot prove
 }
