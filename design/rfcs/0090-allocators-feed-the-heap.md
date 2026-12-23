@@ -374,6 +374,7 @@ pub struct Arena<k: Asset<ArenaBook>, a: Loc, n: Nat> {
 
 impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Arena<k, a, n> {
     pub fn new(first: Raw<a, n>) -> (k: Asset<ArenaBook>, arena: Arena<k, a, n>);
+    pub fn is_unused(&self) -> (r: bool) gives(@(r <==> self.live() === 0));   // reads the count
     pub fn finish(self) -> Raw<a, n> needs(&mut Global, @(self.live() === 0));
 }
 impl<k: Asset<ArenaBook>, a: Loc, n: Nat> Allocator for Arena<k, a, n> { logic fn id() -> AllocId { arena_id(k) } .. }
@@ -386,6 +387,11 @@ allocation is a bump of `next`; a return is a decrement of `live`, and no
 memory is used again before the end. `finish` frees the later pages and
 gives the first one back whole, so the caller can end the `using` block it
 came from, release the static, or unmap it.
+
+Code that is generic over `A: Allocator` cannot say what it leaves in an
+arena, because it does not know that `A` is one. Its caller learns that
+nothing is left from `is_unused`, a test of the count at run time, and so
+can prove what `finish` needs.
 
 The arena needs no record at run time of where a page goes back: the first
 page has its own field, and every later one goes to `Global`. Later pages

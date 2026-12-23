@@ -78,7 +78,8 @@ r[mem.alloc.arena]
 `std::alloc::Arena<k, a, n>` is an allocator made from a `Raw<a, n>` that its
 caller gives it, its first page. When its current page cannot hold a
 request, it takes another from `Global` that can. A returned allocation is
-not reused. `finish` needs `live() === 0`, no allocation still out; it
+not reused. `is_unused` tests at run time that no allocation is still out,
+`live() === 0`. `finish` needs that fact; it
 returns every later page to `Global` and gives back the `Raw<a, n>` whole.
 
 r[fn.contract.ambient]

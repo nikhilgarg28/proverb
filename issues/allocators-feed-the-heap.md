@@ -23,6 +23,7 @@ trusted declaration gives a `Fresh` block, a Corp adopts it, and `Box` and
 | D7 | Who may call `adopt` and `release` | **Decided 2026-12-23:** any module; each is declared once in foundation, for every Corp |
 | D8 | How a function lends its stack to an allocator | **Decided 2026-12-23:** by a `using` block over `StackBlock` |
 | D9 | Where an arena gets its later pages | From `Global` only, because `Allocator::alloc` has one contract and an arena cannot add a need to it |
+| D10 | How a caller proves an arena is empty before `finish` | A run-time test, `is_unused`: code generic over `A: Allocator` cannot promise anything about the arena it was given |
 | D4 | Ambient entries through a derived marker `Ambient`, or a `#[lang]` exception for `Global` only | `Ambient` marker: a general rule, checked at the derive, no special case |
 
 ## Log
