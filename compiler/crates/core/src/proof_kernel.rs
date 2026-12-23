@@ -871,6 +871,12 @@ impl Kernel {
         args.reverse();
         (e, args)
     }
+    fn head(&self, mut e: Id) -> Id {
+        while let Node::App(f, _) = self.node(e) {
+            e = f;
+        }
+        e
+    }
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         // Under a `let`, a term that mentions a binder may reduce by
         // unfolding it.
@@ -1130,18 +1136,18 @@ impl Kernel {
             _ => Ok(true),
         }
     }
-    /// `e` as `x * k`, where `x` does not reduce to a numeral and `k` has a
-    /// unit to take off, as written: a numeral other than `0`, or `t + n`.
-    fn open_multiple(&mut self, context: &mut Context, e: Id) -> Result<Option<(Id, Id)>> {
-        let (head, args) = self.spine(e);
-        let (Node::Constant(name, _), [x, k]) = (self.node(head), args.as_slice()) else {
-            return Ok(None);
+    /// The operands of `x * k` are such that `x` does not reduce to a numeral
+    /// and `k` has a unit to take off, as written: a numeral other than `0`,
+    /// or `t + n`.
+    fn open_multiple(&mut self, context: &mut Context, operands: &[Id]) -> Result<bool> {
+        let &[x, k] = operands else {
+            return Ok(false);
         };
-        if name != "Nat.mul" || self.units(*k).1.is_zero() {
-            return Ok(None);
+        if self.units(k).1.is_zero() {
+            return Ok(false);
         }
-        let reduced = self.whnf(context, *x)?;
-        Ok((!matches!(self.node(reduced), Node::Nat(_))).then_some((*x, *k)))
+        let x = self.whnf(context, x)?;
+        Ok(!matches!(self.node(x), Node::Nat(_)))
     }
     /// `e` is `Nat.sub a n` where `a` reduces to neither a numeral nor a
     /// successor.
@@ -1664,15 +1670,6 @@ impl Kernel {
             let b = self.sub_numeral(u, k - &m);
             return self.equal(context, a, b);
         }
-        // `x * j` and `y * k` with units to take off `j` and `k`. The
-        // equation `x * (t + 1) = x * t + x` leaves `x` against `y` for each
-        // unit, and `x` is no numeral that would make the sum compute: the
-        // products are equal only when their operands are.
-        if let Some((x, j)) = self.open_multiple(context, a)?
-            && let Some((y, k)) = self.open_multiple(context, b)?
-        {
-            return Ok(self.equal(context, x, y)? && self.equal(context, j, k)?);
-        }
         // A name bound by a `let` stands for its value: unfold it alone,
         // before reducing the other side.
         for (x, y) in [(a, b), (b, a)] {
@@ -1687,6 +1684,17 @@ impl Kernel {
         // unfolding it (Lean's lazy delta reduction tries this first).
         let (fa, xs) = self.spine(a);
         let (fb, ys) = self.spine(b);
+        // `x * j` and `y * k` with units to take off `j` and `k`. The
+        // equation `x * (t + 1) = x * t + x` leaves `x` against `y` for each
+        // unit, and `x` is no numeral that would make the sum compute: the
+        // products are equal only when their operands are.
+        if fa == fb
+            && matches!(self.node(fa), Node::Constant(name, _) if name == "Nat.mul")
+            && self.open_multiple(context, &xs)?
+            && self.open_multiple(context, &ys)?
+        {
+            return Ok(self.equal(context, xs[0], ys[0])? && self.equal(context, xs[1], ys[1])?);
+        }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fa, a, b), (fb, b, a)] {
                 if matches!(self.node(head), Node::Constant(name, _) if name == "PSigma.fst") {
@@ -1743,8 +1751,7 @@ impl Kernel {
             // so they come last.
             (Node::App(f, x), Node::App(g, y)) => {
                 let (mut first, mut last) = ((*f, *g), (*x, *y));
-                let head = self.spine(a).0;
-                if self.is_recursor(head) {
+                if self.is_recursor(self.head(a)) {
                     std::mem::swap(&mut first, &mut last);
                 }
                 if self.equal(context, first.0, first.1)? && self.equal(context, last.0, last.1)? {
