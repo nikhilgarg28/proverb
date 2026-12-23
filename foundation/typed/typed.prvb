@@ -6,13 +6,12 @@
 // copy-load relation checks the live block's extent and alignment as well
 // as the exact record. The take and store rules still need that migration.
 
-use foundation::logical::{Nat, add_mul, sym, trans, zero_mul};
+use foundation::logical::{Nat, add_mul, succ_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
-use foundation::bytes;
-use foundation::mem::{layout_size, layout_align};
+use foundation::mem::{layout_size, layout_align, layout_count, layout_size_mul};
 
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
@@ -177,12 +176,55 @@ pub logic fn alive(m: Mem, a: Loc) -> bool {
     }
 }
 
-// The raw block guard checks the full extent, the offset and the block's
-// own alignment. The snapshot type carries the layout of the runtime type.
-pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> bool {
-    match live(m.raw, a.addr.blk) {
-        Option::Some(b) => bytes::fits(b, a.addr.off, layout_size<T>(), layout_align<T>()),
-        Option::None => false,
+// Divisibility in the form a caller can prove by supplying a factor.
+// Machine.fits_by_multiples relates both tests to the raw byte guard.
+pub logic fn multiple(n: Nat, a: Nat) -> Prop {
+    !(forall |k: Nat| n !== k * a)
+}
+
+#[decreases(i)]
+logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
+    if decide!(i === 0) {
+        rewrite i => 0 by prove!(i === 0);
+        rewrite 0 * n => 0 by zero_mul(n);
+        rewrite 0 * a => 0 by zero_mul(a);
+        zero_mul(n * a)
+    } else {
+        let k: Nat = i - 1;
+        let e: @(k + 1 === i) = _;
+        let ih: @(k * (n * a) === (k * n) * a) = mul_assoc(k, n, a);
+        let step: @((k + 1) * (n * a) === ((k + 1) * n) * a) = {
+            rewrite (k + 1) * n => k * n + n by succ_mul(k, n);
+            rewrite (k * n + n) * a => k * n * a + n * a by add_mul(k * n, n, a);
+            rewrite (k + 1) * (n * a) => k * (n * a) + n * a by succ_mul(k, n * a);
+            rewrite k * (n * a) => (k * n) * a by ih;
+            _
+        };
+        rewrite k + 1 => i by e;
+        step
+    }
+}
+
+// Every cell of a run starts on an alignment boundary, including
+// distinct zero-sized cells at offset zero.
+pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(multiple(i * layout_size<T>(), layout_align<T>())) {
+    rewrite multiple(i * layout_size<T>(), layout_align<T>()) => unfold!(multiple(i * layout_size<T>(), layout_align<T>()));
+    |h: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>())| {
+        let all: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>()) = h;
+        let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) = all(i * layout_count<T>());
+        let yes: @(i * layout_size<T>() === (i * layout_count<T>()) * layout_align<T>()) = {
+            rewrite layout_size<T>() => layout_count<T>() * layout_align<T>() by layout_size_mul<T>();
+            mul_assoc(i, layout_count<T>(), layout_align<T>())
+        };
+        unreachable(_)
+    }
+}
+
+pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
+    match (m.raw.blocks)(a.addr.blk) {
+        Option::Some(b) => b.live === true && a.addr.off + layout_size<T>() <= b.size
+            && multiple(a.addr.off, layout_align<T>()) && multiple(b.align, layout_align<T>()),
+        Option::None => true === false,
     }
 }
 
@@ -246,11 +288,11 @@ pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem)
 }
 
 pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
-    fits<T>(m, a) === true && observe(m, a, v, true)
+    fits<T>(m, a) && observe(m, a, v, true)
 }
 
 pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, v)))
-    -> @(fits<T>(m, a) === true)
+    -> @(fits<T>(m, a))
 {
     let ok: @(unfold!(load(m, a, v))) = h;
     _

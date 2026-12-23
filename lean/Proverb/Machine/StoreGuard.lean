@@ -22,6 +22,19 @@ theorem storeHits_iff (r : Rec Vs) (size : Nat) :
 theorem typed_fits_iff :
     fits b t a.addr.off ↔ b.toBlock.fits a.addr.off (Vs.size t) (Vs.align t) := Iff.rfl
 
+/-- Foundation expresses divisibility using a negated universal, so the
+caller can provide a factor without evaluating a symbolic remainder. -/
+def multiple (n a : Nat) : Prop := ¬ ∀ k, n ≠ k * a
+
+theorem multiple_iff {n a : Nat} : multiple n a ↔ a ∣ n := by
+  change (¬ ∀ k, n ≠ k * a) ↔ ∃ k, n = a * k
+  simp [Nat.mul_comm a]
+
+theorem fits_by_multiples {off : Nat} :
+    fits b t off ↔ off + Vs.size t ≤ b.size ∧
+      multiple off (Vs.align t) ∧ multiple b.align (Vs.align t) := by
+  rw [fits, multiple_iff, multiple_iff, Nat.dvd_iff_mod_eq_zero (n := off)]
+
 def storeGuard (b : Block Vs) (t : Vs.Ty) (a : Loc) : Prop :=
   b.toBlock.fits a.addr.off (Vs.size t) (Vs.align t) ∧
     ∀ off cell r, b.find off cell = some r → storeHits a (Vs.size t) r → Vs.copyable r.g
