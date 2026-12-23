@@ -1,0 +1,16 @@
+{
+  "question": "Are equal arguments left alone where a proof about one is an argument too?",
+  "spec": [
+    "logic.hole.goal"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn low(i: Nat, h: @(i < 9)) -> Nat { i }\nlogic fn same(i: Nat, j: Nat, a: @(i < 9), b: @(j < 9), e: @(i === j)) -> @(low(i, a) === low(j, b)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

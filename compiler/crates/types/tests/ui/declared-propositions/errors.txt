@@ -1,0 +1,69 @@
+warning[W0003]: `b` is never used
+  --> app/main.prvb:18:26
+   |
+18 |         Between::Through(b) @ (left, right) => _,
+   |                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+18 |         Between::Through(_b) @ (left, right) => _,
+
+error[P0232]: a match on a proof must produce a proof
+  --> app/main.prvb:25:33
+   |
+25 |         Between::Same @ same => a,
+   |                                 ^ this is a `Nat`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+error[P0232]: a match on a proof must produce a proof
+  --> app/main.prvb:26:40
+   |
+26 |         Between::Through(b) @ whole => b,
+   |                                        ^ this is a `Nat`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+error[P0201]: the arm `Between::Through` holds 1 value, and 0 are given
+  --> app/main.prvb:32:19
+   |
+ 5 |     Through(middle: Nat) => { low < middle && middle < high },
+   |     ------- declared here
+...
+32 |     let missing = Between::Through @ one;
+   |                   ^^^^^^^^^^^^^^^^ 0 given
+
+error[P0293]: `Through` has 2 parts, and 3 proofs are given
+  --> app/main.prvb:33:39
+   |
+33 |     let three = Between::Through(b) @ (one, one, one);
+   |                                       ^^^^^^^^^^^^^^^ 3 proofs
+   |
+   = the parts of an arm are what the condition that ends it joins with `&&`
+help: write `@ (..)` with 2 proofs, or `@ h` for the whole condition
+
+warning[W0003]: `m` is never used
+  --> app/main.prvb:36:26
+   |
+36 |         Between::Through(m) @ (x, y, z) => h,
+   |                          ^ unused name
+help: begin the name with `_`, or remove it
+   |
+36 |         Between::Through(_m) @ (x, y, z) => h,
+
+error[P0293]: `Through` has 2 parts, and 3 names are given
+  --> app/main.prvb:36:32
+   |
+36 |         Between::Through(m) @ (x, y, z) => h,
+   |                                ^^^^^^^ 3 names
+   |
+   = the parts of an arm are what the condition that ends it joins with `&&`
+help: write `@ (..)` with 2 names, or `@ h` for the whole condition
+
+error[P0200]: an arm of `Other`, where the proof is of `Between`
+  --> app/main.prvb:43:9
+   |
+43 |         Other::Holds @ zero => _,
+   |         ^^^^^^^^^^^^^^^^^^^ not an arm of `Between`
+

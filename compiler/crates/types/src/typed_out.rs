@@ -27,6 +27,7 @@ use std::collections::HashSet;
 
 mod admission;
 mod logic;
+mod props;
 pub use admission::declaration_errors;
 
 /// The output vector is already a lookup table for small declarations.
@@ -2994,6 +2995,16 @@ impl<'a> Emit<'a> {
             Some(&ty) => ty,
             None => return unsupported(p, "a pattern the compiler could not type"),
         };
+        if self.view.kind(ty) == Kind::Proof
+            && let Some(kind) = self.arm_pattern(p)?
+        {
+            let ty = self.proof_from_callee(p);
+            return Ok(t::Pat {
+                node: t::NodeId(p.index()),
+                ty,
+                kind,
+            });
+        }
         let pat_ty = self.ty(p, ty)?;
         let subs = |p: Node<'a>| -> Vec<Node<'a>> {
             p.children()
@@ -3162,8 +3173,16 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// A pattern binding a proof of type `ty`: a name or `_`.
+    /// A pattern binding a proof of type `ty`: a name or `_`,
+    /// or an arm of its proposition.
     fn proof_pattern(&mut self, p: Node<'a>, ty: t::TyId) -> R<t::Pat> {
+        if let Some(kind) = self.arm_pattern(p)? {
+            return Ok(t::Pat {
+                node: t::NodeId(p.index()),
+                ty,
+                kind,
+            });
+        }
         let kind = match p.kind() {
             K::WildPat => t::PatKind::Wild,
             K::IdentPat => match p.child(K::Ident) {
@@ -4045,6 +4064,7 @@ impl<'a> Emit<'a> {
                 self.direct_call(n, sig, callee, Vec::new())?
             }
             K::AbortExpr => t::ExprKind::Abort,
+            K::AssertExpr => self.assert_form(n)?,
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
@@ -4316,6 +4336,33 @@ impl<'a> Emit<'a> {
             return None;
         }
         Some(self.lit_token(operand, tok, true))
+    }
+
+    /// `assert!(c)` as `if c {} else { abort!() }` (`builtin.assert`).
+    fn assert_form(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let [cond] = crate::check::exprs(n)[..] else {
+            return unsupported(n, "an `assert!` with a message");
+        };
+        let cond = self.value(cond)?;
+        let (sig, callee) = self.callee(n)?;
+        let abort = self.direct_call(n, sig, callee, Vec::new())?;
+        let (unit, never) = (self.intern(t::Ty::Tuple(vec![])), self.intern(t::Ty::Never));
+        Ok(t::ExprKind::If {
+            cond: Box::new(cond),
+            then: t::Block {
+                node: t::NodeId(n.index()),
+                ty: unit,
+                stmts: vec![],
+                tail: None,
+            },
+            els: Some(Box::new(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: never,
+                role: t::Role::Runtime,
+                kind: abort,
+            })),
+            name: None,
+        })
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -5468,6 +5515,12 @@ impl<'a> Emit<'a> {
                     .map(|q| self.model_pattern(q, ties))
                     .collect::<R<Vec<_>>>()?,
             ),
+            t::PatKind::Proof { .. } => {
+                return Err(Unsupported::new(
+                    p.node.0,
+                    "a named arm with a pattern for a proof",
+                ));
+            }
             t::PatKind::Slice { .. } => {
                 return Err(Unsupported::new(
                     p.node.0,
@@ -6650,36 +6703,71 @@ use crate::check::{is_expr, is_pattern};
 ///
 /// `fields` is what checking found in the logical code of a struct's field
 /// types, if it has any.
-/// The typed tree of a declared proposition with no ways to prove it,
-/// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, each at
-/// its type.
-pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+/// The typed tree of a declared proposition (`logic.prop.decl`): its
+/// parameters, each at its type, and the condition of each of its arms.
+///
+/// `body` is what checking found in the arms.
+pub fn emit_prop(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    body: Option<&Body>,
+    item: ItemId,
+) -> R<t::TypedDecl> {
     let it = resolved.world.item(item);
     let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
-    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
-    else {
-        return unsupported(decl, "a proposition with type parameters");
-    };
-    // `prop P(..) { Name(..) => { .. } }`: a proposition with its ways to
-    // prove it
-    if decl.children().any(|c| c.kind() == K::LBrace) {
-        return unsupported(decl, "a proposition with its ways to prove it");
-    }
+    let sig = &sigs.props[&item];
     let empty = Body::default();
-    let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
+    let mut e = Emit::new(
+        resolved,
+        sigs,
+        body.unwrap_or(&empty),
+        &sig.generics,
+        it.file,
+    );
+    e.logic = true;
     let path = e.path(item_path(resolved, sigs, item));
+    if sig.generics.iter().any(|g| g.kind != GenericKind::Type) {
+        return unsupported(decl, "a proposition with a logical parameter in `<..>`");
+    }
+    let (type_params, wheres) = e.type_params(decl, &sig.generics, &sig.bounds, true)?;
+    if !wheres.is_empty() {
+        return unsupported(
+            decl,
+            "a proposition whose `where` bounds are on other types",
+        );
+    }
     let mut params = Vec::new();
-    for (&(name, _), &ty) in names.iter().zip(tys) {
+    for p in &sig.params {
+        let token = e.node(p.decl);
+        let ty = e.ty(token, p.ty)?;
+        if sig.arms.is_some() {
+            e.declare(token, &p.name, ty, false);
+        }
         params.push(t::LogicalParam {
-            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
-            ty: e.ty(name, ty)?,
+            name: p.name.clone(),
+            ty,
             default: None,
             // a proposition is not represented: its parameters only type
             // its arguments
             opaque: false,
         });
     }
-    Ok(e.finish(path, it.file, it.node, t::DeclKind::Prop { params }))
+    let arms = match &sig.arms {
+        Some(arms) => Some(
+            crate::items::written_arms(decl)
+                .zip(arms)
+                .map(|(node, arm)| e.prop_arm(node, arm))
+                .collect::<R<Vec<_>>>()?,
+        ),
+        None => None,
+    };
+    let kind = t::DeclKind::Prop(t::PropDecl {
+        type_params,
+        params,
+        locals: std::mem::take(&mut e.locals),
+        arms,
+    });
+    Ok(e.finish(path, it.file, it.node, kind))
 }
 
 /// An opaque permission, `perm Alive(k: Lifetime);` (`perm.record`
@@ -6687,18 +6775,18 @@ pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
 pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
     let it = resolved.world.item(item);
     let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
-    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
-    else {
-        return unsupported(decl, "a permission with type parameters or fields");
-    };
+    let sig = &sigs.props[&item];
+    if !sig.generics.is_empty() {
+        return unsupported(decl, "a permission with type parameters");
+    }
     let empty = Body::default();
     let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
     let path = e.path(item_path(resolved, sigs, item));
     let mut indices = Vec::new();
-    for (&(name, _), &ty) in names.iter().zip(tys) {
+    for p in &sig.params {
         indices.push(t::LogicalParam {
-            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
-            ty: e.ty(name, ty)?,
+            name: p.name.clone(),
+            ty: e.ty(e.node(p.decl), p.ty)?,
             default: None,
             opaque: false,
         });
@@ -7110,7 +7198,7 @@ impl Header {
             Self::Static(id) => emit_static(resolved, sigs, id),
             Self::Trait(id) => emit_trait(resolved, sigs, id),
             Self::Impl(i) => emit_impl(resolved, sigs, associated, crate::items::ImplId(i as u32)),
-            Self::Prop(id) => emit_prop(resolved, sigs, id),
+            Self::Prop(id) => emit_prop(resolved, sigs, fields, id),
             Self::Perm(id) => emit_perm(resolved, sigs, id),
         }
     }
@@ -7152,7 +7240,7 @@ fn non_functions(
         .into_iter()
         .map(|header| {
             let fields = match header {
-                Header::Adt(id) => checked.structs.get(&id),
+                Header::Adt(id) | Header::Prop(id) => checked.structs.get(&id),
                 _ => None,
             };
             let associated = match header {

@@ -3781,6 +3781,21 @@ def Program.prepareTypes (P : Program) : Chk Program := do
     | none => acc
   return { P with definitions := P.definitions ++ defs }
 
+/-- Whether `d` declares the kernel's own disjunction `Or`, its two
+constructors by position: each arm's name is the source's
+(`logic.prop.or`). -/
+def isDisjunction (d : ProofKernel.Inductive) : Bool :=
+  let prop : ProofKernel.Term := .sort 0
+  let over (body : ProofKernel.Term) : ProofKernel.Term := .pi prop (.pi prop body)
+  -- under `p`, `q` and a proof of the side
+  let side (i : Nat) : ProofKernel.Term :=
+    .pi (.bound i) (.app (.app (.constant "Or" []) (.bound 2)) (.bound 1))
+  match d.ctors with
+  | [left, right] =>
+    d.params == 2 && d.after.isNone && d.type == over prop
+      && left.type == over (side 1) && right.type == over (side 0)
+  | _ => false
+
 /-- Each library declaration bound to a prelude declaration is that
 declaration exactly (`core.check.bound`): an inductive type with the same
 parameters, type, and constructors with their names and types; a trait
@@ -3790,7 +3805,7 @@ readable source, and nothing of it is trusted. -/
 def Program.boundOk (P : Program) : Chk Unit := do
   for (name, b) in P.bound do
     let same : Bool := match b with
-      | .inductive d => match P.inductives.find? (fun (i : ProofKernel.Inductive) => i.name == name) with
+      | .inductive d => if name == "Or" then isDisjunction d else match P.inductives.find? (fun (i : ProofKernel.Inductive) => i.name == name) with
         | some i => (Lean.toJson i).compress == (Lean.toJson d).compress
         | none => false
       | .trait d => match P.traits.find? (fun (t : TraitDecl) => t.name == name) with

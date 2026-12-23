@@ -667,7 +667,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
     let structs = checked
         .structs
         .iter()
-        .map(|(item, body)| (sigs.adts[item].file, body));
+        .map(|(item, body)| (w.item(*item).file, body));
     let associated = sigs
         .impls
         .iter()
