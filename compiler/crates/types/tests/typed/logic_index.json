@@ -5,7 +5,7 @@
     "std::logical::List",
     "std::logical::get"
   ],
-  "file": 36,
+  "file": 38,
   "module": "logic_index",
   "node": 14,
   "tys": [
@@ -306,7 +306,7 @@
     "std::logical::to_nat",
     "std::logical::get"
   ],
-  "file": 36,
+  "file": 38,
   "module": "logic_index",
   "node": 153,
   "tys": [
