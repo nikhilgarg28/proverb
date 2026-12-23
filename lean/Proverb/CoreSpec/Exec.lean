@@ -1379,6 +1379,9 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
         | .loc x => (S.lookup x).all fun l => !l.content.sharedOpenOn rp.path
         | .stat _ => true)
       (err "core.any.exit" "a place of a trait value opened with read access is returned by &mut")
+    -- returning a place is a use of it, so not one against a hold in force
+    need (if ex then canWrite K S rp else canRead K S rp)
+      (err "core.check.hold" "a yielded place is held")
     let (ts, rps, hs) ← yields sig S ps cs
     -- coexisting yielded places, one of them exclusive, are apart
     need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q)
