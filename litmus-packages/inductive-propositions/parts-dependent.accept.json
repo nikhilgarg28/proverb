@@ -10,8 +10,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "logic fn half(n: Nat) -> Nat needs(even: @(n % 2 === 0)) { n / 2 }\n\nprop Halves(n: Nat, k: Nat) {\n    Exact => { (e: n % 2 === 0) && half(n) #(e) === k }\n}\n\nlogic fn halves(n: Nat, k: Nat, e: @(n % 2 === 0), h: @(half(n) #(e) === k)) -> @Halves(n, k) {\n    Halves::Exact @ (e, h)\n}\n\nlogic fn even_of(n: Nat, k: Nat, h: @Halves(n, k)) -> @(n % 2 === 0) {\n    let Halves::Exact @ (e, _) = h;\n    e\n}\n\nfn main() {}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
   }
 }

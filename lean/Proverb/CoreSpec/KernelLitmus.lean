@@ -2850,6 +2850,123 @@ def layoutCases : List TraitCase :=
    case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
    case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
 
+/-! ## Declared propositions (RFC 0070, `core.decl.prop`) -/
+
+/-- Each case declares propositions and definitions over them; `main` does
+nothing. The propositions, as source writes them:
+
+```
+logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }
+
+prop Reachable(from: Nat, to: Nat) {
+    Same => { from === to }
+    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }
+}
+prop Below(x: Nat) { Intro => { forall |y: Nat| y < x ==> Below(y) } }
+prop Never(n: Nat) {}
+```
+-/
+def propCases : List TraitCase :=
+  let nat := Integers.nat
+  let prop := Integers.prop
+  let ap (f : String) (args : List Integers.N) : Integers.N := Integers.ap (.c f) args
+  let eqNat (a b : Integers.N) : Integers.N := Integers.ap (.c "Eq" [1]) [nat, a, b]
+  let v (x : String) : Integers.N := .v x
+  let pis (binders : List (String × Integers.N)) (b : Integers.N) : Integers.N :=
+    binders.foldr (fun (x, A) b => .pi x A b) b
+  let lams (binders : List (String × Integers.N)) (b : Integers.N) : Integers.N :=
+    binders.foldr (fun (x, A) b => .lam x A b) b
+  let declare (name : String) (params : Nat) (type : Integers.N) (ctors : List (String × Integers.N))
+      (after : Option String := none) : ProofKernel.Inductive :=
+    { name, params, type := type.close [], after
+      ctors := ctors.map fun (c, t) => { name := s!"{name}.{c}", type := t.close [] } }
+  let relation := pis [("from", nat), ("to", nat)] prop
+  let step := Integers.defn "step" relation
+    (lams [("a", nat), ("b", nat)] (eqNat (v "b") (Integers.succ (v "a"))))
+  let R (a b : Integers.N) := ap "Reachable" [a, b]
+  let ends := [("from", nat), ("to", nat)]
+  let same := ("Same", pis (ends ++ [("eq", eqNat (v "from") (v "to"))]) (R (v "from") (v "to")))
+  let viaBinders := ends ++ [("middle", nat), ("step", ap "step" [v "from", v "middle"]),
+    ("rest", R (v "middle") (v "to"))]
+  let reachable := declare "Reachable" 0 relation
+    [same, ("Via", pis viaBinders (R (v "from") (v "to")))] (after := "step")
+  let below := declare "Below" 0 (.pi "x" nat prop)
+    [("Intro", pis [("x", nat), ("all", pis [("y", nat), ("lt", ap "Nat.le" [Integers.succ (v "y"), v "x"])]
+      (ap "Below" [v "y"]))] (ap "Below" [v "x"]))]
+  let never := declare "Never" 1 (.pi "n" nat prop) []
+  let equal := declare "Equal" 0 relation
+    [("Refl", pis (ends ++ [("eq", eqNat (v "from") (v "to"))]) (ap "Equal" [v "from", v "to"]))]
+  let case (name : String) (inductives : List ProofKernel.Inductive)
+      (definitions : List ProofKernel.Definition) (expect : String) : TraitCase :=
+    { name, inductives, definitions, sig := { ret := .owned .bool }, body := retBool true, expect }
+  let refl (a : Integers.N) := Integers.ap (.c "Eq.refl" [1]) [nat, a]
+  -- `Reachable(0, 1)`, built with one step
+  let one := Integers.defn "one" (R (.nat 0) (.nat 1))
+    (ap "Reachable.Via" [.nat 0, .nat 1, .nat 1, refl (.nat 1), ap "Reachable.Same" [.nat 1, .nat 1, refl (.nat 1)]])
+  let skipped := Integers.defn "skipped" (R (.nat 0) (.nat 1))
+    (ap "Reachable.Via" [.nat 0, .nat 1, .nat 0, refl (.nat 0), ap "Reachable.Same" [.nat 1, .nat 1, refl (.nat 1)]])
+  -- transitivity, by induction on the first proof
+  let toC (a : String) := R (v a) (v "c")
+  let transType := pis [("a", nat), ("b", nat), ("c", nat), ("ab", R (v "a") (v "b")), ("bc", toC "b")] (toC "a")
+  let trans (via : Integers.N) := Integers.defn "trans" transType
+    (lams [("a", nat), ("b", nat), ("c", nat), ("ab", R (v "a") (v "b"))]
+      (ap "Reachable.rec" [
+        lams (ends ++ [("h", R (v "from") (v "to"))]) (.pi "bc" (toC "to") (toC "from")),
+        lams (ends ++ [("eq", eqNat (v "from") (v "to"))])
+          (Integers.ap (.c "Eq.rec" [0, 1]) [nat, v "from",
+            lams [("x", nat), ("_", eqNat (v "from") (v "x"))] (.pi "bc" (toC "x") (toC "from")),
+            .lam "bc" (toC "from") (v "bc"), v "to", v "eq"]),
+        lams (viaBinders ++ [("ih", .pi "bc" (toC "to") (toC "middle")), ("bc", toC "to")]) via,
+        v "a", v "b", v "ab"]))
+  let viaIh := ap "Reachable.Via" [v "from", v "c", v "middle", v "step", .app (v "ih") (v "bc")]
+  let viaRest := ap "Reachable.Via" [v "from", v "c", v "middle", v "step", v "rest"]
+  -- a self-reference under a function: the hypothesis is one for each `y`
+  let again := Integers.defn "again" (pis [("x", nat), ("h", ap "Below" [v "x"])] (ap "Below" [v "x"]))
+    (.lam "x" nat (ap "Below.rec" [
+      lams [("x", nat), ("h", ap "Below" [v "x"])] (ap "Below" [v "x"]),
+      lams [("x", nat),
+        ("all", pis [("y", nat), ("lt", ap "Nat.le" [Integers.succ (v "y"), v "x"])] (ap "Below" [v "y"])),
+        ("ih", pis [("y", nat), ("lt", ap "Nat.le" [Integers.succ (v "y"), v "x"])] (ap "Below" [v "y"]))]
+        (ap "Below.Intro" [v "x", v "ih"]),
+      v "x"]))
+  let anything := Integers.defn "anything" (pis [("n", nat), ("h", ap "Never" [v "n"])] (.c "False"))
+    (lams [("n", nat), ("h", ap "Never" [v "n"])]
+      (ap "Never.rec" [v "n", .lam "h" (ap "Never" [v "n"]) (.c "False"), v "h"]))
+  -- a value taken out of a proof, with and without a universe for the motive
+  let value (levels : List Nat) := Integers.defn "value"
+    (pis [("a", nat), ("b", nat), ("h", ap "Equal" [v "a", v "b"])] nat)
+    (lams [("a", nat), ("b", nat), ("h", ap "Equal" [v "a", v "b"])]
+      (Integers.ap (.c "Equal.rec" levels) [
+        lams (ends ++ [("h", ap "Equal" [v "from", v "to"])]) nat,
+        lams (ends ++ [("eq", eqNat (v "from") (v "to"))]) (v "from"), v "a", v "b", v "h"]))
+  let symmetric := Integers.defn "symmetric"
+    (pis [("a", nat), ("b", nat), ("h", ap "Equal" [v "a", v "b"])] (eqNat (v "a") (v "b")))
+    (.lam "a" nat (.lam "b" nat (ap "Equal.rec" [
+        lams (ends ++ [("h", ap "Equal" [v "from", v "to"])]) (eqNat (v "from") (v "to")),
+        lams (ends ++ [("eq", eqNat (v "from") (v "to"))]) (v "eq"), v "a", v "b"])))
+  let unary (name : String) (params : Nat) (arm : Integers.N) := declare name params (.pi "n" nat prop)
+    [("Arm", pis [("n", nat), ("h", arm)] (ap name [v "n"]))]
+  let bad := "core.syntax.decls"
+  [case "a recursive relation that uses a definition, and a proof of it" [reachable] [step, one] "ok",
+   case "a step to the wrong state" [reachable] [step, skipped] bad,
+   case "a proof by induction, with an index that changes" [reachable] [step, trans viaIh] "ok",
+   case "an induction that uses the part where its hypothesis is needed" [reachable] [step, trans viaRest] bad,
+   case "a relation admitted before the definition it uses" [{ reachable with after := none }] [step] bad,
+   case "a proposition after a definition that is not there" [{ never with after := "none_such" }] [] bad,
+   case "an index that changes, declared as a parameter" [{ reachable with params := 2 }] [step] bad,
+   case "a self-reference under forall and implication" [below] [again] "ok",
+   case "a self-reference left of an implication"
+     [unary "Bad" 1 (.pi "h" (ap "Bad" [v "n"]) (eqNat (v "n") (v "n")))] [] bad,
+   case "a self-reference inside a disjunction"
+     [unary "Bad" 1 (ap "Or" [eqNat (v "n") (.nat 0), ap "Bad" [v "n"]])] [] bad,
+   case "a self-reference in its own argument"
+     [declare "Bad" 0 (.pi "p" prop prop)
+       [("Arm", pis [("p", prop), ("h", ap "Bad" [ap "Bad" [v "p"]])] (ap "Bad" [v "p"]))]] [] bad,
+   case "a proposition with no arms proves anything" [never] [anything] "ok",
+   case "a proof used to prove a proposition" [equal] [symmetric] "ok",
+   case "a proof used to compute a value" [equal] [value []] bad,
+   case "a proof used to compute a value, at a universe Lean would allow" [equal] [value [1]] bad]
+
 /-- The library's `Charter` bound to the prelude's (`core.check.bound`). -/
 def boundCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
@@ -3088,6 +3205,7 @@ def programs (base : Program) : List (String × Program) :=
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
+  propCases.map (fun t => (s!"declared propositions, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
