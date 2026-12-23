@@ -409,6 +409,9 @@ logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
+logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
+logic-hole/equal-snapshots-no-rewrite.reject.prvb:14 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
