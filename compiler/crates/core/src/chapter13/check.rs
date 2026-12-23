@@ -7214,6 +7214,8 @@ pub struct Session {
     previous: Option<Snapshot>,
     changed: Option<Changes>,
     reused: usize,
+    /// Set when the last check was one of the edited functions alone.
+    placed: Option<Placement>,
 }
 
 /// Erasure inputs changed since the last successful check in this store.
@@ -7259,6 +7261,16 @@ impl RowChanges {
         let named = (positions.iter())
             .filter_map(|&i| Some((i, &new.get(i)?.name)))
             .any(|(i, name)| named(new, i, name) && !named(old, i, name));
+        Self { positions, named }
+    }
+
+    /// One that moved counts as changed at both places, so the caller keeps
+    /// results by leaving each where it was.
+    fn signatures(old: &super::Signatures, new: &super::Signatures) -> Self {
+        let positions = new.changed_positions(old);
+        let named = positions
+            .iter()
+            .any(|&i| i >= old.len() || i < new.len() && old.name(i) != new.name(i));
         Self { positions, named }
     }
 
@@ -7362,15 +7374,10 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         )?;
         let session = &mut self.session;
         // The other bodies are those of the last revision, filled in.
-        if session.work.sparse {
+        if let Some(placed) = session.placed.take() {
             let filled = session.runtime.as_ref().and_then(|b| b.filled.clone());
             let (mut bodies, erased) = filled.expect("the last revision was filled");
-            let changes = session.changed.as_ref().expect("the edits of this one");
-            for name in &changes.bodies {
-                let (_, body) = directory.positions(name).expect("an edited function");
-                let i = body.expect("an edited body");
-                bodies[i] = p.bodies[i].clone();
-            }
+            placed.apply(&mut bodies, &p.bodies);
             p.bodies = bodies;
             p.erased_fns = erased;
         }
@@ -7529,19 +7536,12 @@ impl Snapshot {
         ) {
             return None;
         }
-        // Ordinary signatures and statics are compared by position. One
-        // that moved counts as changed at both places, so the caller keeps
-        // results by leaving each where it was. Every other callable table
-        // is compared above.
-        let (old, new) = (&self.environment.fns, &p.fns);
-        let positions = new.changed_positions(old);
-        let named = positions
-            .iter()
-            .any(|&i| i >= old.len() || i < new.len() && old.name(i) != new.name(i));
+        // Ordinary signatures and statics are compared by position. Every
+        // other callable table is compared above.
         // Logical equations affect admission, conversion and search. The
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
-            signatures: RowChanges { positions, named },
+            signatures: RowChanges::signatures(&self.environment.fns, &p.fns),
             statics: RowChanges::statics(&self.environment.statics, &p.statics),
             definitions: !same_logic,
         })
@@ -7707,30 +7707,11 @@ fn declaration_checks(
         .filter(|(checks, _)| checks.0.get() == Some(&p.inductives))
         .map_or(0, |(_, end)| end);
     for (index, (name, sig, defined)) in k.functions().admission() {
-        if let Some(i) = sig.intrinsic {
-            if !intrinsic_ok(i, sig) {
-                return Err(CoreError::new(
-                    Rule::CheckPrim,
-                    "the signature is not the primitive operation's",
-                )
-                .in_decl(name));
-            }
-            if defined {
-                return Err(
-                    CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
-                        .in_decl(name),
-                );
-            }
-            // These snapshots use only concrete integer widths and
-            // signedness. All other operand types may need client models.
-            if i.proved() {
-                if index < reuse && sig.params.iter().all(|q| matches!(q.1.1, Ty::Int { .. })) {
-                    retained += 1;
-                } else {
-                    prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
-                    checked += 1;
-                }
-            }
+        // These snapshots use only concrete integer widths and
+        // signedness. All other operand types may need client models.
+        let stands = index < reuse && sig.params.iter().all(|q| matches!(q.1.1, Ty::Int { .. }));
+        if primitive_ok(k, st, (name, sig, defined), stands)? {
+            *(if stands { &mut retained } else { &mut checked }) += 1;
         }
     }
     if let Some((checks, _)) = checks {
@@ -7788,26 +7769,65 @@ fn declaration_checks(
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
     // `core.check.logical-results`: the logical results are among the gives
-    for (_, (name, sig, defined)) in k.functions().admission() {
-        if sig.c_abi && defined {
-            check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
-        }
-        if sig.results > sig.gives.len() {
-            return Err(
-                CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
-            );
-        }
+    for (_, row) in k.functions().admission() {
+        results_ok(k, st, row)?;
     }
     for d in &p.statics {
-        let t = const_ty(&d.init)?;
-        if k.norm_ty(st, &t) != k.norm_ty(st, &d.ty) {
-            return Err(
-                CoreError::new(Rule::CheckStatic, "the initializer has another type")
-                    .in_decl(&d.name),
-            );
-        }
+        static_ok(k, st, d)?;
     }
     Ok((retained, checked))
+}
+
+/// A function's name, its signature and whether it has a body.
+type Declared<'a> = (&'a str, &'a FnSig, bool);
+
+/// `core.check.prim`: a primitive operation has its own signature, no body,
+/// and bounds that are proved unless they `stand` already. Return whether it
+/// is one with proved bounds.
+fn primitive_ok(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    (name, sig, defined): Declared<'_>,
+    stand: bool,
+) -> Chk<bool> {
+    let Some(i) = sig.intrinsic else {
+        return Ok(false);
+    };
+    let fail = |detail: &str| Err(CoreError::new(Rule::CheckPrim, detail).in_decl(name));
+    if !intrinsic_ok(i, sig) {
+        return fail("the signature is not the primitive operation's");
+    }
+    if defined {
+        return fail("a primitive operation has a body");
+    }
+    if i.proved() && !stand {
+        prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
+    }
+    Ok(i.proved())
+}
+
+/// What a function takes and gives when C calls it, and that its logical
+/// results are among what it gives (`core.check.logical-results`).
+fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>) -> Chk<()> {
+    if sig.c_abi && defined {
+        check_foreign(k, st, sig).map_err(|e| e.in_decl(name))?;
+    }
+    if sig.results > sig.gives.len() {
+        return Err(
+            CoreError::new(Rule::CheckCall, "more logical results than gives").in_decl(name),
+        );
+    }
+    Ok(())
+}
+
+fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    let t = const_ty(&d.init)?;
+    if k.norm_ty(st, &t) != k.norm_ty(st, &d.ty) {
+        return Err(
+            CoreError::new(Rule::CheckStatic, "the initializer has another type").in_decl(&d.name),
+        );
+    }
+    Ok(())
 }
 
 fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
@@ -7834,20 +7854,21 @@ struct RuntimeBase {
     filled: Option<(super::Bodies, ErasedFns)>,
     directory: std::sync::Arc<super::functions::Directory>,
     client_jobs: usize,
+    named: std::sync::OnceLock<NamedFunctions>,
 }
 
 impl RuntimeBase {
-    /// The statics that changed, if nothing else did but bodies.
-    fn follow(&self, p: &Program) -> Option<RowChanges> {
+    /// Whether nothing but functions and statics differs.
+    fn follow(&self, p: &Program) -> bool {
         // The exhaustive pattern makes adding a Program field without
         // deciding its role a build error.
         macro_rules! same {
             ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, statics: _, $($field),+ } = p;
+                let Program { bodies: _, statics: _, fns: _, $($field),+ } = p;
                 true $(&& $field == &self.program.$field)+
             }};
         }
-        let same = same!(
+        same!(
             pointer_width,
             inductives,
             definitions,
@@ -7855,21 +7876,91 @@ impl RuntimeBase {
             enums,
             traits,
             impls,
-            fns,
             erased_fns,
             bound,
             reserved,
             scope_trait,
             scope_trait_mut,
-        );
-        same.then(|| RowChanges::statics(&self.program.statics, &p.statics))
+        )
+    }
+
+    /// The signature a name had.
+    fn signature(&self, name: &str) -> Option<&FnSig> {
+        let (i, _) = self.directory.positions(name)?;
+        Some(&self.program.fns[i].1)
+    }
+
+    /// Where a name's body was.
+    fn body(&self, name: &str) -> Option<usize> {
+        self.directory.positions(name)?.1
+    }
+}
+
+/// The functions that a declaration names. The checks of that declaration
+/// read their signatures.
+struct NamedFunctions {
+    /// The implementations with this function for a member.
+    impls: crate::intern::FxMap<String, Vec<usize>>,
+    /// Those of a type's `drop` and of a trait's default members.
+    others: crate::intern::FxSet<String>,
+}
+
+impl NamedFunctions {
+    fn of(p: &Program) -> Self {
+        let mut impls = crate::intern::FxMap::<String, Vec<usize>>::default();
+        for (i, d) in p.impls.iter().enumerate() {
+            for (_, function) in &d.members {
+                impls.entry(function.clone()).or_default().push(i);
+            }
+        }
+        let drops = p.structs.iter().filter_map(|d| d.drop.as_ref());
+        let drops = drops.chain(p.enums.iter().filter_map(|d| d.drop.as_ref()));
+        let defaults = p.traits.iter().flat_map(|t| &t.defaults).map(|(_, f)| f);
+        Self {
+            impls,
+            others: drops.chain(defaults).cloned().collect(),
+        }
+    }
+}
+
+/// Where the bodies of a revision come from of which only some were
+/// checked.
+struct Placement {
+    /// The positions of the checked ones.
+    checked: Vec<usize>,
+    /// The new and the last position of each that moved.
+    moved: Vec<(usize, usize)>,
+}
+
+impl Placement {
+    /// Make the last revision's bodies this one's: the checked ones as
+    /// `given`, the others as they are.
+    fn apply(&self, bodies: &mut super::Bodies, given: &super::Bodies) {
+        let moved = self
+            .moved
+            .iter()
+            .map(|&(to, from)| (to, bodies[from].clone()));
+        let moved: Vec<_> = moved.collect();
+        while bodies.len() > given.len() {
+            bodies.swap_remove(bodies.len() - 1);
+        }
+        for i in bodies.len()..given.len() {
+            bodies.push(given[i].clone());
+        }
+        for &i in &self.checked {
+            bodies[i] = given[i].clone();
+        }
+        for (i, body) in moved {
+            bodies[i] = body;
+        }
     }
 }
 
 impl Session {
-    /// Check the edited bodies alone, when nothing else changed that a
-    /// check could read. None leaves the revision to the ordinary check.
-    /// The fills are those of the edited bodies.
+    /// Check the functions alone that an edit touches, and those that read
+    /// one with another signature, when no other declaration changed. None
+    /// leaves the revision to the ordinary check, also to report what is
+    /// wrong with a declaration. The fills are those of the checked bodies.
     fn replace_runtime(
         &mut self,
         st: &mut Store,
@@ -7880,52 +7971,109 @@ impl Session {
     ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
-        // The library prefix has already been checked in this store. Other
-        // logic, signatures and declarations require ordinary replay. The
-        // verified directory maps retained fills to this input.
+        // The library prefix has already been checked in this store.
         let pinned = library?.prefix(st, p)?;
-        if !old.same_store(st) {
+        if !old.same_store(st) || !base.follow(p) {
             return None;
         }
-        let statics = base.follow(p)?;
-        // A static's type stays checked with its place.
-        for &i in &statics.positions {
-            let (before, now) = (base.program.statics.get(i)?, p.statics.get(i)?);
-            if before.ty != now.ty || const_ty(&now.init).ok()? != now.ty {
-                return None;
+        let edits = base.program.bodies.client_changes(&p.bodies)?;
+        if edits.first().is_some_and(|&i| i < pinned.bodies.len()) {
+            return None;
+        }
+        let statics = RowChanges::statics(&base.program.statics, &p.statics);
+        let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
+        let (last, given) = (&base.program.bodies, &p.bodies);
+        let stay = |&i: &usize| {
+            let names = last.get(i).zip(given.get(i));
+            names.is_some_and(|(a, b)| a.0 == b.0)
+        };
+        let directory = if signatures.is_empty() && edits.iter().all(stay) {
+            base.directory.clone()
+        } else {
+            let (rows, bodies) = (&signatures.positions, &edits);
+            let next = base.directory.revise(&base.program, p, rows, bodies)?;
+            std::sync::Arc::new(next)
+        };
+        let body = |name: &str| directory.positions(name)?.1;
+
+        // The bodies to check, by position, with whether they are new.
+        let mut checks = std::collections::BTreeMap::new();
+        let mut placed = Placement {
+            checked: vec![],
+            moved: vec![],
+        };
+        // Functions whose signature, or lack of one, is another.
+        let mut declared = vec![];
+        let mut gone = vec![];
+        for &i in &edits {
+            if let Some((name, _)) = last.get(i)
+                && body(name).is_none()
+            {
+                gone.push(name);
+            }
+            if let Some((name, now)) = given.get(i) {
+                match base.body(name) {
+                    Some(b) if last[b].1 == *now => placed.moved.push((i, b)),
+                    _ => drop(checks.insert(i, true)),
+                }
             }
         }
-        let edits = base.program.bodies.client_changes(&p.bodies)?;
-        let directory = base.directory.clone();
+        for &i in &signatures.positions {
+            if let Some((name, _)) = base.program.fns.get(i)
+                && directory.positions(name).is_none()
+            {
+                declared.push(name);
+            }
+            if let Some((name, sig)) = p.fns.get(i)
+                && base.signature(name) != Some(sig)
+            {
+                declared.push(name);
+                if let Some(b) = body(name) {
+                    checks.entry(b).or_insert(false);
+                }
+            }
+        }
+        if !signatures.is_empty() || !statics.is_empty() {
+            for (name, reads) in &old.reads {
+                if signatures.affects(&reads.signatures) || statics.affects(&reads.statics) {
+                    match body(name) {
+                        Some(b) => drop(checks.entry(b).or_insert(false)),
+                        // an erased function's, which has its own table
+                        None if !gone.contains(&name) => return None,
+                        None => {}
+                    }
+                }
+            }
+        }
+        placed.moved.retain(|(to, _)| !checks.contains_key(to));
+        placed.checked.extend(checks.keys());
+
+        let named = base.named.get_or_init(|| NamedFunctions::of(p));
+        if declared.iter().any(|name| named.others.contains(*name)) {
+            return None;
+        }
+        let members = declared.iter().filter_map(|name| named.impls.get(*name));
+        let impls: std::collections::BTreeSet<_> = members.flatten().collect();
+        let impls: Vec<_> = impls.into_iter().map(|&i| &p.impls[i]).collect();
+
         let added = (base.definitions != p.definitions).then(|| Program {
             definitions: base.definitions.clone(),
             ..p.clone()
         });
         let p = added.as_ref().unwrap_or(p);
         let functions = Functions::retained(p, directory.clone());
-        let mut jobs = Vec::with_capacity(edits.len());
-        let mut names = std::collections::HashSet::new();
-        for &i in &edits {
-            let (name, before) = &base.program.bodies[i];
-            let (next, after) = &p.bodies[i];
-            if name != next
-                || i < pinned.bodies.len()
-                || !super::any::same_admission_inputs(before, after)
-            {
-                return None;
-            }
-            let job = functions.ordinary_job(i);
-            if job.sig.erased {
-                return None;
-            }
-            jobs.push(job);
-            names.insert(name.clone());
-        }
-        if !statics.is_empty()
-            && (old.reads.iter())
-                .any(|(name, reads)| statics.affects(&reads.statics) && !names.contains(name))
-        {
-            return None;
+        let jobs: Vec<_> = (checks.keys())
+            .map(|&i| functions.ordinary_job(i))
+            .collect();
+        let erased = |name: &String| base.signature(name).is_some_and(|sig| sig.erased);
+        let erased = jobs.iter().any(|b| b.sig.erased)
+            || declared.iter().chain(&gone).any(|name| erased(name));
+        if erased {
+            let all: Vec<_> = functions.jobs(Some(pinned)).collect();
+            let all: Vec<_> = (all.iter().filter(|b| b.sig.erased))
+                .map(|b| (b.name, b.body))
+                .collect();
+            erase::erased_acyclic(&p.traits, &p.impls, &all).ok()?;
         }
         let (k, logic) = Kernel::new_over(
             st,
@@ -7937,45 +8085,131 @@ impl Session {
         if !logic.exact || k.admission_error().is_some() {
             return None;
         }
+
+        // What the edit declares has to be right on its own.
+        let new = |(&i, new): (&usize, &bool)| new.then(|| &p.bodies[i]);
+        let rows: std::collections::BTreeSet<_> = (declared.iter().copied())
+            .chain(checks.iter().filter_map(new).map(|b| &b.0))
+            .filter_map(|name| directory.positions(name))
+            .collect();
+        let mut nodes = vec![];
+        for &(i, _) in &rows {
+            super::any::collect(p.fns[i].1.signature_types(), &mut nodes);
+        }
+        for (_, body) in checks.iter().filter_map(new) {
+            super::any::stmt_tys(body, &mut nodes);
+        }
+        let written = statics.positions.iter().filter_map(|&i| p.statics.get(i));
+        super::any::collect(written.clone().map(|d| &d.ty), &mut nodes);
+        if !super::any::prepared(&k, st, &nodes) {
+            return None;
+        }
+        let mut proved = 0;
+        for &(i, body) in &rows {
+            let (name, sig) = &p.fns[i];
+            let row: Declared<'_> = (name, sig, body.is_some());
+            proved += usize::from(primitive_ok(&k, st, row, false).ok()?);
+            check_tuple_signature(&k, st, sig).ok()?;
+            results_ok(&k, st, row).ok()?;
+        }
+        for d in written {
+            static_ok(&k, st, d).ok()?;
+        }
+
         let mut reads = Dependencies::default();
-        // No implementation changed, so none is checked again.
-        let fills = match check_local(st, k, &[], jobs, search, plan, Some(&mut reads)) {
+        let count = jobs.len();
+        let fills = match check_local(st, k, &impls, jobs, search, plan, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
-        for i in &edits {
-            let (name, stmt) = &p.bodies[*i];
-            old.bodies.insert(name.clone(), stmt.clone());
+        let fresh: crate::intern::FxMap<_, _> = fills
+            .iter()
+            .map(|(slot, terms)| (slot.name(p), terms))
+            .collect();
+        let mut names = std::collections::HashSet::new();
+        for (&i, &new) in &checks {
+            let (name, stmt) = &p.bodies[i];
+            let before = old.solutions.remove(name);
+            // A fresh judgment for the same syntax can keep its lowering
+            // when all filled terms are unchanged too.
+            if new || before.as_ref() != fresh.get(name.as_str()).copied() {
+                names.insert(name.clone());
+            }
+            if new {
+                old.bodies.insert(name.clone(), stmt.clone());
+            }
             old.reads.remove(name);
+        }
+        for name in gone {
+            old.bodies.remove(name);
             old.solutions.remove(name);
+            old.reads.remove(name);
+            names.insert(name.clone());
         }
         old.reads.extend(reads);
         for (slot, terms) in &fills {
             old.solutions.insert(slot.name(p).to_owned(), terms.clone());
         }
         old.lineage = st.lineage();
-        self.reused = base.client_jobs - names.len();
-        let previous_statics = statics.previous(|i| base.program.statics.get(i).cloned());
-        if !statics.is_empty() {
-            old.environment.statics = p.statics.clone();
-        }
+        old.defined = directory.defined();
+        old.environment.fns = p.fns.clone();
+        old.environment.statics = p.statics.clone();
+        let client_jobs = base.client_jobs + p.bodies.len() - base.program.bodies.len();
+        self.reused = client_jobs - count;
         self.changed = Some(Changes {
             bodies: names,
-            previous_statics,
-            declarations_reused: true,
-            erased_graph_reused: true,
-            ..Default::default()
+            previous_signatures: signatures.previous(|i| base.program.fns.get(i).cloned()),
+            previous_statics: statics.previous(|i| base.program.statics.get(i).cloned()),
+            declarations_reused: rows.is_empty() && statics.is_empty(),
+            erased_graph_reused: !erased,
         });
         self.work = AdmissionWork {
             sparse: true,
             admission_reused: true,
             definition_reuse: (p.definitions.len() - pinned.definitions.len(), 0),
-            primitive_reuse: (0, 0),
+            primitive_reuse: (0, proved),
         };
+        self.placed = Some(placed);
+        let (bodies, fns, statics) = (p.bodies.clone(), p.fns.clone(), p.statics.clone());
         let base = self.runtime.as_mut().expect("the base of this revision");
-        base.program.bodies = p.bodies.clone();
-        base.program.statics = p.statics.clone();
+        base.program.bodies = bodies;
+        base.program.fns = fns;
+        base.program.statics = statics;
+        base.directory = directory.clone();
+        base.client_jobs = client_jobs;
         Some(Ok((fills, directory)))
+    }
+
+    /// Compare a check of the edited functions with one of the whole program.
+    #[cfg(debug_assertions)]
+    fn assert_replaced(
+        &self,
+        st: &mut Store,
+        p: &Program,
+        search: Option<&dyn Search>,
+        library: Option<&super::kernel::LibraryKernel>,
+        result: &Chk<Indexed>,
+    ) {
+        let whole = check_program_bodies(st, p, search, library, 1.into(), None, None);
+        let (fills, directory, revised) = match (whole, result) {
+            (Ok((fills, whole)), Ok((_, revised))) => (fills, whole, revised),
+            (whole, result) => {
+                let whole = whole.map(drop);
+                assert_eq!(result.as_ref().map(drop), whole.as_ref().map(drop));
+                return;
+            }
+        };
+        revised.assert_same(&directory);
+        let kept = &self
+            .previous
+            .as_ref()
+            .expect("a checked revision")
+            .solutions;
+        assert_eq!(kept.len(), fills.len(), "the filled bodies");
+        for (slot, terms) in fills {
+            let name = slot.name(p);
+            assert_eq!(kept.get(name), Some(&terms), "the proofs in {name}");
+        }
     }
 }
 
@@ -8001,6 +8235,8 @@ fn check_program_bodies(
     if let Some(live) = session.as_deref_mut()
         && let Some(result) = live.replace_runtime(st, p, search, library, plan)
     {
+        #[cfg(debug_assertions)]
+        live.assert_replaced(st, p, search, library, &result);
         return result;
     }
     let BodyIndex {
@@ -8019,6 +8255,7 @@ fn check_program_bodies(
                 filled: None,
                 directory: functions.directory.clone(),
                 client_jobs: bodies.iter().filter(|b| !b.checked).count(),
+                named: Default::default(),
             }
         });
     // Match only after generating the trait-value declarations: a
@@ -8234,6 +8471,7 @@ fn check_program_bodies(
             primitive_reuse,
         };
         session.reused = reused;
+        session.placed = None;
         session.runtime = runtime;
         fills.append(&mut replay);
         return Ok((fills, directory));

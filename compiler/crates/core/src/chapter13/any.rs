@@ -636,16 +636,6 @@ fn rval_tys<'t>(r: &'t RVal, out: &mut Vec<&'t Ty>) {
 }
 
 /// The types a body writes (`stmtTys`).
-/// Use exactly the same type projection as prepare_types. A change
-/// could introduce tuple obligations or new trait-value declarations.
-pub(super) fn same_admission_inputs(a: &Stmt, b: &Stmt) -> bool {
-    let mut before = vec![];
-    let mut after = vec![];
-    stmt_tys(a, &mut before);
-    stmt_tys(b, &mut after);
-    before == after
-}
-
 pub(super) fn stmt_tys<'t>(mut s: &'t Stmt, out: &mut Vec<&'t Ty>) {
     loop {
         s = match s {
@@ -770,6 +760,39 @@ impl BodyTypes {
     }
 }
 
+/// Whether a tuple's proof positions are increasing indices of logical
+/// terms. Another type has none.
+fn proof_positions_ok(t: &Ty) -> bool {
+    let Ty::Tuple { elems, proofs } = t else {
+        return true;
+    };
+    let term = |i: &usize| {
+        let elem = elems.get(*i);
+        matches!(
+            elem,
+            Some(Ty::Logical {
+                ty: LogicalTy::Ty { .. }
+            })
+        )
+    };
+    proofs.windows(2).all(|w| w[0] < w[1]) && proofs.iter().all(term)
+}
+
+/// Whether [`prepare_types`] would accept these types, with `k`'s program
+/// as it is: it has the constant of every trait value type among them.
+pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
+    nodes.iter().all(|t| {
+        let mut known = || {
+            let skeleton = any_skeleton(&k.norm_ty(st, t));
+            skeleton.is_none_or(|(skeleton, _)| {
+                let name = any_const(&skeleton);
+                k.program.definitions.0.iter().any(|d| d.name() == name)
+            })
+        };
+        proof_positions_ok(t) && (!matches!(t, Ty::Any { .. }) || known())
+    })
+}
+
 /// The program with the kernel's constant for each trait value type it
 /// writes (`core.any.kernel`), one per skeleton (`Program.withAnyTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
@@ -803,23 +826,11 @@ pub(super) fn prepare_types<'p>(
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
-    for t in &nodes {
-        if let Ty::Tuple { elems, proofs } = t
-            && (!proofs.windows(2).all(|w| w[0] < w[1])
-                || !proofs.iter().all(|&i| {
-                    matches!(
-                        elems.get(i),
-                        Some(Ty::Logical {
-                            ty: LogicalTy::Ty { .. }
-                        })
-                    )
-                }))
-        {
-            return Err(super::error::CoreError::new(
-                super::error::Rule::TypesTupleDependent,
-                "proof positions must be increasing indices of logical terms",
-            ));
-        }
+    if !nodes.iter().all(|t| proof_positions_ok(t)) {
+        return Err(super::error::CoreError::new(
+            super::error::Rule::TypesTupleDependent,
+            "proof positions must be increasing indices of logical terms",
+        ));
     }
     nodes.retain(|t| matches!(t, Ty::Any { .. }));
     if nodes.is_empty() {

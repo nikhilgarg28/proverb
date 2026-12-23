@@ -4,7 +4,7 @@
 use super::{FnSig, Program, Stmt};
 use crate::intern::FxMap;
 use std::collections::hash_map::Entry;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub(super) struct Function<'p> {
     name: &'p str,
@@ -18,12 +18,63 @@ pub(super) struct Function<'p> {
 /// The index owns positions, never references into a particular program.
 /// It can be used again after the checker proves the same name, signature
 /// and body positions, and the same implementations. Ordinary construction
-/// still validates duplicates.
+/// still validates duplicates, and so does [`Directory::revise`].
 pub struct Directory {
-    names: FxMap<String, usize>,
-    slots: Vec<Option<Slot>>,
+    names: Names,
+    /// Where the body of each ordinary signature is.
+    slots: Vec<Option<usize>>,
+    /// The signature of each ordinary body.
     order: Vec<usize>,
-    scopes: OnceLock<FxMap<String, ScopeMember>>,
+    /// Read from the implementations alone, so revisions share it.
+    scopes: Arc<OnceLock<FxMap<String, ScopeMember>>>,
+}
+
+/// The table and the position of a function's signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Ordinary(usize),
+    Erased(usize),
+}
+
+/// The row of each name. A revision shares the map of the program it came
+/// from, and holds what differs.
+#[derive(Clone, Default)]
+struct Names {
+    first: Arc<FxMap<String, Row>>,
+    later: FxMap<String, Option<Row>>,
+}
+
+impl Names {
+    /// How many differences a revision takes along before they become part
+    /// of the map.
+    const LATER: usize = 512;
+
+    fn get(&self, name: &str) -> Option<Row> {
+        match self.later.get(name) {
+            Some(row) => *row,
+            None => self.first.get(name).copied(),
+        }
+    }
+
+    /// The row that had the name before.
+    fn set(&mut self, name: &str, row: Option<Row>) -> Option<Row> {
+        let old = self.get(name);
+        self.later.insert(name.to_owned(), row);
+        old
+    }
+
+    fn settle(&mut self) {
+        if self.later.len() <= Self::LATER {
+            return;
+        }
+        let first = Arc::make_mut(&mut self.first);
+        for (name, row) in self.later.drain() {
+            match row {
+                Some(row) => first.insert(name, row),
+                None => first.remove(&name),
+            };
+        }
+    }
 }
 
 /// What a function is to the implementations of the scope traits
@@ -68,20 +119,88 @@ impl Directory {
     /// Ordinary slots only. This requires neither a decoded signature
     /// nor a body. Inline erased functions have no ordinary positions.
     pub fn positions(&self, name: &str) -> Option<(usize, Option<usize>)> {
-        let &id = self.names.get(name)?;
-        let body = self.slots.get(id)?.map(|slot| {
-            let Slot::Ordinary(i) = slot else {
-                unreachable!()
+        match self.names.get(name)? {
+            Row::Ordinary(i) => Some((i, self.slots[i])),
+            Row::Erased(_) => None,
+        }
+    }
+
+    pub(super) fn defined(&self) -> Vec<bool> {
+        self.slots.iter().map(Option::is_some).collect()
+    }
+
+    /// The index of `new`, which differs from the program `old` of this one
+    /// in the ordinary signatures and bodies at these positions alone. None
+    /// if two functions or two bodies of `new` have one name, or a body has
+    /// no signature.
+    pub(super) fn revise(
+        &self,
+        old: &Program,
+        new: &Program,
+        signatures: &[usize],
+        bodies: &[usize],
+    ) -> Option<Self> {
+        let (mut names, mut slots) = (self.names.clone(), self.slots.clone());
+        let mut order = self.order.clone();
+        // What stood at a position goes first, for a row can have moved.
+        for &b in bodies {
+            if let Some(&i) = order.get(b) {
+                slots[i] = None;
+            }
+        }
+        let mut unplaced = bodies.to_vec();
+        for &i in signatures {
+            if i < old.fns.len() {
+                names.set(old.fns.name(i), None);
+                unplaced.extend(slots[i].take());
+            }
+        }
+        slots.resize(new.fns.len(), None);
+        order.resize(new.bodies.len(), 0);
+        for &i in signatures {
+            if i < new.fns.len() && names.set(new.fns.name(i), Some(Row::Ordinary(i))).is_some() {
+                return None;
+            }
+        }
+        for b in unplaced {
+            let Some((name, _)) = new.bodies.get(b) else {
+                continue;
             };
-            i
-        });
-        Some((id, body))
+            let Some(Row::Ordinary(i)) = names.get(name) else {
+                return None;
+            };
+            if slots[i].replace(b).is_some() {
+                return None;
+            }
+            order[b] = i;
+        }
+        names.settle();
+        Some(Self {
+            names,
+            slots,
+            order,
+            scopes: self.scopes.clone(),
+        })
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_same(&self, whole: &Self) {
+        fn rows(names: &Names) -> std::collections::BTreeMap<&str, Row> {
+            let first = names.first.iter().map(|(n, row)| (n.as_str(), Some(*row)));
+            let later = names.later.iter().map(|(n, row)| (n.as_str(), *row));
+            let rows: std::collections::BTreeMap<_, _> = first.chain(later).collect();
+            rows.into_iter()
+                .filter_map(|(n, row)| Some((n, row?)))
+                .collect()
+        }
+        assert_eq!(rows(&self.names), rows(&whole.names));
+        assert_eq!((&self.slots, &self.order), (&whole.slots, &whole.order));
     }
 }
 
 pub struct Functions<'p> {
     p: &'p Program,
-    pub(super) directory: std::sync::Arc<Directory>,
+    pub(super) directory: Arc<Directory>,
     pub(super) duplicate: Option<String>,
     pub(super) body_error: Option<(&'p str, &'static str)>,
 }
@@ -91,15 +210,16 @@ impl<'p> Functions<'p> {
         let mut names = FxMap::default();
         names.reserve(p.fns.len() + p.erased_fns.len());
         let mut duplicate = None;
-        for (i, n) in p
+        let ordinary = p
             .fns
             .names()
-            .chain(p.erased_fns.iter().map(|r| &r.0))
             .enumerate()
-        {
+            .map(|(i, n)| (n, Row::Ordinary(i)));
+        let erased = p.erased_fns.iter().enumerate();
+        for (n, row) in ordinary.chain(erased.map(|(i, r)| (&r.0, Row::Erased(i)))) {
             match names.entry(n.clone()) {
                 Entry::Vacant(e) => {
-                    e.insert(i);
+                    e.insert(row);
                 }
                 Entry::Occupied(e) => {
                     duplicate.get_or_insert_with(|| e.key().clone());
@@ -110,7 +230,7 @@ impl<'p> Functions<'p> {
         let mut order = Vec::with_capacity(p.bodies.len());
         let mut body_error = None;
         for (i, n) in p.bodies.names().enumerate() {
-            let Some(&id) = names.get(n).filter(|&&id| id < p.fns.len()) else {
+            let Some(&Row::Ordinary(id)) = names.get(n) else {
                 body_error.get_or_insert((n, "a body with no signature"));
                 continue;
             };
@@ -118,16 +238,19 @@ impl<'p> Functions<'p> {
                 body_error.get_or_insert((n, "duplicate function body"));
                 continue;
             }
-            slots[id] = Some(Slot::Ordinary(i));
+            slots[id] = Some(i);
             order.push(id);
         }
         Self {
             p,
-            directory: std::sync::Arc::new(Directory {
-                names,
+            directory: Arc::new(Directory {
+                names: Names {
+                    first: Arc::new(names),
+                    ..Default::default()
+                },
                 slots,
                 order,
-                scopes: OnceLock::new(),
+                scopes: Default::default(),
             }),
             duplicate,
             body_error,
@@ -138,7 +261,7 @@ impl<'p> Functions<'p> {
         self.directory
     }
 
-    pub(super) fn retained(p: &'p Program, directory: std::sync::Arc<Directory>) -> Self {
+    pub(super) fn retained(p: &'p Program, directory: Arc<Directory>) -> Self {
         Self {
             p,
             directory,
@@ -147,28 +270,26 @@ impl<'p> Functions<'p> {
         }
     }
 
-    fn row(&self, id: usize) -> Function<'p> {
-        if let Some((name, sig)) = self.p.fns.get(id) {
-            let body = self.directory.slots[id].map(|slot| {
-                let Slot::Ordinary(i) = slot else {
-                    unreachable!()
-                };
-                (slot, &self.p.bodies[i].1)
-            });
-            Function {
-                name,
-                sig,
-                signature: Some(id),
-                body,
+    fn row(&self, row: Row) -> Function<'p> {
+        match row {
+            Row::Ordinary(id) => {
+                let (name, sig) = &self.p.fns[id];
+                let body = self.directory.slots[id];
+                Function {
+                    name,
+                    sig,
+                    signature: Some(id),
+                    body: body.map(|i| (Slot::Ordinary(i), &self.p.bodies[i].1)),
+                }
             }
-        } else {
-            let i = id - self.p.fns.len();
-            let (name, (sig, body)) = &self.p.erased_fns[i];
-            Function {
-                name,
-                sig,
-                signature: None,
-                body: body.as_ref().map(|b| (Slot::Erased(i), b)),
+            Row::Erased(i) => {
+                let (name, (sig, body)) = &self.p.erased_fns[i];
+                Function {
+                    name,
+                    sig,
+                    signature: None,
+                    body: body.as_ref().map(|b| (Slot::Erased(i), b)),
+                }
             }
         }
     }
@@ -192,7 +313,7 @@ impl<'p> Functions<'p> {
         self.get(name).filter(|r| r.signature.is_some())
     }
     pub(super) fn get(&self, name: &str) -> Option<Function<'p>> {
-        self.directory.names.get(name).map(|&id| self.row(id))
+        self.directory.names.get(name).map(|row| self.row(row))
     }
     pub(super) fn ordinary(&self) -> impl Iterator<Item = (&'p str, &'p FnSig, bool)> + '_ {
         self.p
@@ -202,7 +323,7 @@ impl<'p> Functions<'p> {
             .map(|(i, (name, sig))| (name.as_str(), sig, self.directory.slots[i].is_some()))
     }
     pub(super) fn defined(&self) -> Vec<bool> {
-        self.directory.slots.iter().map(Option::is_some).collect()
+        self.directory.defined()
     }
     pub(super) fn admission(
         &self,
@@ -232,13 +353,13 @@ impl<'p> Functions<'p> {
             .iter()
             .enumerate()
             .filter(move |&(i, &id)| i >= checked || self.p.fns.erased(id))
-            .map(|(_, &id)| self.row(id))
+            .map(|(_, &id)| self.row(Row::Ordinary(id)))
     }
     fn inline_bodies(&self) -> impl Iterator<Item = Function<'p>> + '_ {
-        (0..self.p.erased_fns.len()).map(|i| self.row(self.p.fns.len() + i))
+        (0..self.p.erased_fns.len()).map(|i| self.row(Row::Erased(i)))
     }
     pub(super) fn ordinary_job(&self, i: usize) -> Body<'p> {
-        let r = self.row(self.directory.order[i]);
+        let r = self.row(Row::Ordinary(self.directory.order[i]));
         let (slot, body) = r.body.unwrap();
         Body {
             signature: r.signature,

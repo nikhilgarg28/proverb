@@ -110,6 +110,9 @@ impl Bodies {
     pub fn clear(&mut self) {
         self.0.clear()
     }
+    pub fn get(&self, i: usize) -> Option<&Named> {
+        (i < self.len()).then(|| &self[i])
+    }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

@@ -1214,3 +1214,137 @@ fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
     defined.bodies.push(("op".into(), base.bodies[0].1.clone()));
     compare(&defined, &mut sibling);
 }
+
+/// A function of the random programs below.
+#[derive(Clone, Copy)]
+struct Random {
+    name: usize,
+    erased: bool,
+    /// Whether it gives a `bool`, else the unit.
+    flag: bool,
+    /// The function it calls and returns the result of.
+    calls: Option<usize>,
+    value: bool,
+    /// Whether it gives a proof, which the search finds.
+    proves: bool,
+}
+
+impl Random {
+    fn program(&self, st: &mut Store) -> c::Program {
+        let mut p = two_bool_functions();
+        let mut sig = p["fns"][0][1].take();
+        let ty = if self.flag {
+            json!("bool")
+        } else {
+            json!({"tuple":{"elems":[]}})
+        };
+        sig["ret"] = json!({"owned":{"ty":ty}});
+        sig["erased"] = json!(self.erased);
+        let mut gives = json!([]);
+        if self.proves {
+            sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+            gives = json!([{"term":{"t":{"hole":{"id":0}}}}]);
+        }
+        let name = |i: usize| format!("f{i}");
+        let ret = |o: Value| json!({"ret":{"o":o, "gives":gives}});
+        let body = match self.calls {
+            Some(g) => json!({"var":{"x":"r", "ty":ty, "rest":{"assign":{
+                "p":{"loc":{"x":"r"}},
+                "r":{"call":{"apart":[], "args":[], "binds":[], "largs":[],
+                    "f":{"callee":{"fn":{"g":name(g)}}, "indices":[], "types":[]}}},
+                "rest":ret(json!({"copy":{"p":{"loc":{"x":"r"}}}}))}}}}),
+            None if self.flag => ret(json!({"const":{"c":{"bool":{"value":self.value}}}})),
+            None => ret(json!({"const":{"c":"unit"}})),
+        };
+        p["fns"] = json!([[name(self.name), sig]]);
+        p["bodies"] = json!([[name(self.name), body]]);
+        read(st, p)
+    }
+}
+
+#[test]
+fn functions_come_go_and_change_beside_kept_results() {
+    let mut st = c::new_store();
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut seed = 1_u64;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    let (mut sparse, mut accepted, mut rejected) = (0, 0, 0);
+    for _ in 0..12 {
+        let mut live = c::check::FillingSession::new(Intro, Some(&library));
+        let first = Random {
+            name: 0,
+            erased: false,
+            flag: true,
+            calls: None,
+            value: true,
+            proves: true,
+        };
+        let mut given = first.program(&mut st).after(c::prelude());
+        given.fns.share_clients();
+        given.bodies.share_clients();
+        let (fns, bodies) = (c::prelude().fns.len(), c::prelude().bodies.len());
+        let mut table = vec![first];
+        let mut next = 1;
+        for _ in 0..40 {
+            let (table_before, given_before) = (table.clone(), given.clone());
+            // One edit can hold several changes.
+            for _ in 0..1 + random(3) {
+                let i = random(table.len() + 1);
+                let pick = table.get(random(table.len() + 1)).map(|f| f.name);
+                let edit = random(8);
+                if edit == 0 && i < table.len() {
+                    table.swap_remove(i);
+                    given.fns.swap_remove(fns + i);
+                    given.bodies.swap_remove(bodies + i);
+                    continue;
+                }
+                if i == table.len() {
+                    table.push(Random {
+                        name: next,
+                        calls: pick,
+                        proves: random(2) == 0,
+                        ..first
+                    });
+                    next += 1;
+                }
+                let f = &mut table[i];
+                match edit {
+                    1 => f.erased = !f.erased && !f.flag,
+                    2 => f.flag = !f.flag && !f.erased,
+                    3 => f.proves = !f.proves,
+                    4 => f.calls = pick,
+                    5 => f.calls = None,
+                    _ => f.value = !f.value,
+                }
+                let one = f.program(&mut st);
+                let (sig, body) = (one.fns[0].clone(), one.bodies[0].clone());
+                if fns + i == given.fns.len() {
+                    given.fns.push(sig);
+                    given.bodies.push(body);
+                } else {
+                    given.fns[fns + i] = sig;
+                    given.bodies[bodies + i] = body;
+                }
+            }
+            let (mut fresh, mut filled) = (given.clone(), given.clone());
+            let whole = c::check::check_and_fill(&mut st, &mut fresh, &Intro, Some(&library), 1);
+            let threads = 1 + random(2);
+            let result = live.check_and_fill(&mut st, &mut filled, threads);
+            assert_eq!(result.map(drop), whole);
+            assert_eq!(filled, fresh);
+            if whole.is_ok() {
+                accepted += 1;
+                sparse += usize::from(live.sparse());
+            } else {
+                rejected += 1;
+                (table, given) = (table_before, given_before);
+            }
+        }
+    }
+    // Each session starts with a whole check.
+    assert_eq!(sparse, accepted - 12);
+    assert!(accepted > 200 && rejected > 50, "{accepted} {rejected}");
+}
