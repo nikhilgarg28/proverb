@@ -32,6 +32,8 @@ mod arrays;
 mod auto;
 mod binding;
 mod common;
+mod run;
+mod strategy;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).

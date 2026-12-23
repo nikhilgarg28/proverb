@@ -45,6 +45,10 @@ pub(super) struct Given {
 /// no fact anyone writes at this size, and its proof is one constant.
 const MARK: u128 = 0x6175_746f_0000_0000;
 
+/// What a strategy may use of a name it was given, held apart from the
+/// facts: `$s0`, `$s1`, ..
+pub(super) const GIVEN: &str = "$s";
+
 fn konst(name: &str) -> Tm {
     c::tree::c(name, &[])
 }
@@ -200,7 +204,7 @@ const ROUNDS: usize = 12;
 /// Instances in a row whose premises are still open.
 const AGE: usize = 2;
 /// Nested case splits.
-const DEPTH: u32 = 6;
+pub(super) const DEPTH: u32 = 6;
 /// Facts one branch may hold, and steps one request may take.
 const FACTS: usize = 400;
 const STEPS: usize = 4000;
@@ -243,8 +247,8 @@ impl Pending {
 
 /// What one branch of the proof knows.
 #[derive(Clone, Default)]
-struct Branch {
-    l: Vec<(String, c::LogicalTy)>,
+pub(super) struct Branch {
+    pub l: Vec<(String, c::LogicalTy)>,
     rules: Vec<Rule>,
     pending: Vec<Pending>,
     /// Ground facts by proposition, newest last.
@@ -347,38 +351,8 @@ pub(super) fn prove(
     goal: &Tm,
 ) -> Option<Tm> {
     let n = requested(goal)?;
-    let mut auto = Auto {
-        k,
-        st,
-        fresh: l.len(),
-        steps: 0,
-        trace: std::env::var_os("PROVERB_AUTO").is_some(),
-    };
-    let mut b = Branch {
-        l: l.to_vec(),
-        ..Branch::default()
-    };
-    for (x, a) in l {
-        if let c::LogicalTy::Defined { value, .. } = a {
-            let value = c::tree::tree(auto.st, *value);
-            if let Some((name, _, args)) = spine(&value)
-                && let &[x1, y1] = args.as_slice()
-                && compared(name, x1, y1).is_some()
-            {
-                b.conditions.insert(x.clone(), value);
-            }
-        }
-    }
-    // the facts of the hole's own context
-    for (i, (x, a)) in l.iter().enumerate() {
-        if let Some(p) = prop_of(auto.st, a)
-            && auto.is_prop(&b, &p)
-        {
-            let p = b.spelled(&p);
-            b.l[i].1 = prop(auto.st, &p);
-            auto.learn(&mut b, var(x), p);
-        }
-    }
+    let mut auto = Auto::new(k, st, l.len());
+    let mut b = auto.branch(l);
     let start = std::time::Instant::now();
     let mut binders = vec![];
     let mut goal = goal.clone();
@@ -412,13 +386,57 @@ pub(super) fn prove(
     proof
 }
 
+impl<'a, 'p> Auto<'a, 'p> {
+    pub(super) fn new(k: &'a c::kernel::Kernel<'p>, st: &'a mut Store, fresh: usize) -> Self {
+        Self {
+            k,
+            st,
+            fresh,
+            steps: 0,
+            trace: std::env::var_os("PROVERB_AUTO").is_some(),
+        }
+    }
+
+    /// The branch that knows the facts of the context `l`.
+    pub(super) fn branch(&mut self, l: &[(String, c::LogicalTy)]) -> Branch {
+        let mut b = Branch {
+            l: l.to_vec(),
+            ..Branch::default()
+        };
+        for (x, a) in l {
+            if let c::LogicalTy::Defined { value, .. } = a {
+                let value = c::tree::tree(self.st, *value);
+                if let Some((name, _, args)) = spine(&value)
+                    && let &[x1, y1] = args.as_slice()
+                    && compared(name, x1, y1).is_some()
+                {
+                    b.conditions.insert(x.clone(), value);
+                }
+            }
+        }
+        for (i, (x, a)) in l.iter().enumerate() {
+            if x.starts_with(GIVEN) {
+                continue;
+            }
+            if let Some(p) = prop_of(self.st, a)
+                && self.is_prop(&b, &p)
+            {
+                let p = b.spelled(&p);
+                b.l[i].1 = prop(self.st, &p);
+                self.learn(&mut b, var(x), p);
+            }
+        }
+        b
+    }
+}
+
 impl Auto<'_, '_> {
-    fn name(&mut self, stem: &str) -> String {
+    pub(super) fn name(&mut self, stem: &str) -> String {
         self.fresh += 1;
         format!("$a{stem}{}", self.fresh)
     }
 
-    fn is_prop(&mut self, b: &Branch, p: &Tm) -> bool {
+    pub(super) fn is_prop(&mut self, b: &Branch, p: &Tm) -> bool {
         match p {
             Tm::IsBool { .. } => return true,
             Tm::Sort { .. } => return false,
@@ -437,7 +455,7 @@ impl Auto<'_, '_> {
     // ---- facts ----
 
     /// Add the fact `proof : p` and what it says at once.
-    fn learn(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
+    pub(super) fn learn(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
         // an induction hypothesis is stated by its motive
         let p = b.spelled(&beta_head(p));
         if b.facts.len() > FACTS || self.steps > STEPS || b.known(&p).is_some() {
@@ -702,7 +720,7 @@ impl Auto<'_, '_> {
     }
 
     /// The value of the condition `d` and the proof of `d = value`.
-    fn condition(&mut self, b: &Branch, d: &Tm) -> Option<(bool, Tm)> {
+    pub(super) fn condition(&mut self, b: &Branch, d: &Tm) -> Option<(bool, Tm)> {
         for value in [true, false] {
             let v = konst(if value { "Bool.true" } else { "Bool.false" });
             if let Some(h) = b.known(&eq(c::tree::bool_ty(), d.clone(), v)) {
@@ -757,7 +775,7 @@ impl Auto<'_, '_> {
     }
 
     /// `linear` at a proposition it takes.
-    fn arithmetic(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
+    pub(super) fn arithmetic(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
         self.steps += 1;
         if self.steps > STEPS {
             return None;
@@ -766,7 +784,7 @@ impl Auto<'_, '_> {
     }
 
     /// A proof of `p` that takes no search of its own.
-    fn quick(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
+    pub(super) fn quick(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
         if let Some(h) = b.known(p) {
             return Some(h.clone());
         }
@@ -1044,7 +1062,7 @@ impl Auto<'_, '_> {
     // ---- the goal ----
 
     /// A proof of `goal` in the branch, closed under what it derives.
-    fn prove(&mut self, b: Branch, goal: &Tm, depth: u32) -> Option<Tm> {
+    pub(super) fn prove(&mut self, b: Branch, goal: &Tm, depth: u32) -> Option<Tm> {
         if self.steps > STEPS {
             return None;
         }
@@ -1396,7 +1414,7 @@ fn proof_argument(t: &Tm) -> Option<&Tm> {
 }
 
 /// `t` and `u` are the same up to the proofs they hold.
-fn alike(t: &Tm, u: &Tm) -> bool {
+pub(super) fn alike(t: &Tm, u: &Tm) -> bool {
     match (t, u) {
         (Tm::App { f, a }, Tm::App { f: g, a: b }) => {
             alike(f, g)
@@ -1428,7 +1446,7 @@ fn together(vars: &[&str], all: &[Tm]) -> Option<Vec<Tm>> {
 }
 
 /// `t` is `pattern` at values for the variables among `binders`.
-fn matches(
+pub(super) fn matches(
     pattern: &Tm,
     t: &Tm,
     binders: &[(String, Tm, bool)],
@@ -1465,7 +1483,7 @@ fn matches(
 }
 
 /// `Bool.rec M F T d (Eq.refl d)`: the condition `d` of a logical `if`.
-fn if_condition(t: &Tm) -> Option<&Tm> {
+pub(super) fn if_condition(t: &Tm) -> Option<&Tm> {
     let ("Bool.rec", _, args) = spine(t)? else {
         return None;
     };
@@ -1474,7 +1492,7 @@ fn if_condition(t: &Tm) -> Option<&Tm> {
     (args.len() == 5 && !constant && unshift(d, u32::MAX).is_some()).then_some(d)
 }
 
-fn ifs(t: &Tm, out: &mut Vec<Tm>) {
+pub(super) fn ifs(t: &Tm, out: &mut Vec<Tm>) {
     if let Some(d) = if_condition(t)
         && !out.contains(d)
     {
@@ -1500,7 +1518,7 @@ fn has_if(t: &Tm) -> bool {
 }
 
 /// `t` with each `if` at a constant taken.
-fn reduce(t: &Tm) -> Tm {
+pub(super) fn reduce(t: &Tm) -> Tm {
     if let Some(("Bool.rec", _, args)) = spine(t)
         && args.len() == 5
         && let Tm::Const { name, .. } = args[3]
@@ -1521,7 +1539,7 @@ fn reduce(t: &Tm) -> Tm {
 }
 
 /// A proposition `linear` takes.
-fn arithmetic(p: &Tm) -> bool {
+pub(super) fn arithmetic(p: &Tm) -> bool {
     if let Tm::Pi { domain, body } = p {
         return **body == konst("False") && arithmetic(domain);
     }
@@ -1581,13 +1599,13 @@ fn compared(decider: &str, x: &Tm, y: &Tm) -> Option<Tm> {
 
 // ---- proofs ----
 
-fn ex_falso(goal: &Tm, h: Tm) -> Tm {
+pub(super) fn ex_falso(goal: &Tm, h: Tm) -> Tm {
     apps(c::tree::c("False.elim", &[0]), [goal.clone(), h])
 }
 
 /// From `p`, a proof of `body` at `x`, and `h : x = y`, the proof at `y`.
 /// `body` is under the value (index 1) and its equation (index 0).
-fn carry(ty: &Tm, x: &Tm, y: &Tm, h: &Tm, body: Tm, p: Tm) -> Tm {
+pub(super) fn carry(ty: &Tm, x: &Tm, y: &Tm, h: &Tm, body: Tm, p: Tm) -> Tm {
     let motive = lam(
         ty.clone(),
         lam(eq(shift(ty, 1), shift(x, 1), Tm::Bound { i: 0 }), body),
@@ -1599,7 +1617,7 @@ fn carry(ty: &Tm, x: &Tm, y: &Tm, h: &Tm, body: Tm, p: Tm) -> Tm {
 }
 
 /// `y = x` from `h : x = y`.
-fn symm(ty: &Tm, x: &Tm, y: &Tm, h: &Tm) -> Tm {
+pub(super) fn symm(ty: &Tm, x: &Tm, y: &Tm, h: &Tm) -> Tm {
     let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
     let body = eq(shift(ty, 2), Tm::Bound { i: 1 }, shift(x, 2));
     carry(ty, x, y, h, body, refl)
@@ -1618,7 +1636,7 @@ fn back_along(call: &Tm, body: &Tm, e: &Tm, p: Tm) -> Tm {
 }
 
 /// A term for the trace.
-fn show(t: &Tm) -> String {
+pub(super) fn show(t: &Tm) -> String {
     match t {
         Tm::Var { x } => x.clone(),
         Tm::Bound { i } => format!("#{i}"),

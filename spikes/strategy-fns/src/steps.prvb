@@ -1,0 +1,81 @@
+//! Choosing the steps: small strategies made from the library's.
+use std::logical::List;
+use super::strategy::{Goal, Proof, both, cases, given, known, linear, open, rewrite_all, simplify};
+
+logic fn append(xs: List<Nat>, ys: List<Nat>) -> List<Nat> {
+    match xs {
+        List::Nil => ys,
+        List::Cons(x, rest) => List::Cons(x, append(rest, ys)),
+    }
+}
+
+logic fn size(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(_x, rest) => 1 + size(rest),
+    }
+}
+
+logic fn max(a: Nat, b: Nat) -> Nat {
+    if decide!(a <= b) { b } else { a }
+}
+
+// ---- one step after another ----
+
+logic fn size_append(xs: List<Nat>, ys: List<Nat>) -> @(size(append(xs, ys)) === size(xs) + size(ys)) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| linear(simplify(g, names!(append, size))),
+        List::Cons(_x, rest) => {
+            let ih = size_append(rest, ys);
+            // `append` first, then `size` of what that gives, on each side
+            prove!(_) by |g: Goal| linear(open(open(g, names!(append)), names!(size, size)))
+        }
+    }
+}
+
+// ---- cases ----
+
+logic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) {
+    prove!(_) by |g: Goal| cases(open(g, names!(max)), |yes: Goal| linear(yes), |no: Goal| linear(no))
+}
+
+// ---- a strategy of one's own ----
+
+/// The step of an induction on a list: compute, use the hypothesis, compute.
+logic fn step(g: Goal, names: List<Nat>) -> Option<Proof> {
+    known(simplify(rewrite_all(simplify(g, names)), names))
+}
+
+logic fn append_nil(xs: List<Nat>) -> @(append(xs, List::Nil) === xs) {
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| step(g, names!(append)),
+        List::Cons(_x, rest) => {
+            let ih = append_nil(rest);
+            prove!(_) by |g: Goal| step(g, names!(append))
+        }
+    }
+}
+
+logic fn append_assoc(xs: List<Nat>, ys: List<Nat>, zs: List<Nat>)
+    -> @(append(append(xs, ys), zs) === append(xs, append(ys, zs)))
+{
+    match xs {
+        List::Nil => prove!(_) by |g: Goal| step(g, names!(append)),
+        List::Cons(_x, rest) => {
+            let ih = append_assoc(rest, ys, zs);
+            prove!(_) by |g: Goal| step(g, names!(append))
+        }
+    }
+}
+
+// ---- a goal with parts ----
+
+logic fn max_of_two(a: Nat, b: Nat)
+    -> @((a <= b ==> max(a, b) === b) && (b < a ==> max(a, b) === a))
+{
+    prove!(_) by |g: Goal| both(
+        open(g, names!(max)),
+        |l: Goal| given(l, |h: Goal| cases(h, |yes: Goal| linear(yes), |no: Goal| linear(no))),
+        |r: Goal| given(r, |h: Goal| cases(h, |yes: Goal| linear(yes), |no: Goal| linear(no))),
+    )
+}

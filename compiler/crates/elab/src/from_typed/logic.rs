@@ -82,6 +82,8 @@ pub(super) struct Scope<'s> {
     /// arguments of the call: a hypothesis leaves out the parameter the
     /// `match` is on, which the call's proposition still names.
     recursions: Vec<(c::TmTree, Vec<c::TmTree>)>,
+    /// Spike: in a strategy after `by`, what each `names!(..)` in it named.
+    named: Option<Vec<super::strategy::Named>>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -380,6 +382,7 @@ impl<'s> Scope<'s> {
             holes: None,
             proof_sites: vec![],
             recursions: vec![],
+            named: None,
             interface: None,
             goal: None,
             goal_is_type: false,
@@ -2740,7 +2743,7 @@ struct PartialWitness<'t, 'a> {
 
 /// `auto!(..)`, which like `_` takes its proposition from where it stands.
 pub(super) fn is_auto(e: &t::Expr) -> bool {
-    matches!(&e.kind, t::ExprKind::Builtin { name, .. } if name == "auto")
+    matches!(&e.kind, t::ExprKind::Builtin { name, .. } if name == "auto" || name == "strategy")
 }
 
 impl PartialWitness<'_, '_> {
@@ -3203,6 +3206,31 @@ impl Types<'_> {
                     });
                 };
                 Ok(proof)
+            }
+            // Spike: a proof by a strategy that is a logic fn.
+            K::Builtin { name, args } if name == "strategy" => {
+                let goal = match goal {
+                    Some(goal) => goal,
+                    None => self.entry_type(e.node, e.ty, s)?,
+                };
+                let outer = s.named.replace(vec![]);
+                let strategy = self.term(&args[0], s);
+                let named = std::mem::replace(&mut s.named, outer).unwrap_or_default();
+                let Some(premises) = super::strategy::premises(&strategy?, named) else {
+                    return unsupported(e.node, "a strategy of this form");
+                };
+                let request = super::strategy::request(&goal, &premises);
+                let hole = self.proof_request(e.node, request, "", None, s)?;
+                Ok(t_::apps(hole, premises.into_iter().map(|(_, h)| h)))
+            }
+            // Spike: names as data for the strategy around them.
+            K::Builtin { name, args } if name == "names" => {
+                let Some(before) = &mut s.named else {
+                    return unsupported(e.node, "`names!` outside the strategy after `by`");
+                };
+                let first = before.len();
+                before.extend(self.named(e.node, args)?);
+                Ok(super::strategy::numbers(first, args.len()))
             }
             // Spike: a proof by the strategy that is given these names.
             K::Builtin { name, args } if name == "auto" => {

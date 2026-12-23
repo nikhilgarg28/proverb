@@ -83,6 +83,12 @@ const FORMS: &[Form] = &[
         kind: AutoExpr,
         arguments: exprs(0, 32, "the functions to open and the lemmas to use"),
     },
+    // Spike: `names!(f, lemma, ..)`, the names as data for a strategy.
+    Form {
+        name: "names",
+        kind: NamesExpr,
+        arguments: exprs(0, 32, "functions and lemmas"),
+    },
     Form {
         name: "cfg",
         kind: CfgExpr,

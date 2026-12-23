@@ -244,6 +244,7 @@ parentheses:
 | `held!` | one value |
 | `decide!` | one proposition |
 | `auto!` (spike) | the functions to open and the lemmas to use, up to 32 |
+| `names!` (spike) | functions and lemmas, as data for a strategy, up to 32 |
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
@@ -531,6 +532,7 @@ fn reasoning() {
     let t = Now() @ proof;
     prove!(true) by compute;
     prove!(p(x)) by auto!(p, lemma);
+    prove!(p(x)) by |g: Goal| simplify(g, names!(p, lemma));
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;

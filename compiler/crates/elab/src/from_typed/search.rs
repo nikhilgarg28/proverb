@@ -181,6 +181,9 @@ impl ProofSearch {
         if let Some(goal) = auto_request(st, a) {
             return super::auto::prove(k, st, l, &goal);
         }
+        if let Some(goal) = prop_of(st, a).filter(super::strategy::requested) {
+            return super::strategy::prove(k, st, l, &goal).ok();
+        }
         let plans = self.plans();
         match super::holes::procedure(id) {
             Some(proverb_typed::Procedure::Compute) => by_compute(&prop_of(st, a)?),
@@ -302,6 +305,10 @@ fn solve_id(
     }
     if let Some(goal) = auto_request(st, a) {
         let proof = super::auto::prove(k, st, l, &goal).ok_or(None)?;
+        return Ok(c::tree::id(st, &proof));
+    }
+    if let Some(goal) = prop_of(st, a).filter(super::strategy::requested) {
+        let proof = super::strategy::prove(k, st, l, &goal).map_err(|_| None)?;
         return Ok(c::tree::id(st, &proof));
     }
     if super::holes::procedure(id).is_none()

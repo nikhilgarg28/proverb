@@ -326,6 +326,7 @@ kinds! {
         AssumeExpr,
         DecideExpr,
         AutoExpr,
+        NamesExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,

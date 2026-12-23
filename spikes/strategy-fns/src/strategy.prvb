@@ -1,0 +1,418 @@
+//! Strategies: logic fns from a goal, as data, to a proof, as data.
+//!
+//! `prove!(P) by |g: Goal| s(g)` runs `s` on the goal `P`. The kernel
+//! checks the proof it returns, so a wrong strategy is an error at that
+//! place and nothing worse.
+use std::logical::List;
+
+// ---- a goal and a proof, as data ----
+
+/// A term or proposition of the program.
+#[derive(Logical)]
+pub enum Term {
+    /// A variable or a fact in scope, by its number.
+    Local(Nat),
+    /// The variable of a `forall` around it, counted outwards.
+    Bound(Nat),
+    Number(Nat),
+    /// A function, constructor or type.
+    Name(Nat),
+    /// `f(a)`; `f(a, b)` is `Call(Call(f, a), b)`.
+    Call(Term, Term),
+    /// `a === b`
+    Same(Term, Term),
+    /// `if c { a } else { b }`
+    If(Term, Term, Term),
+    /// `a && b`
+    Both(Term, Term),
+    /// `forall|x: A| p`, or `a ==> p`.
+    Forall(Term, Term),
+    /// Any other form, by a number.
+    Other(Nat),
+}
+
+/// A proof that `left === right`, two values of the type `of`.
+#[derive(Logical)]
+pub struct Equation {
+    pub proof: Term,
+    pub of: Term,
+    pub left: Term,
+    pub right: Term,
+}
+
+#[derive(Logical)]
+pub struct Fact {
+    pub proof: Term,
+    pub says: Term,
+}
+
+#[derive(Logical)]
+pub enum Proof {
+    /// The proof a built-in step found.
+    Found(Nat),
+    Exact(Term),
+    /// The rest proves the goal with `left` replaced by `right`.
+    Swap(Equation, Proof),
+    /// The rest may use one more fact, by its number.
+    Have(Nat, Fact, Proof),
+    /// A proof of each half of a goal `a && b`.
+    Both(Proof, Proof),
+    /// For a goal `forall|x: A| p` or `a ==> p`: the rest proves `p`, with
+    /// the `x` or the fact `a` under this number.
+    Given(Nat, Proof),
+    /// A proof where the condition holds and one where it does not, each
+    /// with that as the fact of this number.
+    Split(Nat, Term, Proof, Proof),
+}
+
+/// A step taken from the goal before, still to go into the proof.
+#[derive(Logical)]
+pub enum Step {
+    Swap(Equation),
+    Have(Nat, Fact),
+}
+
+#[derive(Logical)]
+pub struct Goal {
+    pub want: Term,
+    pub facts: List<Fact>,
+    /// The number of the next fact.
+    pub next: Nat,
+    /// The steps since the goal the strategy was given, last one first.
+    pub done: List<Step>,
+}
+
+// ---- steps the compiler runs ----
+//
+// Each has a body only because a logic fn needs one.
+
+pub logic fn same(a: Term, b: Term) -> bool { false }
+/// `t` with `a` replaced by `b`, and each `if` at a known condition taken.
+pub logic fn replace(t: Term, a: Term, b: Term) -> Term { t }
+/// What an equation says, as a proposition.
+pub logic fn says(e: Equation) -> Term { e.left }
+/// The fact number `n`, that the condition `c` is `value`.
+pub logic fn assumed(n: Nat, c: Term, value: bool) -> Equation {
+    Equation { proof: c, of: c, left: c, right: c }
+}
+/// The equation of the function or lemma `name` whose left side is `t`,
+/// where the facts of `g` prove what it needs.
+pub logic fn equation(g: Goal, name: Nat, t: Term) -> Option<Equation> { Option::None }
+/// Whether the facts of `g` decide the condition `c`.
+pub logic fn decided(g: Goal, c: Term) -> Option<Equation> { Option::None }
+/// `f` rewritten by `e`.
+pub logic fn fact_with(f: Fact, e: Equation) -> Fact { f }
+/// The fact `f` as an equation, if it is one.
+pub logic fn equation_of(f: Fact) -> Option<Equation> { Option::None }
+/// The body `t` of a `forall` with `x` for its variable.
+pub logic fn at(t: Term, x: Term) -> Term { t }
+pub logic fn by_known(g: Goal) -> Option<Proof> { Option::None }
+pub logic fn by_linear(g: Goal) -> Option<Proof> { Option::None }
+pub logic fn by_auto(g: Goal, names: List<Nat>) -> Option<Proof> { Option::None }
+
+// ---- finishing a goal ----
+
+logic fn wrap(done: List<Step>, p: Proof) -> Proof {
+    match done {
+        List::Nil => p,
+        List::Cons(s, before) => match s {
+            Step::Swap(e) => wrap(before, Proof::Swap(e, p)),
+            Step::Have(n, f) => wrap(before, Proof::Have(n, f, p)),
+        },
+    }
+}
+
+logic fn finish(g: Goal, p: Option<Proof>) -> Option<Proof> {
+    match p {
+        Option::Some(p) => Option::Some(wrap(g.done, p)),
+        Option::None => Option::None,
+    }
+}
+
+/// A fact in scope, or a few of them put together.
+pub logic fn known(g: Goal) -> Option<Proof> { finish(g, by_known(g)) }
+/// Linear arithmetic over the facts in scope.
+pub logic fn linear(g: Goal) -> Option<Proof> { finish(g, by_linear(g)) }
+/// The full search, with these definitions and lemmas.
+pub logic fn auto(g: Goal, names: List<Nat>) -> Option<Proof> { finish(g, by_auto(g, names)) }
+
+pub logic fn or_else(p: Option<Proof>, q: Option<Proof>) -> Option<Proof> {
+    match p {
+        Option::Some(p) => Option::Some(p),
+        Option::None => q,
+    }
+}
+
+// ---- changing a goal ----
+
+pub logic fn swap(g: Goal, e: Equation) -> Goal {
+    Goal {
+        want: replace(g.want, e.left, e.right),
+        facts: g.facts,
+        next: g.next,
+        done: List::Cons(Step::Swap(e), g.done),
+    }
+}
+
+/// `g` with one more fact.
+pub logic fn note(g: Goal, f: Fact) -> Goal {
+    Goal {
+        want: g.want,
+        facts: List::Cons(Fact { proof: Term::Local(g.next), says: f.says }, g.facts),
+        next: g.next + 1,
+        done: List::Cons(Step::Have(g.next, f), g.done),
+    }
+}
+
+logic fn either(a: Option<Equation>, b: Option<Equation>) -> Option<Equation> {
+    match a {
+        Option::Some(e) => Option::Some(e),
+        Option::None => b,
+    }
+}
+
+/// The equation `f` gives for the first term inside `t` it gives one for.
+pub logic fn find(t: Term, f: Term -> Option<Equation>) -> Option<Equation> {
+    match t {
+        Term::Call(a, b) => {
+            let here = f(t);
+            either(here, either(find(a, f), find(b, f)))
+        }
+        Term::Same(a, b) => {
+            let here = f(t);
+            either(here, either(find(a, f), find(b, f)))
+        }
+        Term::Both(a, b) => {
+            let here = f(t);
+            either(here, either(find(a, f), find(b, f)))
+        }
+        Term::If(c, a, b) => {
+            let here = f(t);
+            either(here, either(find(c, f), either(find(a, f), find(b, f))))
+        }
+        Term::Forall(a, b) => {
+            let here = f(t);
+            either(here, either(find(a, f), find(b, f)))
+        }
+        _other => f(t),
+    }
+}
+
+/// Open the first call of each name that can be opened, in order.
+pub logic fn open(g: Goal, names: List<Nat>) -> Goal {
+    match names {
+        List::Nil => g,
+        List::Cons(n, rest) => match find(g.want, |t: Term| equation(g, n, t)) {
+            Option::Some(e) => open(swap(g, e), rest),
+            Option::None => open(g, rest),
+        },
+    }
+}
+
+logic fn any(g: Goal, names: List<Nat>, t: Term) -> Option<Equation> {
+    match names {
+        List::Nil => match t {
+            Term::If(c, _a, _b) => decided(g, c),
+            _other => Option::None,
+        },
+        List::Cons(n, rest) => either(equation(g, n, t), any(g, rest, t)),
+    }
+}
+
+#[derive(Logical)]
+pub enum Limit { Stop, More(Limit) }
+
+#[decreases(n)]
+pub logic fn limit(n: Nat) -> Limit {
+    if decide!(n === 0) { Limit::Stop } else { Limit::More(limit(n - 1)) }
+}
+
+logic fn simplify_up_to(l: Limit, g: Goal, names: List<Nat>) -> Goal {
+    match l {
+        Limit::Stop => g,
+        Limit::More(l) => match find(g.want, |t: Term| any(g, names, t)) {
+            Option::Some(e) => simplify_up_to(l, swap(g, e), names),
+            Option::None => g,
+        },
+    }
+}
+
+/// Rewrite the goal by these equations until none applies.
+pub logic fn simplify(g: Goal, names: List<Nat>) -> Goal {
+    simplify_up_to(limit(100), g, names)
+}
+
+/// Rewrite the goal, left to right, by each fact that is an equation.
+logic fn by_facts(g: Goal, facts: List<Fact>) -> Goal {
+    match facts {
+        List::Nil => g,
+        List::Cons(f, rest) => match equation_of(f) {
+            Option::Some(e) => if same(replace(g.want, e.left, e.right), g.want) {
+                by_facts(g, rest)
+            } else {
+                by_facts(swap(g, e), rest)
+            },
+            Option::None => by_facts(g, rest),
+        },
+    }
+}
+pub logic fn rewrite_all(g: Goal) -> Goal { by_facts(g, g.facts) }
+
+logic fn fact_up_to(l: Limit, g: Goal, f: Fact, names: List<Nat>) -> Fact {
+    match l {
+        Limit::Stop => f,
+        Limit::More(l) => match find(f.says, |t: Term| any(g, names, t)) {
+            Option::Some(e) => fact_up_to(l, g, fact_with(f, e), names),
+            Option::None => f,
+        },
+    }
+}
+
+logic fn facts_from(g: Goal, facts: List<Fact>, names: List<Nat>) -> Goal {
+    match facts {
+        List::Nil => g,
+        List::Cons(f, rest) => {
+            let new = fact_up_to(limit(20), g, f, names);
+            if same(new.says, f.says) {
+                facts_from(g, rest, names)
+            } else {
+                facts_from(note(g, new), rest, names)
+            }
+        }
+    }
+}
+
+/// `simplify` for the facts: adds what each one says after it.
+pub logic fn simplify_facts(g: Goal, names: List<Nat>) -> Goal {
+    facts_from(g, g.facts, names)
+}
+
+// ---- cases ----
+
+/// `g` where the condition `c` is `value`.
+logic fn assume(g: Goal, c: Term, value: bool) -> Goal {
+    let e = assumed(g.next, c, value);
+    swap(Goal {
+        want: g.want,
+        facts: List::Cons(Fact { proof: e.proof, says: says(e) }, g.facts),
+        next: g.next + 1,
+        done: List::Nil,
+    }, e)
+}
+
+/// Prove `g` where `c` holds and where it does not.
+pub logic fn cases_on(
+    g: Goal,
+    c: Term,
+    yes: Goal -> Option<Proof>,
+    no: Goal -> Option<Proof>,
+) -> Option<Proof> {
+    match yes(assume(g, c, true)) {
+        Option::None => Option::None,
+        Option::Some(y) => match no(assume(g, c, false)) {
+            Option::None => Option::None,
+            Option::Some(n) => finish(g, Option::Some(Proof::Split(g.next, c, y, n))),
+        },
+    }
+}
+
+logic fn first_term(a: Option<Term>, b: Option<Term>) -> Option<Term> {
+    match a {
+        Option::Some(t) => Option::Some(t),
+        Option::None => b,
+    }
+}
+
+/// The condition of the first `if` in `t`.
+pub logic fn condition(t: Term) -> Option<Term> {
+    match t {
+        Term::If(c, _a, _b) => first_term(condition(c), Option::Some(c)),
+        Term::Call(a, b) => first_term(condition(a), condition(b)),
+        Term::Same(a, b) => first_term(condition(a), condition(b)),
+        Term::Both(a, b) => first_term(condition(a), condition(b)),
+        Term::Forall(a, b) => first_term(condition(a), condition(b)),
+        _other => Option::None,
+    }
+}
+
+/// Prove `g` by cases on the first `if` in it.
+pub logic fn cases(
+    g: Goal,
+    yes: Goal -> Option<Proof>,
+    no: Goal -> Option<Proof>,
+) -> Option<Proof> {
+    match condition(g.want) {
+        Option::Some(c) => cases_on(g, c, yes, no),
+        Option::None => Option::None,
+    }
+}
+
+// ---- goals with parts ----
+
+logic fn want(g: Goal, t: Term) -> Goal {
+    Goal { want: t, facts: g.facts, next: g.next, done: List::Nil }
+}
+
+/// Prove a goal `a && b` by a strategy for each half.
+pub logic fn both(
+    g: Goal,
+    first: Goal -> Option<Proof>,
+    second: Goal -> Option<Proof>,
+) -> Option<Proof> {
+    match g.want {
+        Term::Both(a, b) => match first(want(g, a)) {
+            Option::None => Option::None,
+            Option::Some(p) => match second(want(g, b)) {
+                Option::None => Option::None,
+                Option::Some(q) => finish(g, Option::Some(Proof::Both(p, q))),
+            },
+        },
+        _other => Option::None,
+    }
+}
+
+/// Prove a goal `forall|x: A| p` or `a ==> p` by a strategy for `p`.
+pub logic fn given(g: Goal, rest: Goal -> Option<Proof>) -> Option<Proof> {
+    match g.want {
+        Term::Forall(a, p) => match rest(Goal {
+            want: at(p, Term::Local(g.next)),
+            facts: List::Cons(Fact { proof: Term::Local(g.next), says: a }, g.facts),
+            next: g.next + 1,
+            done: List::Nil,
+        }) {
+            Option::None => Option::None,
+            Option::Some(p) => finish(g, Option::Some(Proof::Given(g.next, p))),
+        },
+        _other => Option::None,
+    }
+}
+
+// ---- strategies made of the steps ----
+
+logic fn crush_up_to(l: Limit, g: Goal, names: List<Nat>) -> Option<Proof> {
+    let g = simplify(rewrite_all(simplify(g, names)), names);
+    or_else(known(g), or_else(linear(g), match l {
+        Limit::Stop => Option::None,
+        Limit::More(l) => {
+            match g.want {
+                Term::Both(_a, _b) => both(
+                    g,
+                    |h: Goal| crush_up_to(l, h, names),
+                    |h: Goal| crush_up_to(l, h, names),
+                ),
+                Term::Forall(_a, _b) => given(g, |h: Goal| crush_up_to(l, h, names)),
+                _other => cases(
+                    g,
+                    |h: Goal| crush_up_to(l, h, names),
+                    |h: Goal| crush_up_to(l, h, names),
+                ),
+            }
+        }
+    }))
+}
+
+/// Simplify, finish by a fact or arithmetic, and otherwise take the goal
+/// apart: `&&`, `forall`, `==>`, then the first `if`.
+pub logic fn crush(g: Goal, names: List<Nat>) -> Option<Proof> {
+    crush_up_to(limit(8), simplify_facts(g, names), names)
+}
