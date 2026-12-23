@@ -1,0 +1,38 @@
+fn same(n: u32) -> (r: u32) gives(equal: @(r === n)) {
+    n
+}
+
+fn plain(n: u32) -> u32 {
+    n
+}
+
+fn too_many(n: u32) -> u32 {
+    let r # (_a, _b) = same(n);
+    r
+}
+
+fn none_given(n: u32) -> u32 {
+    let r # _a = plain(n);
+    r
+}
+
+fn unknown(n: u32) -> u32 {
+    let r # {other: _a} = same(n);
+    r
+}
+
+fn twice(n: u32) -> u32 {
+    let r # {equal: _a, equal: _b} = same(n);
+    r
+}
+
+fn right(n: u32) -> u32 {
+    let r # {equal: _a} = same(n);
+    let s # _b = same(r);
+    s
+}
+
+fn through_question(a: Option<u32>) -> Option<u32> {
+    let x # (_known, _more) = a?;
+    Some(x)
+}

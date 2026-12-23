@@ -1,0 +1,6 @@
+//~ question: Is `?` rejected in a function whose result is no carrier?
+//~ spec: ops.try.control, ops.try.trait
+
+fn f(a: Option<u32>) -> u32 {
+    a? //~ error[P0225]: does not implement `std::ops::Try`
+}

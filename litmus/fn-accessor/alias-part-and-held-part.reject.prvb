@@ -1,0 +1,13 @@
+//~ question: Can an accessor return a part of an exclusive alias together with another part of the place the alias names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive
+
+struct Inner { b: u32, c: u32 }
+struct Outer { a: Inner }
+
+fn two(p: &mut Outer) -> (l: &mut u32, r: &mut u32)
+    gives(@(final!(p).a.c === p.a.c))
+{
+    let x = &mut p.a;
+    (x.b, p.a.c) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
+}
+//~ if-run: the write through `r` is lost from the final contents, so the false `gives` is proved

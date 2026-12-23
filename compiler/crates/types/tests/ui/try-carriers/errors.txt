@@ -1,0 +1,44 @@
+warning[W0003]: `r` is never used
+ --> app/main.prvb:2:9
+  |
+2 |     let r = try { a? };
+  |         ^ unused name
+help: begin the name with `_`, or remove it
+  |
+2 |     let _r = try { a? };
+
+error[P0287]: a try block needs to know what it builds
+ --> app/main.prvb:2:13
+  |
+2 |     let r = try { a? };
+  |             ^^^^^^^^^^ of a type nothing here says
+help: annotate it, as in `let r: Option<u32> = try { .. };`
+
+error[P0225]: `u32` does not implement `std::ops::Try`, so `?` cannot take it apart
+ --> app/main.prvb:7:13
+  |
+7 |     let y = x?;
+  |             ^ not a carrier `?` takes apart
+help: match on the value, or convert it to an `Option` or a `Result` first
+
+error[P0200]: `?` passes on `NoneResidual`, but the function it goes to takes `ResultResidual<bool>`
+  --> app/main.prvb:12:13
+   |
+12 |     let x = a?;
+   |             ^^ passes on `NoneResidual`
+help: nothing converts failures on its own: convert this one first, with `ok_or` or `map_err`
+
+error[P0225]: `?` passes its failure to the enclosing function, whose `u32` does not implement `std::ops::Try`
+  --> app/main.prvb:22:5
+   |
+22 |     a?
+   |     ^^ the failure has nowhere to go
+help: make the result an `Option` or a `Result`, or handle the failure with `match`
+
+error[P0225]: a try block builds a `u32`, which does not implement `std::ops::Try`
+  --> app/main.prvb:26:5
+   |
+26 |     try { 1u32 }
+   |     ^^^^^^^^^^^^ not a carrier a try block builds
+help: a try block builds an `Option`, a `Result` or another `std::ops::Try` type
+

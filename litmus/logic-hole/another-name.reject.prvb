@@ -1,0 +1,9 @@
+//~ question: Is the other arm refused for a value known by another name?
+//~ spec: logic.hole.fact
+
+fn excluded(input: Option<u32>) -> () {
+    let before = model!(input);
+    if let Some(_x) = input {
+        prove!(before === None); //~ error[P0312]: the value is `Some` here
+    }
+}

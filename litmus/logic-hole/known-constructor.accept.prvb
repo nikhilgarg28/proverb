@@ -1,0 +1,44 @@
+//~ question: Does search read a fact about a value through another fact that says which constructor it is?
+//~ spec: logic.hole.fact
+
+use std::logical::ModelOf;
+
+logic fn field(a: ModelOf<Option<u32>>, x: Nat, h: @(a === Some(3)), k: @(a === Some(x))) -> @(
+    x === 3
+) {
+    _
+}
+
+fn stored(a: Option<u32>, x: u32, _h: @(a === Some(3)), _k: @(a === Some(x))) {
+    prove!(x === 3);
+}
+
+fn matched(
+    a: Option<u32>,
+    y: u32,
+    _h: @(a === Some(3)),
+    _k: @(
+        match a {
+            Some(v) => v === y,
+            None => false,
+        }
+    ),
+) {
+    prove!(y === 3);
+}
+
+fn chained(
+    a: Option<u32>,
+    b: Option<u32>,
+    x: u32,
+    _h: @(a === Some(x)),
+    _k: @(
+        match a {
+            Some(v) => b === Some(v),
+            None => false,
+        }
+    ),
+) {
+    prove!(b === Some(x));
+    prove!(!(b === None));
+}
