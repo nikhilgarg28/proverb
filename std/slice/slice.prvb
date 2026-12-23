@@ -983,6 +983,9 @@ impl<T: PartialEq> [T] {
         if self.ends_with(&p) {
             return self.strip_suffix(&p);
         }
+        let xs: List<Snap<T>> = snapshots<T>(snap!(self));
+        let whole: @(take_list(self.len(), xs) === xs) = take_whole(xs);
+        let all: @(self[..self.len()] === self) = take_whole(model!(self));
         self
     }
 }

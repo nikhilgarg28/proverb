@@ -3626,8 +3626,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             // out is moved-out (`core.any.exit`)
             Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
+                // the `drop` of a type that has one takes the whole value
+                // (`values.open.owned`)
                 self.k.plain(self.st, t)
-                    || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
+                    || (!*ob
+                        && !self.k.has_drop_impl(t)
+                        && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
         }
     }
