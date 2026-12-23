@@ -32,7 +32,7 @@ objects are not sanitizer-instrumented. The C path stays sanitized independently
 The native tests cover aggregate register/stack boundaries, large memory results,
 trusted C aggregate returns, shared-library visibility and deterministic output.
 
-LLVM tests require the LLVM 19 shared library (see the backend README).
+LLVM tests require the shared library of LLVM 23 or 19 (see the backend README).
 Generic execution tests compare LLVM at O0 and O3 for both dictionary and
 specialized inputs, alongside C and Cranelift. Native ABI and visibility tests
 use separate C translation units with each native backend.
