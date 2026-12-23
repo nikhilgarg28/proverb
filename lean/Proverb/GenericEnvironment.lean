@@ -148,6 +148,9 @@ partial def evidence (p : Program) (s : Scope) (a : TraitApplication) : Except S
     -- bound or implementation may still discharge the goal.
     if let .ok b := normalized then
       if applicationEqual s b a then return .bound
+  if p.traits.any (fun d => d.name == a.name && d.typed) then
+    typedEvidence p s a
+    return .bound
   let selected ← select p a
   let m := selected.substitution
   if !indexConstraints s.rewrites m then throw s!"{a.name}: logical indices do not agree"
@@ -165,6 +168,24 @@ partial def evidence (p : Program) (s : Scope) (a : TraitApplication) : Except S
         (← normalize p s (subst m.types m.indices y)) then
       throw s!"{selected.implementation.name}: an associated equality is not established"
   pure (.implementation selected)
+
+/-- `Typed` by a type's structure (`logic.typeid`): no logical index and no
+function pointer, and every type argument `Typed` in turn. A type parameter
+or an associated type has it only by a bound, which `evidence` has looked
+for already. -/
+partial def typedEvidence (p : Program) (s : Scope) (a : TraitApplication) : Except String Unit := do
+  let parts ← match a.receiver with
+    | .int .. | .sint .. | .targetInt .. | .char | .float .. | .bool | .unit => pure []
+    | .ptr t | .array t _ | .slice t => pure [t]
+    | .apply name types indices =>
+      let indexed := (p.genericStructs.find? (·.definition.name == name)).any (!·.indices.isEmpty)
+      if !indices.isEmpty || indexed || name == "source arrow" then
+        throw s!"{a.name}: {name} has no type key"
+      pure types
+    | .param _ | .assoc .. => throw s!"{a.name}: the parameter is not known to have a type key"
+    | _ => throw s!"{a.name}: the receiver has no type key"
+  for t in parts do
+    discard <| evidence p s {name := a.name,receiver := t,types := [],indices := []}
 
 partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except String Classes := do
   let query := (t,s.toQueryContext)

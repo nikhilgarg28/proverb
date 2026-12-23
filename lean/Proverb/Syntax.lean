@@ -1072,6 +1072,9 @@ structure TraitDecl where
   bounds : List TraitApplication := []
   associated : List AssociatedDecl := []
   members : List GenericFnDecl := []
+  /-- `Typed` (`logic.typeid`): a type meets it by its structure, and no
+  implementation names it. -/
+  typed : Bool := false
   deriving Inhabited
 
 structure AssociatedDefinition where
