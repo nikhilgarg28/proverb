@@ -30,23 +30,11 @@ fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
-fn-result/key-as-tuple.accept.prvb: P0200
-fn-result/key-bound-by-tuple.accept.prvb: P0200 P0200 P0200
-fn-result/key-from-tail-call.accept.prvb: P0200 P0200 P0200 P0200
-fn-result/key-function-pointer.reject.prvb: P0200
-fn-result/key-gives-not-held.reject.prvb: P0200 P0200
-fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0234 P0200 P0200 P0200
-fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0234 P0200 P0200
-fn-result/key-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-later-call.accept.prvb: P0200 P0200 P0200 P0200 P0200
-fn-result/key-of-member-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-member.accept.prvb: P0200
-fn-result/key-of-other-call.reject.prvb: P0200 P0200 P0200
-fn-result/key-of-own-type.accept.prvb: P0200
-fn-result/key-per-arm.accept.prvb: P0200 P0200 P0200 P0200
-fn-result/scope-mut-own-key.accept.prvb: P0201 P0200 P0201
-fn-result/scope-own-false-fact.reject.prvb: P0200
-fn-result/scope-own-key.accept.prvb: P0200
+fn-result/key-beside-place.reject.prvb: P0211
+fn-result/key-function-pointer.reject.prvb: P0226
+fn-result/key-left-out.reject.prvb: P0200
+fn-result/key-of-member-left-out.reject.prvb: P0200
+fn-result/key-of-other-call.reject.prvb: P0200 P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
@@ -111,6 +99,8 @@ logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
 logic-call-infer/written-form-only.reject.prvb: P0281
+logic-decide/generic-equality.accept.prvb: P0225
+logic-decide/generic-lemma-at-nat.accept.prvb: P0225 P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
@@ -153,6 +143,18 @@ logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
 logic-match-refine/enum-matches-evidence-variant-4.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
 logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
+logic-prop/declared-props-arm-evidence-variant-10.reject.prvb: P0232
+logic-prop/declared-props-arm-evidence-variant-3.reject.prvb: P0239
+logic-prop/declared-props-arm-evidence-variant-6.reject.prvb: P0232
+logic-prop/declared-props-arm-evidence-variant-7.reject.prvb: P0201
+logic-prop/declared-props-arm-evidence-variant-8.reject.prvb: P0201
+logic-prop/declared-props-arm-evidence-variant-9.reject.prvb: P0214
+logic-prop/declared-props-arm-evidence.reject.prvb: P0214
+logic-prop/recursive-props-positive-variant-2.reject.prvb: P0239
+logic-prop/recursive-props-positive-variant-4.reject.prvb: P0239
+logic-prop/recursive-props-positive-variant-6.reject.prvb: P0239
+logic-prop/recursive-props-positive.reject.prvb: P0239
+logic-prop/witness-leaves-proof.reject.prvb: P0232
 logic-unreachable/diverging-initializers-variant-2.reject.prvb: P0200
 logic-unreachable/diverging-initializers-variant-3.reject.prvb: P0200
 logic-unreachable/diverging-initializers.reject.prvb: P0255 P0200
@@ -253,11 +255,7 @@ perm-deed/wrapper-keeps-declared-index-variant-7.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb: P0200 P0200
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb: P0200
 perm-fungible/concrete-fungible-law-records.reject.prvb: P0200 P0200
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266 P0200
-perm-fungible/opaque-permission-contract-variant-3.accept.prvb: P0200
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb: P0200
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb: P0200
-perm-fungible/opaque-permission-contract.accept.prvb: P0200
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb: P0266 P0266 P0266
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb: P0202
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb: P0202
 perm-fungible/record-requirement-fungible-variant-3.reject.prvb: P0266
@@ -272,9 +270,7 @@ perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0210
 perm-record/indexed-permission-live-key.reject.prvb: P0200
 perm-record/nominal-permission-carrier-bound.reject.prvb: P0200
 perm-record/owned-wrapper-identity-variant-4.reject.prvb: P0200
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200 P0200
-perm-record/packed-permissions-opaque-index.accept.prvb: P0200 P0200
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0202
 perm-record/shared-permission-tuples-variant-3.reject.prvb: P0266
 perm-record/struct-with-indices.reject.prvb: P0201
@@ -399,6 +395,7 @@ values-match/mut-arm-binding-guard-borrow.reject.prvb: P0243
 values-match/mutable-field-arms-access.reject.prvb: P0243 P0243
 values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200 P0200
 values-match/nested-constructor-not-binding-variant-3.reject.prvb: P0241
+values-match/nested-constructor-not-binding-variant-4.reject.prvb: P0200
 values-match/sibling-tag-decisions-variant-2.reject.prvb: P0241
 values-match/sibling-tag-decisions-variant-3.reject.prvb: P0214
 values-match/sibling-tag-decisions.reject.prvb: P0214

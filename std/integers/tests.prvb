@@ -1,9 +1,7 @@
 use std::test::{TestResult, expect};
 
 // Sizes on both sides of one and two blocks of 128.
-fn counts(n: usize) -> bool
-    needs(@(n <= 300))
-{
+fn counts(n: usize) -> bool needs(@(n <= 300)) {
     let mut bytes = [0u8; 300];
     let mut words = [0i64; 300];
     let mut i = 0usize;
@@ -20,9 +18,7 @@ fn counts(n: usize) -> bool
     }
     let part = &bytes[0..n];
     let wide = &words[0..n];
-    part.count(255) == hits
-        && part.count(0) == n.wrapping_sub(hits)
-        && part.count(7) == 0
+    part.count(255) == hits && part.count(0) == n.wrapping_sub(hits) && part.count(7) == 0
         && part.wrapping_sum() == sum
         && wide.count(-1) == hits
 }
@@ -30,12 +26,7 @@ fn counts(n: usize) -> bool
 #[test]
 fn blocks_leave_no_element_out() -> TestResult {
     expect(
-        counts(0)
-            && counts(1)
-            && counts(127)
-            && counts(128)
-            && counts(129)
-            && counts(256)
+        counts(0) && counts(1) && counts(127) && counts(128) && counts(129) && counts(256)
             && counts(300),
     )
 }
@@ -48,8 +39,7 @@ fn a_whole_block_fits_its_counter() -> TestResult {
     let words = [65535u16; 384];
     let signed = [-128i8; 384];
     expect(
-        bytes[..].count(255) == 384
-            && bytes[..].wrapping_sum() == 97920
+        bytes[..].count(255) == 384 && bytes[..].wrapping_sum() == 97920
             && words[..].count(65535) == 384
             && words[..].wrapping_sum() == 25165440
             && signed[..].count(-128) == 384,
@@ -58,9 +48,7 @@ fn a_whole_block_fits_its_counter() -> TestResult {
 
 // The greatest element is `top`, first at `at` and once more after it,
 // so the first place is the answer in whichever block it is.
-fn finds(at: usize) -> bool
-    needs(@(at < 299))
-{
+fn finds(at: usize) -> bool needs(@(at < 299)) {
     let mut narrow = [3u8; 300];
     let mut signed = [-7i16; 300];
     let mut wide = [-7i64; 300];
@@ -92,9 +80,7 @@ fn a_later_block_can_be_greater() -> TestResult {
     let one = [5i8];
     let level = [4u128; 3];
     expect(
-        up[..].max_index() == 299
-            && down[..].max_index() == 0
-            && one[..].max_index() == 0
+        up[..].max_index() == 299 && down[..].max_index() == 0 && one[..].max_index() == 0
             && level[..].max_index() == 0,
     )
 }

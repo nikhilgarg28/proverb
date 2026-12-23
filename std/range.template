@@ -77,7 +77,9 @@ impl Iterator for Range<{T}> {
     logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<{T}>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
-        -> @(unfold!(Self::within(o, a))) { _ }
+        -> @(unfold!(Self::within(o, a))) {
+        if decide!(b.start < b.end) { _ } else { _ }
+    }
     fn next(&mut self) -> (item: Option<{T}>)
         needs(&())
         gives(@(unfold!(Self::step(self, item, final!(self)))))

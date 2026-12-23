@@ -1,8 +1,35 @@
 exit: 1
-error[P0300]: the compiler does not support a proposition with its ways to prove it yet
- --> example/main.prvb:1:1
-  |
-1 | prop IsZero(n: Nat) {
-  | ^^^^^^^^^^^^^^^^^^^^^ here
-help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+error[P0214]: `IsZero::At` is not matched here
+  --> example/main.prvb:11:5
+   |
+11 |     match h { IsZero::Direct @ zero => zero }
+   |     ^^^^^ another way to prove `IsZero` is left out
+help: give an arm of a `match` for each way the proposition is proved
+
+error[P0232]: a match on a proof must produce a proof
+  --> example/main.prvb:16:33
+   |
+16 |         IsZero::At(i, _) @ _ => i,
+   |                                 ^ this is a `Nat`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+error[P0232]: a match on a proof must produce a proof
+  --> example/main.prvb:17:31
+   |
+17 |         IsZero::Direct @ _ => 0,
+   |                               ^ this is a `Nat`
+   |
+   = two proofs of one proposition are the same, so a value cannot depend on which one is given
+help: return the value from a function that computes it, and prove what the proof says about it
+
+error[P0239]: `Negative` cannot appear on the left of `==>` in the condition of `Negative::Bad`
+  --> example/main.prvb:26:14
+   |
+26 |     Bad => { Negative(n) ==> (n === n) }
+   |              ^^^^^^^^ the proposition refers to itself here
+   |
+   = a proposition refers to itself only as a whole part of an arm's condition, one side of its `&&`, or as what a `forall` or `==>` that is such a part ends in
+help: a proposition cannot be proved from an assumption about itself
 

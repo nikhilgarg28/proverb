@@ -1,0 +1,13 @@
+{
+  "question": "Is a fact on `bool` read through `!`?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.ruled-out"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn on(b: bool, h: @(!b === false)) -> @(b === true) { _ }\nlogic fn off(b: bool, h: @(!b === true)) -> @(b === false) { _ }\n"
+  }
+}

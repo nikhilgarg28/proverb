@@ -1040,6 +1040,7 @@ struct CheckedBody {
     builtins: Vec<(u32, (crate::BuiltinOp, u32))>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    prop_types: Vec<(u32, Vec<Ty>)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
     summaries: Vec<(Span, String, String)>,
@@ -1115,9 +1116,9 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let scopes = sorted(&body.scopes)
+    let scopes: Vec<(u32, ScopeEntry)> = sorted(&body.scopes)
         .into_iter()
-        .map(|(&index, entry)| Some((node(index)?, entry.map(&mut ty))))
+        .map(|(&index, entry)| Some((node(index)?, entry.map_types(&mut |t| Some(ty(t)))?)))
         .collect::<Option<_>>()?;
     let props = body
         .props
@@ -1145,6 +1146,10 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
+    let prop_types = sorted(&body.prop_types)
+        .into_iter()
+        .map(|(&index, types)| Some((node(index)?, types.iter().copied().map(&mut ty).collect())))
+        .collect::<Option<_>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -1261,6 +1266,16 @@ pub(crate) fn encode_body(
             },
         )
         .collect::<Option<_>>()?;
+    let scopes: Vec<(u32, ScopeEntry)> = scopes
+        .into_iter()
+        .map(|(node, mut entry)| {
+            if let Some(found) = entry.evidence {
+                entry.evidence =
+                    Some(found.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
+            }
+            Some((node, entry))
+        })
+        .collect::<Option<_>>()?;
     let implementations = body
         .implementations
         .iter()
@@ -1285,6 +1300,7 @@ pub(crate) fn encode_body(
         builtins,
         props,
         to_nat,
+        prop_types,
         unwritten,
         opened,
         summaries,
@@ -1320,6 +1336,7 @@ pub(crate) fn decode_body(
         builtins,
         props,
         to_nat,
+        prop_types,
         unwritten,
         opened,
         summaries,
@@ -1382,6 +1399,15 @@ pub(crate) fn decode_body(
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let prop_types = prop_types
+        .into_iter()
+        .map(|(index, types)| {
+            Some((
+                node(index)?,
+                types.into_iter().map(&mut ty).collect::<Option<_>>()?,
+            ))
+        })
+        .collect::<Option<_>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
@@ -1389,13 +1415,11 @@ pub(crate) fn decode_body(
     let scopes = scopes
         .into_iter()
         .map(|(index, entry)| {
-            let types = ScopeEntry {
-                key: ty(entry.key)?,
-                inside: ty(entry.inside)?,
-                held: ty(entry.held)?,
-                exclusive: entry.exclusive,
-            };
-            Some((node(index)?, types))
+            let mut entry: ScopeEntry = entry;
+            if let Some(found) = entry.evidence {
+                entry.evidence = Some(found.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
+            }
+            Some((node(index)?, entry.map_types(&mut ty)?))
         })
         .collect::<Option<_>>()?;
     let locals = locals
@@ -1485,6 +1509,7 @@ pub(crate) fn decode_body(
         builtins,
         props,
         to_nat,
+        prop_types,
         unwritten,
         opened,
     });

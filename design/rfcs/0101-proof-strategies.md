@@ -1,6 +1,6 @@
 # RFC 0101: Proof strategies are logic fns
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/proof-strategies.md
 - **Supersedes:** none
 
@@ -23,15 +23,14 @@ that names none pays nothing.
 This RFC adds chapter 101. `compute` and `linear`, until now two named
 procedures, become strategies like any other. It amends the rules about them,
 those that say only `unfold!` opens a body, and the one that says what a
-declaration depends on. Accepting it authorizes a build. Nothing is
-implemented on `main`. A spike, pull request 455, has run the examples; the
+declaration depends on. The owner accepted it on 2026-12-23
+([record](../decisions/rfc-0101-accepted.md)). Nothing is implemented on `main`. A spike, pull request 455, has run the examples; the
 last section says which it gets wrong.
 
 ### The choices
 
 The owner chose these on 2026-12-23, one at a time. The options and reasons are on
-[proof-strategies](../../issues/proof-strategies.md). Accepting the RFC (S11) is
-open.
+[proof-strategies](../../issues/proof-strategies.md).
 
 | # | Choice | Chosen |
 |---|---|---|
@@ -373,9 +372,7 @@ and 26 kinds make up 90%. That is why the list of steps here is short, and why
 
 ## Unresolved questions
 
-S11, whether to accept this RFC, is on
-[proof-strategies](../../issues/proof-strategies.md) and blocks the build. The
-RFC leaves these out, and none blocks it:
+No choice of this RFC is open. It leaves these out, and none blocks the build:
 
 - a rule for `compute`, which chapter 5 names and does not describe;
 - a way to write a term of the program inside a strategy, such as
@@ -385,7 +382,7 @@ RFC leaves these out, and none blocks it:
 - whether `_` should do less once these steps exist. That changes what existing
   code means, so it has an RFC of its own, 0104.
 
-Implementation, after acceptance: the reference model of the typer, then the
+Implementation: the reference model of the typer, then the
 parser's and typer's forms, the evaluator and the steps in elaboration, and
 `std::proof`. Verification: the package cases, broken strategies that must be
 refused, `std` and all litmus programs with unchanged core output, and `xtask

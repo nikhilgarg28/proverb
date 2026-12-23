@@ -805,6 +805,29 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
     None
 }
 
+/// The bound `b` of a trait or of one of its associated types, for the
+/// trait at `args`, its `Self` first. The receiver of an associated type's
+/// bound is the member with no arguments for its own parameters, since the
+/// bound holds at every one; here it is at `own` (`gen.assoc`).
+fn bound_at(
+    store: &mut crate::ty::Types<'_>,
+    b: &TraitApplication,
+    args: &[Ty],
+    own: crate::ty::List,
+) -> TraitApplication {
+    let receiver = match store.kind(b.receiver) {
+        Kind::Associated(owner, token, parts, _) if store.len(own) > 0 => {
+            store.mk(Kind::Associated(owner, token, parts, own))
+        }
+        _ => b.receiver,
+    };
+    TraitApplication {
+        interface: b.interface,
+        receiver: store.subst(receiver, args),
+        arguments: b.arguments.iter().map(|&t| store.subst(t, args)).collect(),
+    }
+}
+
 /// Each requirement of an implementation's trait, its supertraits and the
 /// bounds of its `where` clause, met where the implementation is declared
 /// (`core.check.trait.acyclic`): by the implementation's own bounds and
@@ -836,7 +859,12 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         let mut requirements = tr
             .bounds
             .iter()
-            .chain(tr.associated.iter().flat_map(|a| &a.bounds))
+            .map(|r| (r, None))
+            .chain(
+                tr.associated
+                    .iter()
+                    .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
+            )
             .peekable();
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
@@ -856,12 +884,16 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
         // An associated bound has the projection as its receiver.
         // Substitution followed by normalization in the implementation's
         // scope checks its actual output, even if the trait is never used.
-        for r in requirements {
-            let goal = TraitApplication {
-                interface: r.interface,
-                receiver: store.subst(r.receiver, &head),
-                arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
-            };
+        for (r, member) in requirements {
+            // a member with parameters of its own meets its bounds at any
+            // arguments for them (`gen.assoc`): at the parameters themselves
+            let own: Vec<Ty> = member
+                .into_iter()
+                .flat_map(|a| &a.indices)
+                .map(|i| store.mk(Kind::LocalTerm(i.decl)))
+                .collect();
+            let own = store.mk_list(&own);
+            let goal = bound_at(&mut store, r, &head, own);
             if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
                 continue;
             }
@@ -1127,7 +1159,7 @@ impl Solver<'_> {
         if self.assumed.contains(goal) {
             return true;
         }
-        let Kind::Associated(owner, token, parts, _) = store.kind(goal.receiver) else {
+        let Kind::Associated(owner, token, parts, own) = store.kind(goal.receiver) else {
             return false;
         };
         let Some(member) = self
@@ -1150,11 +1182,7 @@ impl Solver<'_> {
         self.assumed_bound(store, &parent)
             && member.bounds.iter().any(|b| {
                 b.interface == goal.interface && {
-                    let bound = TraitApplication {
-                        interface: b.interface,
-                        receiver: store.subst(b.receiver, &args),
-                        arguments: b.arguments.iter().map(|&t| store.subst(t, &args)).collect(),
-                    };
+                    let bound = bound_at(store, b, &args, own);
                     self.normal(store, &bound) == *goal
                 }
             })
