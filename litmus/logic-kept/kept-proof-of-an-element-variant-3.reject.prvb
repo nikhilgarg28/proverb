@@ -1,0 +1,12 @@
+//~ question: Is a kept binding about `xs[at]` refused a new proof where `at` may be out of range?
+//~ spec: logic.kept, logic.hole
+
+fn pick(xs: &[u32], i: usize) needs(@(xs.len() > 0)) {
+    let mut at = 0usize;
+    let mut same: @(xs[at] === xs[at]) = _;
+    if i > 3 {
+        at = i;
+        same = _; //~ error[P0312]: no fact in scope proves what this needs
+    }
+}
+//~ if-run: proves a fact about an element that `xs` does not have

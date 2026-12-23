@@ -710,6 +710,11 @@ pub(super) fn bool_eq(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     t_::apps(t_::c("Bool.rec", &[1]), [motive, not_b, b, a])
 }
 
+/// The name of the proof `id` of what a call in a statement needs.
+pub(super) fn need(id: u32) -> String {
+    format!("$need{id}")
+}
+
 /// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
 /// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
 /// met. Each gives its facts where it is written (owner decision of
@@ -4411,9 +4416,7 @@ impl Types<'_> {
                     needs.push((id, goal));
                     id
                 };
-                return Ok(c::TmTree::Var {
-                    x: format!("$need{slot}"),
-                });
+                return Ok(c::TmTree::Var { x: need(slot) });
             }
             s.next_id = Some(id + 1);
             return Ok(super::holes::written(
@@ -5491,7 +5494,7 @@ impl Types<'_> {
         // A genuinely dependent proof binder remains distinguishable
         // from an implication in Core. For a constant codomain we still
         // need source provenance to prevent implicit instantiation.
-        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !super::fuel::mentions_bound0(&body) {
+        if matches!(self.d.ty(l.ty), t::Ty::Proof(_)) && !mentions(&body, 0) {
             return unsupported(l.node, "a nondependent quantifier over proof values");
         }
         Ok(pi(domain, body))
