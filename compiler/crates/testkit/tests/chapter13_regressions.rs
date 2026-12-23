@@ -2905,3 +2905,21 @@ fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
         "P0300",
     );
 }
+
+/// A `?` that leaves to a `try` block inside a scope leaves the scope
+/// entered, so its place is still held (`ops.try.cleanup`).
+#[test]
+fn a_try_block_does_not_leave_the_scope_around_it() {
+    expect_source_error(
+        "use std::lifetime::LendMut;
+         fn f(input: Option<()>) -> Option<u32> {
+             let mut n = 1u32;
+             using n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; r.deref_mut() };
+                 n = 2u32;
+                 got
+             }
+         }",
+        "P0307",
+    );
+}
