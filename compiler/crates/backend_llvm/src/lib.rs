@@ -397,6 +397,13 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     } else {
         tuning::Recursion::default()
     };
+    let module = lower::Module {
+        prepared,
+        layouts: &layouts,
+        type_ids: &type_ids,
+        recursion: &recursion,
+        checked_executable: native.optimize && entry.is_some(),
+    };
     let results = map_items(ids.len(), threads, |i| {
         let (body, analyzed, _) = &packed[i];
         let start = Instant::now();
@@ -406,19 +413,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         } else {
             0.0
         };
-        (
-            work,
-            lower::function(
-                prepared,
-                &layouts,
-                &type_ids,
-                ids[i],
-                &recursion,
-                body,
-                strategy,
-                native.optimize && entry.is_some(),
-            ),
-        )
+        (work, lower::function(&module, ids[i], body, strategy))
     });
     let mut analysis_ms = 0.0;
     for (work, result) in results {

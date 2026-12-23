@@ -1629,16 +1629,29 @@ impl Lower<'_> {
         )
     }
 }
+/// What every function lowered into one module shares.
+pub(crate) struct Module<'a> {
+    pub prepared: &'a Prepared<'a>,
+    pub layouts: &'a [Layout],
+    pub type_ids: &'a HashMap<&'a Type, TypeId>,
+    pub recursion: &'a super::tuning::Recursion,
+    /// An optimized build of a checked program with an entry, whose borrowed
+    /// parameters may carry the attributes in [`Abi::checked_borrows`].
+    pub checked_executable: bool,
+}
 pub(crate) fn function(
-    prepared: &Prepared<'_>,
-    layouts: &[Layout],
-    type_ids: &HashMap<&Type, TypeId>,
+    module: &Module<'_>,
     id: usize,
-    recursion: &super::tuning::Recursion,
     packed: &proverb_codegen::packed::Packed<'_>,
     strategy: super::tuning::Strategy<'_>,
-    checked_executable: bool,
 ) -> Result<String> {
+    let Module {
+        prepared,
+        layouts,
+        type_ids,
+        recursion,
+        checked_executable,
+    } = *module;
     let p = prepared.program();
     let ranks = &recursion.ranks;
     let recursive = recursion.bodies.get(&id);
