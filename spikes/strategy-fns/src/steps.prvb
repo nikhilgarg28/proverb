@@ -1,6 +1,6 @@
 //! Choosing the steps: small strategies made from the library's.
 use std::logical::List;
-use super::strategy::{Goal, Proof, both, cases, given, known, linear, open, rewrite_all, simplify};
+use super::strategy::{Goal, Proof, both, cases, crush, given, known, linear, open, rewrite_all, simplify};
 
 logic fn append(xs: List<Nat>, ys: List<Nat>) -> List<Nat> {
     match xs {
@@ -78,4 +78,17 @@ logic fn max_of_two(a: Nat, b: Nat)
         |l: Goal| given(l, |h: Goal| cases(h, |yes: Goal| linear(yes), |no: Goal| linear(no))),
         |r: Goal| given(r, |h: Goal| cases(h, |yes: Goal| linear(yes), |no: Goal| linear(no))),
     )
+}
+
+// ---- the same, by a strategy that takes the goal apart ----
+
+logic fn max_of_two_again(a: Nat, b: Nat)
+    -> @((a <= b ==> max(a, b) === b) && (b < a ==> max(a, b) === a))
+{
+    prove!(_) by |g: Goal| crush(g, names!(max))
+}
+
+// one `if` is inside the condition of the other
+logic fn first_of_three(a: Nat, b: Nat, c: Nat) -> @(a <= max(max(a, b), c)) {
+    prove!(_) by |g: Goal| crush(g, names!(max))
 }

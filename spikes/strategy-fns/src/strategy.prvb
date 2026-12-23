@@ -389,26 +389,26 @@ pub logic fn given(g: Goal, rest: Goal -> Option<Proof>) -> Option<Proof> {
 
 // ---- strategies made of the steps ----
 
+/// A fact or arithmetic.
+logic fn directly(g: Goal) -> Option<Proof> { or_else(known(g), linear(g)) }
+
+logic fn tidy(g: Goal, names: List<Nat>) -> Goal {
+    simplify(rewrite_all(simplify(g, names)), names)
+}
+
 logic fn crush_up_to(l: Limit, g: Goal, names: List<Nat>) -> Option<Proof> {
-    let g = simplify(rewrite_all(simplify(g, names)), names);
-    or_else(known(g), or_else(linear(g), match l {
-        Limit::Stop => Option::None,
+    match l {
+        Limit::Stop => directly(tidy(g, names)),
         Limit::More(l) => {
-            match g.want {
-                Term::Both(_a, _b) => both(
-                    g,
-                    |h: Goal| crush_up_to(l, h, names),
-                    |h: Goal| crush_up_to(l, h, names),
-                ),
-                Term::Forall(_a, _b) => given(g, |h: Goal| crush_up_to(l, h, names)),
-                _other => cases(
-                    g,
-                    |h: Goal| crush_up_to(l, h, names),
-                    |h: Goal| crush_up_to(l, h, names),
-                ),
-            }
+            let g = tidy(g, names);
+            let rest = |h: Goal| crush_up_to(l, h, names);
+            or_else(directly(g), match g.want {
+                Term::Both(_a, _b) => both(g, rest, rest),
+                Term::Forall(_a, _b) => given(g, rest),
+                _other => cases(g, rest, rest),
+            })
         }
-    }))
+    }
 }
 
 /// Simplify, finish by a fact or arithmetic, and otherwise take the goal

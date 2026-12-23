@@ -45,7 +45,7 @@ logic fn at_least_insert(xs: List<Nat>, y: Nat, b: Nat, h: @(at_least(xs, b)), l
         List::Nil => prove!(_) by |g: Goal| crush(g, names!(at_least, insert)),
         List::Cons(_x, rest) => {
             let ih = at_least_insert(rest, y, b, prove!(_) by |g: Goal| crush(g, names!(at_least)), le);
-            prove!(_) by |g: Goal| auto(g, names!(at_least, insert))
+            prove!(_) by |g: Goal| crush(g, names!(at_least, insert))
         }
     }
 }
@@ -63,7 +63,7 @@ logic fn has_insert(xs: List<Nat>, y: Nat) -> @(has(insert(xs, y), y)) {
         List::Nil => prove!(_) by |g: Goal| crush(g, names!(has, insert)),
         List::Cons(_x, rest) => {
             let ih = has_insert(rest, y);
-            prove!(_) by |g: Goal| auto(g, names!(has, insert))
+            prove!(_) by |g: Goal| crush(g, names!(has, insert))
         }
     }
 }
@@ -71,10 +71,10 @@ logic fn insert_keeps(xs: List<Nat>, y: Nat, z: Nat, h: @(has(xs, z))) -> @(has(
     match xs {
         List::Nil => prove!(_) by |g: Goal| crush(g, names!(has, insert)),
         List::Cons(x, rest) => if decide!(x === z) {
-            prove!(_) by |g: Goal| auto(g, names!(has, insert))
+            prove!(_) by |g: Goal| crush(g, names!(has, insert))
         } else {
             let ih = insert_keeps(rest, y, z, prove!(_) by |g: Goal| auto(g, names!(has)));
-            prove!(_) by |g: Goal| auto(g, names!(has, insert))
+            prove!(_) by |g: Goal| crush(g, names!(has, insert))
         },
     }
 }

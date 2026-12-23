@@ -1534,6 +1534,11 @@ pub(super) fn reduce(t: &Tm) -> Tm {
         Tm::App { f, a } => app(reduce(f), reduce(a)),
         Tm::Lam { domain, body } => lam(reduce(domain), reduce(body)),
         Tm::Pi { domain, body } => pi(reduce(domain), reduce(body)),
+        // what an `if` knows in its branches
+        Tm::IsBool { t, value } => Tm::IsBool {
+            t: Box::new(reduce(t)),
+            value: *value,
+        },
         _ => t.clone(),
     }
 }

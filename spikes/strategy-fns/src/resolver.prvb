@@ -117,7 +117,7 @@ fn passed(kind: u32, skip: usize, room: usize) -> (r: usize)
         let t = prove!(is(1, kind) === 1 && is(2, kind) === 0) by |g: Goal| crush(g, names!(is));
         if skip == 0 { 0 } else { skip - 1 }
     } else if kind == 2 {
-        let t = prove!(is(1, kind) === 0 && is(2, kind) === 1) by |g: Goal| auto(g, names!(is));
+        let t = prove!(is(1, kind) === 0 && is(2, kind) === 1) by |g: Goal| crush(g, names!(is));
         skip + 1
     } else {
         let t = prove!(is(1, kind) === 0 && is(2, kind) === 0) by |g: Goal| crush(g, names!(is));
@@ -153,7 +153,7 @@ fn resolve(kinds: &[u32], names: &[u32], i: usize, name: u32, ks: List<Nat>, ns:
     let mut skip = 0usize;
     let mut room: @(p <= i && skip + p <= i) = _;
     let mut f: @(floor(ks, i, p, skip)) = floor_start(ks, i);
-    let mut none: @(none_from(ks, ns, name, i, p)) = prove!(_) by |g: Goal| auto(g, names!(none_from));
+    let mut none: @(none_from(ks, ns, name, i, p)) = prove!(_) by |g: Goal| crush(g, names!(none_from));
     while p > 0 {
         let q = p - 1;
         let kind = kinds[q];

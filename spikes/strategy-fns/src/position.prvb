@@ -31,7 +31,7 @@ fn position(items: &[u32], y: u32, xs: List<Nat>) -> (r: Option<usize>)
 {
     let mut i = 0usize;
     let mut le: @(i <= items.len()) = _;
-    let mut none: @(absent(xs, y, i)) = prove!(_) by |g: Goal| auto(g, names!(absent));
+    let mut none: @(absent(xs, y, i)) = prove!(_) by |g: Goal| crush(g, names!(absent));
     while i < items.len() {
         let x = items[i];
         let hi: @(items[i] === nth(xs, 0, i)) = hx(i, _);
