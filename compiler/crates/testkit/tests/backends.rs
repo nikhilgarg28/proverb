@@ -176,6 +176,60 @@ pub fn main() -> u32 { kernel(7) }",
     }
 }
 
+/// The numbers in `needs` that bound a parameter reach LLVM. Facts of another
+/// form are left out, and limits that say nothing about the type are too.
+#[test]
+fn llvm_knows_the_numbers_that_needs_puts_on_a_parameter() {
+    for (ty, needs, range) in [
+        ("u32", "@(n <= 4096)", Some("i32 range(i32 0, 4097)")),
+        ("u32", "@(n < 4096)", Some("i32 range(i32 0, 4096)")),
+        ("u32", "@(0 < n)", Some("i32 range(i32 1, 0)")),
+        ("u32", "@(3 <= n && n < 10)", Some("i32 range(i32 3, 10)")),
+        ("u32", "@(n >= 3), @(n <= 9)", Some("i32 range(i32 3, 10)")),
+        (
+            "u32",
+            "@(n < 9), @(n < 5), @(n < 7)",
+            Some("i32 range(i32 0, 5)"),
+        ),
+        // LLVM prints the end as a signed number, 3000000001 - 2^32.
+        (
+            "u32",
+            "@(n <= 3000000000)",
+            Some("i32 range(i32 0, -1294967295)"),
+        ),
+        ("u8", "@(n < 100)", Some("i8 range(i8 0, 100)")),
+        ("usize", "@(n <= 4096)", Some("i64 range(i64 0, 4097)")),
+        ("u128", "@(n <= 4096)", Some("i128 range(i128 0, 4097)")),
+        ("u32", "@(n <= 4294967295)", None),
+        ("u8", "@(n <= 4096)", None),
+        ("u32", "@(n + 1 <= 4096)", None),
+        ("u32", "@(n <= m)", None),
+        ("u32", "@(n != 7)", None),
+        ("i32", "@(0 <= n && n <= 4096)", None),
+    ] {
+        // `limited` is never called, so no value has to meet its `needs`.
+        let text = llvm_kernel(
+            &format!(
+                "pub fn limited(n: {ty}, m: u32) -> {ty} needs({needs}) {{ n }}
+pub fn kernel(n: u32) -> u32 {{ n }}
+pub fn main() -> u32 {{ kernel(7) }}"
+            ),
+            false,
+        );
+        let found: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("define") && l.contains(" range("))
+            .collect();
+        match range {
+            Some(range) => assert!(
+                matches!(found[..], [l] if l.contains(&format!("({range} %"))),
+                "{needs}: {found:?}"
+            ),
+            None => assert!(found.is_empty(), "{needs}: {found:?}"),
+        }
+    }
+}
+
 /// A match arm with a proof that it cannot run costs nothing: neither the
 /// arm nor a test for it is left. LLVM cannot see here that `slot <= i`.
 #[test]
