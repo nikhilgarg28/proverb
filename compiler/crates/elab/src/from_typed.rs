@@ -152,6 +152,10 @@ pub struct Env {
     pub large_types: BTreeSet<String>,
     #[serde(default)]
     pub(super) semantic_access: BTreeSet<String>,
+    /// The traits with an instance at a large carrier: `Charter`, the
+    /// trait of a memory's owner, and each trait over a carrier.
+    #[serde(default)]
+    pub(super) semantic_traits: BTreeSet<String>,
     pub lifted_models: BTreeMap<String, String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
     pub logical_adts: LayeredMap<String, LogicalAdt>,
@@ -328,6 +332,29 @@ impl Env {
         self.memory_bound
             .as_ref()
             .map(|(interface, _, _)| interface.as_str())
+    }
+
+    /// `S: Charter`: a parameter for the type a memory's owner keeps its
+    /// books in.
+    fn carrier(&self, d: &t::TypedDecl, p: &t::TyParam) -> bool {
+        p.bounds
+            .iter()
+            .any(|b| self.core_trait(d.path_of(b.r#trait)) == "Charter")
+    }
+
+    /// Where `S: Charter, K: Owner<Stake = S>` stands among a
+    /// declaration's type parameters.
+    fn carrier_pair(&self, d: &t::TypedDecl, ps: &[t::TyParam]) -> Option<usize> {
+        let owner = self.memory_interface()?;
+        ps.windows(2).position(|w| {
+            self.carrier(d, &w[0])
+                && w[1].bounds.iter().any(|b| {
+                    d.path_of(b.r#trait) == owner
+                        && b.bindings.iter().any(
+                            |(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name),
+                        )
+                })
+        })
     }
 
     fn memory_record(&self, path: &str) -> bool {
@@ -873,6 +900,7 @@ impl Env {
             drop_fns: LayeredSet::new(),
             large_types: BTreeSet::new(),
             semantic_access: BTreeSet::new(),
+            semantic_traits: BTreeSet::new(),
             lifted_models: BTreeMap::new(),
             logical_adts: LayeredMap::new(),
             models: LayeredMap::new(),
@@ -977,6 +1005,9 @@ impl Env {
                             );
                             env.memory_bound = Some(dep);
                         }
+                        env.semantic_access.insert(path.to_owned());
+                    }
+                    if matches!(f.attrs.lang.as_deref(), Some("mem.via" | "mem.via_mut")) {
                         env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
@@ -1145,10 +1176,18 @@ impl Env {
                 && f.attrs.trusted
                 && (f.attrs.erase || f.attrs.erased)
                 && f.body.is_none()
-                && let Some((owner, _)) = path.rsplit_once("::")
-                && env.memory_record(owner)
+                && env.carrier_pair(d, &f.type_params).is_some()
             {
                 env.semantic_access.insert(path.to_owned());
+            }
+        }
+        for (d, tr) in &traits {
+            let path = d.path_of(d.path);
+            if env.core_trait(path) == "Charter"
+                || env.memory_interface() == Some(path)
+                || tr.type_params.iter().any(|p| env.carrier(d, p))
+            {
+                env.semantic_traits.insert(path.to_owned());
             }
         }
         // The fields' types name other logical types, so all are known
@@ -2544,9 +2583,9 @@ fn elaborate_with_reads(
             };
             let mut r#trait = r#trait;
             if let Some((_, _, args)) = opening::spine(&witness)
-                && (r#trait == "Charter" && args.first().is_some_and(|a| env.large(a))
-                    || env.memory_interface() == Some(path)
-                        && models.first().is_some_and(|a| env.large(a)))
+                && env.semantic_traits.contains(path)
+                && let Some(iface) = env.interfaces.get(path)
+                && args[..iface.params.len()].iter().any(|a| env.large(a))
             {
                 r#trait = format!("$semantic.{}", r#trait);
                 fn redirect(t: &mut c::TmTree, owner: &str) {
@@ -3232,8 +3271,15 @@ fn semantic_interface(
     let pos = match d.lang.as_deref() {
         Some("charter") => 0,
         _ if env.memory_interface() == Some(d.path_of(d.path)) => 1,
-        _ => return Ok(None),
+        _ => match &d.kind {
+            t::DeclKind::Trait(t) if env.semantic_traits.contains(d.path_of(d.path)) => {
+                let i = t.type_params.iter().position(|p| env.carrier(d, p));
+                1 + i.expect("a trait over a carrier")
+            }
+            _ => return Ok(None),
+        },
     };
+    let owner = env.memory_interface() == Some(d.path_of(d.path));
     if env.large_types.is_empty() {
         return Ok(None);
     }
@@ -3245,9 +3291,9 @@ fn semantic_interface(
         return unsupported(d.node, "a semantic interface without a carrier");
     };
     if *domain != (T::Sort { u: 1 })
-        || !tr.params.is_empty()
+        || (owner && !tr.params.is_empty())
         || !tr.indices.is_empty()
-        || (pos == 1 && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
+        || (owner && tr.assocs.first() != env.memory_bound.as_ref().map(|(_, assoc, _)| assoc))
     {
         return unsupported(
             d.node,
@@ -3472,7 +3518,7 @@ fn elaborate_program_over(
             }
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t, interface) => {
-                if env.memory_interface() == Some(d.path_of(d.path)) {
+                if env.semantic_traits.contains(d.path_of(d.path)) {
                     candidates.push((d, t.clone()));
                 }
                 trait_sources.push(d);
@@ -3625,33 +3671,52 @@ fn semantic_memory(
             if !env.semantic_access.contains(path) {
                 continue;
             }
-            let (kept, s, corp) = match (sig.intrinsic, sig.type_params.as_slice()) {
-                (
-                    Some(c::Intrinsic::Mem {
-                        op: c::MemOp::Store | c::MemOp::Take,
-                    }),
-                    [_, s, corp],
-                ) => (1, s, corp),
-                (None, [s, corp]) if sig.erased => (0, s, corp),
-                _ => continue,
+            let Some(at) = sig.type_params.windows(2).position(|w| {
+                w[0].bounds.iter().any(|b| b.r#trait == "Charter")
+                    && w[1].bounds.iter().any(|b| b.r#trait == *owner)
+            }) else {
+                continue;
             };
+            let (s, corp) = (&sig.type_params[at], &sig.type_params[at + 1]);
             let types = [
                 (s.name.clone(), stake.clone()),
                 (corp.name.clone(), issuer.ty.clone()),
             ];
-            let locals = [
+            let mut locals = vec![
                 (c::kernel::dict_name(&s.name, "Charter"), charter.witness),
                 (c::kernel::dict_name(&corp.name, owner), issuer.witness),
             ];
+            // another parameter's bound over the carrier is the trait's
+            // instance at it, whose evidence has that instance's name
+            let over = |b: &c::Bound| {
+                env.semantic_traits.contains(&b.r#trait)
+                    && b.args
+                        .iter()
+                        .any(|a| matches!(a, c::Ty::Param { name } if *name == s.name))
+            };
+            for p in &sig.type_params {
+                for b in p.bounds.iter().filter(|b| over(b)) {
+                    let large = format!("$semantic.{}", b.r#trait);
+                    locals.push((
+                        c::kernel::dict_name(&p.name, &b.r#trait),
+                        c::terms::mk::var(st, &c::kernel::dict_name(&p.name, &large)),
+                    ));
+                }
+            }
             // Corp's Typed supertrait is structural. Resolve the key from
             // the issuer itself even when the ordinary Corp implementation
             // has been moved to the higher universe.
             let mut params = sig.type_params.clone();
-            params[kept + 1]
+            params[at + 1]
                 .bounds
                 .push(c::Bound::new(c::typeid::TYPED));
             let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
-            closed.type_params.truncate(kept);
+            for (p, q) in closed.type_params.iter_mut().zip(&sig.type_params) {
+                for (b, _) in p.bounds.iter_mut().zip(&q.bounds).filter(|(_, b)| over(b)) {
+                    b.r#trait = format!("$semantic.{}", b.r#trait);
+                }
+            }
+            closed.type_params.drain(at..at + 2);
             fn lift(env: &Env, ty: &mut c::Ty) {
                 match ty {
                     c::Ty::Named { name, .. } if env.memory_record(name) => {
@@ -12120,25 +12185,19 @@ impl<'a> Body<'a> {
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
         if self.tys.env.semantic_access.contains(&path)
-            && let [
-                kept @ ..,
-                c::Ty::Logical { ty },
-                c::Ty::Named {
-                    name,
-                    args,
-                    indices: ks,
-                },
-            ] = types.as_slice()
-            && args.is_empty()
-            && ks.is_empty()
-            && let Some(stake) = search::prop_of(self.st, ty)
-            && self.tys.env.large(&stake)
+            && let Some(at) = types.windows(2).position(|w| {
+                matches!(&w[0], c::Ty::Logical { ty }
+                    if search::prop_of(self.st, ty).is_some_and(|s| self.tys.env.large(&s)))
+                    && matches!(&w[1], c::Ty::Named { args, indices, .. }
+                        if args.is_empty() && indices.is_empty())
+            })
+            && let c::Ty::Named { name, .. } = &types[at + 1]
         {
+            let g = format!("$semantic.{name}.{path}");
+            let kept = [&types[..at], &types[at + 2..]].concat();
             return Ok(c::Target {
-                callee: c::Callee::Fn {
-                    g: format!("$semantic.{name}.{path}"),
-                },
-                types: kept.to_vec(),
+                callee: c::Callee::Fn { g },
+                types: kept,
                 indices,
             });
         }

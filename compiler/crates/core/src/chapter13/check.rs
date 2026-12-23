@@ -1938,28 +1938,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                     })?;
                     if !k.has_type(self.st, &s.logic, &t, &want) {
-                        if std::env::var_os("PDBG").is_some() {
-                            fn spine(st: &Store, t: &Tm) -> Vec<Tm> {
-                                let mut out = vec![];
-                                let mut h = *t;
-                                while let View::App { f, a } = st.tm_view(h) {
-                                    out.push(a);
-                                    h = f;
-                                }
-                                out.reverse();
-                                out
-                            }
-                            for (n, ty) in s.logic.clone() {
-                                if n != "ok" { continue; }
-                                let (LogicalTy::Ty { r#type: h }, LogicalTy::Ty { r#type: w }) = (&ty, &want) else { eprintln!("not ty"); continue };
-                                let (hs, ws) = (spine(self.st, h), spine(self.st, w));
-                                eprintln!("ARGS {} {}", hs.len(), ws.len());
-                                for (i, (x, y)) in hs.iter().zip(&ws).enumerate() {
-                                    let same = k.same(self.st, &s.logic, x, y);
-                                    if !same { eprintln!("ARG {i}\n  HAVE {}\n  WANT {}", super::print::term(self.st, x), super::print::term(self.st, y)); }
-                                }
-                            }
-                        }
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),

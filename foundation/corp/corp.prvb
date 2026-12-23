@@ -7,6 +7,7 @@
 
 use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
 use foundation::logical::{Nat, Snap};
+use foundation::mem::layout_size;
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
 use foundation::perm::{Charter, Fungible};
@@ -668,55 +669,100 @@ pub logic fn reads_frame<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: L
         })
 }
 
-// A state `G` says which stake it stands for.
-pub trait State<S: Charter> {
-    logic fn stake(self: Snap<Self>) -> S;
+// What a permission says of its state: plain data `Self`, at an index `I`
+// that never changes while the permission is borrowed, such as a location
+// and a length. `holds` is the invariant between the two, and `stake` what
+// the state stands for in a Corp's books.
+pub trait State<S: Charter, I: Logical + Copy> {
+    logic fn holds(self: Snap<Self>, i: I) -> Prop;
+
+    logic fn stake(self: Snap<Self>, i: I) -> S;
 }
 
-// A claim whose stake is a function of the state it carries.
-#[derive(Phantom, !Discard)]
-pub struct Claim<S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>> {
+// Ties a claim to the state it was made or last written with.
+#[derive(Phantom)]
+struct Seal<G: ?Discard, x: Snap<G>> {
+    _seal: (),
+}
+
+// The claim to the stake of its state in `K`'s books. Like `Holding`, it
+// holds nothing at run time and only this module builds one or changes its
+// state: assigning the state alone would forge a stake, and the seal's type
+// names the state.
+#[derive(Phantom)]
+pub struct Claim<K: ?Discard, I: Logical + Copy, G: ?Discard, i: I> {
     pub state: Snap<G>,
-    held: Holding<S, K, {G::stake(state)}>,
+    seal: Seal<G, {state}>,
 }
 
-pub logic fn may_write<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
-    x: Snap<G>, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
-    forall |v: Snap<T>| writes<K, Snap<T>>(G::stake(x), a, old, v, copyable<T>(), G::stake(next(v)))
+// A claim to a stake, read as a claim to a state with that stake.
+#[attr(Erase)]
+pub trusted "A claim to a state is the claim to its stake"
+fn claim<S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, x: S, i: I>(
+    h: Holding<S, K, x>, state: Snap<G>) -> (c: Claim<K, I, G, i>)
+    needs(@(G::holds(state, i)), @(x === G::stake(state, i)))
+    gives(@(c.state === state));
+
+#[attr(Erase)]
+pub trusted "A claim to a state is the claim to its stake"
+fn holding<S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, x: S, i: I>(
+    c: Claim<K, I, G, i>) -> (h: Holding<S, K, x>)
+    needs(@(G::stake(c.state, i) === x));
+
+// Every claim was made, and is only ever changed, with its invariant proved.
+#[attr(Erase)]
+pub trusted "A claim's state keeps its invariant"
+fn valid<S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, i: I>(
+    c: &Claim<K, I, G, i>) -> @(G::holds(c.state, i));
+
+// `next` gives the state after each write: it keeps the invariant, and its
+// stake is what the write leaves in the books.
+pub logic fn may_write<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>>(
+    x: Snap<G>, i: I, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
+    forall |v: Snap<T>| G::holds(next(v), i)
+        && writes<K, Snap<T>>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
 }
 
-pub logic fn may_read<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
-    x: Snap<G>, a: Loc, v: Snap<T>) -> Prop {
-    reads<K, Snap<T>>(G::stake(x), a, v, copyable<T>())
+pub logic fn may_read<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>>(
+    x: Snap<G>, i: I, a: Loc, v: Snap<T>) -> Prop {
+    reads<K, Snap<T>>(G::stake(x, i), a, v, copyable<T>())
 }
 
 #[attr(Lang { item: "mem.via" })]
-pub fn borrow<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
-    p: Ptr<T>, c: &Claim<S, K, G>, v: Snap<T>) -> (e: &T)
-    needs(@(may_read<T, S, K, G>(c.state, p.loc(), v)))
+pub fn borrow<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, i: I>(
+    p: Ptr<T>, c: &Claim<K, I, G, i>, v: Snap<T>) -> (e: &T)
+    needs(@(may_read<T, S, K, I, G>(c.state, i, p.loc(), v)))
     gives(@(snap!(e) === v));
 
+// When the borrow ends the claim has the state `next(v)`, for the value `v`
+// left in memory. `after` is what the caller wants to know of the two; it
+// is proved here, for every value that may be written.
 #[attr(Lang { item: "mem.via_mut" })]
-pub fn borrow_mut<T: ?Discard, S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>>(
-    p: Ptr<T>, c: &mut Claim<S, K, G>, old: Snap<T>, next: (Snap<T> -> Snap<G>)) -> (e: &mut T)
-    needs(@(may_write<T, S, K, G>(c.state, p.loc(), old, next)))
-    gives(@(snap!(e) === old), @(final!(c).state === next(snap!(final!(e)))));
+pub fn borrow_mut<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, i: I>(
+    p: Ptr<T>, c: &mut Claim<K, I, G, i>, old: Snap<T>, next: (Snap<T> -> Snap<G>),
+    after: (Snap<G> -> Snap<T> -> Prop)) -> (e: &mut T)
+    needs(@(may_write<T, S, K, I, G>(c.state, i, p.loc(), old, next)), @(forall |v: Snap<T>| after(next(v), v)))
+    gives(@(snap!(e) === old), @(after(final!(c).state, snap!(final!(e)))));
 
-// Another state for the same stake.
-pub fn restate<S: Charter, K: Corp<Stake = S>, G: ?Discard + State<S>, H: ?Discard + State<S>>(
-    c: Claim<S, K, G>, next: Snap<H>) -> (out: Claim<S, K, H>)
-    needs(same: @(G::stake(c.state) === H::stake(next)))
-    gives(@(out.state === next))
+// The pointer to element `n` of the cells after `p`, which the claim says
+// lie inside their block.
+#[attr(Lang { item: "mem.offset" })]
+pub fn offset<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>, i: I>(
+    p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize) -> (q: Ptr<T>)
+    needs(@(within<K>(G::stake(c.state, i), p.loc().elem<T>(n), layout_size<T>())))
+    gives(@(q.loc() === p.loc().elem<T>(n)));
+
+// `may_write` from its two parts at every value.
+pub logic fn may_write_of<T: ?Discard, S: Charter, K: Corp<Stake = S>, I: Logical + Copy, G: ?Discard + State<S, I>>(
+    x: Snap<G>, i: I, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>,
+    good: @(forall |v: Snap<T>| G::holds(next(v), i)),
+    ok: @(forall |v: Snap<T>| writes<K, Snap<T>>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))))
+    -> @(may_write<T, S, K, I, G>(x, i, a, old, next))
 {
-    let c0 = snap!(c);
-    let Claim { state, held } = c;
-    let here: @(G::stake(state) === H::stake(next)) = { let e: @(state === c0.state) = _; rewrite state => c0.state by e; same };
-    let held = Holding::exchange(held, H::stake(next), keep<S, K>(G::stake(state), H::stake(next), here));
-    Claim { state: next, held }
+    rewrite may_write<T, S, K, I, G>(x, i, a, old, next) => unfold!(may_write<T, S, K, I, G>(x, i, a, old, next));
+    |v: Snap<T>| {
+        let g = good(v);
+        let w = ok(v);
+        _
+    }
 }
-
-logic fn keep<S: Charter, K: Corp<Stake = S>>(x: S, y: S, e: @(x === y)) -> @(exchanges<K>(x, y)) {
-    rewrite x => y by e;
-    exchanges_by<K>(y, y, |v: View| |r: S| |ok: @(K::books(v, S::join(y, r)))| ok)
-}
-

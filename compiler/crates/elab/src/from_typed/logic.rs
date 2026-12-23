@@ -3287,12 +3287,17 @@ impl Types<'_> {
         let node = self.d.node;
         let params: Vec<String> = typed.iter().map(|(p, _)| p.clone()).collect();
         let params = &params[..];
-        let level = if name == "$semantic.Charter.interface"
-            || name == LARGE_OPTION
+        // a parameter over the large types makes what it holds large
+        let carriers: Vec<&str> = typed
+            .iter()
+            .filter(|(_, ty)| *ty == c::TmTree::Sort { u: 2 })
+            .map(|(p, _)| p.as_str())
+            .collect();
+        let level = if name == LARGE_OPTION
             || self.env.large_types.contains(name)
             || ctors
                 .iter()
-                .any(|(_, fs)| fs.iter().any(|(_, ty)| self.env.large(ty)))
+                .any(|(_, fs)| fs.iter().any(|(_, ty)| self.env.large_over(ty, &carriers)))
         {
             2
         } else {
@@ -6030,6 +6035,24 @@ impl Types<'_> {
                     }
                 }
             }
+            // a member read from evidence not yet known, of a trait over the
+            // carrier: the trait's instance there
+            if let Some(base) = name.strip_suffix(".interface.rec")
+                && self.env.semantic_traits.contains(base)
+                && let Some(iface) = self.env.interfaces.get(base)
+                && args
+                    .iter()
+                    .take(iface.params.len())
+                    .any(|a| self.env.large(a))
+            {
+                let result = matches!(args.get(iface.params.len()),
+                    Some(T::Lam { body, .. }) if self.env.large(body));
+                let level = 1 + u32::from(result);
+                let head = t_::c(&format!("$semantic.{name}"), &[level]);
+                *term = t_::apps(head, args.into_iter().cloned());
+                rename_interface(term, &iface.name);
+                return Ok(());
+            }
             if args.iter().any(|a| self.env.large(a)) && self.env.logic_generics.contains_key(name)
             {
                 let n = self.own_generic_vars(name).len();
@@ -8396,6 +8419,20 @@ fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
     pending.into_iter().map(|n| n == 0).collect()
 }
 
+/// `interface`'s own name, where the motive of a read of one of its
+/// members gives the type of the evidence, as its large instance's.
+fn rename_interface(term: &mut c::TmTree, interface: &str) {
+    use c::TmTree as T;
+    match term {
+        T::Const { name, .. } if name == interface => *name = format!("$semantic.{name}"),
+        T::App { f, a } | T::Lam { domain: f, body: a } | T::Pi { domain: f, body: a } => {
+            rename_interface(f, interface);
+            rename_interface(a, interface);
+        }
+        _ => {}
+    }
+}
+
 // Option's ordinary model ranges over small types. Its proof-only
 // instance is a second checked inductive with the same constructors.
 const LARGE_OPTION: &str = "$semantic.Option";
@@ -8417,12 +8454,20 @@ impl super::Env {
     }
 
     pub(super) fn large(&self, ty: &c::TmTree) -> bool {
+        self.large_over(ty, &[])
+    }
+
+    /// [`Env::large`] under variables of which `carriers` are large types.
+    fn large_over(&self, ty: &c::TmTree, carriers: &[&str]) -> bool {
         match ty {
             c::TmTree::Const { name, .. } => {
                 name == LARGE_OPTION || self.large_types.contains(name)
             }
-            c::TmTree::App { f, .. } => self.large(f),
-            c::TmTree::Pi { domain, body } => self.large(domain) || self.large(body),
+            c::TmTree::Var { x } => carriers.contains(&x.as_str()),
+            c::TmTree::App { f, .. } => self.large_over(f, carriers),
+            c::TmTree::Pi { domain, body } => {
+                self.large_over(domain, carriers) || self.large_over(body, carriers)
+            }
             _ => false,
         }
     }
