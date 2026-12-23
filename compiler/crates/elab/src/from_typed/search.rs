@@ -46,6 +46,36 @@ pub(super) fn prop_of(a: &c::LogicalTy) -> Option<Tm> {
     }
 }
 
+/// `a` as the type of a proof the search no longer uses as a fact. The name
+/// stays in scope: a definition after it may mention it, and one that
+/// mentions a name out of scope loses its value.
+fn set_aside(st: &mut Store, a: &c::LogicalTy) -> c::LogicalTy {
+    match a {
+        c::LogicalTy::Ty { r#type } => c::LogicalTy::Snap {
+            s: st.shape(ShapeView::Proof { prop: *r#type }),
+        },
+        c::LogicalTy::Defined { r#type, value } => c::LogicalTy::Defined {
+            r#type: std::sync::Arc::new(set_aside(st, r#type)),
+            value: *value,
+        },
+        _ => a.clone(),
+    }
+}
+
+/// `l` with the facts that `used` names set aside.
+fn without_facts(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    used: impl Fn(&str) -> bool,
+) -> Vec<(String, c::LogicalTy)> {
+    l.iter()
+        .map(|(x, a)| {
+            let a = if used(x) { set_aside(st, a) } else { a.clone() };
+            (x.clone(), a)
+        })
+        .collect()
+}
+
 /// `L |- t : a`.
 pub(super) fn has_type(
     k: &c::kernel::Kernel<'_>,
@@ -2828,7 +2858,7 @@ fn modus_ponens(
             root = a;
         }
         let x = mk::as_var(st, root)?.to_owned();
-        let rest: Vec<_> = l.iter().filter(|(y, _)| *y != x).cloned().collect();
+        let rest = without_facts(st, l, |y| y == x);
         let a = derive_t(k, st, &rest, domain)?;
         Some(mk::app(st, h, a))
     })
@@ -3737,7 +3767,7 @@ fn cases(
         let Some([m, f, t, d, e]) = bool_rec(st, b) else {
             continue;
         };
-        let rest: Vec<_> = l.iter().filter(|(y, _)| y != h).cloned().collect();
+        let rest = without_facts(st, l, |y| y == h);
         // The case of `d` at `b`, from its branch `fun e: d = b => P`.
         let branch = |st: &mut Store, minor: Tm| -> Option<Tm> {
             let View::Lam { domain, body } = st.tm_view(minor) else {
@@ -3803,8 +3833,7 @@ fn or_cases(
         let Some([p, q]) = prop_of(a).and_then(|a| args_of(st, a, "Or")) else {
             continue;
         };
-        let rest: Vec<(String, c::LogicalTy)> =
-            l.iter().filter(|(y, _)| y != name).cloned().collect();
+        let rest = without_facts(st, l, |y| y == name);
         if [p, q]
             .into_iter()
             .any(|side| fact_t(k, st, &rest, side).is_some())
@@ -5420,6 +5449,27 @@ mod comparison_tests {
             solve_id(None, request(2, None), &k, st, &l, &both),
             Err(None)
         );
+    }
+
+    #[test]
+    fn a_definition_that_mentions_a_split_fact_keeps_its_value() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let either = apps(konst("Or"), [konst("False"), konst("True")]);
+        let yes = konst("Bool.true");
+        let value = apps(lam(either.clone(), yes.clone()), [var("h")]);
+        let read = c::LogicalTy::Defined {
+            r#type: prop(st, &konst("Bool")).into(),
+            value: id(st, &value),
+        };
+        let scope = vec![("h".into(), prop(st, &either)), ("read".into(), read)];
+        let goal = apps(c::tree::c("Eq", &[1]), [konst("Bool"), var("read"), yes]);
+        let goal = id(st, &goal);
+        let proof = or_cases(&k, st, &scope, goal).expect("read the definition in each case");
+        assert!(has_type(&k, st, &scope, proof, &super::prop(goal)));
+        // the split fact is not offered again
+        let rest = without_facts(st, &scope, |x| x == "h");
+        assert_eq!(facts(st, &rest).len(), 1);
     }
 
     #[test]
