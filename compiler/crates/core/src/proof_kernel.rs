@@ -28,12 +28,18 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 /// of another one. In a definition from source this is the program's
 /// error, since the typer checks every type but a proof's proposition.
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
+/// The rejection of a definition whose value is not of its type.
+pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The rejection of a defined variable of a context whose value is not of
+/// its type.
+pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
-/// Diagnostic evidence from a failed annotation. A nested let has no
-/// index in the leading chain. Export it only when admission fails.
+/// Diagnostic evidence from a failed annotation: the `let`, and its index
+/// in the leading chain where it has one. Export it only when admission
+/// fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FailedBinding {
-    Leading(usize),
+    Leading(usize, Box<Term>),
     Nested(Box<Term>),
 }
 
@@ -1672,7 +1678,7 @@ impl Kernel {
         self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err("inferred and claimed types differ".into());
+            return Err(WRONG_VALUE.into());
         }
         Ok(())
     }
@@ -1730,6 +1736,7 @@ impl Kernel {
         let mut context = Context::default();
         if let Err(why) = self.check_in(&mut context, value, ty) {
             if let Some(failed) = context.mismatched_let {
+                let term = Box::new(self.output(failed));
                 let mut body = value;
                 while let Node::Lam(_, inner) = self.node(body) {
                     body = inner;
@@ -1737,14 +1744,14 @@ impl Kernel {
                 let mut index = 0;
                 while let Node::Let(_, _, inner) = self.node(body) {
                     if body == failed {
-                        *binding = Some(FailedBinding::Leading(index));
+                        *binding = Some(FailedBinding::Leading(index, term.clone()));
                         break;
                     }
                     body = inner;
                     index += 1;
                 }
                 if binding.is_none() {
-                    *binding = Some(FailedBinding::Nested(Box::new(self.output(failed))));
+                    *binding = Some(FailedBinding::Nested(term));
                 }
             }
             return Err(why);
@@ -1970,6 +1977,34 @@ impl CheckedLogicEnv {
         }
     }
 
+    /// Whether this environment was made in `st` or a store it extends,
+    /// after exactly these inductive types and reserved names. A checker
+    /// can then start from its definitions ([`Self::revise`]).
+    pub(crate) fn declared_after<'a>(
+        &self,
+        st: &Store,
+        inductives: impl Iterator<Item = &'a Inductive>,
+        reserved: impl Iterator<Item = &'a String>,
+    ) -> bool {
+        let made_in = self.kernel.lineage.iter().map(|l| l.serial);
+        let here = st.lineage();
+        here.iter()
+            .map(|l| l.serial)
+            .take(self.kernel.lineage.len())
+            .eq(made_in)
+            && self.inductives.iter().eq(inductives)
+            && self.reserved.iter().eq(reserved)
+    }
+
+    /// How many leading definitions include every one that was taken as
+    /// checked ([`Self::admit_checked`]), not checked here.
+    pub(crate) fn assumed(&self) -> usize {
+        self.definitions
+            .iter()
+            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
+            .map_or(0, |last| last + 1)
+    }
+
     /// Recheck the suffix in declaration order. The caller has established
     /// the exact prefix and store lineage. Through opaque value edits the
     /// visible prefix remains equal, so an unchanged row keeps its checked
@@ -2127,8 +2162,7 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
-    /// may use this to construct candidates; later core admission remains
-    /// independent of any judgement retained by the elaborator.
+    /// may use this to construct candidates.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;
@@ -2688,7 +2722,7 @@ fn check_entry_with<T>(
             let value = input(k, value)?;
             let inferred = k.infer(context, value)?;
             if !k.equal(context, inferred, domain)? {
-                return Err("a defined variable's value has another type".into());
+                return Err(WRONG_ENTRY.into());
             }
             k.bind_let(context, domain, value);
         }
@@ -3255,7 +3289,7 @@ mod take_tests {
                 &[(nat, Some(zero)), (nat, Some(prev)), (nat, Some(sort))],
             )
             .unwrap_err();
-        assert_eq!(err, "a defined variable's value has another type");
+        assert_eq!(err, WRONG_ENTRY);
         assert_eq!(env.telescope_len(), 2);
         env.set_stored_telescope(1, &[(nat, Some(prev))]).unwrap();
         assert_eq!(env.telescope_len(), 2);

@@ -28,6 +28,11 @@ makes output independent of the build machine's optional instructions.
 build machine's own features.
 Objects retain frame pointers. Core target assumptions must match the host.
 
+Every function has LLVM's inline stack probes. A frame of 4 KiB or more touches
+each of its pages in order on entry, so that a stack overflow always faults on
+the guard page and never writes to the memory beyond it. A smaller frame has
+no extra code.
+
 Signed/unsigned overflow intrinsics preserve checked addition, subtraction
 and multiplication at every supported width. Division/remainder use signed
 or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
@@ -35,11 +40,28 @@ or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
 width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. No lowering
-adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
+guard before LLVM `udiv`; checked core already requires that fact. Aggregate
 copies use `memmove`, including overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
+
+Lowering passes what core proved on to LLVM, and never searches for a proof:
+
+- An operation or conversion proved in range carries `nuw`, `nsw` or `nneg`.
+- A borrowed parameter is `noalias` and `dereferenceable`, and `readonly` for
+  `&`. Core rejects a call where another argument overlaps a place borrowed by
+  `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
+  foreign function carries no such promise.
+- Every element of a borrowed slice parameter is `dereferenceable`, so that a
+  search may load several elements before it knows that it needs them all.
+  This needs LLVM 23: LLVM 19 accepts only a constant size there.
+  LLVM 23 uses it only where it cannot see how the slice was cut out of a
+  larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.
+- An `absurd` statement is `unreachable`. A match checks its tag apart from
+  choosing an arm, so that an impossible arm leaves no test behind. A tag that
+  names no variant still aborts.
+
+Object accesses do not use `inbounds`.
 
 Native layouts are shared with Cranelift in `proverb-codegen::native_layout`.
 Private aggregate calls use addresses with callee copies and an explicit result

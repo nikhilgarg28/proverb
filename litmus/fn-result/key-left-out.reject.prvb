@@ -1,0 +1,11 @@
+//~ question: Must a body return a logical result with the others?
+//~ spec: fn.result.logical
+//~ rfc: 0077
+
+use std::lifetime::{Lifetime, Ref};
+
+fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
+    r //~ error[P0200]: the result is the pair of the key and the reference
+}
+
+fn main() {}
