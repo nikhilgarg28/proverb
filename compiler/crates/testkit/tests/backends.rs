@@ -71,6 +71,7 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     let native = proverb_backend_llvm::NativeOptions {
         optimize: true,
         retain_ir: true,
+        ..Default::default()
     };
     let one = proverb_backend_llvm::emit(&ir, &options, &native).unwrap();
     options.threads = 8;
