@@ -1877,6 +1877,11 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
           let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementedTrait, unusedIndices }
+          -- the implementation's `where` clause holds in its members, as
+          -- the bounds on its parameters do
+          let implScope := {sc with selfTy := some selfTy, traitContext}
+          sig := { sig with bounds := sig.bounds ++
+            (declarationBounds w implScope n).extract (boundsOf w implScope).size }
           if iface then
             if let some ip := tys[0]? then
               if let some tok := (segments f ip).1.back? then

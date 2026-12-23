@@ -902,9 +902,6 @@ impl<'s> Solver<'s> {
             .find(|a| a.token == token)?
             .name;
         for &id in self.sigs.impls_of_trait.get(&owner)? {
-            if Some(id) == self.own {
-                continue;
-            }
             let imp = &self.sigs.impls[id.0 as usize];
             if let Some(subst) = self.instance(store, imp, parts, depth) {
                 return imp
