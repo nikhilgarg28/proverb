@@ -26,10 +26,16 @@ core-semantics/plain-join-read.reject.prvb:7 P0310: reported
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: this type
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
+fn-accessor/accessor-result-and-its-argument.reject.prvb:8 P0307: reported
 fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor yielding a place it owns
+fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb:10 P0307: reported
 fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: reported
+fn-accessor/alias-part-and-held-part.reject.prvb:11 P0307: reported
 fn-accessor/conditional-accessor-entry-tags-variant-2.reject.prvb:11 P0311: reported
 fn-accessor/conditional-accessor-entry-tags.reject.prvb:9 P0312: reported
+fn-accessor/dependent-field-through-alias.reject.prvb:8 P0313: reported
+fn-accessor/exclusive-alias-and-held-place.reject.prvb:8 P0307: reported
+fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb:9 P0307: reported
 fn-accessor/inserted-value-proof-variant-2.reject.prvb:14 P0312: reported
 fn-accessor/inserted-value-proof.reject.prvb:14 P0312: reported
 fn-accessor/mutable-accessor-yield-proofs-variant-2.reject.prvb:13 P0312: reported
@@ -44,6 +50,7 @@ fn-accessor/mutable-payload-accessor-exclusive-variant-8.reject.prvb:17 P0312: r
 fn-accessor/mutable-payload-accessor-exclusive.reject.prvb:17 P0312: reported
 fn-accessor/shared-accessor-temporaries-variant-2.reject.prvb:11 P0307: reported
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb:13 P0210: reported
+fn-accessor/shared-alias-and-exclusive-place.reject.prvb:8 P0307: reported
 fn-accessor/shared-element-accessors-bound-variant-2.reject.prvb:11 P0312: reported
 fn-accessor/shared-element-accessors-bound-variant-3.reject.prvb:10 P0312: reported
 fn-accessor/shared-element-accessors-bound-variant-4.reject.prvb:6 P0312: reported
@@ -387,6 +394,7 @@ logic-fn/pure-logic-shared-inputs-variant-2.reject.prvb:26 P0312: reported
 logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
+logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
@@ -1117,6 +1125,7 @@ values-match/guarded-name-pattern-only.reject.prvb:7 P0200: reported
 values-match/guarded-payload-identity-variant-2.reject.prvb:33 P0300: reported
 values-match/guarded-payload-identity.reject.prvb:33 P0243: reported
 values-match/guarded-place-evidence.reject.prvb:10 P0310: reported
+values-match/ignored-linear-payload-of-fresh-value.reject.prvb:11 P0245: reported
 values-match/indexed-match-borrows-variant-2.reject.prvb:12 P0312: reported
 values-match/indexed-match-borrows-variant-3.reject.prvb:21 P0307: reported
 values-match/integer-pattern-proofs-variant-2.reject.prvb:26 P0200: reported
