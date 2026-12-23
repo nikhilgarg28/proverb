@@ -354,7 +354,11 @@ logic fn first_block(a: At, i: Nat, n: Nat, h: @(a === first(i, n, a.index))) ->
 
 // What a call returns decides a comparison, which `linear` then uses.
 logic fn below(a: At, count: Nat) -> bool {
-    if decide!(a.place.block === a.index) { decide!(a.index < count) } else { false }
+    if decide!(a.place.block === a.index) {
+        decide!(a.index < count)
+    } else {
+        false
+    }
 }
 
 logic fn not_below(
@@ -370,7 +374,9 @@ logic fn not_below(
 logic fn kept(
     old: Nat -> Option<Nat>,
     new: Nat -> Option<Nat>,
-    keep: @(forall |i: Nat| forall |n: Nat| new(i) === Option::Some(n) ==> old(i) === Option::Some(n)),
+    keep: @(
+        forall |i: Nat| forall |n: Nat| new(i) === Option::Some(n) ==> old(i) === Option::Some(n)
+    ),
     small: @(forall |i: Nat| forall |n: Nat| old(i) === Option::Some(n) ==> n <= 8),
 ) -> @(forall |i: Nat| forall |n: Nat| new(i) === Option::Some(n) ==> n <= 8) {
     prove!(_) by |g: Goal| g.search(names!())
