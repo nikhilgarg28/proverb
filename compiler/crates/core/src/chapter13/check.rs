@@ -25,6 +25,7 @@ use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
 };
+use crate::proof_kernel::CheckedLogicEnv;
 
 use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule};
@@ -7034,7 +7035,7 @@ pub fn check_parallel<'a>(
     library: Option<&super::kernel::LibraryKernel>,
     schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let fills = check_program_bodies(st, p, search, library, schedule.into(), None)?;
+    let fills = check_program_bodies(st, p, search, library, schedule.into(), None, None)?;
     Ok(named(p, fills))
 }
 
@@ -7063,9 +7064,32 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    let fills = check_program_bodies(st, p, Some(search), library, threads.into(), None)?;
+    let fills = check_program_bodies(st, p, Some(search), library, threads.into(), None, None)?;
     apply_fills(st, p, fills);
     Ok(())
+}
+
+/// [`check_and_fill`] a library that no other precedes, and keep the
+/// logic it was admitted to, so that storing the library
+/// ([`Program::stored_library`]) does not admit it again.
+pub fn check_and_fill_library(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    threads: usize,
+) -> Chk<CheckedLogicEnv> {
+    let mut logic = None;
+    let fills = check_program_bodies(
+        st,
+        p,
+        Some(search),
+        None,
+        threads.into(),
+        None,
+        Some(&mut logic),
+    )?;
+    apply_fills(st, p, fills);
+    Ok(logic.expect("a checked program is admitted"))
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
@@ -7227,6 +7251,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             self.library,
             schedule.into(),
             Some(&mut self.session),
+            None,
         )?;
         apply_fills(st, p, fills);
         Ok(self.session.reused)
@@ -7273,7 +7298,7 @@ impl Session {
         p: &Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        check_program_bodies(st, p, None, None, schedule.into(), Some(self))?;
+        check_program_bodies(st, p, None, None, schedule.into(), Some(self), None)?;
         Ok(self.reused)
     }
 }
@@ -7651,6 +7676,7 @@ fn check_program_bodies(
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     session: Option<&mut Session>,
+    logic_out: Option<&mut Option<CheckedLogicEnv>>,
 ) -> Chk<Answers> {
     let base = match library {
         None => None,
@@ -7697,6 +7723,9 @@ fn check_program_bodies(
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
+    if let Some(out) = logic_out {
+        *out = Some(k.fork_logic());
+    }
     let changes = old.and_then(|old| {
         let delta = old.environment_changes(p, logic.same_interface)?;
         // A signature change can change erased status or call expansion.

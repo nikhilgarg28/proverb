@@ -256,10 +256,10 @@ fn made(
 ) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
     let (resolved, checked) = checked_source(target)?;
     let mut st = c::new_store();
-    let (program, env) =
+    let (program, env, logic) =
         proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
     // Only erasure reads a library body again.
-    let program = program.stored_library(&mut st)?;
+    let program = program.stored_library(&mut st, logic)?;
     Ok((st, program, env))
 }
 

@@ -51,7 +51,7 @@ r[elab.table]
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; share)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using<K> HEAD as PAT { body }`, `<K>` and `as PAT` each optional | `hold x = & p` and `enter PAT := enter(&x)`, then `exit(&x; held)` and `release x` at the end of `body`, with `&mut` for `&` throughout where the scope is a `ScopeMut` ([ops.using.exclusive](06-operations.md)); a head that mixes the two holds each component, then enters each; a tuple scope of known type may lower to its components' enters in order and exits in reverse, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -170,15 +170,15 @@ holds and retained remainder, on each exit. Rejoining views restores access
 to the original storage and does not concatenate or copy buffers.
 
 r[elab.hold]
-An alias and a `using` are holds from the statement that binds them to the
-end of the enclosing block. Each is released at the end of the block and
+An alias is a hold from the statement that binds it to the end of the
+enclosing block, and a `using` from its head to the end of its body. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
-call of the scope's `exit` with the share comes just before the release.
+call of the scope's `exit` with what it holds comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
 in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes the share is an error of [ops.using.deed](06-operations.md);
+moves away or consumes what the scope holds (`Held<k>`) is an error of [ops.using.deed](06-operations.md);
 its core program would fail [core.check.enter.pinned](13-core.md).
 
 r[elab.element]

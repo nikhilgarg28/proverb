@@ -157,7 +157,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
                                               hold the place an accessor call yields; y.. are its facts on entry
     | release x -> (z..); s                   end the hold x; z.. are the `final` facts of a `&mut` accessor
-    | enter v := f(&x) -> (y..); s            enter the scope of the held place x (core.check.enter)
+    | enter v := f(M x) -> (y..); s           enter the scope of the held place x; M is & or &mut (core.check.enter)
 
 r ::= o                                       a moved or copied value, or a constant
     | op(o..; t..)                            a primitive operation; t.. are its proof arguments
@@ -227,6 +227,13 @@ follows `T` once the signature's type parameters are replaced
 So a trait member's `&Self::N` entry is compared with an implementation's
 own entry after `Self` and `N` are replaced: with `N = Abort` it is the
 permission `Abort`, and with `N = ()` the unit value.
+
+A `gives` entry may be declared over a runtime type in the same way, and
+settles the same way once the type parameters are replaced: `Scope::enter`
+gives `Self::Held<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
+what the components hold for a tuple of scopes
+([perm.tuple](08-permissions.md)). An opaque `gives` entry is a new
+`held T` in `L`, consumed as an opaque `needs` entry is.
 
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
@@ -552,7 +559,7 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   parameters replaced by argument terms, each `final x` replaced by the
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
-- A function that implements `Scope::enter` or `Scope::exit` is not called
+- A function that implements `enter` or `exit` of `Scope` or `ScopeMut` is not called
   this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
@@ -706,18 +713,53 @@ by [core.check.release](#checking-statements).
 r[core.check.enter]
 `enter v := f(&x) -> (ys)` calls `f`, which must be the function an
 implementation of the trait `Scope` ([ops.using](06-operations.md))
-names for `enter`, for the type of `x`. `x` must be a name bound by a hold
-of mode `&`, and the hold must not have been entered before. `v` is bound to
+names for `enter`, for the type of `x`; for the trait `ScopeMut` it is
+written `f(&mut x)` ([core.check.enter.exclusive](#checking-statements)).
+`x` must be a name bound by a hold of mode `&`, or `&mut` for `ScopeMut`,
+and the hold must not have been entered before. `x` is used as an argument
+of that mode is: no hold in force may conflict with it
+([core.check.hold](#checking-statements)), so a hold of `x`, or of a place
+that overlaps it, taken before the entry must have been released. `v` is bound to
 the runtime result, and `ys` to the key and the share, as for a call. A
-function that implements `Scope::enter` is called only by `enter`. That the
+function that implements `enter` of either trait is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
-([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
+([life.rules](10-lifetimes.md) for lending), not of the names `ys`. The
+built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is
+checked by `core.check.enter.tuple`.
+
+r[core.check.enter.exclusive]
+`enter v := f(&mut x) -> (ys)`, with `f` an implementation's
+`ScopeMut::enter`, passes `x` by `&mut`: its content becomes a fresh
+variable, which is the `final` value the entry's `gives` may mention
+([core.check.call](#checking-statements)). From the entry to the exit, `x`
+is itself held by `&mut`, so no statement reads, writes, holds or enters
+it or a place that overlaps it. The exit is called with `&mut x`, which
+gives `x` another fresh content: the scope may have written the place at
+any time before. `release x` then gives the held place that content, as
+for any hold of mode `&mut`.
+
+r[core.check.enter.tuple]
+The implementation of [gen.scope.tuple](07-generics.md) is built in: its
+`enter` and `exit` have no core body. `enter v := f(&x) -> (ys)` with `f`
+its `enter` is checked as the `enter` of each component of `x`, in order,
+on the component places of the hold `x`; `v` is the tuple of their results
+and `ys` the tuple of their keys, the tuple of what they hold, and the
+facts each component's `enter` gives, in order, which together are the
+tuple's `entered` ([gen.scope.tuple](07-generics.md)). Its `exit`
+is checked as each component's `exit`, in reverse order, with the
+component of what is held. What a tuple scope holds is pinned to `x` as one permission
+(`core.check.enter.pinned`). When types are known, elaboration may emit
+the components' enters and exits directly, which this rule makes
+equivalent. A `using` head that mixes `Scope` and `ScopeMut` is no tuple
+scope, and is always emitted that way: one hold for each component, then
+one entry through each hold.
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
 by `&` or `&mut`. It is passed by value only to the function the same
-implementation names for `exit`, called with `&x`, and that is the only way
-a function implementing `Scope::exit` is called. It is never an argument of
+implementation names for `exit`, called with `&x`, or `&mut x` where the entry was
+exclusive, and that is the only way
+a function implementing `exit` of `Scope` or `ScopeMut` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 
@@ -726,7 +768,7 @@ A helper that takes it by value and gives it back is rejected; a helper
 that borrows it is accepted. That is deliberate: the checker never follows
 the permission through calls, fields or other values, and `exit` is the
 only function that can consume it. The core does not know what the
-permission is; for a lifetime scope it is a share
+permission is; for a lifetime scope it is `Alive(k)`
 ([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
@@ -1046,7 +1088,12 @@ struct or enum as the inductive type its declaration names as its model
 parameter `a`, and an associated type of one, brings three logical
 variables: its snapshot type `a`, its model type `a::model`, and the model
 function `a::model_of : a -> a::model`; logic reads a value of `a` as
-`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`a::model_of` of its snapshot. An associated type with logical parameters
+of its own (`type Inside<k: Self::Key>`) is a family over them: each of its
+three variables is a function of its indices, and an index is a logical
+value, of its type's model type, as the interface takes it and as a
+logical result of that type is bound; an implementation's type for it is
+checked as the same family. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
 `Nat`. A logical field of a struct may have the model type `a::model` of
@@ -1147,7 +1194,7 @@ The remaining forms step as follows.
 | A call | Push a frame; bind `val` parameters to fresh blocks holding the argument values and `&`/`&mut` parameters to the argument places' addresses |
 | `hold x = M p` | Bind `x` to the address of `p` |
 | `hold x = f(..)` | Call the accessor; bind `x` to the address it returns |
-| `enter v := f(&x)` | A call |
+| `enter v := f(&x)`, `enter v := f(&mut x)` | A call |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
@@ -1236,7 +1283,7 @@ contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the share a scope's `enter` gives is passed to its
+`release` and that the permission a scope's `enter` gives is passed to its
 `exit` before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
