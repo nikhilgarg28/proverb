@@ -267,6 +267,17 @@ A size that differs is reported at the call with both sizes and the
 target. In generic code the sizes of `A` and `B` are unknown, and the
 function passes the requirement on to its caller.
 
+Some equations hold in generic code but do not follow by computing. The
+library proves these as lemmas, each with the size limit of
+`mach.value.size` where it is needed:
+
+- `[T; N]` and `[U; N]` have one size when `T` and `U` have one size and one
+  alignment;
+- `[T; N]` is `N` times as large as `T`.
+
+A `repr(transparent)` struct has the layout of its field by definition, so
+its size needs no lemma, for a type parameter as well.
+
 ### Viewing a borrow at another type (`transmute.view`)
 
 ```proverb
