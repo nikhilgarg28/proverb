@@ -308,7 +308,9 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: stopped: P0100 on line 5
 logic-call-infer/written-form-only.reject.prvb:9 P0281: reported
+logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
+logic-decide/right-side-of-or.reject.prvb:8 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb:4 P0206: reported
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb:4 P0206: reported
