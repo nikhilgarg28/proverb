@@ -1,0 +1,16 @@
+use std::logical::Nat;
+
+logic fn next_rank(highest: Nat, requested: Nat) -> Nat
+    needs(@(highest < requested))
+{ requested }
+
+logic fn extend(low: Nat, high: Nat) -> Nat
+    needs(@(low < high))
+{ next_rank(low, high) }
+
+// A concrete call-site proof, with no lock implementation or live context.
+fn enter() -> u32
+    needs(@(next_rank(0, 10) < 20))
+{ 42 }
+
+fn main() -> u32 { enter() }
