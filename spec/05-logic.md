@@ -352,13 +352,11 @@ is read by their constructors: between different constructors it is a
 contradiction, which proves any goal; between one constructor it gives each
 field's equation, and the fields' equations prove it. Each case is searched
 like the hole itself. Reading a fact this way never opens a definition.
-An equation between the snapshots of two values of one type also gives the
-equation between their models: from `snap!(a) === snap!(b)`, `a === b` is
-known. This is read from a fact in scope and from an equation that the
-steps above read out of one, never from another equation of models. It is
-not used the other way: equal models do not give equal snapshots, and to
-prove an equation of models search does not look for one of snapshots that
-is not such a fact.
+An equation `x === y` whose sides have type `Snap<T>` also gives the
+equation of their models, `T`'s model function applied to `x` and to `y`:
+from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
+scope or is read out of one as above. Search does not go the other way: an
+equation of models does not make one of snapshots known, for any `T`.
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,

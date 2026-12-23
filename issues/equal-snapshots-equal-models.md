@@ -2,7 +2,7 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** contracts in `std::slice` and `std::array` that promise only a snapshot
+- **Blocks:** contracts in `std::slice` and `std::array` (PR #472) that promise only a snapshot
 - **Rules:** `logic.hole.fact`
 
 ## Question
@@ -14,7 +14,8 @@ proposes?
 ## Options
 
 1. Yes, as one more way that `logic.hole.fact` reads a fact. Recommended.
-2. No. A contract states both equations, or its user writes `congr`.
+2. No. A contract states both equations, or its user writes
+   `rewrite snap!(a) => snap!(b);` before the use.
 
 ## Log
 

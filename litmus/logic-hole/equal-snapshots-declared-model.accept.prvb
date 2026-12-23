@@ -1,4 +1,4 @@
-//~ question: Does it for a type that declares its own model, alone and inside other types?
+//~ question: Do equal snapshots give equal models for a type that declares its own, alone and inside other types?
 //~ spec: logic.hole.fact, types.logical.model.replace
 //~ rfc: 0110
 

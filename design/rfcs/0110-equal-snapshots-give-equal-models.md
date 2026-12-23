@@ -1,6 +1,6 @@
 # RFC 0110: Equal snapshots give equal models
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/equal-snapshots-equal-models.md
 - **Supersedes:** none
 
@@ -24,15 +24,18 @@ fn first<T>(s: &[T]) -> (e: &T)
 ```
 
 The caller usually wants the model: `e === s[0]`. A model is a function of
-the snapshot, so this follows for every type. A hole does not find it today,
-and answers P0312. The caller must write the step with the model function
-spelled out:
+the snapshot, so this follows for every type. A hole does not find it, and
+answers P0312. The caller has to know the step and write it:
 
 ```proverb-loose
-let same: @(e === s[0]) = congr(h, |v: Snap<T>| T::model(v));
+rewrite snap!(e) => read_at(snapshots<T>(snap!(s)), 0, live);
+prove!(e === s[0]);
 ```
 
-So the contracts of `std::slice` state both equations, one after the other.
+or apply `congr` with the type's model function. Neither says anything about
+the program. To spare callers this, the contracts of `std::slice` and
+`std::array` that are being built (PR #472) state both equations, one after
+the other.
 
 ## Design
 
@@ -47,27 +50,32 @@ fn same<T>(a: &T, b: &T)
 The language fixes the function here, so the search has nothing to choose:
 every type has exactly one model function, and it is total on snapshots.
 
-- **What it reads.** An equation in scope between the snapshots of two values
-  of one type, or one that `logic.hole.fact` already reads out of a fact: a
-  side of `&&`, the conclusion of `==>`, a field of two equal constructors.
-- **What it gives.** The equation of the two models. Like any known fact, it
-  is available to `linear`, so `snap!(a) === snap!(b)` and `a < 5` prove
-  `b + 1 < 7`.
+- **What it reads.** An equation whose sides have type `Snap<T>`, whatever
+  terms they are: `snap!(e) === read_at(snapshots<T>(snap!(s)), 0, live)` is
+  one. It is a fact in scope, or one that `logic.hole.fact` already reads out
+  of a fact: a side of `&&`, the conclusion of `==>`, a field of two equal
+  constructors.
+- **What it gives.** The equation of the two models, known like any other
+  fact. It proves the conclusion of `a === b ==> p`, it contradicts
+  `!(a === b)`, and with `a === None` it proves `b === None`. In a hole,
+  `linear` can use it: `snap!(a) === snap!(b)` and `a < 5` prove `b + 1 < 7`.
+  `by linear` alone reads what it read before (`logic.hole.linear.facts`).
 - **Every type.** A type that declares its own model is included, and so is a
   struct, an `Option` or a slice that contains one.
 - **One direction.** From `a === b` a hole does not prove
-  `snap!(a) === snap!(b)`. That is false where a model leaves a field out.
-- **One step.** The search does not look for an equation of snapshots in
-  order to prove one of models, and it does not look for snapshots inside
-  other terms.
-- **No rewriting.** `f(a) === f(b)` is not proved for a logic fn `f`. For
-  that, write `rewrite` or `congr`, as for any other equation.
+  `snap!(a) === snap!(b)`. For a model that leaves a field out it can be
+  false. For one that does not, such as an integer's, it is true, but the
+  search does not know which models those are. (A `bool` is its own model, so
+  there the two equations are one.)
+- **No rewriting.** `f(a) === f(b)` is not proved for a logic fn `f`, and
+  `a === c` is not proved through a `b` in between. Both are so for any
+  other equation, and `rewrite` or `congr` is the way to write them.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.fact` | `litmus/logic-hole/equal-snapshots.accept.prvb`, `litmus/logic-hole/equal-snapshots-declared-model.accept.prvb`, `litmus/logic-hole/equal-snapshots-converse.reject.prvb`, `litmus/logic-hole/equal-snapshots-no-rewrite.reject.prvb` |
+| `logic.hole.fact` | `litmus/logic-hole/equal-snapshots.accept.prvb`, `litmus/logic-hole/equal-snapshots-declared-model.accept.prvb`, `litmus/logic-hole/equal-snapshots-known.accept.prvb`, `litmus/logic-hole/equal-snapshots-converse.reject.prvb`, `litmus/logic-hole/equal-snapshots-converse-integer.reject.prvb`, `litmus/logic-hole/equal-snapshots-no-rewrite.reject.prvb` |
 
 ## Interactions
 
@@ -77,7 +85,7 @@ every type has exactly one model function, and it is total on snapshots.
 | Contracts, logic and proofs | A contract that promises a snapshot also gives its callers the model. The author of a type is not asked for a lemma. |
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None: the proof is erased. |
-| Modules, compilation and caching | The search builds one more small proof per equation of snapshots, and only for facts of that form. See [Cost](#cost). |
+| Modules, compilation and caching | Holes that are filled today are filled the same way. See [Cost](#cost). |
 | C interoperability | None. |
 | Diagnostics | Fewer P0312. No new code. |
 | Trust model and Lean model | None. The proof is one use of `Eq.rec`, which the kernel checks. |
@@ -87,38 +95,41 @@ client could already state both equations; this proves the second.
 
 ## Cost
 
-A fact is tested for the form `x === y` at a snapshot type before anything
-else is done. For an integer, a `char` or a type parameter's value the
-equation of models is then added to the facts. For any other type it is built
-only where the goal is itself an equation, and compared with that goal.
+The trial takes this step last, after everything the search does today has
+failed. A hole that is filled today is filled by the same steps, and the new
+facts do not count toward `linear`'s limit on them unless `linear` failed
+without them. Where the search fails and a fact is an equation of snapshots,
+the search runs a second time with the models' equations added.
 
-Proving `std` for four targets took 32.0 and 31.8 seconds on `main`
-(87d1ce765) and 31.7 and 33.2 seconds with the trial, both built with the same
-settings on one machine. That is within the spread between runs. `std` has few
-such facts today, so this measures the test for the form and little else.
+Proving `std` for four targets took 32.6 and 32.6 seconds on `main`
+(87d1ce765) and 32.9 and 33.4 seconds with the trial, both built with the same
+settings on one machine. Runs vary by about one second. `std` has few such
+facts today, so this measures the cost where the rule is not used.
 
 ## Alternatives
 
 - **State both equations in each contract.** This works today, and it is what
-  the slice contracts do. Every accessor and bulk write carries a second line
-  that says less than the first, and every library author has to remember it.
-- **Keep `congr` as the only way.** No change to the search. The user writes a
-  closure that names the type's model function, for a step that holds for
-  every type.
+  the slice contracts being built do. Every accessor and bulk write carries a
+  second line that says less than the first, and every library author has to
+  remember it.
+- **Leave it to `rewrite`.** No change to the search. One line,
+  `rewrite snap!(a) => snap!(b);`, proves the step today for every type. The
+  user has to know that the snapshot and the model are two things, at the
+  place where a proof that looks finished fails.
 - **Let the search apply `congr` generally**, for any function. The search
   would have to choose the function, which makes its cost and its outcome hard
   to predict. `congr` stays explicit.
 
 ## Prior art
 
-Lean's `simp` closes `f a = f b` from `a = b` by rewriting, and its `congr`
-tactic splits such a goal. Both work for any function. Here only the model
-function is used, and only forward from a fact.
+Lean's `simp [h]` closes `f a = f b` with `h : a = b` by rewriting, and its
+`congr` tactic reduces that goal to `a = b`. Both work for any function. Here
+only the model function is used, and only forward from a fact.
 
 ## Unresolved questions
 
 None blocks the rule. Whether to accept it is
 [the decision issue](../../issues/equal-snapshots-equal-models.md). The build
-is ready as a trial: about 200 lines of the proof search, with the examples
-here as tests. After it, the second equation can be dropped from the
-contracts of `std::slice` and `std::array`.
+exists as a trial on the branch `claude/snapshot-model-facts`: about 270 lines
+of the proof search, without its tests yet. After it, the second equation can
+be dropped from the contracts of `std::slice` and `std::array`.

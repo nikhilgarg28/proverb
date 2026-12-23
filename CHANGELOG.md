@@ -8,7 +8,7 @@ only the current rules; the history lives here.
 ### Equal snapshots give equal models (RFC 0110, proposed)
 
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
-  Before, it needed `congr` with the type's model function written out.
+  Before, it needed `rewrite snap!(a) => snap!(b);` or `congr`.
 
 ### A field read straight off a value (RFC 0100, accepted, being built)
 
