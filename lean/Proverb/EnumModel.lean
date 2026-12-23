@@ -180,14 +180,15 @@ private partial def tupleParts (r : Term) : Option (List Term × Term) :=
   go [] r
 
 /-- The model of `v`, a snapshot of shape `x`, at the type `r`
-(`KTm.model`): an integer snapshot's value, any other scalar itself, and
+(`KTm.model`): `v` itself where `r` is its own type, as of a snapshot a
+struct keeps; an integer snapshot's value; any other scalar itself; and of
 a struct or enum value the constructor of `r` for its variant applied to
 `r`'s arguments and the fields' models. -/
-partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term → Term → Except String Term
+partial def modelTerm (inds : List ProofKernel.Inductive) (x : Lowered) (v r : Term) : Except String Term :=
+  if r == x.ty then pure v else match x, v, r with
   -- a value of a type variable `a` at `a`'s model type is `a::model_of`
   -- of it
-  | .scalar ty (some f) _, v, r =>
-    if r != ty then pure (.app f v) else pure v
+  | .scalar _ (some f) _, v, _ => pure (.app f v)
   | .scalar ty none elem, v, r => match spine ty, elem, spine r with
     -- an integer's value, or an array's or a slice's list where each
     -- element is its own model
@@ -208,11 +209,10 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
            apps (.constant "PSigma.fst" [1, 0]) [a, b, v]])
       | _, _, _ => pure v
     | _, _, _ => pure v
-  | .record ty fields tail, v, r => do
+  | .record _ fields tail, v, r => do
     -- a tuple of models (`Kernel.modelOfTy`): the product of its
     -- components' models, each the model of the component
     if let some (rs, rtail) := tupleParts r then
-      if r == ty then return v
       unless rs.length == fields.length do
         throw "the model of a tuple with a different number of components"
       let types := fields.map (·.ty)
