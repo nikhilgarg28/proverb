@@ -5752,6 +5752,8 @@ pub fn sort_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>
     sort_by(&mut s, &mut order)
 }
 
+mod sort;
+
 pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
     gives(
         @(
@@ -5766,7 +5768,7 @@ pub fn sort_unstable<T: ?Discard + Model + Ord>(s: &mut [T])
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 {
-    sort(&mut s)
+    sort::unstable(&mut s)
 }
 
 pub fn sort_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], compare: &mut F)
@@ -5775,7 +5777,7 @@ pub fn sort_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(s: &mut [T], comp
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 {
-    sort_by(&mut s, &mut compare)
+    sort::unstable_by(&mut s, &mut compare)
 }
 
 pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Needs = ()>>(
@@ -5787,7 +5789,8 @@ pub fn sort_unstable_by_key<T: Copy + Model, K: Ord, F: Mapper<T, Output = K, Ne
         @(permutation(snapshots<T>(snap!(s)), snapshots<T>(snap!(final!(s))))),
     )
 {
-    sort_by_key(&mut s, key)
+    let mut order: ByKey<T, K, F> = ByKey { extract: key };
+    sort_unstable_by(&mut s, &mut order)
 }
 
 use std::logical::{take_index, drop_index, join_at, join_at_split};
