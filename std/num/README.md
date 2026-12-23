@@ -2,8 +2,7 @@
 
 `std::ascii` holds what is about bytes as ASCII, and `std::num` reads
 integers from them. Their signatures are in [ascii/api.prvb](../ascii/api.prvb)
-and [api.template](api.template). Run `cargo xtask std` in `compiler/` after
-editing a template: `std::num` has one nonzero type for each integer type.
+and [api.prvb](api.prvb).
 
 The methods of `u8` are in [prim-u8.template](../prim-u8.template) and those
 of the integer types in [prim.template](../prim.template), since only
@@ -45,9 +44,26 @@ reads the number without its sign, up to `-MIN` after a minus.
 
 ## Nonzero integers
 
-`NonZeroU32` and the others hold a proof that the value is not zero.
-`new` tests it, `from_nonzero` takes a proof, and `get` gives one back.
+`NonZero<T>` holds a value with a proof that it is not zero. `new` tests the
+value, `from_nonzero` takes a proof, and `get` gives one back, so a division
+by it needs no other proof:
+
+```proverb
+use std::num::NonZero;
+
+fn share(total: u32, among: NonZero<u32>) -> u32 { total / among.get() }
+```
+
 Reading a zero gives `IntErrorKind::Zero`. No niche layout is assumed.
+
+`T` is any type with a zero (`Zeroable`), which every integer type is. A
+type of your own can be one too, but its zero is not visible to callers
+until logic functions can be `open` (RFC 0063). They then pass on facts
+about `T::zero_value()` and cannot compute it.
+
+A comparison such as `3 < x` does not yet prove that `x` is not
+`u32::zero_value()`. State the step first, as in
+`let _h: @(!(x === 0)) = _;`.
 
 ## Bytes and byte slices
 

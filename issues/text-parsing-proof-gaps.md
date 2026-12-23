@@ -72,11 +72,47 @@ after it checks.
 
 - **A payload with a proof field.** `match r { Some(s) => s.value === v, .. }`
   is refused (P0300) when `s` is `struct Small { value: u8, small: @(value < 8) }`.
-  So `NonZeroU8::new`, `NonZeroU8::from_ascii` and `ascii::Char::from_u8`
+  So `NonZero::new`, `NonZero::from_ascii` and `ascii::Char::from_u8`
   state nothing about the value they return.
 - **A model that is a field's model.** `logic fn model(s: Snap<Self>) -> Nat { s.value }`
   is refused (P0200): a `Snap<u8>` is not read as its `Nat`. With it,
-  `NonZeroU8` could have the number as its model.
+  `NonZero<T>` could have the number as its model.
+
+## A generic `NonZero<T>`
+
+`std::num::NonZero<T>` says "not zero" as `!(value === T::zero_value())`,
+where `zero_value` is a logic function of the trait `Zeroable`. What still
+gets in the way:
+
+- **A comparison does not prove it.** `linear` takes `u32::zero_value()` for
+  an unknown number, so the call below is refused (P0312).
+  `let _h: @(!(x === 0)) = _;` before it is enough. Reading a constant as its
+  number and reducing a function applied to its argument, both in `normal`
+  of `linear.rs`, did not make it check, so the cause is not fully known.
+
+  ```
+  fn f(x: u32) -> NonZero<u32> needs(@(3 < x)) { NonZero<u32>::from_nonzero(x) }
+  ```
+
+- **A user's zero is hidden.** Outside `std` the body of `zero_value` is not
+  visible to callers, so for a user's own type `from_nonzero` needs a proof
+  about `T::zero_value()` itself. RFC 0063 (`open logic fn`) is for this.
+- **A trait's signature cannot name an impl's logic function.** This valid
+  trait is refused by the checker of Core (P0907).
+
+  ```
+  trait Zero: Model { logic fn zero_value() -> ModelOf<Self>; }
+  impl Zero for u32 { logic fn zero_value() -> Nat { 0 } }
+  trait Bridge { logic fn is_nil() -> @(<u32 as Zero>::zero_value() === 0); }
+  ```
+
+- **A `spec` cannot split a type's methods over two impls with different
+  bounds.** The second impl's methods are refused as not completed (P0127).
+  `from_ascii` puts its bound in a `where` clause of its own.
+- **A user's trait can make a name in `std` ambiguous.** With `std` checked
+  from source, the trait `Zero` above on `u32` made `Self::zero_value()` in
+  `std::prim` refused (P0219, two methods of the name), though that module
+  does not import `Zero`. `std::prim` writes `<Self as Zeroable>::zero_value()`.
 
 ## Smaller detours
 
@@ -111,3 +147,7 @@ logic fn one(b: Nat, rest: List<Nat>, w: @(b === 32)) -> @(skip(List::Cons(b, re
 
 Found while porting PR 360 to the slice and array stack. Every program here
 was run with the compiler of that stack at 16cdb25.
+
+### 2026-12-23, one `NonZero<T>` for the twelve types
+
+Its programs were run with the compiler of the stack at 9961ba0b.

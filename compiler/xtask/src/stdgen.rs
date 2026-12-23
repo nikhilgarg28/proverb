@@ -13,7 +13,6 @@
 //! | `{MIN}`, `{MAX}` | its least and greatest values |
 //! | `{LOW}` | its least value without the sign |
 //! | `{WIDE}` | `u128` for a 128-bit type, else `u64` |
-//! | `{Name}` | the type as a part of a name, such as `U8` |
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
@@ -22,8 +21,7 @@
 //! every integer type `S`, which differ by the widths of both. A line that
 //! starts with `//#` is a note in the template and is not copied.
 //!
-//! `std/range.template`, `std/num/api.template` and
-//! `std/num/body.template` each make the one file of the same name: its
+//! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
 //! integer type, with the same placeholders.
 //!
@@ -59,9 +57,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
-    for stem in ["std/range", "std/num/api", "std/num/body"] {
-        generated.push(each_integer(root, stem)?);
-    }
+    generated.push(each_integer(root, "std/range")?);
     generated.push((root.join("std/tuple.prvb"), tuples(root)?));
     // Format only finished files, after all template substitutions. The
     // compiler's target-specific expansion stays independent of the printer.

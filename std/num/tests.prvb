@@ -1,32 +1,17 @@
 use std::ops::Truncate;
 use std::test::{TestResult, expect};
-use std::num::{
-    IntErrorKind,
-    NonZeroU8,
-    NonZeroI8,
-    NonZeroU16,
-    NonZeroI16,
-    NonZeroU32,
-    NonZeroI32,
-    NonZeroU64,
-    NonZeroI64,
-    NonZeroU128,
-    NonZeroI128,
-    NonZeroUsize,
-    NonZeroIsize,
-    unsigned_value,
-};
+use std::num::{IntErrorKind, NonZero, unsigned_value};
 
 #[test]
 fn nonzero_proof() -> TestResult {
-    let n = NonZeroU32::from_nonzero(3u32);
+    let n = NonZero<u32>::from_nonzero(3u32);
     let v = n.get();
     prove(!(v === 0));
     if v != 3u32 {
         return expect(false);
     }
     expect(
-        match NonZeroI8::new(0i8) {
+        match NonZero<i8>::new(0i8) {
             Some(_n) => false,
             None => true,
         },
@@ -54,9 +39,9 @@ fn check_u8(s: &[u8], radix: u32, expected: Result<u8, IntErrorKind>) -> bool
         u8::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroU8::from_ascii(&s)
+        NonZero<u8>::from_ascii(&s)
     } else {
-        NonZeroU8::from_ascii_radix(&s, radix)
+        NonZero<u8>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -94,9 +79,9 @@ fn check_i8(s: &[u8], radix: u32, expected: Result<i8, IntErrorKind>) -> bool
         i8::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroI8::from_ascii(&s)
+        NonZero<i8>::from_ascii(&s)
     } else {
-        NonZeroI8::from_ascii_radix(&s, radix)
+        NonZero<i8>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -134,9 +119,9 @@ fn check_u16(s: &[u8], radix: u32, expected: Result<u16, IntErrorKind>) -> bool
         u16::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroU16::from_ascii(&s)
+        NonZero<u16>::from_ascii(&s)
     } else {
-        NonZeroU16::from_ascii_radix(&s, radix)
+        NonZero<u16>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -174,9 +159,9 @@ fn check_i16(s: &[u8], radix: u32, expected: Result<i16, IntErrorKind>) -> bool
         i16::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroI16::from_ascii(&s)
+        NonZero<i16>::from_ascii(&s)
     } else {
-        NonZeroI16::from_ascii_radix(&s, radix)
+        NonZero<i16>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -214,9 +199,9 @@ fn check_u32(s: &[u8], radix: u32, expected: Result<u32, IntErrorKind>) -> bool
         u32::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroU32::from_ascii(&s)
+        NonZero<u32>::from_ascii(&s)
     } else {
-        NonZeroU32::from_ascii_radix(&s, radix)
+        NonZero<u32>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -254,9 +239,9 @@ fn check_i32(s: &[u8], radix: u32, expected: Result<i32, IntErrorKind>) -> bool
         i32::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroI32::from_ascii(&s)
+        NonZero<i32>::from_ascii(&s)
     } else {
-        NonZeroI32::from_ascii_radix(&s, radix)
+        NonZero<i32>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -294,9 +279,9 @@ fn check_u64(s: &[u8], radix: u32, expected: Result<u64, IntErrorKind>) -> bool
         u64::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroU64::from_ascii(&s)
+        NonZero<u64>::from_ascii(&s)
     } else {
-        NonZeroU64::from_ascii_radix(&s, radix)
+        NonZero<u64>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -334,9 +319,9 @@ fn check_i64(s: &[u8], radix: u32, expected: Result<i64, IntErrorKind>) -> bool
         i64::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroI64::from_ascii(&s)
+        NonZero<i64>::from_ascii(&s)
     } else {
-        NonZeroI64::from_ascii_radix(&s, radix)
+        NonZero<i64>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -374,9 +359,9 @@ fn check_u128(s: &[u8], radix: u32, expected: Result<u128, IntErrorKind>) -> boo
         u128::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroU128::from_ascii(&s)
+        NonZero<u128>::from_ascii(&s)
     } else {
-        NonZeroU128::from_ascii_radix(&s, radix)
+        NonZero<u128>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -414,9 +399,9 @@ fn check_i128(s: &[u8], radix: u32, expected: Result<i128, IntErrorKind>) -> boo
         i128::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroI128::from_ascii(&s)
+        NonZero<i128>::from_ascii(&s)
     } else {
-        NonZeroI128::from_ascii_radix(&s, radix)
+        NonZero<i128>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -454,9 +439,9 @@ fn check_usize(s: &[u8], radix: u32, expected: Result<usize, IntErrorKind>) -> b
         usize::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroUsize::from_ascii(&s)
+        NonZero<usize>::from_ascii(&s)
     } else {
-        NonZeroUsize::from_ascii_radix(&s, radix)
+        NonZero<usize>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {
@@ -494,9 +479,9 @@ fn check_isize(s: &[u8], radix: u32, expected: Result<isize, IntErrorKind>) -> b
         isize::from_ascii_radix(&s, radix)
     };
     let nz = if radix == 10 {
-        NonZeroIsize::from_ascii(&s)
+        NonZero<isize>::from_ascii(&s)
     } else {
-        NonZeroIsize::from_ascii_radix(&s, radix)
+        NonZero<isize>::from_ascii_radix(&s, radix)
     };
     match expected {
         Ok(v) => {

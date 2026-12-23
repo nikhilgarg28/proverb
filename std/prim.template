@@ -13,6 +13,8 @@ use std::num::{
     IntErrorKind,
     Magnitude,
     Signed,
+    Zeroable,
+    ReadAscii,
     unsigned_value,
     signed_value,
     above,
@@ -1197,3 +1199,21 @@ impl {T} {
     }
 }
 #end
+
+impl Zeroable for {T} {
+    logic fn zero_value() -> {M} { 0 }
+
+    fn is_zero(self) -> (r: bool) gives(@(r <==> self === <Self as Zeroable>::zero_value())) {
+        let _zero: @(<Self as Zeroable>::zero_value() === 0) =
+            prove!(<Self as Zeroable>::zero_value() === unfold!(<Self as Zeroable>::zero_value()));
+        self == 0
+    }
+}
+
+impl ReadAscii for {T} {
+    fn read_ascii(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
+        needs(@(2 <= radix && radix <= 36))
+    {
+        {T}::from_ascii_radix(&text, radix)
+    }
+}

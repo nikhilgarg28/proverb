@@ -146,8 +146,7 @@ pub fn integer_for_target(
                     .replace("{MIN}", &min)
                     .replace("{MAX}", &max)
                     .replace("{WIDE}", if width == 128 { "u128" } else { "u64" })
-                    .replace("{LOW}", min.trim_start_matches('-'))
-                    .replace("{Name}", &(name[..1].to_uppercase() + &name[1..]));
+                    .replace("{LOW}", min.trim_start_matches('-'));
                 out.push_str(&line);
                 out.push('\n');
             }
