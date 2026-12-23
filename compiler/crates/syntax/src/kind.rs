@@ -325,6 +325,7 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        AutoExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,

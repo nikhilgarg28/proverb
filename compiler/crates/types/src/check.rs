@@ -5887,7 +5887,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 prop
             }
             // a hole where a proof is expected: the proof is found later
-            K::Hole if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
+            K::Hole | K::AutoExpr if exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
                 exp.map_or_else(|| self.unknown(), |e| e.ty)
             }
             // any other hole: what is expected, or a type inference may fix
@@ -5895,7 +5895,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // is inferred at a join, so a hole that inference does not make
             // a proof is reported when the function is done
             // (`types.tuple.dependent`)
-            K::Hole => {
+            K::Hole | K::AutoExpr => {
                 let ty = match exp {
                     Some(e) => e.ty,
                     None => self.fresh(VarKind::Any),
