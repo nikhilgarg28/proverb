@@ -1,0 +1,22 @@
+//~ question: May a bound name an associated type of an associated type?
+//~ spec: core.check.impl.founded
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Show { fn show(&self) -> u32; }
+
+struct Flat<I> { source: I }
+impl<I: Source> Show for Flat<I>
+where I::Item: Source, <I::Item as Source>::Item: Show
+{
+    fn show(&self) -> u32 { 1 }
+}
+
+struct Digit {}
+impl Show for Digit { fn show(&self) -> u32 { 7 } }
+struct Row {}
+impl Source for Row { type Item = Digit; }
+struct Rows {}
+impl Source for Rows { type Item = Row; }
+
+fn f(w: &Flat<Rows>) -> u32 { w.show() }

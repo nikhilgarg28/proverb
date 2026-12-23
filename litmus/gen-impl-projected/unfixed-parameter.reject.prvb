@@ -1,0 +1,8 @@
+//~ question: May a bound use a parameter that neither the implemented type nor a fixed associated type names?
+//~ spec: core.check.impl.founded
+//~ rfc: 0099
+
+trait Show {}
+
+struct Wrap<I> { source: I }
+impl<I, X: Show> Show for Wrap<I> {} //~ error[P0236]: does not name

@@ -1,0 +1,10 @@
+//~ question: May an implementation define an associated type through a parameter that only a bound fixes?
+//~ spec: core.check.impl.founded.assoc
+//~ rfc: 0099
+
+trait Source { type Item; }
+
+struct Flat<I> { source: I }
+impl<X: Source, I: Source<Item = X>> Source for Flat<I> {
+    type Item = X::Item; //~ error[P0236]: not smaller
+}
