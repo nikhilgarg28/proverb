@@ -1474,6 +1474,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
@@ -1486,6 +1487,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -1501,6 +1503,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -1513,6 +1516,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -2158,6 +2162,7 @@ fn aborting_entry(cx: &Cx<'_>, name: String, sig: &c::FnSig) -> Result<Lowered> 
         .map(|(i, (mode, ty))| Param {
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
+            limits: None,
         })
         .collect();
     let result = fx.type_id(*output);
@@ -2240,6 +2245,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         let rt = fx.rty(ct)?;
         if !rt.is_runtime() {
@@ -2284,6 +2290,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: out,
             mode: Mode::Value,
+            limits: None,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -2366,6 +2373,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
@@ -2378,6 +2386,7 @@ fn lower_generic_thunk(
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             tables.push(TableSlot {
                 param: p.name.clone(),
@@ -2396,6 +2405,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         if mentions_param(ct) {
             binds.push((x.clone(), Bind::Dyn(l, ct.clone())));
@@ -2420,6 +2430,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         Some(l)
     } else {
@@ -2606,6 +2617,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());

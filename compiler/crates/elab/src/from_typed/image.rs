@@ -83,6 +83,10 @@ impl<V: Clone + DeserializeOwned> Table<V> {
     pub(super) fn freeze(&mut self) {
         self.local.freeze();
     }
+    /// The entries that no stored image holds, to change.
+    pub(super) fn local_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.local.values_mut()
+    }
 
     // Full inspection is reserved for image creation, export and comparisons.
     fn all(&self) -> BTreeMap<&str, &V> {

@@ -13,6 +13,7 @@ use proverb_core::intern::FxMap;
 
 mod shared;
 
+use super::limits::limits;
 use super::ty::{RTy, Subst, bind};
 use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
@@ -2242,6 +2243,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         params.push(Param {
             local,
             mode: super::link::mode(CMode::Shr),
+            limits: None,
         });
         Ok(Bind::Place(Place::local(local), t.clone()))
     }
@@ -2274,6 +2276,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                         params.push(Param {
                             local,
                             mode: ir_mode,
+                            limits: None,
                         });
                         parts.push(Some(Place::local(local)));
                     } else {
@@ -2288,6 +2291,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 params.push(Param {
                     local,
                     mode: ir_mode,
+                    limits: None,
                 });
                 self.names
                     .insert(x.to_string(), Bind::Place(Place::local(local), t.clone()));
@@ -2367,8 +2371,23 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
+    let limits = limits(cx.st, &sig.needs);
     for (x, (mode, t)) in &closed.params {
+        let first = params.len();
         fx.param(x, *mode, t, &mut params)?;
+        if *mode == CMode::Val
+            && let Some((_, limits)) = limits.iter().find(|(y, _)| y == x)
+            && let RTy::Int {
+                bits,
+                signed: false,
+            }
+            | RTy::Size {
+                bits,
+                signed: false,
+            } = cx.rty(t)?
+        {
+            params[first].limits = limits.within(IntegerValue::unsigned_max(bits));
+        }
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
@@ -2557,6 +2576,7 @@ fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let params = vec![Param {
         local: x,
         mode: super::link::mode(CMode::Mut),
+        limits: None,
     }];
     let result = fx.type_id(RTy::Tuple(vec![]));
     let work = fx.glue_body(Place::local(x), t)?;
@@ -2583,6 +2603,7 @@ fn lower_record_drop(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let result = fx.type_id(RTy::Tuple(vec![]));

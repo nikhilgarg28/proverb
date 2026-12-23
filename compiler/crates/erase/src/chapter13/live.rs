@@ -1,5 +1,6 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
+use super::limits::limits;
 use super::{
     Checked13, Cx, Erasure, Instance, InstanceKey, Policy,
     body::{Data, Lowered},
@@ -828,6 +829,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 && name == at
                 && same_except_parameters(old, new)
                 && old.params == new.params
+                && limits(checked.st, &old.needs) == limits(checked.st, &new.needs)
             {
                 continue;
             }
