@@ -10851,6 +10851,68 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
     }
 }
 
+/// The function that a borrowed capture is passed to gets a copy with a place
+/// for the loan, so its closure parameters have other bounds there. The other
+/// closure parameters must not depend on those.
+#[test]
+fn closures_with_loans_meet_every_other_closure_parameter() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"closures_with_loans\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+pub trait Key {}
+impl Key for u32 {}
+pub trait Map<K: Key> { fn at(&self, key: K) -> u32; }
+pub struct Plus { n: u32 }
+impl Map<u32> for Plus {
+    fn at(&self, key: u32) -> u32 { key.wrapping_add(self.n) }
+}
+
+// `f` kept in a variable makes the type of `f` a parameter of `then`.
+fn then(f: |u32| -> u32, g: |u32| -> u32) -> u32 { let h = f; g(h(1u32)) }
+
+fn last(f: |u32| -> u32, g: |u32| -> u32, i: |u32| -> u32) -> u32 {
+    let h = f;
+    let j = g;
+    i(j(h(1u32)))
+}
+
+// The type of `g` mentions `M`, whose bound mentions `K`.
+fn mapped<K: Key, M: Map<K>>(f: |u32| -> u32, g: |&M, K| -> u32, map: &M, key: K) -> u32 {
+    let h = f;
+    h(g(&map, key))
+}
+
+fn main() -> u32 {
+    let k = 2u32;
+    let mut m = 3u32;
+    // 1 + 2, then 3 * 2
+    let a = then([&k] |x| x.wrapping_add(k), [k] |y| y.wrapping_mul(k));
+    // `m` is 1, then 1 + 2
+    let b = then([&mut m] |x| { m = x; x }, [&k] |y| y.wrapping_add(k));
+    let c = then([] |x| x, [&mut m] |y| { m = m.wrapping_add(y); m });
+    // 1 + 2, 3 * 2, 6 + 2
+    let d = last(
+        [&k] |x| x.wrapping_add(k),
+        [&k] |y| y.wrapping_mul(k),
+        [&m] |z| z.wrapping_add(m),
+    );
+    let plus = Plus { n: 10u32 };
+    // (3 + 10) * 2, then 26 + 2
+    let e = mapped([&k] |x| x.wrapping_add(k), [&k] |p, x| p.at(x).wrapping_mul(k), &plus, 3u32);
+    if a == 6u32 && b == 3u32 && c == 2u32 && d == 8u32 && e == 28u32 { 42u32 } else { 0u32 }
+}
+"#,
+    );
+    let result = w.run(&["run", "--backend", "c"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+}
+
 #[test]
 fn spec_compares_associated_bindings_by_type() {
     let w = Workspace::new();

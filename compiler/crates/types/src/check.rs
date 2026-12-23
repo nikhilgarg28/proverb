@@ -1667,11 +1667,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.resolved_type(t)
                 })
                 .collect();
+            let method = self.cx.sigs.traits.get(&bound.interface);
+            let method = method.and_then(|tr| match tr.methods.as_slice() {
+                [id] => Some(&self.cx.sigs.fns[id.0 as usize]),
+                _ => None,
+            });
+            if let Some(method) = method
+                && let Some(d) = self.closure_count(c, method.params.len())
+            {
+                let declared = self.cx.reader.node(callee.file, param.decl).span();
+                let label = format!("`{}` is called here", param.name);
+                let d = self.point(d, callee.file, declared, label);
+                self.report(d);
+                result.push((position, c.index(), inputs));
+                continue;
+            }
             // Record calls for permission inference even with an explicit
             // return type. The driver checks the generated method again.
-            if let Some(tr) = self.cx.sigs.traits.get(&bound.interface)
-                && let [id] = tr.methods.as_slice()
-                && let method = &self.cx.sigs.fns[id.0 as usize]
+            if let Some(method) = method
                 && !method.logic
                 && !method.erase
                 && let Some(params) = c.child(K::Params)
@@ -1703,6 +1716,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result.push((position, c.index(), inputs));
         }
         result
+    }
+
+    /// The error for a closure that does not take the `given` arguments that
+    /// it is called with.
+    fn closure_count(&self, closure: Node<'r>, given: usize) -> Option<Diagnostic> {
+        let params = closure.child(K::Params)?;
+        let params_of = |n: &Node<'r>| n.kind() == K::ClosureParam;
+        let takes = params.children().filter(params_of).count();
+        (takes != given).then(|| {
+            Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "this closure takes {takes} argument{}, and {given} {} given",
+                    if takes == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                params.span(),
+                format!("it is called with {given}"),
+            )
+        })
+    }
+
+    /// Whether no closure has this type. The checker gives a closure no
+    /// type of its own, so that such a type is compared with one here.
+    fn never_a_closure(&self, t: Ty) -> bool {
+        matches!(
+            self.kind(self.shallow(t)),
+            Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Adt(..)
+        )
+    }
+
+    /// Compares the value of a `let` with the closure type written there.
+    fn closure_annotation(&mut self, form: Node<'r>, value: Node<'r>, ty: Ty) {
+        let params = form.children().filter(|c| c.kind() == K::Param).count();
+        let wrong = match value.kind() {
+            K::ClosureExpr => self.closure_count(value, params),
+            _ => self.never_a_closure(ty).then(|| {
+                let found = self.show(ty);
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("expected a closure, found `{found}`"),
+                    value.span(),
+                    format!("this is `{found}`"),
+                )
+            }),
+        };
+        if let Some(d) = wrong {
+            let written = "annotated as a closure type".to_string();
+            let d = self.point(d, self.file, form.span(), written);
+            self.report(d);
+        }
     }
 
     fn projections_resolved(&mut self, t: Ty) -> Ty {
@@ -4056,9 +4128,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         *call_impls.last_mut().unwrap() = found;
                     } else if let Some(i) = callee.bounds.iter().enumerate().position(|(i, b)| {
-                        (matches!(self.tys.kind(b.receiver), Kind::Associated(..))
-                            || receiver_requirement(b))
-                            && self.direct_evidence(&required[i..=i], 0).is_none()
+                        self.direct_evidence(&required[i..=i], 0).is_none()
+                            && (matches!(self.tys.kind(b.receiver), Kind::Associated(..))
+                                || receiver_requirement(b)
+                                || self.unmet(&required[i]))
                     }) {
                         self.missing_requirement(
                             span,
@@ -4457,6 +4530,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(picked)
     }
 
+    /// Whether nothing meets this requirement here, whatever else its call
+    /// requires. Some of its arguments may not be known.
+    fn unmet(&mut self, goal: &TraitApplication) -> bool {
+        use crate::queries::CallEvidence;
+        let alone = crate::queries::parameter_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            &self.f,
+            (self.file, &[]),
+            &[],
+            std::slice::from_ref(goal),
+        );
+        match alone {
+            Ok(CallEvidence::Missing(_)) => true,
+            Ok(CallEvidence::Satisfied(..)) => false,
+            // The compiler provides implementations of traits without
+            // arguments only.
+            Err(_) => {
+                !goal.arguments.is_empty()
+                    && !crate::coherence::may_implement(
+                        self.cx.sigs,
+                        &self.tys,
+                        goal.interface,
+                        goal.receiver,
+                    )
+                    && !(self.assumed_requirements().iter())
+                        .any(|b| (b.interface, b.receiver) == (goal.interface, goal.receiver))
+            }
+        }
+    }
+
     /// The one generic implementation whose head is `goal` at some
     /// arguments, each of its type parameters fixed by the match: its
     /// logical parameters (`impl<key: Asset<R>> Tr for Right<R>(key)`)
@@ -4678,10 +4783,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let b = &required[i];
                 let ty = self.show(b.receiver);
                 let bound = self.show_bound(b);
-                (format!("`{ty}` does not satisfy `{bound}` required by `{}`",callee.name),
-                    format!("missing `{ty}: {bound}`"), format!("the signature requires `{ty}: {bound}`"),
-                    "provide an applicable implementation, or declare the required bound on the caller's type parameter".into(),
-                    callee.name_span)
+                // Expansion has made a closure parameter's type generic.
+                let closure = match self.tys.kind(callee.bounds[i].receiver) {
+                    Kind::Param(g) => {
+                        (callee.generics.get(g as usize)).filter(|g| Invented::spelled(&g.name))
+                    }
+                    _ => None,
+                };
+                let (help, declaration) = match closure {
+                    Some(g) => (
+                        "pass a closure",
+                        self.cx.reader.node(callee.file, g.decl).span(),
+                    ),
+                    None => (
+                        "provide an applicable implementation, or declare the required bound on the caller's type parameter",
+                        callee.name_span,
+                    ),
+                };
+                (
+                    format!(
+                        "`{ty}` does not satisfy `{bound}` required by `{}`",
+                        callee.name
+                    ),
+                    format!("missing `{ty}: {bound}`"),
+                    format!("the signature requires `{ty}: {bound}`"),
+                    help.into(),
+                    declaration,
+                )
             }
             F::TypeArgument(i) => {
                 let ty = self.show(arguments[i]);
@@ -5311,6 +5439,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // An annotation fixes the local's type, but cannot make a diverging
             // initializer finish. Preserve that control fact before coercion.
             let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
+            if let Some(form) = annot.filter(|a| a.kind() == K::ClosureType)
+                && let Some(value) = init
+            {
+                self.closure_annotation(form, value, ty);
+            }
             let ty = exp.as_ref().map_or(ty, |e| e.ty);
             // a pattern that takes apart a place reached through a local
             // held by `&` or `&mut` matches it in that mode, as `match`
@@ -6077,9 +6210,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // lowering. Only an ordinary function item can survive elaboration.
             K::ClosureExpr
                 if let Some(e) = exp
-                    && matches!(self.kind(self.shallow(e.ty)), Kind::FnPtr(..)) =>
+                    && let Kind::FnPtr(params, ..) = self.kind(self.shallow(e.ty)) =>
             {
+                let given = self.tys.list(params).len();
+                if let Some(mut d) = self.closure_count(n, given) {
+                    if let Some(why) = &e.why {
+                        let text = why.reason.text(&self.show(e.ty));
+                        d = self.point(d, why.file, why.span, text);
+                    }
+                    self.report(d);
+                }
                 e.ty
+            }
+            // Only a closure type, a trait with one method or a function
+            // pointer says how a closure is called (`fn.capture.call`).
+            K::ClosureExpr
+                if let Some(e) = exp
+                    && self.never_a_closure(e.ty) =>
+            {
+                let want = self.show(e.ty);
+                let mut d = Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("expected `{want}`, found a closure"),
+                    n.span(),
+                    "this is a closure",
+                );
+                if let Some(why) = &e.why {
+                    d = self.point(d, why.file, why.span, why.reason.text(&want));
+                }
+                self.report(d);
+                self.error_ty()
             }
             K::QuantExpr => {
                 let prop = self.mk(Kind::Prop);

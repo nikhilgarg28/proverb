@@ -2863,11 +2863,7 @@ fn show(reader: &Reader<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) ->
 
 /// A trait with its arguments. One that stands for a closure type, declared
 /// by std or by the expansion of closures, is shown as that type.
-pub(crate) fn show_bound(
-    reader: &Reader<'_>,
-    interface: ItemId,
-    args: &[String],
-) -> String {
+pub(crate) fn show_bound(reader: &Reader<'_>, interface: ItemId, args: &[String]) -> String {
     let item = reader.item(interface);
     let closure = (reader.std())
         .in_std(item.module)

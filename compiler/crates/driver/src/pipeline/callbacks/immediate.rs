@@ -12,6 +12,28 @@ pub(super) fn has_loans(c: Node<'_>) -> bool {
         .is_some_and(|l| l.children().any(|e| e.child(K::Amp).is_some()))
 }
 
+/// How many arguments a closure or a closure type takes.
+pub(super) fn arity(n: Node<'_>) -> usize {
+    let params = n.child(K::Params).unwrap_or(n);
+    let param = |p: &Node<'_>| matches!(p.kind(), K::ClosureParam | K::Param);
+    params.children().filter(param).count()
+}
+
+/// Whether a closure takes the arguments that the function it is passed to
+/// calls it with. The type checker reports one that does not, and it stays
+/// as it is written.
+pub(super) fn fits(checked: &Checked, call: &BodyCall, pos: usize, literal: Node<'_>) -> bool {
+    let sigs = &checked.sigs;
+    let callee = &sigs.fns[call.function.0 as usize];
+    let formal = callee.params[pos].ty;
+    let bound = callee.bounds.iter().find(|b| b.receiver == formal);
+    let methods = bound.and_then(|b| Some(&sigs.traits.get(&b.interface)?.methods));
+    methods.is_some_and(|methods| match methods.as_slice() {
+        [method] => sigs.fns[method.0 as usize].params.len() == arity(literal),
+        _ => false,
+    })
+}
+
 fn parameters(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     n.children().filter(|p| p.kind() == K::GenericParam)
 }

@@ -830,6 +830,17 @@ def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
 def checkBuiltinArgs (n : Nat) : B Unit := do
   if let some written := writtenCallArgs (← file) n then report "P0201" written
 
+/-- How many arguments a closure takes. -/
+def closureArity (f : SFile) (n : Nat) : Nat :=
+  match f.child n "Params" with
+  | some ps => (f.nodes ps).foldl (fun k p => if f.kind p == "ClosureParam" then k + 1 else k) 0
+  | none => 0
+
+/-- Whether no closure has a type. A closure has none of its own here. -/
+def neverAClosure : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .slice _ | .adt .. => true
+  | _ => false
+
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
   let mut out := ""
@@ -2169,7 +2180,18 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let isProof ← match exp with
       | some e => pure ((← shallow e) == .proof)
       | none => pure false
-    if !(← get).logic then return .unknown
+    -- in code that runs, only what is expected says how a closure is called
+    -- (`fn.capture.call`): a function pointer is what it becomes, and a type
+    -- that no closure has is an error; the rest is not typed here
+    if !(← get).logic then
+      let some e := exp | return .unknown
+      if let .fnPtr ps _ _ ← shallow e then
+        if closureArity f n != ps.length then report "P0201" n
+        return e
+      if neverAClosure (← shallow e) then
+        report "P0200" n
+        return .error
+      return .unknown
     if isProof then
       logical do
         if let some ps := f.child n "Params" then
@@ -2551,6 +2573,14 @@ partial def letStmt (n : Nat) : B Bool := do
     else
       let found ← expr e annTy
       diverges := (← shallow found) == .never
+      -- a closure type is not one of the types here: the value is compared
+      -- with what is written
+      if let some form := ann then
+        if f.kind form == "ClosureType" then
+          let params := (f.nodes form).foldl (fun k c => if f.kind c == "Param" then k + 1 else k) 0
+          if f.kind e == "ClosureExpr" then
+            if closureArity f e != params then report "P0201" e
+          else if neverAClosure (← shallow found) then report "P0200" e
       t := annTy.getD found
       -- a pattern that takes apart a place reached through a local held
       -- by `&` or `&mut` matches it in that mode, as `match` does
