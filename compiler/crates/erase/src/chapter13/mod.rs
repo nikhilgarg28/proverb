@@ -32,6 +32,7 @@
 mod body;
 mod data;
 mod functions;
+mod limits;
 mod link;
 mod live;
 pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
