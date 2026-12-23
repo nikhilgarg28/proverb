@@ -2574,8 +2574,9 @@ fn read_at_known(
     (moved || is_rec(st, t)).then(|| computed_values(k, st, l, t))
 }
 
-/// `t`, with proof `pf`, moved along the equations `eqs` it names; an
-/// equation whose value sits inside a proof is left alone.
+/// `t`, with proof `pf`, moved along the equations `eqs` it names. An
+/// equation is left alone where its value sits inside a proof, or inside
+/// the type of a value that would keep the type it has.
 fn moved_along(
     k: Option<(&c::kernel::Kernel<'_>, &[(String, c::LogicalTy)])>,
     st: &mut Store,
@@ -2594,8 +2595,14 @@ fn moved_along(
             let Some((at, body)) = moved_once(st, t, e) else {
                 continue;
             };
-            pf = e.forward(st, body, pf);
-            t = at;
+            let moved = e.forward(st, body, pf);
+            if let Some((k, l)) = k
+                && shapes_name(st, t, e.t)
+                && !has_type(k, st, l, moved, &prop(at))
+            {
+                continue;
+            }
+            (t, pf) = (at, moved);
             again = true;
         }
         changed |= again;
@@ -2604,6 +2611,24 @@ fn moved_along(
         }
     }
     (t, pf, changed)
+}
+
+/// Whether the type of a snapshot that `t` writes out names `x`: `t` may
+/// also name a value of that type, whose type stays when `x` is replaced.
+fn shapes_name(st: &mut Store, t: Tm, x: Tm) -> bool {
+    let mut shapes = vec![];
+    each(st, t, value_parts, &mut |t| {
+        if let View::ShapeTy { s } | View::Record { s, .. } | View::Variant { s, .. } =
+            st.tm_view(t)
+        {
+            shapes.push(s);
+        }
+        false
+    });
+    shapes.into_iter().any(|s| {
+        let ty = mk::shape_ty(st, s);
+        occurs(st, x, ty)
+    })
 }
 
 /// `t` at the right side of the equation `e`, whose left side it names
@@ -3026,6 +3051,12 @@ fn derive_reporting(
     if let View::LetE { value, body, .. } = st.tm_view(goal) {
         let goal = instantiate(st, body, value);
         return required(st, goal);
+    }
+    // A predicate applied is its body at the argument: one that a struct
+    // written out holds stands here as the closure given for it.
+    let applied = beta_head(st, goal);
+    if applied != goal {
+        return required(st, applied);
     }
     // `!p` where `p`, a `match` on a known value, is `False` there: a
     // catch-all arm's fact that its value missed an earlier pattern
@@ -4794,29 +4825,25 @@ fn injections_of(
     out
 }
 
-/// `x = y`, `e`'s equation, from each field's equation, derived:
-/// `Eq.rec` along each field's proof in turn from `Eq.refl x`, where `x`
-/// converts to `made` of `xs` and `y` to `made` of `ys`. `prove` gives the
-/// equation of the field `i` that differs.
+/// `states` of `ys` from `proof`, which proves `states` of `xs`, and each
+/// field's equation: `Eq.rec` along each field's proof in turn. `prove`
+/// gives the equation of the field `i` that differs.
 fn by_fields(
     st: &mut Store,
-    level: u32,
-    [ty, x]: [Tm; 2],
+    mut proof: Tm,
     (xs, ys): (&[Tm], &[Tm]),
-    made: &dyn Fn(&mut Store, &[Tm]) -> Tm,
+    states: &dyn Fn(&mut Store, &[Tm]) -> Tm,
     prove: &mut dyn FnMut(&mut Store, usize) -> Option<Along>,
 ) -> Option<Tm> {
-    let mut proof = tm!(st, ["Eq.refl" @[level] ty x]);
     let mut state = xs.to_vec();
     for i in 0..xs.len() {
         if xs[i] == ys[i] {
             continue;
         }
         let e = prove(st, i)?;
-        // `x = C ys_<i z xs_>i`
+        // the fields `ys_<i z xs_>i`
         state[i] = mk::bound(st, 1);
-        let open = made(st, &state);
-        let body = tm!(st, ["Eq" @[level] ty x open]);
+        let body = states(st, &state);
         proof = e.forward(st, body, proof);
         state[i] = ys[i];
     }
@@ -4843,12 +4870,15 @@ fn same_constructor(
     if tys.iter().any(|t| has_loose(st, *t)) || cx.fields == cy.fields {
         return None;
     }
-    let made = |st: &mut Store, fields: &[Tm]| {
+    // `x = C fields`
+    let states = |st: &mut Store, fields: &[Tm]| {
         let ctor = konst(st, &cx.ind.ctors[cx.ctor].name);
-        mk::apps(st, ctor, cx.params.iter().chain(fields).copied())
+        let made = mk::apps(st, ctor, cx.params.iter().chain(fields).copied());
+        tm!(st, ["Eq" @[level] ty x made])
     };
     let sides = (&cx.fields[..], &cy.fields[..]);
-    by_fields(st, level, [ty, x], sides, &made, &mut |st, i| {
+    let refl = tm!(st, ["Eq.refl" @[level] ty x]);
+    by_fields(st, refl, sides, &states, &mut |st, i| {
         let (ty, t, v) = (tys[i], cx.fields[i], cy.fields[i]);
         let level = if level == 1 {
             1
@@ -4906,13 +4936,21 @@ fn record_value(
 /// The type of a record field of shape `s`.
 fn field_type(st: &mut Store, s: c::Shape) -> Tm {
     match st.shape_view(s) {
-        ShapeView::Scalar { r#type } => r#type,
+        ShapeView::Scalar { r#type } | ShapeView::Proof { prop: r#type } => r#type,
         _ => mk::shape_ty(st, s),
     }
 }
 
-/// The `n` fields of a record shape, by name and type.
-fn record_fields_of(st: &mut Store, s: c::Shape, n: usize) -> Option<Vec<(String, Tm)>> {
+/// A field of a record shape.
+struct RecordField {
+    name: String,
+    /// Under the binders of the fields before it, the nearest innermost.
+    ty: Tm,
+    proof: bool,
+}
+
+/// The `n` fields of a record shape.
+fn record_fields_of(st: &mut Store, s: c::Shape, n: usize) -> Option<Vec<RecordField>> {
     let ShapeView::Record { fields, .. } = st.shape_view(s) else {
         return None;
     };
@@ -4920,14 +4958,59 @@ fn record_fields_of(st: &mut Store, s: c::Shape, n: usize) -> Option<Vec<(String
     (fields.len() == n).then(|| {
         fields
             .into_iter()
-            .map(|(f, s)| (f, field_type(st, s)))
+            .map(|(name, s)| RecordField {
+                name,
+                ty: field_type(st, s),
+                proof: matches!(st.shape_view(s), ShapeView::Proof { .. }),
+            })
             .collect()
     })
 }
 
+/// `x = R` for the record `R` of shape `s` whose data is `values`, for any
+/// proofs its proof fields take: `forall ps, x = R { values, ps }`. The
+/// values at proof fields are not read.
+fn equals_record(
+    st: &mut Store,
+    [ty, x]: [Tm; 2],
+    (s, fields): (c::Shape, &[RecordField]),
+    values: &[Tm],
+) -> Tm {
+    // the proofs' propositions, outermost first, and the fields' values
+    // under the binders made so far
+    let mut domains = vec![];
+    let mut at: Vec<Tm> = vec![];
+    for (field, value) in fields.iter().zip(values) {
+        if !field.proof {
+            let value = shift(st, *value, domains.len() as u32);
+            at.push(value);
+            continue;
+        }
+        let prop = (0..at.len()).rev().fold(field.ty, |prop, i| {
+            let value = shift(st, at[i], i as u32);
+            instantiate(st, prop, value)
+        });
+        domains.push(prop);
+        for value in &mut at {
+            *value = shift(st, *value, 1);
+        }
+        at.push(mk::bound(st, 0));
+    }
+    let binders = domains.len() as u32;
+    let (ty, x) = (shift(st, ty, binders), shift(st, x, binders));
+    let made = mk::record(st, s, &at);
+    let body = tm!(st, ["Eq" @[1] ty x made]);
+    domains
+        .into_iter()
+        .rev()
+        .fold(body, |b, d| mk::pi(st, d, b))
+}
+
 /// `x = y` between two values of one record shape (a tuple's model, say)
 /// from each field's equation: `Eq.rec` along each field's proof in turn
-/// from `Eq.refl x`, as [`same_constructor`] does for a constructor.
+/// from `Eq.refl x`, as [`same_constructor`] does for a constructor. Two
+/// proofs of one proposition are equal, so a proof field needs no equation:
+/// the steps hold for any proof there, and the last one takes `y`'s.
 fn same_record(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -4941,15 +5024,36 @@ fn same_record(
         return None;
     }
     let fields = record_fields_of(st, s, xs.len())?;
-    let made = |st: &mut Store, values: &[Tm]| mk::record(st, s, values);
-    by_fields(st, 1, [ty, x], (&xs, &ys), &made, &mut |st, i| {
-        let (ty, t, v) = (fields[i].1, xs[i], ys[i]);
+    // `forall ps, x = x`, whose binders are those of the first step
+    let states = |st: &mut Store, values: &[Tm]| equals_record(st, [ty, x], (s, &fields), values);
+    let mut refl = tm!(st, ["Eq.refl" @[1] ty x]);
+    let mut first = states(st, &xs);
+    let mut proofs = vec![];
+    while let View::Pi { domain, body } = st.tm_view(first) {
+        proofs.push(domain);
+        first = body;
+    }
+    refl = shift(st, refl, proofs.len() as u32);
+    for domain in proofs.into_iter().rev() {
+        refl = mk::lam(st, domain, refl);
+    }
+    let data: Vec<Tm> = (0..xs.len())
+        .map(|i| if fields[i].proof { xs[i] } else { ys[i] })
+        .collect();
+    let same = by_fields(st, refl, (&xs, &data), &states, &mut |st, i| {
+        let (ty, t, v) = (fields[i].ty, xs[i], ys[i]);
+        // the type of one side is not the type of the other
+        if has_loose(st, ty) {
+            return None;
+        }
         // each field by the whole search: its facts are often halves of
         // the components' `<==>` gives
         let eq = tm!(st, ["Eq" @[1] ty t v]);
         let h = solve_t(k, st, l, eq)?;
         Some(Along::new(ty, t, v, h))
-    })
+    })?;
+    let given = fields.iter().zip(ys).filter(|(f, _)| f.proof);
+    Some(mk::apps(st, same, given.map(|(_, p)| p)))
 }
 
 /// The field equations of the equations in scope between values of one
@@ -4978,14 +5082,22 @@ fn record_fields_of_equations(
         let Some(fields) = record_fields_of(st, s, xs.len()) else {
             continue;
         };
-        for (i, (f, fty)) in fields.into_iter().enumerate() {
+        for (
+            i,
+            RecordField {
+                name,
+                ty: fty,
+                proof,
+            },
+        ) in fields.into_iter().enumerate()
+        {
             let (xi, yi) = (xs[i], ys[i]);
-            if xi == yi {
+            if xi == yi || proof || has_loose(st, fty) {
                 continue;
             }
             let field = {
                 let value = mk::bound(st, 1);
-                mk::field(st, value, &f)
+                mk::field(st, value, &name)
             };
             let body = tm!(st, ["Eq" @[1] fty xi field]);
             let refl = tm!(st, ["Eq.refl" @[1] fty xi]);

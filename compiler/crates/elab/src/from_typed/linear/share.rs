@@ -2,6 +2,11 @@
 //! `Int` they split, written once: a `let` of it over the proof, which names
 //! it everywhere else. Every row and lemma restates its terms, so without
 //! this a certificate repeats each of them once per mention.
+//!
+//! A numeral is not named inside an atom. It is small, and an atom's types
+//! can mention it (a field of a struct names the struct's whole type): the
+//! atom would then have a type spelled in another way than the facts about
+//! it have, and the kernel would compare the two part by part.
 
 use super::{Atoms, spine};
 use proverb_core::chapter13::Tm;
@@ -15,22 +20,48 @@ pub(super) fn share(st: &mut Store, body: Tm, atoms: &Atoms) -> Option<Tm> {
     share_terms(st, body, &candidates)
 }
 
-/// The terms to share, each with its type.
-fn candidates(st: &mut Store, atoms: &Atoms) -> Vec<(Tm, Tm)> {
+/// A term to share.
+#[derive(Clone, Copy)]
+pub(super) struct Shared {
+    term: Tm,
+    ty: Tm,
+    /// Named also where it stands inside another shared term.
+    nested: bool,
+}
+
+impl Shared {
+    pub(super) fn atom(term: Tm, ty: Tm) -> Self {
+        Self {
+            term,
+            ty,
+            nested: true,
+        }
+    }
+}
+
+/// The terms to share.
+fn candidates(st: &mut Store, atoms: &Atoms) -> Vec<Shared> {
     let (nat, int) = (mk::c(st, "Nat", &[]), mk::c(st, "Int", &[]));
-    let mut shared: Vec<(Tm, Tm)> = vec![];
-    let mut note = |t: Tm, ty: Tm| {
-        if !trivial(st, t) && !shared.iter().any(|(s, _)| *s == t) {
-            shared.push((t, ty));
+    let mut shared: Vec<Shared> = vec![];
+    let mut note = |x: Shared| {
+        if !trivial(st, x.term) && !shared.iter().any(|s| s.term == x.term) {
+            shared.push(x);
         }
     };
-    for t in atoms.terms.iter().chain(&atoms.numerals) {
+    for t in &atoms.terms {
         if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(st, *t)
             && let [x] = args[..]
         {
-            note(x, int);
+            note(Shared::atom(x, int));
         }
-        note(*t, nat);
+        note(Shared::atom(*t, nat));
+    }
+    for t in &atoms.numerals {
+        note(Shared {
+            term: *t,
+            ty: nat,
+            nested: false,
+        });
     }
     shared
 }
@@ -47,18 +78,17 @@ pub(super) fn trivial(st: &Store, t: Tm) -> bool {
 /// is bound closer to the body, so its definition can refer to the parts it
 /// shares with other terms. None where `body` has a capture, which nothing
 /// can bind.
-pub(super) fn share_terms(st: &mut Store, body: Tm, shared: &[(Tm, Tm)]) -> Option<Tm> {
+pub(super) fn share_terms(st: &mut Store, body: Tm, shared: &[Shared]) -> Option<Tm> {
     if shared.is_empty() {
         return Some(body);
     }
     if st.info(body.0).has_now() {
         return None;
     }
-    let mut parts = Parts {
-        index: (0..).zip(shared).map(|(i, (t, _))| (t.0, i)).collect(),
-        without: FxMap::default(),
-    };
-    let inside = parts.inside(st, shared);
+    let mut parts = Parts::of(shared, |_| true);
+    // Those named inside another shared term.
+    let mut nested = Parts::of(shared, |s| s.nested);
+    let inside = nested.inside(st, shared);
     // An occurrence inside a larger match will move into its let value.
     // Include those occurrences when deciding which terms to keep.
     let mut used = vec![false; shared.len()];
@@ -75,9 +105,8 @@ pub(super) fn share_terms(st: &mut Store, body: Tm, shared: &[(Tm, Tm)]) -> Opti
     }
     let mut out = parts.bind(st, body, &place, 0);
     for (p, i) in (0..).zip(&order) {
-        let (term, ty) = shared[*i];
-        let value = parts.bind(st, term, &place, p + 1);
-        out = mk::let_e(st, ty, value, out);
+        let value = nested.bind(st, shared[*i].term, &place, p + 1);
+        out = mk::let_e(st, shared[*i].ty, value, out);
     }
     Some(out)
 }
@@ -110,6 +139,16 @@ struct Parts {
 }
 
 impl Parts {
+    fn of(shared: &[Shared], keep: impl Fn(&Shared) -> bool) -> Self {
+        Self {
+            index: (shared.iter().enumerate())
+                .filter(|(_, s)| keep(s))
+                .map(|(i, s)| (s.term.0, i))
+                .collect(),
+            without: FxMap::default(),
+        }
+    }
+
     /// The shared terms in `t` that are in no other in it, each once.
     fn outermost(&mut self, st: &Store, t: Id) -> Vec<usize> {
         let (mut found, mut seen) = (vec![], FxMap::default());
@@ -147,15 +186,17 @@ impl Parts {
     }
 
     /// For each shared term, which others are parts of it, at any depth.
-    fn inside(&mut self, st: &Store, shared: &[(Tm, Tm)]) -> Vec<Vec<bool>> {
+    fn inside(&mut self, st: &Store, shared: &[Shared]) -> Vec<Vec<bool>> {
         // Those directly inside each. A part's id is below the id of a term
         // that has it, so in the order of ids each term's parts come first.
         let mut order: Vec<usize> = (0..shared.len()).collect();
-        order.sort_by_key(|i| shared[*i].0);
+        order.sort_by_key(|i| shared[*i].term);
         let mut inside = vec![vec![false; shared.len()]; shared.len()];
         for i in order {
             let mut parts = vec![];
-            st.children(shared[i].0.0, &mut |c| parts.extend(self.outermost(st, c)));
+            st.children(shared[i].term.0, &mut |c| {
+                parts.extend(self.outermost(st, c))
+            });
             let mut row = vec![false; shared.len()];
             for j in parts {
                 row[j] = true;
@@ -230,7 +271,35 @@ mod tests {
         );
         let st = &mut new_store();
         let nat = id(st, &nat());
-        let shared = [inner, unused, outer].map(|t| (id(st, &t), nat));
+        let shared = [inner, unused, outer].map(|t| Shared::atom(id(st, &t), nat));
+        let body = id(st, &body);
+        let expected = id(st, &expected);
+        assert_eq!(share_terms(st, body, &shared), Some(expected));
+    }
+
+    #[test]
+    fn a_numeral_keeps_its_place_inside_an_atom() {
+        let nat = || c("Nat", &[]);
+        let let_e = |value, body| TmTree::LetE {
+            ty: Box::new(nat()),
+            value: Box::new(value),
+            body: Box::new(body),
+        };
+        let one = app(c("Nat.succ", &[]), c("Nat.zero", &[]));
+        let atom = app(var("f"), one.clone());
+        let body = app(app(var("le"), one.clone()), atom.clone());
+        let expected = let_e(
+            one.clone(),
+            let_e(atom.clone(), app(app(var("le"), bound(1)), bound(0))),
+        );
+        let st = &mut new_store();
+        let nat = id(st, &nat());
+        let numeral = Shared {
+            term: id(st, &one),
+            ty: nat,
+            nested: false,
+        };
+        let shared = [Shared::atom(id(st, &atom), nat), numeral];
         let body = id(st, &body);
         let expected = id(st, &expected);
         assert_eq!(share_terms(st, body, &shared), Some(expected));

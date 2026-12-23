@@ -492,9 +492,38 @@ def indexCases : List TraitCase :=
     case_ "an implementation index that its head does not fix" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
       (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
-    case_ "an implementation whose witness uses one of its indices" concrete
+    case_ "an implementation whose witness uses an index only the trait's indices fix" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
-      (impls := [{ taggedImpl with witness := apps (c "Nat.succ" []) [v "a"] }]) ]
+      (impls := [{ taggedImpl (ty := pair) with witness := apps (c "Nat.succ" []) [v "a"] }]) ] ++
+  -- A witness may name an index its implementation's type fixes: `trait
+  -- Named { logic fn id() -> Nat; }`, `impl<; a: Nat> Named for Owned<; a>
+  -- { id = a; }` and `impl<T: Named> Named for Wrap<T> { id = T::id; }`.
+  let named : TraitDecl := { name := "Named", interface := .lam (.sort 1) (c "Nat") }
+  let ownedNamed : Impl :=
+    { indices := [("a", .ty (c "Nat"))], ty := ownedOf (v "a"), trait := "Named", witness := v "a" }
+  let wrapNamed : Impl :=
+    { typeParams := [{ name := "T", bounds := ["Named"] }], ty := wrapOf (.param "T"), trait := "Named",
+      witness := v "T::Named" }
+  -- `fn id_of<T: Named>() -> bool gives(pf: @(T::id() === T::id()))`
+  let idOfSig : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Named"] }], ret := .owned .bool
+      gives := [("pf", .ty (eq (c "Nat") (v "T::Named") (v "T::Named")))] }
+  let idCase (name : String) (T : Ty) (claim : KTm) (expect : String) : TraitCase :=
+    { name, impls := [ownedNamed, wrapNamed], traits := [named], structs := [ownedDecl, wrapDecl]
+      fns := [("id_of", idOfSig)]
+      bodies := [("id_of", .ret (.const (.bool true)) [.term (refl (c "Nat") (v "T::Named"))])]
+      sig := { ret := .owned .bool, gives := [("h", .ty (eq (c "Nat") claim (.nat 3)))] }
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "id_of", types := [T] } [] [] ["pf"] [])
+          (.ret (.copy (loc "r")) [.term (v "pf")])), expect }
+  [ idCase "a witness that names the index its implementation's type fixes, at that index"
+      (ownedOf (.nat 3)) (.nat 3) "ok",
+    idCase "a witness that names the index its implementation's type fixes, at another index"
+      (ownedOf (.nat 4)) (.nat 3) "core.check.join",
+    idCase "a generic implementation's witness from an indexed type's"
+      (wrapOf (ownedOf (.nat 3))) (.nat 3) "ok",
+    idCase "a generic implementation's witness from an indexed type's, at another index"
+      (wrapOf (ownedOf (.nat 4))) (.nat 3) "core.check.join" ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=

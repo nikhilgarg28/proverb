@@ -3449,6 +3449,13 @@ impl<'a> Emit<'a> {
         if !inherited.iter().any(|g| g.kind == GenericKind::Logical) {
             return Vec::new();
         }
+        // A call of a trait's member gives them all: `Self` is part of it,
+        // as in `<Arena<k, page, room> as Allocator>::id()`.
+        if f.owner
+            .is_some_and(|owner| self.sigs.impls[owner.0 as usize].interface.is_some())
+        {
+            return Vec::new();
+        }
         let file = self.resolved.world.file(f.file);
         let decl = file.parsed.tree.node(f.node);
         let uses = &self.resolved.files[f.file.0 as usize].uses;

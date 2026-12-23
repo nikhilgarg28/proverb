@@ -1328,12 +1328,9 @@ types of the trait's arguments `args` and of its associated types
 `assocs`, in declaration order, then the receiver's dictionaries `dicts` for
 the supertraits `superDicts` lists. The trait's indices are not among them: a
 logical member whose type mentions them takes them as its first arguments,
-so a witness is closed over the indices of every use.
-
-Known limit: an implementation's index fixed only by an index of its
-receiver or arguments, not by a trait index, is not available to its
-logical members, since a model type carries no indices; the checker
-rejects a witness that mentions one (`core.check.trait`). -/
+so a witness is closed over the indices of every use. It may mention an
+implementation's index that the receiver's or the arguments' indices fix:
+selecting the implementation gives it (`witnessOf`). -/
 def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm)
     (dicts : List KTm := []) : KTm :=
   apps t.interface (self :: args ++ assocs ++ dicts)
@@ -1975,8 +1972,8 @@ partial def normTy (P : Program) (t : Ty) : Ty := normTyIn P [] t
 
 /-- The dictionary of `T` for `I<args..>`: a bound's variable, or the
 witness of the implementation that applies, with its parameters' logical
-variables replaced as `vars` and the bounds give them
-(`core.check.trait`). -/
+variables replaced as `vars` and the bounds give them, and its indices as
+`T` and `args` fix them (`core.check.trait`). -/
 partial def witnessOf (P : Program) (vars : String → Ty → List (String × KTm)) (T : Ty)
     (I : String) (args : List Ty) : Option KTm :=
   match T with
@@ -1990,9 +1987,9 @@ partial def witnessOf (P : Program) (vars : String → Ty → List (String × KT
       let self := (here.lookup (modelName "%typed")).getD ((here.lookup "%typed").getD (c "PUnit" [1]))
       (typeIdOf (fun a => .var (dictName a (boundKey P a "Typed" []))) T).map
         fun k => apps (c "Typed.interface.mk") [self, k]
-    else (implAt P T I args).map fun (i, σ, _) =>
-    if i.typeParams.isEmpty then i.witness
-    else i.witness.subst (typeTermsWith P vars σ i.typeParams)
+    else (implAt P T I args).map fun (i, σ, ι) =>
+    if σ.isEmpty && ι.isEmpty then i.witness
+    else i.witness.subst (typeTermsWith P vars σ i.typeParams ++ ι)
 
 /-- Type arguments as terms for the logical variables of the type
 parameters `params`: what `vars` gives for each parameter and for the
@@ -3869,12 +3866,17 @@ def Program.implsOk (P : Program) : Chk Unit := do
       if i.traitIndices.length != t.indices.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")
       -- each index is fixed where the head stands (`implIndices`)
-      let positions : List KTm := i.traitIndices ++
+      let positions : List KTm :=
         (i.ty :: i.args).flatMap fun (p : Ty) => (indexPairs p p).map Prod.fst
-      unless i.indices.all fun (e : String × KTy) => positions.contains (.var e.1) do
+      let byTypes := (i.indices.map Prod.fst).filter fun x => positions.contains (.var x)
+      unless i.indices.all fun (e : String × KTy) =>
+          byTypes.contains e.1 || i.traitIndices.contains (.var e.1) do
         throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")
-      if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
-        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
+      -- The witness may name an index the types fix, which selecting the
+      -- implementation there gives (`witnessOf`). One only the trait's
+      -- indices fix is not known there.
+      if i.witness.anyVar (fun v => i.indices.any (·.1 == v) && !byTypes.contains v) then
+        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions an index only the trait's indices fix; a logical member takes the trait's indices as its own first arguments")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the
@@ -3903,7 +3905,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
           unless meets under (normTy under value) b do
             throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires {b.trait}")
       -- The witness has the trait's interface type at the implementation's
-      -- receiver, arguments and associated types, under its parameters.
+      -- receiver, arguments and associated types, under its parameters and
+      -- indices.
       let under := { P with scope := i.typeParams }
       let dicts ← (t.superDictsAt i.ty i.args).mapM fun S =>
         match witnessOf under (typeVarTerms under (image under)) i.ty S.trait S.args with
@@ -3911,7 +3914,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         | none => throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
       let A := t.dictTy (modelImage under i.ty) (i.args.map (modelImage under))
         (t.assocs.map fun N => modelImage under ((i.assocTys.lookup N).getD .never)) dicts
-      unless accepted (check under (scopeContext under) i.witness (.ty A)) do
+      unless accepted (check under (scopeContext under ++ i.indices) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do
         let some f := i.members.lookup m
