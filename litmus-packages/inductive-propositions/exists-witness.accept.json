@@ -1,0 +1,13 @@
+{
+  "question": "Is a proof of `exists` built from a witness, and taken apart by a `let` on its one arm?",
+  "spec": [
+    "logic.prop.exists",
+    "logic.prop.match",
+    "mod.prelude"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn larger(n: Nat) -> @(exists |m: Nat| n < m) {\n    Exists::Witness(n + 1) @ _\n}\n\nlogic fn positive(n: Nat, h: @(exists |m: Nat| m < n)) -> @(0 < n) {\n    let Exists::Witness(_m) @ below = h;\n    _\n}\n\nfn main() {}\n"
+  }
+}

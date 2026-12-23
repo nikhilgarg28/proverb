@@ -1,6 +1,6 @@
 # RFC 0070: Declared propositions in the core
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/inductive-propositions.md
 - **Supersedes:** none
 - **Depends on:** RFC 0031 (recursive logical types, accepted: `core.decl.inductive`, P0239, P0312),
@@ -389,6 +389,17 @@ change in the build, after the owner accepts.
 | `logic.fn.total.prop` | `litmus-packages/inductive-propositions/induction-applied.accept.json`, `litmus-packages/inductive-propositions/induction-depth-two.accept.json`, `litmus-packages/inductive-propositions/reachable-le.accept.json`, `litmus-packages/inductive-propositions/reachable-trans.accept.json`, `litmus-packages/inductive-propositions/induction-on-derived.reject.json`, `litmus-packages/inductive-propositions/induction-on-whole.reject.json` |
 | `core.decl.prop` | `litmus-packages/inductive-propositions/no-arms-absurd.accept.json`, `litmus-packages/inductive-propositions/reachable-build.accept.json`, `litmus-packages/inductive-propositions/subsingleton-into-value.reject.json` |
 | `logic.prop.match.proof` | `litmus-packages/inductive-propositions/no-arms-absurd.accept.json`, `litmus-packages/inductive-propositions/subsingleton-into-value.reject.json` |
+| `logic.prop.build` | `litmus-packages/inductive-propositions/reachable-build.accept.json`, `litmus-packages/inductive-propositions/build-parts-count.reject.json` |
+| `logic.prop.match` | `litmus-packages/inductive-propositions/reachable-le.accept.json`, `litmus-packages/inductive-propositions/match-parts-count.reject.json` |
+| `logic.prop.exists` | `litmus-packages/inductive-propositions/exists-witness.accept.json`, `litmus-packages/inductive-propositions/self-reference-under-exists.reject.json` |
+| `logic.prop.forms` | `litmus-packages/inductive-propositions/or-same-as-operator.accept.json`, `litmus-packages/inductive-propositions/or-missing-arm.reject.json` |
+| `logic.fn.total` | `litmus-packages/inductive-propositions/reachable-trans.accept.json`, `litmus-packages/inductive-propositions/induction-on-whole.reject.json` |
+| `syntax.pattern` | `litmus-packages/inductive-propositions/parts-dependent.accept.json`, `litmus-packages/inductive-propositions/match-parts-count.reject.json` |
+| `ops.pat.bind` | `litmus-packages/inductive-propositions/parts-dependent.accept.json`, `litmus-packages/inductive-propositions/match-parts-count.reject.json` |
+| `mod.prelude` | `litmus-packages/inductive-propositions/or-split.accept.json`, `litmus-packages/inductive-propositions/or-into-value.reject.json` |
+| `core.check.bound` | `litmus-packages/inductive-propositions/or-same-as-operator.accept.json`, `litmus-packages/inductive-propositions/or-missing-arm.reject.json` |
+| `core.syntax.decls` | `litmus-packages/inductive-propositions/reachable-build.accept.json`, `litmus-packages/inductive-propositions/subsingleton-into-value.reject.json` |
+| `core.decl.inductive` | `litmus-packages/inductive-propositions/reachable-build.accept.json`, `litmus-packages/inductive-propositions/self-reference-negative.reject.json` |
 
 Rejections at the core (a declaration with a negative self-reference, a
 changed parameter, a recursor applied with a motive into `Type`) are
@@ -435,6 +446,12 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 - **A special form for splitting `||`**, or letting the hole split it. A
   second construct for what `match` does, or search that doubles at each
   `||`. The owner chose the match.
+- **A short form for one arm**, `prop P(x: T) { cond }` with an arm named
+  `Default`. A `logic fn` returning `Prop` already says a condition with no
+  witness, and one returning `exists |x: T| ..` a condition with one. Only a
+  recursive proposition with one arm needs `prop`, and `let P::Arm @ h = p;`
+  already takes it apart. The short form would add a name the declaration
+  does not show, and look like a `logic fn` while being used differently.
 - **Parts named only through search** (keep `@ h` only): no syntax change,
   but no termination rule could point at the smaller proof, and the parts
   of a proof would be facts nobody can name.
@@ -453,8 +470,8 @@ by recursion on the predicate's derivation. F*'s inductive propositions.
 Decisions D1 to D5 are in
 [inductive-propositions](../../issues/inductive-propositions.md). The owner
 decided all five on 2026-12-13, each as recommended, and the arms of `Or`
-on 2026-12-23; the rules state them. D6 there asks whether the `Choice`
-example changes as proposed.
+on 2026-12-23; the rules state them. D6, the change to the `Choice` example,
+was decided as proposed when the owner accepted this RFC on 2026-12-23.
 
 Implementation sequence, model first; it lands after acceptance:
 

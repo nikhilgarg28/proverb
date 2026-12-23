@@ -1,12 +1,12 @@
-# 70. Proposed: declared propositions in the core (RFC 0070)
+# 70. Declared propositions in the core (RFC 0070)
 
-These rules are proposed by [RFC 0070](../design/rfcs/0070-inductive-propositions.md)
-and are not in force until the owner accepts it. On acceptance the
-`logic.*` rules move to chapter 5 beside `logic.prop.decl`, and
+**Every rule in this chapter is accepted by
+[RFC 0070](../design/rfcs/0070-inductive-propositions.md).** When the build
+lands, the `logic.*` rules move to chapter 5 beside `logic.prop.decl`, and
 `core.decl.prop` to chapter 13 beside `core.decl.inductive`
-([chapter 33](33-proposed-recursive-logical-types.md)). Decisions D1 to D5
-of [inductive-propositions](../issues/inductive-propositions.md), and the
-arms of `Or`, are written here with the options the owner chose. The revisions to existing rules are listed at the end.
+([chapter 33](33-proposed-recursive-logical-types.md)). Decisions D1 to D6 of
+[inductive-propositions](../issues/inductive-propositions.md) took the
+recommended options.
 
 ## `p || q`
 
@@ -200,23 +200,3 @@ logic fn Reachable::rec(
 A `prop` with `;` stays the
 opaque definition of `logic.prop.opaque` (RFC 0063). `prop P {}` is a
 family with no constructors; a proof of it eliminates to `False`.
-
-## Existing rules this chapter would revise
-
-These revisions are not in force. The rules named keep their accepted text
-until the owner decides the RFC.
-
-| Rule | Revision |
-|---|---|
-| `syntax.pattern` | `pattern = pattern1 ("@" (name \| "_" \| "(" list(name \| "_") ")"))?`. After a proposition's constructor, `@ (..)` with two or more names is a proof pattern with parts (`logic.prop.match.parts`); `@ (h)` is the one name `h`. |
-| `ops.pat.bind` | "after which comes a name or `_`" becomes "after which comes a name, `_`, or names in parentheses (`logic.prop.match.parts`)". A constructor of a proposition before `@` always makes a proof pattern, so `Arm @ (a, b)` is never the binding `x @ (p \| q)`. |
-| `logic.prop.build` | Adds: "With two or more proofs after `@`, they prove the arm's parts ([logic.prop.build.parts](70-proposed-inductive-propositions.md))." |
-| `logic.prop.match` | Adds: "or, with a pattern with parts, a proof of each part ([logic.prop.match.parts](70-proposed-inductive-propositions.md))." |
-| `logic.prop.match.proof` | The exception becomes: "the empty match on a proof of `False`, or of a declared proposition with no arms, which is `unreachable`". A match on a proof that produces a value, whether or not it is a witness, is P0232. |
-| `logic.prop.exists` | The proposition is `prop Exists<T: Logical>(p: T -> Prop) { Witness(x: T) => { p(x) } }`, and `exists \|x: T\| P` is `Exists<T>(\|x: T\| P)`. |
-| `logic.prop.forms` | `\|\|` refers to `logic.prop.or`. |
-| `mod.prelude` | `Or` and `Exists`, declared in `std::logical`, join the table. |
-| `core.check.bound` | `Or` (language item `or`) joins the bound declarations: std's declaration is the twin of the prelude's disjunction. "constructor names and their order must match" becomes "constructor names and their order must match, except that a proposition's arms are the prelude's constructors by position". Adds: "a proposition has the same parameters and, arm by arm, the same witnesses and condition;". |
-| `logic.fn.total` | Adds a reference to `logic.fn.total.prop` for recursion on a proof. |
-| `core.decl.inductive` | Adds: "A declared proposition with arms is admitted by [core.decl.prop](70-proposed-inductive-propositions.md)." |
-| `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, logical types and declared propositions". |
