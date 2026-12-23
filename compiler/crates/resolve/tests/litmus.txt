@@ -42,6 +42,16 @@ logic-call-infer/nested-call.accept.prvb: std::logical std
 logic-call-infer/partly-written.accept.prvb: std::logical
 logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
 logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
+logic-decide/decider-of-itself.reject.prvb: std::logical
+logic-decide/derived-on-a-model.accept.prvb: std::logical
+logic-decide/derived-over-a-field-without-it.reject.prvb: std::logical
+logic-decide/derived-with-fields.accept.prvb: std::logical
+logic-decide/enum-equality.accept.prvb: std::logical
+logic-decide/generic-equality.accept.prvb: std::logical
+logic-decide/generic-lemma-at-nat.accept.prvb: std::logical
+logic-decide/handwritten-is-closed.reject.prvb: std::logical
+logic-decide/known-values.accept.prvb: std::logical
+logic-decide/wrong-decider.reject.prvb: std::logical
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
