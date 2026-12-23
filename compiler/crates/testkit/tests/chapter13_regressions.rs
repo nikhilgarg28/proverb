@@ -1479,7 +1479,7 @@ fn shared_tuple_groups_stop_at_generic_parameters() {
     expect_accepted(
         "use std::perm::Fungible;
         impl Fungible for ((), ()) {
-            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+            fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
         }
         fn take_group<T: Fungible>() needs(&(T, ())) {}
         fn caller() needs(x: &(((), ()), ())) { take_group<((), ())>() #(&x); }",
