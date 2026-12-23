@@ -1,7 +1,8 @@
 # Try-block cases
 
-These virtual single-package trees belong to accepted RFC 0002. The driver
-suite checks each as a package (`try_block_packages_reach_their_decided_verdicts`):
+These virtual single-package trees belong to accepted RFC 0002 and to
+RFC 0098, which replaces its `view` with `took` and `made`. The driver suite
+checks each as a package (`try_block_packages_reach_their_decided_verdicts`):
 an accepted case checks, and a rejected one stops with its expected text in
 the first error. The two cases over a `using` block of a user's own scope,
 `inner-using-cleanup.accept.json` and `outer-using-remains.reject.json`, are

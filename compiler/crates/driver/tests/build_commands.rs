@@ -8552,7 +8552,7 @@ fn try_block_packages_reach_their_decided_verdicts() {
         "inner-using-cleanup.accept.json",
         "outer-using-remains.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("try-blocks", &pending), 43);
+    assert_eq!(packages_reach_their_verdicts("try-blocks", &pending), 55);
 }
 
 #[cfg(feature = "jitter")]

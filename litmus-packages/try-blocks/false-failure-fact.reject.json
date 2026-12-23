@@ -1,7 +1,8 @@
 {
   "question": "Is a failure-only fact unavailable on the continuing path?",
   "spec": [
-    "ops.try.fact"
+    "ops.try.fact",
+    "ops.try.standard"
   ],
   "rfc": "0002",
   "entry": "app",
