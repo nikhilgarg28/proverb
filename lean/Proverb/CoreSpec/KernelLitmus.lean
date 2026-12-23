@@ -959,8 +959,22 @@ def genericModelCases : List TraitCase :=
   -- an implementation's witness at `Wrap<u8>` has that model type
   let pick (w : KTm) (expect name : String) : TraitCase :=
     { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
+  -- a pointer has no model, so `Wrap<Ptr<u8>>`'s takes its snapshot type
+  -- twice; a pointer to the wrapper names that model
+  let pointed (target : KTm) (expect name : String) : TraitCase :=
+    let P : KTm := .app (c "Ptr") target
+    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+      body := .ret (.const (.bool true)) [.term (refl P (v "x"))]
+      sig := { params := [("x", .val, .ptr (wrapOf (.ptr u8)))], ret := .owned .bool
+               gives := [("pf", .ty (eq P (v "x") (v "x")))] } }
+  let bytePtr : KTm := .app (c "Ptr") (c "Nat")
+  let wrapped : Shape := .record "Wrap" (.ofList [("v", .scalar bytePtr)])
   [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
      "a generic struct's model takes its argument's snapshot type and model",
+   pointed (apps (c "WrapM") [bytePtr, bytePtr]) "ok"
+     "a generic struct's model takes a pointer argument's snapshot type as its model",
+   pointed (.shapeTy wrapped) "core.check.join"
+     "a generic struct with a pointer argument is not seen by its snapshot",
    pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
      "a witness at a generic struct is a value of its model at the argument's snapshot type",
    pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"

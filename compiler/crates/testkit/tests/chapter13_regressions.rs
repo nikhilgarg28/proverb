@@ -2957,6 +2957,63 @@ fn a_tuple_that_holds_a_struct_with_a_pointer_is_a_type_argument() {
     }
 }
 
+/// A pointer in a field names its target's model, whatever the target is
+/// and whichever type parameter it is written with, in an enum as in a
+/// struct. Logic and running code then see the value at one type.
+#[test]
+fn a_pointer_in_a_generic_type_names_its_target_s_model() {
+    let types = "use std::mem::Ptr; \
+                 struct S { a: u8, b: bool } \
+                 struct At<T> { at: Ptr<T> } \
+                 enum Maybe<T> { Missing, At(Ptr<T>) } \
+                 enum Nested<T> { No, Yes(Maybe<T>, At<At<T>>) } \
+                 enum Fixed { Missing, At(At<u8>) } \
+                 struct Targets<T> { \
+                     one: Ptr<S>, two: Ptr<(T, u8)>, three: At<S>, four: Ptr<Option<T>>, \
+                     five: Ptr<Maybe<T>>, six: At<Option<Ptr<T>>>, \
+                 }";
+    for ty in [
+        "Fixed",
+        "Maybe<u8>",
+        "Maybe<S>",
+        "(u8, Maybe<Fixed>)",
+        "Nested<bool>",
+        "Targets<u8>",
+        "Targets<(u8, S)>",
+        "Option<Ptr<u8>>",
+        "Ptr<Option<Ptr<u8>>>",
+    ] {
+        expect_accepted(&format!(
+            "{types} logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{ty}>() === f<{ty}>()) {{ _ }} \
+             fn same(x: {ty}) -> (r: {ty}) gives(@(snap!(r) === snap!(x))) {{ x }}"
+        ));
+    }
+}
+
+/// The model of a struct with its own model beside a pointer, which has
+/// none: the pointer is seen by its snapshot.
+#[test]
+fn a_struct_s_own_model_beside_a_pointer() {
+    let types = "use std::logical::{Model, Snap}; use std::mem::Ptr; \
+                 struct Meter { cm: u32 } \
+                 impl Model for Meter { \
+                     type M = Snap<u32>; \
+                     logic fn model(s: Snap<Self>) -> Snap<u32> { s.cm } \
+                 } \
+                 struct Pair<A, B> { a: A, b: B }";
+    expect_accepted(&format!(
+        "{types} fn f(p: &Pair<Meter, Ptr<u8>>) -> (r: bool, pf: @(p === p)) {{ (true, _) }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{types} fn f(p: &Pair<Meter, Ptr<u8>>, q: &Pair<Meter, Ptr<u8>>) \
+             -> (r: bool, pf: @(p === q)) {{ (true, _) }}"
+        ),
+        "P0312",
+    );
+}
+
 /// A value whose type holds a proof has a model wherever the proof sits:
 /// in an enum's payload, a list's element or a tuple's component, and
 /// where the proof is about a field before it. A changed value is told

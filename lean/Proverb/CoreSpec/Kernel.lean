@@ -1762,6 +1762,15 @@ private def imageWith (shape : Ty → Option Shape) (T : Ty) := Shape.asType (sh
 private def modelWith (shape : Ty → Option Shape) (model : Ty → Option KTm) (T : Ty) :=
   (model T).getD (imageWith shape T)
 
+/-- What the model of a struct or enum takes for its type arguments: each
+one's snapshot type and model type, the snapshot type again where it has
+no model, as a pointer has none. A snapshot field names the one, any other
+field the other (`types.logical.model.structural`). -/
+private def modelArgs (shape : Ty → Option Shape) (model : Ty → Option KTm) (Ts : List Ty) : Option (List KTm) :=
+  Ts.flatMapM fun T => do
+    let S := shape T
+    pure [Shape.asType S, ← (model T) <|> (S.map fun s => Shape.asType (some s))]
+
 /-- The structs and enums a type mentions, in every position. -/
 partial def mentioned : Ty → List String
   | .named n Ts _ => n :: Ts.flatMap mentioned
@@ -2162,8 +2171,7 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
   guard (ts.any (hasOwnArg P fuel))
   let s ← shape T
   let dom := KTm.shapeTy s
-  let args ← ts.flatMapM fun U => do
-    pure [Shape.asType (shape U), ← model U]
+  let args ← modelArgs shape model ts
   if let some e := P.enums.find? (·.name == n) then
     let m ← e.model
     let vs ← e.variantsAt P (imageWith shape) ts
@@ -2325,12 +2333,10 @@ partial def modelWithin (P : Program) (inside : List Ty) : Nat → Ty → Option
         pure [(a.name, I), (modelName a.name, (modelWithin P inside fuel T).getD I)]
       return o.ty.subst σ
     -- a struct's or enum's model, at each type argument's snapshot type
-    -- and model type: a snapshot field names the one, any other field
-    -- the other (`types.logical.model.structural`)
+    -- and model type (`types.logical.model.structural`)
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
-    let args ← ts.flatMapM fun T => do
-      pure [Shape.asType (shapeWithin P inside fuel T), ← modelWithin P inside fuel T]
+    let args ← modelArgs (shapeWithin P inside fuel) (modelWithin P inside fuel) ts
     some (apps (c m) args)
   | fuel + 1, .assoc I N ts is =>
     match normTy P (.assoc I N ts is) with
