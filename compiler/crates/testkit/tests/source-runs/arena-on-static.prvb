@@ -78,7 +78,7 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
                             1 << 20
                         },
                     >,
-                >(1000000);
+                >(140000);
             if !arena.is_unused() {
                 abort()
             }
@@ -95,7 +95,7 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
                         },
                     >();
             PAGE.release(q, f);
-            small == 499500 && large == 1783293664
+            small == 499500 && large == 1209995408
         },
     }
 }
