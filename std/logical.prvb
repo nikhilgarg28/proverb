@@ -475,14 +475,20 @@ impl Complement for Int {
 // a proof of `p || q` has these two arms.
 #[attr(Lang { item: "or" })]
 pub prop Or(p: Prop, q: Prop) {
-    Left => { p }
-    Right => { q }
+    Left => {
+        p
+    }
+    Right => {
+        q
+    }
 }
 
 // `exists |x: T| p` is `Exists<T>(|x: T| p)` (`logic.prop.exists`).
 #[attr(Lang { item: "exists" })]
 pub prop Exists<T: Logical>(p: T -> Prop) {
-    Witness(x: T) => { p(x) }
+    Witness(x: T) => {
+        p(x)
+    }
 }
 
 // The logical model of array and slice contents (RFC 0031): Core's
