@@ -157,7 +157,7 @@ pub(crate) struct Declarations {
 }
 
 /// An exported function and the observations that still have to
-/// participate in target-wide diagnostics. Warnings use ordinary replay.
+/// participate in target-wide diagnostics.
 pub(crate) struct Export {
     pub entry: std::sync::Arc<Candidate>,
     at: (FileId, u32),
@@ -166,23 +166,11 @@ pub(crate) struct Export {
     locals: Vec<(Span, String, String)>,
     callees: Vec<(u32, FnId)>,
     exposure: Vec<crate::exposure::Use>,
+    /// the warnings, where they stood when this was captured
+    diags: Vec<(FileId, proverb_syntax::Diagnostic)>,
 }
 
 impl Export {
-    pub(crate) fn relocatable(
-        &self,
-        current: &crate::keys::Current<'_>,
-        f: &crate::items::FnSig,
-        resolved: &Resolved,
-    ) -> bool {
-        self.locals.is_empty()
-            && self.at == (f.file, f.node)
-            && current.header_reads(&self.entry.keys)
-            && current.list(&self.entry.keys) == Some(self.entry.revision)
-            && current.content(f.file, resolved.world.file(f.file).parsed.tree.node(f.node))
-                == self.entry.content
-    }
-
     pub fn capture(
         entry: &std::sync::Arc<Candidate>,
         signature: &crate::items::FnSig,
@@ -198,6 +186,7 @@ impl Export {
             locals: result.locals.clone(),
             callees: result.callees.clone(),
             exposure: result.exposure.clone(),
+            diags: result.diags.clone(),
         }
     }
 
@@ -206,18 +195,20 @@ impl Export {
             locals: self.locals.clone(),
             callees: self.callees.clone(),
             exposure: self.exposure.clone(),
-            diags: vec![],
+            diags: self.diags.clone(),
             logical: None,
             body: None,
         }
     }
 
     pub fn agrees(&self, fresh: &FnResult) -> bool {
-        self.same_interface(fresh) && same_calls(&self.callees, &fresh.callees)
+        self.same_interface(fresh)
+            && self.diags == fresh.diags
+            && same_calls(&self.callees, &fresh.callees)
     }
 
     pub fn same_interface(&self, fresh: &FnResult) -> bool {
-        fresh.diags.is_empty() && self.locals == fresh.locals && self.exposure == fresh.exposure
+        self.locals == fresh.locals && self.exposure == fresh.exposure
     }
 }
 
@@ -342,10 +333,7 @@ impl ResidentBodies {
         let Some(base) = self.snapshot.as_ref() else {
             return;
         };
-        if source.changes_since(&base.source).is_none()
-            || base.files.iter().any(|f| !f.locals.is_empty())
-            || !saved.sigs.diags.is_empty()
-        {
+        if source.changes_since(&base.source).is_none() || !saved.sigs.diags.is_empty() {
             return;
         }
         let Some(mut saved) = self.declarations.take() else {
@@ -362,11 +350,13 @@ impl ResidentBodies {
             self.snapshot = None;
             return;
         }
-        let file = change.file();
         // Units contain declaration identities and node ranges only.
         // The portable shard hash also covers physical positions.
-        std::sync::Arc::make_mut(&mut saved.revisions).signature_files[file.0 as usize].take();
-        self.signatures.remove(&file);
+        let revisions = std::sync::Arc::make_mut(&mut saved.revisions);
+        for file in change.files() {
+            revisions.signature_files[file.0 as usize].take();
+            self.signatures.remove(&file);
+        }
         saved.epoch = resolved.declaration_epoch().unwrap().clone();
         self.declarations = Some(saved);
         self.namespace = None;
@@ -1326,17 +1316,7 @@ fn shift(d: &proverb_syntax::Diagnostic, by: i64) -> Option<proverb_syntax::Diag
         let end = u32::try_from(i64::from(span.end) + by).ok()?;
         Some(Span::new(start, end))
     };
-    let mut d = d.clone();
-    d.primary.span = at(d.primary.span)?;
-    for label in &mut d.secondary {
-        label.span = at(label.span)?;
-    }
-    for help in &mut d.help {
-        for edit in &mut help.edits {
-            edit.span = at(edit.span)?;
-        }
-    }
-    Some(d)
+    d.moved(at)
 }
 
 /// A table's entries in the order of their nodes, so that the same

@@ -5,6 +5,7 @@
 //! grammar accepted is written out in `GRAMMAR.md`.
 
 mod builtin;
+mod change;
 pub mod codes;
 pub mod configuration;
 pub mod diag;
@@ -24,6 +25,7 @@ mod pats;
 pub mod tree;
 mod types;
 
+pub use change::Change;
 pub use diag::{
     Code, Diagnostic, Expansion, Origin, Related, Source, Span, render_json, render_text,
 };

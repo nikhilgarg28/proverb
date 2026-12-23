@@ -675,34 +675,36 @@ impl PositionIndex {
 }
 
 impl Sigs {
-    /// Resolution certifies that only function and data headers can move.
+    /// Resolution certifies that the declarations only moved.
     /// All other signature columns are indexed by nodes or declarations.
     pub(crate) fn project_positions(
         &mut self,
-        change: proverb_resolve::Displacement,
+        change: &proverb_resolve::Displacement,
         index: &PositionIndex,
         resolved: &Resolved,
     ) -> Option<()> {
-        if !change.moves_bytes() {
-            return Some(());
-        }
-        for id in index.data.get(&change.file()).into_iter().flatten() {
-            let a = self.adts.get_mut(id)?;
-            a.class_span = change.project(a.class_span)?;
-            for f in &mut a.fields {
-                f.span = change.project(f.span)?;
+        for file in change.files() {
+            for id in index.data.get(&file).into_iter().flatten() {
+                let a = self.adts.get_mut(id)?;
+                a.class_span = change.project(file, a.class_span)?;
+                for f in &mut a.fields {
+                    f.span = change.project(file, f.span)?;
+                }
+                for v in &mut a.variants {
+                    v.span = change.project(file, v.span)?;
+                }
             }
-            for v in &mut a.variants {
-                v.span = change.project(v.span)?;
+            // Filled defaults can refer to another file. Their sites follow
+            // their own file independently of the function's start.
+            for &(i, j) in index.filled.get(&file).into_iter().flatten() {
+                let default = &mut self.fns.original_mut(i)?.filled[j];
+                default.at = change.project(file, default.at)?;
             }
         }
-        self.fns.project(
-            index.anchors.clone(),
-            change.file(),
-            resolved.world.file(change.file()).parsed.tree.clone(),
-            index.filled.get(&change.file()).map_or(&[], Vec::as_slice),
-            change,
-        )
+        let tree = |file| (file, resolved.world.file(file).parsed.tree.clone());
+        let moved = change.files().map(tree);
+        self.fns.advance(index.anchors.clone(), moved);
+        Some(())
     }
 
     /// Save only the columns of a portable file shard. In particular,

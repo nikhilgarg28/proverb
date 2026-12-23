@@ -236,10 +236,7 @@ mod tests {
             ));
             let mut tree = parsed.tree.clone();
             tree.address_functions();
-            assert!(std::sync::Arc::ptr_eq(
-                addressed.slots.as_ref().unwrap(),
-                tree.slots.as_ref().unwrap()
-            ));
+            assert!(tree.shares_addresses(&addressed));
             assert_eq!(addresses(&tree), expected);
             let fresh = parse_direct_captures(&after);
             assert_eq!(tree.len(), fresh.tree.len());

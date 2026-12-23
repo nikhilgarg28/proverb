@@ -113,7 +113,7 @@ pub struct Tree {
     shared: Arc<Shared>,
     pub(crate) elems: Elements,
     pub(crate) body_parent: Option<Arc<BodyParent>>,
-    pub(crate) slots: Option<Arc<Vec<u32>>>,
+    slots: Option<Arc<Slots>>,
 }
 
 /// Provenance for a single body splice. Weak references keep history bounded.
@@ -230,7 +230,78 @@ pub(crate) struct Shared {
 
 struct Directory {
     functions: Vec<(u32, Option<[u32; 2]>)>,
-    starts: Option<Arc<Vec<u32>>>,
+    slots: Option<Arc<Slots>>,
+}
+
+/// The addresses of a file's declarations. Every declaration of the file,
+/// and every member of an implementation or a trait, has a slot: a range
+/// of addresses of its own, with room to grow. An edit inside one leaves
+/// the address of every node outside it unchanged. The slots stand in the
+/// order of the source, so an implementation's range holds its members'.
+#[derive(PartialEq)]
+struct Slots {
+    /// The packed index where each slot starts, in the parsed file.
+    starts: Vec<u32>,
+    /// Revisions with the same declarations share their numbering.
+    numbers: Arc<Numbers>,
+}
+
+#[derive(PartialEq)]
+struct Numbers {
+    /// The first stride of each slot.
+    first: Vec<u32>,
+    /// The slot that holds each stride.
+    of: Vec<u32>,
+}
+
+impl Slots {
+    /// The packed length each slot starts with decides its room.
+    fn new(starts: Vec<u32>, len: u32) -> Option<Self> {
+        let strides = |spare: u32| {
+            let ends = starts.iter().skip(1).copied().chain([len]);
+            let mut next = 0u32;
+            let mut first = Vec::with_capacity(starts.len());
+            for (&start, end) in starts.iter().zip(ends) {
+                first.push(next);
+                next = next.checked_add((end - start).div_ceil(STRIDE).max(1) * spare)?;
+            }
+            (next <= STRIDES).then_some((first, next))
+        };
+        let (first, len) = [ROOM, 2, 1].into_iter().find_map(strides)?;
+        let mut of = Vec::with_capacity(len as usize);
+        for i in 0..starts.len() as u32 {
+            of.resize(first.get(i as usize + 1).map_or(len, |&n| n) as usize, i);
+        }
+        let numbers = Arc::new(Numbers { first, of });
+        Some(Self { starts, numbers })
+    }
+
+    fn end(&self) -> u32 {
+        1 + self.numbers.of.len() as u32 * STRIDE
+    }
+
+    /// The address of a slot's first node.
+    fn address(&self, slot: u32) -> u32 {
+        1 + self.numbers.first[slot as usize] * STRIDE
+    }
+
+    /// How many nodes a slot can hold.
+    fn room(&self, slot: u32) -> u32 {
+        let Numbers { first, of } = &*self.numbers;
+        let next = first.get(slot as usize + 1);
+        (next.map_or(of.len() as u32, |&n| n) - first[slot as usize]) * STRIDE
+    }
+
+    /// The slot of an address other than the root's.
+    #[inline]
+    fn at(&self, address: u32) -> u32 {
+        self.numbers.of[((address - 1) / STRIDE) as usize]
+    }
+
+    /// The slot of a packed index of the parsed file other than the root's.
+    fn holding(&self, base: u32) -> u32 {
+        self.starts.partition_point(|&i| i <= base) as u32 - 1
+    }
 }
 
 pub(crate) struct Edited {
@@ -300,6 +371,60 @@ impl Edited {
     }
 }
 
+/// The nodes of one declaration, or those of one that holds members up to
+/// the first of these.
+#[derive(Clone, Copy)]
+pub(crate) struct Slot<'t> {
+    tree: &'t Tree,
+    start: u32,
+    end: u32,
+}
+
+impl<'t> Slot<'t> {
+    pub(crate) fn node(self) -> Node<'t> {
+        self.tree.node(self.tree.address(self.start))
+    }
+
+    /// The nodes that stand before one inside.
+    pub(crate) fn before(self, node: Node<'_>) -> Self {
+        Self {
+            end: node.index,
+            ..self
+        }
+    }
+
+    /// The text of the nodes. One that goes on after the slot counts with
+    /// where it starts.
+    pub(crate) fn text(self) -> Span {
+        let first = self.tree.element(self.start);
+        if first.next == self.end {
+            return Span::new(first.start, first.end);
+        }
+        let last = self.tree.element(self.end - 1);
+        let end = if last.next > self.end {
+            last.start
+        } else {
+            last.end
+        };
+        Span::new(first.start, end)
+    }
+
+    /// Whether both hold the same kinds of nodes with the same nesting, at
+    /// the same places from where each slot starts.
+    pub(crate) fn same_nodes(self, other: Self) -> bool {
+        let place = |slot: Self, i: u32, first: &Elem| {
+            let e = slot.tree.element(slot.start + i);
+            let inside = e.next <= slot.end;
+            let end = inside.then(|| (e.next - slot.start, e.end - first.start));
+            (e.kind, e.start - first.start, end)
+        };
+        let first = [self, other].map(|slot| slot.tree.element(slot.start));
+        self.end - self.start == other.end - other.start
+            && (0..self.end - self.start)
+                .all(|i| place(self, i, &first[0]) == place(other, i, &first[1]))
+    }
+}
+
 /// A node or token of a tree.
 #[derive(Clone, Copy)]
 pub struct Node<'t> {
@@ -338,13 +463,13 @@ impl<'t> Cursor<'t> {
     /// that a walk without addresses stays in registers.
     #[cold]
     fn cross(tree: &Tree, mut slot: u32, mut bias: u32, index: u32) -> (u32, u32) {
-        let starts = tree.slots.as_deref().expect("an addressed tree");
-        while let Some(&start) = starts.get(slot as usize) {
+        let slots = tree.slots.as_deref().expect("an addressed tree");
+        while let Some(&start) = slots.starts.get(slot as usize) {
             let start = tree.packed(start);
             if start > index {
                 return (slot, bias);
             }
-            bias = 1 + slot * STRIDE - start;
+            bias = slots.address(slot) - start;
             slot += 1;
         }
         (Self::PLAIN, bias)
@@ -385,9 +510,14 @@ impl<'t> Iterator for Children<'t> {
     }
 }
 
-// Reserve *addresses*, never elements. Larger declarations and files
-// retain packed numbering and ordinary replay.
+// Reserve *addresses*, never elements. A slot is a run of strides, so that
+// finding the slot of an address takes no search.
 const STRIDE: u32 = 4096;
+/// How many strides a file can have, so that every address fits.
+const STRIDES: u32 = (u32::MAX - 1) / STRIDE;
+/// How many times its first length a declaration can grow to in its slot.
+/// A file with too many declarations for that has less room, or none.
+const ROOM: u32 = 16;
 
 impl Tree {
     /// A tree with an address for each packed index and no history.
@@ -663,34 +793,22 @@ impl Tree {
             });
             let mut starts = Vec::new();
             let mut functions = Vec::new();
-            let mut eligible = true;
             for item in base.root().children() {
                 starts.push(item.index);
-                match item.kind() {
-                    Kind::FnItem => functions.push((item.index, None)),
-                    Kind::ImplItem => {
-                        let Some(list) = item.child(Kind::ItemList) else {
-                            eligible = false;
-                            continue;
-                        };
-                        for n in list.children() {
-                            starts.push(n.index);
-                            if n.kind() == Kind::FnItem {
-                                functions.push((n.index, Some([item.index, list.index])));
-                            }
+                if item.kind() == Kind::FnItem {
+                    functions.push((item.index, None));
+                } else if let Some(list) = item.members() {
+                    for n in list.children() {
+                        starts.push(n.index);
+                        if n.kind() == Kind::FnItem {
+                            functions.push((n.index, Some([item.index, list.index])));
                         }
                     }
-                    Kind::StructItem | Kind::EnumItem => {}
-                    _ => eligible = false,
                 }
             }
-            eligible &= starts.len() <= ((u32::MAX - 1) / STRIDE) as usize
-                && starts.iter().enumerate().all(|(i, &s)| {
-                    starts.get(i + 1).copied().unwrap_or(base.len() as u32) - s <= STRIDE
-                });
             Directory {
                 functions,
-                starts: eligible.then(|| Arc::new(starts)),
+                slots: Slots::new(starts, base.len() as u32).map(Arc::new),
             }
         })
     }
@@ -735,32 +853,88 @@ impl Tree {
         (byte < item.span().end).then(|| (item, parents.map(|p| p.map(address))))
     }
 
+    /// Give every declaration a slot of addresses. A function that has
+    /// outgrown its slot leaves the file with packed numbering.
     pub fn address_functions(&mut self) {
-        if self.slots.is_none()
-            && self
-                .elems
-                .edited()
-                .is_none_or(|m| m.regions.iter().all(|r| r.elems.len() <= STRIDE as usize))
-        {
-            self.slots = self.directory().starts.clone();
+        if self.slots.is_none() {
+            let slots = self.directory().slots.clone();
+            self.slots = slots.filter(|slots| self.fits(slots));
         }
+    }
+
+    fn fits(&self, slots: &Slots) -> bool {
+        self.elems.edited().is_none_or(|m| {
+            (m.regions.iter()).all(|r| r.elems.len() as u32 <= slots.room(slots.holding(r.base)))
+        })
+    }
+
+    /// Give every declaration the addresses of the one that `old` has in
+    /// its place. None if one has outgrown them.
+    pub fn number_as(&mut self, old: &Self) -> Option<()> {
+        let slots = old.slots.as_ref()?;
+        if Arc::ptr_eq(&self.shared, &old.shared) {
+            self.slots = Some(slots.clone()).filter(|slots| self.fits(slots));
+            return self.slots.as_ref().map(|_| ());
+        }
+        let numbers = slots.numbers.clone();
+        let starts = self.directory().slots.as_ref()?.starts.clone();
+        let slots = Slots { starts, numbers };
+        // The parsed file is this revision, or one whose replaced functions
+        // are looked at on their own.
+        let len = self.elems.base().map_or(self.len(), |rows| rows.len());
+        let ends = slots.starts.iter().skip(1).copied().chain([len as u32]);
+        let roomy = slots.starts.len() == slots.numbers.first.len()
+            && (0..)
+                .zip(slots.starts.iter().zip(ends))
+                .all(|(i, (start, end))| end - start <= slots.room(i));
+        self.slots = (roomy && self.fits(&slots)).then(|| Arc::new(slots));
+        self.slots.as_ref().map(|_| ())
+    }
+
+    /// The declarations of the file, and the members of those that hold
+    /// some, in order.
+    pub(crate) fn slots(&self) -> Option<impl ExactSizeIterator<Item = Slot<'_>>> {
+        let slots = self.directory().slots.as_deref()?;
+        Some((0..slots.starts.len()).map(move |i| {
+            let next = slots.starts.get(i + 1);
+            Slot {
+                tree: self,
+                start: self.packed(slots.starts[i]),
+                end: next.map_or(self.len() as u32, |&next| self.packed(next)),
+            }
+        }))
+    }
+
+    /// Whether both have the same nodes in one allocation, however they
+    /// are numbered.
+    pub(crate) fn shares_nodes(&self, other: &Self) -> bool {
+        self.elems.same(&other.elems)
     }
 
     pub fn addressed(&self) -> bool {
         self.slots.is_some()
     }
 
+    /// Whether both number the same declarations alike: every node outside
+    /// the functions that were replaced has one address in both.
+    pub fn shares_addresses(&self, other: &Self) -> bool {
+        match (&self.slots, &other.slots) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Convert a packed index saved before finalization.
     pub fn address(&self, dense: u32) -> u32 {
-        let Some(starts) = &self.slots else {
+        let Some(slots) = &self.slots else {
             return dense;
         };
         if dense == 0 {
             return 0;
         }
         let base = self.elems.edited().map_or(dense, |m| m.base_index(dense));
-        let slot = starts.partition_point(|&i| i <= base) - 1;
-        1 + slot as u32 * STRIDE + (dense - self.packed(starts[slot]))
+        let slot = slots.holding(base);
+        slots.address(slot) + (dense - self.packed(slots.starts[slot as usize]))
     }
 
     pub fn root(&self) -> Node<'_> {
@@ -774,17 +948,11 @@ impl Tree {
     /// The node at an address that Node::index gave.
     pub fn node(&self, address: u32) -> Node<'_> {
         let index = match &self.slots {
-            Some(starts) if address != 0 => {
-                let slot = ((address - 1) / STRIDE) as usize;
-                let start = self.packed(starts[slot]);
-                let i = start + (address - 1) % STRIDE;
-                assert!(
-                    i < starts
-                        .get(slot + 1)
-                        .copied()
-                        .map(|s| self.packed(s))
-                        .unwrap_or(self.len() as u32)
-                );
+            Some(slots) if address != 0 => {
+                let slot = slots.at(address);
+                let i = self.packed(slots.starts[slot as usize]) + (address - slots.address(slot));
+                let next = slots.starts.get(slot as usize + 1);
+                assert!(i < next.map_or(self.len() as u32, |&s| self.packed(s)));
                 i
             }
             _ => address,
@@ -875,18 +1043,19 @@ impl Tree {
         // published addresses and give the generated suffix a contiguous
         // tail, even for a generated implementation larger than a slot.
         // Expanded files do not participate in live body replay.
-        if let Some(starts) = &self.slots {
+        if let Some(slots) = &self.slots {
             let end = u32::try_from(len + added).expect("module too large");
-            let starts: Vec<_> = starts
-                .iter()
-                .map(|&start| self.packed(start))
-                .chain((len as u32..end).step_by(STRIDE as usize))
-                .collect();
-            assert!(
-                starts.len() <= ((u32::MAX - 1) / STRIDE) as usize,
-                "module too large"
-            );
-            self.slots = Some(Arc::new(starts));
+            let mut starts: Vec<_> = slots.starts.iter().map(|&s| self.packed(s)).collect();
+            let Numbers { first, of } = &*slots.numbers;
+            let (mut first, mut of) = (first.clone(), of.clone());
+            for start in (len as u32..end).step_by(STRIDE as usize) {
+                of.push(starts.len() as u32);
+                first.push(of.len() as u32 - 1);
+                starts.push(start);
+            }
+            assert!(of.len() <= STRIDES as usize, "module too large");
+            let numbers = Arc::new(Numbers { first, of });
+            self.slots = Some(Arc::new(Slots { starts, numbers }));
         }
         let mut elems = Vec::with_capacity(len + added);
         elems.extend_from_slice(self.flat());
@@ -943,12 +1112,17 @@ impl<'t> Node<'t> {
         if self.index == 0
             && let Some(slots) = &self.tree.slots
         {
-            return 1 + slots.len() as u32 * STRIDE;
+            return slots.end();
         }
-        if self.tree.addressed() && matches!(self.kind(), Kind::ImplItem | Kind::ItemList) {
+        if self.tree.addressed() && self.kind().holds_members() {
             return self.tree.address(self.next() - 1) + 1;
         }
         self.next() + self.bias
+    }
+
+    /// Whether nothing of `outer` stands after this node.
+    pub(crate) fn ends(self, outer: Self) -> bool {
+        self.next() == outer.next()
     }
 
     /// Stable exclusive bound for classifying dependencies on a top-level body.
@@ -981,11 +1155,9 @@ impl<'t> Node<'t> {
     fn first_slot(tree: &Tree, index: u32, bias: u32) -> u32 {
         if index == 0 {
             0
-        } else if matches!(
-            tree.read(index, |e| e.kind),
-            Kind::ImplItem | Kind::ItemList
-        ) {
-            (index + bias - 1) / STRIDE + 1
+        } else if tree.read(index, |e| e.kind).holds_members() {
+            let slots = tree.slots.as_deref().expect("an addressed tree");
+            slots.at(index + bias) + 1
         } else {
             Cursor::PLAIN
         }
@@ -1116,6 +1288,12 @@ impl<'t> Node<'t> {
         })
     }
 
+    /// The members of an implementation or a trait, in their braces.
+    pub fn members(self) -> Option<Self> {
+        matches!(self.kind(), Kind::ImplItem | Kind::TraitItem)
+            .then(|| self.child(Kind::ItemList))?
+    }
+
     /// The nodes and tokens directly inside this node.
     #[inline]
     pub fn children(self) -> impl Iterator<Item = Node<'t>> {
@@ -1164,7 +1342,8 @@ impl<'t> Node<'t> {
 
 #[cfg(test)]
 mod tests {
-    use crate::parse_module;
+    use super::ROOM;
+    use crate::{parse_direct_captures, parse_module, reparse_module};
 
     #[test]
     fn live_addresses_are_dense_inside_a_function_and_stable_after_it() {
@@ -1189,8 +1368,57 @@ mod tests {
             assert!(f.subtree().map(|n| n.index()).eq(f.index()..f.end_index()));
             assert_eq!(*last.get_or_insert(g.index()), g.index());
         }
-        let body = "let x = 2u32; ".repeat(1100);
-        let mut tree = parse_module(&format!("fn huge() -> u32 {{ {body} x }}")).tree;
+    }
+
+    /// A declaration longer than a stride, and every kind of declaration
+    /// around the ones that change.
+    #[test]
+    fn every_declaration_keeps_its_addresses_across_an_edit_of_another() {
+        let long = "let x = 2u32; ".repeat(1100);
+        let text = format!(
+            "use std::option::Option as O; const N: u32 = 3u32; static S: u32 = 4u32;
+             trait T {{ type A; fn a(&self) -> u32 {{ 1u32 }} fn b(&self) -> u32; }}
+             fn huge() -> u32 {{ {long} x }} type U = u32;
+             impl T for u32 {{ type A = u32; fn b(&self) -> u32 {{ 2u32 }} }}
+             struct D {{ x: u32 }} enum E {{ F(u32), G }} fn last() -> u32 {{ N }}"
+        );
+        let old = parse_direct_captures(&text);
+        let mut before = old.tree.clone();
+        before.address_functions();
+        assert!(before.addressed());
+        let nodes = |tree: &crate::Tree, skip: crate::Span| {
+            tree.all()
+                .filter(|n| n.span().end <= skip.start || n.span().start >= skip.end)
+                .map(|n| (n.index(), n.kind()))
+                .collect::<Vec<_>>()
+        };
+        for (body, new) in [
+            ("{ 1u32 }", "{ let x = 1u32; x }".to_owned()),
+            ("{ 2u32 }", "{ let x = 1u32; x }".to_owned()),
+            (" x }", format!(" {long} x }}")),
+            ("{ N }", "{ N.wrapping_add(N) }".to_owned()),
+        ] {
+            let after = text.replace(body, &new);
+            let mut tree = reparse_module(&text, &old, &after).unwrap().tree;
+            tree.address_functions();
+            let fresh = parse_direct_captures(&after).tree;
+            for (i, (n, d)) in tree.all().zip(fresh.all()).enumerate() {
+                assert_eq!((n.kind(), n.span()), (d.kind(), d.span()));
+                assert_eq!(tree.address(i as u32), n.index());
+                assert_eq!(tree.node(n.index()).span(), n.span());
+                assert!(n.children().all(|c| c.end_index() <= n.end_index()));
+            }
+            assert_eq!(tree.len(), fresh.len());
+            let at = text.find(body).unwrap() as u32;
+            let inside = |len: usize| crate::Span::new(at, at + len as u32);
+            assert_eq!(
+                nodes(&before, inside(body.len())),
+                nodes(&tree, inside(new.len()))
+            );
+        }
+        let beyond = long.repeat(2 * ROOM as usize);
+        let after = text.replace(" x }", &format!(" {beyond} x }}"));
+        let mut tree = reparse_module(&text, &old, &after).unwrap().tree;
         tree.address_functions();
         assert!(!tree.addressed());
     }

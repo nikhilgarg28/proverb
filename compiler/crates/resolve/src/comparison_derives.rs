@@ -7,6 +7,9 @@ use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quot
 mod template;
 use template::Declaration;
 
+/// What every name that a derive binds begins with.
+pub(super) const PREFIX: &str = "ProverbComparison";
+
 fn model_relation(w: &World, name: &str) -> Option<&'static str> {
     ["logic.partial_equiv", "logic.equiv"]
         .into_iter()
@@ -137,7 +140,7 @@ pub(super) fn expand(world: &mut World, done: usize) {
             let input = Declaration::new(decl, text);
             // Macro-local aliases must not capture a written path, including
             // an import from another file in this module.
-            let mut prefix = format!("ProverbComparison{}X{name}X", name.len());
+            let mut prefix = format!("{PREFIX}{}X{name}X", name.len());
             while world
                 .module(file.module)
                 .files

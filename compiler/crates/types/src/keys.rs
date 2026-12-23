@@ -329,6 +329,28 @@ impl<'a> Current<'a> {
             && self.header_reads(keys)
     }
 
+    /// The functions whose bodies are among some keys.
+    pub(crate) fn bodies(&self, keys: &[Key]) -> Option<Vec<(FileId, u32)>> {
+        let bodies = keys.iter().filter_map(|key| match key {
+            Key::Body(id) => Some(self.identities().locate(id)),
+            _ => None,
+        });
+        bodies.collect()
+    }
+
+    /// The functions whose bodies are among some reads.
+    pub(crate) fn bodies_at(&self, deps: &[Dep]) -> Option<Vec<(FileId, u32)>> {
+        let bodies = deps.iter().filter_map(|dep| match *dep {
+            Dep::At(file, node) => match self.revisions.place(file, node) {
+                Some(Place::Body(file, function)) => Some(Some((file, function))),
+                Some(_) => None,
+                None => Some(None),
+            },
+            _ => None,
+        });
+        bodies.collect()
+    }
+
     pub(crate) fn header_reads(&self, keys: &[Key]) -> bool {
         keys.iter().all(|key| match key {
             Key::Whole | Key::File(_) | Key::Std | Key::Imports(_) => true,

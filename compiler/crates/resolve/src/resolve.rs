@@ -303,7 +303,7 @@ struct R<'w> {
     /// the names a glob of the module would have supplied, by glob
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries this file used, by leaf (U1)
-    used_imports: Vec<usize>,
+    used_imports: Vec<(u32, usize)>,
     /// each name found through a module-level import: its token and the
     /// import's leaf (`mod.spec.closed`)
     import_uses: Vec<(u32, usize)>,
@@ -565,9 +565,10 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
-/// Reuse the ordinary resolver for one declaration. Only its ordered
-/// name uses can be replaced independently of file-level diagnostics.
-pub(crate) fn function_uses(w: &World, id: FileId, owner: u32, node: u32) -> Option<Vec<Use>> {
+/// What `file` finds in one function of the file, or in one member of the
+/// declaration `owner`. The names of the file's other declarations must not
+/// have changed since the whole file was resolved.
+pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileNames {
     let mut r = R::new(w, id);
     // Exposure was checked on the identical headers. Recreate the
     // receiver, generic and associated namespaces before entering a method.
@@ -575,26 +576,22 @@ pub(crate) fn function_uses(w: &World, id: FileId, owner: u32, node: u32) -> Opt
     r.selected_member = (owner != node).then_some(node);
     let tree = &w.file(id).parsed.tree;
     r.top(tree.node(owner), DeclarationSite::ModuleOrMember);
-    let end = tree.node(node).end_index();
-    r.uses.retain(|u| (node..end).contains(&u.at));
-    r.report_missing();
-    if !r.diags.is_empty()
-        || !r.local_functions.is_empty()
-        || !r.owned_assumptions.is_empty()
-        || !r.trusted_c_imports.is_empty()
-        || !r.block_traits.is_empty()
-        || !r.signature_uses.is_empty()
-        || !r.public_impls.is_empty()
-        || !r.foreign_methods.is_empty()
-        || !r.glob_names.is_empty()
-        || !r.used_imports.is_empty()
-        || !r.import_uses.is_empty()
-        || !r.trait_imports.is_empty()
-    {
-        return None;
-    }
-    r.uses.sort_by_key(|u| u.at);
-    Some(r.uses)
+    let mut names = r.finish();
+    let node = tree.node(node);
+    let nodes = node.index()..node.end_index();
+    names.uses.edit().retain(|u| nodes.contains(&u.at));
+    names.local_functions.retain(|at| nodes.contains(at));
+    names
+        .owned_assumptions
+        .retain(|a| nodes.contains(&a.expression));
+    names.trusted_c_imports.retain(|at| nodes.contains(at));
+    names.used_imports.retain(|(at, _)| nodes.contains(at));
+    names.import_uses.retain(|(at, _)| nodes.contains(at));
+    let inside = |span: Span| node.span().start <= span.start && span.end <= node.span().end;
+    names.diags.retain(|d| inside(d.primary.span));
+    names.block_traits.retain(|(block, _)| inside(*block));
+    (names.trait_imports).retain(|import| import.within.is_some_and(inside));
+    names
 }
 
 pub(crate) fn file(w: &World, id: FileId) -> FileNames {
@@ -607,27 +604,31 @@ pub(crate) fn file(w: &World, id: FileId) -> FileNames {
     for item in root.children() {
         r.top(item, DeclarationSite::ModuleOrMember);
     }
-    r.report_missing();
-    r.uses.sort_by_key(|u| u.at);
-    r.local_functions.sort_unstable();
-    FileNames {
-        local_functions: r.local_functions,
-        owned_assumptions: r.owned_assumptions,
-        trusted_c_imports: r.trusted_c_imports,
-        block_traits: r.block_traits,
-        signature_uses: r.signature_uses,
-        public_impls: r.public_impls,
-        foreign_methods: r.foreign_methods,
-        uses: r.uses.into(),
-        diags: r.diags,
-        glob_names: r.glob_names,
-        used_imports: r.used_imports,
-        import_uses: r.import_uses,
-        trait_imports: r.trait_imports,
-    }
+    r.finish()
 }
 
 impl<'w> R<'w> {
+    fn finish(mut self) -> FileNames {
+        self.report_missing();
+        self.uses.sort_by_key(|u| u.at);
+        self.local_functions.sort_unstable();
+        FileNames {
+            local_functions: self.local_functions,
+            owned_assumptions: self.owned_assumptions,
+            trusted_c_imports: self.trusted_c_imports,
+            block_traits: self.block_traits,
+            signature_uses: self.signature_uses,
+            public_impls: self.public_impls,
+            foreign_methods: self.foreign_methods,
+            uses: self.uses.into(),
+            diags: self.diags,
+            glob_names: self.glob_names,
+            used_imports: self.used_imports,
+            import_uses: self.import_uses,
+            trait_imports: self.trait_imports,
+        }
+    }
+
     fn new(w: &'w World, id: FileId) -> Self {
         let f = w.file(id);
         let module = f.module;
@@ -1523,18 +1524,18 @@ impl<'w> R<'w> {
     }
 
     fn indexed_name(&mut self, module: ModuleId, name: Node<'w>) -> Option<Def> {
-        let before = self.used_imports.len();
+        let mut used = Vec::new();
         let lookup = self.w.imports.lookup(
             self.w,
             module,
             self.text(name),
             self.type_namespace,
             self.id,
-            &mut self.used_imports,
+            &mut used,
         );
-        for &origin in &self.used_imports[before..] {
-            self.import_uses.push((name.index(), origin));
-        }
+        let used = used.into_iter().map(|origin| (name.index(), origin));
+        self.used_imports.extend(used.clone());
+        self.import_uses.extend(used);
         self.select_name(name, lookup)
     }
 

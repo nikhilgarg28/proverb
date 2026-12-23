@@ -99,6 +99,7 @@ impl Identities {
         let offset = self.base.files.len();
         let from = offset + self.own.files.len();
         let mut unique = FastMap::default();
+        let mut unloaded = FastMap::default();
         let mut scratch = Vec::new();
         for file in &world.files[from..] {
             let module = world.module(file.module);
@@ -122,7 +123,7 @@ impl Identities {
             // A module's spec and implementation blocks can be written in
             // one file (`mod.spec`): each is a file of its own, by its
             // kind. A block that is not loaded has no declarations, and is
-            // told apart by where it is declared.
+            // told apart by how many like it are declared before.
             let id = FileId((offset + self.own.files.len()) as u32);
             if let Some(block) = world.spec_blocks.get(&id) {
                 let kind: u8 = match block.kind {
@@ -131,7 +132,9 @@ impl Identities {
                 };
                 hash.update(&[kind]);
                 if block.unloaded.is_some() {
-                    hash.update(&u64::from(block.declared.1.start).to_le_bytes());
+                    let before = unloaded.entry(*hash.finalize().as_bytes()).or_insert(0u64);
+                    hash.update(&before.to_le_bytes());
+                    *before += 1;
                 }
             }
             let mut module_hash = Hasher::new();

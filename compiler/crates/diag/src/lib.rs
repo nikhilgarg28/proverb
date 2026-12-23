@@ -128,6 +128,18 @@ impl Diagnostic {
         self.code.is_warning()
     }
 
+    /// The same diagnostic with every place it marks in its own file moved.
+    /// None if one of them has no new place.
+    pub fn moved(&self, mut to: impl FnMut(Span) -> Option<Span>) -> Option<Self> {
+        let mut d = self.clone();
+        let labels = std::iter::once(&mut d.primary).chain(&mut d.secondary);
+        let edits = d.help.iter_mut().flat_map(|help| &mut help.edits);
+        for span in (labels.map(|l| &mut l.span)).chain(edits.map(|e| &mut e.span)) {
+            *span = to(*span)?;
+        }
+        Some(d)
+    }
+
     pub fn new(
         code: Code,
         message: impl Into<String>,

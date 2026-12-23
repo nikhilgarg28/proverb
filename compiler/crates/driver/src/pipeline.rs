@@ -1399,7 +1399,7 @@ pub fn load_in(
             edges: graph.edges,
         };
         let start = std::time::Instant::now();
-        let mut ready = match (session.as_mut(), prefix.as_deref()) {
+        let ready = match (session.as_mut(), prefix.as_deref()) {
             (Some((_, state)), Some(std)) => state.expansion.expand(
                 options,
                 std,
@@ -1416,31 +1416,12 @@ pub fn load_in(
             ),
         }?;
         timings.add("expand-callbacks", start.elapsed().as_secs_f64() * 1000.0);
-        // Callback expansion is the last structural rewrite.
-        if session.is_some()
-            && cacheable_sources
-            && let Expanded::Ready(inputs) = &mut ready
-        {
-            timings.measure("function-addresses", || {
-                for (index, module) in inputs.parsed.iter_mut().enumerate() {
-                    module.tree.address_functions();
-                    for wrapper in report_wrappers.files.get_mut(index).into_iter().flatten() {
-                        wrapper.address(&module.tree);
-                    }
-                }
-            });
-        }
         let resolved = match (ready, session.as_mut(), prefix.as_deref()) {
             // The rejected signatures were already resolved. The session
             // keeps the last clean revision for the next request.
             (Expanded::Rejected(resolved), ..) => std::sync::Arc::from(resolved),
             (Expanded::Ready(inputs), Some((_, state)), Some(std)) => {
-                if options.verify_incremental {
-                    independent = Some(
-                        timings
-                            .measure("verify-resolution", || inputs.clone().resolve(Some(std), 1)),
-                    );
-                }
+                let again = options.verify_incremental.then(|| inputs.clone());
                 let (resolved, reused) = timings.measure("resolve", || {
                     state.resolution.resolve(
                         &std.resolved,
@@ -1451,6 +1432,18 @@ pub fn load_in(
                         pass_threads,
                     )
                 });
+                if let Some(mut inputs) = again {
+                    state.resolution.address(&mut inputs.parsed);
+                    let fresh = || inputs.resolve(Some(std), 1);
+                    independent = Some(timings.measure("verify-resolution", fresh));
+                }
+                // The session addresses the declarations of its files.
+                let (files, wrappers) = (&resolved.world.files, &mut report_wrappers.files);
+                for (file, wrappers) in files.iter().rev().zip(wrappers.iter_mut().rev()) {
+                    for wrapper in wrappers {
+                        wrapper.address(&file.parsed.tree);
+                    }
+                }
                 timings.reuse(
                     "resolved-environment",
                     usize::from(reused),
@@ -1458,9 +1451,9 @@ pub fn load_in(
                 );
                 if let Some(check) = &independent
                     && reused
-                    && (check.errors() != 0
-                        || check.warnings() != 0
-                        || check.dump() != resolved.dump()
+                    && (check.dump() != resolved.dump()
+                        || !(check.files.iter().map(|f| &f.diags))
+                            .eq(resolved.files.iter().map(|f| &f.diags))
                         || !check
                             .world
                             .items

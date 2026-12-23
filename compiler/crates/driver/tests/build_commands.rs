@@ -7547,13 +7547,13 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
         let mut command = w.command(&args);
         command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-        for (code, arg, pad, retain) in [
-            (11, "x", "", false),
-            (12, "x", "", true),
-            (13, "y", "", false),
-            (14, "y", "", true),
-            (15, "y", "  ", false),
-            (16, "y", "  ", true),
+        for (code, arg, pad, retain, moved) in [
+            (11, "x", "", false, false),
+            (12, "x", "", true, false),
+            (13, "y", "", false, false),
+            (14, "y", "", true, false),
+            (15, "y", "  ", true, true),
+            (16, "y", "  ", true, false),
         ] {
             w.write(
                 "src/lib.prvb",
@@ -7574,7 +7574,9 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             let counts = revision_counts(stages, "typed-export");
             assert_eq!(counts.len(), 2);
             for (hits, misses) in counts {
-                if retain {
+                // A check on the side collects the signatures again, and has
+                // no export at the new positions to compare with.
+                if retain && !(verify && moved) {
                     assert!(
                         hits >= 2 && misses == 1,
                         "edit {code}: {hits} hits, {misses} misses"
@@ -7855,13 +7857,13 @@ fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindin
     let stages = edited["stages"].as_array().unwrap();
     assert!(!stages.iter().any(|s| s["stage"] == "checked-components"));
     assert_single_body_per_target(stages);
+    let resolved = |done: &serde_json::Value| {
+        revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")
+    };
     run(true, "3u32", "9u32", 9);
-    run(false, "4u32", "x", 4);
-    let moved = run(false, "55u32", "x", 55);
-    assert_eq!(
-        revision_counts(moved["stages"].as_array().unwrap(), "resolved-environment"),
-        [(0, 1); 2]
-    );
+    // The module is declared after the function now, and then moves with it.
+    assert_eq!(resolved(&run(false, "4u32", "x", 4)), [(1, 0); 2]);
+    assert_eq!(resolved(&run(false, "55u32", "x", 55)), [(1, 0); 2]);
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
@@ -8219,7 +8221,10 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
         // The same source as in the request before.
         if std::mem::replace(&mut last, body) == body {
             let resolved = revision_counts(stages, "resolved-environment");
-            assert!(resolved.iter().all(|&count| count == kept), "{resolved:?}");
+            assert!(
+                resolved.iter().all(|&count| count == kept),
+                "{body} {result}: {resolved:?}"
+            );
         }
     }
     drop(request);

@@ -4,6 +4,7 @@
 //! names, independent of the host filesystem.
 
 use crate::names;
+use crate::organization::ModuleInput;
 use crate::resolve::Def;
 use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Kind, Node, Parsed, Span};
@@ -421,7 +422,31 @@ pub struct SpecBlockAt {
     pub unloaded: Option<crate::organization::Unloaded>,
 }
 
+/// The file that declares a module, and where, in a world in which the
+/// files of its package start at `first`.
+fn declared(input: &ModuleInput, first: u32) -> Option<(FileId, Span)> {
+    let (entry, at) = input.declared_in?;
+    Some((FileId(first + entry as u32), at))
+}
+
 impl World {
+    /// Take where each module of the files from `first` on is declared now.
+    /// They are the same modules as before, in the same files.
+    pub(crate) fn place_modules(&mut self, first: usize, modules: &[Option<ModuleInput>]) {
+        for (id, input) in (first as u32..).map(FileId).zip(modules) {
+            let Some(input) = input else { continue };
+            let package = self.module(self.file(id).module).package;
+            let root = (self.files.iter()).position(|f| self.module(f.module).package == package);
+            let entries = root.expect("the package of a file") as u32;
+            if let Some(declared) = declared(input, entries) {
+                self.declared_in.insert(id, declared);
+            }
+            if let (Some(block), Some(at)) = (&input.block, self.spec_blocks.get_mut(&id)) {
+                at.declared = (FileId(entries + block.declared_in as u32), block.name_at);
+            }
+        }
+    }
+
     pub fn module(&self, id: ModuleId) -> &Module {
         &self.modules[id.0 as usize]
     }
@@ -703,15 +728,13 @@ impl World {
                     } else {
                         world.organized_modules.entry(module).or_insert(Vis::File);
                     }
-                    if let Some((entry, at)) = input.declared_in {
-                        world.declared_in.insert(
-                            FileId(world.files.len() as u32),
-                            (FileId(first + entry as u32), at),
-                        );
+                    let file = FileId(world.files.len() as u32);
+                    if let Some(declared) = declared(&input, first) {
+                        world.declared_in.insert(file, declared);
                     }
                     if let Some(block) = input.block {
                         world.spec_blocks.insert(
-                            FileId(world.files.len() as u32),
+                            file,
                             SpecBlockAt {
                                 kind: block.kind,
                                 declared: (FileId(first + block.declared_in as u32), block.name_at),

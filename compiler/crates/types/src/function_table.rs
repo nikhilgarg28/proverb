@@ -158,31 +158,24 @@ impl Functions {
         }
     }
 
-    pub(crate) fn project(
+    /// A row as it was collected, for what does not follow the function's
+    /// own position.
+    pub(crate) fn original_mut(&mut self, i: usize) -> Option<&mut FnSig> {
+        let prefix = self.prefix();
+        self.rows.get_mut(i.checked_sub(prefix)?)
+    }
+
+    /// Read the positions of the functions of `moved` files from their trees.
+    pub(crate) fn advance(
         &mut self,
         anchors: Arc<Vec<u32>>,
-        file: FileId,
-        tree: Tree,
-        filled: &[(usize, usize)],
-        change: proverb_resolve::Displacement,
-    ) -> Option<()> {
-        // Filled defaults can refer to another file. Their sites follow
-        // their own file independently of the function's start.
-        for &(i, j) in filled {
-            let d = &mut self.rows.get_mut(i.checked_sub(self.prefix())?)?.filled[j];
-            d.at = change.project(d.at)?;
-        }
-        let positions = Positions::advance(
-            self.view.as_ref().map(|v| &v.positions),
-            anchors,
-            file,
-            tree,
-        );
+        moved: impl IntoIterator<Item = (FileId, Tree)>,
+    ) {
+        let prior = self.view.as_ref().map(|v| &v.positions);
         self.view = Some(Arc::new(View {
-            positions,
+            positions: Positions::advance(prior, anchors, moved),
             all: OnceLock::new(),
         }));
-        Some(())
     }
 
     /// Counters for the live work gate. A bulk read is significant

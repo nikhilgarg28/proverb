@@ -69,8 +69,9 @@ pub struct FileNames {
     /// the names a glob of the module would have supplied, by glob: they
     /// are named in the glob's error
     glob_names: Vec<(usize, String)>,
-    /// the module-level import entries the file used, by leaf (U1)
-    used_imports: Vec<usize>,
+    /// the module-level import entries the file used (U1): the node that
+    /// used each, and its leaf
+    used_imports: Vec<(u32, usize)>,
     /// each name found through a module-level import: its token and the
     /// import's leaf (`mod.spec.closed`)
     import_uses: Vec<(u32, usize)>,
@@ -381,8 +382,11 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
     let mut used = std::mem::take(&mut world.imports.read);
+    let watched =
+        (world.imports.notes.iter().zip(&used)).map(|(note, read)| note.is_some() && !read);
+    world.imports.watched = watched.collect();
     for f in &files[done_files..] {
-        for &origin in &f.used_imports {
+        for &(_, origin) in &f.used_imports {
             used[origin] = true;
         }
     }

@@ -48,9 +48,13 @@ impl<T> Cache<T> {
 }
 
 impl<T: Anchored> Positions<T> {
-    pub fn advance(prior: Option<&Self>, anchors: Arc<Vec<u32>>, file: FileId, tree: Tree) -> Self {
+    pub fn advance(
+        prior: Option<&Self>,
+        anchors: Arc<Vec<u32>>,
+        moved: impl IntoIterator<Item = (FileId, Tree)>,
+    ) -> Self {
         let mut files = prior.map(|v| v.files.clone()).unwrap_or_default();
-        files.insert(file, tree);
+        files.extend(moved);
         Self {
             anchors,
             files,
@@ -103,13 +107,13 @@ pub struct Items {
     positions: Option<Arc<Positions<Item>>>,
 }
 impl Items {
-    pub(crate) fn advance(&mut self, anchors: Arc<Vec<u32>>, file: FileId, tree: Tree) {
-        self.positions = Some(Arc::new(Positions::advance(
-            self.positions.as_deref(),
-            anchors,
-            file,
-            tree,
-        )));
+    pub(crate) fn advance(
+        &mut self,
+        anchors: Arc<Vec<u32>>,
+        moved: impl IntoIterator<Item = (FileId, Tree)>,
+    ) {
+        let prior = self.positions.as_deref();
+        self.positions = Some(Arc::new(Positions::advance(prior, anchors, moved)));
     }
     pub fn translated(&self) -> usize {
         self.positions.as_ref().map_or(0, |p| p.translated())

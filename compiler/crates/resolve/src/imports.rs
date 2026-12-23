@@ -342,6 +342,10 @@ pub(crate) struct ImportIndex {
     pub(crate) notes: Vec<Option<ImportNote>>,
     /// the module-level entries another import's path read, by leaf
     pub(crate) read: Vec<bool>,
+    /// the module-level entries that are reported if no name uses them, by
+    /// leaf: what is left of the two above once they were reported
+    #[serde(skip)]
+    pub(crate) watched: Vec<bool>,
     /// the file each module-level entry is written in, by leaf
     pub(crate) leaf_files: Vec<FileId>,
     /// each module-level entry whose own name was not found, by file and
@@ -1526,7 +1530,8 @@ impl BlockImports {
             };
             output.uses.edit().extend(&result.uses);
             if let Some(reads) = &result.reads {
-                output.used_imports.extend(&reads.module);
+                let at = leaf.at.index();
+                (output.used_imports).extend(reads.module.iter().map(|&origin| (at, origin)));
                 for &read in &reads.block {
                     scope.used.get_mut()[read] = true;
                 }

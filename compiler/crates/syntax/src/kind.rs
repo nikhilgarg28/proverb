@@ -21,6 +21,12 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
+            /// A node whose contents can have addresses of their own: an
+            /// implementation or a trait, and the braces around its members.
+            pub(crate) fn holds_members(self) -> bool {
+                matches!(self, Self::ImplItem | Self::TraitItem | Self::ItemList)
+            }
+
             /// All token and node kinds in tag order, including recovery kinds.
             pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
 
