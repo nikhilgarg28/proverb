@@ -233,23 +233,28 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it: the hole's id.
-    Unproved(u32),
+    /// No fact proves it: the hole's id, and why where the program can do
+    /// something about it.
+    Unproved(u32, Option<String>),
     /// The walk meets a form it does not look under.
     Form,
 }
 
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
+/// `parameters` names the outermost binders, for messages.
 pub(super) fn fill(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     t: &c::TmTree,
+    parameters: &[String],
 ) -> Result<c::TmTree, Unfilled> {
-    fill_in(k, st, &[], t)
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.term(t)
 }
 
-/// [`fill`] in the logical context `l`.
+/// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -266,15 +271,7 @@ pub(super) fn fill_with(
     l: &[(String, c::LogicalTy)],
     t: &c::TmTree,
 ) -> Result<c::TmTree, Unfilled> {
-    Walk {
-        search,
-        k,
-        st,
-        l: l.to_vec(),
-        fresh: 0,
-        open: vec![t.clone()],
-    }
-    .term(t)
+    Walk::new(search, k, st, l, t).term(t)
 }
 
 struct Walk<'a, 'p> {
@@ -288,9 +285,33 @@ struct Walk<'a, 'p> {
     /// `Nat` quotients written there give their facts to a hole
     /// ([`Walk::solve`]).
     open: Vec<c::TmTree>,
+    /// The program's names of the binders the walk opens next, while it
+    /// is among the parameters of a definition.
+    parameters: &'a [String],
+    /// Each opened parameter's local and the program's name of it.
+    names: Vec<(String, String)>,
 }
 
-impl Walk<'_, '_> {
+impl<'a, 'p> Walk<'a, 'p> {
+    fn new(
+        search: &'a search::ProofSearch,
+        k: &'a c::kernel::Kernel<'p>,
+        st: &'a mut Store,
+        l: &[(String, c::LogicalTy)],
+        t: &c::TmTree,
+    ) -> Self {
+        Self {
+            search,
+            k,
+            st,
+            l: l.to_vec(),
+            fresh: 0,
+            open: vec![t.clone()],
+            parameters: &[],
+            names: vec![],
+        }
+    }
+
     fn term(&mut self, t: &c::TmTree) -> Result<c::TmTree, Unfilled> {
         let go = |w: &mut Self, t: &c::TmTree| w.term(t).map(Box::new);
         Ok(match t {
@@ -302,10 +323,16 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                return self.solve(id, goal).ok_or(Unfilled::Unproved(id));
+                return self.solve(id, goal);
             }
             c::TmTree::Lam { domain, body } => {
+                // a binder inside the domain is not a parameter
+                let parameters = std::mem::take(&mut self.parameters);
                 let domain = self.term(domain)?;
+                if let Some((name, rest)) = parameters.split_first() {
+                    self.names.push((self.local(), name.clone()));
+                    self.parameters = rest;
+                }
                 let body = self.under(&domain, body)?;
                 c::TmTree::Lam {
                     domain: Box::new(domain),
@@ -377,7 +404,7 @@ impl Walk<'_, '_> {
     /// `m`, and `a = q * m + r`) as it does in a body
     /// ([`super::logic::quotients`]): they join the context the search
     /// reads, each bound by a `let` around the proof found.
-    fn solve(&mut self, id: u32, goal: c::TmTree) -> Option<c::TmTree> {
+    fn solve(&mut self, id: u32, goal: c::TmTree) -> Result<c::TmTree, Unfilled> {
         let mut pairs = vec![];
         for t in &self.open {
             for q in super::logic::quotients(t) {
@@ -399,8 +426,13 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let proof = self.search.solution(id, self.k, self.st, &l, &goal)?;
-        super::binding::lets(proof, facts)
+        self.search
+            .solution(id, self.k, self.st, &l, &goal)
+            .and_then(|proof| super::binding::lets(proof, facts))
+            .ok_or_else(|| {
+                let split = self.search.split_needed(id, self.k, self.st, &l, &goal);
+                Unfilled::Unproved(id, split.map(|h| search::split_advice(&h, &self.names)))
+            })
     }
 
     fn all(&mut self, ts: &[c::TmTree]) -> Result<Vec<c::TmTree>, Unfilled> {
@@ -429,6 +461,11 @@ impl Walk<'_, '_> {
         self.open_binder(defined, body)
     }
 
+    /// The name the next binder's variable gets.
+    fn local(&self) -> String {
+        format!("$b{}", self.fresh)
+    }
+
     fn open_binder(
         &mut self,
         domain: c::LogicalTy,
@@ -437,7 +474,7 @@ impl Walk<'_, '_> {
         if !body_has_hole(body) {
             return Ok(body.clone());
         }
-        let x = format!("$b{}", self.fresh);
+        let x = self.local();
         self.fresh += 1;
         let open = instantiate(body, &c::TmTree::Var { x: x.clone() });
         self.l.push((x.clone(), domain));
