@@ -36,20 +36,16 @@ fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
-fn-result/key-as-tuple.accept.prvb: P0200
-fn-result/key-bound-by-tuple.accept.prvb: P0200 P0200 P0200
-fn-result/key-from-tail-call.accept.prvb: P0200 P0200 P0200 P0200
+fn-result/key-beside-place.reject.prvb: P0211
+fn-result/key-bound-by-tuple.accept.prvb: P0200
 fn-result/key-function-pointer.reject.prvb: P0200
-fn-result/key-gives-not-held.reject.prvb: P0200 P0200
-fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0234 P0200 P0200 P0200
-fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0234 P0200 P0200
-fn-result/key-left-out.reject.prvb: P0200 P0200
-fn-result/key-of-later-call.accept.prvb: P0200 P0200 P0200 P0200 P0200
+fn-result/key-leaves-block.accept.prvb: P0200 P0200 P0200
+fn-result/key-leaves-block.reject.prvb: P0200 P0200 P0200
+fn-result/key-left-out.reject.prvb: P0200
+fn-result/key-of-later-call.accept.prvb: P0200
 fn-result/key-of-member-left-out.reject.prvb: P0200
-fn-result/key-of-other-call.reject.prvb: P0200 P0200 P0200
-fn-result/key-of-own-type.accept.prvb: P0200
+fn-result/key-of-other-call.reject.prvb: P0200 P0200
 fn-result/key-own-names.accept.prvb: P0201
-fn-result/key-per-arm.accept.prvb: P0200 P0200 P0200 P0200
 fn-result/scope-own-false-fact.reject.prvb: P0225
 fn-result/scope-own-key.accept.prvb: P0225
 gen-assoc/abstract-in-generic.reject.prvb: P0200
