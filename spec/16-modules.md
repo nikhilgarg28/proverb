@@ -278,7 +278,7 @@ replacements are syntax under builtin.syntax. `model` is removed; `snap` and
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
 | `Ptr`, `size_of`, `align_of` | `std::mem` |
-| `Copy`, `Discard`, `Drop`, `Logical`, `Closed` | `std::marker` |
+| `Copy`, `Discard`, `Drop`, `Logical`, `Closed`, `Phantom` | `std::marker` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
 | `Hash` | `std::hash` |
@@ -426,12 +426,13 @@ r[mod.std.builtin]
 Some names of `std` are declared by the specification and not by its
 source: the primitive types of [types.primitive](02-types.md), in
 `std::prim`; `Ptr`, `size_of` and `align_of`, in `std::mem`; `Copy`,
-`Discard`, `Logical` and `Closed` ([gen.any.closed](23-trait-values.md)), in
+`Discard`, `Logical`, `Closed` ([gen.any.closed](23-trait-values.md)) and
+`Phantom` ([types.class.phantom](80-proposed-permissions-as-structs.md)), in
 `std::marker`; and `Nat`,
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
-`Deed`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
+`Share`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
@@ -452,7 +453,7 @@ written `{ .. }` is an error.
 r[mod.std.trusted]
 A function of `std` may be a trusted declaration: it has no body, and its
 contract is assumed. Every such declaration is one of the trusted rules of
-the trust model ([design/TRUST.md](../design/TRUST.md)): the deed rules,
+the trust model ([design/TRUST.md](../design/TRUST.md)): the share rules,
 the memory primitives and the lifetime rules. Outside `std`, only an
 imported C function may assume its whole contract ([trust.import.contract](11-trust-and-c.md)).
 RFC 0011 also permits a source function in any package to mark its checked

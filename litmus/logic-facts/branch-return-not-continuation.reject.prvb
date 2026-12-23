@@ -1,0 +1,5 @@
+//~ question: Is a return inside a branch kept apart from the common continuation?
+//~ spec: logic.facts.flow, fn.contract.return
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32, choose: bool) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); if choose { return 7; } n } //~ error[P0312]: no fact in scope proves what this needs

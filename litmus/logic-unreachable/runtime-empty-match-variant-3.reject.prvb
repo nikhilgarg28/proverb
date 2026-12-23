@@ -1,0 +1,9 @@
+//~ question: Does a runtime empty proof match check its actual subject, and is it rejected when `p` is written as `p: @(0 === 0), q` and `_` is written as `_, _`?
+//~ spec: logic.unreachable, ops.match.unreachable
+
+
+        use std::logical::False;
+        fn unreachable(p: @(0 === 0), q: @False) -> ! { match p {} } //~ error[P0200]: this logical expression does not have the required type
+        fn dead(p: @False) -> u32 { unreachable(_, _) }
+        fn main() -> u32 { 42 }
+    

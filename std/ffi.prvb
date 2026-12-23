@@ -1,0 +1,46 @@
+// The C arithmetic types, as the integer types they are on the target
+// (`trust.import.types`). A header check spells each by its C name, so a
+// prototype written with `c_long` must say `long` in the header, not `int64_t`.
+//
+// The sign of `char` and the width of `long` depend on the target: this
+// file is written for a target with signed `char` and a 64-bit `long`
+// (x86-64 Linux), and the compiler rewrites `c_char`, `c_long` and
+// `c_ulong` for any other target (`trust.import.types`).
+
+#[attr(Lang { item: "c.char" })]
+pub type c_char = i8;
+
+#[attr(Lang { item: "c.schar" })]
+pub type c_schar = i8;
+
+#[attr(Lang { item: "c.uchar" })]
+pub type c_uchar = u8;
+
+#[attr(Lang { item: "c.short" })]
+pub type c_short = i16;
+
+#[attr(Lang { item: "c.ushort" })]
+pub type c_ushort = u16;
+
+#[attr(Lang { item: "c.int" })]
+pub type c_int = i32;
+
+#[attr(Lang { item: "c.uint" })]
+pub type c_uint = u32;
+
+#[attr(Lang { item: "c.long" })]
+pub type c_long = i64;
+
+#[attr(Lang { item: "c.ulong" })]
+pub type c_ulong = u64;
+
+#[attr(Lang { item: "c.longlong" })]
+pub type c_longlong = i64;
+
+#[attr(Lang { item: "c.ulonglong" })]
+pub type c_ulonglong = u64;
+
+// C's `void`, as the target of a pointer: `Ptr<c_void>` is `void *`. It has
+// no values.
+#[attr(Lang { item: "c.void" })]
+pub enum c_void {}

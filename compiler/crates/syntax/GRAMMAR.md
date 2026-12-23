@@ -1,11 +1,13 @@
 # The grammar the parser accepts
 
-This is a description of `proverb-syntax`, not a chapter of the
-specification: the specification does not yet define the surface syntax.
-It was written from the programs in `litmus/` and the examples in `spec/`,
-all of which it accepts. Where those left a choice open, the choice made is
-listed under [Choices](#choices), and each is the owner's to change
-([issues/surface-grammar.md](../../../issues/surface-grammar.md)).
+This describes the implementation in `proverb-syntax`. The specification
+and accepted design records define the language. A clean parse alone does
+not imply that a program resolves, type checks or verifies.
+
+The CLI uses `parse_direct_captures` for scripts and package sources.
+Historical syntax tests also exercise `parse_module` and `parse`.
+The loose grammar below documents those fixture inputs only.
+The [checked examples](#checked-examples) also serve as formatter tests.
 
 Notation: `a?` is optional, `a*` zero or more, `a+` one or more, `a | b`
 either; `list(x)` is zero or more `x` separated by `,` with an optional
@@ -13,21 +15,23 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 
 ## Words and marks
 
+- After an optional byte-order mark, a script can start with a `#!` line.
+  An optional embedded manifest follows at the start of a line after any blank
+  lines. It opens with three or more hyphens followed by `proverb` and
+  closes with the same number of hyphens alone.
 - White space separates tokens and is otherwise ignored. A comment runs
   from `//` to the end of its line.
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
 - Keywords: `as break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted type union use using
+  rewrite self Self static struct trait true trusted type unfold union use using
   where while`.
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`.
-- Words that are names everywhere except in one position: `needs`, `gives`
-  (before `(` after a signature), `by` (after `prove!(..)` or `prove(..)`), `take` (before
-  a name, at the start of an operand), `derive` (before `impl`), `perm`
-  (before a name, where a declaration starts), `mod`, `pkg` (inside
-  `pub(..)`).
+- Contextual words include `needs` and `gives` in signatures, `gives` on
+  loops, `by` before a proof, `take` before a name, `derive` before `impl`,
+  and the module and visibility words below.
 - Numbers: decimal, `0x`, `0o`, `0b`, with `_` between digits; a fraction
   and an exponent make a float; a suffix names the type (`7u32`,
   `2.5f64`).
@@ -44,48 +48,63 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 
 ## Declarations
 
-```
-file        = item*
-item        = attr* vis? ( use | function | struct | enum | union
-                         | trait | impl | type | const | static
-                         | prop | perm )
-attr        = `#` `[` `derive` `(` list( `!`? type ) `)` `]`   -- at most one
-            | `#` `[` tokens `]`
-vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
+A `use` of a C header takes no visibility in either mode. The `::` anchor
+in a module import starts a dependency path. It cannot follow an existing
+prefix. An alias applies to one entry in an explicit module import.
 
-use         = `use` name (`::` name)* (`::` `{` list(name) `}`)? (`as` name)? `;`
-            | `use` string `{` (item | `..`)* `}`           -- a C header
+```
+file        = shebang? frontmatter? item*
+item        = attr* vis? ( use | function | trait | impl | const | static | module
+                         | `extern`? (struct | enum | type-item | prop) )
+attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
+            | `#` `[` tokens `]`
+derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
+
+-- Explicit modules. An impl mod has no visibility.
+module      = (`spec` | `impl`)? `mod` name (`;` | `{` (item | `..`)* `}`)
+vis         = `pub` (`(` (root | `in` root (`::` name)*) `)`)?
+root        = `crate` | `self` | `super`
+use         = `use` `::`? use-tree `;` | foreign
+use-tree    = (name | `self`) ( `as` (name | `_`) | `::` use-tree )?
+            | `*` | `{` list(use-tree) `}`
+
+-- Loose files. A loose use has no visibility.
+vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
+use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;` | foreign
+foreign     = `use` string `{` (item | `..`)* `}`           -- either mode
 
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
-param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
+param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
                                          -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
 needs       = `needs` `(` list(contract) `)`
 gives       = `gives` `(` list(contract) `)`
-contract    = `..` | (name `:`)? type (`if` expr)?
+contract    = `..` | (`mut`? name `:`)? type (`if` expr)?
 
-generics    = `<` list( name (`:` bounds)? default? | `const` name `:` type default? ) `>`
+generics    = `<` list(attr* generic) `>`
+generic     = name (`:` bounds)? default? | `const` name `:` type default?
 default     = `=` ( type | literal | `-` number | block )   -- gen.param.default
 bounds      = bound (`+` bound)*
-bound       = (`?` | `!`)? type
-where       = `where` type `:` bounds (`,` type `:` bounds)*
+bound       = `?`? type1    -- trait arguments may end with associated bindings Name = type
+where       = `where` type1 `:` bounds (`,` type1 `:` bounds)* `,`?
 
 struct      = `struct` name generics? where?
-              ( `{` list( `..` | attr* vis? name `:` type ) `}` | `;` )
+              ( `{` list(field) `}` | `;` )
             | `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
-            -- `struct Name(index: T)`, an old permission record, is one error suggesting `perm`
+            -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
-              `{` list( name (`(` list(type) `)`)? ) `}`
+              `{` list( attr* name (`(` list(type) `)`)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
-type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
+type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
 prop        = `prop` name generics? (`(` list(param) `)`)?
               ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
-perm        = `perm` name generics? (`(` list(param) `)`)? `;`
+            -- a `perm` declaration, the old spelling of a permission struct, is one error
+field       = `..` | attr* vis? name `:` type
 ```
 
 ## Types
@@ -96,7 +115,8 @@ type1       = path-type | `!`
             | `&` `mut`? type1
             | `@` ( `(` expr `)` | path-type )         -- proofs of a proposition
             | `[` type `]` | `[` type `;` expr `]`
-            | `(` list(type) `)`
+            | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
+            | `const` path-type                         -- a C pointer to constant data
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
@@ -105,27 +125,47 @@ segment     = (name | `Self`) generic-args?
 generic-args = `<` list( type | literal | `-` number | block ) `>`
 ```
 
+In explicit modules a path can start with `::`. A closure type entry may
+also describe a hidden type with bounds. Resolution distinguishes these.
+
 ## Patterns
 
 ```
-pattern     = pattern1 (`@` (name | `_`))?             -- also names the proof
+pattern     = alternative (`|` alternative)*
+alternative = name `@` alternative | pattern1 (`@` (name | `_`))?
 pattern1    = `_` | literal | `-` number | `mut`? name
-            | `&` `mut`? pattern
-            | `(` list(pattern) `)`
-            | path | path `(` list(pattern | `..`) `)`          -- `..` at most once
-            | path `{` list( `..` | name (`:` pattern)? ) `}`
+            | `&` `mut`? alternative
+            | `(` list(pattern | `..`) `)`
+            | `[` list(pattern | (name `@`)? `..`) `]`
+            | endpoint? (`..` endpoint? | `..=` endpoint)
+            | pat-path (`(` list(pattern | `..`) `)`)?
+            | pat-path `{` list( `..` | name (`:` pattern)? ) `}`
+pat-path    = path (`::` `<` list(name | `_`) `>`)?
+endpoint    = `-`? number | character | path
 ```
+
+A range needs at least one endpoint. A bare `..` is a rest pattern, at
+most once in a positional list. Closure parameters take one alternative.
+A single name before `@` can also name a constructor. Resolution distinguishes
+binding a value from naming its proof.
 
 ## Statements
 
 ```
 block       = `{` statement* expr? `}`
 statement   = `;` | item
-            | `let` pattern (`#` (name | `_` | `(` list(name | `_`) `)`))? (`:` type)? (`=` expr)? `;`
-            | `using` pattern `=` expr `;`             -- to the end of the block
-            | `rewrite` expr `=>` expr (`using` expr)? `;`
+            | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
+            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
+bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
+binding     = `mut`? name | `_`
+entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
+
+`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
+expression, `_`, `compute` or `linear`. A `by` after the right side is the
+rewrite's, even when the right side ends in a `prove!`, a quantifier or a
+closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
 `loop`, `for`, `using .. { }`, a block) needs no `;` as a statement.
@@ -137,12 +177,12 @@ From loosest to tightest. Operators on one line hold equally.
 | Operators | Groups |
 |---|---|
 | `=` `+=` `-=` `*=` `/=` `%=` `^=` `&=` `\|=` `<<=` `>>=` | to the right |
-| `..` `..=` | to the left; either side may be absent |
+| `..` `..=` | no chaining, inclusive ranges need an upper bound |
 | `<==>` | to the left |
 | `==>` | to the right |
 | `\|\|` | to the left |
 | `&&` | to the left |
-| `==` `!=` `===` `!==` `<` `<=` `>` `>=` | do not chain |
+| `==` `!=` `===` `!==` `<` `<=` `>` `>=` | chain in one direction (see below) |
 | `\|` | to the left |
 | `^` | to the left |
 | `&` | to the left |
@@ -156,32 +196,38 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | `move`? `|` list(pattern (`:` type)?) `|` (`->` type)? expr     -- a closure
-            | (`forall` | `exists`) `|` list(pattern (`:` type)?) `|` expr
-            | `return` expr? | `break` expr?
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
+            | `return` expr? | `break` (expr | entries)?
             | postfix
 postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
                    | `?`
-                   | `#` `(` list(expr) `)`            -- permissions and proofs passed
+                   | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
                    )*
-atom        = literal | `_` | path
+condition   = link (`&&` link)*   -- top-level let links cannot be joined by ||
+link        = `let` pattern bindings? `=` expr | expr
+atom        = literal | `_` | path | `<` type `as` type `>` `::` path
+            | `(` name `:` expr `)`      -- named condition
             | path `{` list( name (`:` expr)? ) `}`
             | `(` `)` | `(` expr `)` | `(` expr `,` list(expr) `)`
             | `[` list(expr) `]` | `[` expr `;` expr `]`
             | block
-            | `if` expr block (`else` (if | block))?
+            | `if` (name `:`)? condition block (`else` (if | block))?
             | `match` expr `{` ( (name `:`)? pattern (`if` expr)? `=>` expr `,`? )* `}`
-            | `while` expr block | `loop` block | `for` pattern `in` expr block
-            | `using` pattern `=` expr block
+            | `while` (name `:`)? condition gives? block (`else` block)?
+            | `loop` gives? block
+            | `for` pattern bindings? `in` expr gives? block (`else` block)?
+            | `using` (`<` alternative `>`)? expr (`as` alternative)? block
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
+captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
@@ -195,6 +241,8 @@ parentheses:
 |---|---|
 | `snap!`, `model!`, `final!` | one place |
 | `held!` | one value |
+| `decide!` | one proposition |
+| `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
 | `abort!` | none |
@@ -206,14 +254,15 @@ Any other bare `name!(..)` is read as a form with any expressions as
 arguments, and name resolution reports that it does not exist. A built-in
 form after `::` is an error: a form is never qualified.
 
-A bare `compute` after `by` selects the computation procedure. A call
-such as `by compute(n)` and a parenthesized proof such as `by (compute)`
-are ordinary expressions.
+In a `using` head, a top-level `as` introduces the binding pattern.
+Parenthesize a cast in that position. The body is required.
+
+An expression may end in `by` and a postfix proof. Parenthesize this
+form in a condition or loop head. A bare `compute` or `linear` after `by`
+selects a proof procedure. A call such as `by compute(n)` and a
+parenthesized proof such as `by (compute)` are ordinary expressions.
 
 ## Choices
-
-Each of these was open in the examples, and the parser had to do
-something.
 
 1. **Type arguments in an expression.** `f<T>(x)` and `a < b` both start
    with a name and `<`. After a name, the parser reads `<` as type
@@ -226,17 +275,20 @@ something.
 3. **A struct literal elsewhere** is `Name {` followed by `}` or by a name
    and one of `:` `,` `}`. `Name { x }` with a block meant as a statement
    after a path does not arise, since a path is not followed by a block.
-4. **Comparisons do not chain**: `a < b < c` is an error with its own code.
+4. **Comparisons chain in one direction.** A chain can mix `<` and `<=`, or
+   `>` and `>=`. Equality (`==`, `===`) fits either direction. Neither `!=`
+   nor `!==` chains.
 5. **Precedence** is the table above. It is C's and Rust's where they
    agree, with `==>` below `||`, and `<==>` below `==>`.
 6. **Contextual words** (`needs`, `gives`, `by`, `take`, `derive`, `perm`,
    `mod`, `pkg`) are not reserved.
 7. **`'a`** is not a token: a lifetime is an ordinary logical parameter.
 8. **A string does not span lines.**
-9. **Attributes** `#[..]` are kept as tokens and given no meaning.
+9. **Attributes** can also precede expressions in explicit modules.
+   Derives have their own grammar. Configuration selection follows parsing.
 10. **`..` in a list of declarations, fields or contracts** stands for
-    "others that do not matter here". The examples use it; whether a
-    program to be compiled may contain it is undecided.
+    "others that do not matter here". Later stages check where
+    an elision is permitted.
 11. **Bitwise `&` `|` `^` hold tighter than comparisons**, as in Rust and
     unlike C.
 
@@ -247,3 +299,255 @@ something.
 - An `Error` node is never without a diagnostic.
 - One mistake is reported once: after an error, the rest of the statement,
   list element or declaration it is in is passed over silently.
+
+## Checked examples
+
+These are syntax fragments in complete files. Names need not resolve.
+The formatter test parses every example in its indicated mode and checks
+the exact layout. Together they exercise every kind in a clean syntax tree.
+Run `cargo test -p proverb-fmt --test grammar` from `compiler/`.
+
+### Historical fixtures with loose imports and visibility
+
+```proverb-loose
+use data::{Key as Id, Value};
+
+pub(pkg) fn lookup() {
+    let f = move |x: u32| x + 1;
+}
+```
+
+### Scripts
+
+```proverb
+#!/usr/bin/env proverb
+---proverb
+[package]
+name = "script"
+---
+
+fn main() {
+    debug!(f"answer {answer:02x}");
+}
+```
+
+### Modules and imports
+
+```proverb
+mod data;
+
+pub(crate) mod store {
+    pub use crate::data::{self, Key as Id, values::*};
+}
+
+fn capture(n: u32) {
+    apply([n] |x| x.wrapping_add(n));
+}
+
+spec mod api {
+    fn get();
+}
+
+impl mod api {
+    fn get() {}
+}
+
+use "math.h" {
+    extern fn abs(x: i32) -> i32;
+
+    extern fn strlen(s: const Ptr<u8>) -> usize;
+}
+```
+
+### Data and signatures
+
+```proverb
+#[derive(Clone, Model(derive(Eq)))]
+pub struct Pair<T>(pub T, T);
+
+struct Buffer<T, const N: usize = 4> {
+    items: [T; N],
+    ..,
+}
+
+enum Maybe<T> {
+    No,
+    Yes(T),
+}
+
+union Bits {
+    Byte(u8),
+    Word(u32),
+}
+
+trait Read: Base {
+    type Item;
+
+    fn read(&self) -> Self::Item;
+}
+
+impl Read for Input {
+    type Item = u8;
+
+    fn read(&self) -> u8 {
+        self.next()
+    }
+}
+
+type Output<T> = <T as Read>::Item;
+
+type Map = fn(&[u8]) -> (u8, u8);
+
+type Filter = |u8| -> bool;
+
+type Transform = A -> B;
+
+const LIMIT: usize = 4;
+
+static mut COUNT: u32 = 0;
+
+trusted "external"
+fn stop() -> !;
+```
+
+### Contracts and permissions
+
+```proverb
+#[derive(Phantom)]
+struct Own<p: Ptr> {
+    _seal: (),
+}
+
+#[derive(Phantom)]
+struct Access<p: Ptr> {
+    own: Own<p>,
+}
+
+fn split(x: u32) -> (n: u32, @(n === x)) {
+    (x, _)
+}
+
+prop Ready(x: u32) {
+    Now() => {
+        true
+    }
+}
+
+logic fn valid(x: u32) -> Prop {
+    x > 0
+}
+
+fn read<T>(x: T) -> (r: u32) where T: Read<Item = u32> needs(mut own: Own(x)) gives(@(r >= 0)) {
+    let v # { own: next } = fetch(x) # { own: own };
+    v
+}
+```
+
+### Conditions, loops and scopes
+
+```proverb
+fn walk(xs: Items) {
+    using <k> scope() as region {
+        visit(region);
+    }
+    while h: let Some(x) = next() && x > 0 gives(@(done())) {
+        continue;
+    } else {
+        finish();
+    }
+    for x # (step) in xs gives(@(done())) {
+        visit(x);
+    }
+    loop gives(@(true)) {
+        break # (proof);
+    }
+    if ok: (h: valid(x)) && ready {
+        return x;
+    } else {
+        fallback()
+    }
+}
+```
+
+### Patterns
+
+```proverb
+fn inspect(x: Value) {
+    let (a, _) = pair;
+    let &y = ptr;
+    let Some(v) @ proof = input;
+    let Boxed::<T>(item) = value;
+    match x {
+        0..=9 | 12 => true,
+        [first, rest @ ..] if first > 0 => false,
+        p @ Point { x: y, .. } => test(p),
+        Color::Blue => true,
+        (other) => matches!(other, Some(v) if v > 0),
+    }
+}
+```
+
+### Expressions
+
+```proverb
+fn values() {
+    let a = [1, 2, 3];
+    let b = [0; 4];
+    let p = Point { x: a[0], y: 2 };
+    let f = |x: u32| x + 1;
+    let c = (f(p.x)?, -3.5, 'a');
+    let d = <T as Read>::read(&p);
+    let r = 0..n;
+    let s = take value;
+    let m = &mut x;
+    let v = [
+        #[cfg(test)]
+        f(1),
+    ];
+    let z = unknown!(_);
+    abort!();
+}
+```
+
+### Proofs and operators
+
+```proverb
+fn reasoning() {
+    let a = forall |x: u32| x >= 0;
+    let b = exists |y: u32| y < 10;
+    let c = 0 <= i < n;
+    let d = !(a || b) ==> c;
+    let e = a <==> b;
+    let eq = x == y;
+    let f = x != y;
+    let g = x === y;
+    let h = x !== y;
+    let t = Now() @ proof;
+    prove!(true) by compute;
+    rewrite a => b by p;
+    rewrite a => b by (prove!(a === b) by p);
+    rewrite a => b by linear;
+    unfold!(valid(0));
+    assume!(true);
+    decide!(false);
+    assert!(a);
+    assert_eq!(x, y);
+    let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));
+}
+```
+
+### Assignments
+
+```proverb
+fn update() {
+    x = *p as u32;
+    x += 1 by proof;
+    x -= 2;
+    x *= 3;
+    x /= 4;
+    x %= 5;
+    x ^= 6;
+    x = x ^ 1;
+    x = (x + 1 - 2) * 3 / 4 % 5;
+}
+```

@@ -1,0 +1,8 @@
+//~ question: Is permission to open directional by module and receiver (a program with `identity`, `law`) (variant 5)?
+//~ spec: logic.unfold.privacy, logic.unfold.scope
+
+// file: example/child/defs.prvb
+pub logic fn identity(n: Nat) -> Nat { n }
+// file: example/law.prvb
+use example::child::identity as alias;
+logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) by prove!(alias(n) === unfold!(alias(n))); _ } //~ error[P0250]: this declaration may not open the body of `identity`

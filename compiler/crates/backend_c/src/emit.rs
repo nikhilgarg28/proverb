@@ -279,7 +279,13 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                if fs.is_empty() {
+                    // The C declaration omits variants with no stored fields.
+                    // Initialize storage without naming an absent member.
+                    format!("(pv_e{id}){{0}}")
+                } else {
+                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                }
             }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]
@@ -484,9 +490,21 @@ impl Emit<'_> {
             }
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
-                "memcpy({}, {}, (size_t)({}));",
+                "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",
                 self.operand(dst),
                 self.operand(src),
+                self.operand(n)
+            )),
+            Stmt::MoveBytes(dst, src, n) => self.line(format!(
+                "if (({2}) != 0) memmove({0}, {1}, (size_t)({2}));",
+                self.operand(dst),
+                self.operand(src),
+                self.operand(n)
+            )),
+            Stmt::SetBytes(dst, b, n) => self.line(format!(
+                "if (({2}) != 0) memset({0}, (int)({1}), (size_t)({2}));",
+                self.operand(dst),
+                self.operand(b),
                 self.operand(n)
             )),
         }

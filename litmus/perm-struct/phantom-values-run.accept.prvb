@@ -1,0 +1,18 @@
+//~ question: Does a program that passes `Phantom` values around compute the same result as without them?
+//~ spec: erase.phantom
+//~ rfc: 0080
+
+#[derive(Phantom, !Discard)]
+struct Token { _seal: () }
+
+fn add(t: Token, x: u32) -> (Token, u32) needs(@(x < 10)) { (t, x + 1) }
+
+fn main() -> u32 {
+    let t = Token { _seal: () };
+    let (t, _x) = add(t, 1);
+    let (t, y) = add(t, 2);
+    let Token { _seal } = t;
+    y
+}
+
+//~ run: main() => 3

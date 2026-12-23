@@ -1,0 +1,17 @@
+{
+  "question": "Is real-number arithmetic assumed of floats?",
+  "spec": [
+    "core.check.float",
+    "types.float.model"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(x: f64) -> (r: f64)\n    needs(@(x == x))\n    gives(@(r == x))\n{ (x + 1.0) - 1.0 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "r == x"
+  }
+}

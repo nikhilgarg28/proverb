@@ -1,0 +1,4 @@
+//~ question: Are logical parameters that may be linear not assumed pure?
+//~ spec: types.class.discard.param, types.param.logical
+
+logic fn identity<A: Logical>(value: A) -> A { value } //~ error[P0300]: the compiler cannot translate a pure logical type parameter without Logical and

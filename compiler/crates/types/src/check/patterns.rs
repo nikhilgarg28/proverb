@@ -1015,6 +1015,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Array(e, _) => self.copy_ty(e),
             Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy),
             Kind::Param(i) => self.f.generics.get(i as usize).is_some_and(|g| g.copy),
+            Kind::Associated(..) => self.f.projected_copy.contains(&ty),
             _ => false,
         }
     }
@@ -1180,11 +1181,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
 /// The value of a constant, when its initializer is a literal or names
 /// another such constant.
 pub(crate) fn const_value(reader: &Reader<'_>, id: ItemId) -> Option<ConstValue> {
-    let mut id = id;
-    for _ in 0..64 {
+    if reader.resolved().world.item(id).kind != ItemKind::Const {
+        return None;
+    }
+    literal_initializer(reader, id)
+}
+
+/// The first item can also be an immutable static. Subsequent hops
+/// must be constants. A static read always refers to storage.
+pub(crate) fn literal_initializer(reader: &Reader<'_>, mut id: ItemId) -> Option<ConstValue> {
+    for depth in 0..64 {
         let world = &reader.resolved().world;
         let item = world.item(id);
-        if item.kind != ItemKind::Const {
+        if item.kind != ItemKind::Const
+            && !(depth == 0
+                && item.kind == ItemKind::Static
+                && reader.node(item.file, item.node).child(K::Mut).is_none())
+        {
             return None;
         }
         let tree = reader.tree(item.file);

@@ -1,0 +1,26 @@
+//~ question: Are a borrowed permission and a typed proof separate obligations of a call?
+//~ spec: fn.contract.discharge, fn.contract.modes
+//~ rfc: 0080
+
+use std::lifetime::{Alive, Lifetime};
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn checked<k: Lifetime>(n: u32) -> (r: u32)
+    needs(&Alive<k>, @(key(n) === key(42)))
+    gives(@(key(r) === key(n)))
+{ n }
+
+fn relay<k: Lifetime>() -> (r: u32)
+    needs(&Alive<k>)
+    gives(@(key(r) === key(42)))
+{ checked<k>(42) }
+
+fn main() -> u32 {
+    let n: u32 = 0;
+    using<k> n.lend() as reference {
+        relay<k>()
+    }
+}
+
+//~ run: main() => 42

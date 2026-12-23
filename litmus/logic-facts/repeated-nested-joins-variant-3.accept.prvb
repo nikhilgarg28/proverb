@@ -1,0 +1,4 @@
+//~ question: Do repeated and nested joins keep one context per arm (a program with `f`) (variant 3)?
+//~ spec: elab.join, logic.facts.flow
+
+fn f(a:bool,b:bool)->u32 { let proof_mode: @(a===a) = _; let x = if a { 7u32 } else { 9u32 }; let h: @(x === x) = _; if b { if a { return x; } else { return x; } } prove(x === x) by h; x }

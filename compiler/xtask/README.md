@@ -235,3 +235,62 @@ premises. `diff-proof` rechecks those emitted terms, while
 `diff-source-fact-scope` compares the fixture's represented runtime boundaries.
 The native Lean fixed-point tests independently check the underlying logical
 construction.
+
+## Manifest comparison
+
+From `compiler/`, build the CLI and give the resulting binary to the matrix.
+Adjust the binary path if `CARGO_TARGET_DIR` is set.
+
+```sh
+cargo build --release -p proverb-driver --features jitter
+cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
+cargo xtask package-matrix target/release/proverb fn-entry/main-
+cargo xtask package-matrix target/release/proverb --script > /tmp/sources.jsonl
+cargo xtask package-matrix target/release/proverb --test > /tmp/test-builds.jsonl
+```
+
+An optional prefix selects names under `litmus-packages/`. Each decided
+fixture with an entry manifest and no HTTP(S) URL in a manifest gets fresh
+directories for the two offline `check` commands. The `fn-entry/main-`
+cases also select `--executable`. Each JSON line records both verdicts, error
+codes and whether a single error matched the fixture's file and message
+substring. A warning cannot satisfy a rejection.
+
+Use `--script` before the prefix for a separate source-only comparison.
+This selects fixtures containing just the entry manifest and its sibling
+`main.prvb`. Both compilers check the original file as a script,
+bypassing manifest resolution. The JSON field `script` distinguishes these
+observations. A source success leaves the manifest result unchanged.
+
+Use `--test` to build the test targets of fixtures citing a `test.*` rule.
+Each driver runs `test --offline --no-run --json` with one job in a fresh
+directory. The field `test_build` distinguishes these rows. A build event
+cannot satisfy a diagnostic expectation. No guest tests run. Filters,
+platforms and other steps described in a scenario are outside this check.
+
+The command exits unsuccessfully for a Chapter 13 verdict or diagnostic
+mismatch. The summary counts these and the skipped cases. A missing corpus,
+malformed diagnostics or an abnormal exit also fails the command. Legacy
+results are for comparison. Some fixtures require other commands, platform
+settings, or test execution, so this survey is for triage. It cannot
+establish parity for those scenarios.
+
+## Chapter 13 erasure against Lean
+
+Build `core-erase` with Lake in `lean/`, then run `cargo xtask lean-compare erase`
+in `compiler/`. Use `--only <substring>` to select program names or `--verbose`
+to show both results on disagreement. Each selected accepted fixture must
+have exactly one model answer. The compiler admits it once and compares
+canonical IR under all three policies. Equal errors with the same statement
+path count as blocked policies. Different errors count as disagreements.
+Either fails the command.
+
+Add `--units` to pack and decode every function selected by an eligible
+`main` and emit one Cranelift object per unit in each optimization mode.
+The command reports missing bindings, unsupported closures and programs
+without an entry separately. This checks emission even on untaken paths.
+It does not run these objects or compare their behavior with Lean.
+
+Duplicate, missing and unexpected results fail the comparison, as does an
+empty selection. The fixtures share a sealed prelude. Each gets its own
+term store, released after its three comparisons.

@@ -1,0 +1,4 @@
+//~ question: Are proofs after declarations and returns still checked (a program with `helper`)?
+//~ spec: core.sound.statement, logic.hole
+
+fn f(x: u32) -> u32 { fn helper(y: u32) -> u32 { y } let h: @(0 === 1) = _; x } //~ error[P0312]: no fact in scope proves what this needs

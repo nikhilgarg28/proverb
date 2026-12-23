@@ -2,14 +2,11 @@
 use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::manifest::{Resolution, Selected};
-use crate::timings::Timings;
-use proverb_core::check_memo::CheckMemo;
 use proverb_resolve::CrateEdges;
-use proverb_syntax::{Parsed, parse_module};
+use proverb_syntax::{Parsed, parse_direct_captures};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -17,14 +14,22 @@ use std::sync::{Mutex, OnceLock};
 type Digest = [u8; 32];
 use proverb_types::identity::Identity;
 
+#[derive(Default)]
+pub(crate) struct SessionBodies {
+    #[cfg(feature = "kv")]
+    context: Digest,
+    bodies: proverb_types::replay::ResidentBodies,
+}
+
 pub struct TargetCache {
+    prior: Option<proverb_types::replay::ResidentBodies>,
+    #[cfg(feature = "kv")]
+    db: Option<&'static crate::kv::Database>,
+    #[cfg(feature = "kv")]
+    item_context: Digest,
+    #[cfg(feature = "kv")]
+    configuration_context: Digest,
     directory: PathBuf,
-    /// What every configuration of the same packages and target shares:
-    /// the per-item stages, whose keys already cover each item's selected
-    /// text, so a configuration that selects the same item reuses it
-    /// (`issues/configuration-in-every-key.md`).
-    shared: PathBuf,
-    shared_context: Digest,
     /// What every build with this compiler and target shares: the stages
     /// keyed by identity and recorded dependencies (RFC 0056), whatever
     /// the packages, their layout or the configuration.
@@ -34,12 +39,29 @@ pub struct TargetCache {
     usage: Mutex<Usage>,
 }
 
+pub(crate) fn proof_search(_cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
+    #[cfg(feature = "kv")]
+    if let Some(cache) = _cache
+        && let Some(db) = cache.db
+    {
+        return proverb_elab::from_typed::ProofSearch::with_plans(crate::kv::LinearPlans {
+            db,
+            context: cache.item_context,
+        });
+    }
+    proverb_elab::from_typed::FactSearch
+}
+
 pub(crate) fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
-        hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
-            .ok()?;
+        // A rebuild can replace the path while this revision is running.
+        #[cfg(target_os = "linux")]
+        let image = File::open("/proc/self/exe").ok()?;
+        #[cfg(not(target_os = "linux"))]
+        let image = File::open(std::env::current_exe().ok()?).ok()?;
+        hash.update_reader(image).ok()?;
         Some(*hash.finalize().as_bytes())
     })
 }
@@ -50,7 +72,7 @@ pub fn encode(hash: &mut blake3::Hasher, data: &impl Serialize) {
 
 pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
     let Some(compiler) = compiler() else {
-        return (parse_module(source), false);
+        return (parse_direct_captures(source), false);
     };
     let mut key = blake3::Hasher::new();
     key.update(&compiler);
@@ -66,7 +88,7 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
     {
         return (parsed, true);
     }
-    let parsed = parse_module(source);
+    let parsed = parse_direct_captures(source);
     if let Some(tree) = parsed.encode_clean() {
         let mut bytes = Vec::with_capacity(32 + tree.len());
         bytes.extend_from_slice(digest.as_bytes());
@@ -77,17 +99,31 @@ pub fn parse(root: &Path, file: &Path, source: &str) -> (Parsed, bool) {
 }
 
 impl TargetCache {
-    pub fn source_memo(&self) -> CheckMemo {
-        CheckMemo::new(
-            self.shared_context,
-            self.read_shared("source-core.json").unwrap_or_default(),
-        )
+    // Archive-backed builds track every read for eviction. Only bypass
+    // storage in the KV namespace, and never across a target change.
+    pub(crate) fn begin_session(&mut self, _state: &mut SessionBodies) {
+        #[cfg(feature = "kv")]
+        if self.db.is_some() {
+            let state = _state;
+            self.prior = Some(if state.context == self.item_context {
+                std::mem::take(&mut state.bodies)
+            } else {
+                *state = SessionBodies {
+                    context: self.item_context,
+                    ..Default::default()
+                };
+                Default::default()
+            });
+        }
     }
 
-    pub fn save_source_memo(&self, memo: CheckMemo) {
-        if memo.checked != 0 {
-            self.write_shared("source-core.json", &memo.receipts());
-        }
+    pub(crate) fn end_session(
+        &mut self,
+        state: &mut SessionBodies,
+        next: proverb_types::replay::ResidentBodies,
+    ) {
+        self.prior = None;
+        state.bodies = next;
     }
 
     pub fn new(
@@ -153,33 +189,18 @@ impl TargetCache {
                 .join(blake3::Hash::from(digest).to_hex().as_str())
         };
         Some(Self {
+            prior: None,
+            #[cfg(feature = "kv")]
+            db: crate::kv::database(),
+            #[cfg(feature = "kv")]
+            item_context: items,
+            #[cfg(feature = "kv")]
+            configuration_context: context,
             directory: at(context),
-            shared: at(shared_context),
-            shared_context,
             items: at(items),
             source: Mutex::default(),
             usage: Mutex::default(),
         })
-    }
-
-    pub fn checked<'a>(
-        &self,
-        program: &'a proverb_core::Program,
-        threads: usize,
-        timings: &mut Timings,
-    ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        let mut memo = CheckMemo::new(
-            self.shared_context,
-            self.read_shared("core.json").unwrap_or_default(),
-        );
-        let result = timings.measure("core-check+erase-prepare", || {
-            proverb_erase::Checked::with_memo(program, threads, &mut memo)
-        });
-        timings.reuse("core-check", memo.reused, memo.checked);
-        if result.is_ok() && memo.checked != 0 {
-            self.write_shared("core.json", &memo.receipts());
-        }
-        result
     }
 
     pub fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
@@ -189,38 +210,6 @@ impl TargetCache {
     pub fn write(&self, name: &str, value: &impl Serialize) {
         if let Ok(bytes) = serde_json::to_vec(value) {
             write(&self.directory.join(name), &bytes);
-        }
-    }
-
-    /// A whole-program memo of per-item receipts, shared by configurations.
-    fn read_shared<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        serde_json::from_slice(&read(&self.shared.join(name))?).ok()
-    }
-
-    fn write_shared(&self, name: &str, value: &impl Serialize) {
-        if let Ok(bytes) = serde_json::to_vec(value) {
-            write(&self.shared.join(name), &bytes);
-        }
-    }
-
-    pub fn read_keyed<T: DeserializeOwned>(&self, name: &str, key: Digest) -> Option<T> {
-        let mut file = File::open(self.directory.join(name)).ok()?;
-        let mut stored = [0; 32];
-        file.read_exact(&mut stored).ok()?;
-        if stored != key {
-            return None;
-        }
-        let mut wire = Vec::with_capacity(usize::try_from(file.metadata().ok()?.len()).ok()?);
-        wire.extend_from_slice(&stored);
-        file.read_to_end(&mut wire).ok()?;
-        let verified = verify(wire)?;
-        serde_json::from_slice(verified.get(key.len()..)?).ok()
-    }
-
-    pub fn write_keyed(&self, name: &str, key: Digest, value: &impl Serialize) {
-        let mut wire = key.to_vec();
-        if serde_json::to_writer(&mut wire, value).is_ok() {
-            write(&self.directory.join(name), &wire);
         }
     }
 
@@ -256,6 +245,33 @@ impl TargetCache {
         let mut groups = self.source.lock().unwrap();
         if groups.values().all(|archive| archive.pending.is_empty()) {
             groups.clear();
+            return;
+        }
+        #[cfg(feature = "kv")]
+        if let Some(db) = self.db {
+            let work = std::mem::take(&mut *groups);
+            drop(groups);
+            let mut puts = Vec::new();
+            let mut size = 0;
+            for ((stage, module), archive) in work {
+                let context = if Self::SEVERAL_STAGES.contains(&stage) {
+                    &self.item_context
+                } else {
+                    &self.configuration_context
+                };
+                for ((slot, rev), payload) in archive.pending {
+                    size += payload.len();
+                    puts.push((
+                        crate::kv::key(context, stage, &module, &slot, &rev),
+                        payload.into(),
+                    ));
+                    if size >= 4 * 1024 * 1024 || puts.len() >= 512 {
+                        db.publish(std::mem::take(&mut puts));
+                        size = 0;
+                    }
+                }
+            }
+            db.publish(puts);
             return;
         }
         let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
@@ -568,6 +584,10 @@ impl proverb_backend_cranelift::FunctionCache for NativeStencils<'_> {
 }
 
 impl proverb_types::replay::SourceCache for TargetCache {
+    fn resident(&self) -> Option<&proverb_types::replay::ResidentBodies> {
+        self.prior.as_ref()
+    }
+
     fn read(
         &self,
         stage: &'static str,
@@ -575,6 +595,25 @@ impl proverb_types::replay::SourceCache for TargetCache {
         slot: Identity,
         revision: Digest,
     ) -> Option<Vec<u8>> {
+        #[cfg(feature = "kv")]
+        if let Some(db) = self.db {
+            if let Some(bytes) = self
+                .source
+                .lock()
+                .unwrap()
+                .get(&(stage, archive))
+                .and_then(|a| a.pending.get(&(slot, revision)))
+                .cloned()
+            {
+                return Some(bytes);
+            }
+            let context = if Self::SEVERAL_STAGES.contains(&stage) {
+                &self.item_context
+            } else {
+                &self.configuration_context
+            };
+            return db.read(crate::kv::key(context, stage, &archive, &slot, &revision));
+        }
         let archive_identity = archive;
         let mut groups = self.source.lock().unwrap();
         let archive = groups.entry((stage, archive)).or_insert_with(|| {

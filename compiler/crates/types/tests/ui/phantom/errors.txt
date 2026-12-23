@@ -1,0 +1,22 @@
+error[P0264]: `Ticket` is declared `Phantom`, and its field `count` has a runtime type, `u32`
+  --> app/main.prvb:11:17
+   |
+10 | #[derive(Phantom)]
+   | ------------------ declared `Phantom` here
+11 | struct Ticket { count: u32 }
+   |                 ^^^^^ `count` has a runtime type
+   |
+   = a `Phantom` type has no runtime representation, so every part of it must have none
+help: keep runtime data out of `Ticket`, or do not derive `Phantom`
+
+error[P0264]: `Two` is declared `Phantom`, but it has 2 variants, so its values carry a tag at run time
+  --> app/main.prvb:20:15
+   |
+19 | #[derive(Phantom)]
+   | ------------------ declared `Phantom` here
+20 | enum Two { A, B }
+   |               ^ a second variant
+   |
+   = a `Phantom` type has no runtime representation, so every part of it must have none
+help: give the type one variant, or do not derive `Phantom`
+

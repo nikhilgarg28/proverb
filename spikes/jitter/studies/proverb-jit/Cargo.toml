@@ -1,0 +1,19 @@
+[package]
+name = "proverb-jit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cranelift-codegen = "=0.138.0"
+cranelift-frontend = "=0.138.0"
+cranelift-module = "=0.138.0"
+cranelift-jit = "=0.138.0"
+proverb-codegen = { path = "../proverb/compiler/crates/codegen" }
+proverb-erase = { path = "../proverb/compiler/crates/erase" }
+proverb-resolve = { path = "../proverb/compiler/crates/resolve" }
+proverb-types = { path = "../proverb/compiler/crates/types" }
+proverb-elab = { path = "../proverb/compiler/crates/elab" }
+proverb-syntax = { path = "../proverb/compiler/crates/syntax" }
+proverb-target = { path = "../proverb/compiler/crates/target_config" }
+serde_json = "1"
+proverb-core = { path = "../proverb/compiler/crates/core" }

@@ -6,14 +6,37 @@ against the value it should return.
 
   lake env lean --run TraitValueTests.lean
 -/
-import Proverb
+import Proverb.CoreSpec.Syntax
+import Proverb.CoreSpec.Context
+import Proverb.CoreSpec.Rules
+import Proverb.CoreSpec.Lemmas
+import Proverb.CoreSpec.Examples
+import Proverb.CoreSpec.Exec
+import Proverb.CoreSpec.ExecExamples
+import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.Prim
+import Proverb.CoreSpec.Run
+import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
+import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.Shares
+import Proverb.CoreSpec.Pointers
+import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
+import Proverb.CoreSpec.KernelLitmus
+import Proverb.CoreSpec.PrimRunLitmus
+import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.TraitValueLitmus
+import Proverb.CoreSpec.Export
+import Proverb.CoreSpec.Print
+import Proverb.CoreSpec.TermStore
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.TraitValueLitmus
 open Proverb.CoreSpec.Run (Cell)
 
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (Shares.withWitnesses (Shares.withCharters { env }))))
   let base := KernelLitmus.withDecls base
   let mut bad := 0
   for t in cases do

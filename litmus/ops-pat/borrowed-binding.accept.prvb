@@ -1,0 +1,10 @@
+//~ question: Is a binding of a borrowed scrutinee read with ordinary place syntax?
+//~ spec: ops.pat.modes
+//~ rfc: 0079
+
+#[derive(!Discard)] struct Ticket { id: u32 }
+#[derive(!Discard)] struct Pair { a: u32, b: Ticket }
+
+fn first(p: &Pair) -> u32 { match p { Pair { a, .. } => a } }
+
+fn main() {}

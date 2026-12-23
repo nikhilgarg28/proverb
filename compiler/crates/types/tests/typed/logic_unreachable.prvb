@@ -4,18 +4,18 @@
 #[derive(Logical)]
 pub enum L<T> { Nil, Cons(T, L<T>) }
 
-pub logic fn ln<T>(l: L<T>) -> Nat {
+pub logic fn ln<T: Logical + Copy>(l: L<T>) -> Nat {
     match l {
         L::Nil => 0,
         L::Cons(_, rest) => ln(rest) + 1,
     }
 }
 
-pub logic fn get<T>(l: L<T>, i: Nat) -> T
+pub logic fn get<T: Logical + Copy>(l: L<T>, i: Nat) -> T
     needs(@(i < ln(l)))
 {
     match l {
         L::Nil => unreachable(_),
-        L::Cons(x, rest) => if i === 0 { x } else { get(rest, i - 1) },
+        L::Cons(x, rest) => if decide!(i === 0) { x } else { get(rest, i - 1) },
     }
 }

@@ -40,7 +40,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .filter(|(_, l)| match l.origin {
                 Origin::Receiver | Origin::Result => false,
-                Origin::Param | Origin::Need => !fixed,
+                Origin::Param | Origin::Need | Origin::ContractPermission => !fixed,
                 Origin::Let | Origin::Alias | Origin::Match => true,
             })
             .map(|(decl, l)| {
@@ -52,11 +52,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (decl, span, name, origin, ty, used) in found {
             // a `needs` entry or a proof may be used by a proof that
             // search finds: elaboration says whether one is
-            if !used && !name.starts_with('_') && (origin == Origin::Need || self.proof(ty)) {
+            if !used
+                && !name.starts_with('_')
+                && (matches!(origin, Origin::Need | Origin::ContractPermission) || self.proof(ty))
+            {
                 self.unwritten.push(decl);
                 continue;
             }
-            if origin == Origin::Need {
+            if matches!(origin, Origin::Need | Origin::ContractPermission) {
                 continue;
             }
             // a pattern name that is also the matched enum's variant (G5),
@@ -69,7 +72,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // a linear value nothing uses is an error already: it is never
             // consumed
-            if used || name.starts_with('_') || self.may_be_linear(ty) || self.implicit(ty) {
+            if used || name.starts_with('_') || self.may_be_linear(ty) {
                 continue;
             }
             let d = if origin == Origin::Param {
@@ -105,23 +108,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn proof(&mut self, ty: crate::Ty) -> bool {
         let ty = self.final_type(ty);
         matches!(self.kind(ty), Kind::Proof)
-    }
-
-    /// Whether a value of `ty` is a permission, which a call may take from
-    /// scope without its being named.
-    fn implicit(&mut self, ty: crate::Ty) -> bool {
-        let ty = self.final_type(ty);
-        matches!(
-            self.kind(ty),
-            Kind::Std(
-                crate::ty::Std::Alive
-                    | crate::ty::Std::Deed
-                    | crate::ty::Std::Abort
-                    | crate::ty::Std::Heap
-                    | crate::ty::Std::Globals,
-                _
-            )
-        )
     }
 
     /// Whether a value of `ty` may have to be used exactly once: a linear

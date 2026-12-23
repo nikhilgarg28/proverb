@@ -91,7 +91,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .ptr t => .ptr (subst types tm lt t)
   | .array t n => .array (subst types tm lt t) n
   | .slice t => .slice (subst types tm lt t)
-  | .tuple ts => .tuple (substAll types tm lt ts)
+  | .tuple ts ps => .tuple (substAll types tm lt ts) ps
   | .named n ts is => .named n (substAll types tm lt ts) (is.map tm)
   | .fnPtr ms ps r => .fnPtr ms (substAll types tm lt ps) (subst types tm lt r)
   | .externFn ps r => .externFn (substAll types tm lt ps) (subst types tm lt r)
@@ -130,7 +130,7 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
   | .ptr t => .ptr (instAny d tys tm lt t)
   | .array t n => .array (instAny d tys tm lt t) n
   | .slice t => .slice (instAny d tys tm lt t)
-  | .tuple ts => .tuple (instAll d tys tm lt ts)
+  | .tuple ts ps => .tuple (instAll d tys tm lt ts) ps
   | .named n ts is => .named n (instAll d tys tm lt ts) (is.map (tm d))
   | .fnPtr ms ps r => .fnPtr ms (instAll d tys tm lt ps) (instAny d tys tm lt r)
   | .externFn ps r => .externFn (instAll d tys tm lt ps) (instAny d tys tm lt r)
@@ -164,12 +164,127 @@ termination_by structural bs => bs
 end
 
 mutual
+/-- A runtime type with `tm d` and `lt d` applied to the terms and logical
+types in it, `d` the number of term binders they stand under: element `i`
+of a tuple is under the binders of the `i` elements before it
+(`types.tuple.dependent`). -/
+def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) : CTy Tm LT → CTy Tm LT
+  | .ptr t => .ptr (mapAt tm lt d t)
+  | .array t n => .array (mapAt tm lt d t) n
+  | .slice t => .slice (mapAt tm lt d t)
+  | .tuple ts ps => .tuple (mapTuple tm lt d ts) ps
+  | .named n ts is => .named n (mapAll tm lt d ts) (is.map (tm d))
+  | .fnPtr ms ps r => .fnPtr ms (mapAll tm lt d ps) (mapAt tm lt d r)
+  | .externFn ps r => .externFn (mapAll tm lt d ps) (mapAt tm lt d r)
+  | .assoc i n ts is => .assoc i n (mapAll tm lt d ts) (is.map (tm d))
+  | .logical A => .logical (lt d A)
+  | .any bs ls b => .any (mapBinders tm lt d bs) (ls.map (lt d)) (mapAt tm lt d b)
+  | t => t
+termination_by structural t => t
+def CTy.mapTuple (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => mapAt tm lt d t :: mapTuple tm lt (d + 1) ts
+termination_by structural ts => ts
+def CTy.mapAll (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (CTy Tm LT) → List (CTy Tm LT)
+  | [] => []
+  | t :: ts => mapAt tm lt d t :: mapAll tm lt d ts
+termination_by structural ts => ts
+def CTy.mapBinders (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+  | [] => []
+  | (bs, m) :: rest => (mapBounds tm lt d bs, m) :: mapBinders tm lt d rest
+termination_by structural bs => bs
+def CTy.mapBounds (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat) :
+    List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
+  | [] => []
+  | (i, args) :: rest => (i, mapAll tm lt d args) :: mapBounds tm lt d rest
+termination_by structural bs => bs
+end
+
+mutual
+/-- The logical indices of a type, at any depth, in order: those of each
+named and associated type, after those of its arguments
+(`logic.transport`). A trait value type's are not read. -/
+def CTy.indicesOf : CTy Tm LT → List Tm
+  | .ptr t | .array t _ | .slice t => indicesOf t
+  | .tuple ts .. => indicesOfAll ts
+  | .named _ ts is | .assoc _ _ ts is => indicesOfAll ts ++ is
+  | .fnPtr _ ps r | .externFn ps r => indicesOfAll ps ++ indicesOf r
+  | _ => []
+termination_by structural t => t
+def CTy.indicesOfAll : List (CTy Tm LT) → List Tm
+  | [] => []
+  | t :: ts => indicesOf t ++ indicesOfAll ts
+termination_by structural ts => ts
+end
+
+/-- `is` with its first terms replaced by `vs`, as far as `vs` goes, and
+the rest of `vs`. -/
+def replaceFront : List Tm → List Tm → List Tm × List Tm
+  | [], vs => ([], vs)
+  | is, [] => (is, [])
+  | _ :: is, v :: vs => let (is, rest) := replaceFront is vs; (v :: is, rest)
+
+mutual
+/-- The type with its logical indices, in the order of `CTy.indicesOf`,
+replaced by `vs` as far as it goes, and what is left of `vs`. -/
+def CTy.putIndices : CTy Tm LT → List Tm → CTy Tm LT × List Tm
+  | .ptr t, vs => let (t, vs) := putIndices t vs; (.ptr t, vs)
+  | .array t n, vs => let (t, vs) := putIndices t vs; (.array t n, vs)
+  | .slice t, vs => let (t, vs) := putIndices t vs; (.slice t, vs)
+  | .tuple ts ps, vs => let (ts, vs) := putIndicesAll ts vs; (.tuple ts ps, vs)
+  | .named n ts is, vs =>
+    let (ts, vs) := putIndicesAll ts vs
+    let (is, vs) := replaceFront is vs
+    (.named n ts is, vs)
+  | .assoc i n ts is, vs =>
+    let (ts, vs) := putIndicesAll ts vs
+    let (is, vs) := replaceFront is vs
+    (.assoc i n ts is, vs)
+  | .fnPtr ms ps r, vs =>
+    let (ps, vs) := putIndicesAll ps vs
+    let (r, vs) := putIndices r vs
+    (.fnPtr ms ps r, vs)
+  | .externFn ps r, vs =>
+    let (ps, vs) := putIndicesAll ps vs
+    let (r, vs) := putIndices r vs
+    (.externFn ps r, vs)
+  | t, vs => (t, vs)
+termination_by structural t => t
+def CTy.putIndicesAll : List (CTy Tm LT) → List Tm → List (CTy Tm LT) × List Tm
+  | [], vs => ([], vs)
+  | t :: ts, vs =>
+    let (t, vs) := putIndices t vs
+    let (ts, vs) := putIndicesAll ts vs
+    (t :: ts, vs)
+termination_by structural ts => ts
+end
+
+/-- The instantiation of a return's logical results: the first gives,
+which are terms, for the first `gives` of the signature
+(`core.check.logical-results`). -/
+def resultsInst : List (String × LT) → List (LArg Tm LT) → Inst Tm LT
+  | (y, _) :: rest, .term t :: gs => (resultsInst rest gs).bind y t
+  | _, _ => {}
+
+/-- The positions at which two lists of indices differ
+(`logic.transport`). -/
+def changedIndices [DecidableEq Tm] (src dst : List Tm) : List Nat :=
+  (List.range src.length).filter fun i => src[i]? != dst[i]?
+
+/-- The type with its logical indices replaced by `vs`, in order
+(`logic.transport`). -/
+def CTy.withIndices (t : CTy Tm LT) (vs : List Tm) : CTy Tm LT := (t.putIndices vs).1
+
+mutual
 /-- The type parameter or opened name `a` occurs in the type, or the
 logical variable `a` occurs in a term or logical type in it, as `tm` and
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
   | .ptr t | .array t _ | .slice t => mentions a tm lt t
-  | .tuple ts => mentionsAll a tm lt ts
+  | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is | .assoc _ _ ts is => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn ps r => mentionsAll a tm lt ps || mentions a tm lt r
   | .param b => a == b
@@ -233,19 +348,6 @@ structure Logic (Tm LT : Type) where
   hasType : List (String × LT) → Tm → LT → Prop
   /-- `Snap T`, the type of a runtime value's description. -/
   snap : CTy Tm LT → LT
-  /-- A permission type, or a logical type that contains one. -/
-  isPerm : LT → Bool
-  /-- A permission that must be used exactly once (`core.ctx`). -/
-  isLinear : LT → Bool
-  /-- The root permission type `Abort` (`perm.root`), which `abort`
-  borrows (`core.check.abort`). -/
-  isAbort : LT → Bool
-  /-- The type of a permission's snapshot. -/
-  permSnap : LT → LT
-  /-- The type a logical trait value has as a variable of `L`
-  (`core.any.held`): a permission type for a logical trait value type,
-  none for any other type. -/
-  anyLT : CTy Tm LT → Option LT := fun _ => none
   subst : Inst Tm LT → LT → LT
   substTm : Inst Tm LT → Tm → Tm
   /-- The type mentions `final x` for some `x`. -/
@@ -273,7 +375,9 @@ structure Logic (Tm LT : Type) where
   part : Tm → RProj Tm → Tm
   /-- A value of the type given with the part at one step of a path, `x`,
   replaced by `f x`: `t{f := f t.f}` at a field, the list with its element
-  at `i` so replaced at an element (`core.check.call.part`). -/
+  at `i` so replaced at an element, and at a payload a case on `t` whose arm
+  for that variant rebuilds it from `f` of its payload and whose other arms
+  rebuild their variant unchanged (`core.check.call.part`). -/
   withPart : CTy Tm LT → Tm → RProj Tm → (Tm → Tm) → Tm
   /-- `len(&p)` of a slice of content `t`: its length, a `usize`
   (`core.check.len`). -/
@@ -321,6 +425,18 @@ structure Logic (Tm LT : Type) where
   primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
+  /-- Two terms the kernel converts to each other, given `L`
+  (`core.check.join`). -/
+  same : List (String × LT) → Tm → Tm → Prop := fun _ t u => t = u
+  /-- `@(a === b)`, at the type of `a`, under `L` (`logic.transport`):
+  none when `a` does not check. -/
+  eqAt : List (String × LT) → Tm → Tm → Option LT := fun _ _ _ => none
+  /-- `w`, a value of `motive a`, cast along `h : @(a === b)` to a value
+  of `motive b`, under `L` (`logic.transport`): `Eq.rec` with the motive
+  `fun z _ => motive z`. None when the logic does not represent the
+  parts. -/
+  cast : List (String × LT) → Tm → Tm → Tm → (Tm → LT) → Tm → Option Tm :=
+    fun _ _ _ _ _ _ => none
   /-- `@(i < len)` (`core.check.element`). -/
   inBounds : Tm → Tm → LT
   /-- `@(lo <= hi && hi <= len)` -/
@@ -377,13 +493,10 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  memberBounds : Target Tm LT → Prop := fun _ => True
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
-  /-- A function's signature at a call's type arguments, with its entries
-  over types not yet known settled there (`core.entry.held`); the rest is
-  replaced by the call's substitution. -/
-  settle : FnSig Tm LT → List (CTy Tm LT) → FnSig Tm LT := fun s _ => s
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop
@@ -402,7 +515,7 @@ structure Decls (Tm LT : Type) where
   (`values.open.dependent`). -/
   dependedOn : CTy Tm LT → String → Prop
   /-- The fields may be taken apart here (`core.check.destruct`). -/
-  destructible : CTy Tm LT → Prop
+  destructible : CTy Tm LT → Option String → Prop
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
   until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
   linear : CTy Tm LT → Bool := fun _ => false
@@ -414,24 +527,33 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
-  /-- For a function implementing `Scope::enter`, the function the same
-  implementation names for `exit` (`core.check.enter.pinned`). -/
-  exitOf : Target Tm LT → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
   complete : CTy Tm LT → Prop
-  /-- A value of the type exists only in checking: a logical type, `()`,
-  or a struct whose fields all are (`fn.erase.body`). -/
+  /-- A value of the type exists only in checking: a Phantom type
+  (`fn.erase.body`, `types.class.phantom`). -/
   erasable : CTy Tm LT → Prop
-  /-- A root permission type (`perm.root`): what an erased function takes
-  only by `&` (`fn.erase.signature`). -/
-  root : LT → Prop
+  /-- The struct type is sealed against code in the module
+  (`perm.struct`, RFC 0080): it has a private field,
+  and the module is neither the one that declares it nor a descendant of
+  that one. Such code neither builds the struct nor opens its fields. -/
+  sealedFrom : CTy Tm LT → Option String → Prop := fun _ _ => False
+  /-- A Phantom type (`types.class.phantom`): its
+  values have no runtime representation (`erase.phantom`). -/
+  phantom : CTy Tm LT → Prop := fun _ => False
+  /-- A runtime type with its associated types replaced where they are
+  known (`core.check.trait`): what `logic.transport` reads indices from. -/
+  norm : CTy Tm LT → CTy Tm LT := id
 
 /-- The fields of a struct type, or the components of a tuple by position. -/
-def Decls.fieldsOf (D : Decls Tm LT) : CTy Tm LT → Option (List (String × CTy Tm LT))
-  | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
-  | T => D.fields T
+def Decls.fieldsOf (D : Decls Tm LT) (T : CTy Tm LT) : Option (List (String × CTy Tm LT)) :=
+  -- the declarations open a dependent tuple's components to their
+  -- siblings' names (`types.tuple.dependent`); a tuple they do not know is
+  -- one whose components mention none of the others
+  (D.fields T).orElse fun _ => match T with
+    | .tuple Us .. => some (Us.mapIdx fun i U => (toString i, U))
+    | _ => none
 
 /-! ## Contexts (`core.ctx`) -/
 
@@ -589,14 +711,6 @@ structure Local (Tm LT : Type) where
   access : Access := .owned
   content : Content Tm LT
 
-/-- A permission variable of `L`: its type, the term that is its snapshot
-now, and the mode it is borrowed by when it is a parameter of the `needs`
-block taken by `&` or `&mut`. -/
-structure PermVar (Tm LT : Type) where
-  ty : LT
-  snap : Tm
-  lent : Option Bool := none
-
 /-- What a hold needs at its release. A hold of a path gives its content
 back (`core.check.release`). A hold of an accessor call keeps the
 substitution of the call, the `gives` entries that mention `final`, and the
@@ -607,17 +721,17 @@ inductive HoldKind (Tm LT : Type) where
   | accessor (σ : Inst Tm LT) (finals : List (String × LT)) (writes : List (RPlace Tm × Tm))
       (result : String)
 
-/-- A hold in force (`core.check.hold`): the places and the permission
-variables it keeps held, each with its mode, and what `enter` recorded on it
+/-- A hold in force (`core.check.hold`): the places it keeps held, each
+with its mode, and what `enter` recorded on it
 (`core.check.enter`, `core.check.enter.pinned`). -/
 structure Hold (Tm LT : Type) where
   name : String
   held : List (RPlace Tm × Mode)
-  perms : List (String × Mode) := []
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The permission pinned to this hold, until `exit` takes it. -/
-  pinned : Option String := none
+  /-- The place pinned by `enter`, until `exit` moves it: held by `&`
+  meanwhile (`core.check.enter.pinned`). -/
+  pinned : Option (RPlace Tm) := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -633,7 +747,6 @@ structure State (Tm LT : Type) where
   locals : List (String × Local Tm LT) := []
   holds : List (Hold Tm LT) := []
   logic : List (String × LT) := []
-  perms : List (String × PermVar Tm LT) := []
   known : List (RPlace Tm × String) := []
   payloads : List (RPlace Tm × String × Tm) := []
   /-- The names bound by the enclosing `open`s, type and logical, each with
@@ -643,12 +756,15 @@ structure State (Tm LT : Type) where
   the logical variables declared `Closed` (`core.any.witness`). -/
   openParams : List String := []
   closedVars : List String := []
+  /-- The module of the function being checked (`FnSig.module`), against
+  which sealed structs are closed (`perm.struct`). -/
+  module : Option String := none
 
 /-- A join point's or loop's signature, with the state at its statement and
 the plain locals that merge as unavailable (`core.check.join`,
 `core.check.loop`). -/
 structure JoinSig (Tm LT : Type) where
-  listed : List (String × String)
+  listed : List (Listed Tm)
   params : List (String × LT)
   base : State Tm LT
   unavailable : List String := []
@@ -672,7 +788,7 @@ def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT 
   { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
 
 def names (S : State Tm LT) : List String :=
-  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst ++ S.perms.map Prod.fst
+  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst
 
 def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 
@@ -685,21 +801,10 @@ def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
-def removePerm (S : State Tm LT) (k : String) : State Tm LT :=
-  { S with perms := S.perms.filter (·.1 ≠ k) }
-
-def setPerm (S : State Tm LT) (k : String) (v : PermVar Tm LT) : State Tm LT :=
-  { S with perms := S.perms.map fun e => if e.1 = k then (k, v) else e }
-
-/-- A permission pinned to a hold by `enter` (`core.check.enter.pinned`). -/
-def pinned (S : State Tm LT) (k : String) : Prop := ∃ h ∈ S.holds, h.pinned = some k
-
-/-- A hold in force keeps the permission `k` held (`core.check.accessor`). -/
-def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Prop :=
-  ∃ h ∈ S.holds, ∃ e ∈ h.perms, e.1 = k ∧ (exclusiveOnly = true → e.2 = .mut)
-
-/-- Every place a hold in force keeps held, with its mode. -/
-def held (S : State Tm LT) : List (RPlace Tm × Mode) := S.holds.flatMap Hold.held
+/-- Every place a hold in force keeps held, with its mode; a pinned place
+is held by `&` (`core.check.enter.pinned`). -/
+def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
+  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.
@@ -964,12 +1069,15 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  D.memberBounds f ∧
   f.types.length = typeParams.length ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
     f.indices generic σ ∧
   -- a bound's indices may name the logical parameters, so it is read under
   -- the whole instantiation
-  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b))
+  (∀ e ∈ typeParams.zip f.types, ∀ b ∈ e.1.bounds, D.implements e.2 (K.substBound σ b)) ∧
+  -- a parameter bounded `Phantom` takes a Phantom type (`types.class.phantom`)
+  (∀ e ∈ typeParams.zip f.types, e.1.phantom = true → D.phantom e.2)
 
 mutual
 /-- `p` names the resolved place `rp`, of type `T` with content `c`

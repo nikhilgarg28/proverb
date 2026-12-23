@@ -1,0 +1,5 @@
+//~ question: Do shared proof statements reject private and stale facts (a program with `model`, `keep`, `f`) (variant 3)?
+//~ spec: logic.facts.flow, logic.version
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n } fn f(b:bool)->u32 { { rewrite model(0) => 0 by prove!(model(0) === unfold!(model(0))); let x: u32 = if b { 7 } else { 9 }; prove(model(0) === 0); }; prove(model(0) === 0); 0 } //~ error[P0312]: cannot prove `(model(0) === 0)`

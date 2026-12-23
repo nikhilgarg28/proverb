@@ -46,18 +46,18 @@ and are never names:
 ```
 as break const continue else enum exists extern false fn for forall if
 impl in let logic loop match move mut prop prove pub return rewrite self
-Self static struct trait true trusted type union unfold use using where
-while
+Self static struct trait true trusted try type union unfold use using
+where while
 ```
 
-`try` becomes a keyword if RFC 0002 is accepted. `export`, `import` and
+`export`, `import` and
 `interface` are reserved: they are not names, and a
 program that writes one is told the word Proverb uses instead.
 
 r[syntax.lex.contextual]
 `needs`, `gives`, `by`, `take`, `derive`, `perm`, `mod`, `crate` and
 `super` are names except in the one position where each has a meaning:
-`needs` and `gives` before `(` after a signature, `by` after `prove`,
+`needs` and `gives` before `(` after a signature, `by` after `prove` and after a rewrite's right side,
 `take` at the start of an operand, `derive` before `impl`, `perm` and
 `mod` where a declaration starts, and `crate` and `super` at the start of
 a path or in a visibility. Elsewhere each is an ordinary name.
@@ -312,15 +312,18 @@ block       = `{` statement* expr? `}`
 statement   = `;` | local-item
             | attr* `let` pattern receive? (`:` type)? (`=` expr)? `;`
             | `using` pattern `=` expr `;`               -- ops.using
-            | `rewrite` expr `=>` expr (`using` expr)? `;`
+            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | attr* expr `;`
             | attr* block-like
-block-like  = if | match | while | loop | for | using | block
+block-like  = if | match | while | loop | for | using | try | block
 receive     = `#` ( name | `_` | `(` list(name | `_`) `)`
                   | `{` list(name `:` (name | `_`)) `}` )   -- fn.contract.explicit.named
 local-item  = attr* vis? ( use | function | struct | enum | union
                          | trait | impl | const | static )
 ```
+
+`proof` is what `ops.by` allows after `by`: a postfix expression, `_`,
+`compute` or `linear` (RFC 0086).
 
 Both `using` forms are today's `ops.using`. RFC 0030 proposes to replace
 them with one block form, `using (`<` K `>`)? head (`as` pattern)? block`,
@@ -368,6 +371,7 @@ match       = `match` head `{` ( attr* (name `:`)? pattern (`if` expr)? `=>` exp
                                              -- `name :` names the arm's proof, ops.match.named
 while       = `while` head block
 loop        = `loop` block
+try         = `try` block                      -- ops.try.block
 for         = `for` pattern `in` head block
 using       = `using` pattern `=` head block
 path        = `::`? (name | `self` | `Self` | `crate` | `super`) generic-args?

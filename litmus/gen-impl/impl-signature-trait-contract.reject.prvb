@@ -1,0 +1,4 @@
+//~ question: Is an implementation that changes a logical signature rejected?
+//~ spec: gen.trait.contract.restate, gen.impl
+
+trait Law { logic fn law(n: Nat) -> @(n === n + 1); } struct S {} impl Law for S { logic fn law(n: Nat) -> @(n === n) { _ } } //~ error[P0200]: the logical method's signature does not match the trait declaration

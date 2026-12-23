@@ -1,0 +1,36 @@
+//~ question: Do sibling tag decisions keep the missing combination and shadowed proof checks?
+//~ spec: ops.match.exhaustive, ops.match.facts
+
+enum Side { Left, Right }
+enum Pair { Both(Side, Side) }
+fn select(p: &Pair) -> u32 {
+    let mut seen = false;
+    match &p { //~ error[P0214]: `Both(Left, Right)` and `Both(Right, Right)` are not matched by the `match` on
+        Pair::Both(Side::Left, _) if { seen = true; false } => 0,
+        Pair::Both(_, Side::Right) if seen => 7,
+        Pair::Both(Side::Left, Side::Left) => 3,
+        Pair::Both(Side::Right, Side::Left) => 11,
+        
+    }
+}
+enum Wrapper<T> { Inner(T), Absent }
+fn deep(p: &Wrapper<Pair>) -> u32 {
+    match &p {
+        Wrapper::Inner(Pair::Both(Side::Left, _)) => 7,
+        Wrapper::Inner(Pair::Both(Side::Right, Side::Right)) => 42,
+        Wrapper::Inner(Pair::Both(_, Side::Left)) => 3,
+        Wrapper::Absent => 11,
+    }
+}
+fn main() -> u32 {
+    let p0 = Pair::Both(Side::Left, Side::Right);
+    let p1 = Pair::Both(Side::Left, Side::Left);
+    let p2 = Pair::Both(Side::Right, Side::Left);
+    let p3 = Pair::Both(Side::Right, Side::Right);
+    let nested = Wrapper::Inner(Pair::Both(Side::Right, Side::Right));
+    let missing: Wrapper<Pair> = Wrapper::Absent;
+    if deep(&nested) == 42 && deep(&missing) == 11 && select(&p0) == 7 &&
+       select(&p1) == 3 &&
+       select(&p2) == 11 &&
+       select(&p3) == 21 { 42 } else { 0 }
+}

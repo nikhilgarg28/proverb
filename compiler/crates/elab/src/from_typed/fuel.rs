@@ -36,8 +36,8 @@ use proverb_core::layered::LayeredVec;
 use proverb_core::proof_kernel::Inductive;
 use proverb_store::terms::Store;
 
+use super::binding;
 use super::holes::map_free;
-use super::search::abstract_var;
 
 /// A logic fn lowered to fuel recursion, over its binders.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -92,21 +92,21 @@ fn eq1(ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
     c::tree::eq(ty, a, b)
 }
 
-fn close(x: &str, t: &c::TmTree) -> c::TmTree {
-    abstract_var(t, x, 0).expect("a term over named variables abstracts")
+fn close(x: &str, t: c::TmTree) -> c::TmTree {
+    binding::var(t, x).expect("a term over named variables abstracts")
 }
 
 fn lam(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Lam {
         domain: Box::new(domain),
-        body: Box::new(close(x, &body)),
+        body: Box::new(close(x, body)),
     }
 }
 
 fn pi(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
     c::TmTree::Pi {
         domain: Box::new(domain),
-        body: Box::new(close(x, &body)),
+        body: Box::new(close(x, body)),
     }
 }
 
@@ -211,9 +211,7 @@ pub fn rec_domain(shape: &Fuel) -> c::TmTree {
     let names = Names(Cell::new(0));
     let xs = names.many("x", shape.domains.len());
     let t = shape.rec_ty(&names, &xs);
-    xs.iter().rev().enumerate().fold(t, |t, (i, x)| {
-        abstract_var(&t, x, i as u32).expect("a term over named variables abstracts")
-    })
+    binding::under(t, &xs).expect("a term over named variables abstracts")
 }
 
 /// `fun ys (_: m(ys) < m(args)) => f ys`: the fn as its own recursion at
@@ -718,7 +716,7 @@ impl Cong<'_> {
     fn lowered(&mut self, t: &c::TmTree) -> Result<proverb_core::proof_kernel::Term, Refused> {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
         let t = c::tree::id(self.st, t);
-        lower_under(self.st, &names, t).map_err(|_| "a term the kernel does not represent")
+        lower_under(self.st, &names, t).map_err(|_| "a term the proof checker does not represent")
     }
 
     fn domains(&mut self) -> Result<Vec<proverb_core::proof_kernel::Term>, Refused> {
@@ -728,7 +726,7 @@ impl Cong<'_> {
             let d = c::tree::id(self.st, d);
             out.push(
                 lower_under(self.st, &names[..i], d)
-                    .map_err(|_| "a binder the kernel does not represent")?,
+                    .map_err(|_| "a binder the proof checker does not represent")?,
             );
         }
         Ok(out)
@@ -751,7 +749,7 @@ impl Cong<'_> {
         let t = self.lowered(&with_rec(t, &self.r1))?;
         let ty = self
             .kernel
-            .with_env(self.st, |env| env.infer_in_context(&doms, &t))
+            .infer_in_context(self.st, &doms, &t)
             .map_err(|_| "a term whose type is not inferred")?;
         Ok(self.back(&ty))
     }
@@ -761,7 +759,7 @@ impl Cong<'_> {
         let t = self.lowered(t)?;
         let w = self
             .kernel
-            .with_env(self.st, |env| env.whnf_in_context(&doms, &t))
+            .whnf_in_context(self.st, &doms, &t)
             .map_err(|_| "a type not reduced")?;
         Ok(self.back(&w))
     }
@@ -770,7 +768,7 @@ impl Cong<'_> {
         let doms = self.domains()?;
         let t = self.lowered(ty)?;
         self.kernel
-            .with_env(self.st, |env| env.sort_in_context(&doms, &t))
+            .sort_in_context(self.st, &doms, &t)
             .map_err(|_| "a type whose universe is not inferred")
     }
 

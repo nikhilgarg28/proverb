@@ -1,0 +1,5 @@
+//~ question: Does a copied snapshot keep the old value after the original is overwritten?
+//~ spec: types.logical.snapshot, logic.version
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); let old = n; n = 7; old }

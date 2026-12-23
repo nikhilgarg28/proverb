@@ -16,7 +16,7 @@ type Chk<T> = Result<T, CoreError>;
 fn size(t: &Ty) -> usize {
     match t {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             1 + ts.iter().map(size).sum::<usize>()
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -55,7 +55,7 @@ fn names_assoc(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => ts.iter().any(names_assoc),
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             names_assoc(ret) || params.iter().any(names_assoc)
         }
@@ -70,7 +70,7 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
             assoc_goals(t, out)
         }
-        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => {
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
@@ -192,7 +192,7 @@ pub(super) type Held = HashMap<String, Vec<bool>>;
 fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<String>) {
     match t {
         Ty::Param { name } => ps.push(name.clone()),
-        Ty::Tuple { elems } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
         Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
         Ty::Named { name, args, .. } => {
             let Some(hs) = held.get(name.as_str()) else {
@@ -334,7 +334,7 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
         edges.push(out);
         k += 1;
     }
-    let looping = on_cycle(&edges);
+    let looping = proverb_work::graph::on_cycle(&edges);
     match decls.iter().enumerate().find(|(i, _)| looping[*i]) {
         Some((_, (n, _, _))) => Err(CoreError::new(
             Rule::TypesDeclFinite,
@@ -345,64 +345,6 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
     }
 }
 
-/// Which nodes lie on a cycle: in a strongly connected component of more
-/// than one node, or with an edge to themselves (Tarjan, iterative).
-fn on_cycle(edges: &[Vec<usize>]) -> Vec<bool> {
-    const NONE: usize = usize::MAX;
-    let n = edges.len();
-    let (mut index, mut low) = (vec![NONE; n], vec![0; n]);
-    let (mut on_stack, mut stack) = (vec![false; n], Vec::new());
-    let mut out = vec![false; n];
-    let mut next = 0;
-    for root in 0..n {
-        if index[root] != NONE {
-            continue;
-        }
-        let mut frames = vec![(root, 0)];
-        index[root] = next;
-        low[root] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root] = true;
-        while let Some(&mut (v, ref mut k)) = frames.last_mut() {
-            if let Some(&w) = edges[v].get(*k) {
-                *k += 1;
-                out[v] |= w == v;
-                if index[w] == NONE {
-                    index[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    frames.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
-                }
-                continue;
-            }
-            frames.pop();
-            if let Some(&(u, _)) = frames.last() {
-                low[u] = low[u].min(low[v]);
-            }
-            if low[v] == index[v] {
-                let mut component = Vec::new();
-                loop {
-                    let w = stack.pop().expect("v is on the stack");
-                    on_stack[w] = false;
-                    component.push(w);
-                    if w == v {
-                        break;
-                    }
-                }
-                if component.len() > 1 {
-                    component.into_iter().for_each(|w| out[w] = true);
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,7 +352,7 @@ mod tests {
 
     fn program(v: serde_json::Value) -> Program {
         let mut base = json!({"definitions": [], "structs": [], "enums": [], "traits": [],
-            "impls": [], "perms": [], "records": [], "fns": [], "trusted": [],
+            "impls": [], "fns": [],
             "erasedFns": [], "bodies": []});
         for (k, x) in v.as_object().unwrap() {
             base[k] = x.clone();

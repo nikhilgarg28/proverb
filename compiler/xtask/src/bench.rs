@@ -4,12 +4,15 @@
 //! The programs are generated, so that their size can be chosen and so that
 //! a time can be divided by a count of statements. Each function is a run of
 //! units, and each unit is a few statements of one kind the checker treats
-//! differently: heap cells, arithmetic under a test, a loop, a struct that
-//! owns a permission, a lifetime, a call that changes its argument, and a
+//! differently: array cells, arithmetic under a test, a loop, a struct that
+//! owns a linear value, a borrow, a call that changes its argument, and a
 //! `case`. Every measurement is taken in a process of its own, so that the
 //! peak memory reported belongs to that measurement alone.
 
-use proverb_core::syntax::*;
+use crate::core_input::PreludeProgram;
+use proverb_core::chapter13::{self as c, Program};
+use proverb_erase::chapter13::{Checked13, erase};
+use proverb_store::terms::Store;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,313 +61,104 @@ const SPECS: &[Spec] = &[
     },
 ];
 
-fn int() -> Ty {
-    Ty::Int(32)
-}
-fn loc(x: &str) -> Place {
-    Place::Loc(x.to_string())
-}
-fn copy(x: &str) -> Operand {
-    Operand::Copy(loc(x))
-}
-fn mv(x: &str) -> Operand {
-    Operand::Move(loc(x))
-}
-fn var(x: &str, t: Ty) -> Stmt {
-    Stmt::Var(x.to_string(), t)
-}
-fn set(x: &str, r: RVal) -> Stmt {
-    Stmt::Assign(loc(x), r)
-}
-fn end(x: &str) -> Stmt {
-    Stmt::End(x.to_string())
-}
-fn call(f: &str, args: Vec<Arg>, largs: Vec<LArg>, binds: &[&str]) -> RVal {
-    RVal::Call(
-        f.to_string(),
-        args,
-        largs,
-        binds.iter().map(|b| b.to_string()).collect(),
-    )
-}
-fn eq(a: Term, b: Term) -> Term {
-    Term::App(
-        Box::new(Term::App(
-            Box::new(Term::Const("eq".to_string())),
-            Box::new(a),
-        )),
-        Box::new(b),
-    )
-}
+// Generate valid source templates outside the timed section. Each workload
+// is checked before replication, and the measured checker independently
+// verifies every copy. No trusted benchmark primitives or backend stubs.
+const BASE: &str = r#"
+#[derive(!Discard)]
+struct Ticket { value: u32 }
+#[derive(!Discard)]
+enum Response { Accepted, Returned(Ticket) }
+fn redeem(t: Ticket) -> u32 { let Ticket { value } = t; value }
+fn fail(t: Ticket) -> Response { Response::Returned(t) }
+fn opaque(x: u32) -> u32 { x }
+fn reset(x: &mut u32) gives(@(final!(x) === 7)) { x = 7; }
+"#;
 
-/// One unit of kind `kind`, with every name it declares ending in `n`.
-fn unit(kind: usize, n: usize, scoped: bool, out: &mut Vec<Stmt>) {
-    let x = |s: &str| format!("{s}{n}");
-    let c = (n % 50) as u64 + 1;
-    let mut ends: Vec<String> = Vec::new();
-    match kind {
-        // allocate, write, read, prove what was read, take, free
-        0 => {
-            let (p, r, v, w, q) = (x("p"), x("r"), x("v"), x("w"), x("q"));
-            let (u, pt, u2) = (x("u"), x("pt"), x("uu"));
-            out.push(var(&p, Ty::Ptr(Box::new(int()))));
-            out.push(set(&p, call("alloc", vec![], vec![], &[&u])));
-            out.push(var(&r, Ty::Unit));
-            out.push(set(
-                &r,
-                call(
-                    "init",
-                    vec![Arg::Val(copy(&p)), Arg::Val(Operand::Nat(c))],
-                    vec![LArg::Own(u.clone())],
-                    &[&pt],
-                ),
-            ));
-            out.push(var(&v, int()));
-            out.push(set(
-                &v,
-                call(
-                    "read",
-                    vec![Arg::Val(copy(&p))],
-                    vec![LArg::Shr(pt.clone())],
-                    &[],
-                ),
-            ));
-            out.push(Stmt::Prove(eq(Term::Var(v.clone()), Term::Nat(c))));
-            out.push(var(&w, int()));
-            out.push(set(
-                &w,
-                call(
-                    "take",
-                    vec![Arg::Val(copy(&p))],
-                    vec![LArg::Own(pt)],
-                    &[&u2],
-                ),
-            ));
-            out.push(var(&q, Ty::Unit));
-            out.push(set(
-                &q,
-                call("free", vec![Arg::Val(copy(&p))], vec![LArg::Own(u2)], &[]),
-            ));
-            ends.extend([p, r, v, w, q]);
-        }
-        // a division that a test makes safe
-        1 => {
-            let (a, t, d) = (x("a"), x("t"), x("d"));
-            out.push(var(&a, int()));
-            out.push(set(
-                &a,
-                call("opaque", vec![Arg::Val(Operand::Nat(c))], vec![], &[]),
-            ));
-            out.push(var(&t, Ty::Bool));
-            out.push(set(
-                &t,
-                RVal::Prim("lt".to_string(), Operand::Nat(0), copy(&a)),
-            ));
-            out.push(Stmt::Ite(
-                copy(&t),
-                Box::new(Stmt::Block(vec![
-                    var(&d, int()),
-                    set(
-                        &d,
-                        RVal::Prim("div".to_string(), Operand::Nat(100), copy(&a)),
-                    ),
-                    end(&d),
-                ])),
-                Box::new(Stmt::Skip),
-            ));
-            ends.extend([a, t]);
-        }
-        // a counting loop
-        2 => {
-            let (i, cnd, j, l) = (x("i"), x("c"), x("j"), x("L"));
-            out.push(var(&i, int()));
-            out.push(set(&i, RVal::Use(Operand::Nat(0))));
-            out.push(Stmt::Loop(
-                l.clone(),
-                Box::new(Stmt::Block(vec![
-                    var(&cnd, Ty::Bool),
-                    set(
-                        &cnd,
-                        RVal::Prim("lt".to_string(), copy(&i), Operand::Nat(3)),
-                    ),
-                    Stmt::Ite(
-                        copy(&cnd),
-                        Box::new(end(&cnd)),
-                        Box::new(Stmt::Block(vec![end(&cnd), Stmt::Brk(l.clone())])),
-                    ),
-                    var(&j, int()),
-                    set(&j, RVal::Prim("add".to_string(), mv(&i), Operand::Nat(1))),
-                    set(&i, RVal::Use(mv(&j))),
-                    end(&j),
-                    Stmt::Cont(l),
-                ])),
-            ));
-            ends.push(i);
-        }
-        // a struct that owns its cell: made, then taken apart
-        3 => {
-            let (b, w) = (x("b"), x("w"));
-            out.push(var(&b, Ty::Named("Box".to_string())));
-            out.push(set(&b, call("make", vec![], vec![], &[])));
-            out.push(var(&w, int()));
-            out.push(set(
-                &w,
-                call("destroy", vec![Arg::Val(mv(&b))], vec![], &[]),
-            ));
-            ends.extend([w, b]);
-        }
-        // a lifetime: lend, read through the reference, end
-        4 => {
-            let (y, r, a, v) = (x("y"), x("r"), x("a"), x("v"));
-            out.push(var(&y, int()));
-            out.push(set(&y, RVal::Use(Operand::Nat(c))));
-            out.push(Stmt::Lend(r.clone(), y.clone(), a.clone(), false));
-            out.push(var(&v, int()));
-            out.push(set(
-                &v,
-                call(
-                    "get",
-                    vec![Arg::Val(copy(&r))],
-                    vec![LArg::Shr(a.clone())],
-                    &[],
-                ),
-            ));
-            out.push(Stmt::Unlend(y.clone(), a));
-            ends.extend([v, r, y]);
-        }
-        // a call that changes its argument, and a proof of what it did
-        5 => {
-            let (a, r) = (x("a"), x("r"));
-            out.push(var(&a, int()));
-            out.push(set(&a, RVal::Use(Operand::Nat(c))));
-            out.push(var(&r, Ty::Unit));
-            out.push(set(&r, call("bump", vec![Arg::Mut(loc(&a))], vec![], &[])));
-            out.push(Stmt::Prove(eq(Term::Var(a.clone()), Term::Nat(c + 1))));
-            ends.extend([r, a]);
-        }
-        // a case whose arm must deal with a linear payload
-        _ => {
-            let (t, e, t2, r) = (x("t"), x("e"), x("s"), x("r"));
-            out.push(var(&t, Ty::Named("Ticket".to_string())));
-            out.push(set(&t, call("mint", vec![], vec![], &[])));
-            out.push(var(&e, Ty::Named("Res".to_string())));
-            out.push(set(&e, call("fail", vec![Arg::Val(mv(&t))], vec![], &[])));
-            out.push(Stmt::CaseE(
-                mv(&e),
-                vec![
-                    Arm {
-                        variant: "Ok".to_string(),
-                        binds: vec![],
-                        body: Stmt::Skip,
-                    },
-                    Arm {
-                        variant: "Err".to_string(),
-                        binds: vec![t2.clone()],
-                        body: Stmt::Block(vec![
-                            var(&r, Ty::Unit),
-                            set(&r, call("redeem", vec![Arg::Val(mv(&t2))], vec![], &[])),
-                            end(&r),
-                            end(&t2),
-                        ]),
-                    },
-                ],
-            ));
-            ends.extend([e, t]);
-        }
-    }
-    if scoped {
-        out.extend(ends.iter().map(|x| end(x)));
-    }
-}
+const UNITS: &[&str] = &[
+    "let mut cell_@ = [x]; cell_@[0] = 3; x = cell_@[0]; prove!(x === 3);",
+    "let d_@ = opaque(x); if 0u32 < d_@ { x = 100u32 / d_@; }",
+    "let mut i_@ = 0u32; while i_@ < 3 { i_@ += 1; } x = i_@;",
+    "let t_@ = Ticket { value: x }; x = redeem(t_@);",
+    "let seen_@ = { let reference = &x; opaque(reference) }; x = seen_@;",
+    "reset(&mut x); prove!(x === 7);",
+    "let reply_@ = fail(Ticket { value: x }); match reply_@ { Response::Accepted => {}, Response::Returned(t) => { x = redeem(t); } }",
+];
 
-const KINDS: usize = 7;
-
-fn generate(spec: &Spec) -> Program {
-    let mut prog: Program = serde_json::from_str(include_str!("bench_base.json"))
-        .expect("bench_base.json is a program");
-    for f in 0..spec.fns {
-        let mut body = Vec::new();
+fn source_program(functions: usize, spec: &Spec) -> String {
+    use std::fmt::Write;
+    let mut src = BASE.to_owned();
+    for f in 0..functions {
+        writeln!(
+            src,
+            "pub extern fn bench_function_{f}(mut x: u32) -> u32 {{"
+        )
+        .unwrap();
         for u in 0..spec.units {
-            unit((f + u) % KINDS, u, spec.scoped, &mut body);
+            let unit = UNITS[(f + u) % UNITS.len()].replace('@', &u.to_string());
+            if spec.scoped {
+                writeln!(src, "{{ {unit} }}").unwrap();
+            } else {
+                writeln!(src, "{unit}").unwrap();
+            }
         }
-        body.push(Stmt::Ret(mv("x"), vec![]));
-        prog.fns.push(FnDecl {
-            trusted: None,
-            intrinsic: None,
-            permission_step: false,
-            deed_contract: None,
-            lresults: Vec::new(),
-            ret_mode: proverb_core::Mode::Val,
-            typed_postcondition: None,
-            linkage: proverb_core::Linkage::Internal,
-            name: format!("f{f}"),
-            params: vec![Param {
-                name: "x".to_string(),
-                mode: Mode::Val,
-                ty: int(),
-            }],
-            lparams: vec![],
-            needs: vec![],
-            needs_p: vec![],
-            ret: int(),
-            gives: vec![],
-            gives_p: vec![],
-            body: Some(Stmt::Block(body)),
-        });
+        src.push_str("x\n}\n");
     }
-    prog
+    src
 }
 
-/// The same workloads, with public scalar roots so C compilation must retain
-/// each generated function rather than discard an unused translation unit.
-pub(super) fn backend_program(functions: usize, units: usize) -> Program {
-    let mut p = generate(&Spec {
+fn generate(spec: &Spec) -> PreludeProgram {
+    let templates = spec.fns.min(UNITS.len());
+    let text = source_program(templates, spec);
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    // The workload uses no std functions. Include only its own declarations
+    // over the prelude so every sample measures the requested workload.
+    let (mut st, mut p) = measured_elab(&resolved, checked, 1)
+        .unwrap_or_else(|why| panic!("benchmark elaboration: {why}"));
+    proverb_elab::from_typed::fill_holes(&mut st, &mut p).expect("benchmark proofs");
+    let name = |i| format!("example::bench_function_{i}");
+    // No template calls a generated root, so changing the binder suffices.
+    let originals: Vec<_> = (0..templates)
+        .map(|i| {
+            let n = name(i);
+            let sig = p.fns.iter().find(|(x, _)| x == &n).unwrap().1.clone();
+            let body = p.bodies.iter().find(|(x, _)| x == &n).unwrap().1.clone();
+            (sig, body)
+        })
+        .collect();
+    for i in templates..spec.fns {
+        let (sig, body) = &originals[i % templates];
+        p.fns.push((name(i), sig.clone()));
+        p.bodies.push((name(i), body.clone()));
+    }
+    PreludeProgram::new(st, p)
+}
+
+pub(super) fn backend_program(functions: usize, units: usize) -> PreludeProgram {
+    generate(&Spec {
         name: "backend",
         fns: functions,
         units,
         scoped: true,
-    });
-    let base = p.fns.len() - functions;
-    for (i, f) in p.fns[base..].iter_mut().enumerate() {
-        f.linkage = proverb_core::Linkage::Export(format!("bench_function_{i}"));
-    }
-    p
+    })
 }
 
-/// Statements, not counting blocks and `skip`.
-fn count(s: &Stmt) -> usize {
-    match s {
-        Stmt::Skip => 0,
-        Stmt::Block(ss) => ss.iter().map(count).sum(),
-        Stmt::Ite(_, t, e) => 1 + count(t) + count(e),
-        Stmt::CaseE(_, arms) => 1 + arms.iter().map(|a| count(&a.body)).sum::<usize>(),
-        Stmt::Loop(_, b) => 1 + count(b),
-        _ => 1,
-    }
-}
-
-fn statements(p: &Program) -> usize {
-    p.fns
+fn statements(p: &PreludeProgram) -> usize {
+    p.program
+        .bodies
         .iter()
-        .filter_map(|f| f.body.as_ref())
-        .map(count)
+        .skip(c::prelude().bodies.len())
+        .map(|(_, body)| proverb_erase::chapter13::statement_count(body))
         .sum()
-}
-
-/// The checkers that can be measured: a name, and the function.
-type Checker = fn(&Program, usize) -> Result<(), String>;
-
-fn checker(name: &str) -> Option<Checker> {
-    match name {
-        "interned" => Some(proverb_core::check_program_on),
-        _ => None,
-    }
 }
 
 /// The configurations measured for each program: checker, threads (0 = all).
 const CONFIGS: &[(&str, usize)] = &[
-    ("interned", 1),
-    ("interned", 0),
+    ("chapter13", 1),
+    ("chapter13", 0),
     ("erase", 1),
     ("erase", 0),
     ("backend-prepare", 1),
@@ -388,8 +182,10 @@ fn peak_rss_kb() -> u64 {
 /// The call that is measured. It has a name of its own so that an
 /// instruction count can be taken of it alone.
 #[inline(never)]
-fn measured(run: Checker, prog: &Program, threads: usize) -> Result<(), String> {
-    run(prog, threads)
+fn measured(prog: &PreludeProgram, threads: usize) -> Result<(), String> {
+    Checked13::verifying_parallel(&mut prog.store(), &prog.program, None, threads)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// One measurement, in this process: read and parse the file once, check it
@@ -415,8 +211,8 @@ pub fn one(args: &[String]) -> bool {
     if which == "imports" {
         return one_imports(Path::new(file), threads, runs);
     }
-    if which == "elab" {
-        return one_elab(Path::new(file), threads, runs);
+    if matches!(which.as_str(), "elab" | "fill") {
+        return one_elab(Path::new(file), threads, runs, which == "fill");
     }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
@@ -425,12 +221,12 @@ pub fn one(args: &[String]) -> bool {
     if matches!(which.as_str(), "erase" | "backend-c" | "backend-prepare") {
         return one_runtime(&text, which, threads, runs);
     }
-    let Some(run) = checker(which) else {
+    if which != "chapter13" {
         eprintln!("error: no checker named {which}");
         return false;
     };
     let t0 = Instant::now();
-    let prog: Program = match serde_json::from_str(&text) {
+    let prog = match PreludeProgram::parse(&text) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {file}: {e}");
@@ -443,7 +239,7 @@ pub fn one(args: &[String]) -> bool {
     let mut verdict = Ok(());
     for _ in 0..runs {
         let t = Instant::now();
-        verdict = measured(run, &prog, threads);
+        verdict = measured(&prog, threads);
         best = best.min(t.elapsed().as_secs_f64());
         if started.elapsed().as_secs_f64() > 1.0 {
             break;
@@ -465,10 +261,11 @@ pub fn one(args: &[String]) -> bool {
 /// allocation, but excluding JSON serialization and a C compiler invocation.
 fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
     let start = Instant::now();
-    let p: Program = serde_json::from_str(text).expect("generated core is JSON");
+    let p = PreludeProgram::parse(text).expect("generated core is JSON");
+    let mut st = p.store();
     let parse_ms = start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
-    let checked = match proverb_erase::Checked::new(&p) {
+    let checked = match Checked13::new(&mut st, &p.program) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
@@ -477,7 +274,7 @@ fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
     };
     let prepare_ms = start.elapsed().as_secs_f64() * 1000.0;
     let ir = if which != "erase" {
-        match proverb_erase::erase(&checked, 1) {
+        match erase(&checked, proverb_target::Target::LITTLE_64, 1) {
             Ok(p) => Some(p),
             Err(e) => {
                 eprintln!("error: {e}");
@@ -526,7 +323,7 @@ fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
             best = best.min(start.elapsed().as_secs_f64());
             std::hint::black_box(out);
         } else {
-            let out = match proverb_erase::erase(&checked, threads) {
+            let out = match erase(&checked, proverb_target::Target::LITTLE_64, threads) {
                 Ok(out) => out,
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -588,10 +385,21 @@ fn measured_resolve(
     proverb_resolve::resolve_parsed(sources, parsed, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if !path.is_dir() {
+        return proverb_resolve::PackageSource::read_file(path);
+    }
+    if path.join("sources.txt").try_exists()? {
+        crate::fixture::read(path)
+    } else {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    }
+}
+
 /// One measurement of name resolution on the package in `dir`. Parsing is
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -825,7 +633,7 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// One measurement of type checking on the package in `dir`. Parsing and
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -859,51 +667,90 @@ fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
     true
 }
 
-/// Elaboration's measured call; see `measured`.
+/// Use valid source for elaboration. The mixed litmus package includes
+/// deliberate errors and would only measure time to first rejection.
+fn elab_package(dir: &Path, functions: usize) -> (PathBuf, usize, usize) {
+    let text = source_program(functions, &SPECS[1]);
+    let path = dir.join(format!("elaboration-{functions}"));
+    fs::create_dir_all(&path).expect("target/bench is writable");
+    fs::write(path.join("main.prvb"), &text).expect("benchmark source");
+    (path, text.lines().count(), 1)
+}
+
 #[inline(never)]
 fn measured_elab(
     resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
+    checked: proverb_types::Checked,
     threads: usize,
-) -> proverb_elab::Elaborated {
-    proverb_elab::elaborate(resolved, checked, threads)
+) -> Result<(Store, Program), String> {
+    let mut st = c::new_store();
+    proverb_elab::from_source::chapter13_program_parallel(
+        &mut st,
+        resolved,
+        checked,
+        &proverb_elab::from_typed::Env::empty(64),
+        c::prelude(),
+        threads.into(),
+        None,
+    )
+    .map(|(p, _)| (st, p))
+    .map_err(|e| e.why)
 }
 
-/// One measurement of elaboration on the package in `dir`. The stages
-/// before it are run once, before, and are not measured.
-fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
-        // every package is resolved against the standard library
-        Ok(s) => proverb_resolve::with_std(vec![s]),
+// Gate the work between elaboration and checking an already filled program.
+// The driver uses the same filling path for fresh bodies.
+#[inline(never)]
+fn measured_fill(st: &mut Store, p: &mut Program, threads: usize) -> Result<(), String> {
+    c::check::check_and_fill(st, p, &proverb_elab::from_typed::FactSearch, None, threads)
+        .map_err(|e| e.to_string())
+}
+
+fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
+    let source = match benchmark_source(dir) {
+        Ok(source) => source,
         Err(e) => {
-            eprintln!("error: {}: {e}", dir.display());
+            eprintln!("error: {e}");
             return false;
         }
     };
+    // Resolve language names such as Discard just as generate() does.
+    // Only the package's own typed declarations enter measured_elab.
+    let sources = proverb_resolve::with_std(vec![source]);
     let parsed = proverb_resolve::parse_all(&sources, threads);
     let resolved = proverb_resolve::resolve_parsed(sources, parsed, threads);
-    let checked = proverb_types::check_with_locals(&resolved, threads);
-    let started = Instant::now();
     let mut best = f64::MAX;
-    let mut left_out = 0;
     for _ in 0..runs {
-        let t = Instant::now();
-        let elaborated = measured_elab(&resolved, &checked, threads);
-        best = best.min(t.elapsed().as_secs_f64());
-        left_out = elaborated.diags.len();
-        if started.elapsed().as_secs_f64() > 1.0 {
+        // The pipeline consumes its typed input. Recreate it outside
+        // both the timer and the callgrind collection interval.
+        let checked = proverb_types::check_with_locals(&resolved, threads);
+        if resolved.errors() != 0 || checked.errors() != 0 {
+            eprintln!("{}{}", resolved.render(), checked.render(&resolved));
+            return false;
+        }
+        let mut start = Instant::now();
+        let (mut st, mut program) = match measured_elab(&resolved, checked, threads) {
+            Ok(input) => input,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        };
+        if fill {
+            start = Instant::now();
+            if let Err(e) = measured_fill(&mut st, &mut program, threads) {
+                eprintln!("error: {e}");
+                return false;
+            }
+        }
+        best = best.min(start.elapsed().as_secs_f64());
+        if best >= 1.0 {
             break;
         }
     }
-    let out = json!({
-        "parse_ms": 0.0,
-        "check_ms": best * 1e3,
-        "rss_kb": peak_rss_kb(),
-        // most litmus programs are outside what elaboration covers yet
-        "accepted": true,
-        "errors": left_out,
-    });
-    println!("{out}");
+    println!(
+        "{}",
+        json!({"parse_ms":0.0, "check_ms":best*1e3, "rss_kb":peak_rss_kb(), "accepted":true, "errors":0})
+    );
     true
 }
 
@@ -913,31 +760,39 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     let out = dir.join("package");
     let _ = fs::remove_dir_all(&out);
     let litmus = root.join("litmus");
-    let (mut lines, mut files) = (0, 0);
+    let mut lines = 0;
+    let mut files = Vec::new();
     for copy in 0..copies {
         for path in crate::repo::files(&litmus, "prvb") {
             let rel = path.strip_prefix(&litmus).unwrap_or(&path);
-            // a directory is a module, so its name is one a module can have
+            // Use valid module names even when the test filename contains punctuation.
             let module: Vec<String> = rel
                 .with_extension("")
                 .iter()
                 .map(|p| p.to_string_lossy().replace(['-', '.'], "_"))
                 .collect();
-            let at = out.join(format!("c{copy}")).join(module.join("/"));
+            let relative = format!("c{copy}/{}", module.join("/"));
+            let at = out.join(&relative);
             let _ = fs::create_dir_all(&at);
             let text = fs::read_to_string(&path).unwrap_or_default();
             lines += text.lines().count();
-            files += 1;
+            files.push(format!(
+                "{} {relative}/main.prvb",
+                relative.replace('/', "::")
+            ));
             fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
         }
     }
-    (out, lines, files)
+    files.sort();
+    fs::write(out.join("sources.txt"), files.join("\n")).expect("benchmark file list");
+    (out, lines, files.len())
 }
 
 /// Measure name resolution and type checking on one package, print their
 /// lines of the table, and give the entries for the log.
 fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
-    let (package, lines, files) = package(root, dir, 200);
+    let mixed = package(root, dir, 200);
+    let valid = elab_package(dir, SPECS[1].fns);
     let mut entries = Vec::new();
     for (stage, threads) in [
         ("resolve", 1),
@@ -946,10 +801,17 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
         ("types", 0),
         ("elab", 1),
         ("elab", 0),
+        ("fill", 1),
+        ("fill", 0),
     ] {
+        let &(ref package, lines, files) = if matches!(stage, "elab" | "fill") {
+            &valid
+        } else {
+            &mixed
+        };
         let out = Command::new(exe)
             .arg("bench-one")
-            .arg(&package)
+            .arg(package)
             .args([stage, &threads.to_string()])
             .output()
             .ok()?;
@@ -979,7 +841,7 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "lines_per_s": rate.round(),
             "rss_kb": m["rss_kb"],
             "instructions": (threads == 1)
-                .then(|| instructions(exe, dir, &package, stage))
+                .then(|| instructions(exe, dir, package, stage))
                 .flatten(),
         }));
     }
@@ -1070,7 +932,12 @@ fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64>
             "--callgrind-out-file={}",
             dir.join("callgrind.out").display()
         ))
-        .arg("--toggle-collect=*bench*measured*")
+        // Filling prepares its input with measured_elab outside the timer.
+        .arg(if which == "fill" {
+            "--toggle-collect=*bench*measured_fill*"
+        } else {
+            "--toggle-collect=*bench*measured*"
+        })
         .arg(exe)
         .arg("bench-one")
         .arg(file)
@@ -1160,7 +1027,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
         }
         let prog = generate(spec);
         let stmts = statements(&prog);
-        let text = serde_json::to_string(&prog).expect("a program serializes");
+        let text = prog.json();
         let file: PathBuf = dir.join(format!("{}.json", spec.name));
         fs::write(&file, &text).expect("target/bench is writable");
         for (which, threads) in CONFIGS {
@@ -1205,7 +1072,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 m["rss_kb"].as_f64().unwrap_or(0.0) / 1024.0
             );
             // counted for the compiler's checker on one thread
-            let instrs = (*which == "interned" && *threads == 1)
+            let instrs = (*which == "chapter13" && *threads == 1)
                 .then(|| instructions(&exe, &dir, &file, which))
                 .flatten();
             results.push(json!({
@@ -1213,7 +1080,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 "prepare_ms": m["prepare_ms"],
                 "output_bytes": m["output_bytes"],
                 "instructions": instrs,
-                "program": spec.name,
+                "program": spec.name, "workload": "chapter13",
                 "fns": spec.fns,
                 "units": spec.units,
                 "scoped": spec.scoped,
@@ -1307,9 +1174,9 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
         .filter(|s| GATED.contains(&s.name))
         .map(|spec| {
             let file = dir.join(format!("{}.json", spec.name));
-            let text = serde_json::to_string(&generate(spec)).expect("a program serializes");
+            let text = generate(spec).json();
             fs::write(&file, text).expect("target/bench is writable");
-            (spec.name, file, "interned")
+            (spec.name, file, "chapter13")
         })
         .collect();
     let file = dir.join("source.prvb");
@@ -1317,8 +1184,11 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     files.push(("source", file, "parse"));
     let (package, _, _) = package(root, &dir, 20);
     files.push(("package", package.clone(), "resolve"));
-    files.push(("types", package.clone(), "types"));
-    files.push(("elab", package, "elab"));
+    files.push(("types", package, "types"));
+    files.push(("elab", elab_package(&dir, SPECS[1].fns).0, "elab"));
+    // Count one complete rotation of the templates. Proof search on
+    // 1,000 functions under Callgrind would dominate the entire gate.
+    files.push(("fill", elab_package(&dir, UNITS.len()).0, "fill"));
     let Some(here): Option<Vec<u64>> = files
         .iter()
         .map(|(_, f, which)| instructions(&exe, &dir, f, which))
@@ -1388,4 +1258,67 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
         );
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_benchmark_reads_every_generated_module() {
+        let dir = std::env::temp_dir().join(format!("proverb-mixed-bench-{}", std::process::id()));
+        fs::create_dir_all(dir.join("litmus/topic")).unwrap();
+        fs::write(
+            dir.join("litmus/topic/case.accept.prvb"),
+            "pub fn same() {}",
+        )
+        .unwrap();
+        let (input, _, count) = package(&dir, &dir, 2);
+        assert_eq!(count, 2);
+        let source = benchmark_source(&input).unwrap();
+        assert_eq!(source.files.len(), count);
+        let resolved = proverb_resolve::resolve(vec![source]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn generated_workloads_resolve_language_names_in_the_package_runner() {
+        let dir = std::env::temp_dir().join(format!("proverb-elab-bench-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("main.prvb");
+        fs::write(&path, source_program(1, &SPECS[0])).unwrap();
+        let ok = one_elab(&dir, 2, 1, false) && one_elab(&dir, 2, 1, true);
+        fs::write(&path, "fn bad(n: u32) { prove(n === 7); }").unwrap();
+        let rejects = one_elab(&dir, 1, 1, false) && !one_elab(&dir, 1, 1, true);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert!(ok && rejects);
+    }
+
+    #[test]
+    fn generated_workloads_verify_and_erase_after_serialization() {
+        for scoped in [true, false] {
+            let spec = Spec {
+                name: "test",
+                fns: 9,
+                units: 7,
+                scoped,
+            };
+            let p = generate(&spec);
+            let count = statements(&p);
+            let p = PreludeProgram::parse(&p.json()).unwrap();
+            assert_eq!(count, statements(&p));
+            let mut st = p.store();
+            let checked = Checked13::verifying_parallel(&mut st, &p.program, None, 2).unwrap();
+            let ir = erase(&checked, proverb_target::Target::LITTLE_64, 1).unwrap();
+            assert_eq!(
+                ir.functions
+                    .iter()
+                    .filter(|f| f.name.contains("bench_function_"))
+                    .count(),
+                9
+            );
+        }
+    }
 }

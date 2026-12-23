@@ -1,0 +1,11 @@
+//~ question: Is a `Remains<T>` that holds a linear part rejected when it is dropped?
+//~ spec: types.remains
+//~ rfc: 0080
+
+#[derive(Phantom, !Discard)]
+struct Token { _seal: () }
+
+struct Pair { token: Token, n: u32 }
+
+fn forget(r: Remains<Pair>) { } //~ error[P0311]: never consumed
+//~ if-run: the token inside the pair is lost

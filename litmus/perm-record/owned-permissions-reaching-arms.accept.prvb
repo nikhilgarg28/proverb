@@ -1,0 +1,36 @@
+//~ question: Do owned permissions follow only the conditional arms that reach?
+//~ spec: elab.join, values.open.join
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        #[derive(!Discard)]
+        struct Saved<k: Lifetime> { permission: Alive<k> }
+        #[attr(Erase)] fn relay<k: Lifetime>(own: Alive<k>) -> Alive<k> { own }
+        #[attr(Erase)] fn inspect<k: Lifetime>(own: &Alive<k>) {}
+
+        fn early<k: Lifetime>(choose: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
+            if choose {
+                let carried = relay(own);
+                return 42;
+            }
+            inspect(&own);
+            7
+        }
+        fn terminal<k: Lifetime>(own: Alive<k>, choose: bool) -> Alive<k> {
+            if choose { let left = relay(own); left }
+            else { let right = relay(own); right }
+        }
+        fn both_continue<k: Lifetime>(choose: bool) -> u32 needs(own: Alive<k>) gives(Alive<k>) {
+            let n = if choose { inspect(&own); 42u32 } else { 7u32 };
+            n
+        }
+        fn through_block<k: Lifetime>(own: Alive<k>) -> Saved<k> {
+            let saved: Saved<k>;
+            {
+                let inner = relay(own);
+                saved = Saved { permission: inner };
+            }
+            saved
+        }
+    

@@ -3,7 +3,8 @@
   "paths": [
     "defaults::Pair"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 40,
   "tys": [
     {
@@ -16,6 +17,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "A",
@@ -50,7 +52,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "defaults"
     }
   }
 }
@@ -60,7 +63,8 @@
     "defaults::Mix",
     "defaults::Mix::mix"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 1,
   "tys": [
     {
@@ -93,11 +97,12 @@
 {
   "path": 0,
   "paths": [
-    "defaults::impl#bd8d5ef2",
+    "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953",
     "defaults::Mix",
-    "defaults::impl#bd8d5ef2::mix"
+    "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953::mix"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 72,
   "tys": [
     {
@@ -131,7 +136,8 @@
     "defaults::Mix::mix",
     "defaults::Mix"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 15,
   "tys": [
     {
@@ -214,9 +220,10 @@
 {
   "path": 0,
   "paths": [
-    "defaults::impl#bd8d5ef2::mix"
+    "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953::mix"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 83,
   "tys": [
     {
@@ -326,7 +333,8 @@
     "defaults::none",
     "std::option::Option"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 119,
   "tys": [
     {
@@ -395,9 +403,10 @@
     "defaults::second",
     "defaults::Pair",
     "defaults::Mix::mix",
-    "defaults::impl#bd8d5ef2"
+    "defaults::impl#bd8d5ef27886ead8cba677b1ba49855c281ee1429e4dcb9954e4b6149c705953"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 152,
   "tys": [
     {
@@ -543,7 +552,8 @@
     "std::option::Option",
     "defaults::none"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "defaults",
   "node": 199,
   "tys": [
     {

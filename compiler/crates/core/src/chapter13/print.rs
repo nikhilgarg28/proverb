@@ -92,7 +92,7 @@ fn t_closed(t: &TTm) -> bool {
             shape_closed(s) && values.iter().all(t_closed)
         }
         TTm::ShapeTy { s } => shape_closed(s),
-        TTm::Cases { s, t, r, arms } => {
+        TTm::Cases { s, t, r, arms, .. } => {
             shape_closed(s) && t_closed(t) && t_closed(r) && arms.iter().all(t_closed)
         }
         TTm::Model { t, r } => t_closed(t) && t_closed(r),
@@ -102,7 +102,7 @@ fn t_closed(t: &TTm) -> bool {
 
 fn shape_closed(s: &TShape) -> bool {
     match s {
-        TShape::Scalar { r#type } => t_closed(r#type),
+        TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_closed(r#type),
         TShape::Record { fields, .. }
         | TShape::Enum {
             variants: fields, ..
@@ -148,10 +148,15 @@ fn t_raw(t: &TTm) -> String {
         }
         TTm::IsBool { t, value } => format!("@({} === {value})", t_term(t)),
         TTm::ShapeTy { s } => format!("Snap({})", t_shape(s)),
-        TTm::Cases { t, r, arms, .. } => format!(
-            "cases {} : {} {{{}}}",
+        TTm::Cases { t, r, u, arms, .. } => format!(
+            "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
+            if *u == 1 {
+                String::new()
+            } else {
+                format!(" in Sort {u}")
+            },
             commas(arms.iter().map(t_term))
         ),
         TTm::Model { t, r } => format!("model {} : {}", t_atom(t), t_atom(r)),
@@ -182,7 +187,7 @@ fn t_atom(t: &TTm) -> String {
 /// A snapshot type: the term of a scalar's type, or a declaration's name.
 fn t_shape(s: &TShape) -> String {
     match s {
-        TShape::Scalar { r#type } => t_atom(r#type),
+        TShape::Scalar { r#type } | TShape::Proof { prop: r#type } => t_atom(r#type),
         TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
     }
 }
@@ -200,17 +205,6 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
     match a {
         LogicalTy::Ty { r#type } => term(st, r#type),
         LogicalTy::Snap { s } => format!("Snap({})", shape(st, s)),
-        LogicalTy::Perm { name, indices } if indices.is_empty() => name.clone(),
-        LogicalTy::Perm { name, indices } => {
-            format!("{name}({})", commas(indices.iter().map(|x| term(st, x))))
-        }
-        LogicalTy::Root { r } => match r {
-            crate::chapter13::RootPerm::Abort => "Abort",
-            crate::chapter13::RootPerm::Heap => "Heap",
-            crate::chapter13::RootPerm::Globals => "Globals",
-        }
-        .into(),
-        LogicalTy::Held { model } => format!("held {}", term(st, model)),
         LogicalTy::None => "none".into(),
         LogicalTy::Defined { r#type, value } => {
             format!("{} := {}", logical_ty(st, r#type), term(st, value))
@@ -305,8 +299,8 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         } => format!("[{}; {name}]", ty(st, elem)),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
-        Ty::Tuple { elems } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
-        Ty::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| ty(st, x)))),
+        Ty::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
+        Ty::Tuple { elems, .. } => format!("({})", commas(elems.iter().map(|x| ty(st, x)))),
         Ty::Named {
             name,
             args,
@@ -461,6 +455,14 @@ fn arg(st: &Store, a: &Arg) -> String {
         Arg::Val { o } => operand(st, o),
         Arg::Shr { p } => format!("&{}", place(st, p)),
         Arg::Mut { p } => format!("&mut {}", place(st, p)),
+        Arg::Group { ps, shape } => format!(
+            "&{}",
+            super::group_places(shape, ps.iter().map(|p| place(st, p)), |xs| format!(
+                "({})",
+                commas(xs.into_iter())
+            ))
+            .unwrap_or_else(|| "?".into())
+        ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
         Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
     }
@@ -469,11 +471,6 @@ fn arg(st: &Store, a: &Arg) -> String {
 fn larg(st: &Store, a: &LArg) -> String {
     match a {
         LArg::Term { t } => term(st, t),
-        LArg::Perm { k, mode: Mode::Val } => format!("perm {k}"),
-        LArg::Perm { k, mode: m } => format!("{}{k}", mode(*m)),
-        LArg::Place { p, exclusive } => {
-            format!("{}{}", if *exclusive { "&mut " } else { "&" }, place(st, p))
-        }
     }
 }
 
@@ -535,6 +532,7 @@ fn call(st: &Store, f: &Target, args: &[Arg], largs: &[LArg], bs: &[String], ap:
 
 pub fn rval(st: &Store, r: &RVal) -> String {
     match r {
+        RVal::Term { value } => format!("term {}", term(st, value)),
         RVal::Use { o } => operand(st, o),
         RVal::Call {
             f,
@@ -584,8 +582,8 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 logical.iter().map(|x| term(st, x)).collect()
             )
         ),
-        RVal::Tuple { elems } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
-        RVal::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
+        RVal::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
+        RVal::Tuple { elems, .. } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
         RVal::Array { elem, elems } => {
             format!(
                 "array<{}>[{}]",
@@ -594,6 +592,12 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             )
         }
         RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::Transport { o, ty: t, proofs } => format!(
+            "{} by ({}) as {}",
+            operand(st, o),
+            commas(proofs.iter().map(|x| term(st, x))),
+            ty(st, t)
+        ),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
         RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
@@ -620,14 +624,18 @@ fn any_built(st: &Store, t: &Ty, witnesses: &[Ty], logical: &[Tm]) -> String {
     )
 }
 
-/// `[x -> v, ..]`, nothing when nothing is listed.
-fn listed(xs: &[(String, String)]) -> String {
+/// `[x -> v, ..]`, with `x -> v := t` for a defined variable, nothing
+/// when nothing is listed.
+fn listed(st: &Store, xs: &[super::Listed]) -> String {
     if xs.is_empty() {
         String::new()
     } else {
         format!(
             "[{}]",
-            commas(xs.iter().map(|(x, v)| format!("{x} -> {v}")))
+            commas(xs.iter().map(|l| match &l.value {
+                None => format!("{} -> {}", l.place, l.var),
+                Some(t) => format!("{} -> {} := {}", l.place, l.var, term(st, t)),
+            }))
         )
     }
 }
@@ -670,8 +678,6 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 format!("let {x}: {} := {};", logical_ty(st, a), term(st, value)),
                 rest,
             ),
-            Stmt::Take { k, p, rest } => (format!("take {k} := {};", place(st, p)), rest),
-            Stmt::Put { p, k, rest } => (format!("put {} := {k};", place(st, p)), rest),
             Stmt::Unpack { p, rest } => (format!("unpack {};", place(st, p)), rest),
             Stmt::Destruct { p, rest } => (format!("destruct {};", place(st, p)), rest),
             Stmt::Pack { p, proofs, rest } if proofs.is_empty() => {
@@ -741,7 +747,7 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(
                     out,
                     d,
-                    &format!("join {j}{}{} = {{", listed(ls), params(st, ps)),
+                    &format!("join {j}{}{} = {{", listed(st, ls), params(st, ps)),
                 );
                 stmt(st, out, d + 1, body);
                 line(out, d, "} in");
@@ -775,8 +781,8 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                     d,
                     &format!(
                         "loop {l}{}({ps}) exit {}{} {{",
-                        listed(ls),
-                        listed(exit_listed),
+                        listed(st, ls),
+                        listed(st, exit_listed),
                         params(st, exit_params)
                     ),
                 );
@@ -823,16 +829,13 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, &format!("return places {text}"));
                 return;
             }
-            Stmt::Abort { k } => {
-                line(out, d, &format!("abort &{k}"));
-                return;
-            }
             Stmt::Absurd { t } => {
                 line(out, d, &format!("absurd {}", term(st, t)));
                 return;
             }
             Stmt::EndE { x, rest } => (format!("end {x};"), rest),
             Stmt::Clear { p, rest } => (format!("clear {};", place(st, p)), rest),
+            Stmt::Bind { x, p, rest } => (format!("bind {x} := {};", place(st, p)), rest),
             Stmt::Hold {
                 x,
                 exclusive,
@@ -865,20 +868,19 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 x,
                 key,
                 pin,
+                facts,
                 rest,
             } => (
-                format!("enter {v} := {}(&{x}) -> ({key}, {pin});", target(st, f)),
-                rest,
-            ),
-            Stmt::AnyHold {
-                x,
-                ty: t,
-                witnesses,
-                logical,
-                k,
-                rest,
-            } => (
-                format!("{x} := {}({k});", any_built(st, t, witnesses, logical)),
+                format!(
+                    "enter {v} := {}(&{x}) -> ({}) pin {};",
+                    target(st, f),
+                    std::iter::once(key)
+                        .chain(facts)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    place(st, pin)
+                ),
                 rest,
             ),
             Stmt::OpenAny {
@@ -946,21 +948,7 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
 }
 
 fn needs(st: &Store, n: &NeedsParam) -> String {
-    if n.perm {
-        let after = n
-            .after
-            .as_ref()
-            .map(|a| format!(" -> {}", logical_ty(st, a)))
-            .unwrap_or_default();
-        format!(
-            "perm {}: {}{}{after}",
-            n.name,
-            mode(n.mode),
-            logical_ty(st, &n.ty)
-        )
-    } else {
-        format!("{}: {}", n.name, logical_ty(st, &n.ty))
-    }
+    format!("{}: {}", n.name, logical_ty(st, &n.ty))
 }
 
 fn result(st: &Store, r: &FnResult) -> String {
@@ -1009,10 +997,14 @@ fn intrinsic(i: Intrinsic) -> String {
             CmpOp::Ge => "ge",
         }
         .into(),
+        Intrinsic::CharFrom => "char_from".into(),
+        Intrinsic::CharCode => "char_code".into(),
+        Intrinsic::FloatBits => "float_bits".into(),
         Intrinsic::Not => "not".into(),
         Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
         Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
         Intrinsic::Drop => "drop".into(),
+        Intrinsic::Abort => "abort".into(),
         Intrinsic::Bits { op } => match op {
             BitsOp::CountOnes => "count_ones",
             BitsOp::CountZeros => "count_zeros",
@@ -1030,6 +1022,19 @@ fn intrinsic(i: Intrinsic) -> String {
             BytesOp::FromBe => "from_be_bytes",
         }
         .into(),
+        Intrinsic::Mem { op } => match op {
+            MemOp::Load => "load",
+            MemOp::Take => "take",
+            MemOp::Store => "store",
+            MemOp::Copy => "copy",
+            MemOp::Move => "move",
+            MemOp::WriteBytes => "write_bytes",
+            MemOp::Via => "via",
+            MemOp::ViaMut => "via_mut",
+            MemOp::SizeOf => "size_of",
+            MemOp::AlignOf => "align_of",
+        }
+        .into(),
     }
 }
 
@@ -1042,7 +1047,13 @@ fn flags(s: &FnSig) -> String {
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
-        (s.scope_enter, "#[scope_enter]".into()),
+        (
+            s.scope_enter.is_some(),
+            format!(
+                "#[scope_enter({})]",
+                s.scope_enter.as_deref().unwrap_or_default()
+            ),
+        ),
         (s.scope_exit, "#[scope_exit]".into()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
@@ -1112,11 +1123,12 @@ fn drop_attr(drop: &Option<String>) -> String {
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
         drop_attr(&s.drop),
+        if s.c_abi { "#[c_abi]\n" } else { "" },
         s.name,
         generics(
             s.type_params.iter().map(|x| ty_param(st, x)).collect(),
@@ -1135,8 +1147,9 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
+        if e.linear { "#[linear]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
         drop_attr(&e.drop),
         e.name,
@@ -1172,7 +1185,24 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         &format!("interface := {};", term(st, &t.interface)),
     );
     for n in &t.assocs {
-        line(&mut out, 1, &format!("type {n};"));
+        let mut bounds = vec![];
+        if t.maybe_linear_assocs.contains(n) {
+            bounds.push("?Discard".to_string());
+        }
+        if t.copy_assocs.contains(n) {
+            bounds.push("Copy".to_string());
+        }
+        for (name, b) in &t.assoc_bounds {
+            if name == n {
+                bounds.push(bound(st, b));
+            }
+        }
+        let sep = if bounds.is_empty() { "" } else { ": " };
+        line(
+            &mut out,
+            1,
+            &format!("type {n}{sep}{};", bounds.join(" + ")),
+        );
     }
     for (m, s) in &t.members {
         for l in format!("{};", signature(st, "fn", m, s)).split('\n') {
@@ -1212,29 +1242,6 @@ fn impl_decl(st: &Store, i: &Impl) -> String {
     out
 }
 
-fn record(st: &Store, r: &PermRecord) -> String {
-    format!(
-        "{}perm record {}({}) {{ {}; {} }}\n",
-        if r.linear { "linear " } else { "" },
-        r.name,
-        commas(
-            r.indices
-                .iter()
-                .map(|(i, t)| format!("{i}: {}", term(st, t)))
-        ),
-        commas(
-            r.values
-                .iter()
-                .map(|(v, t)| format!("{v}: {}", term(st, t)))
-        ),
-        commas(
-            r.fields
-                .iter()
-                .map(|(f, a)| format!("{f}: {}", logical_ty(st, a)))
-        )
-    )
-}
-
 fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
@@ -1245,45 +1252,32 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
     )
 }
 
-/// The program's declarations, one after another with a blank line
-/// between: definitions, permission types, records, roots, structs, enums,
-/// traits, implementations, statics, trusted declarations, erased
-/// functions, then functions, each with its body when it has one and the
-/// bodies with no signature after them.
+/// Print signatures in declaration order within each group. Orphan
+/// bodies are printed last, even when the input fails admission.
 pub fn program(st: &Store, p: &Program) -> String {
-    let lookup = |n: &str| p.bodies.iter().find(|(m, _)| m == n).map(|(_, b)| b);
+    let functions = super::Functions::new(p);
+    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1);
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
-    decls.extend(
-        p.perms
-            .iter()
-            .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
-    );
-    decls.extend(p.records.iter().map(|x| record(st, x)));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
     decls.extend(p.enums.iter().map(|x| enum_decl(st, x)));
     decls.extend(p.traits.iter().map(|x| trait_decl(st, x)));
     decls.extend(p.impls.iter().map(|x| impl_decl(st, x)));
     decls.extend(p.statics.iter().map(|x| static_decl(st, x)));
     decls.extend(
-        p.trusted
-            .iter()
-            .map(|(n, s)| format!("{};\n", signature(st, "trusted fn", n, s))),
+        functions
+            .erased()
+            .map(|(n, s, b)| signature(st, "erased fn", n, s) + &body(st, b)),
     );
     decls.extend(
-        p.erased_fns
-            .iter()
-            .map(|(n, (s, b))| signature(st, "erased fn", n, s) + &body(st, b.as_ref())),
-    );
-    decls.extend(
-        p.fns
-            .iter()
-            .map(|(n, s)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+        functions
+            .ordinary()
+            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n))),
     );
     decls.extend(
         p.bodies
             .iter()
-            .filter(|(n, _)| !p.fns.iter().any(|(m, _)| m == n))
+            .filter(|(n, _)| functions.ordinary_by_name(n).is_none())
             .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
     );
     hashed(&decls.join("\n"))

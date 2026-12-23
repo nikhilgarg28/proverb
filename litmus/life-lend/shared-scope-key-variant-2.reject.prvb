@@ -1,0 +1,4 @@
+//~ question: Does a shared scope's key stay inside and its held place stay unchanged (`out =` written as `out; {` and `r }; }` written as `out = r; } } }`)?
+//~ spec: life.lend, values.alias.fixed
+
+fn bad(n: u32) { let out; { using n.lend() as r { out = r; } } } //~ error[P0234]: this value carries a scope's lifetime outside that scope

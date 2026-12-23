@@ -1,0 +1,7 @@
+//~ question: Do model forms respect place identity and scope (a program with `Value`, `bad`)?
+//~ spec: types.logical.model, logic.version
+
+// file: library/store/value.prvb
+pub struct Value { flag: bool }
+// file: library/client.prvb
+use library::store::Value; fn bad(x:Value) needs(@(model!(x).flag === true)) {} //~ error[P0204]: the field `flag` of `Value` is visible only in its file

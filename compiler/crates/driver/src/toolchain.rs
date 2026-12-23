@@ -17,6 +17,8 @@ use std::{
 
 const PLATFORM: &str = "linux/amd64";
 pub const FILE: &str = "Proverb.toolchain.toml";
+/// Where a pinned compiler sees the directory of the file that imports a header.
+pub const INCLUDE: &str = "/include";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,6 +143,21 @@ impl Toolchain {
     }
 
     pub fn gcc(&self, scratch: &Path, arguments: &[&OsStr], stage: &str) -> Result<()> {
+        let mut command = self.command(scratch, None)?;
+        command.args(arguments);
+        tool(&mut command, stage).map_err(|mut error| {
+            error.file = Some(self.path.clone());
+            error.help = format!(
+                "Toolchain `{}` requires a local Docker daemon and its pinned image. Prepare it with `docker pull --platform {PLATFORM} {}`.\n{}",
+                self.name, self.image, error.help,
+            );
+            error
+        })
+    }
+
+    /// The pinned compiler, run in `scratch` as its working directory,
+    /// with `include` (when given) readable at [`INCLUDE`].
+    pub fn command(&self, scratch: &Path, include: Option<&Path>) -> Result<Command> {
         let scratch = scratch
             .canonicalize()
             .map_err(|error| Failure::io(scratch, error))?;
@@ -183,19 +200,25 @@ impl Toolchain {
             &format!("type=bind,source={source},target=/build"),
             "--workdir",
             "/build",
-            "--entrypoint",
-            "/usr/local/bin/gcc",
-            &self.image,
         ]);
-        command.args(arguments);
-        tool(&mut command, stage).map_err(|mut error| {
-            error.file = Some(self.path.clone());
-            error.help = format!(
-                "Toolchain `{}` requires a local Docker daemon and its pinned image. Prepare it with `docker pull --platform {PLATFORM} {}`.\n{}",
-                self.name, self.image, error.help,
-            );
-            error
-        })
+        if let Some(include) = include {
+            let include = include
+                .to_str()
+                .filter(|path| !path.contains([',', '"', '\n', '\r']))
+                .ok_or_else(|| {
+                    failure(
+                        &self.path,
+                        format!("cannot mount header directory {}", include.display()),
+                        "Use a Unicode source path without commas, quotes, or line breaks.",
+                    )
+                })?;
+            command.args([
+                "--mount",
+                &format!("type=bind,source={include},target={INCLUDE},readonly"),
+            ]);
+        }
+        command.args(["--entrypoint", "/usr/local/bin/gcc", &self.image]);
+        Ok(command)
     }
 }
 

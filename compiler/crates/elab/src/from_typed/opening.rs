@@ -71,7 +71,7 @@ fn beta_head(t: c::TmTree) -> c::TmTree {
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
-fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
+pub(super) fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
     while let c::TmTree::App { f: g, a } = f {
@@ -223,5 +223,165 @@ fn matches(
         (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
         _ => p == t && unshift(p, e + arity).as_ref() == Some(p),
+    }
+}
+
+/// The kernel equation for a structural definition relates the whole
+/// function f to its recursor v. For P(g) = (g args = arm[g]), P(v)
+/// holds by reduction. Transport that proof back to P(f) so recursive
+/// calls in the exposed arm stay closed. This proof never enters search
+/// as a general equation about f.
+pub(super) fn recursive_equation(
+    def: &super::LogicDef,
+    equation: c::TmTree,
+    f: &c::TmTree,
+    args: Vec<c::TmTree>,
+    result: c::TmTree,
+    body: &c::TmTree,
+) -> Option<c::TmTree> {
+    use super::holes::shift;
+    use c::TmTree::Bound;
+    use c::tree::{app, c, eq, lam, pi};
+    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
+    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let identity = lam(goal.clone(), Bound { i: 0 });
+    let motive = lam(
+        def.ty.clone(),
+        lam(
+            apps(
+                c("Eq", &[def.level]),
+                [def.ty.clone(), f.clone(), Bound { i: 0 }],
+            ),
+            pi(at_g, shift(&goal, 3)),
+        ),
+    );
+    let back = apps(
+        c("Eq.rec", &[0, def.level]),
+        [
+            def.ty.clone(),
+            f.clone(),
+            motive,
+            identity,
+            def.value.clone(),
+            equation,
+        ],
+    );
+    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
+    Some(app(back, refl))
+}
+
+/// Evidence for a single explicit instance of a definition equation.
+/// This stays in the declaring scope. The exported type contains only
+/// the expanded right-hand side.
+#[derive(Clone)]
+pub(super) struct Opening {
+    pub call: c::TmTree,
+    pub body: c::TmTree,
+    pub proof: c::TmTree,
+}
+
+// Each occurrence of a read has a different fill slot. Within one
+// statement reads of the same local observe the same version.
+pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
+    fn normalized(t: &c::TmTree) -> c::TmTree {
+        let ids: Vec<_> = t
+            .holes()
+            .into_iter()
+            .filter_map(|(id, x)| Some((id, c::TmTree::Now { id: 0, x: x? })))
+            .collect();
+        t.fill(&ids)
+    }
+    a == b || normalized(a) == normalized(b)
+}
+
+impl Opening {
+    pub fn fold_argument(&self, expected: &c::TmTree, proof: &c::TmTree) -> Option<c::TmTree> {
+        if spine(expected)?.0 != spine(&self.call)?.0 {
+            return None;
+        }
+        // A written proof-hole records the actual proposition. Fold only
+        // that proposition. The callee's formal arguments are still names
+        // here, so Core checks the resulting call at the actual arguments.
+        let c::TmTree::LetE { ty, .. } = proof else {
+            return None;
+        };
+        self.cast(ty, &self.call, proof)
+    }
+
+    pub fn equation(&self, goal: &c::TmTree) -> Option<c::TmTree> {
+        let ("Eq", [1], args) = spine(goal)? else {
+            return None;
+        };
+        let [_, a, b] = args.as_slice() else {
+            return None;
+        };
+        (same_site(a, &self.call) && same_site(b, &self.body)).then(|| self.proof.clone())
+    }
+
+    /// A concrete law may expose f(x) === unfold!(f(x)). Through the
+    /// interface both sides are opaque. Only the exact opening folds to
+    /// reflexivity. The concrete definition and the dictionary are checked
+    /// independently, so a different law must still fail.
+    pub fn fold_equation(&self, goal: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+        self.equation(goal)?;
+        let (_, _, args) = spine(goal)?;
+        let ty = (*args.first()?).clone();
+        Some((
+            c::tree::eq(ty.clone(), self.call.clone(), self.call.clone()),
+            apps(c::tree::c("Eq.refl", &[1]), [ty, self.call.clone()]),
+        ))
+    }
+
+    /// Transport a proof across an explicitly opened proposition. The
+    /// motive is P in the forward direction and P -> original in reverse.
+    pub fn cast(&self, from: &c::TmTree, to: &c::TmTree, value: &c::TmTree) -> Option<c::TmTree> {
+        use super::holes::shift;
+        use c::TmTree::{Bound, Lam, Pi, Sort};
+        let forward = same_site(from, &self.call) && same_site(to, &self.body);
+        if !forward && !(same_site(from, &self.body) && same_site(to, &self.call)) {
+            return None;
+        }
+        let (body, minor) = if forward {
+            (Bound { i: 1 }, value.clone())
+        } else {
+            (
+                Pi {
+                    domain: Box::new(Bound { i: 1 }),
+                    body: Box::new(shift(&self.call, 3)),
+                },
+                Lam {
+                    domain: Box::new(self.call.clone()),
+                    body: Box::new(Bound { i: 0 }),
+                },
+            )
+        };
+        let universe = Sort { u: 0 };
+        let motive = Lam {
+            domain: Box::new(universe.clone()),
+            body: Box::new(Lam {
+                domain: Box::new(c::tree::eq(
+                    universe.clone(),
+                    shift(&self.call, 1),
+                    Bound { i: 0 },
+                )),
+                body: Box::new(body),
+            }),
+        };
+        let rec = apps(
+            c::tree::c("Eq.rec", &[0, 1]),
+            [
+                universe,
+                self.call.clone(),
+                motive,
+                minor,
+                self.body.clone(),
+                self.proof.clone(),
+            ],
+        );
+        Some(if forward {
+            rec
+        } else {
+            c::tree::app(rec, value.clone())
+        })
     }
 }

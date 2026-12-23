@@ -59,10 +59,11 @@ def internTm : KTm → SM UInt32
     let l ← list (← internTms values)
     mk { tag := tagVariant, a := s, b := v, c := l }
   | .shapeTy s => do mk { tag := tagShapeTy, a := ← internShape s }
-  | .cases s t R arms => do
+  | .cases s t R u arms => do
     let s ← internShape s; let t ← internTm t; let R ← internTm R
+    let U ← mk { tag := tagSort, a := ← small u }
     let arms ← internTms arms
-    let l ← list (#[R] ++ arms)
+    let l ← list (#[U, R] ++ arms)
     mk { tag := tagCases, a := s, b := t, c := l }
   | .model t R => do
     let t ← internTm t; let R ← internTm R
@@ -79,6 +80,7 @@ def internTms : KTms → SM (Array UInt32)
     pure (#[t] ++ (← internTms rest))
 def internShape : Shape → SM UInt32
   | .scalar ty => do mk { tag := tagShapeScalar, a := ← internTm ty }
+  | .proof ty => do mk { tag := tagShapeProof, a := ← internTm ty }
   | .record name fields => do
     let n ← sym name
     let l ← list (← internFields fields)
@@ -129,8 +131,8 @@ def unfoldTmF (s : Store) : Nat → Nat → Option KTm
     else if n.tag == tagShapeTy then pure (.shapeTy (← shape n.a))
     else if n.tag == tagCases then do
       match (← subs n.c) with
-      | .cons R arms => pure (.cases (← shape n.a) (← sub n.b) R arms)
-      | .nil => none
+      | .cons (.sort u) (.cons R arms) => pure (.cases (← shape n.a) (← sub n.b) R u arms)
+      | _ => none
     else if n.tag == tagModel then pure (.model (← sub n.a) (← sub n.b))
     else if n.tag == tagUnrepresented then pure (.unrepresented (← name n.a))
     else if n.tag == tagHole then pure (.hole n.a.toNat)
@@ -151,6 +153,8 @@ def unfoldShapeF (s : Store) : Nat → Nat → Option Shape
       pure (Fields.ofList ps)
     if n.tag == tagShapeScalar then
       if n.a.toNat < i then pure (.scalar (← unfoldTmF s fuel n.a.toNat)) else none
+    else if n.tag == tagShapeProof then
+      if n.a.toNat < i then pure (.proof (← unfoldTmF s fuel n.a.toNat)) else none
     else if n.tag == tagShapeRecord then pure (.record (← s.names[n.a.toNat]?) (← parts n.b))
     else if n.tag == tagShapeEnum then pure (.enum (← s.names[n.a.toNat]?) (← parts n.b))
     else none

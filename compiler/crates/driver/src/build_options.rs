@@ -22,7 +22,6 @@ Over it, the least recently used results are removed.
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
-  --loose                     read explicitly selected legacy source directories
   --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
@@ -35,8 +34,10 @@ Over it, the least recently used results are removed.
   --features <names>          enable package features (comma or space separated)
   --no-default-features       opt out of the root package's default features
   --std <directory>           replace the built-in standard library
-  --pointer-width 32|64       selected target pointer width (default: host)
-  --endian little|big          selected target byte order (default: host)
+  --target <triple>           target arch-vendor-os[-env], e.g. aarch64-unknown-linux-gnu
+                              (default: host): pointer width, byte order and C types
+  --pointer-width 32|64       selected target pointer width, with a pointer-sized C long
+  --endian little|big          selected target byte order
   --threads <N>               worker count; 0 uses available cores (default: 0)
   --executable                check the executable entry as well (`check` only)
   --types                     print local types while checking source
@@ -113,7 +114,6 @@ pub struct Options {
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
     pub default_source_path: bool,
-    pub loose: bool,
     pub manifest: Option<PathBuf>,
     pub locked: bool,
     pub offline: bool,
@@ -136,10 +136,6 @@ pub struct Options {
     /// Where default artifacts go; `target` in the working directory when unset.
     pub output_root: Option<PathBuf>,
     pub core: bool,
-    /// Compile through the chapter 13 path (typed trees, chapter 13 Core,
-    /// its erasure) instead of the old one. A developer flag until that
-    /// path covers the corpus.
-    pub chapter13: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
     pub executable_check: bool,
@@ -172,7 +168,6 @@ impl Options {
             target_given: false,
             paths: vec![],
             default_source_path: false,
-            loose: false,
             manifest: None,
             locked: false,
             offline: false,
@@ -194,7 +189,6 @@ impl Options {
             output: None,
             output_root: None,
             core: false,
-            chapter13: false,
             standard: None,
             threads: 0,
             executable_check: false,
@@ -224,13 +218,19 @@ impl Options {
                     result.offline = true;
                 }
 
+                "--target" => {
+                    result.target_given = true;
+                    result.target = proverb_target::Target::from_triple(value()?)?;
+                }
                 "--pointer-width" => {
                     result.target_given = true;
-                    result.target.pointer_width = value()?
+                    let width = value()?
                         .parse()
                         .ok()
                         .and_then(proverb_target::PointerWidth::from_bits)
                         .ok_or("--pointer-width needs 32 or 64")?;
+                    result.target.pointer_width = width;
+                    result.target.c = proverb_target::CModel::pointer_sized(width);
                 }
                 "--endian" => {
                     result.target_given = true;
@@ -304,8 +304,6 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
-                "--chapter13" => result.chapter13 = true,
-                "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
@@ -330,11 +328,11 @@ impl Options {
         if result.workspace && !result.packages.is_empty() {
             return Err("select packages with --workspace or --package".into());
         }
-        if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
-            return Err("--manifest-path cannot be combined with loose source paths".into());
+        if result.manifest.is_some() && !result.paths.is_empty() {
+            return Err("--manifest-path cannot be combined with source paths".into());
         }
         if result.toolchain.is_some() {
-            if mode == Mode::Check || result.core || result.loose || result.standard.is_some() {
+            if mode == Mode::Check || result.core || result.standard.is_some() {
                 return Err("--toolchain requires a manifest build or run with the built-in standard library".into());
             }
             if backend.is_some_and(|backend| backend != Backend::C)
@@ -345,8 +343,7 @@ impl Options {
             backend = Some(Backend::C);
         }
         if result.core
-            && (result.loose
-                || result.manifest.is_some()
+            && (result.manifest.is_some()
                 || result.locked
                 || result.offline
                 || result.workspace
@@ -365,11 +362,6 @@ impl Options {
             }
             result.paths.push(".".into());
             result.default_source_path = true;
-        }
-        if result.chapter13 && (result.core || result.types) {
-            return Err(
-                "--chapter13 compiles source and cannot be combined with --core or --types".into(),
-            );
         }
         if result.core && result.target_given {
             return Err("core input already carries target assumptions; select the target when compiling source".into());

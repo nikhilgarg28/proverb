@@ -1,0 +1,4 @@
+//~ question: Do proofs after calls fail to assume results the callee did not promise?
+//~ spec: logic.hole, fn.contract.return
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = arbitrary(x); rewrite same(x,y) => (x === y) by prove!(same(x,y) === unfold!(same(x,y))); y } //~ error[P0312]: no fact in scope proves what this needs

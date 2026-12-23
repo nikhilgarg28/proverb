@@ -1,0 +1,5 @@
+//~ question: Do explicit logical type arguments keep the instantiated value type?
+//~ spec: types.param.logical, logic.fn
+
+logic fn identity<A: Logical + Copy>(value: A) -> A { value }
+logic fn bad(n: Nat) -> Prop { identity<Prop>(n) } //~ error[P0200]: expected `Prop`, found `Nat`

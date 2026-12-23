@@ -1,0 +1,19 @@
+//~ question: Do enum arms keep unnamed call facts to themselves, and is it rejected when `prove(P());` added?
+//~ spec: logic.facts.flow, ops.match.facts
+
+
+        #[derive(Copy)] enum Choice { Left(u32), Right(u32) }
+        logic fn P()->Prop { 0 === 0 }
+        fn learn()->u32 gives(@(P())) {
+            rewrite P() => 0 === 0 by prove!(P() === unfold!(P()));
+            0
+        }
+        fn bad(x:Choice)->u32 {
+            match x {
+                Choice::Left(n) => { learn(); },
+                Choice::Right(n) => { learn(); },
+            };
+            prove(P()); //~ error[P0312]: cannot prove `(P())`
+            0
+        }
+    

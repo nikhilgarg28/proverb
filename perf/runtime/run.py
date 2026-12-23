@@ -141,11 +141,17 @@ def main():
         "commands": [], "correctness": [], "results": [],
         "sources": {str(p.relative_to(HERE)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(HERE.rglob("*")) if p.suffix in {".c", ".rs", ".prvb", ".py"} and BUILD not in p.parents},
     }
-    def build(cmd, name):
+    def build(cmd, name, *, timeout=120):
         start = time.monotonic()
-        out = command(cmd, cwd=ROOT, timeout=120)
+        out = command(cmd, cwd=ROOT, timeout=timeout)
         metadata["commands"].append({"name": name, "args": list(map(str,cmd)), "seconds": time.monotonic()-start})
         (BUILD / (name+".log")).write_text(out.stdout+out.stderr)
+    # A fresh toolchain checks and installs std on its first use. Charge
+    # that work to setup, independently of the first kernel and its limit.
+    setup = BUILD / "prepare_std.prvb"
+    setup.write_text("fn main() -> u32 { 42 }\n")
+    build([proverb, "check", setup], "prepare-std", timeout=900)
+
     harness = BUILD / "harness.o"
     build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")
     configs = ["c", "rust", "rust-checked", "proverb-dev", "proverb-release"]
@@ -192,6 +198,11 @@ def main():
         alg=job["algorithm"]
         workload = programs[alg] if alg != "overhead" else {"input": 9, "expected": [9,8,7,6], "checks": [[0,0],[1,1],[1234,1234]], "optimized_checks": []}
         checks = workload["checks"] + (workload["optimized_checks"] if job["variant"] == "optimized" else [])
+        if job["config"].startswith("proverb"):
+            # An exported function cannot abort. Check the reserved error
+            # result just beyond the domain and at the largest ABI input.
+            first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001}[alg]
+            checks += [(first_invalid, 0xffffffff), (0xffffffff, 0xffffffff)]
         for n, expected in checks:
             got=int(command(["taskset","-c",cpu,job["exe"],"--one",n],timeout=30).stdout)
             if got != expected:

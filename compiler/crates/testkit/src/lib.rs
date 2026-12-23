@@ -1,10 +1,12 @@
 //! Native execution harness for comparison with the Lean interpreter.
+pub mod archived;
+pub mod checked;
 pub mod litmus;
 mod native;
 pub mod package_fixture;
-pub use native::{run_cranelift, run_ir_native, run_llvm};
+pub use native::run_ir_native;
 use proverb_backend_c::{Binding, Options, c_function, c_type};
-use proverb_erase::{Checked, Program, Type, erase};
+use proverb_erase::{Program, Type};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -13,20 +15,6 @@ use std::time::{Duration, Instant};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 pub type Result<T> = std::result::Result<T, String>;
-
-pub fn fixtures() -> Vec<(PathBuf, proverb_core::Fixture)> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-core");
-    let mut fixtures = Vec::new();
-    for e in fs::read_dir(root).unwrap() {
-        let path = e.unwrap().path();
-        if path.extension().is_some_and(|e| e == "json") {
-            let f = proverb_core::Fixture::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
-            fixtures.push((path, f));
-        }
-    }
-    fixtures.sort_by(|a, b| a.0.cmp(&b.0));
-    fixtures
-}
 
 pub fn test_options() -> Options {
     let mut options = Options::model_memory();
@@ -84,8 +72,23 @@ fn harness(p: &Program) -> Result<String> {
         return Err("the test entry needs runtime arguments".into());
     }
     out.push_str("int main(void) {\n");
-    let call = format!("{}()", c_function(id));
-    match p.types[f.result.0] {
+    let mut call = format!("{}()", c_function(id));
+    // A struct whose runtime payload is one value is observed as that
+    // value, as Lean's run reports it.
+    let mut result = f.result;
+    if !p.zero_sized(result)
+        && let Some((path, leaf)) = p.sole_payload(result)
+    {
+        let mut ty = result;
+        for proj in path {
+            if let (Type::Struct(s), proverb_erase::Proj::Field(i)) = (&p.types[ty.0], proj) {
+                call = format!("({call}).{}", proverb_backend_c::field_name(p, *s, i));
+            }
+            ty = p.project(ty, proj).expect("a field of the struct");
+        }
+        result = leaf;
+    }
+    match p.types[result.0] {
         Type::Integer { bits: 128, signed } => {
             // Print the actual result bits. Rust formats the result afterward;
             // the C observer neither requires __int128 nor divides using the
@@ -111,6 +114,11 @@ fn harness(p: &Program) -> Result<String> {
             "  printf(\"returns %s\\n\", {call} ? \"true\" : \"false\");\n"
         )),
         Type::Unit => out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n")),
+        // No runtime payload, such as a struct of erased fields: Lean's run
+        // reports it as `()`.
+        _ if p.zero_sized(result) => {
+            out.push_str(&format!("  (void){call}; puts(\"returns ()\");\n"))
+        }
         _ => return Err("the test harness observes only scalar and unit entry results".into()),
     }
     out.push_str("  return 0;\n}\n");
@@ -200,6 +208,11 @@ pub fn run_c_with_objects(
             "-Wall",
             "-Wextra",
             "-Werror",
+            // A program may compare a value with itself (`x < x`) or with a
+            // constant outside its type's range: C warns that the result is
+            // constant, which is right and harmless.
+            "-Wno-tautological-compare",
+            "-Wno-type-limits",
             if optimized { "-O2" } else { "-O0" },
         ]);
         if sanitize {
@@ -259,7 +272,26 @@ pub fn run_c_with_objects(
 /// Compile erased runtime IR to C with the test harness around its `main`,
 /// run it, and return what the harness prints (`returns <value>`).
 pub fn run_ir_c(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
-    let mut source = proverb_backend_c::emit(ir, &test_options())?;
+    run_ir_c_with_prefix(ir, optimized, sanitize, "")
+}
+
+pub fn run_ir_c_portable(ir: &Program, optimized: bool, sanitize: bool) -> Result<String> {
+    run_ir_c_with_prefix(
+        ir,
+        optimized,
+        sanitize,
+        "#define PROVERB_FORCE_PORTABLE_INT128 1\n",
+    )
+}
+
+fn run_ir_c_with_prefix(
+    ir: &Program,
+    optimized: bool,
+    sanitize: bool,
+    prefix: &str,
+) -> Result<String> {
+    let mut source = String::from(prefix);
+    source.push_str(&proverb_backend_c::emit(ir, &test_options())?);
     source.push_str(&proverb_backend_c::namespace_types(ir, &harness(ir)?));
     let output = run_c(&source, optimized, sanitize)?;
     // The harness prints a 128-bit result's bits; read them at main's type.
@@ -284,49 +316,4 @@ pub fn run_ir_c(ir: &Program, optimized: bool, sanitize: bool) -> Result<String>
         } => Ok(format!("returns {}", bits as i128)),
         _ => Err(format!("unexpected wide result: {output}")),
     }
-}
-
-pub fn run_program(p: &proverb_core::Program, optimized: bool, sanitize: bool) -> Result<String> {
-    run_program_c(p, optimized, sanitize, false)
-}
-
-/// Compile the same generated C with its portable wide representation forced.
-pub fn run_program_portable_int128(
-    p: &proverb_core::Program,
-    optimized: bool,
-    sanitize: bool,
-) -> Result<String> {
-    run_program_c(p, optimized, sanitize, true)
-}
-
-fn run_program_c(
-    p: &proverb_core::Program,
-    optimized: bool,
-    sanitize: bool,
-    portable_int128: bool,
-) -> Result<String> {
-    proverb_core::foreign::check_test_entry(p)?;
-    let checked = Checked::new(p).map_err(|e| e.to_string())?;
-    let erased = erase(&checked, 1).map_err(|e| e.to_string())?;
-    let mut source = String::new();
-    if portable_int128 {
-        source.push_str("#define PROVERB_FORCE_PORTABLE_INT128 1\n");
-    }
-    source.push_str(&proverb_backend_c::emit(&erased, &test_options())?);
-    source.push_str(&proverb_backend_c::namespace_types(
-        &erased,
-        &harness(&erased)?,
-    ));
-    let output = run_c(&source, optimized, sanitize)?;
-    if let Some(hex) = output.strip_prefix("wide ") {
-        let bits =
-            u128::from_str_radix(hex, 16).map_err(|_| format!("invalid wide result: {output}"))?;
-        let result = p.fn_("main").unwrap();
-        return match result.ret {
-            proverb_core::Ty::Int(128) => Ok(format!("returns {bits}")),
-            proverb_core::Ty::SInt(128) => Ok(format!("returns {}", bits as i128)),
-            _ => Err(format!("unexpected wide result: {output}")),
-        };
-    }
-    Ok(output)
 }

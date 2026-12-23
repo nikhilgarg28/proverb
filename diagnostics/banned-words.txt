@@ -5,7 +5,7 @@
 #
 # word: a whole word, any case.  text: anywhere, as written.
 # rule: a rule identifier `<prefix>.<more>`.  fresh: the sigil followed by
-# a digit, as in a name the compiler invents.
+# a letter, digit or `_`, as in a name the compiler invents (`%3`, `$fact5`).
 
 # Rule identifiers: they name the specification, not the program.
 rule: core

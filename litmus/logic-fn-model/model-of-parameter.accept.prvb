@@ -1,0 +1,10 @@
+//~ question: Does a logical signature take a runtime type parameter as its model, and a Logical one directly?
+//~ spec: logic.fn.model
+//~ rfc: 0079
+
+use std::logical::ModelOf;
+
+logic fn first<T>(x: ModelOf<T>) -> ModelOf<T> { x }
+logic fn same<T: Logical + Copy>(x: T) -> T { x }
+
+fn main() {}

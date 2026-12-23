@@ -1,0 +1,4 @@
+//~ question: Is a logical body that chooses its abstract parameter type rejected?
+//~ spec: logic.fn, types.param.type
+
+logic fn bad<A: Logical + Copy>(value: A) -> A { 42 } //~ error[P0200]: expected `A`, found `{integer}`

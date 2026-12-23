@@ -1,0 +1,402 @@
+//! The item interface to Chapter 13 erasure. Requests carry their revision
+//! with them. Their identities do not. Reuse across revisions also requires
+//! validating the definition, target, specialization and other inputs.
+use super::{
+    Checked13, Cx, Instance, InstanceKey, Specialization, Table, body, c, link, unsupported,
+};
+use crate::{Function, Program, Result};
+use std::collections::HashSet;
+
+/// Shared immutable environment for a checked revision. Building this
+/// index computes specialization constraints, but lowers no instances.
+pub struct Erasure<'p> {
+    pub(super) cx: Cx<'p>,
+    policy: Specialization,
+}
+
+/// Only a root or an import from another lowered item can construct one.
+/// The type arguments may contain terms from this revision's store.
+#[derive(Clone)]
+pub struct Request<'e, 'p> {
+    plan: &'e Erasure<'p>,
+    instance: Instance,
+}
+
+pub struct LocalBody<'e, 'p> {
+    plan: &'e Erasure<'p>,
+    body: body::Lowered,
+}
+
+/// Local data slots. A witness refers to a checked bound and concrete type
+/// in this revision. Its method addresses are resolved by the collector.
+pub enum DataRef<'a> {
+    Static(&'a str),
+    Members(&'a c::Bound, &'a c::Ty),
+    Record(&'a c::Ty),
+}
+
+/// A proof-only generic does not prevent object emission. A length
+/// binder used by the ABI does: its declaration has been checked, but
+/// it has no concrete layout until a caller supplies the length.
+fn has_open_length(sig: &c::FnSig) -> bool {
+    if sig.generic.is_empty() {
+        return false;
+    }
+    let open = |ty| {
+        super::ty::any_component(ty, &|u| {
+            matches!(u, c::Ty::Array { len: c::Len::Param { name }, .. }
+                if sig.generic.iter().any(|(x, _)| x == name))
+        })
+    };
+    sig.params.iter().any(|(_, (_, t))| open(t))
+        || match &sig.ret {
+            c::FnResult::Owned { ty } => open(ty),
+            c::FnResult::Places { components } => components.iter().any(|(_, t)| open(t)),
+        }
+}
+
+impl Instance {
+    pub(super) fn root(name: &str, sig: &c::FnSig) -> Option<Self> {
+        if sig.erased
+            || sig.intrinsic.is_some()
+            || !sig.type_params.is_empty()
+            || has_open_length(sig)
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            types: vec![],
+            key: InstanceKey::root(name),
+        })
+    }
+}
+
+impl<'p> Erasure<'p> {
+    pub fn new(
+        checked: &Checked13<'p>,
+        target: proverb_target::Target,
+        policy: Specialization,
+    ) -> Result<Self> {
+        Self::prepare(checked, target, policy, None).map(|(plan, _)| plan)
+    }
+
+    /// Live checking supplies changes only under an unchanged declaration
+    /// environment. Return names whose sharing constraints changed,
+    /// including unedited callers that depend on a shared callee.
+    pub(super) fn prepare(
+        checked: &Checked13<'p>,
+        target: proverb_target::Target,
+        policy: Specialization,
+        prior: Option<(
+            body::Constraints,
+            super::functions::Rows,
+            &c::check::Changes,
+        )>,
+    ) -> Result<(Self, HashSet<String>)> {
+        if checked
+            .program
+            .pointer_width
+            .is_some_and(|w| w != target.pointer_width.bits())
+        {
+            return Err(unsupported(
+                "a program checked for a different pointer width",
+            ));
+        }
+        let (prior, rows) = match prior {
+            Some((graph, rows, edits)) => (
+                Some((graph, edits)),
+                edits.declarations_reused.then_some(rows),
+            ),
+            None => (None, None),
+        };
+        let mut cx = Cx::new(checked.st, checked.program, target, rows)?;
+        let mut changed = HashSet::new();
+        if policy != Specialization::AlwaysSpecialize {
+            cx.constraints = if let Some((mut graph, edits)) = prior {
+                changed = graph.update(&cx, edits.bodies.iter().map(String::as_str));
+                graph
+            } else {
+                body::Constraints::new(&cx)
+            };
+        }
+        Ok((Self { cx, policy }, changed))
+    }
+
+    pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {
+        let sig = self.cx.signature(name)?;
+        Some(Request {
+            plan: self,
+            instance: Instance::root(name, sig)?,
+        })
+    }
+
+    /// Link named concrete roots in first-request order and discover their
+    /// transitive imports together. Repeated roots share a slot. A projection
+    /// cannot replace admission or validation of the complete target.
+    pub fn collect_roots<'a>(
+        &self,
+        names: &[&str],
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+    ) -> Result<Program> {
+        let roots = names
+            .iter()
+            .map(|name| {
+                self.root(name)
+                    .map(|r| r.instance)
+                    .ok_or_else(|| crate::Error {
+                        kind: crate::ErrorKind::Rejected,
+                        function: Some((*name).into()),
+                        message: "expected a concrete runtime function as an erasure root".into(),
+                        path: vec![],
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.project(&roots, schedule.into())
+    }
+
+    fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
+        link::link_with(
+            &self.cx,
+            link::Roots::Selected(roots),
+            schedule,
+            |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
+            |slots| slots,
+            |_, _, _| {},
+        )
+        .map(|(program, _)| program)
+    }
+
+    /// The batch consumer. This is also the full erasure validation path.
+    pub fn collect(&self, threads: usize) -> Result<Program> {
+        link::link(&self.cx, self.policy, threads, None)
+    }
+
+    /// Collect for a source artifact, including standalone C declarations.
+    pub fn collect_foreign(&self, threads: usize, foreign: &super::Foreign) -> Result<Program> {
+        link::link(&self.cx, self.policy, threads, Some(foreign))
+    }
+}
+
+impl<'e, 'p> Request<'e, 'p> {
+    /// Canonical, structured runtime identity, independent of the order
+    /// in which this instance was discovered and the spelling of IR types.
+    pub fn identity(&self) -> &InstanceKey {
+        &self.instance.key
+    }
+    /// Link this instance at slot zero with just its transitive imports.
+    /// This is a projection of a checked revision, not the batch erasure
+    /// validation gate. Consumers must still verify the resulting IR.
+    pub fn collect<'a>(&self, schedule: impl Into<c::check::BodySchedule<'a>>) -> Result<Program> {
+        self.plan
+            .project(std::slice::from_ref(&self.instance), schedule.into())
+    }
+
+    pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
+        let body = link::lower_one(&self.plan.cx, self.plan.policy, &self.instance)?;
+        Ok(LocalBody {
+            plan: self.plan,
+            body,
+        })
+    }
+}
+
+impl<'e, 'p> LocalBody<'e, 'p> {
+    /// TypeId, constructor, call and static operands index the local tables
+    /// here. The function alone is not a linked executable.
+    pub fn function(&self) -> &Function {
+        &self.body.function
+    }
+    pub fn types(&self) -> &[super::RuntimeType] {
+        &self.body.slots.types
+    }
+    pub fn callees(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
+        self.body.slots.callees.iter().map(|inst| Request {
+            plan: self.plan,
+            instance: inst.clone(),
+        })
+    }
+    pub fn data(&self) -> impl ExactSizeIterator<Item = DataRef<'_>> {
+        self.body.slots.data.iter().map(|data| match data {
+            body::Data::Static(name) => DataRef::Static(name),
+            body::Data::Table(k) => match &self.body.slots.tables[*k] {
+                (Table::Members(b), t) => DataRef::Members(b, t),
+                (Table::Record, t) => DataRef::Record(t),
+            },
+        })
+    }
+}
+
+/// Portable identity of runtime storage. A member table includes the
+/// complete bound, since two distinct obligations can have the same
+/// printed trait application. A thunk instead names the runtime method.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum DataKey {
+    Static(String),
+    Record(super::RuntimeType),
+    Members {
+        receiver: super::RuntimeType,
+        bound: Vec<u8>,
+    },
+}
+
+impl DataKey {
+    /// Stable across declaration order, dense linking and unit localization.
+    pub fn symbol(&self) -> [u8; 32] {
+        if let Self::Static(name) = self {
+            return crate::ir::source_data_symbol(name);
+        }
+        let mut hash = blake3::Hasher::new_derive_key("proverb generated data v1");
+        serde_json::to_writer(&mut hash, self).expect("portable storage identity");
+        *hash.finalize().as_bytes()
+    }
+
+    pub(super) fn members(
+        st: &proverb_store::terms::Store,
+        receiver: super::RuntimeType,
+        bound: &c::Bound,
+    ) -> Result<Self> {
+        // Use the Core tree encoding, including terms inside types. Keep
+        // the revision immutable. The batch linker compares bounds in one
+        // store directly and computes this encoding once per linked table.
+        let mut local = c::new_store();
+        let mut bound = bound.clone();
+        bound.ids(&mut c::ids::Moved::new(st, &mut local));
+        let bound = c::terms::with_store(&mut local, || serde_json::to_vec(&bound))
+            .map_err(|_| unsupported("a witness bound without a portable representation"))?;
+        Ok(Self::Members { receiver, bound })
+    }
+}
+
+/// A data relocation pinned to the same revision as its referring body.
+pub struct DataRequest<'b, 'e, 'p> {
+    plan: &'e Erasure<'p>,
+    item: DataRef<'b>,
+}
+
+pub struct LocalData<'e, 'p> {
+    plan: &'e Erasure<'p>,
+    recipe: super::data::Recipe,
+}
+
+impl<'e, 'p> LocalBody<'e, 'p> {
+    /// In the order used by static operands. A data request does not
+    /// require linking the caller or opening any method body.
+    pub fn data_requests(&self) -> impl ExactSizeIterator<Item = DataRequest<'_, 'e, 'p>> {
+        self.data().map(|item| DataRequest {
+            plan: self.plan,
+            item,
+        })
+    }
+}
+
+impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
+    pub fn reference(&self) -> &DataRef<'b> {
+        &self.item
+    }
+    pub fn identity(&self) -> Result<DataKey> {
+        let cx = &self.plan.cx;
+        match self.item {
+            DataRef::Static(name) => Ok(DataKey::Static(name.into())),
+            DataRef::Record(t) => Ok(DataKey::Record(cx.rty(t)?)),
+            DataRef::Members(bound, t) => DataKey::members(cx.st, cx.rty(t)?, bound),
+        }
+    }
+
+    pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
+        let cx = &self.plan.cx;
+        let recipe = match self.item {
+            DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
+            DataRef::Members(bound, t) => {
+                super::data::table(cx, &Table::Members(bound.clone()), t, cx.rty(t)?)?
+            }
+        };
+        Ok(LocalData {
+            plan: self.plan,
+            recipe,
+        })
+    }
+}
+
+impl<'e, 'p> LocalData<'e, 'p> {
+    pub fn initializer(&self) -> &crate::Static {
+        &self.recipe.item
+    }
+    pub fn types(&self) -> &[super::RuntimeType] {
+        &self.recipe.types
+    }
+    /// Function operands index these requests, including witness thunks
+    /// and drop routines. They can be materialized in any order.
+    pub fn imports(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
+        self.recipe.imports.iter().map(|inst| Request {
+            plan: self.plan,
+            instance: inst.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::RuntimeType;
+    use super::*;
+
+    #[test]
+    fn bound_identity_is_portable_and_includes_unprinted_indices() {
+        let key = |pad, value| {
+            let mut st = c::new_store();
+            if pad {
+                c::terms::mk::var(&mut st, "unrelated");
+            }
+            let mut bound = c::Bound::new("Trait");
+            bound.indices.push(c::terms::mk::nat(&mut st, value));
+            assert_eq!(c::print::bound(&st, &bound), "Trait");
+            DataKey::members(&st, RuntimeType::Bool, &bound).unwrap()
+        };
+        assert_eq!(key(false, 9261), key(true, 9261));
+        assert_ne!(key(false, 9261), key(false, 9262));
+        let expected = key(false, 9261);
+        assert_eq!(expected.symbol(), key(true, 9261).symbol());
+        assert_ne!(expected.symbol(), key(true, 9262).symbol());
+        assert_ne!(expected.symbol(), DataKey::Static("Trait".into()).symbol());
+        c::terms::with_ids(&mut c::new_store(), || {
+            assert_eq!(key(true, 9261), expected);
+            assert!(c::terms::as_ids());
+        });
+    }
+
+    #[test]
+    fn generated_priorities_do_not_depend_on_display_names() {
+        let plan = c::check::BodySchedule {
+            schedule: 1.into(),
+            identity: &|name| {
+                assert_eq!(name, "f");
+                Some([1; 32])
+            },
+        };
+        assert_eq!(InstanceKey::root("f").scheduling_key(plan), [1; 32]);
+        assert_eq!(
+            InstanceKey::Shared("f".into()).scheduling_key(plan),
+            [1; 32]
+        );
+        let tuple = InstanceKey::SharedTupleGlue(3);
+        let named = InstanceKey::SharedNamedGlue("tuple 3".into());
+        assert_eq!(tuple.scheduling_key(plan), tuple.symbol());
+        assert_ne!(tuple.scheduling_key(plan), named.scheduling_key(plan));
+    }
+
+    #[test]
+    fn generated_symbols_do_not_alias_source_or_display_names() {
+        let shared = InstanceKey::Shared("f".into());
+        assert_ne!(shared, InstanceKey::root("f<shared>"));
+        assert_ne!(shared.symbol(), InstanceKey::root("f<shared>").symbol());
+        assert_ne!(
+            InstanceKey::RecordDrop(None),
+            InstanceKey::root("$drop.none")
+        );
+        assert_ne!(
+            InstanceKey::SharedNamedGlue("tuple 3".into()),
+            InstanceKey::SharedTupleGlue(3)
+        );
+    }
+}

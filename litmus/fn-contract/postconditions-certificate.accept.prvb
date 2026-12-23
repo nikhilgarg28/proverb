@@ -1,0 +1,5 @@
+//~ question: Do runtime postconditions export a checked certificate of the actual body?
+//~ spec: fn.contract.return, core.sound.statement
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n }

@@ -1,7 +1,8 @@
 # Try blocks, lawful carriers and linear cleanup
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0002, 2026-12-14
 - **Blocks:** adoption and implementation of RFC 0002
 - **Rules:** `ops.try`, `ops.try.linear`, `ops.try.fact`, `ops.try.block`, `ops.try.target`, `ops.try.residual`, `ops.try.control`, `ops.try.trait`, `gen.assoc.discard`, `ops.try.laws`, `ops.try.standard`, `ops.try.cleanup`, `ops.try.join`, `elab.table`
 
@@ -19,9 +20,8 @@ proposed rules and paper examples?
 | T5: joins and scopes | Keep existing join compatibility, pinned tokens, lifetime nonescape and ordered cleanup; no rollback or new drop flags | Infer conditional ownership or arbitrary deferred cleanup, a broader feature |
 | T6: examples before parser support | Per-file `unparsed` reasons in RFC package fixtures, reported as pending and removed once parseable | New-syntax RFCs cannot pass artifact checks before their parser is implemented |
 
-The RFC recommends these together. A different choice requires updating
-the rules and boundary cases before acceptance. This issue is open; writing
-or merging a proposed RFC does not record an owner acceptance.
+The owner accepted T1-T5 with the RFC on 2026-12-14; T6 is how the paper
+examples stay checkable until the parser lands.
 
 ## Related work
 
@@ -54,3 +54,32 @@ The owner accepted G6 A in the generic-core discussion. Cross-recorded the
 common associated-type class semantics, without accepting RFC 0002's Try
 protocol, carrier behavior or cleanup choices. No proposed rule or paper
 example was changed here; reconciliation remains pending.
+
+### 2026-12-13, syntax refresh
+
+The RFC text and paper examples were brought up to today's syntax
+(`trait`, `snap!(x)`, `#[derive(!Discard)]`). No rule or expected outcome
+changed. The owner asked to build try blocks and `?` together.
+
+### 2026-12-14, view returns Branch's model
+
+The owner agreed to drop the separate `TryView` enum: `Try::view` maps the
+carrier's model to the model of `Branch<Output, Residual>`, and the laws
+use Branch's constructors. This follows `logic.capture`: a runtime value
+named in a contract reads as its model, and a runtime enum's constructors
+in logic build its structural model, as `Option::unwrap` and
+`Iterator::step` already use. A payload with its own `Model` is therefore
+preserved up to its model, as every other contract sees it. (A snapshot
+form was considered and dropped: logic has no constructors for snapshots.)
+The std declarations check through Core in this form.
+
+### 2026-12-14, accepted
+
+The owner accepted RFC 0002 (PR #249) with `view` over models. The build
+follows: Lean model first, then parser, type checker and lowering.
+
+### 2026-12-18, binding the success proof (D134)
+
+The owner chose outermost binding. In `let x # known = f()?;`, the
+continuing arm names the proof from `Try::branch` specialized to
+`Continue(x)`. Bind the carrier first to name proofs from `f` too.

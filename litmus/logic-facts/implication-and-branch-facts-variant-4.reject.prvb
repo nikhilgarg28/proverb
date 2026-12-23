@@ -1,0 +1,4 @@
+//~ question: Do implications and branch facts produce checked proofs (a program with `same_constructor`)?
+//~ spec: logic.facts.flow, logic.prop.forms
+
+use std::logical::False; logic fn same_constructor(h: @(true === true)) -> @False { _ } //~ error[P0312]: no fact in scope proves what this needs

@@ -1,0 +1,6 @@
+//~ question: Do typed calls inside branches keep guarantees until the branch ends?
+//~ spec: logic.facts.flow, fn.contract.return
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n }
+fn choose(n: u32, b: bool) -> (r: u32) gives(@(r === model(n))) { if b { keep(n) } else { keep(n) } }

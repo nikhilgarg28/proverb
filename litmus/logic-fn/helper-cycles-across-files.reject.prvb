@@ -1,0 +1,9 @@
+//~ question: Do logical helper cycles follow imported declarations across files?
+//~ spec: core.check.generic-logic, mod.use
+
+// file: example/main.prvb
+use example::helpers::relay as forward;
+pub trait Bad { logic fn law(n:Nat)->@(n === n) { (forward<Self>(n)) } } //~ error[P0312]: this logical default calls itself through helpers
+// file: example/helpers/relay.prvb
+use example::Bad as Bound;
+pub logic fn relay<T:?Discard+Bound>(n:Nat)->@(n === n) { <T as Bound>::law(n) }

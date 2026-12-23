@@ -1,0 +1,15 @@
+//~ question: Does a recursive trait default use its declared contract?
+//~ spec: gen.trait.default.contract
+
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Recursive {
+    fn recurse(again: bool,x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r))) {
+        rewrite same<ModelOf<Self>>(x,x) => (x === x) by prove!(same<ModelOf<Self>>(x,x) === unfold!(same<ModelOf<Self>>(x,x)));
+        if again { Self::recurse(false,x) } else { x }
+    }
+}
+impl Recursive for u32 {}
+fn main() -> u32 { <u32 as Recursive>::recurse(true,42) }
+
+//~ run: main() => 42

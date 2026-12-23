@@ -1,0 +1,15 @@
+{
+  "question": "Is a dependent tuple type that mentions a `mut` local rejected?",
+  "spec": [
+    "types.tuple.dependent"
+  ],
+  "rfc": "0081",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn f() -> u32 {\n    let mut n: u32 = 5;\n    let (i, ok): (k: u32, @(k < n)) = (1, _);\n    n = 0;\n    i\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`n` may change"
+  }
+}

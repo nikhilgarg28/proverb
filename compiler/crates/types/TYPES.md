@@ -13,6 +13,21 @@ rejects a proof expression at that position. For example, a function returning
 applies to proposed `assume!` sites inside trusted bodies. The logical checker
 determines the precise proposition in proof contexts.
 
+Signature checks include associated permission types in unconditional
+`needs` and `gives` entries (`fn.contract.fungible`). The declaring
+interface must imply `std::perm::Fungible` for that projection. The check
+uses resolved bounds, including supertraits, and shares the answer across
+uses of the member during one check. It runs even for a method without
+a body. Conditional entries and types missing from the signature still
+need representation.
+
+The private trait query checks a direct `Logical` requirement on `Self`
+when every candidate's receiver is logical by its type structure. This
+includes `()`, used for `Iterator::Needs` by ranges. The query keeps
+the associated bound and checks each implementation. Receivers requiring
+additional evidence, such as an abstract type parameter, remain unsupported
+in this query. Witness bodies are checked during elaboration.
+
 ## Input and output
 
 The input is what name resolution made. The output is a list of errors
@@ -34,6 +49,104 @@ modes and result of each function, and each `impl` block. Then each body
 is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
+
+A resident session keeps one decoded portable signature shard per
+file after its first successful decode. A subsequent hit requires the
+same file identity and signature inputs, the same answers to its
+recorded queries, and the same current number for every file and item
+in the portable name table. Number changes take the ordinary remapping
+path. No older revision's identity index is retained. Class arguments
+are checked again after copying the decoded shard. File merging and
+all checks across declarations run on every request.
+
+The item-to-function index belongs to the merged signatures. File
+workers collect functions in declaration order. Once their numbers
+are final, the merger looks up the item at each declaration node
+in the current revision. This covers foreign and top-level functions.
+Methods and block locals keep their own lookup rules. The standard
+library prefix shares its identity table with its merged signatures.
+
+A signature containing `unfold!` has a separate visibility check
+(`logic.unfold.privacy`). Workers report the selected openings in signatures
+and direct references to restricted fields and helpers in logic bodies.
+The ordered collector checks one layer of these references against the
+audience of the signature and its receiver. A replayed opening refers to
+the current definition by identity, so a change in that definition can
+invalidate the signature even when the caller's types are reused.
+
+A `TypesPrefix` freezes the function and implementation tables after the
+standard library's signatures and reports are complete. Each target appends
+its own rows to the same immutable prefix. The ordinary signature passes
+mutate only the appended rows. Folding a module spec can renumber
+implementations and may detach the table. Numbered reads still record
+the same dependencies. Serialization writes one sequence in declaration
+order, independent of how it was assembled. The shared collection lives
+in `proverb-layered`, so typing can use it independently of Core.
+
+With a checked standard library, `check_for_export` checks and exports
+client declarations together. An implementation checks and exports its
+associated type values together. Each method has its own job. An aggregate
+checks its fields before exporting their logical evidence. Statics, traits,
+propositions and opaque permissions can proceed from sealed signatures.
+`ExportRequests::check` lets a consumer receive each provisional tree. The
+`indexed` callback sees the revision's declaration identities before
+dispatch. A consumer can request a declaration by its RFC 0056 identity
+and pass the same `proverb_work::Requests` to elaboration and Core
+checking. The elaborator carries source identities in `FnOrigins` for
+the mapping required by `BodySchedule`. A request raises
+the priority of an existing job. Dropping the last ticket at that priority
+withdraws the hint. Jobs already dispatched run to completion.
+
+With a source cache, a pull uses the existing identity and replay indices
+to locate the declaration. Portable replay, dependency queries and pulls
+share one lazily built location table per declaration kind within the
+typing pass. An ambiguous location cannot supply a cached reference.
+A binary search of the sorted export jobs finds
+its pending slot, even when the prefix or a filter excluded earlier jobs.
+The scheduler checks the slot's identity before dispatch. Without a source
+cache the scheduler searches pending jobs on demand.
+
+A nested function or implementation can share its written name with
+another declaration. Its exported path includes the full 32-byte identity
+as hexadecimal. This path is used for linking and cache keys. A module
+declaration keeps its path across moves between files when its head is
+unique in the module.
+
+After priority selection, the dispatcher can fill a publication slot
+directly from a live export. This requires an unchanged numbered
+namespace, matching declaration content and a valid read set. A hit
+still delivers the provisional tree and all summaries for diagnostics.
+A miss goes to the worker, as do portable decoding, storage access and
+differential checking. Hits count against the same speculation limit as
+worker results. The reducer can drain a full window of hits without
+waiting for a worker message.
+
+The namespace already covers each client file's selected tree shape,
+spans, resolved bindings and trait imports. For the same declaration
+identity at the same file and node, an exact comparison of the source
+range covers the remaining input to its portable content fingerprint.
+The live export holds the candidate that produced it. Before sharing
+the tree the dispatcher validates that candidate's archive and every
+recorded dependency against the current target. A miss takes the full
+portable path. Differential checking recomputes the content fingerprint
+and checks it against the candidate as well as comparing the trees.
+
+Callbacks can enqueue more work. Waiting for that work inside a callback
+could block the only worker. The ordered collector still checks the whole
+target and reports errors in source order. The collector publishes trees in
+batch order and clears the entire export on a typing error, including one
+found after dispatch. A provisional tree carries no proof of acceptance.
+Workers can prepare cached elaboration products. The reducer still validates
+the declaration environment and term store before accepting them. Only
+Core can admit the result.
+
+Direct export releases each function's expression types, local maps and
+implementation evidence once the worker has built its tree. The tree
+itself retains the evidence for elaboration. Struct fields and associated
+type values also release their temporary maps before delivery. Call sites and selected
+callees still feed the checks for unused imports and calls to foreign
+functions without a trust reason. Clients that need the original maps
+can request a batch check with locals.
 
 Block-local function signatures use the declaration index produced during
 name resolution. Finding those declarations requires no additional walk of
@@ -179,6 +292,13 @@ unrepresented; they require later elaboration diagnostics. Associated arguments
 of declared bounds can normalize without changing the provenance of that evidence
 or exposing the output of an abstract declared trait application.
 
+The member check reports missing associated types and required methods at
+the implementation header (P0225), with labels on their declarations. It
+runs even for unused implementations. Explicitly elided item lists in
+examples leave completeness to later checks. A default in the trait
+satisfies this presence check. Lowering default associated types is
+still incomplete.
+
 The Lean frontend independently reads CST metadata into its query model. Its
 comparisons remain differential tests, not a source-to-core preservation proof.
 
@@ -195,7 +315,7 @@ comparisons remain differential tests, not a source-to-core preservation proof.
 - Whether a generic parameter's bounds give the operators and methods
   used on it: on a value of a generic type, bound-dependent operations remain incomplete; direct abstract field access is rejected.
 - Exhaustiveness below the top level of a pattern.
-- That a trait's implementation matches the trait.
+- Full agreement between a trait and its implementation, including logical contracts.
 
 ## Messages
 
@@ -211,14 +331,22 @@ borrow.
 
 ## Accepted type and numeric checks
 
-Equality and ordering are available componentwise for tuples, arrays and
-slices, with no tuple arity cap. Option/Result comparisons require their
+Runtime equality and ordering check components for tuples of up to 12
+items, arrays and slices. Option/Result comparisons require their
 components' comparison support even for None or a payloadless variant.
-The library has explicit conditional implementations; their generic bodies
-are not yet verified through core. User aggregates still require explicit
-implementations, identified by the resolved standard comparison trait,
-not its local spelling. Boolean and same-type pointer ordering are admitted;
-this source availability check does not implement pointer address semantics.
+The library has explicit conditional implementations. User aggregates
+require implementations of the resolved standard comparison trait. A
+local declaration with the same name does not count. Source checking
+admits boolean and same-type pointer ordering. Pointer address semantics
+are outside this availability check.
+
+For an abstract type parameter, logical `==` and `!=` require comparison
+evidence even on an explicit `ModelOf<T>` or inside a chain. A standard
+`PartialEq` bound supplies that evidence, including through a supertrait.
+The check follows tuple and standard aggregate components, including
+the payload of an empty variant. Tuple models have equivalence only
+through arity 12. `===` and `!==` need no bound or arity limit.
+This checks availability only. Elaboration still has to distinguish the relation from sameness on nonprimitive models.
 
 Every struct-literal field is explicit, including logical values, proofs
 and permissions. This stage checks presence, duplicates and visibility;
@@ -247,6 +375,16 @@ logical type-index identity, generic comparison bounds and conversion calls.
 A body-only omission retains signature comparison; an explicitly unsupported
 signature has its own reported skip flag. Agreement is regression evidence,
 not proof of source-to-core preservation.
+
+## Constants and immutable statics
+
+Chapter 13 checks initializers even for unused declarations. An integer,
+boolean or character literal can initialize an immutable scalar static,
+including via a chain of literal constants. Constants become typed literals
+at their uses. A static gets its own typed declaration. A read or borrow
+keeps the canonical path of the place. Initializer evaluation cannot
+follow an alias into static storage. Computed initializers, aggregates
+and mutable storage are outside this export path.
 
 ## Defined extern traits
 
@@ -291,3 +429,10 @@ scope engine for Copy/Discard evidence. An evidence-only generic call still
 checks its declared class bounds; omitting a runtime carrier does not waive
 Discard. Logical body typing remains in typed elaboration and core admission,
 not in this crate's runtime-body checker or its Lean frontend comparison.
+
+Chapter 13 typed export preserves the distinction between checked class
+attributes, the default structural Model, and requests for a generated
+trait implementation. Until expansion and checking of generated impls
+are available, the latter stop export at the derive with P0900. The
+resolver's identity determines which case applies, including for aliases.
+This stop gives no verdict on whether the fields implement the trait.

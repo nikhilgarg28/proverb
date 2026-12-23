@@ -1,0 +1,14 @@
+//~ question: Is a trusted C declaration outside `std::heap` that gives a `Grant` rejected?
+//~ spec: env.birth
+//~ rfc: 0082
+
+use std::heap::Grant;
+
+use "pool.h" {
+    trusted "hands out a slot from a C pool"
+    fn pool_get() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>) gives(@(p.loc === a)); //~ error[P0290]: `Grant`
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: C memory would enter the Heap's books, and freeing it through the Heap would hand it to `malloc`'s `free`

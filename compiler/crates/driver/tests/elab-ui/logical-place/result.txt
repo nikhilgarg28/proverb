@@ -1,0 +1,8 @@
+exit: 1
+error[P0300]: the compiler does not support using a logical binding as a runtime place yet
+ --> example/main.prvb:4:5
+  |
+4 |     saved
+  |     ^^^^^ not supported yet
+help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+

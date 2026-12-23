@@ -1,0 +1,30 @@
+{
+  "cases": 300,
+  "slots": 4,
+  "metric": "Wall time in ms including process startup, cold compile, linking, execution, output and teardown",
+  "samples": {
+    "lazy": [
+      522.54,
+      395.97,
+      382.18,
+      460.25,
+      350.06
+    ],
+    "shared": [
+      272.8,
+      196.11,
+      180.72,
+      181.1,
+      193.89
+    ]
+  },
+  "median_ms": {
+    "lazy": 395.97,
+    "shared": 193.89
+  },
+  "native_emissions_per_trial": 4,
+  "private_body_links_per_trial": {
+    "lazy": 1200,
+    "shared": 0
+  }
+}

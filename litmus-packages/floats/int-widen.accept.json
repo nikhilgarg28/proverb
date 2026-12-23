@@ -1,0 +1,12 @@
+{
+  "question": "Does `as` convert i32 to f64, which is always exact?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn widen(x: i32) -> f64 { x as f64 }\n"
+  }
+}

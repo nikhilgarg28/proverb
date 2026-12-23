@@ -1,0 +1,12 @@
+{
+  "question": "May a dependent tuple be a generic argument, so a search result carries its proof?",
+  "spec": [
+    "types.tuple.dependent",
+    "syntax.type.tuple.dependent"
+  ],
+  "rfc": "0081",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn first_below(limit: u32) -> Option<(x: u32, @(x < limit))> {\n    if 0 < limit { Some((0, _)) } else { None }\n}\n\nfn main() -> u32 {\n    match first_below(10) {\n        Some((x, small)) => x + 1,\n        None => 0,\n    }\n}\n"
+  }
+}

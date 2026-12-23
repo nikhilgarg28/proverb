@@ -1,0 +1,48 @@
+//~ question: Do explicit models use the resolved place and current version (a program with `Box`, `Payload`, `retained`) (variant 4)?
+//~ spec: types.logical.model, logic.version
+
+struct Box<T: ?Discard> { value: T }
+struct Payload { n: u32 }
+
+fn retained<T: ?Discard>(x: T) -> (r: T) gives(@(model!(r) === model!(x))) {
+    let same: @(model!((x)) === x) = _;
+    prove(model!(x) === model!(x)) by same;
+    x
+}
+
+fn field<T: Copy>(b: &Box<T>) -> (r: T) gives(@(model!(r) === model!(b.value))) {
+    b.value
+}
+
+fn history(mut n: u32) -> (r: u32) gives(@(model!(r) === 42)) {
+    let before = n;
+    let old: @(model!(n) === before) = _;
+    n = 42;
+    prove(model!(n) === 42);
+    prove(model!(n) === before) by old; //~ error[P0200]: the term does not have the expected logical type
+    n
+}
+
+fn ordinary(n: u32) -> (r: u32) needs(@(model!(n) < 43)) gives(@(model!(r) === model!(n))) { n }
+fn turn_on(flag: &mut bool) -> (old: bool)
+    gives(@(old === model!(flag)), @(model!(final!(flag)) === true)) {
+    let old = flag;
+    flag = true;
+    old
+}
+struct Config { flag: bool }
+fn enable(x: &mut Config) gives(@(model!(final!(x)).flag === true)) {
+    x = Config { flag: true };
+}
+fn main() -> u32 {
+    let mut config = Config { flag: false };
+    enable(&mut config);
+    prove(model!(config).flag === true);
+    let mut flag = false;
+    let old = turn_on(&mut flag);
+    prove(model!(old) === false);
+    let p = retained<Payload>(Payload { n: 42 });
+    let b = Box { value: p.n };
+    let value = field<u32>(&b);
+    if config.flag && flag && value == 42 && ordinary(8) == 8 { history(5) } else { 0 }
+}

@@ -21,9 +21,11 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
+            /// All token and node kinds in tag order, including recovery kinds.
+            pub const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
+
             pub(crate) fn from_tag(tag: u8) -> Option<Self> {
-                const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
-                ALL.get(usize::from(tag)).copied()
+                Self::ALL.get(usize::from(tag)).copied()
             }
 
             /// The keyword a word is, if it is one.
@@ -320,6 +322,7 @@ kinds! {
         ProveExpr,
         UnfoldExpr,
         AssumeExpr,
+        DecideExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,
@@ -346,6 +349,8 @@ kinds! {
         ComputeProof,
         NamedPerms,
         PermEntry,
+        CaptureList,
+        Capture,
     }
 }
 

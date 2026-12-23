@@ -1,0 +1,18 @@
+//~ question: Does a struct's snapshot keep a proof field that names an earlier field?
+//~ spec: types.logical.snapshot, types.struct.literal
+
+struct Pair { k: Nat, kt: @(k === 4), v: u32 }
+
+logic fn four(p: Snap<Pair>) -> @(p.k === 4) { p.kt }
+
+fn read(p: &Pair) -> u32 {
+    let _h = four(snap!(p));
+    p.v
+}
+
+fn main() -> u32 {
+    let p = Pair { k: 4, kt: _, v: 7 };
+    read(&p)
+}
+
+//~ run: main() => 7

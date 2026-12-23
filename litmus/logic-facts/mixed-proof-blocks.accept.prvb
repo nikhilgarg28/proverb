@@ -1,0 +1,5 @@
+//~ question: Do mixed proof blocks export only their checked value?
+//~ spec: logic.facts.flow, ops.statement.result
+
+logic fn model(n: Nat) -> Nat { n }
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n } fn learn(n:u32)->u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n } fn f(n:u32,b:bool)->u32 { let mut x = n; let h = { x = keep(n); prove(x === model(n)) }; prove(x === model(n)) by h; n }

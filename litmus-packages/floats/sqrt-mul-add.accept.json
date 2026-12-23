@@ -1,0 +1,12 @@
+{
+  "question": "Are sqrt and mul_add provided?",
+  "spec": [
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn hyp(a: f64, b: f64) -> f64 { a.mul_add(a, b * b).sqrt() }\n"
+  }
+}

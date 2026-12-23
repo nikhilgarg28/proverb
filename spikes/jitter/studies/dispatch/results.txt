@@ -1,0 +1,10 @@
+Resolved all 100 calls in each variant. Text identical after masking only the 100 call displacements: False
+Mismatched bytes (other relocations included) [0, 0, 413]
+After masking call and data relocation displacements, differences: [0, 0, 0]
+GNU shared library regular normalized differences vs ORC 99 {('0x8d', '0x8b')}
+GNU shared library fixed normalized differences vs ORC 0 set()
+direct 100 calls per traversal median 0.2415 us p95 0.3259 us
+boundary 100 calls per traversal median 0.2426 us p95 0.3102 us
+indirect 100 calls per traversal median 0.2983 us p95 0.3742 us
+ORC add precompiled leaf + lookup + swap + traverse median 39.713 us p95 62.01 us
+Original prototype warm run with session bookkeeping median 4.979 us p95 5.424 us

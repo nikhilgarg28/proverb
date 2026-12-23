@@ -1,0 +1,10 @@
+//~ question: Is an explicit receiver kept apart from the method owner's arguments?
+//~ spec: gen.member.qualified, fn.method
+
+
+struct Bag {}
+struct Handle {}
+impl Bag { fn identity(self: Self) -> Bag { self } }
+fn main() -> u32 { let b = Bag::identity(Bag {}); 42 }
+
+//~ run: main() => 42

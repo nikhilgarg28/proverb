@@ -72,10 +72,13 @@ r[ops.pat.modes]
 A pattern binds in the mode of the scrutinee (`values.match.modes`). A
 scrutinee whose type is `&T` or `&mut T`, other than one matched by a `&p`
 or `&mut p` pattern, is matched in that mode, as if it were written
-`&*e` or `&mut *e`: a slice pattern on a `&[T]` binds each part as `&T`.
+`&*e` or `&mut *e`: a slice pattern on a `&[T]` binds each part as a
+borrowed place of type `T`. A borrowed binding is read and written with
+ordinary place syntax, like the place it names; `*` is only for an actual
+dereference. Moving out of a shared borrow is rejected.
 
 ```
-fn first(v: &[u32]) -> u32 { match v { [x, ..] => *x, [] => 0 } }   // accept
+fn first(v: &[u32]) -> u32 { match v { [x, ..] => x, [] => 0 } }    // accept
 ```
 
 r[ops.pat.linear]
@@ -138,7 +141,7 @@ written `rest @ ..` ([ops.pat.bind](#patterns)); then `rest` has the
 length that remains.
 
 ```
-match v { [] => 0, [x] => *x, [first, .., last] => *first + *last }  // accept
+match v { [] => 0, [x] => x, [first, .., last] => first + last }    // accept
 match v { [first, ..] => v[1], [] => 0 }                             // reject: ops.pat.slice (only v.len() >= 1 is known)
 ```
 

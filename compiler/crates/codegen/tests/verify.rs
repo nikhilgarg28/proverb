@@ -74,6 +74,27 @@ fn statement(s: Stmt, expected: &str) {
     rejected(|p| p.functions[0].statements[0] = s, expected);
 }
 #[test]
+fn validates_parameter_slots_before_reading_a_static_method_signature() {
+    rejected(
+        |p| {
+            p.functions[0].params.push(Param {
+                local: LocalId(99),
+                mode: Mode::Value,
+            });
+            let ty = TypeId(p.types.len());
+            p.types
+                .push(Type::FnPtr(vec![(Mode::Value, TypeId(0))], TypeId(0)));
+            p.statics.push(Static {
+                name: "method".into(),
+                ty,
+                init: vec![Operand::Function(0)],
+            });
+        },
+        "parameter has unknown local",
+    );
+}
+
+#[test]
 fn diagnoses_type_tables_and_layout_cycles() {
     verify(&program(), 4).unwrap();
     rejected(|p| p.types.push(Type::U32), "duplicate interned type");
@@ -354,6 +375,14 @@ fn revised_rejection(change: impl FnOnce(&mut Program), expected: &str) {
         "expected {expected:?}, got {error:?}"
     );
 }
+#[test]
+fn static_length_is_checked_without_expanding_the_array_type() {
+    revised_rejection(
+        |p| p.types[6] = Type::Array(TypeId(0), u64::from(u32::MAX)),
+        "initializer length",
+    );
+}
+
 #[test]
 fn diagnoses_revised_runtime_representation_and_constants() {
     revised_rejection(
@@ -659,5 +688,198 @@ fn finite_integer_primitive_signatures_are_verified() {
             );
         }
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
+    }
+}
+
+#[test]
+fn unbound_declarations_do_not_hide_bad_binding_signatures() {
+    use proverb_codegen::{Binding, Interface, PreparationError};
+    let mut p = program();
+    for name in ["missing", "supplied"] {
+        let mut helper = p.functions[0].clone();
+        helper.name = name.into();
+        helper.body = None;
+        helper.statements.clear();
+        p.functions.push(helper);
+    }
+    p.functions[0].statements = vec![
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(1, vec![])),
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(2, vec![])),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+    ];
+    p.functions[0].body = Some(StmtId(3));
+    let verified = proverb_codegen::VerifiedProgram::new(p.clone(), 1).unwrap();
+    for interface in [Interface::new(&p, 1).unwrap(), verified.interface()] {
+        let mut options = Options::default();
+        assert!(matches!(
+            Prepared::for_roots(interface, &options, &[0]),
+            Err(PreparationError::MissingBinding(name)) if name == "missing"
+        ));
+        options.bindings.insert("supplied".into(), Binding::ReadU32);
+        assert!(matches!(
+            Prepared::for_roots(interface, &options, &[0]),
+            Err(PreparationError::Invalid(message)) if message.contains("supplied")
+        ));
+    }
+}
+
+#[test]
+fn focused_selections_are_pinned_and_scoped_to_the_verified_image() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut other = p.functions[0].clone();
+    other.name = "other".into();
+    p.functions.push(other);
+    let verified = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let opts = Options::default();
+    let select = |roots: &[usize]| Prepared::for_roots(verified.interface(), &opts, roots).unwrap();
+    let first = select(&[0]);
+    assert!(!first.reused_selection());
+    assert!(select(&[0]).reused_selection());
+    assert!(Prepared::for_roots(verified.interface(), &opts, &[2]).is_err());
+    let second = select(&[1]);
+    assert!(!second.reused_selection());
+    assert!(select(&[1]).reused_selection());
+    assert_eq!(first.emitted_functions().collect::<Vec<_>>(), [0]);
+    assert_eq!(second.emitted_functions().collect::<Vec<_>>(), [1]);
+    let (fresh, _) = VerifiedProgram::publish(p.into(), Some(&verified), 1).unwrap();
+    assert!(
+        !Prepared::for_roots(fresh.interface(), &opts, &[1])
+            .unwrap()
+            .reused_selection()
+    );
+    assert_eq!(select(&[]).emitted_functions().count(), 0);
+}
+
+#[test]
+fn a_new_image_with_equal_table_lengths_rechecks_types_before_bodies() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    // The type IDs and the reverse lookup table are identical. The field
+    // now embeds its own record, making the by-value layout infinite.
+    p.structs[0].fields[0].ty = TypeId(3);
+    let expected = verify(&p, 1).unwrap_err();
+    assert!(expected.contains("no finite layout"));
+    let actual = VerifiedProgram::publish(p.into(), Some(&old), 2)
+        .err()
+        .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut callee = p.functions[0].clone();
+    callee.name = "callee".into();
+    callee.params.push(Param {
+        mode: Mode::Value,
+        local: LocalId(0),
+    });
+    p.functions.push(callee);
+    p.statics.push(Static {
+        name: "input".into(),
+        ty: TypeId(0),
+        init: vec![Operand::U32(11)],
+    });
+    p.functions[0].statements[0] = Stmt::Assign(
+        Place::local(LocalId(0)),
+        Value::Call(1, vec![Arg::Value(Operand::Read(Place::static_(0)))]),
+    );
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 3);
+    let reject = |p: Program| {
+        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
+        assert_eq!(publish(p).err().unwrap(), expected);
+    };
+    let mut removed = p.clone();
+    removed.functions.pop();
+    reject(removed);
+    let mut removed = p.clone();
+    removed.statics.clear();
+    reject(removed);
+    let mut edited = p.clone();
+    edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
+    assert_eq!(publish(edited.clone()).unwrap().1, 1);
+    edited.functions[1].statements[0] = Stmt::Return(Operand::Bool(true));
+    reject(edited);
+
+    let mut changed = p.clone();
+    changed.functions[1].locals[0].ty = TypeId(1);
+    reject(changed);
+    let mut changed = p.clone();
+    changed.functions[1].params[0].local = LocalId(100);
+    reject(changed);
+    p.statics[0].init[0] = Operand::U32(12);
+    assert_eq!(publish(p.clone()).unwrap().1, 2);
+    p.statics[0].init[0] = Operand::Bool(false);
+    reject(p.clone());
+    p.statics[0].ty = TypeId(1);
+    reject(p);
+}
+
+#[test]
+fn relink_retains_only_bodies_with_stable_imports() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut target = p.functions[0].clone();
+    target.name = "target".into();
+    p.functions.push(target);
+    let mut address = p.functions[0].clone();
+    address.name = "address".into();
+    address.result = TypeId(p.types.len());
+    p.types.push(p.functions[1].pointer_type());
+    address.statements[0] = Stmt::Return(Operand::Function(1));
+    p.functions.push(address);
+    p.statics.push(Static {
+        name: "data".into(),
+        ty: TypeId(0),
+        init: vec![Operand::U32(1)],
+    });
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);
+    let reject = |p: Program| {
+        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
+        assert_eq!(publish(p).err().unwrap(), expected);
+    };
+    let mut extended = p.clone();
+    extended.types.push(Type::Char);
+    let mut extra = p.functions[0].clone();
+    extra.name = "extra".into();
+    extended.functions.push(extra);
+    assert_eq!(publish(extended.clone()).unwrap().1, 3);
+    extended.functions[3].statements[0] = Stmt::Return(Operand::Bool(false));
+    reject(extended);
+
+    let mut changed = p.clone();
+    changed.statics[0].ty = TypeId(1);
+    changed.statics[0].init = vec![Operand::Bool(true)];
+    assert_eq!(publish(changed.clone()).unwrap().1, 3);
+    changed.functions[1].params.push(Param {
+        mode: Mode::Value,
+        local: LocalId(0),
+    });
+    reject(changed.clone());
+    changed.functions.pop();
+    assert_eq!(publish(changed).unwrap().1, 1);
+    p.functions.pop();
+    assert_eq!(publish(p).unwrap().1, 2);
+}
+
+#[test]
+fn parallel_body_errors_keep_the_first_invalid_declaration() {
+    let mut p = program();
+    let mut invalid = p.functions[0].clone();
+    invalid.statements[0] = Stmt::Return(Operand::Bool(true));
+    for name in ["first", "middle", "last"] {
+        invalid.name = name.into();
+        p.functions.push(invalid.clone());
+    }
+    let serial = verify(&p, 1).unwrap_err();
+    assert!(serial.contains("first"), "{serial}");
+    for threads in [2, 4, 8] {
+        assert_eq!(verify(&p, threads).unwrap_err(), serial);
     }
 }

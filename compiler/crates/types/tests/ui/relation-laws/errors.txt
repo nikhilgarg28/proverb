@@ -1,0 +1,37 @@
+error[P0225]: cannot establish `Equiv`
+  --> app/main.prvb:46:1
+   |
+46 | impl Equiv for Wrap {}
+   | ^^^^^^^^^^^^^^^^^^^^ every compared component needs `Equiv`
+help: derive the relation and its laws together, or compare both whole values with `===`
+
+error[P0225]: cannot establish symmetry and transitivity for this `PartialEquiv` implementation
+  --> app/main.prvb:51:1
+   |
+51 | impl PartialEquiv for Side {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ the relation needs both laws
+help: derive the relation, or compare corresponding fields on both operands
+
+error[P0225]: this implementation of `PartialEq` needs `<Holder as Model>::M: PartialEquiv`, which no bound or implementation gives
+  --> app/main.prvb:10:10
+   |
+10 | #[derive(PartialEq)]
+   |          ^^^^^^^^^ the requirement is not met here
+   |
+   = this is in the `PartialEq` implementation derived for `Holder`
+   = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
+help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+
+error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
+  --> app/main.prvb:10:10
+   |
+10 | #[derive(PartialEq)]
+   |          ^^^^^^^^^ missing `Plain: PartialEq`
+  ::: std/cmp.prvb:17:8
+   |
+17 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
+   |        -- the signature requires `Plain: PartialEq`
+   |
+   = this is in the `PartialEq` implementation derived for `Holder`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+

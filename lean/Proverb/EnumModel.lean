@@ -42,28 +42,36 @@ def applyFields (fields : List Term) (arm p : Term) : Except String Term := do
     out := .app out (← RuntimeModel.project fields unit p i)
   return out
 
-/-- Case analysis of the enum payload `v` into the type `R` (of `Type`):
-each arm, in variant order, is a function of its variant's components to
-`R`. The tag is eliminated with `Bool.rec` at the motive `b ↦ family b → R`
-and applied to the payload, so the kernel reduces it on a value built by
-`payloadValue`. -/
-def cases : List (List Term) → Term → List Term → Term → Except String Term
-  | [], R, [], v =>
-    pure (apps (.constant "False.elim" [1]) [R, apps (.constant "PSigma.fst" [0,1]) [c "False",.lam (c "False") unit,v]])
-  | fields::rest, R, arm::arms, v => do
+/-- Case analysis of the enum payload `v` into `M`, a function of the
+payloads to types of `Sort u`: each arm, in variant order, is a function of
+its variant's components to `M` at the payload made of them, and the whole
+is of type `M v`. The tag is eliminated with `Bool.rec` at the motive
+`b ↦ (p : family b) → M ⟨b, p⟩` and applied to the payload, so the kernel
+reduces it on a value built by `payloadValue`; an arm's type agrees with
+its case's by the eta rules of pairs and of the unit. -/
+def cases : List (List Term) → Term → Nat → List Term → Term → Except String Term
+  | [], M, u, [], v =>
+    pure (apps (.constant "False.elim" [u]) [.app M v, apps (.constant "PSigma.fst" [0,1]) [c "False",.lam (c "False") unit,v]])
+  | fields::rest, M, u, arm::arms, v => do
     let first := RuntimeModel.productType fields unit
     let fam := family first (payloadType rest)
     let fst := apps (.constant "PSigma.fst" [1,1]) [c "Bool",fam,v]
     let snd := apps (.constant "PSigma.snd" [1,1]) [c "Bool",fam,v]
-    let motive := .lam (c "Bool") (.pi (.app (RuntimeModel.shift 1 fam) (.bound 0)) (RuntimeModel.shift 2 R))
+    let mk (b p : Term) (k : Nat) :=
+      apps (.constant "PSigma.mk" [1,1]) [c "Bool",RuntimeModel.shift k fam,b,p]
+    let motive := .lam (c "Bool") (.pi (.app (RuntimeModel.shift 1 fam) (.bound 0))
+      (.app (RuntimeModel.shift 2 M) (mk (.bound 1) (.bound 0) 2)))
     -- Under each arm's binder the payload types, which may name outer
     -- binders, are shifted with everything else.
     let under := List.map (RuntimeModel.shift 1)
     let onFirst := .lam first (← applyFields (under fields) (RuntimeModel.shift 1 arm) (.bound 0))
+    -- the rest at `fun w => M ⟨true, w⟩`
+    let restM := .lam (payloadType rest)
+      (.app (RuntimeModel.shift 1 M) (mk (c "Bool.true") (.bound 0) 1))
     let onRest := .lam (payloadType rest)
-      (← cases (rest.map under) (RuntimeModel.shift 1 R) (arms.map (RuntimeModel.shift 1)) (.bound 0))
-    return apps (.constant "Bool.rec" [1]) [motive,onFirst,onRest,fst,snd]
-  | _, _, _, _ => throw "enum cases: the arms and the variants differ in number"
+      (← cases (rest.map under) (RuntimeModel.shift 1 restM) u (arms.map (RuntimeModel.shift 1)) (.bound 0))
+    return apps (.constant "Bool.rec" [u]) [motive,onFirst,onRest,fst,snd]
+  | _, _, _, _, _ => throw "enum cases: the arms and the variants differ in number"
 termination_by vs => vs.length
 decreasing_by simp [List.length_map]
 
@@ -71,18 +79,19 @@ decreasing_by simp [List.length_map]
 record's fields and marker or an enum's variants. -/
 inductive Lowered where
   /-- A scalar, with the model function of its type when that is a type
-  variable (`a::model_of`). -/
-  | scalar (ty : Term) (modelOf : Option Term := none)
+  variable (`a::model_of`), and the shape of its elements when it is an
+  array's or a slice's snapshot. -/
+  | scalar (ty : Term) (modelOf : Option Term) (elem : Option Lowered)
   | record (ty : Term) (fields : List Lowered) (tail : Term)
   | enum (ty : Term) (variants : List (List Lowered))
   deriving Inhabited
 
 def Lowered.ty : Lowered → Term
-  | .scalar t _ | .record t _ _ | .enum t _ => t
+  | .scalar t _ _ | .record t _ _ | .enum t _ => t
 
 /-- The same shape under `n` more binders. -/
 partial def Lowered.shift (n : Nat) : Lowered → Lowered
-  | .scalar t f => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n))
+  | .scalar t f e => .scalar (RuntimeModel.shift n t) (f.map (RuntimeModel.shift n)) (e.map (·.shift n))
   | .record t fs tail => .record (RuntimeModel.shift n t) (fs.map (·.shift n)) (RuntimeModel.shift n tail)
   | .enum t vs => .enum (RuntimeModel.shift n t) (vs.map (·.map (·.shift n)))
 
@@ -136,12 +145,28 @@ a struct or enum value the constructor of `r` for its variant applied to
 partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term → Term → Except String Term
   -- a value of a type variable `a` at `a`'s model type is `a::model_of`
   -- of it
-  | .scalar ty (some f), v, r =>
+  | .scalar ty (some f) _, v, r =>
     if r != ty then pure (.app f v) else pure v
-  | .scalar ty none, v, r => match spine ty with
-    | (.constant "PSigma" [1, 0], [a, b]) =>
-      pure (if a == r then apps (.constant "PSigma.fst" [1, 0]) [a, b, v] else v)
-    | _ => pure v
+  | .scalar ty none elem, v, r => match spine ty, elem, spine r with
+    -- an integer's value, or an array's or a slice's list where each
+    -- element is its own model
+    | (.constant "PSigma" [1, 0], [a, b]), _, _ =>
+      if a == r then pure (apps (.constant "PSigma.fst" [1, 0]) [a, b, v]) else
+      match spine a, elem, spine r with
+      -- an array's or a slice's list of its elements' models
+      -- (`types.logical.model.structural`): each element mapped to its
+      -- model by the list's recursor
+      | (.constant "List" [], [E]), some x, (.constant "List" [], [M]) => do
+        let g ← modelTerm inds (x.shift 3) (.bound 2) (RuntimeModel.shift 3 M)
+        let list := .app (.constant "List" []) E
+        pure (apps (.constant "List.rec" [1])
+          [E, .lam list (.app (.constant "List" []) (RuntimeModel.shift 1 M)),
+           .app (.constant "List.Nil" []) M,
+           .lam E (.lam (RuntimeModel.shift 1 list) (.lam (.app (.constant "List" []) (RuntimeModel.shift 2 M))
+             (apps (.constant "List.Cons" []) [RuntimeModel.shift 3 M, g, .bound 0]))),
+           apps (.constant "PSigma.fst" [1, 0]) [a, b, v]])
+      | _, _, _ => pure v
+    | _, _, _ => pure v
   | .record _ fields tail, v, r => do
     let (ctors, args) ← ctorsAt inds r
     let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
@@ -151,7 +176,7 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
     for ((f, r), i) in (fields.zip rs).zipIdx do
       parts := parts ++ [← modelTerm inds f (← RuntimeModel.project types tail v i) r]
     return apps (.constant ctor []) parts
-  | .enum _ variants, v, r => do
+  | .enum ty variants, v, r => do
     let (ctors, args) ← ctorsAt inds r
     unless ctors.length == variants.length do
       throw "the model of an enum at a type with other constructors"
@@ -167,6 +192,6 @@ partial def modelTerm (inds : List ProofKernel.Inductive) : Lowered → Term →
       for (f, j) in fields.zipIdx.reverse do
         arm := .lam (RuntimeModel.shift j f.ty) arm
       arms := arms ++ [arm]
-    cases (variants.map (·.map (·.ty))) r arms v
+    cases (variants.map (·.map (·.ty))) (.lam ty (RuntimeModel.shift 1 r)) 1 arms v
 
 end Proverb.EnumModel

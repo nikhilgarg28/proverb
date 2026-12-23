@@ -1,0 +1,4 @@
+//~ question: Are proofs after declarations and returns still checked (a program with `f`)?
+//~ spec: core.sound.statement, logic.hole
+
+fn f(x: u32) -> u32 { return x; let h: @(0 === 1) = _; } //~ error[P0255]: this statement is never reached

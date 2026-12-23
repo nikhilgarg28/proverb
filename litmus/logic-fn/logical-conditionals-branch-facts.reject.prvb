@@ -1,0 +1,4 @@
+//~ question: Are logical conditionals that exchange or export branch facts rejected?
+//~ spec: logic.fn, logic.facts.flow
+
+logic fn pending(n:Nat)->Nat { if n === 0 { 0 } else { n } } //~ error[P0200]: the condition of `if` is a `bool`, and this is a proposition

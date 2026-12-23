@@ -1,0 +1,4 @@
+//~ question: Are proofs after declarations and returns still checked (`if true` added and `h = (refl(x));` written as `bad: @(0 === 1) = _; } else {`)?
+//~ spec: core.sound.statement, logic.hole
+
+logic fn refl(n: Nat) -> @(n === n) { _ } fn f(x: u32) -> u32 { let ok: @(0 === 0) = _; return x; if true { let bad: @(0 === 1) = _; } else {}; } //~ error[P0255]: this statement is never reached

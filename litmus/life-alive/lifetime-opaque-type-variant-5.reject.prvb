@@ -1,0 +1,4 @@
+//~ question: Is the standard lifetime an opaque logical value type (a program with `construct`)?
+//~ spec: life.types, types.logical.opaque
+
+logic fn construct() -> Lifetime { Lifetime { asset: 0 } } //~ error[P0204]: the field `asset` of `Lifetime` is visible only in its module and descendants

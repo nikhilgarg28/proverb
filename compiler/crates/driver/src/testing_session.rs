@@ -1,0 +1,424 @@
+//! Repeated test requests with fixed compiler options. Each request still
+//! goes through normal package resolution, diagnostics and launch checks.
+use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_reports};
+use crate::pipeline::{self, Chapter13, Metadata, Result};
+use proverb_codegen::{DirectPublication, Publication, VerifiedProgram};
+use proverb_core::chapter13::check::FillingSession;
+use proverb_elab::from_typed::ProofSearch;
+use proverb_erase::chapter13::{LibraryInstances, LiveSession, Revision};
+use proverb_sysroot::Library;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::{Arc, OnceLock, Weak};
+
+pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
+    let library = match crate::sysroot::load(options.target) {
+        Ok(lib) => lib,
+        Err(err) => {
+            pipeline::render_failure(&err, options);
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut live = Session {
+        flags,
+        library: &library,
+        instances: library.kernel.as_ref().map(|k| {
+            Arc::new(LibraryInstances::new(
+                k.clone(),
+                options.target,
+                options.specialization(),
+            ))
+        }),
+        targets: BTreeMap::new(),
+    };
+    let mut last = ExitCode::SUCCESS;
+    for (i, line) in io::stdin().lines().enumerate() {
+        match line.as_deref() {
+            Ok("run") => {}
+            Ok(_) => {
+                eprintln!("error: send one `run` line per test request or close standard input");
+                return ExitCode::from(2);
+            }
+            Err(e) => {
+                eprintln!("error: cannot read the next test request: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+        let mut timings = Timings::new();
+        let result = super::run(options, flags, &mut timings, Some(&mut live));
+        // Never carry a suspect session forward after a failed comparison.
+        if result.as_ref().is_err_and(|failure| failure.code == 906) {
+            live.targets.clear();
+        }
+        let success = matches!(result, Ok(true));
+        last = super::finish(options, &timings, result);
+        let mut event = serde_json::json!({
+            "event": "revision-complete", "revision": i + 1, "success": success,
+        });
+        if options.timings {
+            event["stages"] = timings.stages.into();
+        }
+        println!("{event}");
+        if io::stdout().flush().is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    last
+}
+
+// A lookup selects a candidate only. The actual guards are store lineage,
+// the validated library and declaration environment, and the body itself.
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct Key {
+    manifest: PathBuf,
+    bin: Option<String>,
+    integration: Option<String>,
+    test_build: bool,
+}
+
+impl From<&Options> for Key {
+    fn from(options: &Options) -> Self {
+        Self {
+            manifest: options.manifest.clone().expect("resolved manifest"),
+            bin: options.bin.clone(),
+            integration: options.integration.clone(),
+            test_build: options.test_build,
+        }
+    }
+}
+
+pub(super) struct Session<'lib> {
+    pub(super) flags: &'lib HarnessOptions,
+    library: &'lib Library,
+    instances: Option<Arc<LibraryInstances>>,
+    targets: BTreeMap<Key, Target<'lib>>,
+}
+
+impl<'lib> Session<'lib> {
+    pub(super) fn retain<'a>(&mut self, configs: impl Iterator<Item = &'a Options>) {
+        let active: BTreeSet<_> = configs.map(Key::from).collect();
+        self.targets.retain(|key, _| active.contains(key));
+    }
+
+    pub(super) fn target(&mut self, options: &Options) -> &mut Target<'lib> {
+        let make = || Target {
+            frontend: Default::default(),
+            library: self.library,
+            instances: self.instances.clone(),
+            live: None,
+            published: Published::default(),
+        };
+        let state = self.targets.entry(options.into()).or_insert_with(make);
+        // Worker forks seal a store layer. Bound lookup depth and avoid
+        // retaining obsolete terms indefinitely in a long-running process.
+        if state
+            .frontend
+            .terms
+            .as_ref()
+            .is_some_and(|s| s.lineage().len() >= 64)
+        {
+            // Only the source cache is independent of the Core store.
+            // Admission, elaboration and publication all restart together.
+            let mut fresh = make();
+            fresh.frontend.bodies = std::mem::take(&mut state.frontend.bodies);
+            *state = fresh;
+        }
+        state
+    }
+}
+
+pub(super) struct Target<'lib> {
+    pub(super) frontend: crate::pipeline::FrontendSession,
+    library: &'lib Library,
+    instances: Option<Arc<LibraryInstances>>,
+    live: Option<Admission<'lib>>,
+    published: Published,
+}
+
+struct Admission<'lib> {
+    search: ProofSearch,
+    session: LiveSession<FillingSession<'lib, ProofSearch>>,
+}
+
+#[derive(Default)]
+struct Published {
+    direct: DirectPublication,
+    reports: Option<Reports>,
+}
+
+struct Reports {
+    source: Weak<proverb_erase::Program>,
+    bridges: Vec<(String, String)>,
+    indices: Vec<usize>,
+    verified: VerifiedProgram,
+}
+
+impl Target<'_> {
+    pub(super) fn check(
+        &mut self,
+        input: &mut Chapter13,
+        loaded: &Metadata,
+        options: &Options,
+        timings: &mut Timings,
+        flags: &HarnessOptions,
+        validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
+    ) -> Result<VerifiedProgram> {
+        // Return the store even when admission rejects the revision.
+        self.frontend.terms = Some(std::mem::take(&mut input.store));
+        let st = self.frontend.terms.as_mut().unwrap();
+        let source = &input.source;
+        let program = &mut input.program;
+        let mut bodies = program.bodies.len() + program.erased_fns.len();
+        let schedule = proverb_work::Schedule {
+            threads: options.threads,
+            requests: source.requests.as_ref(),
+        };
+        // Core and erasure may both replay the entire revision. Build the
+        // shared routing index only when a pending job needs its identity.
+        // The borrowed names and adapter mappings belong to this revision.
+        let identities = OnceLock::<proverb_core::intern::FxMap<_, _>>::new();
+        let plan = proverb_core::chapter13::check::BodySchedule {
+            schedule,
+            identity: &|name| {
+                schedule.requests?;
+                identities
+                    .get_or_init(|| {
+                        source
+                            .origins
+                            .iter()
+                            .flat_map(|o| o.scheduling_keys())
+                            .collect()
+                    })
+                    .get(name)
+                    .copied()
+            },
+        };
+        let reference = crate::build::proof_reference(source, options, timings, st, program);
+        // The first load supplies this target's cache context. A live
+        // target retains one search policy for the lifetime of its fills.
+        let live = self.live.get_or_insert_with(|| {
+            let search = crate::cache::proof_search(loaded.cache.as_ref());
+            Admission {
+                session: LiveSession::with_search(search.clone(), self.library.kernel.as_deref()),
+                search,
+            }
+        });
+        let result = timings.measure("chapter13-check", || {
+            live.session.check_and_fill(st, program, plan)
+        });
+        timings.proof_plans(&live.search);
+        crate::build::compare_proofs(
+            result.as_ref().map(|actual| actual.checked().program()),
+            reference,
+        )?;
+        let admitted =
+            result.map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
+        if self.library.kernel.is_some() {
+            bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
+        }
+        let reused = usize::from(admitted.admission_reused);
+        timings.reuse("admitted-logic", reused, 1 - reused);
+        let (kept, checked) = admitted.definition_reuse;
+        timings.reuse("admitted-definition", kept, checked);
+        timings.reuse(
+            "checked-body",
+            admitted.retained_checks,
+            bodies - admitted.retained_checks,
+        );
+        crate::build::finish_chapter13_check(source, loaded, options, admitted.checked())?;
+        validate(admitted.checked().program())?;
+        // Compare the complete linked program before publication. The
+        // reference independently discovers, lowers and links every instance.
+        let reference = options.verify_incremental.then(|| {
+            timings.measure("verify-erasure", || {
+                proverb_erase::chapter13::erase_with(
+                    admitted.checked(),
+                    options.target,
+                    options.specialization(),
+                    1,
+                )
+            })
+        });
+        let before = source.requests.as_ref().map(|r| r.dispatched());
+        let result = timings.measure("test-erase", || {
+            admitted.erase_with_library(
+                options.target,
+                options.specialization(),
+                plan,
+                self.instances.as_deref(),
+            )
+        });
+        if let Some((requests, before)) = source.requests.as_ref().zip(before) {
+            let jobs = requests.dispatched();
+            timings.stages.push(serde_json::json!({
+                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
+                "identity_index_built": identities.get().is_some()
+            }));
+        }
+        if let Some(expected) = &reference
+            && result.as_ref().map(|rev| rev.ir().as_ref()) != expected.as_ref()
+        {
+            return Err(pipeline::Failure::mismatch("runtime program"));
+        }
+        let revision = result.map_err(|e| backend_error(e.to_string()))?;
+        timings.reuse(
+            "erased-instance",
+            revision.retained_instances,
+            revision.lowered_instances,
+        );
+        timings.reuse(
+            "linked-instance",
+            revision.ir().functions.len() - revision.linked_instances,
+            revision.linked_instances,
+        );
+        let (publication, reuse) = timings.measure("test-verify-interface", || {
+            publish(
+                &mut self.published,
+                &revision,
+                &loaded.tests,
+                options.threads,
+            )
+        })?;
+        let Publication {
+            verified,
+            retained_checks: retained,
+            reused_types,
+            reused_foreign,
+            copied_functions,
+        } = publication;
+        timings.reuse(
+            "published-function",
+            revision.ir().functions.len() - copied_functions,
+            copied_functions,
+        );
+        timings.reuse(
+            "verified-ir-body",
+            retained,
+            revision.ir().functions.len() - retained,
+        );
+        timings.reuse(
+            "verified-type-table",
+            usize::from(reused_types),
+            usize::from(!reused_types),
+        );
+        timings.reuse(
+            "verified-foreign",
+            usize::from(reused_foreign),
+            usize::from(!reused_foreign),
+        );
+        let hit = matches!(reuse, Reuse::Image);
+        timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
+        if !loaded.tests.is_empty() {
+            let bridge_hit = !matches!(reuse, Reuse::None);
+            timings.reuse(
+                "runtime-bridge-index",
+                usize::from(bridge_hit),
+                usize::from(!bridge_hit),
+            );
+        }
+        if let Some(Ok(mut fresh)) = reference {
+            timings.measure("verify-publication", || {
+                publish_reports(&mut fresh, &loaded.tests)?;
+                if verified.interface().program() != &fresh
+                    || proverb_codegen::Interface::new(&fresh, 1).is_err()
+                {
+                    return Err(pipeline::Failure::mismatch("published test program"));
+                }
+                Ok(())
+            })?;
+            super::verify_projection(
+                revision.checked(),
+                &fresh,
+                &loaded.tests,
+                flags,
+                options,
+                timings,
+            )?;
+        }
+        Ok(verified)
+    }
+}
+
+enum Reuse {
+    Image,
+    BridgeSlots,
+    None,
+}
+
+fn publish(
+    published: &mut Published,
+    revision: &Revision<'_>,
+    tests: &[Test],
+    threads: usize,
+) -> Result<(Publication, Reuse)> {
+    if tests.is_empty() {
+        published.reports = None;
+        return published
+            .direct
+            .publish(revision, threads)
+            .map(|(publication, hit)| (publication, if hit { Reuse::Image } else { Reuse::None }))
+            .map_err(backend_error);
+    }
+    let previous = &mut published.reports;
+    // Publication changes linkage. Reuse only if both the immutable
+    // linked input and the entire mapping of declared reports match.
+    let source = Arc::downgrade(revision.ir());
+    let matching = previous.as_ref().filter(|old| {
+        old.bridges
+            .iter()
+            .map(|(p, b)| (p, b))
+            .eq(tests.iter().map(|t| (&t.path, &t.bridge)))
+    });
+    if let Some(old) = matching.filter(|old| old.source.ptr_eq(&source)) {
+        return Ok((
+            Publication {
+                verified: old.verified.clone(),
+                retained_checks: revision.ir().functions.len(),
+                reused_types: true,
+                reused_foreign: true,
+                copied_functions: 0,
+            },
+            Reuse::Image,
+        ));
+    }
+    // Uniqueness depends on every candidate, including functions that
+    // weren't bridges. A renamed non-bridge can introduce a duplicate.
+    let ir = revision.ir();
+    let retained = matching.filter(|old| {
+        revision.patch_since(&old.source).is_some_and(|patch| {
+            patch
+                .replaced()
+                .all(|(i, prior)| prior.name == ir.functions[i].name)
+        })
+    });
+    let indices = match retained {
+        Some(old) => old.indices.clone(),
+        None => super::bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?,
+    };
+    let reuse = if retained.is_some() {
+        Reuse::BridgeSlots
+    } else {
+        Reuse::None
+    };
+    // Always recheck the report shape, even for stable names.
+    let exports = super::report_exports_at(ir, tests, &indices)?;
+    let publication = VerifiedProgram::publish_revision(
+        revision,
+        exports,
+        previous.take().map(|p| p.verified),
+        threads,
+    )
+    .map_err(backend_error)?;
+    *previous = Some(Reports {
+        source,
+        indices,
+        bridges: tests
+            .iter()
+            .map(|t| (t.path.clone(), t.bridge.clone()))
+            .collect(),
+        verified: publication.verified.clone(),
+    });
+    Ok((publication, reuse))
+}

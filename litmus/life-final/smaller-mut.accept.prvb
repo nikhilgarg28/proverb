@@ -1,0 +1,13 @@
+//~ question: Does a postcondition decide which borrow is returned and state both final values?
+//~ spec: life.final, logic.if
+//~ rfc: 0079
+
+use std::lifetime::{Alive, Lifetime, RefMut};
+
+fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<k, u32>)
+    needs(&Alive(k))
+    gives(@(if decide!(a <= b) { r === a && final!(a) === final!(r) && final!(b) === b }
+            else               { r === b && final!(b) === final!(r) && final!(a) === a }))
+{ if *a <= *b { a } else { b } }
+
+fn main() {}

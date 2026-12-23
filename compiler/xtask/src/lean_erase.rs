@@ -5,9 +5,10 @@
 //! `litmus-chapter13/` and prints it in the canonical form that file
 //! describes: the runtime IR as trees, types and functions by name, a place
 //! as a local and a path. The compiler's IR is put in the same form here and
-//! the two compared as JSON values; where both fail, their messages must
-//! agree.
+//! the two compared as JSON values. Even identical errors mean an accepted
+//! program never got IR, and fail the gate.
 
+use crate::chapter13_corpus::Model;
 use proverb_erase::chapter13::Specialization;
 use proverb_erase::{
     Arg, Index, Op, Operand, Overflow, Place, Program, Proj, Root, Stmt, StmtId, Type, TypeId,
@@ -15,9 +16,9 @@ use proverb_erase::{
 };
 use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 fn tagged(k: &str, v: J) -> J {
     json!({ k: v })
@@ -181,6 +182,8 @@ impl Canon<'_> {
                     self.operand(b)?
                 ]),
             ),
+            Value::FloatBitConversion(o) => tagged("floatBits", self.operand(o)?),
+            Value::CharConversion(o) => tagged("charConversion", self.operand(o)?),
             Value::Not(o) => tagged("not", self.operand(o)?),
             Value::Count(op, o) => {
                 let op = match op {
@@ -248,6 +251,14 @@ impl Canon<'_> {
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
             Stmt::CopyBytes(a, b, n) => tagged(
                 "copyBytes",
+                json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
+            ),
+            Stmt::MoveBytes(a, b, n) => tagged(
+                "moveBytes",
+                json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
+            ),
+            Stmt::SetBytes(a, b, n) => tagged(
+                "setBytes",
                 json!([self.operand(a)?, self.operand(b)?, self.operand(n)?]),
             ),
             other => return Err(format!("{other:?} has no canonical form")),
@@ -341,16 +352,14 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 /// error.
 /// Each generic instance is specialized or an adapter to its function's
 /// shared body as `policy` says.
-pub fn canonical(
-    st: &mut proverb_store::terms::Store,
-    program: &proverb_core::chapter13::Program,
+fn canonical(
+    checked: &proverb_erase::chapter13::Checked13<'_>,
     policy: Specialization,
-) -> Result<J, String> {
-    use proverb_erase::chapter13::{Checked13, erase_with};
+) -> Result<(J, Program), String> {
+    use proverb_erase::chapter13::erase_with;
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
-    let checked = Checked13::new(st, program).map_err(located)?;
-    let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
-    Canon { p: &ir }.program()
+    let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
+    Ok((Canon { p: &ir }.program()?, ir))
 }
 
 /// The statement count under which the comparisons' threshold policy
@@ -379,126 +388,261 @@ pub fn compared_policies() -> [(Specialization, &'static str, &'static str, &'st
     ]
 }
 
-pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
-    use proverb_core::chapter13::{Fixture, Program};
-    let model = root.join("lean/.lake/build/bin/core-erase");
-    if !model.is_file() {
-        eprintln!("error: this comparison requires `cd lean && lake build core-erase`");
-        return false;
-    }
+pub fn compare(root: &Path, only: Option<&str>, units: bool, verbose: bool) -> bool {
     let corpus = root.join("litmus-chapter13");
-    let output = match Command::new(&model)
-        .arg(&corpus)
-        .arg(COMPARE_THRESHOLD.to_string())
-        .output()
+    match Model::Erase
+        .output(root, &corpus)
+        .and_then(|bytes| compare_rows(&corpus, &bytes, only, verbose, units))
     {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            eprintln!(
-                "error: core-erase failed: {}",
-                String::from_utf8_lossy(&o.stderr)
+        Ok((n, bad, blocked)) => {
+            println!(
+                "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {blocked} policies blocked, {bad} disagreements"
             );
-            return false;
+            bad == 0 && blocked == 0
         }
         Err(e) => {
             eprintln!("error: {e}");
-            return false;
+            false
         }
-    };
-    let read = |path: &Path| -> Result<J, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
-    };
-    let mut st = proverb_core::chapter13::new_store();
-    let prelude: Program = match read(&corpus.join("prelude.json")).and_then(|v| {
-        proverb_core::chapter13::terms::with_store(&mut st, || serde_json::from_value(v))
-            .map_err(|e| e.to_string())
-    }) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return false;
+    }
+}
+
+/// The model returns exactly one of an IR object or a message and path.
+/// A missing path is different from an explicitly empty path.
+fn outcome<'a>(row: &'a J, ok: &str, error: &str) -> Result<Result<&'a J, String>, String> {
+    let invalid = || format!("invalid {ok} result from core-erase for {}", row["name"]);
+    match (row.get(ok), row.get(error), row.get(format!("{error}Path"))) {
+        (Some(ir @ J::Object(_)), None, None) => Ok(Ok(ir)),
+        (None, Some(J::String(e)), Some(path)) => {
+            let path: Vec<u64> = serde_json::from_value(path.clone()).map_err(|_| invalid())?;
+            Ok(Err(format!("{e} at {path:?}")))
         }
-    };
-    let mut programs = BTreeMap::new();
-    for entry in fs::read_dir(&corpus).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if !path.to_string_lossy().ends_with(".accept.json") {
-            continue;
-        }
-        match read(&path).and_then(|v| {
-            proverb_core::chapter13::terms::with_store(&mut st, || {
-                serde_json::from_value::<Fixture>(v)
+        _ => Err(invalid()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Comparison {
+    Equal,
+    Blocked,
+    Different,
+}
+
+fn compare_policy(want: &Result<&J, String>, got: &Result<J, String>) -> Comparison {
+    match (want, got) {
+        (Ok(w), Ok(g)) if *w == g => Comparison::Equal,
+        (Err(w), Err(g)) if w == g => Comparison::Blocked,
+        _ => Comparison::Different,
+    }
+}
+
+/// Exercise the publication boundary on the very same erasure as the
+/// comparison. A missing binding or unsupported closure stays on AOT.
+/// Once selected, even an untaken function must produce a real object.
+struct Objects {
+    backends: [proverb_backend_cranelift::UnitBackend; 2],
+    closures: usize,
+    units: usize,
+    unbound: usize,
+    outside: usize,
+    no_entry: usize,
+}
+
+impl Objects {
+    fn new() -> Result<Self, String> {
+        use proverb_backend_cranelift::{NativeOptions, UnitBackend};
+        let backend = |optimize| {
+            UnitBackend::new(&NativeOptions {
+                optimize,
+                retain_ir: false,
             })
-            .map_err(|e| e.to_string())
-        }) {
-            Ok(f) => {
-                programs.insert(f.name.clone(), f.whole(&mut st, &prelude));
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                return false;
-            }
-        }
+        };
+        Ok(Self {
+            backends: [backend(false)?, backend(true)?],
+            closures: 0,
+            units: 0,
+            unbound: 0,
+            outside: 0,
+            no_entry: 0,
+        })
     }
-    let (mut n, mut bad) = (0, 0);
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let v: J = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("error: core-erase printed {line:?}: {e}");
-                return false;
+
+    fn emit(&mut self, ir: Program) -> Result<(), String> {
+        use proverb_codegen::{Options, PreparationError, Prepared, UnitRequest, VerifiedProgram};
+        let Some(main) = ir
+            .functions
+            .iter()
+            .position(|f| f.name == "main" && f.params.is_empty() && f.body.is_some())
+        else {
+            self.no_entry += 1;
+            return Ok(());
+        };
+        let verified = VerifiedProgram::new(ir, 1)?;
+        let options = Options::model_memory();
+        let input = match Prepared::for_roots(verified.interface(), &options, &[main]) {
+            Ok(input) => input,
+            Err(PreparationError::MissingBinding(_)) => {
+                self.unbound += 1;
+                return Ok(());
             }
+            Err(e) => return Err(e.to_string()),
         };
-        let Some(name) = v["name"].as_str() else {
-            eprintln!("error: core-erase printed {line:?}");
-            return false;
+        let Some(requests) = UnitRequest::selected(&verified, &input) else {
+            self.outside += 1;
+            return Ok(());
         };
-        if only.is_some_and(|o| !name.contains(o)) {
-            continue;
+        self.closures += 1;
+        for request in requests {
+            let name = &request.function().name;
+            let plan = request
+                .plan()
+                .ok_or_else(|| format!("cannot localize {name}"))?;
+            let unit = plan.unpack(&plan.pack()?)?;
+            for backend in &self.backends {
+                let out = backend
+                    .emit_unit(&unit, false)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                if out.object.is_empty() || out.compiled_functions != 1 {
+                    return Err(format!(
+                        "expected one independently compiled body for {name}"
+                    ));
+                }
+            }
+            self.units += 1;
         }
-        let Some(program) = programs.get(name) else {
-            eprintln!("error: the model erased {name}, which the corpus does not hold");
-            return false;
-        };
-        n += 1;
+        Ok(())
+    }
+}
+
+fn compare_rows(
+    corpus: &Path,
+    bytes: &[u8],
+    only: Option<&str>,
+    verbose: bool,
+    units: bool,
+) -> Result<(usize, usize, usize), String> {
+    let mut objects = units.then(Objects::new).transpose()?;
+    let mut bad = 0;
+    let mut blocked = 0;
+    let n = Model::Erase.visit(corpus, bytes, only, |_, name, row, checked| {
         for (policy, ok, error, what) in compared_policies() {
-            // An error, with the statement path it is at.
-            let want: Result<&J, String> = match (&v[ok], v[error].as_str()) {
-                (J::Null, Some(e)) => {
-                    let path: Vec<u64> = serde_json::from_value(v[format!("{error}Path")].clone())
-                        .unwrap_or_default();
-                    Err(format!("{e} at {path:?}"))
-                }
-                (j, _) => Ok(j),
-            };
-            let got = canonical(&mut st, program, policy);
-            let agree = match (&want, &got) {
-                (Ok(w), Ok(g)) => *w == g,
-                (Err(w), Err(g)) => w == g,
-                _ => false,
-            };
-            if !agree {
-                bad += 1;
-                match (&want, &got) {
-                    (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
-                    (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
-                    (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
-                    (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
-                }
-                if verbose {
-                    if let Ok(w) = &want {
-                        eprintln!("  Lean:     {w}");
+            let want = outcome(row, ok, error)?;
+            let got = match canonical(checked, policy) {
+                Ok((tree, ir)) => {
+                    if let Some(objects) = &mut objects {
+                        objects
+                            .emit(ir)
+                            .map_err(|e| format!("{name}{what}: packed emission: {e}"))?;
                     }
-                    if let Ok(g) = &got {
-                        eprintln!("  compiler: {g}");
-                    }
+                    Ok(tree)
+                }
+                Err(e) => Err(e),
+            };
+            match compare_policy(&want, &got) {
+                Comparison::Equal => continue,
+                Comparison::Blocked => {
+                    blocked += 1;
+                    eprintln!("{name}{what}: both erasers refused: {}", got.unwrap_err());
+                    continue;
+                }
+                Comparison::Different => bad += 1,
+            }
+            match (&want, &got) {
+                (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
+                (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
+                (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
+                (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
+            }
+            if verbose {
+                if let Ok(w) = &want {
+                    eprintln!("  Lean:     {w}");
+                }
+                if let Ok(g) = &got {
+                    eprintln!("  compiler: {g}");
                 }
             }
         }
+        Ok(())
+    })?;
+    if let Some(o) = objects {
+        println!(
+            "packed emission: {} closures, {} units, {} native objects, {} missing bindings, {} outside subset, {} without entry",
+            o.closures,
+            o.units,
+            o.units * o.backends.len(),
+            o.unbound,
+            o.outside,
+            o.no_entry
+        );
     }
-    println!(
-        "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {bad} disagreements"
-    );
-    bad == 0 && n > 0
+    Ok((n, bad, blocked))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_selected_fixture_needs_one_answer() {
+        let dir = std::env::temp_dir().join(format!("erase-rows-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let empty = proverb_core::chapter13::Program::default();
+        fs::write(
+            dir.join("prelude.json"),
+            serde_json::to_vec(&empty).unwrap(),
+        )
+        .unwrap();
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[]});
+        let answer =
+            |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
+        for name in ["first", "second"] {
+            let fixture = json!({"name":name, "accept":true, "program":empty});
+            fs::write(dir.join(format!("{name}.accept.json")), fixture.to_string()).unwrap();
+        }
+        let compare =
+            |rows: &str, filter| compare_rows(&dir, rows.as_bytes(), filter, false, false);
+        let first = answer("first");
+        let both = format!("{}\n{first}", answer("second"));
+        assert_eq!(compare(&both, None), Ok((2, 0, 0)));
+        assert_eq!(compare(&first, Some("first")), Ok((1, 0, 0)));
+        assert!(compare(&first, None).unwrap_err().contains("second"));
+        assert!(
+            compare(&format!("{both}\n{first}"), None)
+                .unwrap_err()
+                .contains("twice")
+        );
+        assert!(
+            compare(&format!("{both}\n{}", answer("extra")), None)
+                .unwrap_err()
+                .contains("extra")
+        );
+        assert!(compare(&both, Some("absent")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn matching_refusals_are_never_successes() {
+        let refusal = "unsupported at [1]".to_owned();
+        let want = Err(refusal.clone());
+        assert_eq!(compare_policy(&want, &Err(refusal)), Comparison::Blocked);
+        assert_eq!(
+            compare_policy(&want, &Err("unsupported at [2]".into())),
+            Comparison::Different
+        );
+        assert_eq!(compare_policy(&want, &Ok(json!({}))), Comparison::Different);
+    }
+
+    #[test]
+    fn a_policy_error_must_include_its_path_and_exclude_ir() {
+        let read = |row: &J| outcome(row, "shared", "sharedError").map(|v| v.map(|_| ()));
+        let mut row = json!({"sharedError":"unsupported"});
+        assert!(read(&row).is_err());
+        row["sharedErrorPath"] = json!([false]);
+        assert!(read(&row).is_err());
+        row["sharedErrorPath"] = json!([]);
+        assert_eq!(read(&row), Ok(Err("unsupported at []".into())));
+        row["shared"] = json!({});
+        assert!(read(&row).is_err());
+        assert!(read(&json!({})).is_err());
+    }
 }

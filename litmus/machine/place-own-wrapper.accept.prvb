@@ -1,0 +1,33 @@
+//~ question: May a type that holds a Grant implement `Place` by the Grant's own proof?
+//~ spec: place.trait, corp.trait
+//~ rfc: 0082
+
+use foundation::{Place, reads, stakes};
+use std::heap::{alloc, free, init, take, Grant, Heap, New};
+use std::perm::Abort;
+
+#[derive(Phantom, !Discard)]
+struct Pinned<T, a: Loc> { g: Grant<T, a, 1> }
+
+impl<T, a: Loc> Place<T, a> for Pinned<T, a> {
+    type C = Heap;
+    logic fn ready(self: Snap<Self>) -> Prop { <Grant<T, a, 1> as Place<T, a>>::ready(self.g) }
+    logic fn value(self: Snap<Self>, h: @(Self::ready(self))) -> Snap<T> { <Grant<T, a, 1> as Place<T, a>>::value(self.g, h) }
+    logic fn load_ok(self: Snap<Self>, h: @(Self::ready(self)))
+        -> @(reads<Heap, T>(stakes<Heap>(self), a, Self::value(self, h)))
+    { <Grant<T, a, 1> as Place<T, a>>::load_ok(self.g, h) }   // stakes<Heap>(self) is stakes<Heap>(self.g)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<u32>();
+    let g = init(p, g, 6);
+    let pin = Pinned { g };
+    // ready: `Pinned`'s `ready` is open in its own module, and `init` gives the Grant's
+    let n = p.via(&pin);
+    let Pinned { g } = pin;
+    let (_v, g) = take(p, g);
+    free(p, g, b);
+    n
+}
+
+//~ run: main() => 6

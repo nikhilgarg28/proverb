@@ -1,0 +1,13 @@
+{
+  "question": "Does the declared module supply its function without folder inference?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0095",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "mod math; use self::math::answer;\npub fn read() -> u32 { answer() }\n",
+    "app/src/math.prvb": "pub fn answer() -> u32 { 42u32 }\n"
+  }
+}

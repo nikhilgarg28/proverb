@@ -154,6 +154,36 @@ def pow2 : ProofKernel.Definition :=
   defn "pow2" (.pi "_" nat nat) <|
     .lam "n" nat (casesNat nat (.v "n") (.nat 1) "k" (ap (.c "Nat.mul") [.nat 2, .v "acc"]) "acc")
 
+/-! ### Layout (RFC 0082 `mach.value`, D167)
+
+A type's layout is opaque to proofs: `Layout.of A` is a definition whose
+body the kernel does not unfold, a pair `(k, m)` of naturals, and
+`Layout.align A` is `2^k` and `Layout.size A` is `m * 2^k`. So the facts a
+proof may use, that the alignment is a power of two and divides the size,
+hold by construction, and nothing else is known. `A` is a snapshot type;
+runtime types with the same snapshot type have the same layout (usize and
+u64 on a 64-bit target), so the query at either is the query at both. The
+body is `(0, 0)`: a definition, not an axiom. -/
+
+def layoutTy : N := ap (.c "PSigma" [1, 1]) [nat, .lam "_" nat nat]
+
+def layoutOf : ProofKernel.Definition :=
+  { name := "Layout.of"
+    type := (N.pi "A" (.sort 1) layoutTy).close []
+    value := (N.lam "A" (.sort 1) (ap (.c "PSigma.mk" [1, 1]) [nat, .lam "_" nat nat, .nat 0, .nat 0])).close []
+    opaqueBody := true }
+
+def layoutPart (part : String) (A : N) : N :=
+  ap (.c part [1, 1]) [nat, .lam "_" nat nat, .app (.c "Layout.of") A]
+
+def layoutAlign : ProofKernel.Definition :=
+  defn "Layout.align" (.pi "A" (.sort 1) nat) <|
+    .lam "A" (.sort 1) (.app (.c "pow2") (layoutPart "PSigma.fst" (.v "A")))
+
+def layoutSize : ProofKernel.Definition :=
+  defn "Layout.size" (.pi "A" (.sort 1) nat) <|
+    .lam "A" (.sort 1) (ap (.c "Nat.mul") [layoutPart "PSigma.snd" (.v "A"), .app (.c "Layout.align") (.v "A")])
+
 /-- An `Int` known not to be negative as a `Nat` (std `to_nat`, language
 item `int.to_nat`): the proof of `0 <= i` is taken, not used, as the
 negative case it rules out is given `0`. -/
@@ -658,7 +688,7 @@ def fitsAll : List ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, layoutOf, layoutAlign, layoutSize, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,

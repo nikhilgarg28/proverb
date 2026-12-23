@@ -1,6 +1,6 @@
 # Try-block paper cases
 
-These virtual single-package trees belong to proposed RFC 0002. The
+These virtual single-package trees belong to accepted RFC 0002. The
 `unparsed` map marks only sources that need the new try-block grammar.
 Other files are parsed for syntax; no expected semantic verdict or proof
 has been executed. The future std::ops::Try protocol and its standard

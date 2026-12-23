@@ -2,10 +2,11 @@ use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
     manifest::Resolution,
     package_graph::PackageGraph,
-    pipeline::{self, Chapter13, Core, Failure, Loaded, PackageInput, Result},
+    pipeline::{self, Chapter13, Chapter13Source, Failure, Metadata, PackageInput, Result},
     timings::Timings,
     toolchain::Toolchain,
 };
+use proverb_core::chapter13 as core13;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
@@ -14,6 +15,32 @@ use std::{
     process::{Command, ExitCode},
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+pub(crate) fn preparation_error(
+    error: proverb_codegen::PreparationError,
+    loaded: &Metadata,
+    options: &Options,
+) -> Failure {
+    if let proverb_codegen::PreparationError::MissingBinding(instance) = &error {
+        // Erasure appends displayed type arguments to a generic path.
+        let path = instance
+            .split_once('<')
+            .map_or(instance.as_str(), |(path, _)| path);
+        if let Some(&(file, span)) = loaded.pending_std.get(path) {
+            let name = &loaded.files[file].text[span.start as usize..span.end as usize];
+            let diagnostic = proverb_syntax::Diagnostic::new(
+                proverb_elab::codes::NOT_YET,
+                format!("the standard library function `{name}` has no implementation yet"),
+                span,
+                "declared with a pending body `{ .. }`",
+            )
+            .help("use `proverb check` to check the declaration, or avoid this call when building");
+            pipeline::diagnostic(&loaded.files[file], &diagnostic, options.json);
+            return Failure::reported();
+        }
+    }
+    backend_error(error.to_string())
+}
 
 pub(crate) fn backend_error(message: String) -> Failure {
     if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
@@ -134,190 +161,122 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     }
     Ok(())
 }
-fn build(
-    loaded: &Loaded,
+
+/// The reference checks the identical unfilled program in the same term
+/// store serially, with no retained judgments or stored search plans.
+pub(crate) fn proof_reference(
+    source: &Chapter13Source,
     options: &Options,
     timings: &mut Timings,
-    toolchain: Option<&Toolchain>,
-) -> Result<Option<PathBuf>> {
-    let program = match &loaded.core {
-        Core::Legacy(program) => &**program,
-        Core::Chapter13(source) => {
-            return build_chapter13(source, loaded, options, timings, toolchain);
-        }
-    };
-    let specialized = if options.release && !program.generics.is_empty() {
-        Some(
-            timings
-                .measure("generic-specialize", || {
-                    proverb_core::generics::specialize::Specialized::new(program)
-                })
-                .map_err(|error| {
-                    loaded
-                        .report_index_obligation(&error, options.json)
-                        .or_else(|| loaded.report_missing_scalar(&error, options.json))
-                        .unwrap_or_else(|| backend_error(error))
-                })?,
-        )
-    } else {
-        None
-    };
-    let runtime_source = specialized.as_ref().map_or(program, |p| p.program());
-    let check_result = match specialized.as_ref() {
-        Some(specialized) if specialized.retains_charter_proofs() => timings
-            .measure("erase-prepare-specialized", || {
-                proverb_erase::Checked::from_specialized(specialized)
-            }),
-        _ => loaded.checked(runtime_source, options.threads, timings),
-    };
-    let checked = check_result.map_err(|e| {
-        if e.kind==proverb_erase::ErrorKind::Rejected {
-            if let Some(failure) = loaded.report_index_obligation(&e.message, options.json)
-                .or_else(|| loaded.report_missing_scalar(&e.message, options.json)) {
-                return failure;
-            }
-            let mut failure = Failure::new(900,e.to_string(),"The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core.");
-            if !options.core {
-                let path = PathBuf::from("target/proverb-bugs").join(format!("core-{}.json",std::process::id()));
-                if fs::create_dir_all(path.parent().unwrap()).is_ok()
-                    && serde_json::to_vec_pretty(program).is_ok_and(|bytes|fs::write(&path,bytes).is_ok()) {
-                    failure.help.push_str(&format!(" Saved core: {}",path.display()));
-                }
-            }
-            failure
-        } else { backend_error(e.to_string()) }
-    })?;
-    if let Some(path) = &options.trust_report {
-        let admitted = |f: &proverb_core::FnDecl| {
-            f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
-        };
-        let mut assumptions: Vec<_> = program
-            .fns
-            .iter()
-            .filter(|f| admitted(f))
-            .map(|f| serde_json::json!(f))
-            .collect();
-        let generic = |f: &proverb_core::GenericFnDecl| {
-            let mut entry = serde_json::json!(f.definition);
-            entry["type_parameters"] = serde_json::json!(f.parameters);
-            entry["bounds"] = serde_json::json!(f.bounds);
-            entry["equalities"] = serde_json::json!(f.equalities);
-            entry
-        };
-        assumptions.extend(
-            program
-                .generics
-                .functions
-                .iter()
-                .filter(|f| admitted(&f.definition))
-                .map(generic),
-        );
-        assumptions.extend(program.generics.impls.iter().flat_map(|owner| {
-            owner
-                .members
-                .iter()
-                .filter(|f| admitted(&f.definition))
-                .map(|f| {
-                    let mut entry = generic(f);
-                    entry["implementation"] = serde_json::json!(owner.name);
-                    entry["implementation_parameters"] = serde_json::json!(owner.parameters);
-                    entry["implementation_bounds"] = serde_json::json!(owner.bounds);
-                    entry["trait_application"] = serde_json::json!(owner.application);
-                    entry
-                })
-        }));
-        let report = serde_json::json!({ "assumptions": assumptions });
-        timings.measure("write-trust-report", || save_report(&report, path))?;
-    }
-    let executable;
-    let ordinary;
-    let erase_stage = if runtime_source.generics.is_empty() {
-        "erase"
-    } else {
-        "generic-dictionary+erase"
-    };
-    let (ir, entry) = if options.needs_entry() {
-        let source = timings.measure("entry-check",||proverb_codegen::EntrySource::new(&checked))
-            .map_err(|e|Failure::new(902,e,"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
-        executable = timings
-            .measure(erase_stage, || source.erase(options.threads))
-            .map_err(backend_error)?;
-        (executable.program(), Some(executable.entry()))
-    } else {
-        ordinary = timings
-            .measure(erase_stage, || {
-                proverb_erase::erase(&checked, options.threads)
-            })
-            .map_err(|e| backend_error(e.to_string()))?;
-        (&ordinary, None)
-    };
-    emit(ir, entry, loaded, options, timings, toolchain)
+    st: &mut proverb_store::terms::Store,
+    program: &core13::Program,
+) -> Option<core13::check::Chk<core13::Program>> {
+    (options.verify_incremental && !options.core).then(|| {
+        timings.measure("verify-admission", || {
+            let mut fresh = program.clone();
+            core13::check::check_and_fill(
+                st,
+                &mut fresh,
+                &proverb_elab::from_typed::FactSearch,
+                source.library_kernel.as_deref(),
+                1,
+            )
+            .map(|()| fresh)
+        })
+    })
 }
 
-/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
-/// the same backends as the old path.
-fn build_chapter13(
-    source: &Chapter13,
-    loaded: &Loaded,
+pub(crate) fn compare_proofs(
+    actual: std::result::Result<&core13::Program, &core13::error::CoreError>,
+    reference: Option<core13::check::Chk<core13::Program>>,
+) -> Result<()> {
+    let Some(reference) = reference else {
+        return Ok(());
+    };
+    let same = match (actual, reference) {
+        (Ok(actual), Ok(expected)) => actual == &expected,
+        // CoreError equality covers model fields. The source hint also
+        // contributes to the observable diagnostic.
+        (Err(actual), Err(expected)) => actual == &expected && actual.cause == expected.cause,
+        _ => false,
+    };
+    if !same {
+        return Err(Failure::mismatch("proof result"));
+    }
+    Ok(())
+}
+
+/// Builds and test targets use the same admission, filling, diagnostic and warning path.
+pub(crate) fn check_chapter13<'p>(
+    source: &Chapter13Source,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
-    toolchain: Option<&Toolchain>,
-) -> Result<Option<PathBuf>> {
-    use proverb_erase::chapter13::{Checked13, erase_with};
-    // The program follows the toolchain's checked standard library and the
-    // prelude already.
-    let mut joined = source.program.clone();
-    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
+    st: &'p mut proverb_store::terms::Store,
+    joined: &'p mut proverb_core::chapter13::Program,
+) -> Result<proverb_erase::chapter13::Checked13<'p>> {
+    use proverb_erase::chapter13::Checked13;
     // One pass checks the program's own bodies and fills the holes
     // elaboration left, by elaboration's search, each proof checked where
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
-    let checked = timings
-        .measure("chapter13-check", || {
-            Checked13::filling_after(
-                &mut st,
-                &mut joined,
-                &proverb_elab::from_typed::FactSearch,
+    let reference = proof_reference(source, options, timings, st, joined);
+    let search = crate::cache::proof_search(loaded.cache.as_ref());
+    let checked = timings.measure("chapter13-check", || {
+        if options.core {
+            return Checked13::verifying_parallel(
+                st,
+                joined,
                 source.library_kernel.as_deref(),
-            )
-        })
-        .map_err(|e| {
-            let error = proverb_erase::Error {
-                kind: proverb_erase::ErrorKind::Rejected,
-                function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-                message: e.to_string(),
-                path: e.path.clone(),
-            };
-            let failure = if e.rule == proverb_core::chapter13::error::Rule::ElabHole {
-                Failure::new(
-                    312,
-                    "no fact in scope proves what this needs",
-                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
-                )
-            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
-                Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
-            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
-                && e.detail.contains("does not have the signature of")
-            {
-                // Types match by then (`gen.trait.contract`), so what
-                // differs is the contract, which only the checker compares.
-                Failure::new(
-                    200,
-                    "this method's `needs` and `gives` are not the contract its trait declares",
-                    "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
-                )
-            } else {
-                Failure::new(
-                    900,
-                    format!(
-                        "the chapter 13 checker rejected this program: {}",
-                        e.detail
-                    ),
-                    "Report this compiler bug. Build without --chapter13 meanwhile.",
-                )
-            };
-            loaded.report_chapter13(&error, failure, options.json)
-        })?;
+                options.threads,
+            );
+        }
+        Checked13::filling_parallel(
+            st,
+            joined,
+            &search,
+            source.library_kernel.as_deref(),
+            options.threads,
+        )
+    });
+    timings.proof_plans(&search);
+    compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
+    let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    finish_chapter13_check(source, loaded, options, &checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn chapter13_rejection(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    e: &proverb_core::chapter13::error::CoreError,
+) -> Failure {
+    if options.core {
+        return Failure::new(
+            900,
+            format!("core rejected the program: {e}"),
+            "Supply complete checked Core, including all proof terms.",
+        );
+    }
+    let result = proverb_elab::diagnostics::rejection(e, &source.origins, |index| {
+        loaded.files.get(index as usize).map(|file| file.source())
+    });
+    match result {
+        Ok((file, diagnostic)) => {
+            pipeline::diagnostic(&loaded.files[file as usize], &diagnostic, options.json);
+            Failure::reported()
+        }
+        Err(failure) => failure.into(),
+    }
+}
+
+pub(crate) fn finish_chapter13_check(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    checked: &proverb_erase::chapter13::Checked13<'_>,
+) -> Result<()> {
     // the `needs` entries and proof names that no proof, written or found,
     // uses (RFC 0050 U2): the filled program shows every proof
     let warnings = proverb_elab::from_typed::unused_entries(
@@ -336,17 +295,88 @@ fn build_chapter13(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    // a build binds each import to its C symbol (`emit`); a test build
+    // does not yet
+    if options.test_build
+        && let Some((file, span)) = source.unbound_import
+    {
+        let d = proverb_syntax::Diagnostic::new(
+            proverb_elab::codes::NOT_YET,
+            "the compiler cannot translate a trusted C import without a validated runtime binding yet",
+            span,
+            "trusted declaration",
+        );
+        pipeline::diagnostic(&loaded.files[file], &d, options.json);
+        return Err(Failure::reported());
+    }
+    Ok(())
+}
+
+/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
+/// a backend.
+fn build(
+    input: &mut Chapter13,
+    loaded: &Metadata,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
+    use proverb_erase::chapter13::Erasure;
+    let adjusted;
+    let options = if options.target != input.target {
+        adjusted = Options {
+            target: input.target,
+            ..options.clone()
+        };
+        &adjusted
+    } else {
+        options
+    };
+    let Chapter13 {
+        target: _,
+        store: st,
+        program: joined,
+        source,
+    } = input;
+    let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
+    // each import block against its header, with the target's C compiler
+    // (`trust.import.check`)
+    if !source.headers.is_empty() {
+        let errors = timings
+            .measure("c-headers", || {
+                proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
+                    None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
+                    Some(pin) => {
+                        let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
+                        if dir.is_some() {
+                            command.args(["-iquote", crate::toolchain::INCLUDE]);
+                        }
+                        Ok(command)
+                    }
+                })
+            })
+            .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
+        if !errors.is_empty() {
+            for (file, d) in &errors {
+                pipeline::diagnostic(&loaded.files[*file], d, options.json);
+            }
+            return Err(Failure::reported());
+        }
+    }
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
-            900,
-            format!(
-                "the chapter 13 path cannot compile this program yet: {}",
-                e.message
-            ),
-            "Build without --chapter13.",
+            proverb_elab::codes::NOT_YET.0,
+            e.message,
+            proverb_elab::codes::NOT_YET_HELP,
         );
-        loaded.report_chapter13(&e, failure, options.json)
+        loaded.report_chapter13(
+            source,
+            e.function.as_deref(),
+            Some(&e.path),
+            failure,
+            options.json,
+        )
     };
     let executable;
     let ordinary;
@@ -362,29 +392,41 @@ fn build_chapter13(
             .measure("entry-check", || {
                 proverb_codegen::EntrySource13::new(&checked, main)
             })
-            .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+            .map_err(|e| {
+                let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
+                loaded.report_chapter13(source, Some(main), None, failure, options.json)
+            })?;
         executable = timings
-            .measure("chapter13-erase", || {
-                entry.erase(options.target, policy, options.threads)
+            .measure("erase", || {
+                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (executable.program(), Some(executable.entry()))
     } else {
         ordinary = timings
-            .measure("chapter13-erase", || {
-                erase_with(&checked, options.target, policy, options.threads)
+            .measure("erase", || {
+                Erasure::new(&checked, options.target, policy)?
+                    .collect_foreign(options.threads, &source.foreign)
             })
             .map_err(unsupported)?;
         (&ordinary, None)
     };
-    let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
+    let artifact = emit(
+        ir,
+        entry,
+        loaded,
+        options,
+        timings,
+        toolchain,
+        &source.imports,
+    )?;
     if let Some(path) = &options.trust_report {
         // Write only after the selected artifact passed backend validation.
         // The filled program and its store are the pair used by Checked13.
         timings.measure("write-trust-report", || {
             let entry = source.main.as_deref().filter(|_| options.needs_entry());
-            let report = proverb_core::chapter13::terms::with_store(&mut st, || {
-                chapter13_report(&joined, options, entry, source, loaded)
+            let report = proverb_core::chapter13::terms::with_store(st, || {
+                chapter13_report(joined, options, entry, source, loaded)
             });
             save_report(&report, path)
         })?;
@@ -399,8 +441,8 @@ fn chapter13_report(
     program: &proverb_core::chapter13::Program,
     options: &Options,
     entry: Option<&str>,
-    source: &Chapter13,
-    loaded: &Loaded,
+    source: &Chapter13Source,
+    loaded: &Metadata,
 ) -> serde_json::Value {
     use serde_json::json;
     // Bind this inventory to the exact texts used for resolution. An
@@ -421,14 +463,17 @@ fn chapter13_report(
         .map(|origin| (origin.name.as_str(), origin))
         .collect();
     let declared_at = |name: &str| {
-        let origin = origins.get(name)?;
-        let file = loaded.files.get(origin.file as usize)?;
-        let span = file.span_of(origin.decl.0);
+        let (input, decl) = origins
+            .get(name)
+            .map(|origin| (origin.file, origin.decl.0))
+            .or_else(|| source.trust_origins.get(name).copied())?;
+        let file = loaded.files.get(input as usize)?;
+        let span = file.span_of(decl);
         Some(json!({
-            "input": origin.file,
+            "input": input,
             "start": span.start,
             "end": span.end,
-            "reason": file.trust_reason(origin.decl.0),
+            "reason": file.trust_reason(decl),
         }))
     };
     let defined: std::collections::HashSet<_> = program
@@ -442,15 +487,18 @@ fn chapter13_report(
     let signature = |sig: &proverb_core::chapter13::FnSig| {
         serde_json::to_string(sig).expect("a checked signature serializes in its store")
     };
+    // the roots std's `start` grants to the entry, which takes them as
+    // ordinary parameters (`fn.entry.roots`): the host entry calls the
+    // package's own `main` with them
+    let entry = match entry {
+        Some(proverb_elab::entry::HOST_ENTRY) => source.granted.as_deref(),
+        e => e,
+    };
     let mut assumptions = Vec::new();
-    for (name, sig) in &program.trusted {
-        assumptions
-            .push(json!({"name": name, "kind": "trusted", "signature_json": signature(sig), "source": declared_at(name)}));
-    }
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
         if Some(name.as_str()) == entry {
-            grants.extend(sig.needs.iter().map(|n| json!(n.ty)));
+            grants.extend(sig.params.iter().map(|(_, (_, ty))| json!(ty)));
         }
         if !defined.contains(name.as_str()) {
             let kind = if sig.intrinsic.is_some() {
@@ -480,10 +528,11 @@ fn chapter13_report(
 fn emit(
     ir: &proverb_erase::Program,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
+    imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check {
         timings
@@ -512,11 +561,19 @@ fn emit(
         } else {
             let mut bindings = proverb_codegen::Options::model_memory();
             bindings.threads = options.threads;
+            // an imported function is the C function its header declares,
+            // found when linking (`trust.import`)
+            for (function, symbol) in imports {
+                bindings.bindings.insert(
+                    function.clone(),
+                    proverb_codegen::Binding::External(symbol.clone()),
+                );
+            }
             let prepared = timings
                 .measure("backend-prepare", || {
-                    proverb_codegen::Prepared::new(ir, &bindings)
+                    proverb_codegen::Prepared::whole_program(ir, &bindings)
                 })
-                .map_err(backend_error)?;
+                .map_err(|error| preparation_error(error, loaded, options))?;
             let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
@@ -746,7 +803,7 @@ pub(crate) fn cranelift_objects(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Vec<PathBuf>> {
@@ -982,7 +1039,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
-    let loaded = pipeline::load(options, &mut timings, &mut inputs, package);
+    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
@@ -991,8 +1048,14 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
             return ExitCode::FAILURE;
         }
     }
-    let result = match &loaded {
-        Ok(loaded) => build(loaded, options, &mut timings, toolchain),
+    let result = match &mut loaded {
+        Ok(loaded) => build(
+            &mut loaded.core,
+            &loaded.metadata,
+            options,
+            &mut timings,
+            toolchain,
+        ),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),
@@ -1007,7 +1070,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     if let Err(failure) = &result
         && let Ok(loaded) = &loaded
     {
-        loaded.render(failure, options);
+        loaded.metadata.render(failure, options);
     }
     let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
     let report = timings.report(options, result.is_ok(), artifact);

@@ -1,0 +1,4 @@
+//~ question: Must a default return its declared fact even when nothing uses it?
+//~ spec: gen.trait.default.contract, logic.hole
+
+trait Bad { logic fn fact(n: Nat) -> @(n === n); logic fn wrong(n: Nat) -> @(n === n + 1) { Self::fact(n) } } //~ error[P0312]: this proof could not be checked against the declared result

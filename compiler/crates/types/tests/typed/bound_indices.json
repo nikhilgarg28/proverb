@@ -3,12 +3,14 @@
   "paths": [
     "bound_indices::Proved"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 98,
   "tys": [],
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [],
@@ -27,7 +29,8 @@
     "bound_indices::Sure",
     "bound_indices::Sure::weaken"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 1,
   "tys": [
     "prop"
@@ -66,12 +69,13 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088",
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1",
     "bound_indices::Sure",
     "bound_indices::Proved",
-    "bound_indices::impl#bde8c088::weaken"
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 106,
   "tys": [
     {
@@ -137,7 +141,8 @@
     "bound_indices::Sure::weaken",
     "bound_indices::Sure"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 23,
   "tys": [
     "prop",
@@ -308,9 +313,10 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088::weaken"
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 138,
   "tys": [
     "prop",
@@ -480,7 +486,8 @@
   "paths": [
     "bound_indices::main"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "bound_indices",
   "node": 212,
   "tys": [
     {

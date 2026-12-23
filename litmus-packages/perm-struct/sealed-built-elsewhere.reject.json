@@ -1,0 +1,16 @@
+{
+  "question": "Is a sealed permission built outside the module that declares it rejected?",
+  "spec": [
+    "perm.struct"
+  ],
+  "rfc": "0080",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "mod ticket {\n    #[derive(Phantom, !Discard)]\n    pub struct Ticket { _seal: () }\n    pub fn redeem(t: Ticket) { let Ticket { _seal } = t; }\n}\n\nfn forge() { ticket::redeem(ticket::Ticket { _seal: () }); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "_seal"
+  }
+}

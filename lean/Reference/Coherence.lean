@@ -32,6 +32,41 @@ partial def headPattern (w : World) : Ty → Option Pattern
       return .node k out
   | _ => none
 
+/-- What a `Model` implementation is written for, as far as it decides
+whether a type keeps its structural model. -/
+def modelHead : Ty → Option String
+  | .adt k _ => some ("adt " ++ k)
+  | .int n => some ("int " ++ n)
+  | .char => some "char"
+  | .bool => some "bool"
+  | .nat => some "nat"
+  | .logicInt => some "logicInt"
+  | .prop => some "prop"
+  | _ => none
+
+/-- Whether some implementation of `Model` is written for the type's head:
+its structural model then does not apply (`types.logical.model.replace`). -/
+def replacedModel (w : World) (t : Ty) : Bool :=
+  match w.lang.get? "model", modelHead t with
+  | some model, some mine => w.instances.any fun i =>
+      i.application.key == model && modelHead i.application.receiver == some mine
+  | _, _ => false
+
+/-- Only the default model of a nonlogical nominal type introduces a
+distinct constructor (RFC 0044 T6). A replacement can reduce to an
+arbitrary type, and a logical value is already its own model. -/
+def structuralSource (w : World) (t : Ty) : Option Ty := do
+  let .assoc key member [a@(.adt k _)] := t | none
+  guard (w.lang.get? "model" == some key && modelMember w key == some member)
+  let data ← w.adts[k]?
+  guard (!replacedModel w a && !hasClass w data.file data.node "Logical")
+  return a
+
+def implementationReceiver (w : World) (t : Ty) : Option Pattern := do
+  if let some source := structuralSource w t then
+    return .node "structural-model" [← headPattern w source]
+  headPattern w t
+
 partial def rigidReceiver : Pattern → Pattern
   | .variable n => .node s!"abstract:{n}" []
   | .node k xs => .node k (xs.map rigidReceiver)
@@ -57,7 +92,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
     let tf := w.files[fi]!
     let f := tf.src
     for n in f.nodes 0 do
-      if f.kind n != "ImplItem" then continue
+      if f.kind n != "ImplItem" || w.completions.contains (fi,n) then continue
       let tys := (f.nodes n).filter (fun c => isType (f.kind c))
       if tys.size != 2 then continue
       let some tok := (segments f tys[0]!).1.back? | continue
@@ -72,7 +107,7 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       let args := argNodes f (segments f tys[0]!).2
       let found : Option (List Pattern) := do
         if args.size != parameters.size then none else do
-          let mut parts := [← headPattern w (readTy w sc tys[1]!)]
+          let mut parts := [← implementationReceiver w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
             if g.kind == .logical then continue
             if g.kind == .const then return ← none
@@ -91,4 +126,75 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
     if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
+
+/-- The parameter a written argument names when it is a lone parameter:
+the token that declares it. -/
+def argumentParameter (tf : TFile) (a : Nat) : Option Nat := do
+  let f := tf.src
+  guard (["PathType", "PathExpr"].contains (f.kind a) && (f.child a "ValueArgs").isNone)
+  let segs := (f.children a).filter (f.kind · == "PathSeg")
+  guard (segs.size == 1)
+  let seg := segs[0]!
+  guard (f.child seg "GenericArgs").isNone
+  let tok ← (f.children seg).find? (fun t => ["Ident", "SelfLower", "SelfUpper"].contains (f.kind t))
+  match tf.names[tok]? with
+  | some (.loc decl _) => some decl
+  | _ => none
+
+/-- The bounds of a declaration's parameters that name no trait (classes
+such as `Copy` and `?Discard`, and the types of logical parameters): each
+with the parameter's position and whether it is written with `?`. -/
+def classBounds (w : World) (fi : Nat) (generics : Array Generic) : Array (Nat × RDef × Bool) := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let mut out := #[]
+  for i in [:generics.size] do
+    for b in generics[i]!.boundNodes do
+      let some path := f.child b "PathType" | continue
+      let some tok := (segments f path).1.back? | continue
+      let d := tf.names[tok]?.getD .unresolved
+      if let .item key := d then
+        if w.kinds[key]? == some "TraitItem" then continue
+      out := out.push (i, d, f.has b "Question")
+  return out
+
+private def sameSet [BEq α] (a b : Array α) : Bool := a.all b.contains && b.all a.contains
+
+/-- The `Drop` implementations that are not for their type at its own
+parameters, in order, each with exactly the bounds the type declares
+(`core.check.drop-def`): the file and type node of each. An omitted default fixes an argument.
+Only an arity error is left to the type use. -/
+def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  for fi in [:w.files.size] do
+    let tf := w.files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      if f.kind n != "ImplItem" || !(f.has n "For") || w.completions.contains (fi,n) then continue
+      let ts := (f.nodes n).filter (fun c => isType (f.kind c))
+      let some traitPath := ts[0]? | continue
+      let some selfPath := ts[1]? | continue
+      let some tok := (segments f traitPath).1.back? | continue
+      if !namesDrop w fi tok || f.kind selfPath != "PathType" then continue
+      let (segs, args) := segments f selfPath
+      let some last := segs.back? | continue
+      let some (.item key) := tf.names[last]? | continue
+      let some a := w.adts[key]? | continue
+      let written := argNodes f args ++ (((f.child selfPath "ValueArgs").map f.nodes).getD #[])
+      if written.size > a.generics.size ||
+          (a.generics.extract written.size a.generics.size).any (·.default.isNone) then continue
+      let generics := genericsOf w fi n
+      let own := written.size == a.generics.size && generics.size == a.generics.size &&
+        (generics.zip a.generics).all (fun (g, d) => g.kind == d.kind) &&
+        (written.zip generics).all (fun (arg, g) => argumentParameter tf arg == some g.decl)
+      let implScope : TyScope := {file := fi, generics, selfTy := none}
+      let typeScope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
+      let bindings := fun sc decl => (declarationEqualities w sc decl).map fun e => (e.projection, e.value)
+      let same := own &&
+        sameSet (bindings implScope n) (bindings typeScope a.node) &&
+        sameSet (declarationBounds w implScope n) (declarationBounds w typeScope a.node) &&
+        sameSet (classBounds w fi generics) (classBounds w a.file a.generics)
+      if !same then out := out.push (fi, selfPath)
+  return out
+
 end Reference.Types

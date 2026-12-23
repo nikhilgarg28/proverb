@@ -1,0 +1,69 @@
+//~ question: Do runtime share calls replay their data effects in checked bodies, and is it rejected when `snap!(current)` is written as `before`?
+//~ spec: perm.deed, logic.version
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+fn replace_and_forward<R: ?Discard + Charter>(
+    current: &mut bool, next: bool, place: Asset<R>, stake: R, share: Share<R, place, stake>
+) -> (returned: Share<R, place, stake>, data: bool) {
+    current = next;
+    (share, next)
+}
+
+fn worker<R: ?Discard + Charter>(initial: bool, next: bool) -> u32 {
+    let mut current = initial;
+    let mut repeat = true;
+    loop {
+        let before = snap!(current);
+        let (place, original) = Share::create(R::empty(), R::valid_empty());
+        let (held, answer) = replace_and_forward<R>(&mut current, next, place, R::empty(), original);
+        let valid = Share::validate(&held);
+        prove(R::valid(R::empty())) by valid;
+        prove(snap!(current) === before); //~ error[P0312]: cannot prove `(snap!(current) === before)`
+        if repeat { repeat = false; continue; }
+        break;
+    }
+    if current { 42 } else { 7 }
+}
+
+fn main() -> u32 { worker<Piece>(false, true) }

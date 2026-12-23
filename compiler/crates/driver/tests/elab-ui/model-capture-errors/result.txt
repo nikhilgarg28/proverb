@@ -1,0 +1,8 @@
+exit: 1
+error[P0310]: this value is no longer available on every path
+ --> example/main.prvb:4:5
+  |
+4 |     prove(model!(x) === model!(y));
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Use the value before moving it, borrow it instead, or replace it before this use.
+

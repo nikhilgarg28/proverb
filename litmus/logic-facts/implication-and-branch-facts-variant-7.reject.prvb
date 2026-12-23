@@ -1,0 +1,4 @@
+//~ question: Do implications and branch facts produce checked proofs (a program with `no_instantiation`)?
+//~ spec: logic.facts.flow, logic.prop.forms
+
+use std::logical::False; logic fn no_instantiation(n: Nat,h: Nat -> @False) -> @False { _ } //~ error[P0312]: no fact in scope proves what this needs

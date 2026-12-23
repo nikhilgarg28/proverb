@@ -1,0 +1,4 @@
+//~ question: Do arithmetic facts respect blocks and returns (a program with `keep`, `f`) (variant 11)?
+//~ spec: logic.facts.flow, ops.split
+
+fn keep(n:u32)->(r:u32) gives(@(r === n)) { n }  fn f(n:u32,c:bool) needs(&Abort) { assert(c); loop { if c { break; } else { continue; } } prove(c); }

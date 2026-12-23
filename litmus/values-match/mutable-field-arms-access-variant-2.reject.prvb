@@ -1,0 +1,33 @@
+//~ question: Do mutable field match arms check access until release (`p.value = 1u32` written as `let snapshot = p` and `p.value = 1u32` written as `let snapshot = p`)?
+//~ spec: values.match.place, values.exclusive.fields
+
+struct Pair { value: u32, remaining: u32 }
+
+fn change(p: &mut Pair) -> u32 {
+    match &mut p.value {
+        0 => 0u32,
+        value if { let snapshot = p; false } => 0u32, //~ error[P0307]: the place is held, or is not the function's to move
+        current => {
+            if current == 3u32 && p.remaining == 7u32 {
+                current = 42u32;
+            }
+            current
+        },
+    }
+}
+
+fn owned(mut p: Pair) -> u32 {
+    loop {
+        match &mut p.value {
+            1 => { return 0u32; },
+            value if { let snapshot = p; false } => { return 0u32; },
+            value => { value = 42u32; break; },
+        }
+    }
+    if p.remaining == 7u32 { p.value } else { 0u32 }
+}
+
+fn main() -> u32 {
+    let mut pair = Pair { value: 3u32, remaining: 1u32 };
+    if change(&mut pair) == 42u32 && pair.remaining == 7u32 && owned(Pair { value: 2u32, remaining: 0u32 }) == 42u32 { pair.value } else { 0u32 }
+}

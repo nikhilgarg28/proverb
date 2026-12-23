@@ -1,0 +1,23 @@
+//~ exit 29
+// Both arguments model as Nat. The contract must use the second dictionary.
+trait Read<A> {
+    logic fn value() -> Nat;
+    fn read(&self) -> (r: u32) gives(@(r === Self::value()));
+}
+impl Read<u32> for bool {
+    logic fn value() -> Nat { 11 }
+    fn read(&self) -> (r: u32) gives(@(r === <bool as Read<u32>>::value())) {
+        let h = prove!(<bool as Read<u32>>::value() === unfold!(<bool as Read<u32>>::value()));
+        11
+    }
+}
+impl Read<u64> for bool {
+    logic fn value() -> Nat { 29 }
+    fn read(&self) -> (r: u32) gives(@(r === <bool as Read<u64>>::value())) {
+        let h = prove!(<bool as Read<u64>>::value() === unfold!(<bool as Read<u64>>::value()));
+        29
+    }
+}
+fn flag<T: Read<u64>>(t: &T) -> (r: u32) gives(@(r === T::value())) { t.read() }
+fn both<T: Read<u32> + Read<u64>>(t: &T) -> (result: u32) gives(@(result === <T as Read<u64>>::value())) { flag(&t) }
+fn main() -> u32 { let b = true; both(&b) }

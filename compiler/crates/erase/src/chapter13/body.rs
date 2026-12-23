@@ -1,7 +1,7 @@
 //! One function instance, lowered: the work item of erasure.
 //!
 //! The lowered function refers to types and callees through tables of its
-//! own ([`Lowered::types`], [`Lowered::callees`]); `link` maps them to the
+//! own ([`LocalSlots::types`], [`LocalSlots::callees`]); `link` maps them to the
 //! program's. A `TypeId` in the function, and the struct or enum index of a
 //! `Value::Struct` or `Value::Enum`, is an index into `types`; the function
 //! index of a `Value::Call` or `Operand::Function` is an index into
@@ -13,17 +13,41 @@ use proverb_core::intern::FxMap;
 mod shared;
 
 use super::ty::{RTy, Subst, bind};
-use super::{Cx, Instance, Kind, trait_decl, unsupported};
+use super::{Cx, Instance, InstanceKey, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
-pub(crate) use shared::{byte_ptr, forced_specialize, thunk_abi};
+pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
+
+/// A local data relocation. A table slot indexes only this body's table
+/// requests. No program-wide static ID appears in a lowered function.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Data {
+    Static(String),
+    Table(usize),
+}
 
 pub(crate) struct Lowered {
+    pub(super) reads: Vec<Option<usize>>,
     pub(crate) function: Function,
+    pub(crate) slots: LocalSlots,
+}
+
+impl Lowered {
+    pub(super) fn into_parts(self) -> (Function, LocalSlots) {
+        (self.function, self.slots)
+    }
+}
+
+/// Ordered local indices for one instance. Relocation reads these tables
+/// without changing them. Only the function needs a writable copy.
+#[derive(PartialEq, Eq)]
+pub(crate) struct LocalSlots {
+    /// Computed once by the lowering worker and retained across live relinks.
+    pub(crate) generated_symbol: Option<[u8; 32]>,
+    pub(crate) data: Vec<Data>,
     pub(crate) types: Vec<RTy>,
     pub(crate) callees: Vec<Instance>,
-    /// The member tables it refers to, by trait and concrete type: a static
-    /// past the program's own, `Root::Static(statics + k)`, is the `k`th.
+    /// The member tables it refers to, by trait and concrete type.
     pub(crate) tables: Vec<(super::Table, Ty)>,
 }
 
@@ -34,6 +58,8 @@ enum Bind {
     Place(Place, Ty),
     /// A borrowed tuple: one place per component, none for a logical one.
     Split(Vec<Option<Place>>, Ty),
+    /// A nested shared tuple. Its leaves remain separate addresses.
+    Group(Vec<Bind>, Ty),
     /// Something of a logical type.
     Erased(Ty),
     /// In a shared body, a place of a type that mentions a type parameter:
@@ -41,10 +67,24 @@ enum Bind {
     Dyn(LocalId, Ty),
 }
 
+impl Bind {
+    fn as_place(&self) -> PlaceL {
+        match self {
+            Self::Place(path, t) => PlaceL::Whole(path.clone(), t.clone()),
+            Self::Group(parts, t) => PlaceL::Group(parts.clone(), t.clone()),
+            Self::Split(parts, t) => PlaceL::Split(parts.clone(), t.clone()),
+            Self::Erased(t) => PlaceL::Erased(t.clone()),
+            Self::Dyn(l, t) => PlaceL::Dyn(*l, t.clone()),
+        }
+    }
+}
+
 /// A place of the core, lowered.
 enum PlaceL {
     Whole(Place, Ty),
     Split(Vec<Option<Place>>, Ty),
+    /// A nested shared tuple. Its leaves remain separate addresses.
+    Group(Vec<Bind>, Ty),
     /// The payload of a variant: the enum's place, the variant, its payload.
     Payload(Place, usize, Vec<Ty>),
     Erased(Ty),
@@ -58,23 +98,25 @@ enum PlaceL {
 
 struct Fx<'a, 'p> {
     cx: &'a Cx<'p>,
+    reads: Vec<Option<usize>>,
     s: Subst,
     locals: Vec<Local>,
     stmts: Vec<Stmt>,
     types: Vec<RTy>,
     type_ids: FxMap<RTy, usize>,
     callees: Vec<Instance>,
-    callee_ids: FxMap<(String, Vec<RTy>), usize>,
+    callee_ids: FxMap<InstanceKey, usize>,
     names: FxMap<String, Bind>,
     labels: FxMap<String, usize>,
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// Witnesses are local to an open, never hoisted to the prologue.
+    opened: Vec<shared::Opened>,
     /// The type parameters a shared body keeps, whose bounds may fix their
     /// associated types; none in a body at closed types.
     scope: Vec<c::TyParam>,
-    /// The member tables the function refers to: a static past the
-    /// program's own, `Root::Static(statics + k)`, is the `k`th.
+    data: Vec<Data>,
     tables: Vec<(super::Table, Ty)>,
 }
 
@@ -128,7 +170,7 @@ impl Fx<'_, '_> {
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
-        if self.cx.fns.get(name).is_some_and(|s| s.intrinsic.is_some()) {
+        if self.read_sig(name).is_some_and(|s| s.intrinsic.is_some()) {
             return Err(unsupported(
                 "a primitive operation used as a function value",
             ));
@@ -137,7 +179,10 @@ impl Fx<'_, '_> {
             .iter()
             .map(|t| self.rty(t))
             .collect::<Result<Vec<_>>>()?;
-        let key = (name.to_string(), rts);
+        let key = InstanceKey::Function {
+            name: name.to_string(),
+            arguments: rts,
+        };
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
         }
@@ -145,7 +190,6 @@ impl Fx<'_, '_> {
             name: name.to_string(),
             types,
             key: key.clone(),
-            kind: Kind::Instance,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -153,16 +197,36 @@ impl Fx<'_, '_> {
 
     // ---- places and operands ----
 
+    fn data_place(&mut self, data: Data) -> Place {
+        let id = self
+            .data
+            .iter()
+            .position(|d| *d == data)
+            .unwrap_or_else(|| {
+                self.data.push(data);
+                self.data.len() - 1
+            });
+        Place::static_(id)
+    }
+
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
-            c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
-            c::Place::Loc { x } => match self.names.get(x) {
-                Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
-                Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
-                Some(Bind::Erased(t)) => PlaceL::Erased(t.clone()),
-                Some(Bind::Dyn(l, t)) => PlaceL::Dyn(*l, t.clone()),
-                None => return Err(unsupported("a name bound by no statement")),
-            },
+            c::Place::AnyPayload { p } => {
+                let PlaceL::Whole(path, Ty::Any { body, .. }) = self.place(p)? else {
+                    return Err(unsupported("a trait value"));
+                };
+                // a Phantom payload has no field (`erase.phantom`)
+                if self.rty(&body).is_ok_and(|r| !r.is_runtime()) {
+                    PlaceL::Erased(*body)
+                } else {
+                    PlaceL::Whole(path.field(0), *body)
+                }
+            }
+            c::Place::Loc { x } => self
+                .names
+                .get(x)
+                .ok_or_else(|| unsupported("a name bound by no statement"))?
+                .as_place(),
             c::Place::Stat { x } => {
                 let i = *self
                     .cx
@@ -173,6 +237,7 @@ impl Fx<'_, '_> {
                 if decl.mutable {
                     return Err(unsupported("a mutable static"));
                 }
+                let data = self.data_place(Data::Static(x.clone()));
                 match &decl.init {
                     // A `str` place is its bytes as a slice; the static
                     // stores them as an array.
@@ -181,22 +246,26 @@ impl Fx<'_, '_> {
                         self.emit(Stmt::Assign(
                             Place::local(tmp),
                             Value::Range(
-                                Place::static_(i),
+                                data,
                                 Index::Literal(0),
                                 Index::Literal(value.len() as u64),
                             ),
                         ));
                         PlaceL::Whole(Place::local(tmp), Ty::Str)
                     }
-                    _ => PlaceL::Whole(Place::static_(i), decl.ty.clone()),
+                    _ => PlaceL::Whole(data, decl.ty.clone()),
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
                 PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
+                PlaceL::Group(parts, _) => parts
+                    .get(tuple_index(f)?)
+                    .ok_or_else(|| unsupported("a tuple component out of range"))?
+                    .as_place(),
                 PlaceL::Split(parts, t) => {
                     let i = tuple_index(f)?;
-                    let Ty::Tuple { elems } = &t else {
+                    let Ty::Tuple { elems, .. } = &t else {
                         return Err(unsupported("a split place that is not a tuple"));
                     };
                     let ti = elems
@@ -317,7 +386,7 @@ impl Fx<'_, '_> {
 
     fn field(&mut self, path: Place, t: &Ty, f: &str) -> Result<PlaceL> {
         let (tys, i) = match t {
-            Ty::Tuple { elems } => (elems.clone(), tuple_index(f)?),
+            Ty::Tuple { elems, .. } => (elems.clone(), tuple_index(f)?),
             _ => {
                 let fields = self.cx.struct_fields(t)?;
                 let i = fields
@@ -406,6 +475,7 @@ impl Fx<'_, '_> {
                         None
                     }
                 }
+                PlaceL::Group(parts, t) => self.read_group(&parts, &t)?,
                 PlaceL::Split(parts, t) => {
                     let rt = self.rty(&t)?;
                     let ops = parts
@@ -469,21 +539,12 @@ impl Fx<'_, '_> {
                 member_fn(self.cx, r#trait, &args, m, types)?
             }
         };
-        let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
+        let Some(sig) = self.read_sig(&g) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
         let sig = close_sig_in(self.cx, sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
-    }
-
-    /// The instance a target calls and its signature, or nothing for an
-    /// erased function.
-    fn resolve(&mut self, f: &c::Target) -> Result<Option<(usize, c::FnSig)>> {
-        let Some((g, types, sig)) = self.target(f)? else {
-            return Ok(None);
-        };
-        Ok(Some((self.callee(&g, types)?, sig)))
     }
 
     fn args(&mut self, params: &[(String, (CMode, Ty))], args: &[CArg]) -> Result<Vec<Arg>> {
@@ -497,6 +558,71 @@ impl Fx<'_, '_> {
         Ok(out)
     }
 
+    // A by-value read of a shared tuple reconstructs its nested value.
+    // Forwarding a loan instead passes the original leaf addresses.
+    fn read_group(&mut self, parts: &[Bind], t: &Ty) -> Result<Option<Operand>> {
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            return Ok(None);
+        }
+        let mut ops = vec![];
+        for b in parts {
+            match b {
+                Bind::Place(p, _) => ops.push(Operand::Read(p.clone())),
+                Bind::Group(bs, ty) => ops.extend(self.read_group(bs, ty)?),
+                Bind::Erased(_) => {}
+                _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+            }
+        }
+        let tmp = self.temp(rt.clone());
+        let sid = self.type_id(rt).0;
+        self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+        Ok(Some(Operand::Read(Place::local(tmp))))
+    }
+
+    fn shared_places(&mut self, place: PlaceL, out: &mut Vec<Arg>) -> Result<()> {
+        match place {
+            PlaceL::Erased(_) => {}
+            PlaceL::Group(bs, _) => {
+                for b in bs {
+                    self.shared_places(b.as_place(), out)?;
+                }
+            }
+            PlaceL::Split(ps, Ty::Tuple { elems, .. }) => {
+                if elems.is_empty() {
+                    // A forwarded unit parameter has no incoming slot.
+                    let place = Place::local(self.temp(RTy::Tuple(vec![])));
+                    self.emit(Stmt::Assign(place.clone(), Value::Use(Operand::Unit)));
+                    out.push(Arg::Shared(place));
+                }
+                for (p, t) in ps.into_iter().zip(elems) {
+                    if let Some(p) = p {
+                        self.shared_places(PlaceL::Whole(p, t), out)?;
+                    }
+                }
+            }
+            PlaceL::Whole(path, Ty::Tuple { elems, .. }) if !elems.is_empty() => {
+                let mut i = 0;
+                for t in elems {
+                    if self.rty(&t)?.is_runtime() {
+                        self.shared_places(
+                            PlaceL::Whole(path.clone().then(Proj::Field(i)), t),
+                            out,
+                        )?;
+                        i += 1;
+                    }
+                }
+            }
+            PlaceL::Whole(p, t) => {
+                if self.rty(&t)?.is_runtime() {
+                    out.push(Arg::Shared(p));
+                }
+            }
+            _ => return Err(unsupported("a non-concrete shared tuple leaf")),
+        }
+        Ok(())
+    }
+
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
         let lend = |p: Place| match mode {
             CMode::Mut => Arg::Mutable(p),
@@ -508,8 +634,19 @@ impl Fx<'_, '_> {
                     out.push(Arg::Value(o));
                 }
             }
-            (CMode::Shr | CMode::Mut, CArg::Shrs { ps } | CArg::Muts { ps }) => {
-                let Ty::Tuple { elems } = t else {
+            (CMode::Shr, CArg::Group { ps, .. } | CArg::Shrs { ps }) => {
+                for p in ps {
+                    let place = self.place(p)?;
+                    self.shared_places(place, out)?;
+                }
+            }
+            (CMode::Shr, CArg::Shr { p }) if matches!(t,Ty::Tuple{elems,..} if !elems.is_empty()) =>
+            {
+                let place = self.place(p)?;
+                self.shared_places(place, out)?;
+            }
+            (CMode::Mut, CArg::Muts { ps }) => {
+                let Ty::Tuple { elems, .. } = t else {
                     return Err(unsupported("a tuple of places for a parameter not a tuple"));
                 };
                 for (p, et) in ps.iter().zip(elems) {
@@ -519,14 +656,14 @@ impl Fx<'_, '_> {
                     let PlaceL::Whole(path, _) = self.place(p)? else {
                         return Err(unsupported("a part of a tuple of places that is not whole"));
                     };
-                    out.push(lend(path.clone()));
+                    out.push(lend(path));
                 }
             }
             (CMode::Shr | CMode::Mut, CArg::Shr { p } | CArg::Mut { p }) => {
                 let place = self.place(p)?;
                 match (t, place) {
                     (_, PlaceL::Erased(_)) => {}
-                    (Ty::Tuple { elems }, PlaceL::Whole(path, _)) => {
+                    (Ty::Tuple { elems, .. }, PlaceL::Whole(path, _)) => {
                         let rts = elems
                             .iter()
                             .map(|t| self.rty(t))
@@ -548,7 +685,13 @@ impl Fx<'_, '_> {
                             out.push(lend(path.clone()));
                         }
                     }
-                    (_, PlaceL::Split(..) | PlaceL::Payload(..) | PlaceL::DynPayload(..)) => {
+                    (
+                        _,
+                        PlaceL::Group(..)
+                        | PlaceL::Split(..)
+                        | PlaceL::Payload(..)
+                        | PlaceL::DynPayload(..),
+                    ) => {
                         return Err(unsupported("lending a split place or a payload"));
                     }
                     (_, PlaceL::Dyn(..)) => {
@@ -565,8 +708,25 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
+    /// The target is the `abort` intrinsic (`Intrinsic::Abort`).
+    fn aborts(&self, f: &c::Target) -> bool {
+        matches!(&f.callee, Callee::Fn { g }
+            if self.cx.signature(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
+    }
+
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        // An erased member has no table slot. Its declaration settles
+        // this even when the receiver is still abstract, before either
+        // ABI looks up an implementation.
+        if let Callee::Member { r#trait, m, .. } = &f.callee
+            && trait_decl(self.cx, r#trait)?
+                .members
+                .iter()
+                .any(|(name, sig)| name == m && sig.erased)
+        {
+            return Ok(None);
+        }
         if let Some(v) = self.call_shared(f, args, None)? {
             return Ok(Some(v));
         }
@@ -575,6 +735,31 @@ impl Fx<'_, '_> {
         };
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args).map(Some);
+        }
+        // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
+        // layout; a type with no runtime part has size 0 and alignment 1.
+        if let Some(c::Intrinsic::Mem {
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+        }) = sig.intrinsic
+        {
+            let [t] = types.as_slice() else {
+                return Err(unsupported("a layout query without its type"));
+            };
+            let rt = self.rty(t)?;
+            let size = op == c::MemOp::SizeOf;
+            if !rt.is_runtime() {
+                return Ok(Some(Value::Use(self.cx.usize_const(if size {
+                    0
+                } else {
+                    1
+                }))));
+            }
+            let id = self.type_id(rt);
+            return Ok(Some(Value::Use(if size {
+                Operand::SizeOf(id)
+            } else {
+                Operand::AlignOf(id)
+            })));
         }
         let args = self.args(&sig.params, args)?;
         if let Some(i) = sig.intrinsic {
@@ -616,7 +801,7 @@ impl Fx<'_, '_> {
 
     /// The instance of the drop glue of the closed type `t`.
     fn glue(&mut self, t: &Ty) -> Result<usize> {
-        let key = (crate::chapter13::GLUE.to_string(), vec![self.rty(t)?]);
+        let key = InstanceKey::Glue(self.rty(t)?);
         if let Some(id) = self.callee_ids.get(&key) {
             return Ok(*id);
         }
@@ -624,7 +809,6 @@ impl Fx<'_, '_> {
             name: crate::chapter13::GLUE.to_string(),
             types: vec![t.clone()],
             key: key.clone(),
-            kind: Kind::Glue,
         });
         self.callee_ids.insert(key, self.callees.len() - 1);
         Ok(self.callees.len() - 1)
@@ -725,7 +909,10 @@ impl Fx<'_, '_> {
             return Ok(self.emit(Stmt::Block(vec![init, looped])));
         }
         let calls = match t {
-            Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
+            Ty::Tuple { elems, .. } => parts(self, &p, elems, &Proj::Field)?,
+            Ty::Any { body, .. } => {
+                parts(self, &p, std::slice::from_ref(body.as_ref()), &Proj::Field)?
+            }
             Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 parts(self, &p, &fs, &Proj::Field)?
@@ -951,6 +1138,60 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A memory operation (RFC 0082 `mach.model`) at a concrete `T`
+    /// (`Erase.memOp`): a load or store through the pointer, or a byte copy,
+    /// move or set of `n` values' bytes. A `T` with no runtime part moves no
+    /// data.
+    fn mem_op(&mut self, op: c::MemOp, ins: &[Ty], os: Vec<Operand>) -> Result<Value> {
+        let Some(Ty::Ptr { target }) = ins.first() else {
+            return Err(unsupported("a memory operation without a pointer"));
+        };
+        let rt = self.rty(target)?;
+        if !rt.is_runtime() {
+            return Ok(Value::Use(Operand::Unit));
+        }
+        let t = self.type_id(rt);
+        let pointee = |o: &Operand| match o {
+            Operand::Read(p) => Ok(p.clone().then(Proj::Deref)),
+            _ => Err(unsupported(
+                "a memory operation on a pointer that is not read from a place",
+            )),
+        };
+        let bytes = |this: &mut Self, n: &Operand| {
+            let b = this.temp(this.cx.usize_rty());
+            this.emit(Stmt::Assign(
+                Place::local(b),
+                Value::Prim(Op::Mul, Overflow::Wrapping, n.clone(), Operand::SizeOf(t)),
+            ));
+            Operand::Read(Place::local(b))
+        };
+        use c::MemOp as M;
+        match (op, os.as_slice()) {
+            (M::Load | M::Take, [p]) => Ok(Value::Use(Operand::Read(pointee(p)?))),
+            (M::Store, [p, v]) => {
+                let dst = pointee(p)?;
+                self.emit(Stmt::Assign(dst, Value::Use(v.clone())));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::Copy, [s, d, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::CopyBytes(d.clone(), s.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::Move, [s, d, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::MoveBytes(d.clone(), s.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            (M::WriteBytes, [d, b, n]) => {
+                let n = bytes(self, n);
+                self.emit(Stmt::SetBytes(d.clone(), b.clone(), n));
+                Ok(Value::Use(Operand::Unit))
+            }
+            _ => Err(unsupported("a memory operation with the wrong operands")),
+        }
+    }
+
     /// A primitive operation: its runtime arguments are its operands, and
     /// its proofs, if any, are erased already (`core.check.prim`).
     fn intrinsic(
@@ -967,6 +1208,9 @@ impl Fx<'_, '_> {
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
+        if let c::Intrinsic::Mem { op } = i {
+            return self.mem_op(op, ins, operands);
+        }
         if matches!(i, c::Intrinsic::Bits { .. } | c::Intrinsic::Bytes { .. }) {
             let FnResult::Owned { ty: r } = ret else {
                 return Err(unsupported("a primitive operation that returns places"));
@@ -1032,6 +1276,10 @@ impl Fx<'_, '_> {
                     };
                     Value::Prim(op, Overflow::Checked, a.clone(), b.clone())
                 }
+                (c::Intrinsic::CharFrom | c::Intrinsic::CharCode, [a]) => {
+                    Value::CharConversion(a.clone())
+                }
+                (c::Intrinsic::FloatBits, [a]) => Value::FloatBitConversion(a.clone()),
                 (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
                 (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m, flag), a.clone()),
                 // `drop<T>` (`core.ctx.drop`) at the type erasure
@@ -1065,34 +1313,50 @@ impl Fx<'_, '_> {
     // ---- assignment ----
 
     /// The one value of a type whose values exist only in checking: the
-    /// result of an erased call.
+    /// result of an erased call. Its runtime parts, if any, are all `()`
+    /// or aggregates of them (`fn.erase`: an erased function returns only
+    /// Phantom values).
     fn zero(&mut self, t: &Ty) -> Result<Option<Value>> {
         let rt = self.rty(t)?;
         Ok(match &rt {
             RTy::Erased => None,
             RTy::Tuple(ts) if ts.is_empty() => Some(Value::Use(Operand::Unit)),
-            RTy::Tuple(_) => Some(Value::Struct(self.type_id(rt).0, vec![])),
+            RTy::Tuple(_) => {
+                let Ty::Tuple { elems, .. } = t else {
+                    return Err(unsupported("an erased call with a runtime result"));
+                };
+                Some(Value::Struct(self.type_id(rt).0, self.zero_parts(elems)?))
+            }
             RTy::Named { .. } if self.cx.structs.contains_key(named(t)) => {
-                if self
-                    .cx
-                    .struct_fields(t)?
-                    .iter()
-                    .any(|(_, ft)| self.rty(ft).is_ok_and(|r| r.is_runtime()))
-                {
-                    return Err(unsupported(
-                        "an erased call whose result has runtime fields",
-                    ));
-                }
-                Some(Value::Struct(self.type_id(rt).0, vec![]))
+                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
+                Some(Value::Struct(self.type_id(rt).0, self.zero_parts(&fields)?))
             }
             _ => return Err(unsupported("an erased call with a runtime result")),
         })
     }
 
+    /// The runtime parts of [`Self::zero`]'s aggregate, each in a temporary.
+    fn zero_parts(&mut self, parts: &[Ty]) -> Result<Vec<Operand>> {
+        let mut ops = vec![];
+        for p in parts {
+            if !self.rty(p)?.is_runtime() {
+                continue;
+            }
+            let Some(v) = self.zero(p)? else { continue };
+            let x = self.temp(self.rty(p)?);
+            self.emit(Stmt::Assign(Place::local(x), v));
+            ops.push(Operand::Read(Place::local(x)));
+        }
+        Ok(ops)
+    }
+
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
-            c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
-            c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
+            c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
+            c::RVal::Term { .. } => None,
+            // the type a transport changes differs only in logical
+            // indices, which erasure drops: the value is the same
+            c::RVal::Use { o } | c::RVal::Transport { o, .. } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
                 None => self.zero(t)?,
@@ -1121,6 +1385,11 @@ impl Fx<'_, '_> {
             }
             c::RVal::Struct { ty, fields, .. } => {
                 let ty = self.close(ty);
+                let rt = self.rty(&ty)?;
+                if !rt.is_runtime() {
+                    // a Phantom value is built at no cost (`erase.phantom`)
+                    return Ok(None);
+                }
                 let decl = self.cx.struct_fields(&ty)?;
                 let mut ops = vec![];
                 for (name, ft) in &decl {
@@ -1131,11 +1400,13 @@ impl Fx<'_, '_> {
                         .ok_or_else(|| unsupported("a struct value missing a runtime field"))?;
                     ops.extend(self.operand(o)?);
                 }
-                let rt = self.rty(&ty)?;
                 Some(Value::Struct(self.type_id(rt).0, ops))
             }
             c::RVal::Variant { ty, v, fields, .. } => {
                 let ty = self.close(ty);
+                if !self.rty(&ty)?.is_runtime() {
+                    return Ok(None);
+                }
                 let variants = self.cx.enum_variants(&ty)?;
                 let vi = variants
                     .iter()
@@ -1145,9 +1416,11 @@ impl Fx<'_, '_> {
                 let rt = self.rty(&ty)?;
                 Some(Value::Enum(self.type_id(rt).0, vi, ops))
             }
-            c::RVal::Tuple { elems } => {
+            c::RVal::Tuple { elems, .. } => {
                 let rt = self.rty(t)?;
-                if elems.is_empty() {
+                // a dependent tuple's logical components are in its type
+                // but not among its operands
+                if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
                     Some(Value::Use(Operand::Unit))
                 } else {
                     let ops = self.operands(elems)?;
@@ -1185,6 +1458,32 @@ impl Fx<'_, '_> {
                         }
                         Some(Value::Use(Operand::Read(Place::local(old))))
                     }
+                    // A split tuple: the old components gathered, then
+                    // `o`'s written into them one by one, as a write to the
+                    // split place does.
+                    PlaceL::Split(parts, pt) => {
+                        let rt = self.rty(&pt)?;
+                        // the unit value has no cells to exchange
+                        if matches!(&rt, RTy::Tuple(ts) if ts.is_empty()) {
+                            return Ok(Some(Value::Use(Operand::Unit)));
+                        }
+                        let sid = self.type_id(rt.clone()).0;
+                        let ins: Vec<Place> = parts.iter().flatten().cloned().collect();
+                        let old = self.temp(rt.clone());
+                        let ops = ins.iter().map(|q| Operand::Read(q.clone())).collect();
+                        self.emit(Stmt::Assign(Place::local(old), Value::Struct(sid, ops)));
+                        if let Some(o) = o {
+                            let tmp = self.temp(rt);
+                            self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                            for (i, part) in ins.into_iter().enumerate() {
+                                self.emit(Stmt::Assign(
+                                    part,
+                                    Value::Use(Operand::Read(Place::local(tmp).field(i))),
+                                ));
+                            }
+                        }
+                        Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
                     PlaceL::Erased(_) => None,
                     _ => return Err(unsupported("replacing a place that is not whole")),
                 }
@@ -1200,6 +1499,7 @@ impl Fx<'_, '_> {
         }
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
+            PlaceL::Group(..) => return Err(unsupported("writing a shared tuple")),
             PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                 return Err(unsupported("writing a whole payload"));
@@ -1278,6 +1578,7 @@ impl Fx<'_, '_> {
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
     fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+        let opened = self.opened.len();
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
@@ -1291,6 +1592,7 @@ impl Fx<'_, '_> {
                 }
             }
         }
+        self.opened.truncate(opened);
         Ok(self.emit(Stmt::Block(out)))
     }
 
@@ -1310,22 +1612,36 @@ impl Fx<'_, '_> {
                     self.bind_local(x, t)?;
                     rest
                 }
+                // `abort(&a)` ends the run: nothing after it runs, and its
+                // result, of type `!`, is never written
+                c::Stmt::Assign {
+                    r: c::RVal::Call { f, .. },
+                    ..
+                } if self.aborts(f) => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
+                }
                 c::Stmt::Assign { p, r, rest } => {
                     self.assign(p, r, out)?;
                     rest
                 }
-                c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
+                // Opening a logical value introduces no runtime tables.
+                // Keep the computation in its continuation.
+                c::Stmt::OpenAny { ty, body, .. } if ty.is_logical() => body,
+                c::Stmt::OpenAny { p, types, body, .. } => {
+                    self.open_package(p, types)?;
+                    self.flush(start, out);
+                    body
+                }
                 // a step: nothing at run time
-                c::Stmt::AnyHold { rest, .. }
-                | c::Stmt::LetE { rest, .. }
-                | c::Stmt::Take { rest, .. }
-                | c::Stmt::Put { rest, .. }
+                c::Stmt::LetE { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
                 | c::Stmt::Pack { rest, .. }
                 | c::Stmt::Select { rest, .. }
                 // `clear p` (RFC 0032) ends a plain value: no run-time effect.
-                | c::Stmt::Clear { rest, .. } => rest,
+                | c::Stmt::Clear { rest, .. }
+                | c::Stmt::Bind { rest, .. } => rest,
                 c::Stmt::Release { x, rest, .. } => {
                     self.names.remove(x);
                     rest
@@ -1351,9 +1667,15 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
-                    let arg = CArg::Shr {
-                        p: c::Place::Loc { x: x.clone() },
+                    let Some((_, _, sig)) = self.target(f)? else {
+                        return Err(unsupported("an erased entry"));
                     };
+                    let FnResult::Owned {ty} = sig.ret else {
+                        return Err(unsupported("enter requires a runtime result"));
+                    };
+                    self.bind_local(v, ty)?;
+                    let p = c::Place::Loc { x: x.clone() };
+                    let arg = if matches!(sig.params.as_slice(), [(_, (CMode::Mut, _))]) { CArg::Mut {p} } else { CArg::Shr {p} };
                     let r = c::RVal::Call {
                         f: f.clone(),
                         args: vec![arg],
@@ -1363,6 +1685,16 @@ impl Fx<'_, '_> {
                     };
                     self.assign(&c::Place::Loc { x: v.clone() }, &r, out)?;
                     rest
+                }
+                // A checked empty case has no returning path. In particular,
+                // never has no tag to read or runtime payload to move.
+                c::Stmt::Case { arms, .. } if arms.is_empty() => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
+                }
+                c::Stmt::CasePlace { arms, .. } if arms.is_empty() => {
+                    out.push(self.emit(Stmt::Abort));
+                    return Ok(None);
                 }
                 c::Stmt::Case { o, arms, .. } => {
                     let id = self.case(o, arms, start, out)?;
@@ -1427,10 +1759,9 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                // The permission an abort borrows is logical. An absurd
-                // statement is unreachable (its proof of `False`): it runs as
-                // an abort would, which no run reaches.
-                c::Stmt::Abort { .. } | c::Stmt::Absurd { .. } => {
+                // An absurd statement is unreachable (its proof of `False`):
+                // it runs as an abort would, which no run reaches.
+                c::Stmt::Absurd { .. } => {
                     let id = self.emit(Stmt::Abort);
                     out.push(id);
                     return Ok(None);
@@ -1473,7 +1804,7 @@ impl Fx<'_, '_> {
                     path: fixed,
                 };
                 match &t {
-                    Ty::Tuple { elems } => {
+                    Ty::Tuple { elems, .. } => {
                         let rts = elems
                             .iter()
                             .map(|t| self.rty(t))
@@ -1492,6 +1823,7 @@ impl Fx<'_, '_> {
                     _ => Bind::Place(path, t),
                 }
             }
+            PlaceL::Group(bs, t) => Bind::Group(bs, t),
             PlaceL::Split(parts, t) => Bind::Split(parts, t),
             PlaceL::Erased(t) => Bind::Erased(t),
             PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
@@ -1515,7 +1847,7 @@ impl Fx<'_, '_> {
             return Ok(());
         }
         let start = self.stmts.len();
-        let Some((id, sig)) = self.resolve(f)? else {
+        let Some((g, types, sig)) = self.target(f)? else {
             return Err(unsupported("an erased accessor"));
         };
         let FnResult::Places { components } = &sig.ret else {
@@ -1524,7 +1856,21 @@ impl Fx<'_, '_> {
         let args = self.args(&sig.params, args)?;
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
-        self.emit(Stmt::Assign(Place::local(tmp), Value::Call(id, args)));
+        // `via`, `via_mut` (RFC 0082 `ptr.via`): the place is at the pointer.
+        let v = if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Via | c::MemOp::ViaMut
+            })
+        ) {
+            match args.first() {
+                Some(Arg::Value(p)) => Value::Use(p.clone()),
+                _ => return Err(unsupported("via without its pointer")),
+            }
+        } else {
+            Value::Call(self.callee(&g, types)?, args)
+        };
+        self.emit(Stmt::Assign(Place::local(tmp), v));
         self.flush(start, out);
         let bind = match components.as_slice() {
             [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
@@ -1543,9 +1889,7 @@ impl Fx<'_, '_> {
                 }
                 Bind::Split(
                     parts,
-                    Ty::Tuple {
-                        elems: components.iter().map(|c| c.1.clone()).collect(),
-                    },
+                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
                 )
             }
         };
@@ -1650,7 +1994,10 @@ impl Fx<'_, '_> {
     ) -> Result<StmtId> {
         let t = match o {
             c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
-                PlaceL::Whole(_, t) | PlaceL::Erased(t) | PlaceL::Split(_, t) => t,
+                PlaceL::Whole(_, t)
+                | PlaceL::Erased(t)
+                | PlaceL::Group(_, t)
+                | PlaceL::Split(_, t) => t,
                 PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
                     return Err(unsupported("a case on a whole payload"));
                 }
@@ -1852,9 +2199,20 @@ pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
 }
 
 impl<'a, 'p> Fx<'a, 'p> {
+    // Track even calls with no relocation (erased targets and intrinsics).
+    // The instance's own declaration is checked separately by name.
+    fn read_sig(&mut self, name: &str) -> Option<&'p c::FnSig> {
+        let i = self.cx.fn_id(name);
+        if self.cx.track_reads && self.reads.last() != Some(&i) {
+            self.reads.push(i);
+        }
+        self.cx.runtime_signature(i?)
+    }
+
     fn new(cx: &'a Cx<'p>, s: Subst) -> Self {
         Fx {
             cx,
+            reads: vec![],
             s,
             locals: vec![],
             stmts: vec![],
@@ -1866,9 +2224,33 @@ impl<'a, 'p> Fx<'a, 'p> {
             labels: FxMap::default(),
             next_label: 0,
             shared: None,
+            opened: vec![],
             scope: vec![],
             tables: vec![],
+            data: vec![],
         }
+    }
+
+    fn group_param(&mut self, x: &str, t: &Ty, params: &mut Vec<Param>) -> Result<Bind> {
+        let rt = self.rty(t)?;
+        if !rt.is_runtime() {
+            return Ok(Bind::Erased(t.clone()));
+        }
+        if let Ty::Tuple { elems, .. } = t
+            && !elems.is_empty()
+        {
+            let mut parts = vec![];
+            for (i, et) in elems.iter().enumerate() {
+                parts.push(self.group_param(&format!("{x}.{i}"), et, params)?);
+            }
+            return Ok(Bind::Group(parts, t.clone()));
+        }
+        let local = self.new_local(x, rt);
+        params.push(Param {
+            local,
+            mode: super::link::mode(CMode::Shr),
+        });
+        Ok(Bind::Place(Place::local(local), t.clone()))
     }
 
     /// The IR parameters of core parameter `x` of a concrete type, `x` bound
@@ -1882,7 +2264,15 @@ impl<'a, 'p> Fx<'a, 'p> {
         }
         let ir_mode = super::link::mode(mode);
         match (mode, t) {
-            (CMode::Shr | CMode::Mut, Ty::Tuple { elems }) => {
+            (CMode::Shr, Ty::Tuple { elems, .. })
+                if elems
+                    .iter()
+                    .any(|e| matches!(e,Ty::Tuple{elems,..} if !elems.is_empty())) =>
+            {
+                let b = self.group_param(x, t, params)?;
+                self.names.insert(x.to_string(), b);
+            }
+            (CMode::Shr | CMode::Mut, Ty::Tuple { elems, .. }) => {
                 let mut parts = vec![];
                 for (i, et) in elems.iter().enumerate() {
                     let ert = self.rty(et)?;
@@ -1923,6 +2313,7 @@ impl<'a, 'p> Fx<'a, 'p> {
         body: Option<StmtId>,
     ) -> Lowered {
         Lowered {
+            reads: self.reads,
             function: Function {
                 name,
                 linkage,
@@ -1932,19 +2323,24 @@ impl<'a, 'p> Fx<'a, 'p> {
                 body,
                 statements: self.stmts,
             },
-            types: self.types,
-            callees: self.callees,
-            tables: self.tables,
+            slots: LocalSlots {
+                generated_symbol: None,
+                types: self.types,
+                callees: self.callees,
+                tables: self.tables,
+                data: self.data,
+            },
         }
     }
 }
 
 /// The name of a function at type arguments.
 pub(crate) fn instance_name(inst: &Instance) -> String {
-    if inst.key.1.is_empty() {
+    let types = inst.key.displayed_arguments();
+    if types.is_empty() {
         inst.name.clone()
     } else {
-        let args: Vec<String> = inst.key.1.iter().map(|t| t.to_string()).collect();
+        let args: Vec<String> = types.iter().map(|t| t.to_string()).collect();
         format!("{}<{}>", inst.name, args.join(", "))
     }
 }
@@ -1952,21 +2348,23 @@ pub(crate) fn instance_name(inst: &Instance) -> String {
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
 pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowered> {
-    match &inst.kind {
-        Kind::Shared => return shared::lower_shared(cx, inst),
-        Kind::Thunk { r#trait, member } => return shared::lower_thunk(cx, inst, r#trait, *member),
-        Kind::Glue => return lower_glue(cx, inst),
-        Kind::RecordDrop => return lower_record_drop(cx, inst),
-        Kind::SharedGlue => return shared::lower_shared_glue(cx, inst),
-        Kind::Instance if shared && !inst.types.is_empty() => {
+    match &inst.key {
+        InstanceKey::Shared(_) => return shared::lower_shared(cx, inst),
+        InstanceKey::Thunk {
+            r#trait, member, ..
+        } => return shared::lower_thunk(cx, inst, r#trait, member),
+        InstanceKey::Glue(_) => return lower_glue(cx, inst),
+        InstanceKey::RecordDrop(_) => return lower_record_drop(cx, inst),
+        InstanceKey::SharedNamedGlue(_) | InstanceKey::SharedTupleGlue(_) => {
+            return shared::lower_shared_glue(cx, inst);
+        }
+        InstanceKey::Function { .. } if shared && !inst.types.is_empty() => {
             return shared::lower_adapter(cx, inst);
         }
-        Kind::Instance => {}
+        InstanceKey::Function { .. } => {}
     }
     let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
+        .signature(&inst.name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
@@ -1977,9 +2375,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.bodies.get(inst.name.as_str()) {
+    let body = match cx.body(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
-        None => None,
+        None => fx.lifetime_binding(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -1987,6 +2385,167 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+// Runtime implementations of the trusted, bodyless declarations
+// in std/lifetime. Selection uses the declaration, never the caller's
+// syntax. Only the pointer survives erasure of Ref's captured model.
+impl Fx<'_, '_> {
+    fn lifetime_binding(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+        result: TypeId,
+    ) -> Result<Option<StmtId>> {
+        const BEGIN: &str = "std::lifetime::begin_shared";
+        const END: &str = "std::lifetime::end_shared";
+        const READ: &str = "std::lifetime::read";
+        const DEREF: &str = "$ref.deref";
+        const BEGIN_MUT: &str = "std::lifetime::begin_mutable";
+        const END_MUT: &str = "std::lifetime::end_mutable";
+        const DEREF_MUT: &str = "$ref_mut.deref_mut";
+        const FREEZE: &str = "$ref_mut.freeze";
+        let exclusive = matches!(name, BEGIN_MUT | END_MUT | DEREF_MUT | FREEZE);
+        let deref = matches!(name, DEREF | DEREF_MUT);
+        if !exclusive && !matches!(name, BEGIN | END | READ | DEREF) {
+            return Ok(None);
+        }
+        let invalid = || unsupported("invalid lifetime binding");
+        let output = match &sig.ret {
+            FnResult::Owned { ty } if !deref => ty,
+            FnResult::Places { components } if deref => {
+                let [(mutable, ty)] = components.as_slice() else {
+                    return Err(invalid());
+                };
+                if *mutable != exclusive {
+                    return Err(invalid());
+                }
+                ty
+            }
+            _ => return Err(invalid()),
+        };
+        let ([param], [t]) = (params, sig.type_params.as_slice()) else {
+            return Err(invalid());
+        };
+        if sig.c_abi || sig.erased || sig.intrinsic.is_some() || !sig.needs.is_empty() {
+            return Err(invalid());
+        }
+        // The `Alive` a lifetime operation takes or gives is Phantom: only
+        // the place or the reference is a runtime parameter.
+        let alive = |ty: &Ty| {
+            matches!(ty, Ty::Named { name, indices, .. }
+                if name == "std::lifetime::Alive" && indices.len() == 1)
+        };
+        let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
+        let (reference, pointee, entered) = match (name, ps.as_slice()) {
+            (END, [(CMode::Shr, _), (CMode::Val, a)])
+            | (END_MUT, [(CMode::Mut, _), (CMode::Val, a)])
+                if sig.scope_exit
+                    && alive(a)
+                    && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
+            {
+                return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
+            }
+            (BEGIN, [(CMode::Shr, input)]) | (BEGIN_MUT, [(CMode::Mut, input)])
+                if sig.scope_enter.as_deref() == Some(if exclusive { END_MUT } else { END })
+                    && sig.results == 1 =>
+            {
+                let Ty::Tuple { elems, .. } = output else {
+                    return Err(invalid());
+                };
+                let [reference, a] = elems.as_slice() else {
+                    return Err(invalid());
+                };
+                if !alive(a) {
+                    return Err(invalid());
+                }
+                (reference, *input, true)
+            }
+            (DEREF_MUT, [(CMode::Mut, input), (CMode::Shr, a)]) if alive(a) => {
+                (*input, output, false)
+            }
+            (FREEZE, [(CMode::Val, input)]) => {
+                let Ty::Named {
+                    name,
+                    args,
+                    indices,
+                } = output
+                else {
+                    return Err(invalid());
+                };
+                if name != "std::lifetime::Ref"
+                    || args.len() != 1
+                    || !matches!(input, Ty::Named {indices:i,..} if i==indices)
+                {
+                    return Err(invalid());
+                }
+                (*input, &args[0], false)
+            }
+            (READ | DEREF, [(CMode::Val, input), (CMode::Shr, a)])
+                if (name == DEREF || t.copy) && alive(a) =>
+            {
+                (*input, output, false)
+            }
+            _ => return Err(invalid()),
+        };
+        if !matches!(reference, Ty::Named {name, args, ..} if name == (if exclusive {"std::lifetime::RefMut"} else {"std::lifetime::Ref"}) && args.as_slice() == std::slice::from_ref(pointee))
+        {
+            return Err(invalid());
+        }
+        let pointer = RTy::Ptr(Box::new(self.rty(pointee)?));
+        let mut fields = vec![];
+        for (_, ty) in self.cx.struct_fields(reference)? {
+            let field = self.rty(&ty)?;
+            if field.is_runtime() {
+                fields.push(field);
+            }
+        }
+        if fields.as_slice() != std::slice::from_ref(&pointer) {
+            return Err(invalid());
+        }
+        let start = self.stmts.len();
+        let arg = Place::local(param.local);
+        let ptr = Place::local(self.temp(pointer));
+        let value = if name == FREEZE {
+            let r = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                r.clone(),
+                Value::Struct(result.0, vec![Operand::Read(arg.field(0))]),
+            ));
+            Operand::Read(r)
+        } else if deref {
+            // Yield the held address. Loading the referent here would
+            // copy a possibly linear value and break place identity.
+            Operand::Read(arg.field(0))
+        } else if entered {
+            // `(Ref { pointer }, Alive)`: the pair keeps the reference alone.
+            self.emit(Stmt::Assign(ptr.clone(), Value::Address(arg)));
+            let ref_rt = self.rty(reference)?;
+            let ref_id = self.type_id(ref_rt.clone());
+            let r = Place::local(self.temp(ref_rt));
+            self.emit(Stmt::Assign(
+                r.clone(),
+                Value::Struct(ref_id.0, vec![Operand::Read(ptr)]),
+            ));
+            let pair = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                pair.clone(),
+                Value::Struct(result.0, vec![Operand::Read(r)]),
+            ));
+            Operand::Read(pair)
+        } else {
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Use(Operand::Read(arg.field(0))),
+            ));
+            Operand::Read(ptr.deref())
+        };
+        self.emit(Stmt::Return(value));
+        Ok(Some(self.emit(Stmt::Block(
+            (start..self.stmts.len()).map(StmtId).collect(),
+        ))))
+    }
 }
 
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body

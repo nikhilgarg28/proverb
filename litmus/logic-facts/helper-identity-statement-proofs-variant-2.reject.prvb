@@ -1,0 +1,4 @@
+//~ question: Do helper identity and parentheses keep statement proofs, and is it rejected when `fn sym(x:u32)->u32 { x }` is written as `use std::logical::sym as flip;` and `sym(x) }` is written as `return x; { flip(_); }; }`?
+//~ spec: logic.prove, logic.facts.flow
+
+use std::logical::sym as flip; fn f(x:u32)->u32 { return x; { flip(_); }; } //~ error[P0255]: this statement is never reached

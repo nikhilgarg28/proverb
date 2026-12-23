@@ -1,0 +1,18 @@
+//~ question: Does explicit computation use conversion and only the opened definitions, and is it rejected when `7` is written as `8`?
+//~ spec: logic.unfold.open, logic.unfold.checked
+
+logic fn identity(n: Nat) -> Nat { n }
+logic fn compute(n: Nat) -> @(n === n) { _ }
+logic fn checked(n: Nat) -> @(n === n) { prove!(n === n) by compute(n) }
+logic fn check_sum(n: Nat) -> @(n === n && (1 === 2 || 2 <= 3)) {
+    prove!(n === n && (1 === 2 || 2 <= 3)) by compute
+}
+logic fn check_open(n: Nat) -> @(identity(n) === n) {
+    rewrite identity(n) => n by prove!(identity(n) === unfold!(identity(n)));
+    prove!(identity(n) === n) by compute
+}
+logic fn supplied(p: Prop, compute: @p) -> @p { prove!(p) by (compute) }
+fn main() -> u32 {
+    prove!(2 + 5 === 8) by compute; //~ error[P0312]: cannot prove 2 + 5 === 8 by compute
+    42u32
+}

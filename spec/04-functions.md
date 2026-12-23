@@ -105,9 +105,12 @@ in scope by exact type. If none or more than one matches, the call is
 rejected and the permission must be passed explicitly.
 
 r[fn.contract.explicit]
-`f(x) # (h, deed)` passes `needs` entries explicitly, in order.
-`f(x) # {own: deed}` passes them by name. `let y # deed = f(x);` binds `gives`
-entries; `let y # (a, b) = f(x);` binds several. Entries not bound by name
+`f(x) # (h, share)` passes `needs` entries explicitly, in order.
+`f(x) # {own: share}` passes them by name. `let y # share = f(x);` binds `gives`
+entries; `let y # (a, b) = f(x);` binds several. A let binds only the
+entries exposed by the outermost operation on its right-hand side.
+Parentheses used for grouping make no difference. To name entries from a
+nested call, bind its result in a separate let. Entries not bound by name
 enter the scope unnamed: proofs become known facts, and permissions become
 available for later calls to find.
 

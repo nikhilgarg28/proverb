@@ -4,7 +4,8 @@
     "proof_slots::sum",
     "std::logical::pow2"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "proof_slots",
   "node": 12,
   "tys": [
     {
@@ -200,11 +201,13 @@
                 }
               ],
               "proof": {
-                "node": 77,
-                "ty": 3,
-                "role": "proof",
-                "kind": {
-                  "local": 2
+                "term": {
+                  "node": 77,
+                  "ty": 3,
+                  "role": "proof",
+                  "kind": {
+                    "local": 2
+                  }
                 }
               }
             }
@@ -219,7 +222,8 @@
   "paths": [
     "proof_slots::found"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "proof_slots",
   "node": 81,
   "tys": [
     {
@@ -328,7 +332,8 @@
   "paths": [
     "proof_slots::hole"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "proof_slots",
   "node": 117,
   "tys": [
     {

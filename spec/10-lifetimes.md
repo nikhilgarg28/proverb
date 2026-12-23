@@ -88,8 +88,8 @@ ends. It is subject to [logic.final.pending](05-logic.md).
 ```
 fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<k, u32>)
     needs(&Alive(k))
-    gives(@(if a <= b { r === a && final!(a) === final!(r) && final!(b) === b }
-            else      { r === b && final!(b) === final!(r) && final!(a) === a }))
+    gives(@(if decide!(a <= b) { r === a && final!(a) === final!(r) && final!(b) === b }
+            else               { r === b && final!(b) === final!(r) && final!(a) === a }))
 { if *a <= *b { a } else { b } }
 ```
 
@@ -136,7 +136,7 @@ trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Deed<k> = Alive(k);
+    type Share<k> = Alive(k);
 
     fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }

@@ -1,0 +1,9 @@
+//~ question: Is an expression as a logical type argument rejected?
+//~ spec: types.param.index
+//~ rfc: 0080
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _seal: () }
+
+fn bad<m: Nat>(t: Token<m + 1>) { let Token { _seal } = t; } //~ error[P0010]: expected
+//~ if-run: deciding whether two token types are equal would need arithmetic

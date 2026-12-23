@@ -3,7 +3,8 @@
   "paths": [
     "plain_functions::P"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "plain_functions",
   "node": 1,
   "tys": [
     {
@@ -13,6 +14,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -32,7 +34,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "plain_functions"
     }
   }
 }
@@ -43,7 +46,8 @@
     "plain_functions::P",
     "plain_functions::g"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "plain_functions",
   "node": 20,
   "tys": [
     {
@@ -465,7 +469,8 @@
   "paths": [
     "plain_functions::g"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "plain_functions",
   "node": 142,
   "tys": [
     {

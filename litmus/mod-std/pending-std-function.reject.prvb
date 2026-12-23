@@ -1,0 +1,34 @@
+//~ question: Is importing a standard function with no executable body rejected?
+//~ spec: mod.std, trust.base
+
+// file: app/main.prvb
+use std::foundation::{entry, expose, retain, pending, dormant}; //~ error[P0103]: the module `std` has no module `foundation` inside it
+
+fn main() -> u32 {
+    let key = pending();
+    let checked: @(retain<key>(0) === key) = expose<key>(0);
+    key
+}
+
+// file: std/foundation/lib.prvb
+use std::marker::Discard;
+use std::logical::Nat;
+
+pub fn entry(x: u32) -> u32 { helper<u32>(x) }
+fn helper<T: ?Discard>(x: T) -> T { x }
+
+pub logic fn retain<key: Nat>(other: Nat) -> Nat { key }
+
+pub logic fn expose<key: Nat>(other: Nat) -> @(retain<key>(other) === key) {
+    rewrite retain<key>(other) => key by prove!(retain<key>(other) === unfold!(retain<key>(other)));
+    _
+}
+
+pub fn pending() -> u32 { .. }
+pub fn dormant() -> u32 { 99 }
+
+// file: std/marker/main.prvb
+// The specification declares Discard in this module.
+
+// file: std/logical/main.prvb
+// The specification declares Nat in this module.

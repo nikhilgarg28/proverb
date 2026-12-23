@@ -1,0 +1,67 @@
+use std::perm::{Asset, Share, Abort};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    stake: R,
+    owned: Share<R, asset, stake>,
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Charter>(value: u32, stake: R) -> Wrapped<R>
+    needs(valid: @(R::valid(stake)))
+{
+    let (asset, owned) = Share::create(stake, valid);
+    let wrapped = Wrapped { asset, stake, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
+    let Wrapped { asset, stake, owned, value } = record;
+    let share: Share<R, asset, stake> = owned;
+    let valid = Share::validate(&share);
+    value
+}
+
+fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>) -> u32 {
+    let held = &record.owned;
+    let good = Share::validate(&held);
+    record.value
+}
+
+fn inspect_twice<R: ?Discard + Charter>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
+    let left_ref = &left;
+    let first = inspect<R>(&left_ref);
+    let second = inspect<R>(&right);
+    if first == second { first } else { 0 }
+}
+
+fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: bool) -> u32 needs(&Abort) {
+    if repeat {
+        let checked = inspect<R>(&record);
+    } else {}
+    let mut again = repeat;
+    loop {
+        let held = &record.owned;
+        let valid = Share::validate(&held);
+        if !repeat { abort!(); }
+        if again { again = false; continue; }
+        break;
+    }
+    unpack<R>(record)
+}
+
+fn main() -> u32 needs(Abort) {
+    let wrapped = make_wrapped<Piece>(42, Piece::empty()) # (concrete());
+    let observed = {
+        let view = &wrapped;
+        let other = &view;
+        let held_deed = &other.owned;
+        let reborrowed = &held_deed;
+        let directly = Share::validate(&reborrowed);
+        let via_aliases = inspect_twice<Piece>(&view, &other);
+        if via_aliases == view.value { via_aliases } else { 0 }
+    };
+    let extracted = inspect_across_regions<Piece>(wrapped, true);
+    if observed == extracted { observed } else { 0 }
+}

@@ -1,0 +1,27 @@
+fn max(a: u32, b: u32) -> (r: u32) gives(@(r >= a && r >= b && (r === a || r === b))) {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+fn main() -> u32 {
+    max(7, 42)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::max;
+    use std::test::{TestResult, expect};
+
+    #[test]
+    fn both_orders() -> TestResult {
+        expect(max(7, 42) == 42 && max(42, 7) == 42)
+    }
+
+    #[test]
+    fn equal_inputs() -> TestResult {
+        expect(max(5, 5) == 5)
+    }
+}

@@ -1,0 +1,4 @@
+//~ question: Can runtime entry proofs bind and pass unfolding equations?
+//~ spec: logic.unfold.open, fn.contract
+
+logic fn model(n: Nat) -> Nat { n } fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { let h = prove!(model(n) === unfold!(model(n))); rewrite model(n) => n by h; n }

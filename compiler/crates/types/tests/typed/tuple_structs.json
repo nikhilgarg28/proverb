@@ -3,7 +3,8 @@
   "paths": [
     "tuple_structs::Pair"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 1,
   "tys": [
     {
@@ -14,6 +15,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -33,7 +35,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -42,7 +45,8 @@
   "paths": [
     "tuple_structs::Wrap"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 17,
   "tys": [
     {
@@ -52,6 +56,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "T",
@@ -74,7 +79,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -83,7 +89,8 @@
   "paths": [
     "tuple_structs::Triple"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 183,
   "tys": [
     {
@@ -93,6 +100,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -117,7 +125,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "tuple_structs"
     }
   }
 }
@@ -127,7 +136,8 @@
     "tuple_structs::flip",
     "tuple_structs::Pair"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 33,
   "tys": [
     {
@@ -272,7 +282,8 @@
     "tuple_structs::first",
     "tuple_structs::Pair"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 76,
   "tys": [
     {
@@ -413,7 +424,8 @@
     "std::option::Option",
     "tuple_structs::Wrap"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 116,
   "tys": [
     {
@@ -601,7 +613,8 @@
     "tuple_structs::ends",
     "tuple_structs::Triple"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "tuple_structs",
   "node": 204,
   "tys": [
     {

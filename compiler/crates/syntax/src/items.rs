@@ -701,11 +701,15 @@ impl P<'_> {
                 RParen,
                 NamedRet,
                 "the results",
-                |p| p.at(Ident),
+                P::at_tuple_component,
                 |p| {
+                    // a part may be left unnamed after the first, as in
+                    // any tuple type (`syntax.type.tuple.dependent`)
                     let m = p.open();
-                    p.bump();
-                    p.expect(Colon, "`:` and the result's type");
+                    if p.at(Ident) && p.nth(1) == Colon {
+                        p.bump();
+                        p.bump();
+                    }
                     p.ty();
                     p.close(m, Param);
                 },
@@ -737,6 +741,10 @@ impl P<'_> {
                     return;
                 }
                 let m = p.open();
+                // `mut own: Alive(k)`: an entry its body may lend by `&mut`
+                if p.at(Mut) && p.nth(1) == Ident && p.nth(2) == Colon {
+                    p.bump();
+                }
                 if p.at(Ident) && p.nth(1) == Colon {
                     p.bump();
                     p.bump();
@@ -752,7 +760,7 @@ impl P<'_> {
     }
 
     fn at_contract_item(&self) -> bool {
-        self.at(DotDot) || self.at_type_start()
+        self.at(DotDot) || self.at_type_start() || (self.at(Mut) && self.nth(1) == Ident)
     }
 
     /// `(` parameters `)`, or between bars for a closure's type.
@@ -845,7 +853,7 @@ impl P<'_> {
         }
     }
 
-    /// `A + ?B + !C`
+    /// `A + ?B`
     pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
@@ -857,11 +865,21 @@ impl P<'_> {
         self.close(m, Bounds);
     }
 
-    /// One bound: `A`, `?A` or `!A`.
+    /// One bound: `A` or `?A`.
     pub(crate) fn bound(&mut self) {
         let b = self.open();
-        if !self.eat(Question) {
-            self.eat(Bang);
+        if self.at(Bang) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a bound cannot require the absence of a trait",
+                    p.tok(0).span(),
+                    "remove `!` for a required trait, or use `?Discard` to allow linear values",
+                )
+            });
+            self.bump();
+        } else {
+            self.eat(Question);
         }
         // the trait of a bound may fix its associated types
         self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
@@ -909,12 +927,11 @@ impl P<'_> {
                     let span = keyword.span();
                     Diagnostic::new(
                         codes::OLD_SPELLING,
-                        "a record with indices is a permission, declared with `perm`",
+                        "a struct's indices are written among its generic parameters",
                         span,
                         "not written so",
                     )
-                    .fix("write `perm`".to_string(), span, "perm")
-                    .note("a `perm` is always `Logical`, so `#[derive(Logical)]` is not written on it")
+                    .help("write `struct Name<index: T> { .. }`")
                 });
             }
             self.params(RParen);
@@ -938,6 +955,10 @@ impl P<'_> {
                 });
             }
             self.bump();
+            if class {
+                // The obsolete class spelling above has its own diagnostic.
+                self.eat(Bang);
+            }
             self.bounds();
         }
         if self.at(Where) {
@@ -1176,6 +1197,23 @@ impl P<'_> {
     /// logical struct with indices, and a `StructItem` in the tree.
     fn proposition(&mut self) -> Kind {
         let kind = if self.at(Prop) { PropItem } else { PermItem };
+        if kind == PermItem {
+            // `perm` declarations are gone (RFC 0080 D12); the old form is
+            // still parsed, for one error
+            self.report(|p| {
+                let span = p.tok(0).span();
+                Diagnostic::new(
+                    codes::OLD_SPELLING,
+                    "a permission is a struct, not a `perm` declaration",
+                    span,
+                    "not written so",
+                )
+                .help(
+                    "declare `#[derive(Phantom)] struct Name<..> { _seal: () }`, with its indices \
+                     among its generic parameters and a private field to seal it",
+                )
+            });
+        }
         if kind == PermItem && self.at_perm_record() {
             // The word is a node of its own, so that the name is the
             // declaration's first identifier, as it is in a struct.

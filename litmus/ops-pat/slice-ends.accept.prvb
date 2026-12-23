@@ -1,0 +1,7 @@
+//~ question: Are the ends of a borrowed slice bound by place and read without a star?
+//~ spec: ops.pat.slice, ops.pat.modes
+//~ rfc: 0079
+
+fn ends(v: &[u32]) -> u32 { match v { [] => 0, [x] => x, [first, .., last] => first + last } }
+
+fn main() {}

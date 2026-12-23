@@ -1,0 +1,18 @@
+// A nested pattern on a Copy payload of a value matched by value copies
+// the payload rather than moving it (M1-600).
+#[derive(Copy)] enum Reading { Value(u32), Missing }
+enum Container<T> { Item(T) }
+
+fn item(x: Container<Reading>) -> u32 {
+    match { x } {
+        Container::Item(Reading::Value(n)) => n,
+        Container::Item(Reading::Missing) => 0u32,
+    }
+}
+
+fn main() -> u32 {
+    if item(Container::Item(Reading::Missing)) == 0u32 {
+        item(Container::Item(Reading::Value(42u32)))
+    } else { 1u32 }
+}
+//~ exit 42

@@ -57,6 +57,10 @@ structure PS where
   /-- in the head of a `using` block, an `as` ends the expression and begins
   the pattern (`ops.using.as`) -/
   noCast : Bool := false
+  /-- a `by` at this depth belongs to the construct around the expression
+  being read: after a rewrite's right side (`logic.rewrite.by`), and after a
+  proof that `by` gave (`ops.by.where`) -/
+  outerBy : Bool := false
   /-- elements read in the innermost list that counts them -/
   count : Nat := 0
   /-- whether the innermost list of positional patterns has had its `..` -/
@@ -136,15 +140,25 @@ def prevEnd : P Nat := do
 def setNoStruct (b : Bool) : P Unit := modify fun s => { s with noStruct := b }
 def noStruct : P Bool := return (← get).noStruct
 
-/-- Inside brackets of their own, `{` after a path is a struct literal and
-`as` a cast again. What was in force before. -/
-def enterBrackets : P (Bool × Bool) := do
+/-- Inside brackets of their own, `{` after a path is a struct literal, `as`
+a cast and `by` a proof slot again. What was in force before. -/
+def enterBrackets : P (Bool × Bool × Bool) := do
   let s ← get
-  set { s with noStruct := false, noCast := false }
-  return (s.noStruct, s.noCast)
+  set { s with noStruct := false, noCast := false, outerBy := false }
+  return (s.noStruct, s.noCast, s.outerBy)
 
-def leaveBrackets (b : Bool × Bool) : P Unit :=
-  modify fun s => { s with noStruct := b.1, noCast := b.2 }
+def leaveBrackets (b : Bool × Bool × Bool) : P Unit :=
+  modify fun s => { s with noStruct := b.1, noCast := b.2.1, outerBy := b.2.2 }
+
+def outerBy : P Bool := return (← get).outerBy
+
+/-- Reads with `by` belonging to the construct around what `read` reads. -/
+def withOuterBy (read : P α) : P α := do
+  let before ← outerBy
+  modify fun s => { s with outerBy := true }
+  let out ← read
+  modify fun s => { s with outerBy := before }
+  return out
 
 -- Building.
 
@@ -271,11 +285,21 @@ def anchored : P Bool := do
   return ((← at_ "ColonColon") && (← nth 1) == "Ident")
     || ((← at_ "SelfLower") && (← nth 1) == "ColonColon")
 
+/-- `const` before a pointer type in a C import block (`trust.import.types`):
+a mark on the path type that follows; name resolution says where it may stand. -/
+def atConstMark : P Bool := do
+  return (← at_ "Const") && ["Ident", "SelfUpper", "ColonColon"].contains (← nth 1)
+
 def atTypeStart : P Bool := do
   return (← atAny ["Ident", "SelfUpper", "Bang", "Amp", "At", "LBracket", "LParen", "Fn",
-      "Extern", "Pipe", "Lt"]) || (← anchored)
+      "Extern", "Pipe", "Lt"]) || (← anchored) || (← atConstMark)
 
 def atTypeElement : P Bool := return (← atTypeStart) || (← atAttribute)
+
+/-- Whether a component of a tuple type begins here: a type element, or
+`name:` (`syntax.type.tuple.dependent`). -/
+def atTupleComponent : P Bool := do
+  return (← atTypeElement) || ((← at_ "Ident") && (← nth 1) == "Colon")
 
 /-- Whether the token `n` ahead can begin the end of a range pattern
 (`ops.pat.range`). -/
@@ -401,7 +425,8 @@ inductive Args where
 def forms : List (String × String × Args) :=
   [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
-   ("assume", "AssumeExpr", .exprs 1 1), ("cfg", "CfgExpr", .predicate),
+   ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
+   ("cfg", "CfgExpr", .predicate),
    ("abort", "AbortExpr", .none), ("debug", "DebugExpr", .format),
    ("assert", "AssertExpr", .exprs 1 2), ("assert_eq", "AssertEqExpr", .exprs 2 3),
    ("matches", "MatchesExpr", .matchArgs)]
@@ -711,10 +736,13 @@ partial def function : P String := do
 partial def ret : P Unit := do
   let m ← openN
   if (← at_ "LParen") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then
-    list "RParen" "NamedRet" (at_ "Ident") do
+    list "RParen" "NamedRet" atTupleComponent do
+      -- a part may be left unnamed after the first, as in any tuple type
+      -- (`syntax.type.tuple.dependent`)
       let m ← openN
-      bump
-      expect "Colon"
+      if (← at_ "Ident") && (← nth 1) == "Colon" then
+        bump
+        bump
       ty
       discard <| close m "Param"
   else ty
@@ -725,13 +753,16 @@ partial def contract : P Unit := do
   let m ← openN
   let kind := if ← atWord 0 "needs" then "Needs" else "Gives"
   bump
-  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)) do
+  listHere "RParen" (return (← at_ "DotDot") || (← atTypeStart)
+      || ((← at_ "Mut") && (← nth 1) == "Ident")) do
     if ← at_ "DotDot" then
       let m ← openN
       bump
       discard <| close m "Elided"
       return
     let m ← openN
+    -- `mut own: Alive(k)`: an entry its body may lend by `&mut`
+    if (← at_ "Mut") && (← nth 1) == "Ident" && (← nth 2) == "Colon" then bump
     if (← at_ "Ident") && (← nth 1) == "Colon" then bumpN 2
     ty
     if ← eat "If" then expr
@@ -782,7 +813,7 @@ partial def genericDefault : P Unit := do
   if ← eat "Eq" then
     if ← atGenericArg then genericArg else expected
 
-/-- `A + ?B + !C` -/
+/-- `A + ?B` -/
 partial def bounds : P Unit := do
   let m ← openN
   repeat
@@ -790,10 +821,11 @@ partial def bounds : P Unit := do
     if !(← eat "Plus") then break
   discard <| close m "Bounds"
 
-/-- One bound: `A`, `?A` or `!A`. -/
+/-- One bound: `A` or `?A`. -/
 partial def bound : P Unit := do
   let b ← openN
-  if !(← eat "Question") then discard <| eat "Bang"
+  if ← at_ "Bang" then expected
+  discard <| eat "Question"
   -- the trait of a bound may fix its associated types
   let isPath ← atAny ["Ident", "SelfUpper", "ColonColon"]
   modify fun s => { s with boundArgs := isPath }
@@ -827,7 +859,7 @@ partial def header (indices : Bool) : P Bool := do
     tupleFields
     tuple := true
   else if indices && (← at_ "LParen") then
-    -- `struct Name(index: T) { .. }`: a permission, now declared with `perm`
+    -- `struct Name(index: T) { .. }`: indices go among the generic parameters
     if keyword.kind == "Struct" then fail OLD_SPELLING keyword.start
     params "RParen"
   if ← at_ "Colon" then
@@ -933,6 +965,8 @@ partial def constant : P String := do
 record `perm K(..) { fields }`, which is a `StructItem`. -/
 partial def proposition : P String := do
   let kind := if ← at_ "Prop" then "PropItem" else "PermItem"
+  -- `perm` declarations are gone (RFC 0080 D12): the old form is one error
+  if kind == "PermItem" then fail OLD_SPELLING (← tok 0).start
   if kind == "PermItem" then
     if ← atPermRecord then
       let w ← openN
@@ -1030,6 +1064,18 @@ partial def typeElement : P Unit := do
     discard <| close a "AttributedForm"
   else ty
 
+/-- A component of a tuple type: a type, or `name: type`, whose name the
+later components' types may mention (`syntax.type.tuple.dependent`). The
+named form is a `Param`. -/
+partial def tupleComponent : P Unit := do
+  if (← at_ "Ident") && (← nth 1) == "Colon" then
+    let m ← openN
+    bump
+    bump
+    typeElement
+    discard <| close m "Param"
+  else typeElement
+
 /-- A type. `A -> B` binds loosest. -/
 partial def ty : P Unit := do
   let start := (← get).pos
@@ -1096,7 +1142,7 @@ partial def tyNoArrow : P Nat := do
       if !(← eat "RBracket") then unclosed o
       pure kind
     | "LParen" =>
-      listHere "RParen" atTypeElement typeElement
+      listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
       discard <| eat "Extern"
@@ -1117,6 +1163,8 @@ partial def tyNoArrow : P Nat := do
     | "ColonColon" | "SelfLower" =>
       if ← anchored then pathTypeHere; pure "PathType" else expected
     | "Ident" | "SelfUpper" => pathTypeHere; pure "PathType"
+    | "Const" =>
+      if ← atConstMark then bump; pathTypeHere; pure "PathType" else expected
     | _ => expected
   close m kind
 
@@ -1409,13 +1457,14 @@ partial def exprBp (min : Nat) : P Nat := do
     hasLet := hasLet || (and_ && (← get).hadLet)
     if op.cls == "Assign" then
       -- `x = e by p` proves `e`; `x += e by p` proves the `+=` (`ops.by.target`)
-      if plainAssign && (← atWord 0 "by") then discard <| bySuffix rhs true
+      if plainAssign && !(← outerBy) && (← atWord 0 "by") then discard <| bySuffix rhs true
       lhs ← close m "AssignExpr"
-      if ← atWord 0 "by" then lhs ← bySuffix lhs true
+      if !(← outerBy) && (← atWord 0 "by") then lhs ← bySuffix lhs true
       continue
     lhs ← close m "BinExpr"
-  -- `e by p` where an expression ends (`ops.by.where`)
-  if min == 0 && (← atWord 0 "by") then
+  -- `e by p` where an expression ends (`ops.by.where`), unless the `by` is
+  -- the construct's around this expression (`outerBy`)
+  if min == 0 && !(← outerBy) && (← atWord 0 "by") then
     let head ← noStruct
     if head then fail PROOF_ENDS (← tok 0).start
     lhs ← bySuffix lhs true
@@ -1427,16 +1476,30 @@ closing bracket, where `ends` (`ops.by`). -/
 partial def bySuffix (target : Nat) (ends : Bool) : P Nat := do
   let m ← openBefore target
   bump
-  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
-  else
-    let start := (← get).pos
-    let named ← atProcedure
-    let proof ← postfixExpr
-    procedure named start proof
+  proofAfterBy
   let done ← close m "ByExpr"
   if ends && !(← atAny ["Semi", "Comma", "RParen", "RBracket", "RBrace", "Eof"]) then
     fail PROOF_ENDS (← tok 0).start
   return done
+
+/-- The proof after a `by` (`ops.by`): a postfix expression, `_`, `compute`
+or `linear`. A `prove!` that is the proof takes no `by` (`ops.by.where`). -/
+partial def proofAfterBy : P Unit := do
+  if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
+  else
+    let start := (← get).pos
+    let named ← atProcedure
+    let proof ← withOuterBy postfixExpr
+    procedure named start proof
+
+/-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
+nothing for a hole. `using` there is a spelling Proverb no longer has. -/
+partial def rewriteProof : P Unit := do
+  if ← atWord 0 "by" then
+    bump
+    proofAfterBy
+    if ← atWord 0 "by" then fail PROOF_ENDS (← tok 0).start
+  else if ← at_ "Using" then fail OLD_SPELLING (← tok 0).start
 
 /-- The direction of the comparison at the current token: 0 up, 1 down,
 2 equal, 3 unequal (`ops.compare.chain`). -/
@@ -1709,7 +1772,9 @@ partial def atom : P Nat := do
     bump
     discard <| eat "Bang"
     if ← at_ "LParen" then parenExpr else expected
-    if ← atWord 0 "by" then
+    -- a `prove!` at the end of a rewrite's side, or that is a proof after
+    -- `by`, leaves the `by` after it to that construct
+    if !(← outerBy) && (← atWord 0 "by") then
       bump
       let start := (← get).pos
       let named ← atProcedure
@@ -1831,7 +1896,14 @@ each step of one gives (`fn.contract.explicit`). -/
 partial def entryNames : P Unit := do
   let b ← openN
   if ← at_ "LBrace" then namedPermissions true
-  else if ← at_ "LParen" then listHere "RParen" (atAny ["Ident", "Underscore"]) bump
+  else if ← at_ "LParen" then
+    listHere "RParen"
+      (return (← atAny ["Ident", "Underscore"]) || ((← at_ "Mut") && (← nth 1) == "Ident"))
+      (do
+        -- `mut r`: a name its scope may lend by `&mut`
+        if ← at_ "Mut" then bump
+        bump)
+  else if (← at_ "Mut") && (← nth 1) == "Ident" then bumpN 2
   else if !(← eat "Ident") then
     if !(← eat "Underscore") then expected
   discard <| close b "PermBinds"
@@ -1995,8 +2067,9 @@ partial def stmt : P Unit := do
     bump
     expr
     expect "FatArrow"
-    expr
-    if ← eat "Using" then expr
+    -- a `by` after the right side is the rewrite's
+    withOuterBy expr
+    rewriteProof
     endOfStmt
     discard <| close m "RewriteStmt"
   | _ =>

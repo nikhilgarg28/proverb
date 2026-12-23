@@ -1,0 +1,12 @@
+{
+  "question": "Can zip yield unlike items?",
+  "spec": [
+    "std.iter.adapter"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test() -> Option<(u32, u8)> { (0u32..2u32).zip(0u8..1u8).take(1usize).find(|p| true) }\n"
+  }
+}

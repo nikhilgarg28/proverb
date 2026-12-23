@@ -33,15 +33,16 @@ help: declare `Pair` linear too
 help: or implement `Drop` for `Pair` and consume `a` there
 
 error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
-  --> app/main.prvb:13:1
+  --> app/main.prvb:15:1
    |
 13 | #[derive(!Discard)]
-   | ^^^^^^^^^^^^^^^^^^^ declared `!Discard` here
+   | ------------------- declared `!Discard` here
 ...
 15 | impl Drop for Both { fn drop(&mut self) { } }
-   | --------------------------------------------- and `Drop` is implemented here
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this `drop` would never run
    |
-   = a value of a type declared `!Discard` never goes out of scope implicitly, so its `drop` would never run (`values.drop.discharges`)
+   = a value declared `!Discard` never goes out of scope implicitly
+help: remove either the `Drop` implementation or the `!Discard` declaration
 
 error[P0216]: `Pocket` has a linear field `slot`, and neither declares `!Discard` nor implements `Drop`
   --> app/main.prvb:27:17

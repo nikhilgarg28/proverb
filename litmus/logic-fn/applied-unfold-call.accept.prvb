@@ -1,0 +1,11 @@
+//~ question: Can an unfold! of a function-valued call be applied directly?
+//~ spec: logic.unfold.application
+
+use std::logical::Nat;
+logic fn adder(i: Nat) -> Nat -> Nat { |j: Nat| j + i }
+logic fn at3(i: Nat) -> @(adder(i)(3) === 3 + i) {
+    rewrite adder(i) => unfold!(adder(i)) by prove!(adder(i) === unfold!(adder(i)));
+    prove!(unfold!(adder(i))(3) === 3 + i);
+    _
+}
+fn main() {}

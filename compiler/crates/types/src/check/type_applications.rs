@@ -1,0 +1,219 @@
+//! Check the type applications in a signature before taking models or
+//! reducing snapshots. Those transformations may erase the nominal head
+//! and its prerequisites entirely.
+use super::*;
+use crate::queries::{CallEvidence, RequirementFailure as Failure};
+
+impl Fcx<'_, '_> {
+    /// Only demand evidence at the declaration for fully determined
+    /// applications. A type parameter anywhere in the receiver or trait
+    /// arguments can make this a real obligation of the caller.
+    fn ground(&self, ty: Ty) -> bool {
+        let list = match self.tys.kind(ty) {
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Bool
+            | Kind::Char
+            | Kind::Str
+            | Kind::Never
+            | Kind::Nat
+            | Kind::LogicInt
+            | Kind::Prop => return true,
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => return self.ground(t),
+            Kind::Arrow(a, b) => return self.ground(a) && self.ground(b),
+            Kind::FnPtr(l, result, _) if self.ground(result) => l,
+            _ => return false,
+        };
+        (0..self.tys.len(list)).all(|i| self.ground(self.tys.at(list, i)))
+    }
+
+    pub(super) fn where_requirements(&mut self, clause: Node<'_>, bounds: &[TraitApplication]) {
+        for bound in bounds {
+            if self.ground(bound.receiver)
+                && bound.arguments.iter().all(|&t| self.ground(t))
+                && let Ok(false) = crate::queries::ground_requirement(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &self.tys,
+                    bound,
+                )
+            {
+                let receiver = self.show(bound.receiver);
+                let name = &self.cx.reader.item(bound.interface).name;
+                self.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("`{receiver}` does not satisfy `{name}`"),
+                    clause.span(),
+                    "this requirement must hold independently of the caller",
+                ));
+            }
+        }
+    }
+
+    pub(super) fn signature_arguments(&mut self) {
+        let mut visited = Vec::new();
+        for i in 0..self.f.params.len() {
+            let p = &self.f.params[i];
+            self.type_application(p.ty, p.span, &mut visited);
+        }
+        if let Some(span) = self.f.ret_span {
+            self.type_application(self.f.ret, span, &mut visited);
+        }
+    }
+
+    pub(super) fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Vec<Ty>) {
+        let kind = self.tys.kind(ty);
+        let list = match kind {
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => {
+                return self.type_application(t, span, visited);
+            }
+            Kind::Arrow(a, b) => {
+                self.type_application(a, span, visited);
+                return self.type_application(b, span, visited);
+            }
+            Kind::FnPtr(l, result, _) => {
+                self.type_application(result, span, visited);
+                l
+            }
+            _ => return,
+        };
+        if self.tys.len(list) == 0 || visited.contains(&ty) {
+            return;
+        }
+        visited.push(ty);
+        let before = self.diags.len();
+        for i in 0..self.tys.len(list) {
+            self.type_application(self.tys.at(list, i), span, visited);
+        }
+        let Kind::Adt(id, _) = kind else { return };
+        if self.diags.len() != before {
+            return;
+        }
+        crate::record::record(crate::record::Dep::Item(id));
+        let Some(data) = self.cx.sigs.adts.get(&id) else {
+            return;
+        };
+        if data.generics.len() == self.tys.len(list) {
+            self.logical_arguments(data, list, span);
+        }
+        if data.generics.len() != self.tys.len(list)
+            || data.generics.iter().any(|p| p.kind != GenericKind::Type)
+        {
+            return;
+        }
+        let actual = self.tys.list(list).to_vec();
+        let goals = data
+            .bounds
+            .iter()
+            .map(|bound| TraitApplication {
+                interface: bound.interface,
+                receiver: self.tys.subst(bound.receiver, &actual),
+                arguments: bound
+                    .arguments
+                    .iter()
+                    .map(|&t| self.tys.subst(t, &actual))
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        // The selection query distinguishes a missing prerequisite from
+        // an application outside its fragment. Only the former establishes
+        // a source error. Keep unrepresented applications for later checks.
+        let Ok(CallEvidence::Missing(failure)) = crate::queries::parameter_requirements(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            &self.f,
+            (data.file, &data.generics),
+            &actual,
+            &goals,
+        ) else {
+            return;
+        };
+        let (argument, requirement) = match failure {
+            Failure::Copy(i) => (actual[i], "Copy".to_owned()),
+            Failure::Discard(i) => (actual[i], "Discard".to_owned()),
+            Failure::Bound(i) => (
+                goals[i].receiver,
+                self.cx.reader.item(goals[i].interface).name.clone(),
+            ),
+            Failure::TypeArgument(i) => {
+                let shown = self.show(actual[i]);
+                self.report(Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("invalid type argument `{shown}` for `{}`", data.name),
+                    span,
+                    "the argument's own type requirements are not satisfied",
+                ));
+                return;
+            }
+        };
+        let shown = self.show(argument);
+        let applied = self.show(ty);
+        self.report(Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!(
+                "`{shown}` does not satisfy `{requirement}` required by `{}`",
+                data.name
+            ),
+            span,
+            format!("`{applied}` requires `{shown}: {requirement}`"),
+        ));
+    }
+
+    /// Each logical argument of a struct or enum type has the type its
+    /// parameter declares, at the type's other arguments
+    /// (`types.param.index`): a parameter or local named, or a numeral.
+    fn logical_arguments(
+        &mut self,
+        data: &crate::items::AdtSig,
+        list: crate::ty::List,
+        span: Span,
+    ) {
+        let actual = self.tys.list(list).to_vec();
+        for (i, g) in data.generics.iter().enumerate() {
+            if g.kind != GenericKind::Logical {
+                continue;
+            }
+            let Some(Some(declared)) = data.logical_tys.get(i) else {
+                continue;
+            };
+            let expected = self.tys.subst(*declared, &actual);
+            let found = match self.tys.kind(actual[i]) {
+                Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
+                    Some(Some(t)) => *t,
+                    _ => continue,
+                },
+                Kind::ValueParam(j) => match self.f.params.get(j as usize) {
+                    Some(p) => p.ty,
+                    None => continue,
+                },
+                Kind::FieldParam(j) => match self.field_tys.get(j as usize) {
+                    Some(t) => *t,
+                    None => continue,
+                },
+                Kind::Numeral(_) => {
+                    if matches!(
+                        self.tys.kind(expected),
+                        Kind::Nat | Kind::Int(_) | Kind::LogicInt
+                    ) {
+                        continue;
+                    }
+                    self.mk(Kind::Nat)
+                }
+                _ => continue,
+            };
+            if found == expected || matches!(self.tys.kind(expected), Kind::Unknown | Kind::Error) {
+                continue;
+            }
+            let (want, got) = (self.show(expected), self.show(found));
+            self.report(Diagnostic::new(
+                codes::MISMATCH,
+                format!("expected `{want}`, found `{got}`"),
+                span,
+                format!("`{}` declares this argument of type `{want}`", data.name),
+            ));
+        }
+    }
+}

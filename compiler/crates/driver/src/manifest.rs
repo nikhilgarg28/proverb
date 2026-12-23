@@ -119,9 +119,6 @@ pub fn target_root(manifest: &Path) -> Result<PathBuf> {
 /// Follow the exact explicit manifest or the first ancestor candidate.
 /// Errors reading the nearer manifest cannot select an outer package.
 fn discover(options: &Options) -> Result<Option<PathBuf>> {
-    if options.loose {
-        return Ok(None);
-    }
     if let Some(path) = &options.manifest {
         if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") && !is_script(path) {
             return Err(bad(
@@ -146,7 +143,10 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
         return Ok(Some(script.clone()));
     }
     if options.paths.len() != 1 || !options.paths[0].is_dir() {
-        return Ok(None);
+        return Err(bad(
+            Path::new("Proverb.toml"),
+            "expected one package directory or a single .prvb file",
+        ));
     }
     let directory = options.paths[0]
         .canonicalize()
@@ -159,12 +159,12 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
             Err(e) => return Err(Failure::io(&path, e)),
         }
     }
-    if options.standard.is_some() {
+    if options.default_source_path && options.standard.is_some() {
         return Ok(None);
     }
     Err(bad(
         &directory,
-        "no Proverb.toml found; use --loose for a source directory",
+        "no Proverb.toml found. Pass a single .prvb file or create a package",
     ))
 }
 
@@ -178,7 +178,7 @@ fn named(name: &str, path: &Path) -> Result<String> {
         || lexed.toks[0].end as usize != normalized.len()
         || matches!(
             normalized.as_str(),
-            "std" | "crate" | "self" | "super" | "mod"
+            "std" | "foundation" | "crate" | "self" | "super" | "mod"
         )
     {
         return Err(bad(
@@ -1108,4 +1108,24 @@ fn unsupported_target_fields(entry: &Table, path: &Path) -> Result<()> {
         return Err(bad(path, format!("unsupported target field `{key}`")));
     }
     Ok(())
+}
+
+/// Select source roots for formatting without resolving or fetching dependencies.
+pub fn format_roots(path: &Path, all: bool) -> Result<Vec<PathBuf>> {
+    let (path, parsed) = read(path)?;
+    let package = table(&parsed, "package", &path)?;
+    if all || package.is_none() {
+        let workspace = match package {
+            Some(pkg) => Workspace::load(&path, &parsed, pkg, None)?,
+            None => Some(Workspace::read_workspace(&path)?.0),
+        };
+        if let Some(ws) = workspace {
+            let members = ws.listed_members(read(&ws.manifest)?.1.contains_key("package"))?;
+            return Ok(members
+                .into_iter()
+                .map(|p| p.parent().unwrap().to_owned())
+                .collect());
+        }
+    }
+    Ok(vec![path.parent().unwrap().to_owned()])
 }

@@ -1,0 +1,15 @@
+//~ question: May `needs` take a `Fungible` value, and does a call find it among the locals in scope?
+//~ spec: fn.contract.entries
+//~ rfc: 0080
+
+#[derive(Phantom, Fungible)]
+struct Key { _seal: () }
+
+fn open() -> u32 needs(&Key) { 5 }
+
+fn main() -> u32 {
+    let key = Key { _seal: () };
+    open()
+}
+
+//~ run: main() => 5

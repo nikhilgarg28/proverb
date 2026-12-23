@@ -1,0 +1,26 @@
+//~ question: Does `create` check the witness and bind a fresh asset?
+//~ spec: perm.rules, perm.asset
+//~ rfc: 0080
+
+use std::perm::{Asset, Charter, Share as Permission};
+
+#[attr(Erase)] fn create_direct<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
+    -> (at: Asset<R>, share: Permission<R, at, value>) {
+    Permission::create(value, valid)
+}
+
+#[attr(Erase)] fn created<R: ?Discard + Charter>(value: R, valid: @(R::valid(value)))
+    -> (at: Asset<R>, share: Permission<R, at, value>) {
+    let (first, first_deed) = create_direct<R>(value, valid);
+    let (second, second_deed) = Permission::create(value, valid);
+    observe<R>(first, value, &first_deed);
+    (second, second_deed)
+}
+
+#[attr(Erase)] fn observe<R: ?Discard + Charter>(
+    at: Asset<R>, value: R, share: &Permission<R, at, value>
+) {}
+
+fn main() -> u32 { 42 }
+
+//~ run: main() => 42

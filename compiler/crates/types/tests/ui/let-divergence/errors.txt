@@ -79,6 +79,15 @@ help: begin the name with `_`, or remove it
    |
 22 |     let _unused: bool = if first { return 1; } else { return 2; };
 
+error[P0255]: this statement is never reached
+  --> example/main.prvb:23:5
+   |
+22 |     let unused: bool = if first { return 1; } else { return 2; };
+   |     ------------------------------------------------------------- this never finishes
+23 |     let wrong: bool = 0u32;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ control never gets here
+help: remove the statements after it
+
 warning[W0003]: `wrong` is never used
   --> example/main.prvb:23:9
    |

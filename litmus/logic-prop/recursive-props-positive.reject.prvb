@@ -1,0 +1,4 @@
+//~ question: Do recursive propositions check positive layers without assuming inhabitants?
+//~ spec: logic.prop.decl, logic.prop.build
+
+prop Bad(n:Nat) { Contra => { forall |m:Nat| Bad(m) ==> (n === n) } } //~ error[P0200]: a recursive proposition cannot appear in an implication premise

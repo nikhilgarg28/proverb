@@ -43,7 +43,27 @@ fn migrated_package_examples_keep_their_verdict_and_rejection_reason() {
             }
             let output = run(&mut command);
             let diagnostics = String::from_utf8_lossy(&output.stdout);
-            if expected.is_object() {
+            // This import example also adds two opaque call results.
+            // Pin the missing overflow proof, then check the import with
+            // the callee's result specified in the scratch package.
+            if path.ends_with("rust-spellings/use-keyword.accept.json") {
+                assert_eq!(output.status.code(), Some(1), "{diagnostics}");
+                let d: Value = serde_json::from_str(&diagnostics).unwrap();
+                assert_eq!(d["code"], "P0312");
+                assert_eq!(d["primary"]["line"], 4);
+                assert!(d["file"].as_str().unwrap().ends_with("app/src/lib.prvb"));
+                assert!(d["message"].as_str().unwrap().contains("pow2(32)"));
+                let math = "app/src/math.prvb";
+                let contract = "-> (r: u32) gives(@(r === 1))";
+                let fixed = files[math].replacen("-> u32", contract, 1);
+                fs::write(directory.join(math), fixed).unwrap();
+                let bounded = run(&mut command);
+                assert!(
+                    bounded.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&bounded.stdout)
+                );
+            } else if expected.is_object() {
                 assert!(!output.status.success(), "{} passed", path.display());
                 let reason = expected["contains"].as_str().unwrap();
                 let file = expected["path"].as_str().unwrap();

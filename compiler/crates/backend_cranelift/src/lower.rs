@@ -7,6 +7,26 @@ use proverb_codegen::{Binding, Result};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
+const MAX_INLINE_BYTES: u32 = 16;
+
+/// Read every chunk before returning the first write, including for
+/// overlapping places. Cranelift's small-copy helpers can import libc
+/// even for a five-byte record. Use exact-width, unaligned accesses so
+/// a small copy never needs those imports or reads past the value.
+fn inline_chunks<T>(bytes: u32, mut read: impl FnMut(ir::Type, i32) -> T) -> [Option<(T, i32)>; 5] {
+    let mut offset = 0;
+    let values = [types::I64, types::I64, types::I32, types::I16, types::I8].map(|ty| {
+        if offset + ty.bytes() > bytes {
+            return None;
+        }
+        let at = offset as i32;
+        offset += ty.bytes();
+        Some((read(ty, at), at))
+    });
+    debug_assert_eq!(offset, bytes);
+    values
+}
+
 #[derive(Clone, Copy)]
 struct Value {
     ty: TypeId,
@@ -53,7 +73,16 @@ impl Lower<'_, '_> {
         if size == 0 {
             return;
         }
-        // Read before writing, including potentially overlapping addresses.
+        if size <= MAX_INLINE_BYTES {
+            let flags = MemFlagsData::new();
+            for (value, at) in inline_chunks(size, |ty, at| self.b.ins().load(ty, flags, src, at))
+                .into_iter()
+                .flatten()
+            {
+                self.b.ins().store(flags, value, dest, at);
+            }
+            return;
+        }
         self.b.emit_small_memory_copy(
             self.shared.target,
             dest,
@@ -67,6 +96,15 @@ impl Lower<'_, '_> {
     }
     fn zero(&mut self, ptr: ir::Value, bytes: u32) {
         if bytes == 0 {
+            return;
+        }
+        if bytes <= MAX_INLINE_BYTES {
+            for (zero, at) in inline_chunks(bytes, |ty, _| self.b.ins().iconst(ty, 0))
+                .into_iter()
+                .flatten()
+            {
+                self.b.ins().store(MemFlagsData::new(), zero, ptr, at);
+            }
             return;
         }
         self.b.emit_small_memset(
@@ -134,11 +172,17 @@ impl Lower<'_, '_> {
             .shared
             .slot_stack
             .expect("verified program uses the slot stack");
-        (self.data_address(base, true), self.data_address(top, true))
+        // A separately linked JIT unit reaches the image's globals through
+        // the GOT. They can be arbitrarily far from this function.
+        let colocated = self.shared.imports.is_some();
+        (
+            self.data_address(base, colocated),
+            self.data_address(top, colocated),
+        )
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics[id] {
-            Some(id) => self.data_address(id, true),
+            Some((id, colocated)) => self.data_address(id, colocated),
             None => self.b.ins().iconst(types::I64, 0),
         }
     }
@@ -276,7 +320,7 @@ impl Lower<'_, '_> {
     fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
         // `div_rem` has excluded a zero divisor and `MIN / -1`.
         let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
-        let decl = &self.shared.imports.wide_div_rem.as_ref().unwrap()[idx];
+        let decl = &self.shared.wide_div_rem.as_ref().unwrap()[idx];
         let reference = self.reference(decl);
         let call = self.b.ins().call(reference, &[a, b]);
         self.b.inst_results(call)[0]
@@ -310,10 +354,20 @@ impl Lower<'_, '_> {
                 .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, 0);
             self.require(nonnegative, 13);
         }
-        let n = if self.b.func.dfg.value_type(n) == types::I64 {
-            n
-        } else {
-            self.b.ins().uextend(types::I64, n)
+        let n = match self.b.func.dfg.value_type(n) {
+            types::I64 => n,
+            // A 128-bit count past 64 bits is past every width: it shifts
+            // like `bits`.
+            types::I128 => {
+                let wide =
+                    self.b
+                        .ins()
+                        .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, n, i64::from(bits));
+                let low = self.b.ins().ireduce(types::I64, n);
+                let all = self.b.ins().iconst(types::I64, i64::from(bits));
+                self.b.ins().select(wide, all, low)
+            }
+            _ => self.b.ins().uextend(types::I64, n),
         };
         let big = self
             .b
@@ -561,13 +615,7 @@ impl Lower<'_, '_> {
             }
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
-                let ty = self.type_id(Type::FnPtr(
-                    f.params
-                        .iter()
-                        .map(|a| (a.mode, f.locals[a.local.0].ty))
-                        .collect(),
-                    f.result,
-                ));
+                let ty = self.type_id(f.pointer_type());
                 let r = self.reference(self.shared.functions[id].as_ref().unwrap());
                 Value {
                     ty,
@@ -660,14 +708,19 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
-        let addr = self.data_address(self.shared.messages[message].0, true);
-        let stderr = self.data_address(self.shared.stderr, false);
-        let stream = self
-            .b
-            .ins()
-            .load(types::I64, MemFlagsData::new(), stderr, 0);
-        self.raw_call(&self.shared.imports.fputs, &[addr, stream]);
-        self.raw_call(&self.shared.imports.abort, &[]);
+        if let Some(imports) = self.shared.imports {
+            let addr = self.data_address(self.shared.messages[message].0, true);
+            let stderr = self.data_address(self.shared.stderr.unwrap(), false);
+            let stream = self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::new(), stderr, 0);
+            self.raw_call(&imports.fputs, &[addr, stream]);
+            self.raw_call(&self.shared.abort, &[]);
+        } else {
+            let payload = self.b.ins().iconst(types::I64, message as i64);
+            self.raw_call(&self.shared.abort, &[payload]);
+        }
         self.b.ins().trap(ir::TrapCode::user(1).unwrap());
     }
     fn require(&mut self, condition: ir::Value, message: usize) {
@@ -1188,7 +1241,40 @@ impl Lower<'_, '_> {
                 let dst = self.operand(dst).value;
                 let src = self.operand(src).value;
                 let n = self.operand(n).value;
+                // A zero-sized generic value can have a null address.
+                // libc memcpy requires valid pointers even for length zero.
+                let copy = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, copy, &[], done, &[]);
+                self.b.switch_to_block(copy);
                 self.b.call_memcpy(self.shared.target, dst, src, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
+            }
+            Stmt::MoveBytes(dst, src, n) => {
+                let dst = self.operand(dst).value;
+                let src = self.operand(src).value;
+                let n = self.operand(n).value;
+                // As for `CopyBytes`: libc requires valid pointers at length zero.
+                let copy = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, copy, &[], done, &[]);
+                self.b.switch_to_block(copy);
+                self.b.call_memmove(self.shared.target, dst, src, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
+            }
+            Stmt::SetBytes(dst, b, n) => {
+                let dst = self.operand(dst).value;
+                let b = self.operand(b).value;
+                let n = self.operand(n).value;
+                let set = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.ins().brif(n, set, &[], done, &[]);
+                self.b.switch_to_block(set);
+                self.b.call_memset(self.shared.target, dst, b, n);
+                self.b.ins().jump(done, &[]);
+                self.b.switch_to_block(done);
             }
             Stmt::Block(ss) => {
                 for &s in ss {
@@ -1343,7 +1429,8 @@ impl Lower<'_, '_> {
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr = self.raw_call(&self.shared.imports.malloc, &[size])[0];
+                let ptr =
+                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1356,20 +1443,53 @@ impl Lower<'_, '_> {
                 self.operand(&Operand::Unit)
             }
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
-            Binding::FreeU32 => {
-                self.raw_call(&self.shared.imports.free, &[args[0].value]);
+            Binding::AlignedAlloc => {
+                // C11 takes only a nonzero multiple of the alignment as the
+                // size; any block of at least the size asked for meets the
+                // contract.
+                let one = self.b.ins().iconst(types::I64, 1);
+                let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
+                let n = self.b.ins().select(zero, one, args[1].value);
+                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let (sum, over) = self.b.ins().uadd_overflow(n, mask);
+                let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
+                self.require(fits, 5);
+                let keep = self.b.ins().bnot(mask);
+                let size = self.b.ins().band(sum, keep);
+                let ptr = self.raw_call(
+                    &self.shared.imports.expect("AOT runtime").aligned_alloc,
+                    &[args[0].value, size],
+                )[0];
+                let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
+                self.require(present, 5);
+                Value {
+                    ty: self.f.result,
+                    value: ptr,
+                }
+            }
+            Binding::Free => {
+                self.raw_call(
+                    &self.shared.imports.expect("AOT runtime").free,
+                    &[args[0].value],
+                );
                 self.operand(&Operand::Unit)
             }
-            Binding::External(_) => {
-                self.call(&self.shared.imports.external[&id], self.f.result, &args)?
-            }
+            Binding::External(_) => self.call(
+                &self.shared.imports.expect("AOT runtime").external[&id],
+                self.f.result,
+                &args,
+            )?,
         };
         self.return_(value)
     }
 }
 pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) -> Result<()> {
     let id = match job.kind {
-        Kind::Core(id) | Kind::Trusted(id) | Kind::Export(id) | Kind::Entry(id) => id,
+        Kind::Core(id)
+        | Kind::Trusted(id)
+        | Kind::Export(id)
+        | Kind::Entry(id)
+        | Kind::Report(id) => id,
     };
     let f = &shared.p.functions[id];
     let mut context = FunctionBuilderContext::new();
@@ -1399,7 +1519,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    if !matches!(job.kind, Kind::Entry(_)) {
+    if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {
             let ptr = lower.stack(l.ty)?;
             lower.locals.push(ptr);
@@ -1451,6 +1571,22 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             }
         }
         Kind::Trusted(id) => lower.trusted(id)?,
+        Kind::Report(id) => {
+            let result = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let failed = lower
+                .b
+                .ins()
+                .load(types::I32, MemFlagsData::new(), result.value, 0);
+            let code = lower
+                .b
+                .ins()
+                .load(types::I32, MemFlagsData::new(), result.value, 4);
+            let failed = lower.b.ins().uextend(types::I64, failed);
+            let code = lower.b.ins().uextend(types::I64, code);
+            let high = lower.b.ins().ishl_imm_u(code, 32);
+            let word = lower.b.ins().bor(failed, high);
+            lower.b.ins().return_(&[word]);
+        }
         Kind::Entry(id) => {
             let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
             let status = if shared.p.types[f.result.0] == Type::Unit {
@@ -1470,4 +1606,34 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     lower.b.seal_all_blocks();
     lower.b.finalize(shared.target);
     Ok(())
+}
+
+#[cfg(test)]
+mod inline_tests {
+    use super::*;
+
+    #[test]
+    fn exact_width_reads_precede_writes_in_both_directions() {
+        for bytes in 0..=MAX_INLINE_BYTES {
+            for (src, dst) in [(0, 1), (1, 0), (0, 0)] {
+                let mut data: Vec<u8> = (0..=MAX_INLINE_BYTES as u8).collect();
+                let mut expected = data.clone();
+                expected.copy_within(src..src + bytes as usize, dst);
+                let mut copied = 0;
+                for (chunk, at) in inline_chunks(bytes, |ty, at| {
+                    let start = src + at as usize;
+                    data[start..start + ty.bytes() as usize].to_vec()
+                })
+                .into_iter()
+                .flatten()
+                {
+                    let start = dst + at as usize;
+                    data[start..start + chunk.len()].copy_from_slice(&chunk);
+                    copied += chunk.len();
+                }
+                assert_eq!(copied, bytes as usize);
+                assert_eq!(data, expected);
+            }
+        }
+    }
 }

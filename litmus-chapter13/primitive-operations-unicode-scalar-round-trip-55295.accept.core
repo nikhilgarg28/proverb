@@ -1,0 +1,75 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(char_from)]
+fn from(a0: u32; pf: And (Nat.le (PSigma.fst.{1, 0} Nat u32.fits a0) 1114111) (Or (Nat.le (PSigma.fst.{1, 0} Nat u32.fits a0) 55295) (Nat.le 57344 (PSigma.fst.{1, 0} Nat u32.fits a0)))) -> (result: val char);
+
+#[intrinsic(char_code)]
+fn code(a0: char) -> (result: val u32);
+
+fn is(a0: u32; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u32.fits a0) 55295) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var v: char;
+    v := from(55295u32; @5157f18d);
+    var r: u32;
+    r := code(copy v);
+    var s: u32;
+    s := is(copy r; Eq.refl.{1} Nat 55295);
+    return (copy s)
+}
+
+@f9232bc6 := fun _: Nat.le 55295 (Nat.add 55295 #0) => Nat.le.step 55295 (Nat.add 55295 #1) #0
+@68c51424 := fun _: Nat => @f9232bc6
+@747c7dc3 := Nat.rec.{0} (fun _: Nat => Nat.le 55295 (Nat.add 55295 #0)) (Nat.le.refl 55295) @68c51424 1058816
+@fbac8d48 := Nat.rec.{0} (fun _: Nat => Nat.le 55295 (Nat.add 55295 #0)) (Nat.le.refl 55295) @68c51424 0
+@c267792c := Or.inl (Nat.le 55295 55295) (Nat.le 57344 55295) @fbac8d48
+@5157f18d := And.intro (Nat.le 55295 1114111) (Or (Nat.le 55295 55295) (Nat.le 57344 55295)) @747c7dc3 @c267792c

@@ -1,0 +1,8 @@
+exit: 1
+error[P0230]: logical code cannot call a runtime function
+ --> app/main.prvb:3:34
+  |
+3 | logic fn bad<k: Lifetime>() -> @(observe<k>() === ()) { _ }
+  |                                  ^^^^^^^^^^^^ this call requires runtime code
+help: Call a logic fn here, or compute the value in runtime code and pass it in.
+

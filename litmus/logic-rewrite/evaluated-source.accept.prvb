@@ -1,0 +1,16 @@
+//~ question: Does a rewrite whose source is not yet evaluated match the evaluated goal?
+//~ spec: logic.rewrite.compare
+//~ rfc: 0079
+
+logic fn identity(n: Nat) -> Nat { n }
+
+logic fn by_sum() -> @(identity(1) === 1) {
+    rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1)));
+    _
+}
+
+logic fn by_alias(n: Nat) -> @(identity(n) === n) {
+    let alias = n;
+    rewrite identity(alias) => alias by prove!(identity(alias) === unfold!(identity(alias)));
+    _
+}

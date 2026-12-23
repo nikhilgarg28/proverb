@@ -1,0 +1,13 @@
+{
+  "question": "Is `by` at the start of a rewrite's right side a name, and the `by` after it the proof keyword?",
+  "spec": [
+    "syntax.lex.contextual",
+    "logic.rewrite.by"
+  ],
+  "rfc": "0086",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn test(a: Nat, by: Nat, h: @(a === by), k: @(by <= 3)) -> @(a <= 3) {\n    rewrite a => by by h;\n    _\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}

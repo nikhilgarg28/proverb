@@ -1,0 +1,331 @@
+initial 0 test b ... ok
+ compiler timings (cranelift / dev):
+  cache-context                 232.738 ms
+  load-modules                    1.486 ms
+  parse-files                0 reused, 1 recomputed
+  dependency-trust                0.026 ms
+  selected-source-key             0.051 ms
+  frontend-cache-read             0.079 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        16.069 ms
+  typecheck                      27.746 ms
+  module-signatures          0 reused, 21 recomputed
+  typed-body                 0 reused, 15 recomputed
+  elaborate                       6.789 ms
+  lowered-body               0 reused, 1 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-artifacts-write          3.990 ms
+  frontend-cache-write            0.248 ms
+  core-check+erase-prepare        1.059 ms
+  core-check                 0 reused, 1 recomputed
+  cache-context                   0.219 ms
+  load-modules                    0.165 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.005 ms
+  selected-source-key             0.024 ms
+  frontend-cache-read             0.054 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        13.760 ms
+  typecheck                      21.942 ms
+  module-signatures          0 reused, 21 recomputed
+  typed-body                 0 reused, 19 recomputed
+  discover-tests                  0.043 ms
+  discover-tests             0 reused, 1 recomputed
+  elaborate                       4.568 ms
+  lowered-body               0 reused, 11 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes             7.909 ms
+  scoped-core                0 reused, 14 recomputed
+  source-artifacts-write          4.542 ms
+  frontend-cache-write            0.842 ms
+  core-check+erase-prepare        4.722 ms
+  core-check                 0 reused, 14 recomputed
+  test-erase                      2.380 ms
+  test-native-prepare             0.629 ms
+  test-artifact-read              0.011 ms
+  test-launcher                  27.482 ms
+  test-launcher              0 reused, 1 recomputed
+  test-artifact-write             1.342 ms
+  native-object-cache-read        0.040 ms
+  codegen-cranelift               5.549 ms
+  native-lower-work               0.976 ms worker time
+  native-compile-work            10.245 ms worker time
+  native-object                   0.266 ms
+  native-object-cache-write       0.439 ms
+  native-object-cache-read        0.031 ms
+  codegen-cranelift               3.020 ms
+  native-lower-work               0.388 ms worker time
+  native-compile-work             2.339 ms worker time
+  native-object                   0.153 ms
+  native-object-cache-write       0.279 ms
+  native-object-cache-read        0.034 ms
+  codegen-cranelift               3.994 ms
+  native-lower-work               1.032 ms worker time
+  native-compile-work             9.241 ms worker time
+  native-object                   0.332 ms
+  native-object-cache-write       0.263 ms
+  native-object              0 reused, 3 recomputed
+  native-functions           0 reused, 11 recomputed
+  test-table                      0.133 ms
+  test-artifact-read              0.009 ms
+  test-link                     106.126 ms
+  test-link                  0 reused, 1 recomputed
+  test-artifact-write             4.052 ms
+  test-children                   6.209 ms
+  test-startup-work               0.382 ms worker time
+  test-execution-work             5.096 ms worker time
+  total                         594.403 ms
+
+unchanged 0 test b ... ok
+ compiler timings (cranelift / dev):
+  cache-context                 211.947 ms
+  load-modules                    0.409 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.030 ms
+  selected-source-key             0.044 ms
+  frontend-cache-read             0.306 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        1.438 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.171 ms
+  load-modules                    0.168 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.007 ms
+  selected-source-key             0.029 ms
+  frontend-cache-read             0.885 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        6.026 ms
+  core-check                 14 reused, 0 recomputed
+  test-artifact-read              3.756 ms
+  test-executable            1 reused, 0 recomputed
+  test-children                   6.061 ms
+  test-startup-work               0.322 ms worker time
+  test-execution-work             5.090 ms worker time
+  total                         287.847 ms
+
+edit unselected 0 test b ... ok
+ compiler timings (cranelift / dev):
+  cache-context                 174.837 ms
+  load-modules                    0.785 ms
+  parse-files                0 reused, 1 recomputed
+  dependency-trust                0.024 ms
+  selected-source-key             0.046 ms
+  frontend-cache-read             0.438 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        2.457 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.161 ms
+  load-modules                    0.118 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.007 ms
+  selected-source-key             0.034 ms
+  frontend-cache-read             0.035 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        44.530 ms
+  typecheck                      24.883 ms
+  module-signatures          20 reused, 1 recomputed
+  typed-body                 18 reused, 1 recomputed
+  discover-tests             1 reused, 0 recomputed
+  elaborate                       9.865 ms
+  lowered-body               10 reused, 1 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes             4.200 ms
+  scoped-core                13 reused, 1 recomputed
+  source-artifacts-write          0.758 ms
+  frontend-cache-write            1.183 ms
+  core-check+erase-prepare        3.753 ms
+  core-check                 13 reused, 1 recomputed
+  test-erase                      2.808 ms
+  test-native-prepare             0.464 ms
+  test-artifact-read              0.720 ms
+  test-launcher              1 reused, 0 recomputed
+  native-object-cache-read        0.262 ms
+  native-object-cache-read        0.028 ms
+  native-object-cache-read        0.027 ms
+  native-object              3 reused, 0 recomputed
+  native-functions           0 reused, 0 recomputed
+  test-table                      0.529 ms
+  test-artifact-read              2.861 ms
+  test-link                  1 reused, 0 recomputed
+  test-children                   6.341 ms
+  test-startup-work               0.825 ms worker time
+  test-execution-work             5.090 ms worker time
+  total                         349.188 ms
+
+edit selected 1 test b ... FAILED (signal: 6 (SIGABRT))
+  stderr:
+proverb: assertion failed
+
+ compiler timings (cranelift / dev):
+  cache-context                 218.072 ms
+  load-modules                    0.833 ms
+  parse-files                0 reused, 1 recomputed
+  dependency-trust                0.023 ms
+  selected-source-key             0.081 ms
+  frontend-cache-read             0.300 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        0.809 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.169 ms
+  load-modules                    0.117 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.010 ms
+  selected-source-key             0.025 ms
+  frontend-cache-read             0.029 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        20.226 ms
+  typecheck                      13.628 ms
+  module-signatures          20 reused, 1 recomputed
+  typed-body                 17 reused, 2 recomputed
+  discover-tests             1 reused, 0 recomputed
+  elaborate                       4.796 ms
+  lowered-body               9 reused, 2 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes             4.065 ms
+  scoped-core                12 reused, 2 recomputed
+  source-artifacts-write          0.518 ms
+  frontend-cache-write            0.861 ms
+  core-check+erase-prepare        3.814 ms
+  core-check                 12 reused, 2 recomputed
+  test-erase                      2.179 ms
+  test-native-prepare             0.500 ms
+  test-artifact-read              0.566 ms
+  test-launcher              1 reused, 0 recomputed
+  native-object-cache-read        0.060 ms
+  codegen-cranelift               2.365 ms
+  native-lower-work               0.864 ms worker time
+  native-compile-work             2.158 ms worker time
+  native-object                   0.147 ms
+  native-object-cache-write       0.332 ms
+  native-object-cache-read        0.013 ms
+  native-object-cache-read        0.057 ms
+  native-object              2 reused, 1 recomputed
+  native-functions           2 reused, 1 recomputed
+  test-table                      0.148 ms
+  test-artifact-read              0.024 ms
+  test-link                      25.945 ms
+  test-link                  0 reused, 1 recomputed
+  test-artifact-write             2.930 ms
+  test-children                   6.087 ms
+  test-startup-work               0.334 ms worker time
+  test-execution-work             5.086 ms worker time
+  total                         356.522 ms
+
+revert 0 test b ... ok
+ compiler timings (cranelift / dev):
+  cache-context                 214.431 ms
+  load-modules                    0.847 ms
+  parse-files                0 reused, 1 recomputed
+  dependency-trust                0.025 ms
+  selected-source-key             0.075 ms
+  frontend-cache-read             0.278 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        0.845 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.162 ms
+  load-modules                    0.117 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.007 ms
+  selected-source-key             0.029 ms
+  frontend-cache-read             0.034 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        16.147 ms
+  typecheck                      37.674 ms
+  module-signatures          20 reused, 1 recomputed
+  typed-body                 18 reused, 1 recomputed
+  discover-tests             1 reused, 0 recomputed
+  elaborate                       5.264 ms
+  lowered-body               10 reused, 1 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes            16.925 ms
+  scoped-core                13 reused, 1 recomputed
+  source-artifacts-write          1.043 ms
+  frontend-cache-write            1.822 ms
+  core-check+erase-prepare        5.005 ms
+  core-check                 13 reused, 1 recomputed
+  test-erase                      3.276 ms
+  test-native-prepare             0.390 ms
+  test-artifact-read              0.726 ms
+  test-launcher              1 reused, 0 recomputed
+  native-object-cache-read        0.029 ms
+  native-object-cache-read        0.012 ms
+  native-object-cache-read        0.013 ms
+  native-object              3 reused, 0 recomputed
+  native-functions           0 reused, 0 recomputed
+  test-table                      0.318 ms
+  test-artifact-read              2.900 ms
+  test-link                  1 reused, 0 recomputed
+  test-children                   5.840 ms
+  test-startup-work               0.282 ms worker time
+  test-execution-work             5.096 ms worker time
+  total                         382.756 ms
+
+invalid unselected 1  error[P0312]: cannot prove that `v[5usize]` is in bounds
+ --> /tmp/jr-proverb-ubhbdqb8/src/lib.prvb:2:42
+  |
+2 | #[test] fn a() { let v = [0u32]; let x = v[5usize]; }
+  |                                          ^^^^^^^^^ a bounds proof is needed here
+help: establish the bounds with a branch, `needs` contract or `assert`
+
+compiler timings (cranelift / dev):
+  cache-context                 189.275 ms
+  load-modules                    0.944 ms
+  parse-files                0 reused, 1 recomputed
+  dependency-trust                0.027 ms
+  selected-source-key             0.051 ms
+  frontend-cache-read             0.372 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        1.189 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.347 ms
+  load-modules                    0.362 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.008 ms
+  selected-source-key             0.034 ms
+  frontend-cache-read             0.038 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        24.076 ms
+  typecheck                      13.146 ms
+  module-signatures          20 reused, 1 recomputed
+  typed-body                 18 reused, 1 recomputed
+  discover-tests             1 reused, 0 recomputed
+  elaborate                       6.857 ms
+  lowered-body               10 reused, 1 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes             5.043 ms
+  total                         291.274 ms
+
+invalid list 1  error[P0312]: cannot prove that `v[5usize]` is in bounds
+ --> /tmp/jr-proverb-ubhbdqb8/src/lib.prvb:2:42
+  |
+2 | #[test] fn a() { let v = [0u32]; let x = v[5usize]; }
+  |                                          ^^^^^^^^^ a bounds proof is needed here
+help: establish the bounds with a branch, `needs` contract or `assert`
+
+compiler timings (cranelift / dev):
+  cache-context                 198.356 ms
+  load-modules                    0.309 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.027 ms
+  selected-source-key             0.041 ms
+  frontend-cache-read             0.954 ms
+  frontend                   1 reused, 0 recomputed
+  core-check+erase-prepare        0.746 ms
+  core-check                 1 reused, 0 recomputed
+  cache-context                   0.187 ms
+  load-modules                    0.114 ms
+  parse-files                1 reused, 0 recomputed
+  dependency-trust                0.007 ms
+  selected-source-key             0.025 ms
+  frontend-cache-read             0.028 ms
+  frontend                   0 reused, 1 recomputed
+  resolve                        31.124 ms
+  typecheck                      37.524 ms
+  module-signatures          20 reused, 1 recomputed
+  typed-body                 18 reused, 1 recomputed
+  discover-tests             1 reused, 0 recomputed
+  elaborate                       5.770 ms
+  lowered-body               10 reused, 1 recomputed
+  source-proofs              0 reused, 0 recomputed
+  source-proof-scopes             4.817 ms
+  total                         331.848 ms

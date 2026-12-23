@@ -1,0 +1,10 @@
+//~ question: Are recursive runtime contracts declared before body certificates, and is it rejected when `x,y` is written as `y,x`?
+//~ spec: fn.contract, core.check.generic
+
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+fn recurse<T>(again: bool,x: T,y: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    if again { recurse<T>(false,y,x) } else { x } //~ error[P0312]: no fact in scope proves what this needs
+}
+fn main() -> u32 { recurse<u32>(true,42,7) }

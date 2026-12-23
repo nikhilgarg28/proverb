@@ -1,0 +1,553 @@
+//! Compile callers separately: no inclusion of the generated implementation.
+use proverb_erase::Linkage;
+use proverb_erase::chapter13::{Erasure, Specialization};
+use proverb_erase::ir::Program;
+use proverb_target::Target;
+use proverb_testkit::checked;
+use proverb_testkit::{run_bounded, test_options};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn compile(src: &str, workers: usize) -> Program {
+    let target = Target::host();
+    checked::with_script(
+        src,
+        target,
+        workers,
+        |resolved, sigs| {
+            super::foreign_interface(resolved, sigs, false)
+                .unwrap_or_else(|e| panic!("{}", e.message))
+        },
+        |checked, _, foreign| {
+            Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+                .unwrap()
+                .collect_foreign(workers, &foreign)
+                .unwrap()
+        },
+    )
+    .unwrap()
+}
+
+const PAIR: &str =
+    "#[derive(Copy)] pub extern struct ProverbPair { pub value: u32, pub flag: bool }";
+const ALIASES: &str =
+    "pub extern type ProverbCount = u32; pub extern type ProverbAlias = ProverbPair;";
+const NESTED: &str = "
+    #[derive(Copy)] extern struct Inner { value: u32 }
+    #[derive(Copy)] pub extern struct ProverbOuter { inner: Inner }
+    pub extern fn proverb_identity(x: ProverbOuter) -> ProverbOuter { x }
+";
+struct Build(PathBuf);
+impl Build {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/runs")
+            .join(format!(
+                "foreign-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+    fn command(&self, tool: &str, args: &[&str], name: &str, success: bool) -> Output {
+        let output = run_bounded(
+            Command::new(tool).args(args).current_dir(&self.0),
+            30,
+            &self.0,
+            name,
+        )
+        .unwrap();
+        assert_eq!(
+            output.status.success(),
+            success,
+            "{tool} {args:?}: {}\nartifacts: {}",
+            String::from_utf8_lossy(&output.stderr),
+            self.0.display()
+        );
+        output
+    }
+    fn cc(&self, args: &[&str], name: &str, success: bool) {
+        self.command(
+            &std::env::var("CC").unwrap_or("cc".into()),
+            args,
+            name,
+            success,
+        );
+    }
+    fn library(&self, ir: &Program) {
+        self.write(
+            "library.c",
+            &proverb_backend_c::emit(ir, &test_options()).unwrap(),
+        );
+        self.write("library.h", &proverb_backend_c::header(ir).unwrap());
+        self.cc(
+            &[
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic",
+                "-O0",
+                "-fPIC",
+                "-c",
+                "library.c",
+                "-o",
+                "library.o",
+            ],
+            "library",
+            true,
+        );
+    }
+    fn native_library(&self, ir: &Program, llvm: bool) {
+        let object = if llvm {
+            proverb_backend_llvm::emit(
+                ir,
+                &test_options(),
+                &proverb_backend_llvm::NativeOptions {
+                    optimize: true,
+                    retain_ir: false,
+                },
+            )
+            .unwrap()
+            .object
+        } else {
+            proverb_backend_cranelift::emit(ir, &test_options(), &Default::default())
+                .unwrap()
+                .object
+        };
+        fs::write(self.0.join("library.o"), object).unwrap();
+        self.write("library.h", &proverb_backend_c::header(ir).unwrap());
+    }
+    fn caller(&self, source: &str) {
+        self.write("caller.c", source);
+        self.cc(
+            &[
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic",
+                "-c",
+                "caller.c",
+                "-o",
+                "caller.o",
+            ],
+            "caller",
+            true,
+        );
+        self.cc(&["caller.o", "library.o", "-o", "caller"], "link", true);
+        self.command("./caller", &[], "run", true);
+    }
+}
+impl Drop for Build {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+
+#[test]
+fn separate_c_caller_and_shared_library_see_only_named_exports() {
+    check_named_exports("c");
+    check_named_exports("cranelift");
+    check_named_exports("llvm");
+}
+fn check_named_exports(backend: &str) {
+    let ir = compile(
+        &format!(
+            "{PAIR}
+        pub extern fn proverb_identity(p: ProverbPair) -> u32 {{ p.value }}
+        extern fn private_callback(p: ProverbPair) -> u32 {{ p.value }}"
+        ),
+        1,
+    );
+    let build = Build::new();
+    if backend != "c" {
+        build.native_library(&ir, backend == "llvm");
+    } else {
+        build.library(&ir);
+    }
+    build.caller("#include \"library.h\"\n#include \"library.h\"\nint main(void) { ProverbPair p = { .value = 42, .flag = true }; return proverb_identity(p) == 42 ? 0 : 1; }\n");
+    // Check the same interface on a shared object, without a C entry main.
+    build.cc(
+        &["-shared", "library.o", "-o", "library.so"],
+        "shared",
+        true,
+    );
+    build.cc(
+        &[
+            "caller.o",
+            "./library.so",
+            "-Wl,-rpath,$ORIGIN",
+            "-o",
+            "dynamic-caller",
+        ],
+        "dynamic-link",
+        true,
+    );
+    build.command("./dynamic-caller", &[], "dynamic-run", true);
+    let symbols = build.command(
+        "nm",
+        &["-D", "--defined-only", "library.so"],
+        "symbols",
+        true,
+    );
+    let names: Vec<_> = String::from_utf8_lossy(&symbols.stdout)
+        .lines()
+        .map(|line| line.split_whitespace().last().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["proverb_identity"]);
+    let id = ir
+        .functions
+        .iter()
+        .position(|f| f.name == "example::proverb_identity")
+        .unwrap();
+    build.write("bad.c", &format!("#include <stdint.h>\nextern uint32_t pv_f{id}(void);\nint main(void) {{ return (int)pv_f{id}(); }}\n"));
+    build.cc(
+        &["-std=c11", "bad.c", "library.o", "-o", "bad"],
+        "private-link",
+        false,
+    );
+    let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+    assert!(!header.contains("private_callback") && !header.contains("pv_c"));
+}
+
+#[test]
+fn standalone_types_aliases_and_private_nested_layouts_are_usable() {
+    let build = Build::new();
+    build.library(&compile(&format!("{PAIR} {ALIASES}"), 1));
+    build.caller("#include \"library.h\"\nint main(void) { ProverbCount n = 42; ProverbAlias p = { .value = n, .flag = true }; return p.value == 42 && p.flag ? 0 : 1; }\n");
+    let other_header = fs::read_to_string(build.0.join("library.h")).unwrap();
+    let build = Build::new();
+    build.write("other.h", &other_header);
+    build.library(&compile(NESTED, 1));
+    build.caller("#include \"other.h\"\n#include \"library.h\"\nint main(void) { ProverbAlias extra = { .value = 42, .flag = true }; (void)extra; ProverbOuter x = { .inner = { .value = 42 } }; ProverbOuter y = proverb_identity(x); return y.inner.value == 42 ? 0 : 1; }\n");
+}
+
+#[test]
+fn void_results_have_c_void_prototypes() {
+    let build = Build::new();
+    build.library(&compile("pub extern fn proverb_identity() {}", 1));
+    build.caller("#include \"library.h\"\nint main(void) { void (*f)(void) = proverb_identity; f(); return 0; }\n");
+}
+
+#[test]
+fn original_contract_is_checked_before_building_the_test_entry() {
+    checked::with_program(
+        "fn main() needs(@(true)) {}",
+        Target::host(),
+        |checked, name| {
+            let sig = &checked
+                .program()
+                .fns
+                .iter()
+                .find(|(n, _)| *n == name)
+                .unwrap()
+                .1;
+            let err = proverb_codegen::validate_entry_roots(sig, "a test entry").unwrap_err();
+            assert!(
+                err.contains("must have no arguments, logical requirements"),
+                "{err}"
+            );
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn public_names_are_validated_before_insertion_in_c() {
+    let mut ir = compile("pub extern fn proverb_identity(x: u32) -> u32 { x }", 1);
+    for name in [
+        "x); abort();",
+        "malloc",
+        "memcpy",
+        "memmove",
+        "memset",
+        "pv_f0",
+        "_Reserved",
+        "bool",
+    ] {
+        ir.functions
+            .iter_mut()
+            .find(|f| f.name == "example::proverb_identity")
+            .unwrap()
+            .linkage = Linkage::Export(name.into());
+        assert!(
+            proverb_backend_c::emit(&ir, &test_options())
+                .unwrap_err()
+                .contains("C identifier")
+        );
+        assert!(proverb_backend_c::header(&ir).is_err());
+        assert!(
+            proverb_backend_cranelift::emit(&ir, &test_options(), &Default::default()).is_err()
+        );
+    }
+}
+
+#[test]
+fn source_qualifications_survive_elaboration_to_the_separate_c_interface() {
+    let source = include_str!("../../tests/elab-ui/extern/app/main.prvb");
+    checked::with_script(
+        source,
+        Target::host(),
+        1,
+        |_, _| (),
+        |checked, _, ()| {
+            let ordinary = checked
+                .program()
+                .structs
+                .iter()
+                .find(|d| d.name == "example::Ordinary")
+                .unwrap();
+            assert!(!ordinary.c_abi);
+        },
+    )
+    .unwrap();
+    let p = &compile(source, 1);
+    assert_eq!(p, &compile(source, 8));
+    for (name, linkage) in [
+        ("first", Linkage::Export("first".into())),
+        ("callback", Linkage::C),
+        ("module_callback", Linkage::C),
+        ("package_callback", Linkage::C),
+        ("ordinary_public", Linkage::Internal),
+    ] {
+        assert_eq!(
+            p.functions
+                .iter()
+                .find(|f| f.name == format!("example::{name}"))
+                .unwrap()
+                .linkage,
+            linkage
+        );
+    }
+    assert_eq!(
+        p.structs
+            .iter()
+            .find(|d| d.name == "example::Pair")
+            .unwrap()
+            .linkage,
+        Linkage::Export("Pair".into())
+    );
+    assert!(
+        p.structs
+            .iter()
+            .filter(|d| d.name == "example::Ordinary")
+            .all(|d| d.linkage == Linkage::Internal)
+    );
+    assert_eq!(p.type_exports.len(), 2);
+    for backend in ["c", "cranelift", "llvm"] {
+        let build = Build::new();
+        if backend != "c" {
+            build.native_library(p, backend == "llvm");
+        } else {
+            build.library(p);
+        }
+        build.caller("#include \"library.h\"\nint main(void) { PairAlias p = { .value = 42, .flag = true }; Count n = first(p); nothing(); return n == 42 && guarded(42, 0) == 0 && guarded(42, 2) == 21 && with_fact(9) == 9 ? 0 : 1; }\n");
+        let header = fs::read_to_string(build.0.join("library.h")).unwrap();
+        assert!(
+            !header.contains("callback")
+                && !header.contains("Ordinary")
+                && !header.contains("ordinary_public")
+                && !header.contains("divide")
+        );
+    }
+}
+
+#[test]
+fn publication_is_validated_by_the_backend_not_the_core_checker() {
+    use proverb_erase::ir;
+    // Mutate a successfully checked and erased library at the boundary
+    // actually consumed by all four publication paths.
+    let base = compile(
+        &format!(
+            "{PAIR} {ALIASES}
+        pub extern fn left() -> u32 {{ 0 }}
+        pub extern fn right() -> u32 {{ 0 }}"
+        ),
+        1,
+    );
+    let pair = base
+        .structs
+        .iter()
+        .position(|d| d.name == "example::ProverbPair")
+        .unwrap();
+    let field = base.structs[pair].fields[0].ty;
+    let reject = |edit: fn(&mut ir::Struct)| {
+        let mut p = base.clone();
+        edit(&mut p.structs[pair]);
+        assert_backend_rejects_publication(&p);
+    };
+    reject(|d| d.linkage = Linkage::Internal); // alias cannot make its target extern
+    reject(|d| d.has_erased_fields = true);
+    reject(|d| {
+        d.fields.clear();
+        d.has_erased_fields = true;
+    });
+    reject(|d| d.copy = false);
+    reject(|d| d.discard = false);
+    let mut p = base.clone();
+    p.enums.push(ir::Enum {
+        name: "Choice".into(),
+        linkage: Linkage::C,
+        variants: vec![],
+        untagged: false,
+    });
+    assert_backend_rejects_publication(&p);
+    let mut p = base.clone();
+    p.type_exports.push(("Proof".into(), None));
+    assert_backend_rejects_publication(&p);
+    let mut p = base.clone();
+    p.type_exports.push(("ProverbPair".into(), Some(field)));
+    assert_backend_rejects_publication(&p);
+    for name in ["left", ""] {
+        let mut p = base.clone();
+        p.functions
+            .iter_mut()
+            .find(|f| f.name == "example::right")
+            .unwrap()
+            .linkage = Linkage::Export(name.into());
+        assert_backend_rejects_publication(&p);
+    }
+    let mut nested = compile(NESTED, 1);
+    nested
+        .structs
+        .iter_mut()
+        .find(|d| d.name == "example::Inner")
+        .unwrap()
+        .linkage = Linkage::Internal;
+    assert_backend_rejects_publication(&nested);
+}
+
+fn assert_backend_rejects_publication(ir: &Program) {
+    assert!(
+        proverb_backend_llvm::emit(ir, &test_options(), &Default::default()).is_err(),
+        "publication reached LLVM generation"
+    );
+    assert!(
+        proverb_backend_c::emit(ir, &test_options()).is_err(),
+        "publication reached C generation"
+    );
+    assert!(
+        proverb_backend_c::header(ir).is_err(),
+        "publication reached a C header"
+    );
+    assert!(
+        proverb_backend_cranelift::emit(ir, &test_options(), &Default::default()).is_err(),
+        "publication reached native generation"
+    );
+}
+
+#[test]
+fn unpublished_source_names_fail_in_separate_c_callers() {
+    // Preserve the decided fixture, spelling its visibility in a script.
+    let source = include_str!("../../../../../litmus/conservative-extern/publication.accept.prvb")
+        .replace("pub(mod)", "pub(self)")
+        .replace("pub(pkg)", "pub(crate)");
+    let build = Build::new();
+    build.library(&compile(&source, 1));
+    build.caller("#include \"library.h\"\nint main(void) { Public x = { .value = 42 }; return published(x.value) == 42 ? 0 : 1; }\n");
+    let bad_type = include_str!("../../../../../litmus/conservative-extern/private-type.reject.c");
+    for name in ["Private", "ModuleType", "PackageType", "Ordinary"] {
+        build.write("bad-type.c", &bad_type.replace("Private", name));
+        let out = build.command(
+            &std::env::var("CC").unwrap_or("cc".into()),
+            &[
+                "-std=c11",
+                "-Werror",
+                "-c",
+                "bad-type.c",
+                "-o",
+                "bad-type.o",
+            ],
+            "unpublished-type",
+            false,
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
+    }
+    let bad_function =
+        include_str!("../../../../../litmus/conservative-extern/private-function.reject.c");
+    for name in [
+        "private_function",
+        "module_function",
+        "package_function",
+        "ordinary_function",
+    ] {
+        build.write(
+            "bad-function.c",
+            &bad_function.replace("private_function", name),
+        );
+        build.cc(
+            &[
+                "-std=c11",
+                "-Werror",
+                "-c",
+                "bad-function.c",
+                "-o",
+                "bad-function.o",
+            ],
+            "unpublished-prototype",
+            true,
+        );
+        let out = build.command(
+            &std::env::var("CC").unwrap_or("cc".into()),
+            &["bad-function.o", "library.o", "-o", "bad-function"],
+            "unpublished-function",
+            false,
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains(name));
+    }
+}
+
+#[test]
+fn public_headers_and_trusted_bindings_keep_wide_layouts_private() {
+    let mut ir = compile(
+        r#"
+fn wide() -> u128 { 18446744073709551616u128 }
+pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } else { 0 } }
+"#,
+        1,
+    );
+    let header = proverb_backend_c::header(&ir).unwrap();
+    assert!(header.contains("uint32_t answer(void)"));
+    for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
+        assert!(!header.contains(private), "{header}");
+    }
+    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
+    let c = format!(
+        r#"
+#undef __SIZEOF_INT128__
+{c}
+#ifdef PV_HAS_NATIVE_INT128
+#error "private selection macro escaped"
+#endif
+int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
+"#
+    );
+    assert_eq!(proverb_testkit::run_c(&c, true, true).unwrap(), "correct");
+    let wide = ir
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "example::wide")
+        .unwrap();
+    wide.body = None;
+    wide.statements.clear();
+    let mut options = proverb_backend_c::Options::default();
+    options.bindings.insert(
+        "example::wide".into(),
+        proverb_backend_c::Binding::External("host_wide".into()),
+    );
+    let err = proverb_backend_c::emit(&ir, &options).unwrap_err();
+    assert!(
+        err.contains("private 128-bit integer representation"),
+        "{err}"
+    );
+}

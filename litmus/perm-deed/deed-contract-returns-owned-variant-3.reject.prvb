@@ -1,0 +1,64 @@
+//~ question: Does a runtime share contract return a live owned permission (a program with `Piece`, `unique`, `join`) (variant 3)?
+//~ spec: perm.deed, fn.contract.return
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+fn relay<R: ?Discard + Charter, k: Asset<R>, e: R>(data: u32) -> u32
+    needs(@(e === R::empty()), held: &Share<R, k, e>)
+    gives(Share<R, k, e>)
+{
+    if data == 42 {
+        let valid = Share::validate(&held);
+        return data; //~ error[P0224]: no available permission matches the required type and passing mode
+    }
+    let valid = Share::validate(&held);
+    data
+}
+
+fn main() -> u32 {
+    let (key, original) = Share::create(Piece::empty(), Piece::valid_empty());
+    let data # returned = relay(42) # (&original);
+    let later # restored = relay(41) # (&returned);
+    let validity = Share::validate(&restored);
+    if later == 41 { data } else { 0 }
+}

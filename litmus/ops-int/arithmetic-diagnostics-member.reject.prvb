@@ -1,0 +1,4 @@
+//~ question: Do arithmetic diagnostics name the trait or impl member they are in?
+//~ spec: ops.split, gen.trait.members
+
+trait Good { fn f(c: bool) { assert(c); prove(c); } } trait Bad { fn f(c: bool) { { assert(c); }; prove(c); } } //~ error[P0224]: no local of type `Abort` is in scope for this call

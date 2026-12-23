@@ -1,0 +1,4 @@
+//~ question: Is an implementation missing a required logical member reported?
+//~ spec: gen.trait.members, gen.trait.default
+
+trait Truth { logic fn earlier_default() -> Nat { 1 } logic fn law() -> Nat; } struct S {} impl Truth for S {} //~ error[P0225]: this implementation of `Truth` is missing `law`

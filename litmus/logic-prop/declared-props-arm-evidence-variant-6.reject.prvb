@@ -1,0 +1,4 @@
+//~ question: Do declared propositions check arm evidence, identity and elimination (a program with `f`) (variant 6)?
+//~ spec: logic.prop.decl, logic.prop.match
+
+prop A { At(i:Nat) => { i===i } } logic fn f(h:@A)->Nat { match h { A::At(i) @ _ => i } } //~ error[P0200]: a match on a proof must produce a proof

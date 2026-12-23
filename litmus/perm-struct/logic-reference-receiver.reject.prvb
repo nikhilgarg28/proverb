@@ -1,0 +1,10 @@
+//~ question: Is a logic fn with a `&self` receiver rejected?
+//~ spec: logic.fn.signature
+//~ rfc: 0080
+
+struct Flag { on: bool }
+
+impl Flag {
+    logic fn is_on(&self) -> bool { self.on } //~ error[P0269]: takes a reference
+}
+//~ if-run: a logic term would depend on a borrow it cannot hold

@@ -28,6 +28,7 @@ structure Elem where
 and its tree. -/
 structure SFile where
   path : String
+  block : Option String := none
   bytes : ByteArray
   elems : Array Elem
   /-- the byte offset at which each line starts -/
@@ -94,6 +95,20 @@ def dirs (f : SFile) : List String :=
 /-- The name of the file. -/
 def base (f : SFile) : String := (f.path.splitOn "/").getLast!
 
+/-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
+def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
+  for a in f.nodes n do
+    if f.kind a != "Attr" then continue
+    let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
+    -- Explicit module trees place the brackets outside the Attr span.
+    let t := if t.startsWith "#[" && t.endsWith "]" then
+      ((t.drop 2).dropEnd 1).toString else t
+    let pre := "attr(Lang{item:\""
+    let post := "\"})"
+    if t.startsWith pre && t.endsWith post then
+      return some ((t.drop pre.length).dropEnd post.length).toString
+  return none
+
 end SFile
 
 /-- The byte offsets at which lines start. -/
@@ -117,7 +132,8 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     elems := elems.push { kind := kinds[k]!, token := tokens[k]!, start := s, stop := e, next := n }
     i := i + 4
   let bytes := text.toUTF8
-  return { path, bytes, elems, lines := lineStarts bytes }
+  let block := (j.getObjValAs? String "block").toOption
+  return { path, bytes, elems, block, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

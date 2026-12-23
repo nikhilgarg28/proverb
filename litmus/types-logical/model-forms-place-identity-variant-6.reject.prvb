@@ -1,0 +1,4 @@
+//~ question: Do model forms respect place identity and scope (a program with `gate`, `g`)?
+//~ spec: types.logical.model, logic.version
+
+fn gate(x:u32) needs(@(model!(x) === 3)) {} fn g(){gate(4);} //~ error[P0312]: cannot prove the condition required by this call

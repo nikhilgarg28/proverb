@@ -1,0 +1,20 @@
+//~ question: Do named enum arm proofs check in logical and runtime bodies, and is it rejected when `h` is written as `n` and `h` is written as `n`?
+//~ spec: ops.match.named, logic.match.refine
+
+use std::logical::ModelOf;
+#[derive(Copy)] enum E { None, Some(u32) }
+logic fn check_arms(x:ModelOf<E>)->Nat {
+    match x {
+        h: E::None => { prove(x === E::None) by h; 0 },
+        n: E::Some(n) => { prove(x === E::Some(n)) by h; n } //~ error[P0101]: `n` is declared twice
+    }
+}
+logic fn number(x:ModelOf<E>)->Nat { match x { E::None=>0, E::Some(n)=>n } }
+fn read(x:E)->(r:u32) gives(@(number(x) === r)) {
+    rewrite number(x) => (match x { E::None=>0, E::Some(n)=>n }) by prove!(number(x) === unfold!(number(x)));
+    match x {
+        h: E::None => { rewrite x => E::None by h; 0 },
+        n: E::Some(n) => { rewrite x => E::Some(n) by h; n }
+    }
+}
+fn main()->u32 { read(E::Some(42)) }

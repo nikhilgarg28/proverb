@@ -1,8 +1,13 @@
 #[derive(Logical)]
-struct GraphId { n: Nat }                 // private field: opaque outside this module
+struct GraphId {
+    n: Nat,
+} // private field: opaque outside this module
 
 #[derive(Copy)]
-struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
+struct NodeId<g: GraphId> {
+    v: u32,
+    ok: @(v < g.n),
+}
 
 struct Graph<g: GraphId> {
     adj: Vec<Vec<NodeId<g>>>,
@@ -32,7 +37,7 @@ fn reachable<g: GraphId>(gr: &Graph<g>, from: NodeId<g>) -> (seen: Vec<bool>)
                         stack.push(w);
                     }
                 }
-            }
+            },
         }
     }
     seen

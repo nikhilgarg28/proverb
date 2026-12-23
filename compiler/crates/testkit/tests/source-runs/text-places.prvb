@@ -1,0 +1,7 @@
+//~ exit 42
+// str length counts UTF-8 bytes, including embedded NULs.
+fn size(s: &str) -> usize { s.len() }
+fn other() -> usize { size("é\0") }
+fn main() -> u32 {
+    if size("") == 0usize && size("é\0") == 3usize && other() == size("é\0") { 42u32 } else { 7u32 }
+}

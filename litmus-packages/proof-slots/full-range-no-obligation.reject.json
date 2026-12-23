@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn all(xs: &[u32], h: @(0 <= xs.len())) -> &[u32] {\n    &(xs[..] by h)\n}\n",
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
   },
   "error": {
     "path": "app/main.prvb",

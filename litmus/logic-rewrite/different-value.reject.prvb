@@ -1,0 +1,10 @@
+//~ question: Does an evaluated rewrite source still match only its own value?
+//~ spec: logic.rewrite.compare
+//~ rfc: 0079
+
+logic fn identity(n: Nat) -> Nat { n }
+
+logic fn by_sum() -> @(identity(2) === 2) {
+    rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1)));
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}

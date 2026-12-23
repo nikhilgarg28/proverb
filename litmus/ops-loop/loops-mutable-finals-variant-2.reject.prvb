@@ -1,0 +1,30 @@
+//~ question: Do loops check mutable finals and count mutable calls as writes, and is it rejected when `if` is written as `prove(key(n) === key(7)); if` and `n = 8` is written as `write(&mut n)`?
+//~ spec: life.final.loops, ops.loop
+
+logic fn key(n: Nat) -> Nat { n }
+
+fn write(n: &mut u32) -> (old: u32)
+    gives(@(key(final!(n)) === key(42)), @(key(old) === key(n))) {
+    let old = n;
+    n = 42;
+    old
+}
+
+fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
+    needs(@(key(n) === key(7)))
+    gives(@(key(final!(n)) === key(42)), @(key(r) === key(n))) {
+    let old = n;
+    loop {
+        prove(key(n) === key(7)); if repeat { write(&mut n); repeat = false; continue; } //~ error[P0312]: cannot prove `(key(n) === key(7))`
+        write(&mut n);
+        return old;
+    }
+}
+
+fn main() -> u32 {
+    let mut n: u32 = 7;
+    let old = set(&mut n, true);
+    prove(key(old) === key(7));
+    prove(key(n) === key(42));
+    n
+}

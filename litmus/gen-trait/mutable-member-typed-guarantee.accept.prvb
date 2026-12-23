@@ -1,0 +1,4 @@
+//~ question: Does a required mutable member accept a typed guarantee?
+//~ spec: gen.trait.contract, fn.contract.final
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } trait Mutate { fn change(&mut self,x: u32) -> (r: u32) gives(@(same(x,r))); }

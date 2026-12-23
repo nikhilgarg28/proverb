@@ -1,0 +1,4 @@
+//~ question: Must a kept update re-establish its template even when nothing uses it?
+//~ spec: logic.kept, logic.kept.loop
+
+fn f()->u32 { let mut x=1u32; let mut h:@(x===1)=_; x=2; h=_; x } //~ error[P0312]: no fact in scope proves what this needs

@@ -26,7 +26,7 @@ error[P0225]: `Keep<k>` mentions `k`, which the trait value type does not
    |     ^^^^^^^^^^ `Keep<k>` is hidden as `S`
    |
    = hiding `Keep<k>` in `Any<|S: Show| -> Holder<S>>` would hide `k`, so its scope could not be checked
-help: name `k` in the trait value type, for example through an associated type such as `Needs = Alive(k)`
+help: name `k` in the trait value type, for example through an associated type such as `Needs = Alive<k>`
 
 error[P0225]: `k` is not closed, so it cannot be hidden
   --> app/main.prvb:66:5

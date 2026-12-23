@@ -1,0 +1,107 @@
+//~ question: Does an owned record requirement transfer the whole permission (a program with `Piece`, `unique`, `join`)?
+//~ spec: perm.record, fn.contract.modes
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Fungible as Agreement, Asset, Share};
+
+#[derive(Phantom, !Discard)]
+struct CapturedRight<R: ?Discard + Charter, key: Asset<R>> {
+    count: Nat,
+    e: R, et: @(e === R::empty()), owned: Share<R, key, e>,
+    evidence: @(count === 42),
+}
+
+impl<R: ?Discard + Charter, key: Asset<R>> Agreement for CapturedRight<R, key> {
+    logic fn same(value: Snap<Self>, other: Snap<Self>) -> @(value === other) {
+        rewrite value.count => 42 by value.evidence;
+        rewrite other.count => 42 by other.evidence;
+        _
+    }
+}
+
+impl Piece {
+    logic fn valid_split() -> @(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))) {
+        rewrite Piece::valid(Piece::join(Piece::empty(), Piece::empty())) => (0 === 0)
+            by prove!(Piece::valid(Piece::join(Piece::empty(), Piece::empty())) === unfold!(Piece::valid(Piece::join(Piece::empty(), Piece::empty()))));
+        _
+    }
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+fn main() -> u32 {
+    let (key, owned) = Share::create(
+        Piece::join(Piece::empty(), Piece::empty()), Piece::valid_split()
+    );
+    let (owned, second) = Share::split(Piece::empty(), Piece::empty(), owned);
+    let value: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned, evidence: count_is_42() };
+    let other: CapturedRight<Piece, key> = CapturedRight { e: Piece::empty(), et: _, count: 42, owned: second, evidence: count_is_42() };
+    let captured = <CapturedRight<Piece, key> as Agreement>::same(snap!(value), snap!(other));
+    let repeated = CapturedRight::same(snap!(value), snap!(value));
+    let (e, et, returned) = release_right() #{owned: other};
+    let (e, et, owned) = release_right<Piece, key>();
+    let valid = Share::validate(&owned);
+    42
+}
+
+#[attr(Erase)] fn release_right<R: ?Discard + Charter, key: Asset<R>>() -> (e: R, et: @(e === R::empty()), share: Share<R, key, e>)
+    needs(owned: CapturedRight<R, key>)
+{
+    let CapturedRight { e, et, count, owned: share, evidence } = owned;
+    (e, et, share)
+}
+
+#[attr(Erase)] fn borrow_and_release<R: ?Discard + Charter, key: Asset<R>>() -> (e: R, et: @(e === R::empty()), share: Share<R, key, e>)
+    needs(owned: CapturedRight<R, key>, view: &CapturedRight<R, key>)
+{
+    let valid = Share::validate(&view.owned);
+    let CapturedRight { e, et, count, owned: share, evidence } = owned;
+    (e, et, share)
+}
+
+fn release_right_with_data<R: ?Discard + Charter, key: Asset<R>>(number: u32)
+    -> (e: R, et: @(e === R::empty()), returned: Share<R, key, e>, answer: u32)
+    needs(owned: CapturedRight<R, key>)
+{
+    let CapturedRight { e, et, count, owned: share, evidence } = owned;
+    (e, et, share, number)
+}

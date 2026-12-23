@@ -1,0 +1,9 @@
+//~ question: Do return guarantees ignore facts from inner blocks that ended (a program with `known`, `learn`, `f`)?
+//~ spec: logic.facts.flow, fn.contract.return
+
+
+logic fn known(n: Nat) -> Prop { n === n }
+fn learn(n: u32) -> () gives(@(known(n))) {
+    rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n)));
+}
+ fn f(n: u32) -> () gives(@(known(n))) { { learn(n); }; } //~ error[P0312]: no fact in scope proves what this needs

@@ -1,0 +1,17 @@
+//~ question: May a type whose fields are all `Phantom` derive `Phantom`?
+//~ spec: types.class.phantom
+//~ rfc: 0080
+
+#[derive(Phantom)]
+struct Mark { _seal: () }
+
+#[derive(Phantom)]
+struct Pair<n: Nat> { a: Mark, b: Mark, small: @(n < 10) }
+
+fn main() -> u32 {
+    let p: Pair<3> = Pair { a: Mark { _seal: () }, b: Mark { _seal: () }, small: _ };
+    let Pair { a, b, small } = p;
+    1
+}
+
+//~ run: main() => 1

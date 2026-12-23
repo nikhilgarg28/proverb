@@ -27,6 +27,15 @@ impl P<'_> {
         self.at_any(&[
             Ident, SelfUpper, Bang, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
         ]) || self.anchored_type()
+            || self.at_const_mark()
+    }
+
+    /// `const` before a pointer type in a C import block
+    /// (`trust.import.types`): a mark on the path type that follows.
+    fn at_const_mark(&self) -> bool {
+        self.at(Const)
+            && (matches!(self.nth(1), Ident | SelfUpper)
+                || (self.explicit_modules && self.nth(1) == ColonColon))
     }
 
     pub(crate) fn at_type_element(&self) -> bool {
@@ -41,6 +50,25 @@ impl P<'_> {
             self.close(attributed, AttributedForm);
         } else {
             self.ty();
+        }
+    }
+
+    pub(crate) fn at_tuple_component(&self) -> bool {
+        self.at_type_element() || (self.at(Ident) && self.nth(1) == Colon)
+    }
+
+    /// A component of a tuple type: a type, or `name: type`, whose name
+    /// the later components' types may mention
+    /// (`syntax.type.tuple.dependent`). The named form is a `Param`.
+    fn tuple_component(&mut self) {
+        if self.at(Ident) && self.nth(1) == Colon {
+            let m = self.open();
+            self.bump();
+            self.bump();
+            self.type_element();
+            self.close(m, Param);
+        } else {
+            self.type_element();
         }
     }
 
@@ -111,8 +139,8 @@ impl P<'_> {
                 self.list_here(
                     RParen,
                     "the types of a tuple",
-                    P::at_type_element,
-                    P::type_element,
+                    P::at_tuple_component,
+                    P::tuple_component,
                 );
                 TupleType
             }
@@ -165,6 +193,13 @@ impl P<'_> {
                 PathType
             }
             Ident | SelfUpper => {
+                self.path_type_here(true);
+                PathType
+            }
+            // `const Ptr<T>`: the mark is the path type's first token;
+            // name resolution says where it may stand
+            Const if self.at_const_mark() => {
+                self.bump();
                 self.path_type_here(true);
                 PathType
             }

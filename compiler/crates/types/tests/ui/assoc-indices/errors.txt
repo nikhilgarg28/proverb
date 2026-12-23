@@ -1,7 +1,7 @@
 error[P0200]: expected `Prop`, found `u32`
   --> app/main.prvb:17:63
    |
- 3 |     type Bound<p: Prop>;
+ 3 |     type Bound<p: Prop>: Fungible;
    |                - the parameter `p` is `Prop`
 ...
 17 | fn number<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x}>) { x }
@@ -37,7 +37,7 @@ error[P0201]: `Token` takes 0 generic arguments, and 1 is given
 error[P0200]: expected `Prop`, found `Nat`
   --> app/main.prvb:32:77
    |
- 3 |     type Bound<p: Prop>;
+ 3 |     type Bound<p: Prop>: Fungible;
    |                - the parameter `p` is `Prop`
 ...
 32 | fn param_number<A: Assurance, n: Nat>(x: u32) -> u32 needs(bound: A::Bound<{n}>) { x }

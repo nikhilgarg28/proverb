@@ -1,0 +1,8 @@
+//~ question: Are statements after a conditional return, or after a loop that can finish, accepted?
+//~ spec: ops.reachable
+//~ rfc: 0079
+
+fn f(c: bool) -> u32 { if c { return 1; } 2 }
+fn g() -> u32 { while true { } 7 }
+
+fn main() -> u32 { let _ = f(false); 42 }

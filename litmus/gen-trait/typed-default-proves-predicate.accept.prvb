@@ -1,0 +1,17 @@
+//~ question: Does a trait default typed in source prove its declared predicate?
+//~ spec: gen.trait.default.contract
+
+use std::logical::ModelOf;
+logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
+trait Identity {
+    fn identity(x: Self) -> (r: Self) gives(@(same<ModelOf<Self>>(x,r))) { rewrite same<ModelOf<Self>>(x,x) => (x === x) by prove!(same<ModelOf<Self>>(x,x) === unfold!(same<ModelOf<Self>>(x,x))); x }
+}
+impl Identity for u32 {
+    
+}
+fn forward<T: Identity>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
+    <T as Identity>::identity(x)
+}
+fn main() -> u32 { forward<u32>(42) }
+
+//~ run: main() => 42

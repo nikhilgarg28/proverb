@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block content %}<main class="lesson">
+<div class="spread"><a href="{{root}}{{tab|lower}}/">{{tab}}</a><a href="{{blob}}{{doc.path}}">View source ↗</a></div>
+<h1>{{doc.title}}</h1>
+<article>{{md(doc.text,doc.path)}}</article>
+</main>{% endblock %}

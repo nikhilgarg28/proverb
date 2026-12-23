@@ -1,0 +1,4 @@
+//~ question: Does the standard lifetime charter create and end the same asset?
+//~ spec: life.rules, perm.charter
+
+use std::lifetime::exercise_charter; fn main() -> u32 { exercise_charter(42) } //~ error[P0100]: the module `std::lifetime` declares no `exercise_charter`

@@ -1,0 +1,8 @@
+//~ question: Is a nested constructor kept from being read as a fresh binding, and is it rejected when `x` is written as `None: bool, x` and `Envelope` is written as `true, Envelope`?
+//~ spec: ops.pat.forms, ops.pat.bind
+
+enum Envelope { Payload(Option<u32>) }
+        fn read(None: bool, x: Envelope) -> u32 {
+            match { x } { Envelope::Payload(None) => 7, Envelope::Payload(_) => 42 } //~ error[P0241]: no value reaches this arm
+        }
+        fn main() -> u32 { read(true, Envelope::Payload(Some(1u32))) }

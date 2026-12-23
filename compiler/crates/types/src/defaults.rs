@@ -24,6 +24,7 @@ struct Declaration<'s> {
     bounds: &'s [TraitApplication],
     trait_scope: bool,
     self_ty: Option<Ty>,
+    trait_context: Option<TraitApplication>,
 }
 
 /// The parameters of each declaration in a file the passes over every
@@ -38,6 +39,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             bounds: &adt.bounds,
             trait_scope: false,
             self_ty: None,
+            trait_context: None,
         });
     }
     for tr in sigs.traits.values().filter(|t| !sigs.done(t.file)) {
@@ -50,6 +52,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             bounds: &tr.bounds,
             trait_scope: true,
             self_ty: Some(self_param),
+            trait_context: None,
         });
     }
     for f in sigs.fns.iter().filter(|f| !sigs.done(f.file)) {
@@ -66,6 +69,13 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             bounds: &f.bounds,
             trait_scope: f.trait_owner.is_some(),
             self_ty: f.self_ty,
+            trait_context: f
+                .trait_owner
+                .and_then(|id| f.bounds.iter().find(|b| b.interface == id).cloned())
+                .or_else(|| {
+                    f.owner
+                        .and_then(|id| sigs.impls[id.0 as usize].application())
+                }),
         });
     }
     // the same order at any number of threads
@@ -81,7 +91,14 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
     for d in declarations(reader, sigs, self_param) {
         for g in &d.generics[d.own..] {
             if let (Some(node), GenericKind::Type) = (g.default, g.kind) {
-                work.push((d.file, d.generics.clone(), d.self_ty, g.decl, node));
+                work.push((
+                    d.file,
+                    d.generics.clone(),
+                    d.self_ty,
+                    d.trait_context.clone(),
+                    g.decl,
+                    node,
+                ));
             }
         }
     }
@@ -92,7 +109,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
         defaults,
         ..
     } = sigs;
-    for (file, generics, self_ty, decl, node) in work {
+    for (file, generics, self_ty, trait_context, decl, node) in work {
         let mut scratch = Vec::new();
         let ty = Lower {
             heads: short_heads,
@@ -101,13 +118,17 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             file,
             generics: &generics,
             scoped_indices: None,
+            value_params: Vec::new(),
+            body_locals: false,
+            field_params: Vec::new(),
+            components: Vec::new(),
             self_ty,
             diags: &mut scratch,
             aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
             extra_bounds: &[],
-            trait_context: None,
+            trait_context,
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
@@ -150,6 +171,9 @@ fn default_error(
         }
         GenericKind::Logical => None,
         GenericKind::Type => {
+            if let Some(error) = p.logical_argument_error(reader, d.file, default) {
+                return Some(error);
+            }
             let ty = *sigs.defaults.get(&(d.file, p.decl))?;
             // `Self` is known where the default is taken, and the default is
             // checked there (`gen.param.default.check`)

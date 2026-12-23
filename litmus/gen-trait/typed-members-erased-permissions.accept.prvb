@@ -1,0 +1,70 @@
+//~ question: Do typed runtime members run with erased permissions?
+//~ spec: gen.trait.members, core.ghost
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(Logical, !Discard)]
+struct Right<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+}
+
+fn establish<R: ?Discard + Charter>() -> (data: u32, right: Right<R>) {
+    let (asset, owned) = Share::create(R::empty(), R::valid_empty());
+    let right = Right { e: R::empty(), et: _, asset, owned };
+    (42, right)
+}
+
+fn observe<R: ?Discard + Charter>(right: Right<R>) -> u32 {
+    let Right { e, et, asset, owned } = right;
+    let valid = Share::validate(&owned);
+    42
+}
+
+fn main() -> u32 {
+    let (data, right) = establish<Piece>();
+    observe<Piece>(right)
+}
+
+
+//~ run: main() => 42

@@ -1,0 +1,17 @@
+//~ exit 42
+// A lent alias written on one path of a branch takes the join's value
+// like a local (M1-607).
+struct Pair { value: u32, other: u32 }
+
+fn bump(p: &mut Pair, big: bool) -> u32 {
+    let slot = &mut p.value;
+    if big { slot = 42u32; }
+    slot
+}
+
+fn main() -> u32 {
+    let mut p = Pair { value: 1u32, other: 5u32 };
+    if bump(&mut p, false) == 1u32 && p.value == 1u32 && p.other == 5u32 {
+        bump(&mut p, true)
+    } else { 0u32 }
+}

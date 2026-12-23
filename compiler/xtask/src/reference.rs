@@ -5,7 +5,7 @@
 //! what the stage reads as JSON, runs the Lean reference on it, and
 //! compares what it answers with what the compiler's stage makes of the
 //! same input. Each reference reads the compiler's output of the stage
-//! before: name resolution reads the parse trees, and type checking reads
+//! before: name resolution reads the expanded trees, and type checking reads
 //! them with what the compiler's resolver made of them. The answers are
 //! compared in one written form, the same for both sides, element by
 //! element of each file's tree:
@@ -19,6 +19,7 @@
 //! that is left out and counted. The standard library's own files are
 //! compared once, in the case that holds nothing else.
 
+use crate::fixture;
 use crate::repo;
 use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, ItemId, LocalKind, PackageSource, Resolved, World};
@@ -139,10 +140,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 })
                 .unwrap_or_default();
             pkgs.sort();
-            let packages = pkgs
-                .iter()
-                .filter_map(|p| PackageSource::read(p).ok())
-                .collect();
+            let packages = pkgs.iter().filter_map(|p| fixture::read(p).ok()).collect();
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),
@@ -171,12 +169,55 @@ fn corpus(root: &Path) -> Vec<Case> {
 }
 
 /// A package, its files with their trees, as the reference reads them.
-fn package_json(p: &PackageSource, kinds: &mut Vec<(&'static str, bool)>) -> Value {
+fn package_json(
+    p: &PackageSource,
+    kinds: &mut Vec<(&'static str, bool)>,
+    world: Option<&World>,
+) -> Value {
     let files: Vec<Value> = p
         .files
         .iter()
-        .map(|(path, text)| {
-            let parsed = proverb_syntax::parse(text);
+        .enumerate()
+        .map(|(index, (physical, text))| {
+            // The reference wire format keys files by logical module and
+            // basename, including paired spec and implementation blocks.
+            use proverb_resolve::package::Layout;
+            let module = match &p.layout {
+                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Fixture(paths) => paths.get(physical),
+                Layout::Root => None,
+            };
+            let base = physical.rsplit('/').next().unwrap();
+            let path = module
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .chain(std::iter::once(base))
+                .collect::<Vec<_>>()
+                .join("/");
+            // A token index only has meaning in the tree that assigned it.
+            // Share syntax after selection and expansion, never the answers
+            // of the stage under comparison.
+            let selected = world.and_then(|w| {
+                w.files.iter().enumerate().find_map(|(i, f)| {
+                    let module = w.module(f.module);
+                    if w.is_library(module.package) != p.standard
+                        || w.packages[module.package.0 as usize].name != p.name
+                        || file_key(w, FileId(i as u32)).1 != path
+                    {
+                        return None;
+                    }
+                    Some((f.text.as_str(), &f.parsed))
+                })
+            });
+            let raw;
+            let (text, parsed) = match selected {
+                Some(selected) => selected,
+                None => {
+                    raw = proverb_syntax::parse(text);
+                    (text.as_str(), &raw)
+                }
+            };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
             for n in parsed.tree.all() {
                 let name = n.kind().name();
@@ -190,7 +231,18 @@ fn package_json(p: &PackageSource, kinds: &mut Vec<(&'static str, bool)>) -> Val
                 let span = n.span();
                 elems.extend([k as u32, span.start, span.end, n.end_index()]);
             }
-            json!({ "path": path, "text": text, "elems": elems })
+            // Share the loader's source blocks. Name lookup and pairing
+            // are performed independently by the reference.
+            let block = match &p.layout {
+                Layout::Embedded(input) => {
+                    input.modules[index].block.as_ref().map(|b| match b.kind {
+                        proverb_resolve::organization::BlockKind::Spec => "spec",
+                        proverb_resolve::organization::BlockKind::Implementation => "impl",
+                    })
+                }
+                _ => None,
+            };
+            json!({ "path": path, "text": text, "elems": elems, "block": block })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -248,8 +300,17 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         usize::BITS
     });
     let standard32 = standard_for(32);
-    let std = package_json(&standard, &mut kinds);
-    let std32 = package_json(&standard32, &mut kinds);
+    // Standard-library closure parameters expand before resolution too.
+    // Serialize the selected syntax once per target, as for client files.
+    let mut library_json = |library: &PackageSource| {
+        let selected = proverb_resolve::resolve(vec![library.clone()]);
+        package_json(library, &mut kinds, Some(&selected.world))
+    };
+    let std = library_json(&standard);
+    let std32 = library_json(&standard32);
+    // the crate below it (RFC 0082), the same for every target
+    let shipped_foundation = proverb_resolve::foundation();
+    let foundation = library_json(&shipped_foundation);
     let cases: Vec<Value> = cases
         .iter()
         .zip(resolved)
@@ -261,9 +322,13 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     let shared = if c.pointer_bits == 32 { &standard32 } else { &standard };
                     // Deduplicate only the selected shipped library. A fixture's
                     // replacement must remain the input to both implementations.
-                    stage != Stage::Types || !p.standard || p.name != shared.name || p.files != shared.files
+                    let shipped = |s: &proverb_resolve::PackageSource| {
+                        p.standard && p.name == s.name && p.files == s.files
+                    };
+                    // the shipped foundation crate is given once, beside the cases
+                    !shipped(&shipped_foundation) && (stage != Stage::Types || !shipped(shared))
                 })
-                .map(|p| package_json(p, &mut kinds))
+                .map(|p| package_json(p, &mut kinds, Some(&r.world)))
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
@@ -273,6 +338,13 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     .iter()
                     .all(|p| !p["standard"].as_bool().unwrap_or(false));
                 case["names"] = names_json(answer_of(r, !shared));
+                let unresolved: Vec<_> = r.files.iter().enumerate()
+                    .filter(|(_, f)| f.diags.iter().any(|d| !d.is_warning()))
+                    .map(|(i, _)| {
+                        let (pkg, path) = file_key(&r.world, FileId(i as u32));
+                        format!("{pkg}/{path}")
+                    }).collect();
+                case["unresolved"] = json!(unresolved);
             }
             case
         })
@@ -289,6 +361,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
         "kinds": kinds,
         "tokens": tokens,
         "planned": planned,
+        "foundation": foundation,
         "std": std,
         "std32": std32,
         "cases": cases,
@@ -335,6 +408,7 @@ fn local_kind(k: LocalKind) -> &'static str {
         LocalKind::Field => "field",
         LocalKind::Held => "held",
         LocalKind::Result => "result",
+        LocalKind::Component => "component",
         LocalKind::Associated => "associated",
         LocalKind::Nested => "nested",
         LocalKind::SelfValue => "self",
@@ -492,6 +566,11 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             ty_text(v, w, r)
         ),
         Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Numeral(n) => n.to_string(),
+        Kind::ValueParam(i) => format!("param{i}"),
+        Kind::FieldParam(i) => format!("field{i}"),
+        Kind::Component(d, i) => format!("component{d}.{i}"),
+        Kind::LocalTerm(_) | Kind::ArgTerm(_) | Kind::FieldOf(..) => "_".to_string(),
     }
 }
 
@@ -630,19 +709,16 @@ fn covered(v: &Value) -> BTreeSet<String> {
 }
 
 /// A token of a case, for a message: its text and its line.
-fn token_text(case: &Case, key: &(String, String), at: u32) -> String {
-    let std = proverb_resolve::standard();
-    let file = case
-        .packages
+fn token_text(world: &World, key: &(String, String), at: u32) -> String {
+    let Some(file) = world
+        .files
         .iter()
-        .chain(std::iter::once(&std))
-        .filter(|p| p.name == key.0)
-        .flat_map(|p| &p.files)
-        .find(|(path, _)| *path == key.1);
-    let Some((path, text)) = file else {
+        .enumerate()
+        .find_map(|(i, file)| (file_key(world, FileId(i as u32)) == *key).then_some(file))
+    else {
         return String::new();
     };
-    let parsed = proverb_syntax::parse(text);
+    let (parsed, path, text) = (&file.parsed, &file.path, &file.text);
     if at as usize >= parsed.tree.len() {
         return String::new();
     }
@@ -736,6 +812,9 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     }
 }
 
+/// How many programs are resolved and given to the reference at once.
+const CHUNK: usize = 256;
+
 fn compare_target(
     root: &Path,
     stage: &str,
@@ -785,122 +864,133 @@ fn compare_target(
         dir.join(format!("{}-{pointer_bits}-in.json", stage.name())),
         dir.join(format!("{}-{pointer_bits}-out.json", stage.name())),
     );
-    // each case resolved once, by the compiler
-    let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
-        proverb_resolve::resolve(cases[i].packages.clone())
-    });
-    if let Err(e) = fs::write(&inp, input(&cases, &resolved, stage).to_string()) {
-        eprintln!("error: cannot write {}: {e}", inp.display());
-        return false;
-    }
-    let status = Command::new(&exe)
-        .arg(stage.name())
-        .arg(&inp)
-        .arg(&outp)
-        .status();
-    if !status.is_ok_and(|s| s.success()) {
-        eprintln!("error: the reference failed");
-        return false;
-    }
-    let text = fs::read_to_string(&outp).unwrap_or_default();
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        eprintln!("error: the reference wrote something that is not JSON");
-        return false;
-    };
-    let theirs = theirs(&v);
-    let codes = covered(&v);
     let (mut uses, mut errors, mut bad_cases, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     let mut unsupported: BTreeMap<String, usize> = BTreeMap::new();
     let mut not_checked: BTreeMap<String, usize> = BTreeMap::new();
     let mut shown = 0usize;
-    // the compiler's answers, each case on its own: in parallel
-    let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
-        let (case, r) = (&cases[i], &resolved[i]);
-        let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
-        match stage {
-            Stage::Resolve => answer_of(r, alone),
-            Stage::Types => types_of(r, alone, case.pointer_bits),
+    // A few hundred programs at a time: a resolved program holds its own
+    // copy of the standard library, so the whole corpus at once takes
+    // more memory than a CI machine has.
+    let all = cases;
+    for cases in all.chunks(CHUNK) {
+        // each case resolved once, by the compiler
+        let resolved: Vec<Resolved> = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            proverb_resolve::resolve(cases[i].packages.clone())
+        });
+        if let Err(e) = fs::write(&inp, input(cases, &resolved, stage).to_string()) {
+            eprintln!("error: cannot write {}: {e}", inp.display());
+            return false;
         }
-    });
-    for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
-        for f in ours.files.values_mut() {
-            f.errors.retain(|(code, _), _| codes.contains(code));
+        // Lean can otherwise return an inhabited fallback after a panic
+        // and write a plausible answer with a successful exit status.
+        let status = Command::new(&exe)
+            .env("LEAN_ABORT_ON_PANIC", "1")
+            .arg(stage.name())
+            .arg(&inp)
+            .arg(&outp)
+            .status();
+        if !status.is_ok_and(|s| s.success()) {
+            eprintln!("error: the reference failed");
+            return false;
         }
-        let Some(t) = theirs.get(&case.name) else {
-            bad_cases += 1;
-            eprintln!("disagreement: {}: the reference gave no answer", case.name);
-            continue;
+        let text = fs::read_to_string(&outp).unwrap_or_default();
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            eprintln!("error: the reference wrote something that is not JSON");
+            return false;
         };
-        if !t.unsupported.is_empty() {
-            // not compared: the reference does not cover the case yet
-            skipped += 1;
-            for u in &t.unsupported {
-                *unsupported.entry(u.clone()).or_default() += 1;
+        let theirs = theirs(&v);
+        let codes = covered(&v);
+        // the compiler's answers, each case on its own: in parallel
+        let answers = proverb_resolve::in_parallel(cases.len(), 0, |i| {
+            let (case, r) = (&cases[i], &resolved[i]);
+            let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
+            match stage {
+                Stage::Resolve => answer_of(r, alone),
+                Stage::Types => types_of(r, alone, case.pointer_bits),
             }
-            continue;
-        }
-        // what the reference did not check is not compared, and is counted
-        for (key, f) in &t.files {
-            for k in &f.skipped {
-                *not_checked.entry(k.why.clone()).or_default() += 1;
+        });
+        for ((case, resolved_case), mut ours) in cases.iter().zip(&resolved).zip(answers) {
+            for f in ours.files.values_mut() {
+                f.errors.retain(|(code, _), _| codes.contains(code));
             }
-            if let Some(o) = ours.files.get_mut(key) {
-                o.without(&f.skipped);
+            let Some(t) = theirs.get(&case.name) else {
+                bad_cases += 1;
+                eprintln!("disagreement: {}: the reference gave no answer", case.name);
+                continue;
+            };
+            if !t.unsupported.is_empty() {
+                // not compared: the reference does not cover the case yet
+                skipped += 1;
+                for u in &t.unsupported {
+                    *unsupported.entry(u.clone()).or_default() += 1;
+                }
+                continue;
             }
-        }
-        let mut lines = Vec::new();
-        let keys: BTreeSet<&(String, String)> = ours.files.keys().chain(t.files.keys()).collect();
-        let empty = FileAnswer::default();
-        for key in keys {
-            let a = ours.files.get(key).unwrap_or(&empty);
-            let b = t.files.get(key).unwrap_or(&empty);
-            uses += a.uses.len();
-            errors += a.errors.values().sum::<usize>();
-            let ats: BTreeSet<&u32> = a.uses.keys().chain(b.uses.keys()).collect();
-            for at in ats {
-                let (x, y) = (a.uses.get(at), b.uses.get(at));
-                if x != y {
-                    lines.push(format!(
-                        "  {}/{} token {at}{}: compiler {}, reference {}",
-                        key.0,
-                        key.1,
-                        token_text(case, key, *at),
-                        x.map_or("nothing", |s| s.as_str()),
-                        y.map_or("nothing", |s| s.as_str())
-                    ));
+            // what the reference did not check is not compared, and is counted
+            for (key, f) in &t.files {
+                for k in &f.skipped {
+                    *not_checked.entry(k.why.clone()).or_default() += 1;
+                }
+                if let Some(o) = ours.files.get_mut(key) {
+                    o.without(&f.skipped);
                 }
             }
-            if a.owned_assumptions != b.owned_assumptions {
-                lines.push(format!(
-                    "{} {} owned assumptions: compiler {:?}, Lean {:?}",
-                    key.0, key.1, a.owned_assumptions, b.owned_assumptions
-                ));
-            }
-            if a.trust_sites != b.trust_sites {
-                lines.push(format!(
-                    "  {}/{} trust sites and their owners (byte offsets): compiler {:?}, reference {:?}",
-                    key.0, key.1, a.trust_sites, b.trust_sites
-                ));
-            }
-            let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
-            for e in diagnostic_keys {
-                let ours = a.errors.get(e).copied().unwrap_or(0);
-                let theirs = b.errors.get(e).copied().unwrap_or(0);
-                if ours != theirs {
+            let mut lines = Vec::new();
+            let keys: BTreeSet<&(String, String)> =
+                ours.files.keys().chain(t.files.keys()).collect();
+            let empty = FileAnswer::default();
+            for key in keys {
+                let a = ours.files.get(key).unwrap_or(&empty);
+                let b = t.files.get(key).unwrap_or(&empty);
+                uses += a.uses.len();
+                errors += a.errors.values().sum::<usize>();
+                let ats: BTreeSet<&u32> = a.uses.keys().chain(b.uses.keys()).collect();
+                for at in ats {
+                    let (x, y) = (a.uses.get(at), b.uses.get(at));
+                    if x != y {
+                        lines.push(format!(
+                            "  {}/{} token {at}{}: compiler {}, reference {}",
+                            key.0,
+                            key.1,
+                            token_text(&resolved_case.world, key, *at),
+                            x.map_or("nothing", |s| s.as_str()),
+                            y.map_or("nothing", |s| s.as_str())
+                        ));
+                    }
+                }
+                if a.owned_assumptions != b.owned_assumptions {
                     lines.push(format!(
-                        "  {}/{} line {}: {} reported {ours} time(s) by the compiler, {theirs} by the reference",
-                        key.0, key.1, e.1, e.0
+                        "{} {} owned assumptions: compiler {:?}, Lean {:?}",
+                        key.0, key.1, a.owned_assumptions, b.owned_assumptions
                     ));
                 }
+                if a.trust_sites != b.trust_sites {
+                    lines.push(format!(
+                        "  {}/{} trust sites and their owners (byte offsets): compiler {:?}, reference {:?}",
+                        key.0, key.1, a.trust_sites, b.trust_sites
+                    ));
+                }
+                let diagnostic_keys: BTreeSet<_> = a.errors.keys().chain(b.errors.keys()).collect();
+                for e in diagnostic_keys {
+                    let ours = a.errors.get(e).copied().unwrap_or(0);
+                    let theirs = b.errors.get(e).copied().unwrap_or(0);
+                    if ours != theirs {
+                        lines.push(format!(
+                            "  {}/{} line {}: {} reported {ours} time(s) by the compiler, {theirs} by the reference",
+                            key.0, key.1, e.1, e.0
+                        ));
+                    }
+                }
             }
-        }
-        if !lines.is_empty() {
-            bad_cases += 1;
-            if verbose || shown < 10 {
-                shown += 1;
+            if !lines.is_empty() {
+                bad_cases += 1;
+                // the first few in full, the rest by name
                 eprintln!("disagreement: {}", case.name);
-                for l in lines.iter().take(if verbose { usize::MAX } else { 8 }) {
-                    eprintln!("{l}");
+                if verbose || shown < 10 {
+                    shown += 1;
+                    for l in lines.iter().take(if verbose { usize::MAX } else { 8 }) {
+                        eprintln!("{l}");
+                    }
                 }
             }
         }
@@ -908,8 +998,8 @@ fn compare_target(
     println!(
         "{}: {} programs, {} compared ({uses} {}, {errors} errors), {bad_cases} disagree",
         stage.name(),
-        cases.len(),
-        cases.len() - skipped,
+        all.len(),
+        all.len() - skipped,
         match stage {
             Stage::Resolve => "names",
             Stage::Types => "types",
@@ -934,8 +1024,60 @@ fn compare_target(
 mod tests {
     use super::*;
     #[test]
+    fn references_see_the_expanded_declaration_indices() {
+        let source = "#[derive(PartialEq)] struct Tag { id: u32 }";
+        let packages = PackageSource::from_example(source);
+        let r = proverb_resolve::resolve(packages.clone());
+        let file = r
+            .world
+            .files
+            .iter()
+            .find(|f| f.expansion.is_some())
+            .expect("the fixture should expand an implementation");
+        let cases = [Case {
+            name: "derived".into(),
+            pointer_bits: 64,
+            packages,
+        }];
+        for stage in [Stage::Resolve, Stage::Types] {
+            let input = input(&cases, std::slice::from_ref(&r), stage);
+            let trees = input["cases"][0]["packages"].as_array().unwrap();
+            let app = trees.iter().find(|p| p["standard"] == false).unwrap();
+            let tree = &app["files"][0];
+            assert_eq!(
+                tree["elems"].as_array().unwrap().len(),
+                file.parsed.tree.len() * 4
+            );
+            assert_eq!(tree["text"], file.text);
+
+            // The shared std tree is serialized separately from each
+            // client. Closure bounds add tokens before later declarations.
+            let (index, expanded) = r
+                .world
+                .files
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.text.contains("$Closure"))
+                .expect("the standard library has a closure parameter");
+            let (_, path) = file_key(&r.world, FileId(index as u32));
+            let shared = input["std"]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["path"] == path)
+                .unwrap();
+            assert_eq!(shared["text"], expanded.text);
+            assert_eq!(
+                shared["elems"].as_array().unwrap().len(),
+                expanded.parsed.tree.len() * 4
+            );
+        }
+    }
+
+    #[test]
     fn comparison_keeps_replacement_standard_sources() {
         let custom = PackageSource {
+            layout: Default::default(),
             name: "std".into(),
             standard: true,
             shown_under: String::new(),

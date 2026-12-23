@@ -3,7 +3,8 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 9,
   "tys": [
     {
@@ -51,7 +52,8 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 31,
   "tys": [
     {
@@ -61,6 +63,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "T",
@@ -88,7 +91,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "runtime_models"
     }
   }
 }
@@ -97,7 +101,8 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 354,
   "tys": [
     {
@@ -107,6 +112,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [
         {
           "name": "T",
@@ -134,7 +140,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "runtime_models"
     }
   }
 }
@@ -146,7 +153,8 @@
     "runtime_models::R",
     "runtime_models::Opt"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 55,
   "tys": [
     {
@@ -350,7 +358,179 @@
     }
   }
 }
-no tree: node 186: a pattern of a variant this stage did not find
+{
+  "path": 0,
+  "paths": [
+    "runtime_models::get",
+    "std::logical::Model",
+    "runtime_models::Opt"
+  ],
+  "file": 26,
+  "module": "runtime_models",
+  "node": 146,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [
+          0
+        ],
+        "indices": []
+      }
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "M",
+        "args": [
+          1
+        ]
+      }
+    },
+    "nat"
+  ],
+  "terms": [],
+  "kind": {
+    "logicFn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 2
+        }
+      ],
+      "needs": [],
+      "ret": 3,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "item",
+          "ty": 2,
+          "mutable": false,
+          "node": 153
+        },
+        {
+          "name": "x",
+          "ty": 3,
+          "mutable": false,
+          "node": 192
+        }
+      ],
+      "body": {
+        "node": 176,
+        "ty": 3,
+        "stmts": [],
+        "tail": {
+          "node": 179,
+          "ty": 3,
+          "role": "runtime",
+          "kind": {
+            "match": {
+              "scrutinee": {
+                "node": 181,
+                "ty": 2,
+                "role": "runtime",
+                "kind": {
+                  "use": {
+                    "mode": "move",
+                    "place": {
+                      "node": 181,
+                      "ty": 2,
+                      "role": "term",
+                      "kind": {
+                        "local": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "arms": [
+                {
+                  "pat": {
+                    "node": 186,
+                    "ty": 2,
+                    "kind": {
+                      "variant": {
+                        "variant": "Yes",
+                        "fields": [
+                          {
+                            "node": 191,
+                            "ty": 3,
+                            "kind": {
+                              "bind": {
+                                "local": 1,
+                                "mode": "byValue",
+                                "sub": null
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "guard": null,
+                  "body": {
+                    "node": 195,
+                    "ty": 3,
+                    "role": "runtime",
+                    "kind": {
+                      "use": {
+                        "mode": "move",
+                        "place": {
+                          "node": 195,
+                          "ty": 3,
+                          "role": "term",
+                          "kind": {
+                            "local": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "pat": {
+                    "node": 200,
+                    "ty": 2,
+                    "kind": {
+                      "variant": {
+                        "variant": "No",
+                        "fields": []
+                      }
+                    }
+                  },
+                  "guard": null,
+                  "body": {
+                    "node": 205,
+                    "ty": 3,
+                    "role": "term",
+                    "kind": {
+                      "lit": {
+                        "int": "0"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
 {
   "path": 0,
   "paths": [
@@ -358,7 +538,8 @@ no tree: node 186: a pattern of a variant this stage did not find
     "std::logical::Model",
     "runtime_models::R"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 210,
   "tys": [
     "nat",
@@ -487,7 +668,8 @@ no tree: node 186: a pattern of a variant this stage did not find
     "runtime_models::get",
     "std::logical::Model"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "runtime_models",
   "node": 267,
   "tys": [
     {
@@ -730,5 +912,5 @@ no tree: node 186: a pattern of a variant this stage did not find
     }
   }
 }
-no tree: node 408: a call this stage did not resolve to a function
+no tree: node 408: a call the compiler could not resolve to a function
 no tree: node 457: a struct pattern of a value that is not a struct

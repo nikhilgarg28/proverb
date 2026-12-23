@@ -1,0 +1,86 @@
+//~ question: Do mixed results transfer the record, a proof and a share, and is it rejected when `fn` is written as `logic fn unrelated() -> @(0 === 0) { _ } fn` and `R::valid_empty` is written as `unrelated`?
+//~ spec: perm.record, fn.contract.return
+//~ rfc: 0080
+
+use std::perm::Charter;
+
+#[derive(Logical, Copy)]
+enum Piece { Empty }
+
+logic fn unique(a: Piece, b: Piece) -> @(a === b) {
+    match a { Piece::Empty => match b { Piece::Empty => _ } }
+}
+
+impl Charter for Piece {
+    logic fn join(a: Self, b: Self) -> Self { a }
+    logic fn valid(a: Self) -> Prop { (0 === 0) }
+    logic fn empty() -> Self { Piece::Empty }
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        unique(Self::join(a, b), Self::join(b, a))
+    }
+    logic fn assoc(a: Self, b: Self, c: Self)
+        -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) {
+        unique(Self::join(Self::join(a, b), c), Self::join(a, Self::join(b, c)))
+    }
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        unique(Self::join(a, Self::empty()), a)
+    }
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b))))
+        -> @(Self::valid(a)) {
+        rewrite Self::valid(Self::join(a, b)) => (0 === 0) by prove!(Self::valid(Self::join(a, b)) === unfold!(Self::valid(Self::join(a, b))));
+        rewrite Self::valid(a) => (0 === 0) by prove!(Self::valid(a) === unfold!(Self::valid(a)));
+        v
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        rewrite Self::valid(Self::empty()) => (0 === 0) by prove!(Self::valid(Self::empty()) === unfold!(Self::valid(Self::empty())));
+        _
+    }
+}
+
+logic fn empty_is_valid<R: ?Discard + Charter>() -> @(R::valid(R::empty())) { R::valid_empty() }
+logic fn take_valid_part<R: ?Discard + Charter>(a: R, b: R, v: @(R::valid(R::join(a, b))))
+    -> @(R::valid(a)) { R::valid_part(a, b, v) }
+logic fn concrete() -> @(Piece::valid(Piece::empty())) { empty_is_valid<Piece>() }
+use std::perm::{Asset, Share};
+
+#[derive(!Discard)]
+struct Wrapped<R: ?Discard + Charter> {
+    asset: Asset<R>,
+    e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+    value: u32,
+}
+
+fn make_wrapped<R: ?Discard + Charter>(value: u32) -> Wrapped<R> {
+    let (asset, owned) = Share::create(R::empty(), R::valid_empty());
+    let wrapped = Wrapped { e: R::empty(), et: _, asset, owned, value };
+    wrapped
+}
+
+fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
+    let Wrapped { e, et, asset, owned, value } = record;
+    let e1: R = R::empty(); let share: Share<R, asset, e1> = owned by _;
+    let valid = Share::validate(&share);
+    value
+}
+
+logic fn unrelated() -> @(0 === 0) { _ }
+
+fn bundle<R: ?Discard + Charter>(value: u32) -> (
+    origin: Asset<R>,
+    e: R, et: @(e === R::empty()), extra: Share<R, origin, e>,
+    wrapped: Wrapped<R>,
+    valid: @(R::valid(R::empty())),
+) {
+    let wrapped = make_wrapped<R>(value);
+    let (origin, extra) = Share::create(R::empty(), R::valid_empty());
+    (origin, R::empty(), _, extra, wrapped, unrelated()) //~ error[P0200]: this logical expression does not have the required type
+}
+
+fn main() -> u32 {
+    let (origin, e, et, extra, wrapped, valid) = bundle<Piece>(42);
+    let deed_at_origin: Share<Piece, origin, e> = extra;
+    let extra_valid = Share::validate(&deed_at_origin);
+    let (asset, share) = Share::create(Piece::empty(), valid);
+    let proof = Share::validate(&share);
+    unpack<Piece>(wrapped)
+}

@@ -1,0 +1,4 @@
+//~ question: Do snapshots keep their source type and range in logical signatures (a program with `bad`) (variant 7)?
+//~ spec: types.logical.snapshot.int, logic.fn
+
+logic fn bad(x: Snap<u16>) -> Snap<u8> { x } //~ error[P0200]: expected `Snap<u8>`, found `Snap<u16>`

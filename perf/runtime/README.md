@@ -1,7 +1,7 @@
 # Runtime comparison
 
 Reproducible single-threaded integer benchmarks. See [the comparison after
-integer operations](INTEGER-OPERATIONS.md) for the current sources and
+integer operations](INTEGER-OPERATIONS.md) for the earlier kernels and
 [the original comparison](REPORT.md) for the compiler at PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
@@ -52,6 +52,17 @@ is an additional control: Proverb retains arithmetic checks in both profiles,
 while ordinary C unsigned arithmetic and Rust release arithmetic wrap.
 All chosen inputs are overflow-free. Compiler versions and exact commands
 are recorded. All targets use baseline x86-64; no LTO, PGO or parallelism.
+
+The exported Proverb kernels cannot request the root permission to abort.
+They reserve `4294967295` for out-of-domain inputs and arithmetic failure.
+No valid result collides with it. The largest results are Fibonacci(46)
+= 1,836,311,903, Ackermann(3, 12) = 32,765 and the total stopping time
+through 100,000 = 10,753,840. The suite oracle checks the recorded
+results independently. The runner tests
+each Proverb export at its first invalid input and at the maximum u32
+value outside the timed loop. C and Rust retain their abort behavior.
+The historical timings predate the explicit overflow checks in these
+Proverb sources. Rebenchmark before drawing conclusions about their cost.
 
 Measurements pin child processes to one allowed CPU, warm each configuration,
 calibrate to at least 150 ms, then execute nine shuffled rounds. Raw samples,
@@ -128,7 +139,10 @@ Each record contains:
   stage timings (including erasure and code generation). Each kernel is built
   once into a fresh object. OS caches are not flushed; these are neither a cold
   cache measurement nor an incremental-build benchmark. Compilation timing does
-  not include building the compiler itself.
+  not include building the compiler itself. The harness checks a small
+  standalone program first so a missing host standard library is built
+  outside the first kernel's time limit. The command log records this
+  separately as `prepare-std`.
 - Optional separate process profiles, including unavailable status/reasons.
 
 The ratio labels distinguish a shared algorithm with differing overflow policies

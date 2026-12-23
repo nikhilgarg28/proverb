@@ -1,0 +1,13 @@
+//~ question: Do ordinary data and permissions keep their argument order?
+//~ spec: fn.contract.ordinary, fn.contract.modes
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+
+        fn inspect<k: Lifetime>(permission: &Alive<k>) -> u32 { 42 }
+        fn carry<k: Lifetime>(data: u32, permission: Alive<k>) -> u32 gives(Alive<k>) { data }
+        fn relay<k: Lifetime>() -> u32 needs(own: Alive<k>) gives(Alive<k>) {
+            carry(inspect(&own), own)
+        }
+    

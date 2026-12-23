@@ -1,0 +1,355 @@
+//! The same checked source program runs under both representation
+//! policies, with and without optimization, on each native backend.
+#[path = "common/source.rs"]
+mod source;
+
+fn assert_source_returns_42(text: &str) {
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn explicit_models_execute_in_both_profiles_and_all_backends() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
+}
+
+#[test]
+fn a_shared_accessor_yields_the_chosen_move_only_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn biconditional_contracts_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
+}
+
+#[test]
+fn nested_field_reborrows_update_the_original_storage_across_a_call() {
+    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
+}
+
+#[test]
+fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-proofs.prvb"));
+}
+
+#[test]
+fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-loops.prvb"));
+}
+
+#[test]
+fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
+}
+
+#[test]
+fn using_blocks_keep_their_effects_and_return_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
+}
+
+#[test]
+fn block_conditions_are_distinct_from_their_branches() {
+    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
+}
+
+#[test]
+fn consuming_a_generic_record_proves_the_extracted_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
+}
+
+#[test]
+fn sibling_tag_matches_keep_guard_order_across_payloads() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}
+
+#[test]
+fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
+}
+
+#[test]
+fn guarded_ticket_moves_only_on_success() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
+}
+#[test]
+fn joined_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-join.prvb"));
+}
+
+#[test]
+fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-forks.prvb"));
+}
+
+#[test]
+fn generic_proof_exports_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-proof-exports.prvb"));
+}
+
+#[test]
+fn character_models_and_arm_proofs_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/character-match-proofs.prvb"));
+}
+#[test]
+fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-joins.prvb"));
+}
+
+#[test]
+fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-conditional-proofs.prvb"
+    ));
+}
+#[test]
+fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-historical-proofs.prvb"
+    ));
+}
+
+#[test]
+fn earlier_values_are_read_before_a_later_operand_mutates_the_place() {
+    assert_source_returns_42(
+        r#"
+struct Pair { second: u32, first: u32 }
+fn reset(x: &mut u32) -> u32 { x = 100; 2 }
+fn consume(x: u32, y: u32) -> bool { x == 40 && y == 2 }
+fn main() -> u32 needs(Abort) {
+    let mut x = 40u32;
+    assert(consume(x, reset(&mut x)));
+    x = 40;
+    let p = Pair { first: x, second: reset(&mut x) };
+    assert(p.first == 40 && p.second == 2);
+    x = 40;
+    let a = [x, reset(&mut x)];
+    assert(a[0] == 40 && a[1] == 2);
+    x = 40;
+    let (before, after) = (x, reset(&mut x));
+    assert(before == 40 && after == 2 && x == 100);
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_shared_accessor_uses_its_slice_offset_and_extent() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/shared-accessor-slice-element.prvb"
+    ));
+}
+
+#[test]
+fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../types/tests/ui/inherited-qualifier/app/main.prvb"
+    ));
+}
+
+#[test]
+fn standard_aggregates_keep_generic_field_types_across_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/standard-aggregate-fields.prvb"
+    ));
+}
+
+#[test]
+fn capture_scalars_and_field_models_before_matching() {
+    for text in [
+        include_str!("../../elab/tests/scalar-arm-bindings.prvb"),
+        include_str!("../../elab/tests/shared-match-field.prvb"),
+        include_str!("../../elab/tests/generic-field-holds.prvb"),
+        include_str!("../../elab/tests/indexed-match-holds.prvb"),
+        include_str!("../../elab/tests/common-match-return.prvb"),
+        include_str!("../../elab/tests/exclusive-field-model.prvb"),
+        // `mach.assign` through a split tuple and a unit place
+        include_str!("../../elab/tests/replace-split-tuple.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn pass_runtime_proof_inputs_and_transitive_requirements() {
+    for text in [
+        include_str!("../../elab/tests/runtime-proof-input.prvb"),
+        include_str!("../../elab/tests/transitive-proof-requirement.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn erase_concrete_and_recursive_trait_evidence() {
+    for text in [
+        include_str!("../../elab/tests/generic-concrete-certificates.prvb"),
+        include_str!("../../elab/tests/generic-member-certificates.prvb"),
+        include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-implementation-laws.prvb"),
+        include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
+        include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
+        include_str!("../../elab/tests/generic-recursive-member.prvb"),
+        include_str!("../../elab/tests/generic-mutual-contracts.prvb"),
+        include_str!("../../elab/tests/generic-unfold-equations.prvb"),
+        include_str!("../../elab/tests/generic-proof-sequence.prvb"),
+    ] {
+        proverb_testkit::checked::with_program(
+            text,
+            proverb_target::Target::host(),
+            |checked, _| {
+                assert!(
+                    checked
+                        .program()
+                        .definitions
+                        .iter()
+                        .any(|def| def.name.contains("example::")),
+                    "{text}"
+                );
+            },
+        )
+        .unwrap();
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn select_the_first_matching_borrowed_payload() {
+    for text in [
+        include_str!("../../elab/tests/borrowed-enum-match.prvb"),
+        include_str!("../../elab/tests/shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/generic-shared-accessor-payload.prvb"),
+        include_str!("../../elab/tests/ordered-enum-wildcard.prvb"),
+    ] {
+        assert_source_returns_42(text);
+    }
+}
+
+#[test]
+fn owned_abort_crosses_joins_and_loop_edges() {
+    assert_source_returns_42(
+        r#"
+fn main() -> u32 needs(Abort) {
+    let mut again = true;
+    loop {
+        if again {
+            again = false;
+            let before_continue = false || again;
+            continue;
+        }
+        assert(!again && true);
+        break;
+    }
+    assert(true && true);
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn logical_associated_types_erase_after_source_witnesses_are_checked() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/logical-associated-witness.prvb"
+    ));
+}
+
+#[test]
+fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
+}
+
+#[test]
+fn record_snapshots_and_enum_snapshot_signatures_erase() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/aggregate-snapshot-witness.prvb"
+    ));
+}
+
+#[test]
+fn concrete_entry_snapshots_erase_in_each_compile_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
+}
+
+#[test]
+fn aggregate_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-struct-models.prvb"));
+}
+
+#[test]
+fn enum_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-enum-models.prvb"));
+}
+
+#[test]
+fn signed_generic_models_execute_in_both_profiles_and_all_backends() {
+    source::compare(
+        include_str!("../../elab/tests/generic-signed-models.prvb"),
+        "returns -42",
+        false,
+    );
+}
+
+#[test]
+fn checked_snapshot_signatures_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
+}
+
+#[test]
+fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn generic_while_conditions_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("source-runs/explicit-while-conditions.prvb"));
+}
+
+#[test]
+fn erased_member_calls_select_the_override_or_default() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-member.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let (head, implementation) = source.split_once("impl CertifyDeed for bool {").unwrap();
+    let (body, main) = implementation.split_once("\n}\n").unwrap();
+    let (_, proof) = body.split_once("-> @(R::valid(stake))").unwrap();
+    let default = head.replace(
+        "-> @(R::valid(stake));",
+        &format!("-> @(R::valid(stake)){proof}"),
+    ) + "impl CertifyDeed for bool {}\n"
+        + main;
+    assert!(default.contains("impl CertifyDeed for bool {}"));
+    for program in [&source, &default] {
+        let generic = program
+            .replace(
+                "fn main() -> u32 {",
+                "fn certify<S: CertifyDeed>() -> u32 {",
+            )
+            .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
+            + "\nfn main() -> u32 { certify<bool>() }";
+        let relay = program.replace(
+            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
+            "certify<bool, Piece, key, e>(&share)",
+        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
+        for call in [program, &generic, &relay] {
+            source::compare_with(call, "returns 42", false, |ir| {
+                assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+            });
+        }
+    }
+}
+
+/// A projection declared `Copy` is copied, not moved, when a generic body
+/// uses it twice, and a tuple of it ends with no drop (`gen.assoc.copy`).
+#[test]
+fn a_copy_projection_used_twice_in_a_generic_body_runs() {
+    assert_source_returns_42(
+        "trait Mint { type Out: Copy; fn make(&self) -> Out; } \
+         struct Booth { next: u32 } \
+         impl Mint for Booth { type Out = u32; fn make(&self) -> u32 { self.next } } \
+         fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) } \
+         fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
+    );
+}

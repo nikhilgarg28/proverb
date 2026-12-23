@@ -1,8 +1,14 @@
 mod build;
 mod build_options;
 mod cache;
+mod core_io;
 mod dependency_trust;
 mod feature_report;
+mod fmt;
+#[cfg(feature = "jitter")]
+mod jit;
+#[cfg(feature = "kv")]
+mod kv;
 mod manifest;
 mod package_graph;
 mod pipeline;
@@ -15,7 +21,7 @@ mod toolchain;
 // its syntax, its names and its types; each later stage of the compiler
 // adds a command that prints what that stage makes.
 
-use proverb_syntax::{Source, parse, parse_module, render_json, render_text};
+use proverb_syntax::{Source, parse_direct_captures, render_json, render_text};
 use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,6 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const USAGE: &str = "\
 usage: proverb <command>
 
+  fmt [--check | --diff] [<path>..]  format Proverb sources; use --help
   parse [--tree] [--json] <file>..   check the syntax of source files
                                      --tree prints each file's syntax tree
                                      --json prints each error as one line of JSON
@@ -32,7 +39,7 @@ usage: proverb <command>
                                      --types prints the type of each local
   elab [--core] [<path>..]             translate packages to the core and check it there
                                      --core prints the core program as JSON
-  test                              run manifest unit tests; use --help
+  test                              run package or --std tests; use --help
   features                          explain enabled package features; use --help
   add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
@@ -54,6 +61,18 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "jitter")]
+    if args == ["--image-worker"] {
+        // SAFETY: Jitter execs this private entry with its control socket
+        // on stdin, before any runtime, database or compiler threads exist.
+        return match unsafe { jitter::isolate::worker_main() } {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Jitter image failed: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match args.first().map(String::as_str) {
         Some("add") => manifest::edit::command(true, &args[1..]),
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
@@ -61,6 +80,7 @@ fn main() -> ExitCode {
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..]),
         Some("std") => sysroot::command(&args[1..]),
+        Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),
         Some("resolve") => source_command(SourceStage::Resolve, &args[1..]),
         Some("check" | "c") => build::command(build_options::Mode::Check, &args[1..]),
@@ -118,20 +138,7 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
     let result = (|| -> Result<String, (&str, String)> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| ("P0900", format!("cannot read core: {e}")))?;
-        let value: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
-        let program: proverb_core::Program =
-            serde_json::from_value(value.get("program").unwrap_or(&value).clone())
-                .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
-        let checked = proverb_erase::Checked::new(&program).map_err(|e| {
-            let code = if e.kind == proverb_erase::ErrorKind::Rejected {
-                "P0900"
-            } else {
-                "P0901"
-            };
-            (code, e.to_string())
-        })?;
-        let ir = proverb_erase::erase(&checked, threads).map_err(|e| ("P0901", e.to_string()))?;
+        let ir = core_io::erase(&text, threads)?;
         if stage == "emit-header" {
             proverb_backend_c::header(&ir).map_err(|e| ("P0901", e))
         } else if stage == "emit-c" {
@@ -169,7 +176,13 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
 fn parse_files(args: &[String]) -> ExitCode {
     let tree = args.iter().any(|a| a == "--tree");
     let json = args.iter().any(|a| a == "--json");
-    let loose = args.iter().any(|a| a == "--loose");
+    if let Some(arg) = args
+        .iter()
+        .find(|arg| arg.starts_with("--") && !matches!(arg.as_str(), "--tree" | "--json"))
+    {
+        eprintln!("error: unknown option {arg:?}");
+        return ExitCode::from(2);
+    }
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
     if files.is_empty() {
         eprint!("{USAGE}");
@@ -184,7 +197,7 @@ fn parse_files(args: &[String]) -> ExitCode {
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(file) = files.get(i) else { break };
-            *done[i].lock().unwrap() = Some(parse_file(file, tree, json, loose));
+            *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
         }
     };
     let threads = std::thread::available_parallelism()
@@ -217,16 +230,12 @@ fn parse_files(args: &[String]) -> ExitCode {
 }
 
 /// What is to be printed for one file, and how many errors it has.
-fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize) {
+fn parse_file(file: &str, tree: bool, json: bool) -> (String, usize) {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) => return (format!("error: cannot read {file}: {e}\n"), 1),
     };
-    let parsed = if loose {
-        parse(&text)
-    } else {
-        parse_module(&text)
-    };
+    let parsed = parse_direct_captures(&text);
     let mut out = String::new();
     if tree {
         out.push_str(&parsed.tree.dump(&text));
@@ -242,33 +251,6 @@ fn parse_file(file: &str, tree: bool, json: bool, loose: bool) -> (String, usize
         }
     }
     (out, parsed.diags.len())
-}
-
-/// The packages named on the command line, with the standard library, or
-/// why there are none.
-fn packages(
-    options: &build_options::Options,
-) -> pipeline::Result<Vec<proverb_resolve::PackageSource>> {
-    let mut sources = Vec::new();
-    for path in &options.paths {
-        if !options.default_source_path || options.standard.is_none() {
-            sources.push(
-                proverb_resolve::PackageSource::read(path)
-                    .map_err(|e| pipeline::Failure::io(path, e))?,
-            );
-        }
-    }
-    if let Some(path) = &options.standard {
-        let mut source = proverb_resolve::PackageSource::read(path)
-            .map_err(|e| pipeline::Failure::io(path, e))?;
-        source.name = "std".into();
-        source.standard = true;
-        sources.push(source);
-    }
-    Ok(proverb_resolve::with_std_for_target(
-        sources,
-        options.target,
-    ))
 }
 
 /// The exit status of a source command, after its diagnostics: errors fail
@@ -391,6 +373,10 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
                 graph: &graph,
                 root,
             };
+            if matches!(stage, SourceStage::Elaborate) {
+                core_io::elaborate(options, Some(input), detail)?;
+                continue;
+            }
             let resolved = pipeline::resolve_manifest(options, input)?;
             if examine(&resolved, stage, detail, options) != ExitCode::SUCCESS {
                 status = ExitCode::FAILURE;
@@ -400,8 +386,17 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     })();
     match result {
         Ok(Some(status)) => status,
-        Ok(None) => match packages(&options) {
-            Ok(sources) => examine(&proverb_resolve::resolve(sources), stage, detail, &options),
+        Ok(None) if matches!(stage, SourceStage::Elaborate) => {
+            match core_io::elaborate(&options, None, detail) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    pipeline::render_failure(&e, &options);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Ok(None) => match pipeline::standard_only(&options) {
+            Ok((resolved, _)) => examine(&resolved, stage, detail, &options),
             Err(error) => {
                 pipeline::render_failure(&error, &options);
                 ExitCode::FAILURE
@@ -441,30 +436,7 @@ fn examine(
         let warnings = resolved.warnings() + checked.warnings();
         return outcome(checked.errors(), warnings, options);
     }
-    let checked = proverb_types::check_for_target(resolved, options.threads, true, options.target);
-    report_types(resolved, &checked, options.json);
-    let warnings = resolved.warnings() + checked.warnings();
-    if checked.errors() > 0 || options.deny_warnings && warnings > 0 {
-        return outcome(checked.errors(), warnings, options);
-    }
-    let elaborated = proverb_elab::elaborate(resolved, &checked, options.threads);
-    if detail {
-        match serde_json::to_string_pretty(&elaborated.program) {
-            Ok(json) => println!("{json}"),
-            Err(e) => eprintln!("error: {e}"),
-        }
-    }
-    for (file, diagnostic) in &elaborated.diags {
-        pipeline::report_source(resolved, file.0 as usize, diagnostic, options.json);
-    }
-    let mut n = elaborated.diags.len();
-    if n == 0
-        && let Some((file, d)) = proverb_elab::check_core(resolved, &elaborated)
-    {
-        pipeline::report_source(resolved, file.0 as usize, &d, options.json);
-        n += 1;
-    }
-    self::errors(n)
+    unreachable!("elaboration uses the source pipeline")
 }
 
 fn explain(code: Option<&String>) -> ExitCode {

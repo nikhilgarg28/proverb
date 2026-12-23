@@ -1,0 +1,4 @@
+//~ question: Does a runtime trait predicate use its declared logical witness?
+//~ spec: gen.trait.logical, types.logical.model
+
+use std::logical::ModelOf; trait R { logic fn rel(a: ModelOf<Self>,b: ModelOf<Self>) -> Prop; fn id(x: Self) -> (r: Self) gives(@(Self::rel(x,r))); }

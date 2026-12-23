@@ -66,30 +66,60 @@ pub fn declaration_errors(
         }
     }
     if !untrusted.is_empty() {
+        // The missing reason belongs to the declaration. Preserve the
+        // evidence from every call, including on typed replay. Body maps
+        // need not enumerate call sites in source order.
+        let mut uses = std::collections::BTreeMap::<u32, Vec<_>>::new();
         for (i, f) in checked.sigs.fns.iter().enumerate() {
             if world.beside_std(f.file) {
                 continue;
             }
-            for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
-                for (&at, call) in &body.calls {
-                    if untrusted.contains(&call.function) {
-                        errors.push((
-                            f.file,
-                            Diagnostic::new(
-                                crate::codes::UNTRUSTED_FOREIGN,
-                                "a call to an imported function requires a trusted declaration",
-                                world.file(f.file).parsed.tree.node(at).span(),
-                                "the import has no trust reason",
-                            ),
-                        ));
+            let mut check = |at, function: FnId| {
+                if untrusted.contains(&function) {
+                    let span = world.file(f.file).parsed.tree.node(at).span();
+                    uses.entry(function.0).or_default().push((f.file, span));
+                }
+            };
+            if let Some(calls) = &checked.exported_calls {
+                for &(at, function) in &calls[i] {
+                    check(at, function);
+                }
+            } else {
+                for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
+                    for (&at, call) in &body.calls {
+                        check(at, call.function);
                     }
                 }
             }
         }
+        for (id, mut sites) in uses {
+            let import = &checked.sigs.fns[id as usize];
+            let mut d = Diagnostic::new(
+                crate::codes::UNTRUSTED_FOREIGN,
+                format!(
+                    "cannot call `{}` without a trusted declaration",
+                    import.name
+                ),
+                import.name_span,
+                "this import has no trust reason",
+            );
+            sites.sort_unstable_by_key(|(file, span)| (file.0, span.start, span.end));
+            sites.dedup();
+            for (file, span) in sites {
+                d = if file == import.file {
+                    d.also(span, "called here")
+                } else {
+                    d.related(&world.file(file).source(), span, "called here")
+                };
+            }
+            errors.push((
+                import.file,
+                d.help("explain in `trusted` why the C function upholds its contract"),
+            ));
+        }
     }
-    // Literal constants (including aliases of literals) are substituted
-    // at their uses. Validate their definitions even when there are none.
-    // Other data needs an evaluator or storage in the exported program.
+    // Validate even unused initializers. Constants are substituted at
+    // uses. An immutable static gets a declaration and keeps its place.
     let mut values = checked
         .sigs
         .values
@@ -103,15 +133,15 @@ pub fn declaration_errors(
             let item = world.item(id);
             let diagnostics = crate::check::check_initializer(&cx, id, ty);
             if diagnostics.iter().all(|(_, d)| d.is_warning())
-                && crate::check::const_value(&cx.reader, id).is_none()
+                && crate::check::literal_initializer(&cx.reader, id).is_none()
             {
                 errors.push((
                     item.file,
                     Diagnostic::new(
                         Code(300),
-                        "Chapter 13 cannot yet emit this initializer",
+                        "the compiler cannot yet emit this initializer",
                         item.name_span,
-                        "only constants that resolve to literals are supported",
+                        "only constants and immutable statics initialized by literals or literal constants are supported",
                     ),
                 ));
             }

@@ -1,0 +1,4 @@
+//~ question: Are quantified proofs left uninstantiated by search (a program with `p`)?
+//~ spec: logic.hole, logic.prop.forall
+
+logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat,h:@(forall |x:Nat| p(x)))->@(p(n)) { _ } //~ error[P0312]: no fact in scope proves what this needs

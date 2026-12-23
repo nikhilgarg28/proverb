@@ -51,7 +51,7 @@ r[elab.table]
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; deed)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; share)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -66,8 +66,8 @@ r[elab.table]
 | `for i in a..b { body }` | A counter local and a `loop`, with `a <= i && i < b` as a fact in the body |
 | A kept binding `let mut h: A = t;` | A logical parameter of each loop and join point it crosses |
 | An assignment `h = t;` to a kept binding | A new logical `let`; the value passed at the next `continue` or `jump` |
-| `e?` (RFC 0002 proposal) | One call of Try::branch and a `case`; the breaking arm reconstructs the destination carrier, cleans up crossed scopes and returns or jumps to the local try continuation |
-| `try { body }` (RFC 0002 proposal) | A result place and join point; normal completion calls Try::from_output, cleans up the block and jumps with the result initialized |
+| `e?` (RFC 0002) | One call of Try::branch and a `case`; the continuing arm specializes the `gives` proof to `Continue(x)` and binds it if requested (ops.try.fact); the breaking arm reconstructs the destination carrier, cleans up crossed scopes and returns or jumps to the local try continuation |
+| `try { body }` (RFC 0002) | A result place and join point; normal completion calls Try::from_output, cleans up the block and jumps with the result initialized |
 | `assert(c)` | A call of the library function |
 | A function's name where a function pointer type is expected | `fn g<..>`, its address |
 | `f(args)` where `f` is a function pointer | `call f(args)` |
@@ -174,11 +174,11 @@ An alias and a `using` are holds from the statement that binds them to the
 end of the enclosing block. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
-call of the scope's `exit` with the deed comes just before the release.
+call of the scope's `exit` with the share comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
 in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes the deed is an error of [ops.using.deed](06-operations.md);
+moves away or consumes the share is an error of [ops.using.deed](06-operations.md);
 its core program would fail [core.check.enter.pinned](13-core.md).
 
 r[elab.element]
@@ -249,7 +249,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     case copy c of {
         true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => step b := range_bounds(&self.spare);   // len <= cap, from the deed's validity
+      | false => step b := range_bounds(&self.spare);   // len <= cap, from the share's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }

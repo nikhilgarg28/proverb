@@ -1,9 +1,5 @@
 # 6. Operations and control flow
 
-The Error propagation section contains three proposed revisions from
-[RFC 0002](../design/rfcs/0002-try-blocks.md). Their accepted predecessors
-remain on the base branch until owner acceptance.
-
 ## Precedence
 
 r[ops.precedence]
@@ -132,6 +128,23 @@ unit result on every normally completing path. With `;`, it may produce
 a value only if ordinary discard/drop rules permit discarding it. A tail
 expression supplies the block's result; a divergent path need not produce
 unit. A semicolon never abandons a linear obligation.
+
+r[ops.reachable]
+A statement that control flow cannot reach is rejected, in runtime, logical
+and proof code alike. A statement cannot finish when it is `return`,
+`break`, `continue` or `abort`, a call or expression of type `!`, a `loop`
+with no `break`, or an `if` or `match` all of whose branches cannot finish.
+The first statement or tail after it in the same block is reported, with
+the statement that cannot finish. Reachability follows the written control
+flow only: no condition is evaluated, so `while true { }` can finish, and
+no proof changes it. A nested declaration after such a statement is not a
+statement and is allowed.
+
+```proverb
+fn f(x: u32) -> u32 { return x; x }                    // reject: ops.reachable
+fn f(c: bool) -> u32 { if c { return 1; } 2 }           // accept
+fn f() -> u32 { while true { } 7 }                     // accept
+```
 
 r[ops.int.neg]
 Bare unary `-` rejects a runtime unsigned integer operand, including
@@ -324,9 +337,14 @@ Returning a failure must also establish the function's declared postcondition.
 
 r[ops.try.fact]
 After `let x = e?;`, the continuing path knows that Try::view of the
-operand's captured entry snapshot equals Continue of x's snapshot.
-This describes the evaluated value, not a re-evaluation of e; it supplies
-no permission and does not survive a join unless the ordinary rules carry it.
+operand's captured entry model equals Continue of x's model.
+The single proof exposed by `?` is the `gives` proof of `Try::branch`
+specialized by the case on its result. In `let x # known = e?;` the
+continuing arm binds that proof to `known` directly (fn.contract.explicit).
+With no binder the fact remains available unnamed. The breaking arm
+transfers control without binding either name. The proof concerns the
+operand already evaluated, grants no permission and survives a join only
+under the ordinary rules.
 
 ## Loops
 
@@ -361,16 +379,17 @@ r[ops.for.iter]
 ```
 
 r[ops.for.consume]
-If the type of `e` does not implement `Iterator`, it must implement
-`Consume`, and the loop is over `e.into_iter()`.
+The value of a by-value loop head must implement `Iterator`. A collection
+with a by-value conversion requires an explicit call, for example
+`for x in xs.into_iter() { body }`. The compiler never inserts that call.
 
 r[ops.for.lend]
-`for x in &p { body }` means
-`{ using r = p.lend(); for x in r.iter() { body } }`, and
-`for x in &mut p { body }` means
-`{ using r = p.lend_mut(); for x in r.iter_mut() { body } }`
-([ops.using](#scopes), [life.lend](10-lifetimes.md)). `&p` has this meaning
-only as the whole head of a `for`.
+A loop head never enters a lending scope. A shared head `&p` is invalid.
+The in-place form `&mut it` requires a writable iterator place
+([`ops.for.place`](40-proposed-loop-exits.md)). For a borrowing collection
+iterator, write `using p.lend() as r { for x in r.iter() { body } }`
+or `using p.lend_mut() as mut r { for x in r.iter_mut() { body } }`
+when the handle provides the corresponding method.
 
 r[ops.for.facts]
 What the body knows about `x` is what the contract of `next` gives. A loop
@@ -394,10 +413,10 @@ block. `e` is a place whose type implements `Scope`. The statement
 trait Scope {
     type Key: Logical;                 // names one entry
     type Inside<k: Key>;               // what the name is bound to
-    type Deed<k: Key>;                // the permission held while inside
+    type Share<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
-    fn exit<k: Key>(&self) needs(Deed<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Share<k>);
+    fn exit<k: Key>(&self) needs(Share<k>);
 }
 ```
 

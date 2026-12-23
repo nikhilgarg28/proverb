@@ -1,0 +1,4 @@
+//~ question: Does an explicit `prove` use typed checking with no unrelated marker (a program with `identity`)?
+//~ spec: logic.prove, logic.hole
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) by prove!(same(x,x) === unfold!(same(x,x))); x } fn f(x: u32) { prove(same(x,x)); let y = identity(x); } //~ error[P0312]: cannot prove `(same(x,x))`

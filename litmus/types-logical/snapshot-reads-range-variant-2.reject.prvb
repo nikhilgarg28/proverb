@@ -1,0 +1,4 @@
+//~ question: Do explicit snapshot reads check the range of the current place (a program with `f`)?
+//~ spec: types.logical.snapshot.int, logic.version
+
+fn gate(x:bool) needs(@(snap!(x) === true)) {} fn f() { gate(false); } //~ error[P0312]: cannot prove the condition required by this call

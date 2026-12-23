@@ -1,7 +1,73 @@
-pub use proverb_core::{IntegerValue, Linkage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+/// A mathematical runtime integer, including values above i128::MAX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
+#[serde(untagged)]
+pub enum IntegerValue {
+    Signed(i128),
+    Unsigned(u128),
+}
+
+impl IntegerValue {
+    pub fn parse(text: &str, signed: bool) -> Option<Self> {
+        if signed {
+            text.parse().ok().map(Self::Signed)
+        } else {
+            text.parse().ok().map(Self::Unsigned)
+        }
+    }
+
+    pub fn signed_min(bits: u32) -> i128 {
+        i128::MIN >> (128 - bits)
+    }
+
+    pub fn unsigned_max(bits: u32) -> u128 {
+        u128::MAX >> (128 - bits)
+    }
+
+    pub fn fits(self, bits: u32, signed: bool) -> bool {
+        match self {
+            Self::Signed(n) if signed => {
+                (Self::signed_min(bits)..=!Self::signed_min(bits)).contains(&n)
+            }
+            Self::Unsigned(n) if !signed => n <= Self::unsigned_max(bits),
+            _ => false,
+        }
+    }
+
+    pub fn bits(self) -> u128 {
+        match self {
+            Self::Signed(n) => n as u128,
+            Self::Unsigned(n) => n,
+        }
+    }
+}
+
+impl std::fmt::Display for IntegerValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Signed(n) => n.fmt(f),
+            Self::Unsigned(n) => n.fmt(f),
+        }
+    }
+}
+
+/// Source visibility is resolved before core: private/module/package externs
+/// become C; only unrestricted pub extern becomes Export.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
+pub enum Linkage {
+    #[default]
+    Internal,
+    C,
+    Export(String),
+}
+impl Linkage {
+    pub fn is_internal(&self) -> bool {
+        matches!(self, Self::Internal)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub usize);
 
 /// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
@@ -12,7 +78,7 @@ pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 /// The alignment of the slot stack's base, and the largest alignment a slot
 /// may ask for.
 pub const SLOT_ALIGN: u64 = 16;
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Type {
     U32,
     Integer { bits: u32, signed: bool },
@@ -27,64 +93,77 @@ pub enum Type {
     FnPtr(Vec<(Mode, TypeId)>, TypeId),
     Enum(usize),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
     pub ty: TypeId,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Struct {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub copy: bool,
     pub discard: bool,
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
     pub fields: Vec<Field>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Variant {
     pub name: String,
     pub fields: Vec<TypeId>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Enum {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub variants: Vec<Variant>,
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LocalId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Local {
     pub name: String,
     pub ty: TypeId,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Value,
     Shared,
     Mutable,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Param {
     pub local: LocalId,
     pub mode: Mode,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
-    pub linkage: proverb_core::Linkage,
+    pub linkage: Linkage,
     pub params: Vec<Param>,
     pub result: TypeId,
     pub locals: Vec<Local>,
     pub body: Option<StmtId>,
     pub statements: Vec<Stmt>,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+impl Function {
+    /// The type of a function address in this program's type table.
+    /// Parameter slots need not be consecutive or start at zero.
+    pub fn pointer_type(&self) -> Type {
+        Type::FnPtr(
+            self.params
+                .iter()
+                .map(|a| (a.mode, self.locals[a.local.0].ty))
+                .collect(),
+            self.result,
+        )
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
     /// one.
@@ -95,8 +174,41 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
+    /// Only generated functions need a key beyond their qualified name.
+    /// Localizing a unit remaps these indices along with its imports.
+    #[serde(default)]
+    pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,
+    /// Generated storage is identified by its receiver and complete
+    /// bound. The printed name alone can omit logical indices.
+    #[serde(default)]
+    pub generated_data: std::collections::BTreeMap<usize, [u8; 32]>,
 }
+
+pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb instance path v1", name.as_bytes())
+}
+
+pub(crate) fn source_data_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb image data v1", name.as_bytes())
+}
+
 impl Program {
+    /// Callable identity only. Object validity also depends on the body,
+    /// imported signatures, target, layout and code generation options.
+    pub fn function_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_symbols
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_symbol(&self.functions[id].name))
+    }
+
+    pub fn data_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_data
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_data_symbol(&self.statics[id].name))
+    }
+
     /// The width in bits of the target's pointers and of `usize`.
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
@@ -114,17 +226,17 @@ impl Program {
 }
 /// A place is a root followed by projections, applied left to right:
 /// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Proj>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Root {
     Local(LocalId),
     Static(usize),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Proj {
     /// The pointee of a pointer.
     Deref,
@@ -182,7 +294,7 @@ impl Place {
         ))
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Operand {
     Function(usize),
     Read(Place),
@@ -190,6 +302,7 @@ pub enum Operand {
     Integer {
         bits: u32,
         signed: bool,
+        #[serde(with = "integer")]
         value: IntegerValue,
     },
     Bool(bool),
@@ -201,13 +314,13 @@ pub enum Operand {
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Arg {
     Value(Operand),
     Shared(Place),
     Mutable(Place),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Op {
     Add,
     Sub,
@@ -234,7 +347,7 @@ impl Op {
 /// How an integer operation meets a result its type cannot hold
 /// (`issues/ir-primitive-modes.md`). Comparisons and bitwise operations
 /// cannot overflow and carry `Checked`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Overflow {
     /// Abort when the mathematical result does not fit, or does not exist.
     Checked,
@@ -251,13 +364,13 @@ pub enum Overflow {
 /// A count of the bits of an unsigned integer, as a `u32`
 /// (`ops.int.bit-methods`): its one bits, or the zero bits above its highest
 /// or below its lowest one bit (the width, for zero).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CountOp {
     Ones,
     LeadingZeros,
     TrailingZeros,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Value {
     Use(Operand),
     /// A count of the bits of an unsigned integer operand, a `u32`.
@@ -296,15 +409,15 @@ pub enum Value {
     Len(Place, u32),
     CallPtr(Operand, Vec<Arg>),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Arm {
     pub variant: usize,
     pub binds: Vec<LocalId>,
     pub body: StmtId,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StmtId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stmt {
     Block(Vec<StmtId>),
     Assign(Place, Value),
@@ -326,18 +439,142 @@ pub enum Stmt {
     Assert(Operand),
     Store(LocalId, Operand),
     /// Copy a number of bytes (a `u64`) from the second pointer to the
-    /// first; the ranges do not overlap. How a shared generic body moves a
+    /// first. The ranges do not overlap. At length zero either pointer may
+    /// be null. This is how a shared generic body moves a
     /// value whose size it knows only from a witness.
     CopyBytes(Operand, Operand, Operand),
+    /// Copy a number of bytes (a `u64`) from the second pointer to the
+    /// first; the ranges may overlap (memmove, RFC 0082 `move`). At length
+    /// zero either pointer may be null.
+    MoveBytes(Operand, Operand, Operand),
+    /// Set a number of bytes (a `u64`) from the pointer to the byte (a
+    /// `u8`) (memset, RFC 0082 `write_bytes`). At length zero the pointer
+    /// may be null.
+    SetBytes(Operand, Operand, Operand),
     /// Free every slot made since the mark (a `u64` from
     /// [`Value::SlotMark`]) was taken.
     SlotRelease(Operand),
 }
 
+/// An index interpreted in the surrounding program or instance. Statement
+/// and local IDs, projections and variant ordinals are function-local.
+pub enum GlobalRef<I, T> {
+    Function(I),
+    Static(I),
+    Struct(I),
+    Enum(I),
+    Type(T),
+}
+
+// Reachability and relocation must agree about where an index can occur.
+// Use the same exhaustive walk for shared and exclusive borrows, with no
+// allocation, no cloning of instructions and no mutable access for readers.
+macro_rules! globals {
+    ($name:ident, $($m:tt)?) => {
+        pub fn $name<E>(
+            &$($m)? self,
+            mut visit: impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+        ) -> Result<(), E> {
+            fn place<E>(
+                p: &$($m)? Place,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                if let Root::Static(id) = &$($m)? p.root {
+                    visit(GlobalRef::Static(id))?;
+                }
+                Ok(())
+            }
+            fn operand<E>(
+                o: &$($m)? Operand,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                match o {
+                    Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Read(p) => place(p, visit),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
+                    | Operand::Char(_) | Operand::Unit => Ok(()),
+                }
+            }
+            fn arguments<E>(
+                args: &$($m)? [Arg],
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                for arg in args {
+                    match arg {
+                        Arg::Value(o) => operand(o, visit)?,
+                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                    }
+                }
+                Ok(())
+            }
+            match self {
+                Stmt::Assign(dest, v) => {
+                    place(dest, &mut visit)?;
+                    match v {
+                        Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
+                        | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
+                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
+                            operand(o, &mut visit)?;
+                            visit(GlobalRef::Type(t))?;
+                        }
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                            operand(a, &mut visit)?;
+                            operand(b, &mut visit)?;
+                        }
+                        Value::Call(id, args) => {
+                            visit(GlobalRef::Function(id))?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::CallPtr(o, args) => {
+                            operand(o, &mut visit)?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::Struct(id, os) => {
+                            visit(GlobalRef::Struct(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Enum(id, _, os) => {
+                            visit(GlobalRef::Enum(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Array(os) => {
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                            place(p, &mut visit)?;
+                        }
+                        Value::SlotMark | Value::Load(_) => {}
+                    }
+                }
+                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                    place(p, &mut visit)?;
+                }
+                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
+                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                    operand(o, &mut visit)?;
+                }
+                Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
+                    for o in [a, b, n] { operand(o, &mut visit)?; }
+                }
+                Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
+                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+            }
+            Ok(())
+        }
+    };
+}
+
+impl Stmt {
+    globals!(try_for_each_global,);
+    globals!(try_for_each_global_mut, mut);
+}
+
 impl Stmt {
     /// Every operand the statement reads directly (not those of the
     /// statements it contains, nor indices and places).
-    pub fn operands(&self) -> Vec<&Operand> {
+    pub fn for_each_operand<'a>(&'a self, mut visit: impl FnMut(&'a Operand)) {
         fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
             args.iter().filter_map(|a| match a {
                 Arg::Value(o) => Some(o),
@@ -354,32 +591,36 @@ impl Stmt {
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
-                | Value::ArrayRepeat(o) => vec![o],
-                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],
-                Value::Call(_, a) => args(a).collect(),
+                | Value::ArrayRepeat(o) => visit(o),
+                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                    visit(a);
+                    visit(b);
+                }
+                Value::Call(_, a) => args(a).for_each(visit),
                 Value::CallPtr(o, a) => {
-                    let mut out = vec![o];
-                    out.extend(args(a));
-                    out
+                    visit(o);
+                    args(a).for_each(visit);
                 }
                 Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
-                    os.iter().collect()
+                    os.iter().for_each(visit)
                 }
                 Value::Address(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
-                | Value::SlotMark => vec![],
+                | Value::SlotMark => {}
             },
             Stmt::If(o, ..)
             | Stmt::Case(o, _)
             | Stmt::Return(o)
             | Stmt::Assert(o)
-            | Stmt::Store(_, o) => {
-                vec![o]
+            | Stmt::Store(_, o) => visit(o),
+            Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
+                visit(a);
+                visit(b);
+                visit(n);
             }
-            Stmt::CopyBytes(a, b, n) => vec![a, b, n],
-            Stmt::SlotRelease(o) => vec![o],
+            Stmt::SlotRelease(o) => visit(o),
             Stmt::Block(_)
             | Stmt::CasePlace(..)
             | Stmt::CaseMove(..)
@@ -389,8 +630,14 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
-            | Stmt::End(_) => vec![],
+            | Stmt::End(_) => {}
         }
+    }
+
+    pub fn operands(&self) -> Vec<&Operand> {
+        let mut operands = Vec::new();
+        self.for_each_operand(|o| operands.push(o));
+        operands
     }
 }
 
@@ -468,38 +715,72 @@ impl Program {
         }
         visit(self, ty, &mut Vec::new())
     }
+    /// The one value with a runtime payload inside a value of `ty`, and the
+    /// path to it: `ty` itself unless it is a struct, else, when exactly one
+    /// of its fields is not zero-sized, that field's. A test harness
+    /// observes a result through it, as Lean's run reports a result whose
+    /// runtime payload is one value as that value.
+    pub fn sole_payload(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        let mut path = vec![];
+        let mut t = ty;
+        while let Type::Struct(s) = self.types[t.0] {
+            let mut live = self.structs[s]
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| !self.zero_sized(f.ty));
+            let (i, f) = live.next()?;
+            if live.next().is_some() || path.len() > self.structs.len() {
+                return None;
+            }
+            path.push(Proj::Field(i));
+            t = f.ty;
+        }
+        Some((path, t))
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Index {
     Local(LocalId),
     Deref(LocalId),
     Literal(u64),
 }
 
-impl Operand {
-    pub fn as_place(&self) -> Option<&Place> {
-        match self {
-            Operand::Read(p) => Some(p),
-            _ => None,
-        }
-    }
-}
-
-impl Index {
-    /// The index read from place `p`, where the index forms can name it.
-    pub fn of_place(p: &Place) -> Option<Index> {
-        match (p.root, p.path.as_slice()) {
-            (Root::Local(l), []) => Some(Index::Local(l)),
-            (Root::Local(l), [Proj::Deref]) => Some(Index::Deref(l)),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Static {
     pub name: String,
     pub ty: TypeId,
     pub init: Vec<Operand>,
+}
+
+// The core JSON form is untagged. A compact binary reader needs to know
+// whether to decode a signed or unsigned varint before reading its bits.
+mod integer {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    enum Binary {
+        Signed(i128),
+        Unsigned(u128),
+    }
+
+    pub(super) fn serialize<S: Serializer>(value: &IntegerValue, s: S) -> Result<S::Ok, S::Error> {
+        if s.is_human_readable() {
+            return value.serialize(s);
+        }
+        match *value {
+            IntegerValue::Signed(i) => Binary::Signed(i),
+            IntegerValue::Unsigned(i) => Binary::Unsigned(i),
+        }
+        .serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<IntegerValue, D::Error> {
+        Ok(match Binary::deserialize(d)? {
+            Binary::Signed(i) => IntegerValue::Signed(i),
+            Binary::Unsigned(i) => IntegerValue::Unsigned(i),
+        })
+    }
 }

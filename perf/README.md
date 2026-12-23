@@ -10,7 +10,7 @@ program and configuration.
 
 | field | meaning |
 |---|---|
-| `stage` | `core-check`, `parse`, `resolve`, `types` or `elab`; entries from before there were stages have none and are `core-check` |
+| `stage` | `core-check`, `parse`, `resolve`, `types`, `elab` or `fill`. Entries from before there were stages have none and are `core-check` |
 | `stage` (`erase`, `backend-c`) | erasure of checked/prepared functions, or C generation from prepared IR; `check_ms` is the named stage's time. JSON serialization and the external C compiler are excluded |
 | `stage` (`backend-prepare`) | runtime IR verification, foreign publication validation and trusted binding checks; measured independently of C text generation |
 | `prepare_ms`, `output_bytes` | for the runtime stages: core checking plus immutable declaration preparation, reported separately; generated C bytes, or zero for the unencoded erased IR |
@@ -44,7 +44,13 @@ is why the gate below uses counts.
 `cargo xtask bench-gate --base <ref>` checks out the base beside the working
 tree, builds both, and counts the instructions the core checker executes on
 `small` and `long`, the parser on `source`, and name resolution, type
-checking and elaboration on a `package` of 20 copies, in each. It fails if any costs over 5% more here
+checking on a package of 20 copies. Elaboration uses 1,000 valid functions.
+The gate counts filling on one rotation of the seven function templates.
+The timing log uses all 1,000. The `fill` stage starts with the unfilled
+program, checks it with proof search and writes validated solutions.
+It excludes source elaboration. The `core-check` inputs already contain
+explicit proofs. Bases predating `fill` have no comparison for that row.
+The gate fails if any comparable stage costs over 5% more here
 (`--limit` changes the figure). Both sides are built and counted on the
 machine that runs the gate, so the comparison does not depend on which
 machine or compiler that is. If the base cannot be measured on these
@@ -450,3 +456,442 @@ and +1.213% in elaboration instructions. The new lifetime proof uses 9.38
 million elaboration instructions. The baseline rejects that fixture.
 Small-core checking changes +0.015%. The artifact retains sources, binary
 hashes, verdicts and samples.
+
+## Proof binding
+
+[proof-binding.json](proof-binding.json) compares ee7166c and 325c800.
+It includes the inputs, samples in nanoseconds, medians in milliseconds
+and separate allocation counts. Each input is a single `main.prvb`.
+The two elaborators share the same Core checker. On the first pair for
+each input the filled programs serialize identically. Every sample also
+passes the checker with search disabled.
+
+For the fill measurements, start from the same unfilled Core program
+and a fresh store on each run. Time `check_and_fill` with one worker.
+Search is the time inside the `FactSearch` callbacks during that call.
+The last column gives allocation requests during fill, including
+reallocations, measured separately. The 20 paired wall times per case
+alternate which build goes first.
+
+| Input | Search ms, base → head | Fill ms, base → head | Allocations, base → head |
+| --- | ---: | ---: | ---: |
+| Four variables, three inequalities | 10.15 → 8.24 | 13.94 → 12.08 | 54,167 → 25,636 |
+| Twelve variables, eleven inequalities | 38.75 → 20.85 | 43.67 → 25.86 | 335,208 → 85,895 |
+| Twenty variables, nineteen inequalities | 99.47 → 51.46 | 108.25 → 59.80 | 842,764 → 156,541 |
+| Twelve variables, automatic postcondition | 44.21 → 25.54 | 47.68 → 28.87 | 355,390 → 105,717 |
+| Equality chain | 9.69 → 7.48 | 12.54 → 10.31 | 66,219 → 34,683 |
+| Forward reasoning, 24 implications | 1.19 → 1.12 | 4.23 → 4.08 | 13,043 → 12,445 |
+| Exact fact, 48 requests | 0.030 → 0.027 | 3.29 → 3.35 | 5,372 → 5,372 |
+
+The fresh measurements time elaboration and fill from typed input,
+using thread CPU time for 12 pairs. This includes proofs completed
+during elaboration, such as `by compute`. The separate recheck and the
+empty input are controls. Small changes on this shared machine are
+inconclusive. The inputs exercise particular proof patterns and give no
+estimate of the mix in a typical package.
+
+The variant measurements switch row batching and expression batching
+independently while keeping in-place binding and read-only occurrence
+checks. The in-place version alone captures most of the improvement.
+Batching avoids repeated walks of a growing proof. The timings do not
+resolve a separate speedup for each batch operation.
+
+The two `bench --record --only small` runs measure an already generated
+Core program. One-worker checking took 278.49 and 279.01 ms. The parallel
+measurements were 163.99 and 259.22 ms, so the same file was checked again
+with both binaries in alternating order. Across five pairs, the medians
+were 182.32 and 188.57 ms with overlapping ranges. The checker is unchanged.
+
+## Compact arithmetic certificates
+
+[compact-certificates.json](compact-certificates.json) compares 0ec2212
+(proof binding, #286) with 4c14c5d. Both use the same Core checker.
+The file contains sources, samples, medians, store growth, sizes and hashes.
+The builds take turns going first. Proof timings use one worker pinned
+to one logical CPU on a shared Linux machine. Small differences are
+inconclusive.
+
+The first series starts from identical unfilled Core and measures 20 pairs
+of wall times. Search counts time spent in the proof search callbacks
+inside `check_and_fill`. Fill includes search. Recheck is a separate check
+with search disabled. All columns run from base to head. Core bytes count
+the serialized program after removing the shared prelude.
+
+| Input | Search ms | Fill ms | Recheck ms | Core bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 4 variables | 5.33 → 2.67 | 8.22 → 5.33 | 6.53 → 4.54 | 50,315 → 22,833 |
+| 12 variables | 21.21 → 8.46 | 26.09 → 12.18 | 17.67 → 8.31 | 159,573 → 71,296 |
+| 20 variables | 42.64 → 15.57 | 48.43 → 19.88 | 31.64 → 12.69 | 268,973 → 124,333 |
+| 12 variables, automatic postcondition | 20.99 → 9.51 | 24.19 → 12.47 | 16.19 → 7.60 | 159,038 → 70,761 |
+| 12 variables, two links needed | 7.93 → 4.04 | 11.02 → 7.18 | 7.41 → 5.33 | 48,348 → 29,275 |
+| Equality and inequality | 4.61 → 2.82 | 7.16 → 5.37 | 5.79 → 4.47 | 35,756 → 16,638 |
+| 24 repeated inequalities | 0.63 → 0.60 | 3.89 → 3.99 | 3.15 → 3.08 | identical |
+| 48 exact facts | 0.03 → 0.03 | 3.61 → 3.49 | 3.28 → 3.22 | identical |
+| Empty program | 0.00 → 0.00 | 2.46 → 2.48 | 2.37 → 2.39 | identical |
+
+For the 20-variable chain, the solver still makes the same eliminations.
+The certificate goes from 39 uses of `Lin.restate` to zero. It sums the
+weighted premises in a balanced tree, then applies `Lin.farkas`. The
+store grows by 15,177 entries during fill, down from 43,600. The checked
+64-bit little-endian standard library file also shrinks, from 2,942,688
+to 2,806,000 bytes.
+
+The second series measures thread CPU time across 10 pairs per input.
+Start with fresh typed input and time elaboration plus fill, including
+proofs completed during elaboration. Each total is the median of paired
+sums. Both series exclude parsing, resolution, type checking, admission
+of the prelude and serialization. Times from the two series are separate.
+
+| Input | Elaboration + fill ms | Recheck ms | Core bytes |
+| --- | ---: | ---: | ---: |
+| 12 variables | 32.93 → 18.25 | 15.25 → 7.15 | 159,573 → 71,296 |
+| 20 variables | 48.84 → 25.96 | 24.36 → 10.22 | 268,973 → 124,333 |
+| Automatic postcondition | 31.01 → 20.23 | 12.58 → 6.82 | 159,038 → 70,761 |
+| Sum of eight naturals | 48.57 → 37.05 | 9.46 → 5.53 | 156,471 → 68,132 |
+| Contradiction using a multiplier | 36.72 → 33.87 | 5.34 → 4.28 | 25,218 → 13,398 |
+| Two-sided bound | 39.32 → 45.72 | 6.39 → 6.87 | identical |
+| Numeral combination | 37.02 → 41.58 | 6.03 → 5.01 | 33,897 → 17,523 |
+| Signed addition | 47.99 → 45.45 | 9.49 → 6.42 | 81,585 → 46,038 |
+| Natural subtraction split | 57.69 → 45.99 | 12.66 → 8.23 | 216,214 → 120,738 |
+| Integer rounding | 40.37 → 42.70 | 6.33 → 6.60 | identical |
+| Empty program | 11.18 → 13.00 | 2.58 → 2.54 | identical |
+
+The three examples using `Lin.tighten` retain byte-identical Core.
+A weighted sum alone cannot justify rounding. The two-sided bound
+was slower in the median. So was the smaller proof in the numeral combination.
+Each build won five pairs in both cases. These timings show no consistent
+improvement for small bounds.
+
+A separate package puts two copies of eight inputs under distinct function
+names. Across six alternating pairs, the median time from source text
+through Core checking with `proverb_testkit::litmus::report` went from
+329.32 to 254.34 ms (1.29×). This includes parsing, resolution and type checking
+with a warm standard library. It excludes startup and code generation.
+The new build was faster in five pairs. The sixth took 437 ms against
+339 ms for the base. This package deliberately concentrates arithmetic
+proofs, so its result does not predict the speedup of an arbitrary build.
+
+The `bench --record --only small` control checks pre-generated Core.
+The two runs recorded 266.34 → 1,309.11 ms with one worker and
+141.35 → 680.72 ms with all workers. The second run overlapped several
+builds. Repeating `bench-one` on the same file in five alternating pairs
+gave medians of 241.23 → 266.02 ms and 161.45 → 167.24 ms respectively.
+Pinning the single worker to the same CPU for ten more pairs gave
+255.89 → 245.91 ms. This control exercises no certificate generation.
+
+## Proof graphs
+
+[Samples, inputs and Core hashes](proof-graphs.json) compare #288
+(`a64d88d`) with `3564b35`. Both binaries use the release compiler without
+instrumentation. Each starts from its own elaboration of the same source.
+The table shows median wall times in ms across four batches of five runs
+per build. Build order alternated by batch. The benchmark used one worker
+pinned to a single logical CPU. Other checks ran concurrently on separate
+CPUs of the same host.
+
+Each run uses a fresh store over the sealed input and a clone of the
+unfilled program. Fill times `check_and_fill` with `FactSearch`. Recheck
+times `check_program_over` on its result with search disabled. These
+measurements exclude reading the input, elaboration, store setup, prelude
+admission and serialization. Growth counts new store nodes during fill.
+
+| Input | Fill before | Fill after | Recheck before | Recheck after | Growth before | Growth after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed package | 49.95 | 21.85 | 19.92 | 7.07 | 23,352 | 5,586 |
+| 19 strict comparisons | 15.01 | 4.93 | 9.44 | 3.03 | 15,177 | 794 |
+| Automatic postcondition | 10.95 | 6.14 | 6.82 | 3.03 | 9,340 | 717 |
+| Sum of two bounds | 5.64 | 4.83 | 4.69 | 4.41 | 4,665 | 4,665 |
+| Equality premise | 5.01 | 5.92 | 4.20 | 4.86 | 4,209 | 4,209 |
+| Order | 3.29 | 3.56 | 2.78 | 2.90 | 336 | 336 |
+| Empty | 2.42 | 2.40 | 2.35 | 2.35 | 1 | 1 |
+
+The package repeats eight proof patterns twice. Shorter transitivity
+proofs account for the reduction in store growth. The sum needs a
+weighted certificate and has identical serialized Core in both builds.
+The other controls are noisy. On a different logical CPU, six batches of
+ten runs gave 5.27 → 5.18 ms for equality, 3.39 → 3.28 ms for order and
+2.40 → 2.58 ms for empty. Sum measured 5.39 → 5.06 ms and the package
+49.99 → 21.04 ms.
+
+For the same package from source through Core checking,
+`proverb_testkit::litmus::report` measured 346.76 → 290.52 ms with
+a warm standard library. This includes parsing, resolution and type
+checking and excludes code generation. The new compiler was faster in
+five of eight alternating pairs. Shared-host variation was substantial.
+The proof mix is deliberate and the result does not predict a typical build.
+
+The two `bench --record --only small` entries for pre-generated Core give
+237.41 → 174.01 ms with one worker and 129.33 → 117.89 ms with all workers.
+Ten alternating one-worker `bench-one` pairs pinned to the same CPU gave
+282.14 → 196.65 ms with other checks on separate CPUs. The samples include
+an earlier series that shared its CPU with an integration test and ran
+much slower in both builds. This control measures checking without search.
+
+## Scoped proof search
+
+[Inputs, CPU and wall samples, Core hashes and errors](scoped-proof-search.json)
+compare the first production version of #289 (`04d477f`) with `d775212`.
+This measures the additional effect of the search changes. The proof graphs
+table above has a different baseline and ran under different host load.
+
+The two release binaries alternate which runs first in each pair on one
+logical CPU. Each gets two warmups and 24 measured runs per source. A fresh
+store and unfilled program are set up for each run as above. A wrapper
+times the search callbacks inside fill. These callbacks include checking
+candidates. The independent recheck runs on the filled result, outside
+both timers. Each cell shows the two medians in milliseconds, before and
+after. The last column repeats the experiment with process CPU time to
+check the effect of scheduling on this shared host.
+
+| Input | Search wall | Fill wall | Fill CPU |
+| --- | ---: | ---: | ---: |
+| Mixed package | 20.23 → 17.51 | 30.50 → 24.43 | 25.75 → 19.42 |
+| 11 comparisons, automatic | 3.50 → 1.94 | 8.17 → 4.91 | 6.30 → 4.67 |
+| Same with 48 unrelated Boolean premises | 6.51 → 3.75 | 11.97 → 7.23 | 10.77 → 7.15 |
+| 19 comparisons, automatic | 5.90 → 3.39 | 9.63 → 6.09 | 9.74 → 6.49 |
+| 19 comparisons, explicit `linear` | 2.86 → 2.73 | 5.83 → 5.71 | 4.90 → 4.74 |
+| 20 unused implications | 6.44 → 3.41 | 9.86 → 7.42 | 8.46 → 6.43 |
+| Failed automatic postcondition | 2.51 → 1.23 | 5.18 → 3.78 | 5.12 → 3.87 |
+| Failed forward search | 6.66 → 3.63 | 9.51 → 6.41 | 8.91 → 5.92 |
+| Repeated exact fact | 0.026 → 0.026 | 3.12 → 3.41 | 3.48 → 3.34 |
+| Empty | 0 → 0 | 2.52 → 2.53 | 2.53 → 2.53 |
+
+An automatic comparison with 11 premises expanded the facts 15 times
+in the original trace. The procedures now borrow the same split facts
+within a derivation. They start over when a branch or implication changes
+the context. Order search compares the left operands of inequalities by
+conversion when the right operands are identical. Fact lookup copies
+only the selected witness. The 19-comparison automatic case added 852 store nodes,
+down from 1,112. Explicit `linear` already avoided most of this work.
+
+Each arithmetic premise now supplies its atoms once per build. Elimination
+scores columns without allocating a row list per column and moves rows
+into the selected partition. Search retains an arithmetic failure for the
+original request. A failed subgoal or transformed goal cannot supply that
+reason.
+
+All 25 successes produced byte-identical serialized Core, and all five
+timed failures produced identical errors. The independent recheck of the
+package measured 8.11 → 7.73 ms wall and 7.32 → 7.74 ms CPU. The changes
+target search. A zero callback count means no search during fill. For
+example, a logical definition can already contain its proof on input.
+
+The same source through Core checking with a warm standard library took
+213.56 → 206.75 ms. Each of 12 alternating pairs ran the two binaries in
+fresh processes with separate standard-library caches. The new build won
+six pairs. This does not establish a general compile-time gain.
+
+The `bench-run --record --only small` control checks pre-generated Core,
+so it exercises no search. The two records show 165.83 → 190.73 ms for
+one worker and 120.40 → 184.87 ms for all workers. The latter run shared
+the host with the test suite. Twelve alternating pairs on one logical CPU
+gave 255.38 → 243.94 ms for the checker. Another 12 pairs with all workers
+gave 141.97 → 132.50 ms. There is no change to Core in this comparison.
+
+### Alternatives tried
+
+- Running arithmetic before fact search would change the order in
+  `logic.hole`, including length and rewrite handling. The fast lookup
+  instead uses the same exact-ID preference as `Kernel::first_same` at
+  the fact step.
+- An experimental shortcut for chains with one incoming and outgoing
+  edge per atom saved about 4% on the mixed package in an exploratory
+  run. It needed a separate bound on row growth and coefficient sizes
+  tied to the elimination strategy. The implementation keeps one numeric
+  decision and the existing limits for all encodings.
+- A separate store builder for transitivity paths saved roughly 2% on
+  the explicit 19-comparison case and 3% on the package in an isolated
+  experiment. It duplicated the tree builder for these short proofs.
+  Weighted certificates keep their existing store builder.
+- A one-entry cache of failed kernel comparisons changed package fill
+  from 18.48 to 18.54 ms. The kernel keeps no such state.
+- In a separate incremental check of the mixed package, `FillingSession`
+  reused all 17 bodies on an unchanged revision and 16 after a one-body
+  edit. All 24 revisions matched fresh checking. A second cross-edit cache
+  would duplicate the existing invalidation work.
+
+The exploratory runs use separate builds and smaller samples. Only the
+production comparison above uses the linked release series.
+
+## Development session comparison
+
+Build the release driver with the Jitter feature on Linux x86-64 with
+LLVM 19. From the repository root, run both commands with that binary.
+
+```sh
+python3 perf/session.py /path/to/proverb > resident.jsonl
+python3 perf/session.py /path/to/proverb --fresh > fresh.jsonl
+```
+
+Add `--unchanged` to measure a repeated filtered request without rewriting
+the source file. The first request warms the session. In the remaining
+samples inspect `priority-dispatch.identity_index_built` to see whether
+Core or erasure needed to index declaration names again. Combine with
+`--fresh` to measure the same input across process restarts.
+
+To compare two compilers, keep both sessions open and give them the
+same sequence of edits. Each has a separate package and KV directory.
+Use separate prepared sysroots if the compilers package different
+standard libraries.
+
+```sh
+PROVERB_SYSROOT=/path/to/new-std python3 perf/session.py /path/to/new/proverb \
+  --baseline /path/to/old/proverb --baseline-sysroot /path/to/old-std \
+  --jobs 1 --samples 50 > paired.jsonl
+```
+
+The harness waits for each request to finish before timing the other
+compiler and alternates which goes first. Group the JSON rows by
+`mode` and `sample`, using `version` to identify the candidate and
+baseline. The paired difference is the median of candidate minus
+baseline for each warm pair. Negative values mean a faster candidate.
+Both processes occupy memory during a resident comparison.
+
+The generated package has 10,000 functions including a leaf, caller and
+one test. Each save changes a fixed-width literal in the leaf. The test
+returns that exact value through its error report. The harness checks it
+on every request to detect stale code, and fails if Jitter falls back to
+AOT. AOT runs first. Each mode has a separate temporary package and KV
+directory. Both use the default development profile, two jobs and a name
+filter. Use `--functions`, `--jobs` and `--samples` to change the workload.
+
+To test replay across several kinds of edits, run the same sequence
+with and without differential checking. The second run deliberately
+performs extra work. Compare the reports and reuse counts across runs.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 > mixed.jsonl
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 --verify-incremental > checked.jsonl
+```
+
+Each leaf has a distinct pair of fixed-width values. A save toggles
+the selected leaf, except every third save toggles its uncalled neighbor.
+Every fourth save redirects the caller before the toggle. Every seventh
+moves all source positions by one byte and every thirteenth reverses the
+declaration order. These changes can coincide. The harness derives the
+expected result by leaf identity independently of declaration order.
+At least four functions are needed. The verification flag also works
+with the other workloads. In a resident mixed run with verification,
+the harness also requires exactly one rebuilt typed export per target
+on literal-only edits in the candidate. Other stages can reset at
+different times as the two runs fill their term stores.
+
+Sample zero warms the cache. The summary on stderr excludes that sample.
+Each JSON line includes milliseconds from the end of writing the source
+to receiving the test result and to revision completion, the reported
+compiler stages, and on Linux the driver's peak resident memory so far
+(excluding children). These times include process creation for fresh
+runs. They do not measure the instant of guest entry. The resident run
+keeps one compiler and sends a new request for each edit. Both modes
+leave the driver's compiler installation and sysroot cache in place.
+
+To separate qualification from demand, run a set of selected calls
+behind a branch the edited leaf never takes.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 132 --untaken 128 --samples 3
+```
+
+The function count includes the leaf, caller, test and skipped helper.
+Compare `jitter-qualification` with `jitter-plan` and `jitter-object`.
+The first counts all selected bodies. The latter two count only functions
+requested for execution. After the cold sample, only the changed leaf
+should need a fresh qualification and native plan in this workload.
+
+To stress implicit operand types during cold selection, give each
+skipped function a callback address and an i16 literal. Reserve two
+more functions for the callback and its helper. The harness checks that
+at least the skipped functions and their three helpers stay unresolved.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 1030 --untaken 1024 --callbacks --samples 10 --fresh
+```
+
+To measure a warm session where most exports miss, use
+`--edit-many --functions 1000`. This changes the literal in the leaf
+and 997 uncalled functions. The caller and test stay unchanged. Compare
+the `typed-export` counters and timing with a single leaf edit. This
+exercises the cost of checking for reuse before dispatching new work.
+
+For logical admission, keep the executable test fixed and edit one
+predicate per request.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-predicates --functions 201 --samples 16
+```
+
+This generates 200 predicates and one test returning 73. After warmup
+the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
+each group of four edits. Group rows by `predicate_index` and mode.
+Sum `chapter13-check` and `generic-growth` separately across the two
+targets. Check `admitted-definition` for the length of the retained
+prefix and `finite-instantiation` for reuse of the unchanged graph.
+
+To measure reuse of the generic growth check, change a literal passed
+to a generic function while keeping its type and call target fixed.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-generic-body --functions 128 --samples 15
+```
+
+Sum `generic-growth` across both targets. Each warm request should have
+two `finite-instantiation` hits, and the test must return the new literal.
+
+To exercise a long session with deferred calls, run beyond the store's
+64-layer fallback threshold.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-caller --functions 3 --samples 75
+```
+
+Here the edited function passes the changing literal through an identity
+function. The test must return the new value. Watch for a warm revision
+where `elaborated-decl` loses all hits even though the callee and test
+remain unchanged.
+
+To change a runtime signature and its only caller, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-signature --functions 18 --samples 5 --verify-incremental
+```
+
+The leaf parameter alternates between u32 and bool. The report must
+return the current revision's value. Compare both `verified-ir-body`
+rows. Production publishes the linked program directly. The test target
+also updates the caller and exports a bridge. Check that both
+`verified-type-table` rows hit when a patch preserves discovery. Compare `linked-instance` with `erased-instance` to count
+bodies relocated and lowered respectively. These counters exclude
+copying previously linked instructions and rebuilding the slot maps.
+
+To change an immutable scalar without editing its reader, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-static --functions 12 --samples 10
+```
+
+Every report must return the new initializer. In a live process inspect
+`erased-instance` for reader reuse across data edits. Add `--fresh` to
+measure the first production and test builds in separate sessions. The
+second target can reuse frozen library roots even with client storage.
+Both images must still link the current initializer.
+
+To execute unchanged callers above a changing leaf, run
+
+```sh
+python3 perf/session.py /path/to/proverb --call-chain --functions 32 --samples 10
+```
+
+The function count includes the leaf and the test. The runtime also
+demands harness functions. For warm Jitter requests compare `resolved`
+and `digest_only` in `jitter-unit`. Only the edited leaf should need
+localization if the image keeps the verified caller recipes and objects.
+
+### Fixed leaf-edit gate
+
+Run `python3 perf/scale.py /path/to/proverb` with the matching sysroot.
+For each of 100, 1,000 and 10,000 functions this starts separate AOT and
+Jitter sessions with two workers. Each summary reports cold time, warm
+median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
+The script fails if any edit checks or lowers other than one client body
+in each of the production and test targets. The two counts measure work,
+while report time also includes the remaining full-program passes.

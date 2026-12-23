@@ -2,22 +2,25 @@
 
 mod backend_bench;
 mod bench;
+mod chapter13_corpus;
 mod configuration_reference;
+mod core_input;
+mod decisions;
+#[path = "../../crates/resolve/tests/common/fixture.rs"]
+mod fixture;
 mod lean_erase;
 mod messages;
+mod package_matrix;
 mod parse_reference;
 mod pipeline;
-mod proof_control;
 mod proof_kernel;
-mod proof_loop;
-mod proof_plan;
 mod questions;
 mod reference;
 pub(crate) mod repo;
 mod rfc;
 mod runtime;
-mod source_fact_scope;
 mod stdgen;
+mod syntax_fmt;
 mod term_store;
 mod unfolding;
 
@@ -37,6 +40,7 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
+        Some("decisions") => decisions::write(&root),
         Some("questions") => questions::write(&root),
         Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--units"),
                 args.iter().any(|a| a == "--verbose"),
             ),
             Some(stage) => reference::compare(
@@ -65,30 +70,6 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("diff-unfolding") => unfolding::compare(&root),
-        Some("diff-source-fact-scope") => source_fact_scope::compare(
-            &root,
-            flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(2000),
-        ),
-        Some("diff-proof-loop") => proof_loop::compare(
-            &root,
-            flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(1200),
-        ),
-        Some("diff-proof-control") => proof_control::compare(
-            &root,
-            flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(2000),
-        ),
-        Some("diff-proof-plan") => proof_plan::compare(
-            &root,
-            flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(2000),
-        ),
         Some("diff-store") => term_store::compare(
             &root,
             flag(&args, "--fuzz")
@@ -104,13 +85,17 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
-        Some("diff-core") => {
-            let fuzz = flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(20000);
-            diff_core(&root, fuzz)
+        Some("diff-run") if args.iter().any(|a| a == "--fuzz") => {
+            let number = |name: &str, default: u64| match flag(&args, name) {
+                None => Some(default),
+                Some(n) => n.parse().ok(),
+            };
+            match (number("--fuzz", 0), number("--seed", 0)) {
+                (Some(count), Some(seed)) if count > 0 => runtime::fuzz(&root, seed, count),
+                _ => usage(),
+            }
         }
-        Some("diff-run") if args.iter().any(|a| a == "--core") => {
+        Some("diff-run") => {
             let corpus = args
                 .iter()
                 .position(|a| a == "--corpus")
@@ -118,18 +103,13 @@ fn main() -> ExitCode {
                 .map(|d| root.join(d));
             runtime::compare_core(&root, corpus.as_deref())
         }
+        Some("package-matrix") if args.len() >= 2 => {
+            package_matrix::run(&root, &args[1], &args[2..]).unwrap_or_else(|e| {
+                eprintln!("package-matrix: {e}");
+                false
+            })
+        }
         Some("pipeline") => pipeline::pipeline(&root),
-        Some("diff-run") => runtime::compare(
-            &root,
-            flag(&args, "--fuzz")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(200),
-            &flag(&args, "--backend").unwrap_or_else(|| "all".into()),
-        ),
-        Some("check-core") => match args.get(1) {
-            Some(file) => check_core(file),
-            None => usage(),
-        },
         Some("bench-backends") => backend_bench::launch(&root, &args[1..]),
         Some("bench-backends-run") => backend_bench::run(&root, &args[1..]),
         Some("bench") => bench::launch(&root, &args[1..]),
@@ -170,21 +150,18 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 decisions                 write design/decisions/README.md, the index of owner decisions
          \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
+         \x20 package-matrix <compiler> [--script|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
-         \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
          \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
-         \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
-         \x20 diff-proof-loop [--fuzz <n>] typed loop obligations against Lean\n\
-         \x20 diff-proof-control [--fuzz <n>] scoped branch proof contexts against Lean\n\
-         \x20 diff-source-fact-scope [--fuzz <n>] arithmetic proof scopes against Lean\n\
          \x20 diff-unfolding         logical body access against Lean\n\
-         \x20 diff-run [--fuzz <n>] [--backend all|c|cranelift|llvm]  execution against Lean\n\
-         \x20 check-core <file>         the core checker on one serialized program\n\
+         \x20 diff-run [--core] [--corpus <dir>]  litmus-chapter13 mains: erasure and C, Cranelift, LLVM against Lean's run\n\
+         \x20 diff-run --fuzz <n> [--seed <s>]   the same for n random programs, from seed s (default 0)\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types)\n\
          \x20 bench [--record] [--note <text>] [--only <program>]\n\
@@ -246,43 +223,6 @@ fn valid_code(code: &str) -> bool {
     code.len() == 5
         && (code.starts_with('P') || code.starts_with('W'))
         && code[1..].chars().all(|c| c.is_ascii_digit())
-}
-
-/// Diagnostics documented for the chapter 13 path are exercised with
-/// its declaration checks and elaborator. An unrelated stop must fail
-/// even a positive example, so include the reason in that case.
-fn chapter13_diagnostics(
-    resolved: &proverb_resolve::Resolved,
-    checked: &proverb_types::Checked,
-) -> Vec<String> {
-    use proverb_core::chapter13 as c;
-    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
-    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
-    if !errors.is_empty() {
-        return errors
-            .into_iter()
-            .map(|(_, d)| d.code.to_string())
-            .collect();
-    }
-    let mut st = c::new_store();
-    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
-        Ok(output) => output,
-        Err(stop) => {
-            return vec![match stop.diagnostic {
-                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
-                None => stop.why,
-            }];
-        }
-    };
-    let p = p.after(c::prelude());
-    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
-        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
-    }
-    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
-        .err()
-        .map(|e| e.to_string())
-        .into_iter()
-        .collect()
 }
 
 fn check(root: &Path) -> bool {
@@ -551,15 +491,13 @@ fn check(root: &Path) -> bool {
         let number = page[1..].parse::<u16>().unwrap_or(u16::MAX);
         for (kind, code) in fenced_examples(&text, "```core ") {
             let result = (|| -> Result<(), &'static str> {
-                let p: proverb_core::Program = serde_json::from_str(code).map_err(|_| "P0900")?;
-                let checked = proverb_erase::Checked::new(&p).map_err(|e| {
-                    if e.kind == proverb_erase::ErrorKind::Rejected {
-                        "P0900"
-                    } else {
-                        "P0901"
-                    }
-                })?;
-                let ir = proverb_erase::erase(&checked, 1).map_err(|_| "P0901")?;
+                let p = core_input::PreludeProgram::parse(code).map_err(|_| "P0900")?;
+                let mut st = p.store();
+                let checked = proverb_erase::chapter13::Checked13::new(&mut st, &p.program)
+                    .map_err(|_| "P0900")?;
+                let ir =
+                    proverb_erase::chapter13::erase(&checked, proverb_target::Target::LITTLE_64, 1)
+                        .map_err(|_| "P0901")?;
                 proverb_backend_c::emit(&ir, &proverb_backend_c::Options::model_memory())
                     .map_err(|_| "P0901")?;
                 Ok(())
@@ -568,17 +506,6 @@ fn check(root: &Path) -> bool {
             if expected.is_some_and(|want| want != page) || result.err() != expected {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
-        }
-        let chapter13 = text
-            .lines()
-            .any(|line| line == "- **Pipeline:** Chapter 13");
-        if !chapter13
-            && proverb_types::codes::CHAPTER13_ONLY
-                .iter()
-                .chain(proverb_elab::codes::CHAPTER13_ONLY)
-                .any(|code| code.to_string() == *page)
-        {
-            r.error(&at, "this diagnostic requires Chapter 13 examples");
         }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
@@ -597,39 +524,20 @@ fn check(root: &Path) -> bool {
                 };
                 codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
             };
-            let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
-            let mut all: Vec<proverb_syntax::Diagnostic> = resolved
-                .files
-                .iter()
-                .flat_map(|f| f.diags.iter().cloned())
-                .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
-                // a warning changes nothing an example shows: the warning
-                // pages give theirs as `cli` examples
-                .filter(|d| !d.code.is_warning())
-                .collect();
-            // These examples go through checking and elaboration when all
-            // earlier stages accepted the source.
-            if !chapter13
-                && ((300..400).contains(&number)
-                    || proverb_elab::codes::ALL
-                        .iter()
-                        .any(|code| code.to_string() == *page))
-                && all.is_empty()
-            {
-                let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
-                all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
-                if all.is_empty()
-                    && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
-                {
-                    all.push(d);
-                }
-            }
-            let all = if chapter13 && all.is_empty() {
-                chapter13_diagnostics(&resolved, &checked)
-            } else {
-                codes_of(&all)
+            let all = {
+                use proverb_testkit::litmus;
+                let mut errors: Vec<_> =
+                    if number >= 300 || matches!(number, 224 | 227 | 230 | 237 | 256 | 267) {
+                        litmus::report(code).all().map(|e| e.code.clone()).collect()
+                    } else {
+                        litmus::front_end(code)
+                            .into_iter()
+                            .map(|e| e.code)
+                            .collect()
+                    };
+                errors.sort();
+                errors.dedup();
+                errors
             };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
@@ -641,7 +549,7 @@ fn check(root: &Path) -> bool {
                     &at,
                     format!("its `reject` example is reported as {syntax:?}, not as {page} alone"),
                 ),
-                Some(_) if (100..400).contains(&number) && all != [page.as_str()] => r.error(
+                Some(_) if number >= 100 && all != [page.as_str()] => r.error(
                     &at,
                     format!("its `reject` example is reported as {all:?}, not as {page} alone"),
                 ),
@@ -659,7 +567,6 @@ fn check(root: &Path) -> bool {
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
         .chain(proverb_types::codes::CHAPTER13_ONLY)
-        .chain(proverb_elab::codes::CHAPTER13_ONLY)
         .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
@@ -667,6 +574,8 @@ fn check(root: &Path) -> bool {
                 proverb_syntax::Code(901),
                 proverb_syntax::Code(902),
                 proverb_syntax::Code(903),
+                proverb_c_headers::HEADER_UNAVAILABLE,
+                proverb_c_headers::HEADER_MISMATCH,
             ]
             .iter(),
         )
@@ -713,10 +622,17 @@ fn check(root: &Path) -> bool {
         r.error("spec/16-modules.md", e);
     }
 
+    // The decision register.
+    decisions::check(root, &mut r);
+
     // Design records.
     for path in repo::files(&root.join("design"), "md") {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
-        if name == "README.md" || name == "TRUST.md" || path.starts_with(root.join("design/rfcs")) {
+        if name == "README.md"
+            || name == "TRUST.md"
+            || path.starts_with(root.join("design/rfcs"))
+            || path.starts_with(root.join(decisions::DIR))
+        {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -1028,6 +944,8 @@ fn pr_check(
 
     let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
     rfc::pr_check(root, &changed, &at_base, &mut errors, &mut expectation);
+    decisions::pr_check(&changed, &mut errors);
+    syntax_fmt::pr_check(root, &merge_base, &changed, &mut errors);
 
     // Decided examples.
     for (status, path) in &changed {
@@ -1135,269 +1053,4 @@ fn pr_check(
         expectation.len()
     );
     errors.is_empty() && (expectation.is_empty() || allow_expectation_changes)
-}
-
-/// Run the core checker on one serialized program and print what it says.
-/// Succeeds if it accepts the program.
-fn check_core(file: &str) -> bool {
-    let text = match fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: {file}: {e}");
-            return false;
-        }
-    };
-    let prog: proverb_core::Program = match serde_json::from_str(&text) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("error: {file}: {e}");
-            return false;
-        }
-    };
-    let ours = proverb_core::check_program(&prog);
-    println!("compiler: {}", verdict(&ours));
-    ours.is_ok()
-}
-
-fn verdict(r: &Result<(), String>) -> String {
-    match r {
-        Ok(()) => "accept".to_string(),
-        Err(e) => format!("reject ({e})"),
-    }
-}
-
-/// Compare the compiler's core checker with the Lean checker: on the
-/// exported litmus programs, and on random programs if the Lean exporter
-/// has been built.
-fn diff_evidence(root: &Path, exporter: &Path, count: usize, kind: &str) -> bool {
-    let out = root.join(format!("compiler/target/fuzz-{kind}.jsonl"));
-    if !Command::new(exporter)
-        .current_dir(root.join("lean"))
-        .arg(kind)
-        .arg(count.to_string())
-        .arg(&out)
-        .status()
-        .is_ok_and(|s| s.success())
-    {
-        eprintln!("error: {kind} export failed");
-        return false;
-    }
-    let text = match fs::read_to_string(&out) {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return false;
-        }
-    };
-    let (mut total, mut accepted, mut bad) = (0, 0, 0);
-    for line in text.lines() {
-        let case = match proverb_core::FuzzCase::from_json(line) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("error: {kind}: {e}");
-                bad += 1;
-                continue;
-            }
-        };
-        total += 1;
-        let result = proverb_core::check_program(&case.program);
-        accepted += usize::from(result.is_ok());
-        if result.is_ok() != (case.verdict == "accept") {
-            bad += 1;
-            if bad <= 5 {
-                eprintln!(
-                    "{kind} disagreement at seed {}: Lean {}, Rust {}",
-                    case.seed,
-                    case.verdict,
-                    verdict(&result)
-                );
-            }
-        }
-    }
-    println!("{kind}: {total} compared, {accepted} accepted by the compiler, {bad} disagreements");
-    total == count && bad == 0
-}
-
-fn diff_core(root: &Path, fuzz: usize) -> bool {
-    let mut disagreements = 0usize;
-    let mut total = 0usize;
-    for path in repo::files(&root.join("litmus-core"), "json") {
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        let fixture = match proverb_core::Fixture::from_json(&text) {
-            Ok(f) => f,
-            Err(e) => {
-                eprintln!("error: {}: {e}", repo::rel(root, &path));
-                disagreements += 1;
-                continue;
-            }
-        };
-        total += 1;
-        let ours = proverb_core::check_program(&fixture.program);
-        let lean = fixture.lean.verdict == "accept";
-        if ours.is_ok() != lean || lean != (fixture.expect == "accept") {
-            disagreements += 1;
-            eprintln!(
-                "disagreement: {}\n  expected: {}\n  lean:     {} {}\n  compiler: {}",
-                repo::rel(root, &path),
-                fixture.expect,
-                fixture.lean.verdict,
-                fixture.lean.error.as_deref().unwrap_or(""),
-                verdict(&ours),
-            );
-        }
-    }
-    println!("litmus-core: {total} programs, {disagreements} disagreements");
-
-    let exporter = root.join("lean/.lake/build/bin/export");
-    if !exporter.is_file() {
-        println!(
-            "random programs: skipped; build the exporter with `cd lean && lake build export`"
-        );
-        return disagreements == 0;
-    }
-    let out = root.join("compiler/target/fuzz-core.jsonl");
-    let _ = fs::create_dir_all(out.parent().unwrap());
-    let status = Command::new(&exporter)
-        .current_dir(root.join("lean"))
-        .arg("fuzz")
-        .arg(fuzz.to_string())
-        .arg(&out)
-        .status();
-    if !status.is_ok_and(|s| s.success()) {
-        eprintln!("error: the exporter failed");
-        return false;
-    }
-    let text = fs::read_to_string(&out).unwrap_or_default();
-    let (mut n, mut accepted_n, mut bad) = (0usize, 0usize, 0usize);
-    for line in text.lines() {
-        let case = match proverb_core::FuzzCase::from_json(line) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("error: random program {n}: {e}");
-                bad += 1;
-                continue;
-            }
-        };
-        n += 1;
-        let ours = proverb_core::check_program(&case.program);
-        let lean = case.verdict == "accept";
-        if ours.is_ok() {
-            accepted_n += 1;
-        }
-        if ours.is_ok() != lean {
-            bad += 1;
-            if bad <= 5 {
-                eprintln!(
-                    "disagreement: random program with seed {}: lean {} {}, compiler {}",
-                    case.seed,
-                    case.verdict,
-                    case.error.as_deref().unwrap_or(""),
-                    verdict(&ours),
-                );
-            }
-        }
-    }
-    println!(
-        "random programs: {n} compared, {accepted_n} accepted by the compiler, {bad} disagreements"
-    );
-
-    let witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "witness");
-    let generic_witnesses = diff_evidence(root, &exporter, fuzz.min(1000), "generic-witness");
-    let certificates = diff_evidence(root, &exporter, fuzz.min(1000), "certificate");
-    let evidence = diff_evidence(root, &exporter, fuzz.min(1000), "evidence");
-    let members = diff_evidence(root, &exporter, fuzz.min(1000), "member-certificate");
-    let comparisons = diff_evidence(root, &exporter, fuzz.min(1000), "comparison-certificate");
-
-    let aggregate_models = diff_evidence(root, &exporter, fuzz.min(1000), "aggregate-model");
-    let enum_models = diff_evidence(root, &exporter, fuzz.min(1000), "enum-model");
-    let enum_matches = diff_evidence(root, &exporter, fuzz.min(1000), "enum-match");
-    let enum_loops = diff_evidence(root, &exporter, fuzz.min(1000), "enum-loop");
-    let signed_models = diff_evidence(root, &exporter, fuzz.min(1000), "signed-model");
-
-    // the proof search alone, where random programs ask it little
-    let out = root.join("compiler/target/fuzz-search.jsonl");
-    let status = Command::new(&exporter)
-        .current_dir(root.join("lean"))
-        .arg("search")
-        .arg(fuzz.to_string())
-        .arg(&out)
-        .status();
-    if !status.is_ok_and(|s| s.success()) {
-        eprintln!("error: the exporter failed");
-        return false;
-    }
-    let text = fs::read_to_string(&out).unwrap_or_default();
-    let (mut asked, mut proved, mut by_linear, mut differ) = (0usize, 0usize, 0usize, 0usize);
-    for line in text.lines() {
-        let case = match proverb_core::SearchCase::from_json(line) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("error: random question {asked}: {e}");
-                differ += 1;
-                continue;
-            }
-        };
-        asked += 1;
-        let ours = proverb_core::search::answer(&case.facts, &case.goal);
-        proved += usize::from(ours.0);
-        by_linear += usize::from(ours.1);
-        if ours != (case.proved, case.linear) {
-            differ += 1;
-            if differ <= 5 {
-                eprintln!(
-                    "disagreement: random question with seed {}: lean proved {} (linear {}), compiler proved {} (linear {})",
-                    case.seed, case.proved, case.linear, ours.0, ours.1,
-                );
-            }
-        }
-    }
-    println!(
-        "random questions: {asked} compared, {proved} proved by the compiler, {by_linear} by linear, {differ} disagreements"
-    );
-    disagreements == 0
-        && bad == 0
-        && differ == 0
-        && witnesses
-        && generic_witnesses
-        && certificates
-        && comparisons
-        && signed_models
-        && aggregate_models
-        && enum_models
-        && enum_matches
-        && enum_loops
-        && evidence
-        && members
-}
-
-#[cfg(all(test, unix))]
-mod exporter_tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn proof_exports_run_beside_the_pinned_lean_toolchain() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("proverb-export-{}-{nonce}", std::process::id()));
-        fs::create_dir_all(root.join("lean")).unwrap();
-        fs::create_dir_all(root.join("compiler/target")).unwrap();
-        fs::write(root.join("lean/lean-toolchain"), "pinned-test-toolchain").unwrap();
-        let exporter = root.join("lean/export");
-        fs::write(
-            &exporter,
-            "#!/bin/sh\ntest -f lean-toolchain || exit 23\n: > \"$3\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&exporter, fs::Permissions::from_mode(0o755)).unwrap();
-        let ok = diff_evidence(&root, &exporter, 0, "certificate");
-        fs::remove_dir_all(root).unwrap();
-        assert!(
-            ok,
-            "exporter could not find the project's pinned Lean toolchain"
-        );
-    }
 }

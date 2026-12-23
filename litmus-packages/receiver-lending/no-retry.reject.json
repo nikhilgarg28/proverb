@@ -1,0 +1,16 @@
+{
+  "question": "Does a missing argument cause fallback to the shared handle get method?",
+  "spec": [
+    "ops.receiver.lend"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "#[derive(Copy)]\nstruct Sample { n: u32 }\nimpl Sample { fn get(&self, flag: bool) -> Sample { Sample { n: self.n } } }\nfn test(x: Sample) -> Sample { x.get() }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "argument"
+  }
+}

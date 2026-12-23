@@ -3,6 +3,121 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-20
+
+### Explicit lending and iterator loop heads (RFC 0092)
+
+- Write `using` around shared and exclusive loans. The proposed implicit
+  receiver adjustment is withdrawn. Collection loops now require a
+  written iterator or conversion. Existing iterator places can still be
+  stepped in place (`ops.for.consume`, `ops.for.lend`, `ops.for.place`).
+
+## 2026-12-19
+
+### A rewrite takes its proof after `by` (RFC 0086, accepted, being built)
+
+- `rewrite t => u by p;` replaces `rewrite t => u using p;`, so `by`
+  always introduces a proof and `using` always enters a scope
+  (`logic.rewrite`, `logic.rewrite.by`, `syntax.stmt`). The proof has the
+  form of `e by p` (`ops.by`): a postfix proof, `_`, `compute` or
+  `linear`. A `by` after the right side is the rewrite's, even when the
+  right side ends in a `prove!`, a quantifier or a closure.
+- `rewrite .. using p;` is a syntax error, P0017 (a spelling Proverb no longer has), whose fix-it writes `by`.
+  There is no period in which both are accepted.
+
+### Equivalence laws as checked members, and `ExactEquiv` (RFC 0084, accepted, not yet built)
+
+- `PartialEquiv` gains `symm` and `trans`, and `Equiv` gains `refl`: logic
+  members whose bodies the kernel checks, replacing the check of a
+  relation's form and std's exemption from it (`gen.std.logical.laws`,
+  `gen.std.logical.refl`).
+- `std::logical::ExactEquiv: Equiv` states `a == b` gives `a === b`
+  (`gen.std.exact-equiv`), with the helper `exact(h)`; std implements it for
+  every exact std relation, never floats; derives write it
+  (`gen.derive.exact-equiv`).
+- Proof search reads these laws through six one-step rules
+  (`logic.hole.laws`), and a catch-all arm knows the earlier arms missed
+  (`logic.match.rest`).
+
+### A sequential machine model, Corps, and the Heap (RFC 0082, accepted, being built)
+
+- Memory is described by a machine model in a new `foundation` crate: layer 0
+  is raw byte blocks, layer 1 is typed memory with ghost records, proved once
+  in Proverb logic. A Corp owns blocks and proves each access against its own
+  books; std's `Heap` is an ordinary Corp whose cell permission is
+  `Grant<T, a, f>`, used only through `p.via(&g)` and `p.via_mut(&mut g)`.
+- Every assignment installs the new value and then drops the old one
+  (`mach.assign`).
+- The permission struct `Deed` is named `Share`; the rules that name it are
+  reworded, with their meaning unchanged.
+- The range permission for `Vec` (Q4) stays open. Phase 1 builds in the
+  order of the RFC's plan; until each step lands, the current chapters stay
+  in force.
+
+## 2026-12-18
+
+### Binding the success proof of `?` (RFC 0002)
+
+- A let names only the outermost operation's contract results.
+  `let x # known = f()?;` binds the continuing proof from `Try::branch`.
+  Bind `f()` separately to name its results too (`fn.contract.explicit`,
+  `ops.try.fact`).
+
+### Dependent tuples (RFC 0081, accepted, not yet built)
+
+- A tuple type may name its components and let later components mention
+  earlier ones, `(r: u32, @(a <= r))`, anywhere a type is written, under the
+  rules for a struct's dependent fields (`types.tuple.dependent`). Types
+  that differ only in names are the same; proof components leave the model;
+  mentioning a `mut` local or `&mut` parameter is rejected (P0268).
+- Grammar: a tuple type's components may be written `name: type`
+  (`syntax.type.tuple.dependent`).
+
+### Rules for the M1 owner decisions (RFC 0079, accepted)
+
+- A logical `if` takes a `bool`; a proposition is decided with `decide!`
+  (`logic.if`, `logic.decide`).
+- A runtime type parameter appears in a logical signature as `ModelOf<T>`
+  unless it is `Logical` (`logic.fn.model`).
+- A statement control cannot reach is an error (`ops.reachable`).
+- C type names are aliases in `std::ffi`; in an import block, `const` marks
+  a pointer to a const value (`trust.import.types`).
+- A borrowed pattern binding is read with ordinary place syntax.
+- A rewrite's sides are evaluated like the goal before they are compared
+  (`logic.rewrite.compare`).
+
+## 2026-12-16
+
+### Permissions as ordinary structs (RFC 0080, accepted, not yet built)
+
+- Permissions stop being a language category: a permission is a `Phantom`
+  struct with logical generic parameters for identity and logical fields
+  for state, sealed by private fields, linear by `!Discard`. Core loses its
+  permission context, steps, `take`/`put`, held entries, root types and the
+  `abort` operand. The rules change as the build lands; until then the
+  current chapters stay in force.
+- `needs`/`gives` take any `Fungible` type, whose coexisting values are
+  equal, whether or not it erases; entries become ordinary parameters and
+  results and are erased by type.
+
+## 2026-12-14
+
+### Try blocks and a lawful Try trait (RFC 0002)
+
+- `try { body }` is a local destination for `?`: its tail is wrapped with
+  the carrier's `Try::from_output`, an early `?` builds it with
+  `Try::from_residual`, and the carrier type comes from an annotation
+  (`ops.try.block`, `ops.try.target`). Operand and destination must have
+  the same residual type; nothing converts errors (`ops.try.residual`).
+- `std::ops::Try` declares `Output`, `Residual`, a logical `view` from the
+  carrier's model to the model of `Branch<Output, Residual>`, and
+  `branch`/`from_output`/`from_residual`, each checked against `view`
+  (`ops.try.trait`, `ops.try.laws`). Option breaks with `NoneResidual`,
+  Result with `ResultResidual<E>` (`ops.try.standard`).
+- A live linear value no longer forbids `?` outright: an exit must consume
+  or transfer what the scopes it leaves still own (`ops.try.linear`,
+  `ops.try.cleanup`, `ops.try.join`).
+
 ## 2026-12-13
 
 ### Arguments choose among the implementations of one trait (RFC 0073)

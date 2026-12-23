@@ -1,0 +1,4 @@
+//~ question: Do snapshots keep their source type and range in logical signatures (a program with `bad`) (variant 6)?
+//~ spec: types.logical.snapshot.int, logic.fn
+
+logic fn bad<T: Copy>(x: Snap<T>) -> T { x } //~ error[P0225]: `T` is a run-time type parameter in a logical signature

@@ -1,0 +1,903 @@
+{
+  "cold": {
+    "cases": 300,
+    "slots": 4,
+    "kernel": "6.18.64",
+    "cache": "empty memory",
+    "method": "All six orderings, new CLI process per trial. Wall time includes startup, compilation on misses, linking, promotion drain, output and teardown. Timing probes disabled.",
+    "workloads": {
+      "hot": {
+        "declared": 6,
+        "reached": 4,
+        "medians": {
+          "lazy": {
+            "wall_ms": 706.54,
+            "private_links": 1200.0,
+            "parent_links": 0.0,
+            "emissions": 4.0
+          },
+          "promote": {
+            "wall_ms": 337.51,
+            "private_links": 18.0,
+            "parent_links": 4.0,
+            "emissions": 4.0
+          },
+          "prelink": {
+            "wall_ms": 281.82,
+            "private_links": 0.0,
+            "parent_links": 6.0,
+            "emissions": 6.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 551.97,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 727.06,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 822.26,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 686.02,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 735.29,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 586.91,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 531.85,
+              "private_links": 18,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 224.77,
+              "private_links": 20,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 465.64,
+              "private_links": 17,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 268.92,
+              "private_links": 18,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 299.85,
+              "private_links": 18,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 375.18,
+              "private_links": 17,
+              "parent_links": 4,
+              "emissions": 4
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 533.59,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            },
+            {
+              "wall_ms": 239.72,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            },
+            {
+              "wall_ms": 464.37,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            },
+            {
+              "wall_ms": 241.28,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            },
+            {
+              "wall_ms": 322.37,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            },
+            {
+              "wall_ms": 224.73,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 6
+            }
+          ]
+        }
+      },
+      "sparse": {
+        "declared": 306,
+        "reached": 4,
+        "medians": {
+          "lazy": {
+            "wall_ms": 518.81,
+            "private_links": 1200.0,
+            "parent_links": 0.0,
+            "emissions": 4.0
+          },
+          "promote": {
+            "wall_ms": 223.81,
+            "private_links": 17.0,
+            "parent_links": 4.0,
+            "emissions": 4.0
+          },
+          "prelink": {
+            "wall_ms": 1250.74,
+            "private_links": 0.0,
+            "parent_links": 306.0,
+            "emissions": 306.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 841.59,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 353.7,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 370.25,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 651.16,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 737.99,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 386.46,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 4
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 374.84,
+              "private_links": 37,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 208.49,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 199.99,
+              "private_links": 17,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 224.04,
+              "private_links": 19,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 499.31,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 4
+            },
+            {
+              "wall_ms": 223.59,
+              "private_links": 17,
+              "parent_links": 4,
+              "emissions": 4
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 1004.16,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            },
+            {
+              "wall_ms": 1377.99,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            },
+            {
+              "wall_ms": 1123.48,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            },
+            {
+              "wall_ms": 1849.9,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            },
+            {
+              "wall_ms": 1735.84,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            },
+            {
+              "wall_ms": 886.58,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 306
+            }
+          ]
+        }
+      },
+      "distinct": {
+        "declared": 300,
+        "reached": 300,
+        "medians": {
+          "lazy": {
+            "wall_ms": 494.27,
+            "private_links": 300.0,
+            "parent_links": 0.0,
+            "emissions": 300.0
+          },
+          "promote": {
+            "wall_ms": 551.82,
+            "private_links": 300.0,
+            "parent_links": 300.0,
+            "emissions": 300.0
+          },
+          "prelink": {
+            "wall_ms": 926.45,
+            "private_links": 0.0,
+            "parent_links": 300.0,
+            "emissions": 300.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 464.44,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 464.69,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 690.47,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 397.47,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 883.67,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 523.85,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 300
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 774.26,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 498.94,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 579.16,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 524.48,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 814.63,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 522.21,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 300
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 1325.22,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 711.77,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 1414.91,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 752.89,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 1098.45,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            },
+            {
+              "wall_ms": 754.44,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 300
+            }
+          ]
+        }
+      }
+    }
+  },
+  "warm": {
+    "cases": 300,
+    "slots": 4,
+    "kernel": "6.18.64",
+    "cache": "populated disk",
+    "method": "All six orderings, new CLI process per trial. Wall time includes startup, compilation on misses, linking, promotion drain, output and teardown. Timing probes disabled.",
+    "workloads": {
+      "hot": {
+        "declared": 6,
+        "reached": 4,
+        "medians": {
+          "lazy": {
+            "wall_ms": 676.31,
+            "private_links": 1200.0,
+            "parent_links": 0.0,
+            "emissions": 0.0
+          },
+          "promote": {
+            "wall_ms": 343.12,
+            "private_links": 16.0,
+            "parent_links": 4.0,
+            "emissions": 0.0
+          },
+          "prelink": {
+            "wall_ms": 291.96,
+            "private_links": 0.0,
+            "parent_links": 6.0,
+            "emissions": 0.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 747.97,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 521.74,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 777.13,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 424.13,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 604.65,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 900.52,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 365.01,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 315.36,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 341.71,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 408.83,
+              "private_links": 27,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 344.52,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 321.01,
+              "private_links": 24,
+              "parent_links": 4,
+              "emissions": 0
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 378.4,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 290.45,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 265.68,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 181.64,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 293.47,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 336.4,
+              "private_links": 0,
+              "parent_links": 6,
+              "emissions": 0
+            }
+          ]
+        }
+      },
+      "sparse": {
+        "declared": 306,
+        "reached": 4,
+        "medians": {
+          "lazy": {
+            "wall_ms": 750.72,
+            "private_links": 1200.0,
+            "parent_links": 0.0,
+            "emissions": 0.0
+          },
+          "promote": {
+            "wall_ms": 385.36,
+            "private_links": 20.5,
+            "parent_links": 4.0,
+            "emissions": 0.0
+          },
+          "prelink": {
+            "wall_ms": 1023.43,
+            "private_links": 0.0,
+            "parent_links": 306.0,
+            "emissions": 0.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 766.53,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 722.23,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1025.65,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 714.86,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 983.59,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 734.91,
+              "private_links": 1200,
+              "parent_links": 0,
+              "emissions": 0
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 455.54,
+              "private_links": 21,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 310.07,
+              "private_links": 16,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 407.57,
+              "private_links": 18,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 349.62,
+              "private_links": 20,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 406.71,
+              "private_links": 22,
+              "parent_links": 4,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 364.0,
+              "private_links": 22,
+              "parent_links": 4,
+              "emissions": 0
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 1280.14,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1046.19,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 923.85,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1062.48,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 827.45,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1000.68,
+              "private_links": 0,
+              "parent_links": 306,
+              "emissions": 0
+            }
+          ]
+        }
+      },
+      "distinct": {
+        "declared": 300,
+        "reached": 300,
+        "medians": {
+          "lazy": {
+            "wall_ms": 560.28,
+            "private_links": 300.0,
+            "parent_links": 0.0,
+            "emissions": 0.0
+          },
+          "promote": {
+            "wall_ms": 959.28,
+            "private_links": 300.0,
+            "parent_links": 300.0,
+            "emissions": 0.0
+          },
+          "prelink": {
+            "wall_ms": 985.07,
+            "private_links": 0.0,
+            "parent_links": 300.0,
+            "emissions": 0.0
+          }
+        },
+        "trials": {
+          "lazy": [
+            {
+              "wall_ms": 659.19,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 569.98,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 613.37,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 514.6,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 522.88,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 550.58,
+              "private_links": 300,
+              "parent_links": 0,
+              "emissions": 0
+            }
+          ],
+          "promote": [
+            {
+              "wall_ms": 1037.58,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1030.58,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1016.22,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 806.8,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 834.5,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 902.33,
+              "private_links": 300,
+              "parent_links": 300,
+              "emissions": 0
+            }
+          ],
+          "prelink": [
+            {
+              "wall_ms": 958.95,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 853.62,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 970.83,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1094.62,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 999.3,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            },
+            {
+              "wall_ms": 1039.39,
+              "private_links": 0,
+              "parent_links": 300,
+              "emissions": 0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "images": {
+    "common_functions": 63,
+    "functions_per_template": 64,
+    "native_emissions": 71,
+    "stats": [
+      {
+        "sum_private_kib": 10452,
+        "sum_pss_kib": 19913,
+        "templates": 1
+      },
+      {
+        "sum_private_kib": 16344,
+        "sum_pss_kib": 31274,
+        "templates": 2
+      },
+      {
+        "sum_private_kib": 32876,
+        "sum_pss_kib": 50442,
+        "templates": 4
+      },
+      {
+        "sum_private_kib": 65404,
+        "sum_pss_kib": 84937,
+        "templates": 8
+      }
+    ]
+  },
+  "shared": {
+    "processes": 8,
+    "distinct_load_addresses": 8,
+    "results": [
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49
+    ],
+    "shared_text_kib_per_mapping": 4,
+    "private_text_kib_total": 0
+  }
+}

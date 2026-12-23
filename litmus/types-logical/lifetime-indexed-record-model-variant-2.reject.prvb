@@ -1,0 +1,26 @@
+//~ question: Does a runtime record with a lifetime index have a structural model (a program with `same`)?
+//~ spec: types.logical.model.structural, life.types
+
+
+        use std::lifetime::Lifetime;
+
+        struct Indexed<key: Lifetime> { data: u32 }
+
+        fn take<key: Lifetime>(value: Indexed<key>) -> (out: u32)
+            gives(@(model!(out) === 42))
+        {
+            if value.data == 0u32 { 42u32 } else { 42u32 }
+        }
+
+        fn same<key: Lifetime>(a: Indexed<key>, b: Indexed<key>) -> u32 { take(a) } fn main() -> u32 {
+            let n = 0u32;
+            using<key> n.lend() as reference {
+                let wrapped: Indexed<key> = Indexed { data: reference.get() };
+                let other = 1u32;
+         using<different> other.lend() as r {
+             let second: Indexed<different> = Indexed { data: r.get() };
+             same(wrapped, second) //~ error[P0200]: expected `Indexed<the scope's lifetime>`, found `Indexed<the scope's lifetime>`
+         }
+            }
+        }
+    

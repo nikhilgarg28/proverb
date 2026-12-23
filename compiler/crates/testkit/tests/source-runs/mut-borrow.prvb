@@ -1,3 +1,4 @@
+//~ exit 33
 // A local lent mutably to a function that writes it.
 fn set(x: &mut u32, v: u32) { x = v; }
 

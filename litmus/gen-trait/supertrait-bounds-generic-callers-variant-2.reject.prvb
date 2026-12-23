@@ -1,0 +1,7 @@
+//~ question: Are checked supertrait bounds available to generic callers (a program with `Device`, `raw`, `relay`)?
+//~ spec: gen.trait.super, core.check.generic
+
+use std::boards::{Raw, Read}; pub struct Device {} //~ error[P0103]: the module `std` has no module `boards` inside it
+        impl Raw for Device { fn raw(n: u32) -> u32 { n } }
+        impl Read for Device {} fn relay<T: Read>(n: u32) -> u32 { <T as Raw>::raw(n) }
+        fn main() -> u32 { relay<Device>(42) }

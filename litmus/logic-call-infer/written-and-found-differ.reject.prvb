@@ -1,0 +1,8 @@
+//~ question: Is a written generic argument that a proof argument contradicts an obligation at the call?
+//~ spec: logic.call.infer.agree
+//~ rfc: 0088
+
+use std::logical::exact;
+logic fn f(x: Nat, y: Nat, z: Nat, h: @(x == z)) -> @(x === y) {
+    exact<Nat, x, y>(h) //~ error[P0312]: z === y
+}

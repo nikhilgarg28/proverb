@@ -1,0 +1,4 @@
+//~ question: Is permission to open directional by module and receiver?
+//~ spec: logic.unfold.privacy, logic.unfold.scope
+
+struct S {} impl S { logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(S::identity(n) === n) { rewrite S::identity(n) => (n) by prove!(S::identity(n) === unfold!(S::identity(n))); _ } }

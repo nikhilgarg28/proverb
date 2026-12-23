@@ -1,0 +1,19 @@
+//~ question: Is a guarded arm's name used as a proof of its pattern alone rejected (`prove(b === true) by early`)?
+//~ spec: ops.match.named
+
+fn score(b: bool, first: bool) -> u32 {
+    match b {
+        early: true if first => { prove(b === true) by early; 8 }, //~ error[P0200]: the term does not have the expected logical type
+        matched: true => { prove(b === true) by matched; prove(first === false); 42 },
+        _ => { prove(b === false); 3 }
+    }
+}
+fn main() -> u32 {
+    let mut flag = false;
+    let r: u32 = match true {
+        true if { flag = true; false } => 1,
+        true if flag => score(true, false),
+        _ => 0
+    };
+    r
+}

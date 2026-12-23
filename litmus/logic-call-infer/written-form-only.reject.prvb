@@ -1,0 +1,10 @@
+//~ question: Is a proposition matched only as written, with no definition unfolded and no rewrite applied?
+//~ spec: logic.call.infer.proposition
+//~ rfc: 0088
+
+logic fn pos(n: Int) -> Prop { 0 < n }
+logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
+logic fn use_widen(x: Int, p: @(pos(x))) -> @(0 <= x) {
+    rewrite pos(x) => unfold!(pos(x));
+    widen(p) //~ error[P0281]: `a`
+}

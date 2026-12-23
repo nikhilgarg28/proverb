@@ -1,0 +1,9 @@
+//~ exit 0
+// Check the exact contract for arbitrary input and execute both sides of the surrogate gap.
+fn code(c: char) -> (r: u32) gives(@(r === c)) { c as u32 }
+
+fn main() -> u32 {
+    if code('\u{0}') == 0 && code('A') == 65 &&
+        code('\u{D7FF}') == 55295 && code('\u{E000}') == 57344 &&
+        code('\u{10FFFF}') == 1114111 { 0 } else { 1 }
+}

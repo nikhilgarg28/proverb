@@ -1,0 +1,4 @@
+//~ question: Is a late, unused proof still checked?
+//~ spec: logic.hole, core.sound.statement
+
+logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = x; let h: @(0 === 1) = _; rewrite same(x,y) => (x === y) by prove!(same(x,y) === unfold!(same(x,y))); y } //~ error[P0312]: no fact in scope proves what this needs

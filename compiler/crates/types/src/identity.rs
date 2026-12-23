@@ -11,9 +11,19 @@ use crate::ty::FastMap;
 use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, World};
 use proverb_syntax::Node;
-use proverb_syntax::identity::{head, is_declaration, ordinal, ordinals};
+use proverb_syntax::identity::{head, ordinal, ordinals};
 
 pub type Identity = [u8; 32];
+
+fn encode_mark(s: Identity) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(s.len() * 2);
+    for byte in s {
+        text.push(HEX[(byte >> 4) as usize] as char);
+        text.push(HEX[(byte & 15) as usize] as char);
+    }
+    text
+}
 
 /// The identity of every declaration of every file, by file and node.
 #[derive(Default, Clone)]
@@ -47,9 +57,8 @@ impl Identities {
     /// walked again.
     pub fn extend(&mut self, world: &World) {
         let from = self.files.len();
-        let mut files = Vec::with_capacity(world.files.len() - from);
-        let mut roots = Vec::with_capacity(world.files.len() - from);
-        let mut by_module: FastMap<(FileId, u32), Identity> = FastMap::default();
+        let mut unique = FastMap::default();
+        let mut scratch = Vec::new();
         for file in &world.files[from..] {
             let module = world.module(file.module);
             let package = &world.packages[module.package.0 as usize].name;
@@ -73,7 +82,7 @@ impl Identities {
             // one file (`mod.spec`): each is a file of its own, by its
             // kind. A block that is not loaded has no declarations, and is
             // told apart by where it is declared.
-            let id = FileId((from + files.len()) as u32);
+            let id = FileId(self.files.len() as u32);
             if let Some(block) = world.spec_blocks.get(&id) {
                 let kind: u8 = match block.kind {
                     proverb_resolve::organization::BlockKind::Spec => 1,
@@ -99,69 +108,51 @@ impl Identities {
                     counted.as_slice()
                 }
             };
-            let mut map = FastMap::default();
-            let mut top = FastMap::default();
-            walk(
-                file.parsed.tree.root(),
-                &file.text,
+            let mut builder = FileIndex {
+                file: id,
+                text: &file.text,
                 table,
-                &root,
-                &mut map,
-                Some((&module_root, &mut top)),
+                module_root,
+                unique: &mut unique,
+                scratch: &mut scratch,
+                map: FastMap::default(),
+            };
+            builder.walk(file.parsed.tree.root(), &root, true);
+            self.located.extend(
+                builder
+                    .map
+                    .iter()
+                    .map(|(&node, &identity)| (identity, (id, node))),
             );
-            by_module.extend(
-                top.into_iter()
-                    .map(|(node, identity)| ((id, node), identity)),
-            );
-            files.push(map);
-            roots.push(root);
+            self.files.push(builder.map);
+            self.file_at.insert(root, id);
+            self.roots.push(root);
         }
-        for (file, map) in files.iter().enumerate() {
-            for (&node, &identity) in map {
-                self.located
-                    .insert(identity, (FileId((from + file) as u32), node));
-            }
-        }
-        // the items not already here: the prefix's come first
+        // The prefix contains only complete modules. If two siblings
+        // have the same module identity, both keep their file identities.
+        self.by_module.extend(
+            unique
+                .into_iter()
+                .filter_map(|(identity, at)| Some((at?, identity))),
+        );
         let known = self.by_item.len();
+        self.items.reserve(world.items.len() - known);
+        self.by_item.reserve(world.items.len() - known);
         for (i, item) in world.items.iter().enumerate().skip(known) {
             self.items.insert((item.file, item.node), ItemId(i as u32));
+            self.by_item.push(self.of(item.file, item.node));
         }
-        for (i, root) in roots.iter().enumerate() {
-            self.file_at.insert(*root, FileId((from + i) as u32));
-        }
-        self.files.extend(files);
-        self.roots.extend(roots);
-        let by_item: Vec<Option<Identity>> = world.items[known..]
-            .iter()
-            .map(|item| {
-                self.files
-                    .get(item.file.0 as usize)?
-                    .get(&item.node)
-                    .copied()
-            })
-            .collect();
-        self.by_item.extend(by_item);
-        // two declarations of one module that would share an identity (the
-        // same head at the top of two of its files) keep their files'. A
-        // module is all in the prefix or all after it.
-        let mut count: FastMap<Identity, u32> = FastMap::default();
-        for identity in by_module.values() {
-            *count.entry(*identity).or_default() += 1;
-        }
-        by_module.retain(|_, identity| count[identity] == 1);
-        self.by_module.extend(by_module);
     }
 
     /// What tells apart declarations that share a written name, such as
-    /// two functions of one name in different blocks: the first 8 hex
-    /// digits of the declaration's identity, so the mark of one
-    /// declaration never changes when another is added (RFC 0056).
+    /// two functions of one name in different blocks. Marks are part of
+    /// semantic paths, including the symbols used by native code. Keep
+    /// the whole identity independent of the other declarations present.
     pub fn mark(&self, file: FileId, node: u32) -> String {
         let identity = self
             .of(file, node)
             .expect("every declaration has an identity");
-        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
+        encode_mark(identity)
     }
 
     /// The mark of a declaration written at the top of a file, by its
@@ -176,7 +167,7 @@ impl Identities {
                 .of(file, node)
                 .expect("every declaration has an identity"),
         };
-        identity[..4].iter().map(|b| format!("{b:02x}")).collect()
+        encode_mark(identity)
     }
 
     /// Where the declaration with this identity is now, if it exists.
@@ -199,6 +190,11 @@ impl Identities {
         self.items.get(&self.locate(identity)?).copied()
     }
 
+    /// The item declared at this syntax node in the current revision.
+    pub(crate) fn item_at(&self, file: FileId, node: u32) -> Option<ItemId> {
+        self.items.get(&(file, node)).copied()
+    }
+
     /// The identity of the declaration at `node` of `file`.
     pub fn of(&self, file: FileId, node: u32) -> Option<Identity> {
         self.files.get(file.0 as usize)?.get(&node).copied()
@@ -216,45 +212,105 @@ impl Identities {
     }
 }
 
-fn walk(
-    parent: Node<'_>,
-    text: &str,
-    table: &[(u32, u32)],
-    within: &Identity,
-    out: &mut FastMap<u32, Identity>,
-    mut module: Option<(&Identity, &mut FastMap<u32, Identity>)>,
-) {
-    for child in parent.children() {
-        if child.is_token() {
-            continue;
-        }
-        if is_declaration(child.kind()) {
-            let head = head(child, text);
-            let ordinal = ordinal(table, child.span().start);
-            let at = |within: &Identity| {
-                let mut hash = Hasher::new();
-                hash.update(within);
-                hash.update(&[child.kind() as u8]);
-                hash.update(&(head.len() as u64).to_le_bytes());
-                hash.update(head.as_bytes());
-                hash.update(&ordinal.to_le_bytes());
-                *hash.finalize().as_bytes()
-            };
-            let identity = at(within);
-            if let Some((root, top)) = &mut module {
-                top.insert(child.index(), at(root));
+struct FileIndex<'a> {
+    file: FileId,
+    text: &'a str,
+    table: &'a [(u32, u32)],
+    module_root: Identity,
+    unique: &'a mut FastMap<Identity, Option<(FileId, u32)>>,
+    scratch: &'a mut Vec<u8>,
+    map: FastMap<u32, Identity>,
+}
+
+impl FileIndex<'_> {
+    fn walk(&mut self, parent: Node<'_>, within: &Identity, top: bool) {
+        for child in parent.declarations() {
+            let head = head(child, self.text);
+            let ordinal = ordinal(self.table, child.span().start);
+            // The two keys have identical suffixes. Encode that suffix
+            // once and reuse the allocation across the whole traversal.
+            let bytes = &mut self.scratch;
+            bytes.clear();
+            bytes.extend_from_slice(within);
+            bytes.push(child.kind() as u8);
+            bytes.extend_from_slice(&(head.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(head.as_bytes());
+            bytes.extend_from_slice(&ordinal.to_le_bytes());
+            let identity = *blake3::hash(bytes).as_bytes();
+            if top {
+                bytes[..self.module_root.len()].copy_from_slice(&self.module_root);
+                self.unique
+                    .entry(*blake3::hash(bytes).as_bytes())
+                    .and_modify(|at| *at = None)
+                    .or_insert(Some((self.file, child.index())));
             }
-            out.insert(child.index(), identity);
-            walk(child, text, table, &identity, out, None);
-        } else {
-            walk(
-                child,
-                text,
-                table,
-                within,
-                out,
-                module.as_mut().map(|(r, t)| (*r, &mut **t)),
-            );
+            self.map.insert(child.index(), identity);
+            self.walk(child, &identity, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_siblings_keep_file_and_module_keys_and_nested_parent() {
+        use proverb_syntax::{Kind, configuration::select, parse};
+        let text = "#[cfg(false)] fn example() {} fn example() { fn inner() {} }";
+        let parsed = select(parse(text), text, &Default::default());
+        assert!(parsed.diags.is_empty());
+        let mut unique = FastMap::default();
+        let mut scratch = Vec::new();
+        let mut index = FileIndex {
+            file: FileId(3),
+            text,
+            table: parsed.ordinals.as_ref().unwrap(),
+            module_root: [5; 32],
+            unique: &mut unique,
+            scratch: &mut scratch,
+            map: FastMap::default(),
+        };
+        index.walk(parsed.tree.root(), &[4; 32], true);
+        let mut decls = parsed.tree.all().filter(|n| n.kind() == Kind::FnItem);
+        let outer = decls.next().unwrap().index();
+        let inner = decls.next().unwrap().index();
+        assert!(decls.next().is_none());
+        let key = |parent: Identity, name: &str, ordinal: u32| {
+            let mut hash = Hasher::new();
+            hash.update(&parent);
+            hash.update(&[Kind::FnItem as u8]);
+            hash.update(&(name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(&ordinal.to_le_bytes());
+            *hash.finalize().as_bytes()
+        };
+        let parent = key([4; 32], "example", 1);
+        assert_eq!(index.map[&outer], parent);
+        assert_eq!(index.map[&inner], key(parent, "inner", 0));
+        assert_eq!(unique.len(), 1);
+        assert_eq!(
+            unique[&key([5; 32], "example", 1)],
+            Some((FileId(3), outer))
+        );
+    }
+
+    #[test]
+    fn exported_marks_preserve_identity_beyond_a_common_prefix() {
+        // Both forms of mark become part of semantic names. A collision in
+        // their display prefix cannot merge two methods or nested functions.
+        let file = FileId(0);
+        let a = [7; 32];
+        let mut b = a;
+        b[31] = 8;
+        let mut ids = Identities::default();
+        ids.files.push([(1, a), (2, b)].into_iter().collect());
+        ids.by_module.insert((file, 1), b);
+        ids.by_module.insert((file, 2), a);
+        assert_ne!(ids.mark(file, 1), ids.mark(file, 2));
+        assert_ne!(ids.module_mark(file, 1), ids.module_mark(file, 2));
+        assert_eq!(ids.module_mark(file, 1), ids.mark(file, 2));
+        ids.by_module.clear();
+        assert_eq!(ids.module_mark(file, 1), ids.mark(file, 1));
     }
 }

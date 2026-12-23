@@ -1,0 +1,13 @@
+{
+  "question": "Are a NaN's payload bits kept through from_bits and to_bits?",
+  "spec": [
+    "ops.float.nan",
+    "ops.float.bits"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn boxed(tag: u64) -> (r: f64)\n    needs(@(tag < 2251799813685248))\n    gives(@(as_nat(snap!(r)) === 9221120237041090560 + tag))\n{ f64::from_bits(9221120237041090560 + tag) }\n"
+  }
+}

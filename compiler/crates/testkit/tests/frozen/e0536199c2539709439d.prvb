@@ -1,0 +1,3 @@
+logic fn first(n: Nat) -> Nat { n }
+logic fn second(n: Nat) -> Nat { first(n) }
+logic fn law(n: Nat) -> @(second(n) === n) { rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); _ }

@@ -1,0 +1,435 @@
+//! Map failed source obligations back to the syntax that introduced them.
+//! The driver and corpus tools supply their own source files and rendering.
+use crate::from_typed::{FnOrigins, SourceError};
+use proverb_core::chapter13::error::{Cause, CoreError, Rule};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, Tree};
+
+/// An error that may have no source site, e.g. a missing declaration.
+pub struct Failure {
+    pub code: u16,
+    pub message: String,
+    pub help: String,
+    /// What the compiler found out on the way, such as why a search for
+    /// a proof stopped.
+    pub notes: Vec<String>,
+}
+
+impl Failure {
+    pub fn new(code: u16, message: impl Into<String>, help: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            help: help.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    pub fn at(self, at: Node<'_>, text: &str) -> Diagnostic {
+        let failure = self;
+        let message = match (failure.code, at.kind()) {
+            (312, proverb_syntax::Kind::ProveExpr) => at
+                .child(proverb_syntax::Kind::ParenExpr)
+                .map(|goal| format!("cannot prove `{}`", goal.text(text)))
+                .unwrap_or(failure.message),
+            (312, proverb_syntax::Kind::CallExpr | proverb_syntax::Kind::MethodCall) => {
+                "cannot prove the condition required by this call".to_string()
+            }
+            _ => failure.message,
+        };
+        Self { message, ..failure }.render(at)
+    }
+
+    fn render(self, at: Node<'_>) -> Diagnostic {
+        let failure = self;
+        let mut d = Diagnostic::new(Code(failure.code), failure.message, at.span(), "here");
+        for note in failure.notes {
+            d = d.note(note);
+        }
+        d.help(failure.help)
+    }
+}
+
+fn source_error(error: &SourceError, at: Node<'_>, text: &str) -> Diagnostic {
+    let message = error.message.render(at.text(text));
+    Diagnostic::new(Code(error.code), message, at.span(), "here").help(error.help.clone())
+}
+
+pub fn elaboration(
+    stop: &crate::from_source::Stop,
+    resolved: &proverb_resolve::Resolved,
+) -> Result<(u32, Diagnostic), Failure> {
+    if let Some((error, node)) = &stop.diagnostic
+        && let Some(f) = resolved.world.files.get(error.file as usize)
+    {
+        return Ok((
+            error.file,
+            source_error(error, f.parsed.tree.node(node.0), &f.text),
+        ));
+    }
+    let failure = if stop.internal {
+        Failure::new(
+            crate::codes::COMPILER_BUG.0,
+            format!("the compiler broke one of its own rules: {}", stop.why),
+            crate::codes::COMPILER_BUG_HELP,
+        )
+    } else {
+        Failure::new(
+            crate::codes::NOT_YET.0,
+            stop.why.clone(),
+            crate::codes::NOT_YET_HELP,
+        )
+    };
+    match stop.at {
+        Some((file, node)) if let Some(f) = resolved.world.files.get(file as usize) => {
+            let at = f.parsed.tree.node(node.0);
+            let label = if stop.internal {
+                "while compiling this"
+            } else {
+                "not supported yet"
+            };
+            let d = Diagnostic::new(Code(failure.code), failure.message, at.span(), label)
+                .help(failure.help);
+            Ok((file, d))
+        }
+        _ => Err(failure),
+    }
+}
+
+pub fn rejection<'a>(
+    e: &CoreError,
+    origins: &[FnOrigins],
+    file: impl Fn(u32) -> Option<(&'a Tree, &'a str)>,
+) -> Result<(u32, Diagnostic), Failure> {
+    let mut failure = chapter13_failure(e);
+    if let Some(why) = &e.why {
+        failure.notes.push(why.to_string());
+    }
+    let decl = match &e.cause {
+        Some(Cause::ErasedCycle(caller)) => caller,
+        _ => &e.decl,
+    };
+    let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
+        for f in origins {
+            if let Some(contract) = &f.contract
+                && contract.name == *decl
+                && let Some((tree, text)) = file(f.file)
+            {
+                let give = match (&e.cause, e.path.as_slice()) {
+                    (Some(Cause::TraitGuarantee(i)), _) => Some(*i),
+                    (Some(Cause::BindingType), [n]) => {
+                        contract.statements.get(*n as usize).copied().flatten()
+                    }
+                    _ => None,
+                };
+                if let Some(node) = give.and_then(|i| contract.gives.get(i)) {
+                    failure.message = "the guarantee does not match the trait declaration".into();
+                    failure.help = "State the trait's guarantee or unfold the implementation's own logic member once.".into();
+                    return Ok((f.file, failure.at(tree.node(node.0), text)));
+                }
+                return Ok((f.file, failure.at(tree.node(f.decl.0), text)));
+            }
+        }
+        return Err(failure);
+    };
+    if let Some(Cause::NestedBinding(term)) = &e.cause
+        && let Some((error, node)) = f.failed_annotation(term)
+        && let Some((tree, text)) = file(error.file)
+    {
+        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+    }
+    if let Some(Cause::LogicalBinding(index)) = &e.cause
+        && let Some(node) = f.logical_bindings.get(*index)
+        && let Some((tree, text)) = file(f.file)
+    {
+        return Ok((f.file, failure.at(tree.node(node.0), text)));
+    }
+    if e.rule == Rule::SyntaxDecls
+        && let Some((error, node)) = f.rejected_proof()
+        && let Some((tree, text)) = file(error.file)
+    {
+        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+    }
+    let Some((tree, text)) = file(f.file) else {
+        return Err(failure);
+    };
+    if let Some(Cause::MissingBounds(id)) = &e.cause
+        && let Some(node) = f.origins.bounds.get(id)
+    {
+        let at = tree.node(node.0);
+        let access = at.text(text);
+        let d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("cannot prove that `{access}` is in bounds"),
+            at.span(),
+            "a bounds proof is needed here",
+        )
+        .help(failure.help);
+        return Ok((f.file, d));
+    }
+    // a written proof returned along the rewrites in force that does not
+    // prove the result: the return's failure, as without them
+    if let Some(Cause::Hole(id)) = &e.cause
+        && f.origins.returned.contains(id)
+    {
+        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
+    }
+    let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
+    let at = tree.node(node.0);
+    // The call producing the returned value may have no preconditions.
+    // The obligation here belongs to the enclosing function.
+    if matches!(e.cause, Some(Cause::ReturnGuarantee)) {
+        if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
+            failure
+                .notes
+                .insert(0, format!("the function promises `{}`", gives.text(text)));
+        }
+        // An empty block only returns. Otherwise the body as a whole
+        // establishes the final state, including writes before the exit.
+        let site = if at.kind() == Kind::Block && at.children().all(|n| n.is_token()) {
+            at.child(Kind::RBrace).unwrap_or(at)
+        } else {
+            at
+        };
+        return Ok((f.file, failure.render(site)));
+    }
+    // Other absurd statements can be generated, for example at the exit
+    // of a loop without breaks. Only blame a written empty proof match.
+    if e.rule == Rule::CheckAbsurd
+        && at.kind() == proverb_syntax::Kind::MatchExpr
+        && at.child(proverb_syntax::Kind::MatchArm).is_none()
+    {
+        failure = Failure::new(
+            proverb_types::codes::MISMATCH.0,
+            "a match with no arms on a proof requires a proof of `False`",
+            "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
+        );
+    }
+    Ok((f.file, failure.at(at, text)))
+}
+
+/// Source diagnostics for failed premises of the checked program. A
+/// different premise of the same rule can still be a compiler error.
+/// A proof a path carries to a join or a return that does not prove what
+/// is due there.
+const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
+const JOIN_PROOF_HELP: &str =
+    "After changing a value, update the proof about it on every path before continuing.";
+
+fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
+    match e.cause.clone() {
+        Some(Cause::UnavailableCopy) => Failure::new(
+            303,
+            "this value is read before it is assigned on every path",
+            "Give it a value on every path that reaches this read.",
+        ),
+        Some(Cause::UnavailableMove) => Failure::new(
+            310,
+            "this value is no longer available on every path",
+            "Use the value before moving it, borrow it instead, or replace it before this use.",
+        ),
+        Some(Cause::PartlyMoved) => Failure::new(
+            304,
+            "this value is missing a field that was moved out",
+            "Replace the missing field before using the whole value, or use the remaining fields separately.",
+        ),
+        Some(Cause::InconsistentMove) => Failure::new(
+            305,
+            "the paths reaching this point disagree about which values have been moved",
+            "Move the same values on every path, or replace them before the paths meet.",
+        ),
+        Some(Cause::IncompleteReturn) => Failure::new(
+            306,
+            "a mutable argument is missing a value when this function returns",
+            "Replace the moved value on every path before returning to the caller.",
+        ),
+        Some(Cause::MoveFromShared) => Failure::new(
+            crate::codes::MOVED_FROM_SHARED.0,
+            "a value cannot be moved through a shared borrow",
+            "Borrow the value, or pass it by value if the caller can give it up.",
+        ),
+        Some(Cause::AliasIncomplete) => Failure::new(
+            309,
+            "the borrowed place is missing a value when the alias ends",
+            "Replace the moved value before leaving this block, including on early exits.",
+        ),
+        Some(Cause::NoDrop) => Failure::new(
+            311,
+            "this value cannot be discarded",
+            "Consume or return the value on every path.",
+        ),
+        Some(Cause::LocalRoot) => Failure::new(
+            315,
+            "the returned place is local to this function",
+            "Return a place rooted in a borrowed parameter that outlives the call.",
+        ),
+        Some(Cause::DependentField) => Failure::new(
+            313,
+            "another field depends on the field returned for exclusive access",
+            "Return shared access, or update the dependent fields together.",
+        ),
+        Some(Cause::OverlappingResults) => Failure::new(
+            307,
+            "an exclusive result overlaps another returned place",
+            "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::ArithmeticProof {
+            op,
+            width,
+            signed,
+            size,
+        }) => {
+            let Some(requirement) =
+                crate::from_typed::arithmetic_requirement(op, signed, (!size).then_some(width))
+            else {
+                return compiler_bug(e);
+            };
+            Failure::new(
+                312,
+                if e.rule == Rule::ElabHole {
+                    format!("cannot prove `{requirement}`")
+                } else {
+                    format!("this term does not prove `{requirement}`")
+                },
+                "Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.",
+            )
+        }
+        Some(Cause::MissingBounds(_)) => Failure::new(
+            312,
+            "a bounds proof is missing in this function",
+            "Establish the bounds before this point or supply their proof with `by`.",
+        ),
+        Some(Cause::ReturnGuarantee) => Failure::new(
+            312,
+            "cannot prove the function's guarantee at this return",
+            "Prove the guarantee before returning or supply its proof at the return.",
+        ),
+        Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
+        Some(Cause::IndexProof) => Failure::new(
+            312,
+            "this term does not prove the index is in bounds",
+            "For `xs[i]`, pass a proof of `i < xs.len()` at this access.",
+        ),
+        Some(Cause::RangeProof) => Failure::new(
+            312,
+            "this term does not prove the range is in bounds",
+            "For `xs[a..b]`, prove `a <= b && b <= xs.len()`. For `xs[a..=b]`, prove `a <= b + 1 && b < xs.len()`.",
+        ),
+        Some(Cause::FieldIndex(info)) => {
+            let proverb_core::chapter13::error::FieldIndex {
+                field,
+                permission,
+                index,
+            } = *info;
+            let part = match (permission.as_str(), index) {
+                // `Share<C, at, stake>`: its type argument, then its indices
+                ("Share", 1) => "asset".to_owned(),
+                ("Share", 2) => "stake".to_owned(),
+                _ => format!("index {}", index + 1),
+            };
+            Failure::new(
+                312,
+                format!("the {part} of `{field}` does not match the record"),
+                "Supply a permission indexed by the values stored in this record.",
+            )
+        }
+        Some(Cause::ErasedCycle(_)) => Failure::new(
+            200,
+            "this helper can reach a cycle of permission calls",
+            "Break the cycle. For a trait call, check both the default body and its overrides.",
+        ),
+        Some(Cause::RecordIndices) => Failure::new(
+            200,
+            "the logical indices of this record do not match the required type",
+            "Check the index arguments on the record, the binding and the function signature.",
+        ),
+        Some(Cause::PermissionType) => Failure::new(
+            200,
+            "the permission does not have the required type",
+            "Check that the permission and all its indices match the required permission.",
+        ),
+        Some(Cause::NestedBinding(_)) => compiler_bug(e),
+        // a written proof met along the rewrites in force that does not
+        // prove what is due is the same mismatch as without them
+        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
+        Some(Cause::Hole(_)) => Failure::new(
+            312,
+            "no fact in scope proves what this needs",
+            "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+        ),
+        Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
+        Some(Cause::TraitSignature | Cause::TraitGuarantee(_)) => Failure::new(
+            200,
+            "this method's `needs` and `gives` are not the contract its trait declares",
+            "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
+        ),
+        None => match e.rule {
+            Rule::ElabHole => Failure::new(
+                312,
+                "no fact in scope proves what this needs",
+                "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+            ),
+            Rule::CheckHold | Rule::CheckApart => Failure::new(
+                307,
+                format!("conflicting borrows: {}", e.detail),
+                "Use the alias, or end its block before accessing an overlapping place.",
+            ),
+            _ => compiler_bug(e),
+        },
+    }
+}
+
+/// The checker rejected what the compiler produced from an accepted
+/// source program without a source-level reason: the compiler's fault
+/// (`design/diagnostics.md`). Name the broken rule for the report.
+fn compiler_bug(e: &CoreError) -> Failure {
+    Failure::new(
+        crate::codes::COMPILER_BUG.0,
+        format!(
+            "the compiler produced a program its own checker rejects (rule `{}`: {})",
+            e.rule.id(),
+            e.detail
+        ),
+        crate::codes::COMPILER_BUG_HELP,
+    )
+}
+
+pub fn growth(
+    growth: proverb_core::generics::chapter13::Growth<'_>,
+    origins: &[FnOrigins],
+    resolved: &proverb_resolve::Resolved,
+) -> Result<(u32, Diagnostic), Failure> {
+    let message = format!(
+        "recursive calls can grow the type argument for `{}` without bound",
+        growth.parameter
+    );
+    let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
+    if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
+        let node = origin.origins.value_at(&growth.path).unwrap_or(origin.decl);
+        let span = resolved.world.files[origin.file as usize]
+            .parsed
+            .tree
+            .node(node.0)
+            .span();
+        let d = Diagnostic::new(
+            crate::codes::GROWING_RECURSION,
+            message,
+            span,
+            "this call grows the type on a recursive path",
+        )
+        .help(help);
+        return Ok((origin.file, d));
+    }
+    Err(Failure::new(
+        crate::codes::GROWING_RECURSION.0,
+        message,
+        help,
+    ))
+}

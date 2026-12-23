@@ -3,8 +3,9 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 33,
-  "node": 42,
+  "file": 26,
+  "module": "call_projections",
+  "node": 56,
   "tys": [
     {
       "int": "u32"
@@ -13,6 +14,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -27,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "call_projections"
     }
   }
 }
@@ -35,10 +38,12 @@
   "path": 0,
   "paths": [
     "call_projections::Step",
+    "std::perm::Fungible",
     "call_projections::Step::step"
   ],
-  "file": 33,
-  "node": 1,
+  "file": 26,
+  "module": "call_projections",
+  "node": 9,
   "tys": [],
   "terms": [],
   "kind": {
@@ -51,8 +56,22 @@
       "members": [
         [
           "step",
-          1
+          2
         ]
+      ],
+      "assoc_decls": [
+        {
+          "name": "Needs",
+          "indices": [],
+          "copy": false,
+          "maybe_linear": false,
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ]
+        }
       ]
     }
   }
@@ -60,13 +79,14 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec",
+    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#59eae8ec::step"
+    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step"
   ],
-  "file": 33,
-  "node": 57,
+  "file": 26,
+  "module": "call_projections",
+  "node": 71,
   "tys": [
     {
       "adt": {
@@ -109,8 +129,9 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 33,
-  "node": 12,
+  "file": 26,
+  "module": "call_projections",
+  "node": 26,
   "tys": [
     {
       "param": "Self"
@@ -175,13 +196,13 @@
           "name": "self",
           "ty": 0,
           "mutable": false,
-          "node": 20
+          "node": 34
         },
         {
           "name": "_",
           "ty": 2,
           "mutable": false,
-          "node": 30
+          "node": 44
         }
       ],
       "body": null
@@ -191,11 +212,12 @@
 {
   "path": 0,
   "paths": [
-    "call_projections::impl#59eae8ec::step",
+    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a::step",
     "call_projections::Counter"
   ],
-  "file": 33,
-  "node": 76,
+  "file": 26,
+  "module": "call_projections",
+  "node": 90,
   "tys": [
     {
       "adt": {
@@ -245,21 +267,21 @@
           "name": "self",
           "ty": 0,
           "mutable": false,
-          "node": 84
+          "node": 98
         },
         {
           "name": "_",
           "ty": 2,
           "mutable": false,
-          "node": 94
+          "node": 108
         }
       ],
       "body": {
-        "node": 101,
+        "node": 115,
         "ty": 1,
         "stmts": [],
         "tail": {
-          "node": 104,
+          "node": 118,
           "ty": 1,
           "role": "runtime",
           "kind": {
@@ -278,10 +300,11 @@
     "call_projections::twice",
     "call_projections::Counter",
     "call_projections::Step::step",
-    "call_projections::impl#59eae8ec"
+    "call_projections::impl#59eae8ec959ae36af01b5dba7ee47c97ed1ba80ce2875597c7a751f13db09c8a"
   ],
-  "file": 33,
-  "node": 108,
+  "file": 26,
+  "module": "call_projections",
+  "node": 122,
   "tys": [
     {
       "adt": {
@@ -324,29 +347,29 @@
           "name": "c",
           "ty": 0,
           "mutable": false,
-          "node": 116
+          "node": 130
         },
         {
           "name": "a",
           "ty": 1,
           "mutable": false,
-          "node": 135
+          "node": 149
         },
         {
           "name": "b",
           "ty": 1,
           "mutable": false,
-          "node": 150
+          "node": 164
         }
       ],
       "body": {
-        "node": 130,
+        "node": 144,
         "ty": 1,
         "stmts": [
           {
             "let": {
               "pat": {
-                "node": 134,
+                "node": 148,
                 "ty": 1,
                 "kind": {
                   "bind": {
@@ -357,7 +380,7 @@
                 }
               },
               "init": {
-                "node": 137,
+                "node": 151,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
@@ -380,14 +403,14 @@
                     },
                     "args": [
                       {
-                        "node": 138,
+                        "node": 152,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "borrow": {
                             "mode": "mut",
                             "place": {
-                              "node": 138,
+                              "node": 152,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
@@ -415,7 +438,7 @@
           {
             "let": {
               "pat": {
-                "node": 149,
+                "node": 163,
                 "ty": 1,
                 "kind": {
                   "bind": {
@@ -426,7 +449,7 @@
                 }
               },
               "init": {
-                "node": 152,
+                "node": 166,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
@@ -449,14 +472,14 @@
                     },
                     "args": [
                       {
-                        "node": 161,
+                        "node": 175,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "borrow": {
                             "mode": "mut",
                             "place": {
-                              "node": 164,
+                              "node": 178,
                               "ty": 0,
                               "role": "runtime",
                               "kind": {
@@ -483,14 +506,14 @@
           }
         ],
         "tail": {
-          "node": 170,
+          "node": 184,
           "ty": 1,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "copy",
               "place": {
-                "node": 170,
+                "node": 184,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {

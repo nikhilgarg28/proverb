@@ -1,0 +1,4 @@
+//~ question: Do model forms respect place identity and scope (a program with `bad`)?
+//~ spec: types.logical.model, logic.version
+
+logic fn bad(n:Nat)->@(model!(n+1) === n+1) { _ } //~ error[P0220]: `model!` captures a place

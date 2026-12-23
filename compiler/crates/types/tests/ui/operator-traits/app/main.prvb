@@ -1,0 +1,47 @@
+// An operator on a value of a generic type calls its operator trait's
+// member, found through the bounds in scope (`ops.trait`).
+use std::ops::{Add, AddAssign, Neg, Not, Shl};
+
+fn twice<T: Add<T, Output = T> + Copy>(x: T) -> T
+    needs(h: @(<T as Add<T>>::add_ok(x, x)))
+{
+    x + x
+}
+
+// the result is the member's: the bound's `Output`
+fn sum<T: Add<T, Output = u8> + Copy>(x: T) -> u8
+    needs(h: @(<T as Add<T>>::add_ok(x, x)))
+{
+    x + x
+}
+
+fn negate<T: Neg<Output = T>>(x: T) -> T needs(h: @(<T as Neg>::neg_ok(x))) { -x }
+
+fn flip<T: Not<Output = T>>(x: T) -> T needs(h: @(<T as Not>::not_ok(x))) { !x }
+
+fn shift<T: Shl<u32, Output = T>>(x: T) -> T needs(h: @(<T as Shl<u32>>::shl_ok(x, 1))) { x << 1u32 }
+
+fn bump<T: AddAssign<T> + Copy>(x: &mut T, y: T)
+    needs(h: @(<T as AddAssign<T>>::add_assign_ok(x, y)))
+{
+    x += y;
+}
+
+// no bound supplies the operator
+fn unbounded<T: Copy>(x: T) -> T { x + x }
+
+fn unbounded_assign<T: Copy>(x: &mut T, y: T) { x += y; }
+
+// `by` gives the proof of a built-in operation only
+fn proved<T: Add<T, Output = T> + Copy>(x: T, h: @(<T as Add<T>>::add_ok(x, x))) -> T {
+    (x + x) by h
+}
+
+fn main() {}
+
+// The operand, not declaration order or the expected output, selects Add.
+fn narrow<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T) -> u32 { x + 1u32 }
+fn wide<T: Add<u64, Output = u64> + Add<u32, Output = u32>>(x: T, y: u64) -> u64 { x + y }
+fn both<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + 1 }
+fn miss<T: Add<u32, Output = u32> + Add<u64, Output = u64>>(x: T) -> u32 { x + true }
+fn inc<T: AddAssign<u32> + AddAssign<u64>>(x: &mut T) { x += 1u64; }

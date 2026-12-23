@@ -190,7 +190,7 @@ A permission entry works as a function's: each exit passes one of that
 type, found or explicit, and the code after binds it.
 
 ```
-let _ # (d) = loop gives(d: Deed<C>(a, s)) {
+let _ # (d) = loop gives(d: Share<C>(a, s)) {
     ..
     if done { break # {d: whole}; }       // the permission this exit has
 };
@@ -208,9 +208,7 @@ loop {
 
 `it` stays in scope; the loop holds it exclusively while it runs, and
 kept bindings and the loop's `gives` may mention it, so a fact about the
-loop's position is stated over `it`'s model. `ops.for.lend` applies to
-`for x in &mut p` only when the type of `p` does not implement
-`Iterator`. What each step knows is what `next`'s contract gives:
+loop's position is stated over `it`'s model. A non-iterator place is invalid here (`ops.for.lend`). What each step knows is what `next`'s contract gives:
 `Iterator::step(it₀, Some(x), it)` in the body and
 `Iterator::step(it₀, None, it)` at the exit when the iteration ends
 (`gen.std.iter`), `it₀` being `it` at the call.

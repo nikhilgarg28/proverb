@@ -1,0 +1,4 @@
+//~ question: Do explicit models use the resolved place and current version?
+//~ spec: types.logical.model, logic.version
+
+logic fn model(x: Nat) -> Nat { x + 1 } logic fn check(x: Nat) -> @(model(x + 1) === x + 2) { rewrite model(x + 1) => (x + 2) by prove!(model(x + 1) === unfold!(model(x + 1))); _ }

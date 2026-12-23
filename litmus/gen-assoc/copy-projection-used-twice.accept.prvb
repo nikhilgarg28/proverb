@@ -1,0 +1,23 @@
+//~ question: Is a projection of an associated type declared Copy itself Copy in a generic body?
+//~ spec: gen.assoc.copy, core.check.trait
+//~ rfc: 0079
+
+trait Mint {
+    type Out: Copy;
+    fn make(&self) -> Out;
+}
+
+struct Booth { next: u32 }
+
+impl Mint for Booth {
+    type Out = u32;
+    fn make(&self) -> u32 { self.next }
+}
+
+fn twice<M: Mint>(m: &M) -> (M::Out, M::Out) { let o = m.make(); (o, o) }
+
+fn main() -> u32 {
+    let b = Booth { next: 42 };
+    let (x, _) = twice(&b);
+    x
+}

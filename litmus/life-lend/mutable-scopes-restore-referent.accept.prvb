@@ -1,0 +1,35 @@
+//~ question: Do mutable lending scopes restore the referent, and does freezing keep its key?
+//~ spec: life.lend, life.lend.final
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime, RefMut};
+
+        fn replace<k: Lifetime, T: Copy>(r: &mut RefMut<k, T>, value: T)
+            needs(&Alive<k>)
+        {
+            let view = &mut r.deref_mut();
+            view = value;
+        }
+
+        fn write_through<T: Copy>(x: &mut T, value: T) -> T {
+            using x.lend_mut() as mut r {
+                replace(&mut r, value);
+                let shared = r.freeze();
+                return shared.get();
+            }
+        }
+
+        fn main() -> u32 {
+            let mut x = 5u32;
+            loop {
+                using x.lend_mut() as mut y {
+                    y.deref_mut() = 1u32;
+                    y.deref_mut() = 2u32;
+                    break;
+                }
+            }
+            let seen = write_through(&mut x, 40u32);
+            if x == seen { x + 2u32 } else { 0u32 }
+        }
+    

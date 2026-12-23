@@ -1,0 +1,4 @@
+//~ question: Do implications and branch facts produce checked proofs (a program with `different`)?
+//~ spec: logic.facts.flow, logic.prop.forms
+
+use std::logical::False; logic fn different(a: bool,b: bool,t: @(a === true),f: @(b === false)) -> @False { _ } //~ error[P0312]: no fact in scope proves what this needs

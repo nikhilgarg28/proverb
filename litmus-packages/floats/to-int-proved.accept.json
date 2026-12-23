@@ -1,0 +1,12 @@
+{
+  "question": "Does `as` convert a float to an integer when it is known to be integral and fit?",
+  "spec": [
+    "ops.float.convert"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn three() -> i32 { 3.0f64 as i32 }\n"
+  }
+}

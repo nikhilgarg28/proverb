@@ -1,0 +1,51 @@
+//~ question: May the module that implements a Corp bind a C allocator that gives that Corp's Shares, although `Share` is declared in `foundation`?
+//~ spec: env.birth
+//~ rfc: 0082
+
+use foundation::{Corp, Mem, Owned, Share, corp_asset};
+
+// This file is the module that implements `Corp` for `Pool`, so it may
+// issue `Pool`'s Shares from a C declaration.
+pub struct Pool { _seal: () }
+
+impl Corp for Pool {
+    type Stake = Owned;
+    logic fn books(m: Snap<Mem<Self>>, x: Owned) -> Prop { Owned::covers(m, x) }
+    logic fn born(a: Addr, n: Nat, al: Nat) -> Owned { Owned::range(a, n) }
+    logic fn books_empty() -> @(Self::books(Mem::empty(), Owned::empty())) { Owned::covers_empty() }
+    logic fn books_valid(m: Snap<Mem<Self>>, x: Owned) -> @(Self::books(m, x) ==> Owned::valid(x))
+    { Owned::covers_valid(m, x) }
+    logic fn books_drop(m: Snap<Mem<Self>>, x: Owned, y: Owned)
+        -> @(Self::books(m, Owned::join(x, y)) ==> Self::books(m, x))
+    { Owned::covers_drop(m, x, y) }
+    logic fn born_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, x) && m.fresh(a, n, al)
+             ==> Self::books(m.birth(a, n, al), Owned::join(x, Self::born(a, n, al))))
+    { Owned::covers_birth(m, x, a, n, al) }
+    logic fn retire_ok(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> Self::books(m.retire(a), x))
+    { Owned::covers_retire(m, x, a, n, al) }
+    logic fn born_live(m: Snap<Mem<Self>>, x: Owned, a: Addr, n: Nat, al: Nat)
+        -> @(Self::books(m, Owned::join(x, Self::born(a, n, al))) ==> m.live(a))
+    { Owned::covers_live(m, x, a, n, al) }
+}
+
+#[derive(Phantom, !Discard)]
+pub struct Chunk<a: Addr> {
+    c: Asset<Owned>, ct: @(c === corp_asset<Pool>()),
+    s: Owned,        st: @(s === Owned::range(a, 64)),
+    share: Share<Owned, c, s>,
+}
+
+use "pool.h" {
+    trusted "pool_get: 64 bytes from the C pool, born into Pool"
+    fn pool_get() -> (a: Addr, p: Ptr<u8>, k: Chunk<a>) gives(@(p.addr === a));
+    trusted "pool_put: returns a chunk with its whole stake, retiring it"
+    fn pool_put<a: Addr>(p: Ptr<u8>, k: Chunk<a>) needs(@(p.addr === a));
+}
+
+pub fn cycle() -> u32 {
+    let (a, p, k) = pool_get();
+    pool_put(p, k);
+    0
+}

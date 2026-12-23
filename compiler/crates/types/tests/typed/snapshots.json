@@ -3,7 +3,8 @@
   "paths": [
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "snapshots",
   "node": 9,
   "tys": [
     {
@@ -13,6 +14,7 @@
   "terms": [],
   "kind": {
     "struct": {
+      "c_abi": false,
       "type_params": [],
       "indices": [],
       "fields": [
@@ -27,7 +29,8 @@
       "copy": false,
       "linear": false,
       "drops": false,
-      "drop": null
+      "drop": null,
+      "sealed": "snapshots"
     }
   }
 }
@@ -37,7 +40,8 @@
     "snapshots::same",
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "snapshots",
   "node": 21,
   "tys": [
     {
@@ -149,7 +153,8 @@
     "snapshots::keep",
     "snapshots::P"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "snapshots",
   "node": 72,
   "tys": [
     {
@@ -224,7 +229,8 @@
   "paths": [
     "snapshots::never"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "snapshots",
   "node": 109,
   "tys": [
     "prop"
@@ -269,7 +275,8 @@
   "paths": [
     "snapshots::main"
   ],
-  "file": 33,
+  "file": 26,
+  "module": "snapshots",
   "node": 128,
   "tys": [
     {

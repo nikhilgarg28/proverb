@@ -1,0 +1,11 @@
+//~ question: Do sparse unit arguments use the selected declaration's labels?
+//~ spec: fn.contract.unit, fn.contract.explicit.named
+//~ rfc: 0080
+
+
+        fn pass() -> u32 needs(value: (), read: &(), left: &mut (), right: &mut ()) { 42 }
+        fn main() -> u32 {
+            let mut actual = ();
+            pass() # {right: &mut actual, value: ()}
+        }
+    

@@ -1,0 +1,17 @@
+//~ question: Do steps borrow the same `Alive` with no runtime call?
+//~ spec: life.alive-explicit, perm.deed
+//~ rfc: 0080
+
+
+        use std::lifetime::{Alive, Lifetime};
+        #[attr(Erase)] fn observe<k: Lifetime>() needs(&Alive<k>) {}
+        #[attr(Erase)] fn forward<k: Lifetime>() needs(&Alive<k>) { observe<k>(); }
+
+        fn main() -> u32 {
+            let x = 42u32;
+            using<k> x.lend() as r {
+                forward<k>();
+                r.get()
+            }
+        }
+    

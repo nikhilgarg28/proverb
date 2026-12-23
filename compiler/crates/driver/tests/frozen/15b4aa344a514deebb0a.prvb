@@ -1,0 +1,12 @@
+
+        trait Read { fn into_u32(self) -> u32; }
+        impl Read for u32 { fn into_u32(self) -> u32 { self } }
+        trait Factory { type Out: Read; fn make() -> <Self as Factory>::Out; }
+        struct Number { }
+        impl Factory for Number { type Out = u32; fn make() -> u32 { 42 } }
+        fn create<T: Factory>() -> u32 {
+            let value = <T as Factory>::make();
+            value.into_u32()
+        }
+        fn main() -> u32 { create<Number>() }
+    

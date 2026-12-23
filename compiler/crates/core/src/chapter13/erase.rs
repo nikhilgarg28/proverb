@@ -5,7 +5,7 @@
 
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
-use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
+use super::{Arg, Callee, FnResult, FnSig, Operand, Place, RVal, Stmt};
 use proverb_store::terms::Store;
 
 macro_rules! need {
@@ -38,14 +38,7 @@ fn arg_ok(a: &Arg) -> bool {
     match a {
         Arg::Val { o } => operand_ok(o),
         Arg::Shr { p } | Arg::Mut { p } => place_ok(p),
-        Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
-    }
-}
-
-fn larg_ok(a: &LArg) -> bool {
-    match a {
-        LArg::Place { p, .. } => place_ok(p),
-        _ => true,
+        Arg::Group { ps, .. } | Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().all(place_ok),
     }
 }
 
@@ -59,10 +52,10 @@ fn no_static(b: bool) -> Chk<()> {
 }
 
 /// `ErasedSig`.
-pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
+pub fn erased_sig(k: &Kernel<'_>, st: &mut Store, fs: &FnSig) -> Chk<()> {
     for q in &fs.params {
         need!(
-            k.erasable(&q.1.1),
+            k.erasable(st, &q.1.1),
             Rule::FnEraseSignature,
             "the parameter {} has a runtime type",
             q.0
@@ -75,28 +68,12 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
         ));
     };
     need!(
-        k.erasable(ty),
+        k.erasable(st, ty),
         Rule::FnEraseSignature,
         "the result has a runtime type"
     );
-    for q in &fs.needs {
-        need!(
-            !(q.perm && k.root(&q.ty)) || q.mode == Mode::Shr,
-            Rule::FnEraseSignature,
-            "the root {} is taken by value or by &mut",
-            q.name
-        );
-    }
-    for g in &fs.gives {
-        need!(
-            !k.root(&g.1),
-            Rule::FnEraseSignature,
-            "the root {} is given",
-            g.0
-        );
-    }
     need!(
-        !fs.c_abi && !fs.scope_enter && !fs.scope_exit && !fs.drop_def,
+        !fs.c_abi && fs.scope_enter.is_none() && !fs.scope_exit && !fs.drop_def,
         Rule::FnEraseSignature,
         "an erased function has no C ABI and implements no scope or drop"
     );
@@ -106,8 +83,9 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
 /// `ErasedRVal`.
 fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
-        RVal::Use { o } => no_static(operand_ok(o)),
-        RVal::Call { f, args, largs, .. } => {
+        RVal::Term { .. } => Ok(()),
+        RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
+        RVal::Call { f, args, .. } => {
             let Some(fs) = k.sig(st, &f.callee) else {
                 return Err(super::check::no_sig(&f.callee));
             };
@@ -116,7 +94,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
                 Rule::FnEraseBody,
                 "a call of a function that is not erased"
             );
-            no_static(args.iter().all(arg_ok) && largs.iter().all(larg_ok))
+            no_static(args.iter().all(arg_ok))
         }
         RVal::CallPtr { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
@@ -124,7 +102,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         )),
         RVal::Struct { fields, .. } => no_static(fields.iter().all(|e| operand_ok(&e.1))),
         RVal::Variant { fields: os, .. }
-        | RVal::Tuple { elems: os }
+        | RVal::Tuple { elems: os, .. }
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),
@@ -141,7 +119,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
     match s {
         Stmt::Var { x, ty, rest } => {
             need!(
-                k.erasable(ty),
+                k.erasable(st, ty),
                 Rule::FnEraseBody,
                 "the local {x} has a runtime type"
             );
@@ -155,13 +133,11 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
         Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
             erased_body(k, st, rest)
         }
-        Stmt::Clear { p, rest } => {
+        Stmt::Clear { p, rest } | Stmt::Bind { p, rest, .. } => {
             no_static(place_ok(p))?;
             erased_body(k, st, rest)
         }
-        Stmt::Take { p, rest, .. }
-        | Stmt::Put { p, rest, .. }
-        | Stmt::Unpack { p, rest }
+        Stmt::Unpack { p, rest }
         | Stmt::Destruct { p, rest }
         | Stmt::Pack { p, rest, .. }
         | Stmt::Select { p, rest, .. }
@@ -185,14 +161,13 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             erased_body(k, st, body)?;
             erased_body(k, st, rest)
         }
-        Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
-        Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
+        Stmt::Jump { .. } => Ok(()),
+        Stmt::Ret { o, .. } => no_static(operand_ok(o)),
         Stmt::Loop { .. } | Stmt::Continue { .. } | Stmt::Break { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "a loop in an erased body",
         )),
         Stmt::Absurd { .. } => Ok(()),
-        Stmt::Abort { .. } => Err(CoreError::new(Rule::FnEraseBody, "abort in an erased body")),
         Stmt::RetPlaces { .. } => Err(CoreError::new(
             Rule::FnEraseSignature,
             "an erased function yields no places",
@@ -202,7 +177,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             "an accessor call in an erased body",
         )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
-        Stmt::OpenAny { .. } | Stmt::AnyHold { .. } => Err(CoreError::new(
+        Stmt::OpenAny { .. } => Err(CoreError::new(
             Rule::FnEraseBody,
             "a trait value is not opened or built in an erased body yet",
         )),
@@ -211,7 +186,7 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
 
 /// Visit the statements of each chain in source order. Recurse only
 /// into nested chains, carrying the path used for source diagnostics.
-pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
+pub fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
     fn walk<'s>(mut s: &'s Stmt, path: &mut Vec<u32>, visit: &mut impl FnMut(&'s Stmt, &[u32])) {
         path.push(0);
         loop {
@@ -225,8 +200,6 @@ pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u
                 Stmt::Var { rest, .. }
                 | Stmt::Assign { rest, .. }
                 | Stmt::LetE { rest, .. }
-                | Stmt::Take { rest, .. }
-                | Stmt::Put { rest, .. }
                 | Stmt::Unpack { rest, .. }
                 | Stmt::Destruct { rest, .. }
                 | Stmt::Pack { rest, .. }
@@ -234,11 +207,11 @@ pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u
                 | Stmt::SelectVal { rest, .. }
                 | Stmt::EndE { rest, .. }
                 | Stmt::Clear { rest, .. }
+                | Stmt::Bind { rest, .. }
                 | Stmt::Hold { rest, .. }
                 | Stmt::Release { rest, .. }
                 | Stmt::HoldCall { rest, .. }
-                | Stmt::Enter { rest, .. }
-                | Stmt::AnyHold { rest, .. } => rest,
+                | Stmt::Enter { rest, .. } => rest,
                 Stmt::OpenAny { body, .. } => {
                     branch(0, body);
                     break;
@@ -265,7 +238,6 @@ pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u
                 | Stmt::Break { .. }
                 | Stmt::Ret { .. }
                 | Stmt::RetPlaces { .. }
-                | Stmt::Abort { .. }
                 | Stmt::Absurd { .. } => break,
             };
             *path.last_mut().unwrap() += 1;
@@ -287,67 +259,138 @@ pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
     }
 }
 
-/// `erasedAcyclic`: repeatedly remove an erased function that calls no
-/// erased function still left; any left over call each other in a cycle.
-pub fn erased_acyclic<'a>(
-    traits: &'a crate::layered::LayeredVec<super::TraitDecl>,
-    impls: &'a crate::layered::LayeredVec<super::Impl>,
-    fns: &[(&'a str, &Stmt)],
-) -> Chk<()> {
-    let mut left: Vec<(&str, Vec<&str>)> = fns
-        .iter()
-        .map(|(name, body)| {
-            let mut cs = vec![];
-            statements(body, |s, _| {
-                if let Some(f) = target(s) {
-                    cs.push(&f.callee);
+/// Each call contributes one outstanding obligation to its caller.
+/// Parallel edges are counted in both directions. The order in which
+/// leaves are removed cannot change the surviving set.
+struct Calls {
+    remaining: Vec<usize>,
+    callers: Vec<Vec<usize>>,
+}
+
+impl Calls {
+    fn new(n: usize) -> Self {
+        Self {
+            remaining: vec![0; n],
+            callers: vec![Vec::new(); n],
+        }
+    }
+
+    fn add(&mut self, caller: usize, callee: usize) {
+        self.remaining[caller] += 1;
+        self.callers[callee].push(caller);
+    }
+
+    fn reduce(mut self) -> Vec<usize> {
+        let mut ready: Vec<_> = (0..self.remaining.len())
+            .filter(|&i| self.remaining[i] == 0)
+            .collect();
+        while let Some(done) = ready.pop() {
+            for &caller in &self.callers[done] {
+                self.remaining[caller] -= 1;
+                if self.remaining[caller] == 0 {
+                    ready.push(caller);
                 }
-            });
-            let calls = cs
-                .into_iter()
-                .flat_map(|c| -> Vec<&'a str> {
-                    match c {
-                        Callee::Fn { g } => fns.iter().filter(|e| e.0 == g).map(|e| e.0).collect(),
-                        // A member call stands for every implementation's
-                        // function and the trait's default.
-                        Callee::Member { r#trait, m, .. } => impls
-                            .iter()
-                            .filter(|i| &i.r#trait == r#trait)
-                            .filter_map(|i| lookup(&i.members, m.as_str()))
-                            .chain(
-                                traits
-                                    .iter()
-                                    .filter(|t| &t.name == r#trait)
-                                    .filter_map(|t| lookup(&t.defaults, m.as_str())),
-                            )
-                            .filter_map(|g| fns.iter().find(|e| e.0 == g).map(|e| e.0))
-                            .collect(),
-                    }
-                })
-                .collect();
-            (*name, calls)
-        })
-        .collect();
-    while !left.is_empty() {
-        let found = left
-            .iter()
-            .position(|e| e.1.iter().all(|g| !left.iter().any(|l| l.0 == *g)));
-        match found {
-            Some(i) => {
-                let name = left[i].0;
-                left.retain(|e| e.0 != name);
             }
-            None => {
-                let names: Vec<&str> = left.iter().map(|e| e.0).collect();
-                return Err(CoreError::new(
-                    Rule::FnEraseBody,
-                    format!(
-                        "the erased functions [{}] call each other in a cycle",
-                        names.join(", ")
-                    ),
-                ));
+        }
+        self.remaining
+    }
+}
+
+/// `erasedAcyclic` after declaration and body uniqueness checks. Report
+/// every surviving caller, including paths into a cycle, in input order.
+pub fn erased_acyclic(
+    traits: &crate::layered::LayeredVec<super::TraitDecl>,
+    impls: &crate::layered::LayeredVec<super::Impl>,
+    fns: &[(&str, &Stmt)],
+) -> Chk<()> {
+    use crate::intern::FxMap;
+
+    let slots: FxMap<_, _> = fns
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, _))| (name, i))
+        .collect();
+    let mut calls = Calls::new(fns.len());
+    let mut members = FxMap::default();
+    for (caller, &(_, body)) in fns.iter().enumerate() {
+        statements(body, |s, _| {
+            let Some(f) = target(s) else { return };
+            match &f.callee {
+                Callee::Fn { g } => {
+                    if let Some(&callee) = slots.get(g.as_str()) {
+                        calls.add(caller, callee);
+                    }
+                }
+                Callee::Member { r#trait, m, .. } => {
+                    // Every implementation and the trait default are possible.
+                    // Resolve each distinct pair once, including misses.
+                    let targets = members
+                        .entry((r#trait.as_str(), m.as_str()))
+                        .or_insert_with(|| {
+                            impls
+                                .iter()
+                                .filter(|i| &i.r#trait == r#trait)
+                                .filter_map(|i| lookup(&i.members, m.as_str()))
+                                .chain(
+                                    traits
+                                        .iter()
+                                        .filter(|t| &t.name == r#trait)
+                                        .filter_map(|t| lookup(&t.defaults, m.as_str())),
+                                )
+                                .filter_map(|g| slots.get(g.as_str()).copied())
+                                .collect::<Vec<_>>()
+                        });
+                    for &callee in targets.iter() {
+                        calls.add(caller, callee);
+                    }
+                }
+            }
+        });
+    }
+    let remaining = calls.reduce();
+    let names: Vec<_> = fns
+        .iter()
+        .zip(remaining)
+        .filter_map(|(&(name, _), n)| (n != 0).then_some(name))
+        .collect();
+    if !names.is_empty() {
+        return Err(CoreError::new(
+            Rule::FnEraseBody,
+            format!(
+                "the erased functions [{}] call each other in a cycle",
+                names.join(", ")
+            ),
+        )
+        .because(super::error::Cause::ErasedCycle(names[0].to_string())));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Calls;
+
+    #[test]
+    fn every_four_node_graph_matches_ordered_leaf_removal() {
+        for edges in 0..=u16::MAX {
+            let edge = |i: usize, j: usize| edges & (1 << (4 * i + j)) != 0;
+            let mut calls = Calls::new(4);
+            for i in 0..4 {
+                for j in 0..4 {
+                    if edge(i, j) {
+                        calls.add(i, j);
+                        calls.add(i, j);
+                    }
+                }
+            }
+            let mut left = [true; 4];
+            while let Some(i) = (0..4).find(|&i| left[i] && !(0..4).any(|j| left[j] && edge(i, j)))
+            {
+                left[i] = false;
+            }
+            for (n, expected) in calls.reduce().into_iter().zip(left) {
+                assert_eq!(n != 0, expected, "graph {edges:04x}");
             }
         }
     }
-    Ok(())
 }
