@@ -1,7 +1,8 @@
 {
   "question": "Does a fact about `a[..]` survive a call that may change it?",
   "spec": [
-    "core.check.array-slice"
+    "core.check.array-slice",
+    "core.check.call"
   ],
   "rfc": "0106",
   "entry": "app",

@@ -545,17 +545,23 @@ preserves the location. A zero width requires no element access.
 ## Proposed array views (RFC 0106)
 
 r[core.check.array-slice]
-`p as [T]` is a place for `p` of type
-`[T; n]` and whole content: the array's elements as a slice. Its type is
-`[T]`. Its content is the element list of `p`'s content, with the proof
-that `n` fits `usize`, and needs no proof from the program. It is the place
-`p` itself: it has `p`'s path, so it overlaps what `p` overlaps, and it
-grants the access `p` grants. It is passed or held by `&` or `&mut`, or
-yielded by an accessor, and is no part of a longer place: its elements and
-ranges are those of `p`. Passing it by `&mut` replaces `p`'s content by a
-fresh variable `v : Snap [T; n]`, as passing `p` does, and the final content
-of the argument is the element list of `v`. A hold of it is a hold of `p`,
-whose name stands for `p as [T]`. An accessor that yields it restores `p` by
-the same fresh variable. `a[..]` on an array `a`, in code and in logic,
-elaborates to this place and this list. `a[lo..hi]` stays a range, also
-where it covers the array.
+The arguments `&p as [T]` and `&mut p as [T]` lend an array as a slice, to
+a parameter of type `&[T]` or `&mut [T]`. `p` is a whole place of type
+`[T; n]`, where `n` is a literal that fits `usize` or a `usize` const
+parameter. The argument's term is the slice snapshot of the element list of
+`p`'s content, with the proof that `n` fits `usize`; the program gives no
+proof. In every other respect the argument is `&p` or `&mut p`: it uses the
+place `p`, for overlap and against holds. After a call, or the release of
+an accessor call, that took `&mut p as [T]`, `p`'s content is a fresh
+variable `v : Snap [T; n]`, and the argument's final content is the slice
+snapshot of the element list of `v`. This is an argument and not a place:
+it cannot be held, yielded by an accessor, moved, copied, assigned,
+measured with `len` or projected from.
+
+Elaboration writes it for `a[..]` on an array where that is an argument. A
+name bound by `let v = &mut a[..]` or `let v = &a[..]` is a hold of `a`,
+and is converted where it is an argument. The length of either is `n`, and
+an element or range of either is that of `a`. A slice an accessor yields
+stays a range. A range with a written bound stays a range, also where it
+covers the array. In logic, `a[..]` is the slice snapshot of the element
+list of `a`.

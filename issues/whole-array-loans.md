@@ -10,7 +10,7 @@
 A callee's facts about `&mut a[..]` are lost at the next `a[..]` when `a`
 is an array. How should they be kept?
 
-1. Lend an array as a slice by a conversion in Core, `p as [T]`, which
+1. Lend an array as a slice by a conversion in Core, `&mut p as [T]`, which
    elaboration writes for `a[..]` (RFC 0106). Changes the spec, the Lean
    model and Core, and not search. Recommended.
 2. Leave it. `let v = &mut a[..]` and using `v` for both calls already

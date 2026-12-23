@@ -115,6 +115,7 @@ o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
 
 arg ::= o | &p | &mut p                     arguments
+    | &p as [T] | &mut p as [T]             an array lent as a slice (proposed, RFC 0106; core.check.array-slice)
 
 a ::= t                                       logical arguments: a term,
     | k | &k | &mut k                         a permission variable, by value or borrowed,
@@ -538,6 +539,8 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   `G(p)` is a fresh logical variable `v` of type `Snap T`
   ([core.check.call.part](#checking-statements) when `p` is a part of a
   whole place).
+- An `&p as [T]` or `&mut p as [T]` argument (proposed, RFC 0106) is
+  [core.check.array-slice](array.md).
 - No two arguments overlap unless both are `&` or `us` proves them apart
   ([core.check.apart](#checking-statements)), and no argument is used
   against a hold in force ([core.check.hold](#checking-statements)).
@@ -1151,6 +1154,7 @@ The remaining forms step as follows.
 | `enter v := f(&x)` | A call |
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
+| `&p as [T]` or `&mut p as [T]` (proposed, RFC 0106) | Pass the array's address and its type's length |
 | `len(&p)` | The length passed with `p` |
 | `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |
