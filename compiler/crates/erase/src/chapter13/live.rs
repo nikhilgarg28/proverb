@@ -1,7 +1,9 @@
 //! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Policy, body::Lowered, c, link, rejected,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Policy,
+    body::{Data, Lowered},
+    c, link, rejected,
 };
 use crate::{Program, Result};
 use proverb_core::intern::FxMap;
@@ -285,6 +287,11 @@ impl Signatures {
     }
 }
 impl Entry {
+    fn refers_to(&self, statics: &HashSet<&str>) -> bool {
+        let data = &self.body.slots.data;
+        (data.iter()).any(|d| matches!(d, Data::Static(name) if statics.contains(name.as_str())))
+    }
+
     fn reads_changed(&self, cx: &Cx<'_>, signatures: &Signatures) -> bool {
         let changed = |i: &usize| signatures.positions.contains(i);
         cx.fn_id(&self.input.name).is_some_and(|i| changed(&i))
@@ -304,9 +311,6 @@ struct Snapshot {
     // body can own multiple specializations and a shared body.
     slots: Vec<Option<Arc<Entry>>>,
     by_name: FxMap<String, Vec<usize>>,
-    // A Core static may be erased, and witness data follows the runtime
-    // statics. Retain only the source and linked slots for scalar values.
-    scalars: Vec<(usize, usize)>,
     ir: Arc<Program>,
 }
 
@@ -321,26 +325,6 @@ fn same_instances(name: &str, old: &c::FnSig, new: &c::FnSig) -> bool {
 }
 
 impl Snapshot {
-    fn refresh_scalars(&mut self, program: &c::Program, changed: &[usize]) -> Result<Vec<usize>> {
-        let mut written = Vec::new();
-        // Checking established unchanged positions, types and string lengths.
-        // make_mut preserves pinned revisions and invalidates weak handles.
-        for &src in changed {
-            // Source positions are sorted at link time. An erased
-            // declaration has no slot and need not detach a pinned IR.
-            let Ok(i) = self.scalars.binary_search_by_key(&src, |&(s, _)| s) else {
-                continue;
-            };
-            let dst = self.scalars[i].1;
-            let ir = Arc::make_mut(&mut self.ir);
-            let decl = &program.statics[src];
-            debug_assert_eq!(ir.statics[dst].name, decl.name);
-            ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
-            written.push(dst);
-        }
-        Ok(written)
-    }
-
     /// The functions whose lowering can give another result than before.
     fn affected(
         &self,
@@ -349,6 +333,20 @@ impl Snapshot {
         signatures: &Signatures,
         constraints: &HashSet<String>,
     ) -> Vec<usize> {
+        // A function that refers to a static has its type and the length
+        // of a text in it.
+        let shape = |d: &c::StaticDecl| match &d.init {
+            c::Const::Str { value } => (d.ty.clone(), Some(value.len())),
+            _ => (d.ty.clone(), None),
+        };
+        let statics: HashSet<_> = (edits.previous_statics.iter())
+            .filter_map(|(_, old)| old.as_ref())
+            .filter(|old| {
+                let now = cx.static_ids.get(old.name.as_str());
+                now.is_some_and(|&i| shape(cx.statics[i].decl) != shape(old))
+            })
+            .map(|old| old.name.as_str())
+            .collect();
         let mut slots: Vec<_> = edits
             .bodies
             .iter()
@@ -357,11 +355,11 @@ impl Snapshot {
             .flatten()
             .copied()
             .collect();
-        if !signatures.is_empty() {
+        if !signatures.is_empty() || !statics.is_empty() {
             slots.extend(self.slots.iter().enumerate().filter_map(|(i, entry)| {
                 entry
                     .as_ref()
-                    .is_some_and(|e| e.reads_changed(cx, signatures))
+                    .is_some_and(|e| e.reads_changed(cx, signatures) || e.refers_to(&statics))
                     .then_some(i)
             }));
         }
@@ -462,10 +460,13 @@ impl Snapshot {
                 Ok::<_, crate::Error>(())
             },
         )?;
-        let mut statics = linker.define_data()?;
+        for (i, _) in &edits.previous_statics {
+            if let Some(decl) = cx.p.statics.get(*i) {
+                linker.redefine(&decl.name);
+            }
+        }
+        let statics = linker.define_data()?;
         self.index.reuse(removed);
-        statics.extend(self.refresh_scalars(cx.p, &edits.initializers)?);
-        statics.sort_unstable();
         let (functions, replaced) = written.into_iter().unzip();
         let patch = LinkedPatch {
             functions,
@@ -837,9 +838,9 @@ impl<'p> PendingRevision<'_, 'p> {
         let local = edits.filter(|_| signatures.is_empty());
         if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && delta.bodies.is_empty()
+            && delta.previous_statics.is_empty()
         {
             let base = Arc::downgrade(&old.ir);
-            let statics = old.refresh_scalars(checked.program, &delta.initializers)?;
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
@@ -848,13 +849,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 lowered_instances: 0,
                 linked_instances: 0,
                 closed_library: false,
-                patch: Some((
-                    base,
-                    LinkedPatch {
-                        statics,
-                        ..LinkedPatch::of(&old.ir)
-                    },
-                )),
+                patch: Some((base, LinkedPatch::of(&old.ir))),
             };
             *publish = last;
             return Ok(revision);
@@ -950,17 +945,8 @@ impl<'p> PendingRevision<'_, 'p> {
         let linked_instances = ir.functions.len();
         let ir = Arc::new(ir);
         let lowered_instances = slots.len() - retained_instances;
-        let scalars = checked
-            .program
-            .statics
-            .iter()
-            .enumerate()
-            .filter(|(_, decl)| !matches!(decl.init, c::Const::Str { .. }))
-            .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
-            .collect();
         *publish = (!projected).then(|| Snapshot {
             index,
-            scalars,
             target,
             policy,
             constraints: plan.cx.constraints.into_complete(),

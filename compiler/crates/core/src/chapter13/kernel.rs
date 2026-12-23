@@ -1202,19 +1202,20 @@ fn extend_definitions(
 
 use super::functions::Functions;
 
-struct Declarations<'p> {
-    functions: Functions<'p>,
-    immutable: crate::intern::FxMap<&'p str, usize>,
-}
-
-/// The ordinary signatures a check looked up.
+/// The rows of one table that a check looked up by name.
 #[derive(Default)]
-pub(super) struct SignatureReads {
+pub(super) struct Lookups {
     /// Their positions in this program.
     pub found: Vec<usize>,
-    /// Whether a name was looked up that no function has. A function added
-    /// later can give such a lookup an answer.
+    /// Whether a name was looked up that no row has. A row added later can
+    /// give such a lookup an answer.
     pub missed: bool,
+}
+
+impl Lookups {
+    pub fn is_empty(&self) -> bool {
+        self.found.is_empty() && !self.missed
+    }
 }
 
 /// A program with its admitted kernel environment and the type parameters
@@ -1223,9 +1224,9 @@ pub struct Kernel<'p> {
     // A proof search may use the admitted logic, but observing an
     // initializer must pass through SearchContext's dependency recorder.
     pub(super) program: &'p Program,
-    declarations: std::sync::Arc<Declarations<'p>>,
+    functions: std::sync::Arc<Functions<'p>>,
     // Local to a checking worker, shared with scoped views used by search.
-    signature_reads: Option<Rc<RefCell<SignatureReads>>>,
+    signature_reads: Option<Rc<RefCell<Lookups>>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -2405,18 +2406,9 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
         functions: Functions<'p>,
     ) -> Kernel<'p> {
-        let mut declarations = Declarations {
-            functions,
-            immutable: Default::default(),
-        };
-        for (i, item) in program.statics.iter().enumerate() {
-            if !item.mutable {
-                declarations.immutable.entry(&item.name).or_insert(i);
-            }
-        }
         Kernel {
             program,
-            declarations: std::sync::Arc::new(declarations),
+            functions: std::sync::Arc::new(functions),
             env: Rc::new(RefCell::new(env)),
             signature_reads: None,
             held: Rc::default(),
@@ -2450,10 +2442,6 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
-    pub(super) fn immutable_position(&self, name: &str) -> Option<usize> {
-        self.declarations.immutable.get(name).copied()
-    }
-
     /// Keep the admitted declarations, with a fresh telescope. No
     /// function or initializer index is carried across programs.
     pub(super) fn fork_logic(&self) -> CheckedLogicEnv {
@@ -2468,11 +2456,11 @@ impl<'p> Kernel<'p> {
     /// and scoped views on the worker that owns them.
     pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
         let program = self.program;
-        let declarations = self.declarations.clone();
+        let functions = self.functions.clone();
         let logic = self.fork_logic();
         move || Kernel {
             program,
-            declarations,
+            functions,
             env: Rc::new(RefCell::new(Ok(logic))),
             signature_reads: None,
             held: Rc::default(),
@@ -2487,7 +2475,7 @@ impl<'p> Kernel<'p> {
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
         Kernel {
             program: self.program,
-            declarations: self.declarations.clone(),
+            functions: self.functions.clone(),
             env: Rc::clone(&self.env),
             signature_reads: self.signature_reads.clone(),
             held: Rc::clone(&self.held),
@@ -4434,9 +4422,9 @@ impl<'p> Kernel<'p> {
         self.signature_reads = Some(Rc::default());
     }
 
-    pub(super) fn take_signatures(&self) -> SignatureReads {
+    pub(super) fn take_signatures(&self) -> Lookups {
         let Some(reads) = &self.signature_reads else {
-            return SignatureReads::default();
+            return Lookups::default();
         };
         let mut reads = reads.take();
         reads.found.sort_unstable();
@@ -4473,7 +4461,7 @@ impl<'p> Kernel<'p> {
     }
 
     pub(super) fn functions(&self) -> &Functions<'p> {
-        &self.declarations.functions
+        &self.functions
     }
 
     /// A type an erased function may take, give or hold (`fn.erase`):

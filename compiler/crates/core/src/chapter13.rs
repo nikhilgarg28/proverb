@@ -1662,6 +1662,39 @@ impl Program {
         self.statics.freeze();
     }
 
+    /// Make a copy of the program, and a comparison with one, cost only
+    /// what differs: its own declarations move to shared pages, and the
+    /// library's stay as they are.
+    pub fn share_clients(&mut self) {
+        let Program {
+            pointer_width: _,
+            inductives,
+            definitions,
+            structs,
+            enums,
+            traits,
+            impls,
+            fns,
+            erased_fns,
+            bodies,
+            statics,
+            bound,
+            reserved,
+        } = self;
+        inductives.share_clients();
+        definitions.share_clients();
+        structs.share_clients();
+        enums.share_clients();
+        traits.share_clients();
+        impls.share_clients();
+        fns.share_clients();
+        erased_fns.share_clients();
+        bodies.share_clients();
+        statics.share_clients();
+        bound.share_clients();
+        reserved.share_clients();
+    }
+
     /// Every declaration retained from a checked library, in order.
     /// Test before deriving any local declarations or skipping checks.
     pub(super) fn extends_library(&self, base: &Program) -> bool {

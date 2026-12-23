@@ -137,6 +137,9 @@ impl Definitions {
     pub fn freeze(&mut self) {
         self.0.freeze()
     }
+    pub fn share_clients(&mut self) {
+        self.0.share_clients()
+    }
     pub(crate) fn frozen_prefix(&self) -> Self {
         Self(self.0.frozen_prefix())
     }

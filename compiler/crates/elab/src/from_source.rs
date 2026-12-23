@@ -372,7 +372,7 @@ pub fn chapter13_revision(
     if let Some(live) = cache.as_deref_mut()
         && let Some(output) = live.replace(st, std_env, library, &checked)
     {
-        return Ok(output);
+        return output.map_err(elaboration_stop);
     }
     let version = checked.export_version();
     let (checked, replay) = checked.consume(cache.as_deref_mut());
@@ -388,14 +388,15 @@ pub fn chapter13_revision(
         replay,
     )?;
     let entries = entries(&program);
-    let added = entries.as_ref().map(Vec::len);
+    // The caller stops at an entry it cannot make.
+    let complete = entries.is_some();
     crate::entry::add(&mut program, entries.unwrap_or_default());
     if let Some(live) = cache.as_deref_mut() {
         live.place(library, &mut program, &mut origins);
     }
     let mut origins = origins.into();
-    if let Some((live, added)) = cache.zip(added) {
-        live.retain_assembly(version, library, &mut program, &mut origins, added);
+    if let Some(live) = cache.filter(|_| complete) {
+        live.retain_assembly(version, library, &mut program, &mut origins);
     }
     Ok((program, origins))
 }

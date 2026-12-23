@@ -1767,7 +1767,7 @@ pub fn load_in(
                         // A rebound call may be the first reference to a
                         // trusted import in another file.
                         && resolved.files.iter().all(|f|f.trusted_c_imports.is_empty())
-                        && checked.replacements(&old.version).is_some()))
+                        && checked.follows(&old.version)))
         });
     let reused = previous.is_some();
     let interface = if let Some(old) = previous {
@@ -1846,7 +1846,7 @@ pub fn load_in(
     let previous = location_cache
         .as_deref()
         .and_then(Option::as_ref)
-        .filter(|(parent, _)| checked.replacements(parent).is_some());
+        .filter(|(parent, _)| checked.follows(parent));
     // When `main` or a test takes roots, the host calls an entry that has
     // `start` grant them (RFC 0080 D7).
     let mut invalid_entry = None;

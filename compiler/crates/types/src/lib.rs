@@ -49,7 +49,7 @@ use proverb_layered::Pages;
 use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Span, hash::FastSet};
 use replay::BodyKeys;
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// What type checking found in one file.
 #[derive(Default)]
@@ -117,8 +117,13 @@ pub struct Incremental {
 /// Identifies the actual worker output, independently of source and
 /// declaration generations. A consumer can be behind after a rejection.
 #[derive(Clone, Default)]
-pub struct ExportVersion(Arc<()>);
+pub struct ExportVersion {
+    /// the complete export that every later revision edits
+    base: Arc<()>,
+    revision: u32,
+}
 
+#[derive(Clone)]
 pub struct Replacement {
     site: (FileId, u32),
     pub index: usize,
@@ -126,27 +131,61 @@ pub struct Replacement {
     pub end: typed_out::SignatureEnd,
     pub inputs: replay::BodyInputs,
 }
-#[derive(Default)]
+
+/// What each revision changed of the complete export that they all edit, so
+/// that a consumer can go on from any of them.
+#[derive(Clone, Default)]
 struct ExportRevision {
-    same_headers: bool,
-    relocated: bool,
     version: ExportVersion,
-    parent: Option<ExportVersion>,
-    changes: Vec<Replacement>,
+    /// the last revision in which a position moved
+    relocated: u32,
+    /// the functions with other bodies by export, and since which revision
+    changes: BTreeMap<usize, (u32, Replacement)>,
+}
+
+impl ExportRevision {
+    /// The revision after this one.
+    fn next(&self, relocated: bool, changes: impl IntoIterator<Item = Replacement>) -> Self {
+        let mut next = self.clone();
+        next.version.revision += 1;
+        let revision = next.version.revision;
+        if relocated {
+            next.relocated = revision;
+        }
+        (next.changes).extend(changes.into_iter().map(|c| (c.index, (revision, c))));
+        next
+    }
 }
 
 impl Checked {
     pub fn export_version(&self) -> ExportVersion {
         self.export_revision.version.clone()
     }
+
+    /// Whether this edits only bodies of the revision `parent`.
+    pub fn follows(&self, parent: &ExportVersion) -> bool {
+        let version = &self.export_revision.version;
+        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+    }
+
     /// Byte-position consumers require a stronger guarantee than consumers
     /// of declaration and syntax node IDs.
     pub fn retains_positions(&self, parent: &ExportVersion) -> bool {
-        !self.export_revision.relocated && self.replacements(parent).is_some()
+        self.follows(parent) && self.export_revision.relocated <= parent.revision
     }
-    pub fn replacements(&self, parent: &ExportVersion) -> Option<&[Replacement]> {
-        Arc::ptr_eq(&self.export_revision.parent.as_ref()?.0, &parent.0)
-            .then_some(&self.export_revision.changes)
+
+    /// The functions with other bodies than in the revision `parent`, in the
+    /// order of the export. None if anything else can differ.
+    pub fn replacements(
+        &self,
+        parent: &ExportVersion,
+    ) -> Option<impl Iterator<Item = &Replacement>> {
+        let since = parent.revision;
+        self.follows(parent).then(|| {
+            (self.export_revision.changes.values())
+                .filter(move |(revision, _)| *revision > since)
+                .map(|(_, change)| change)
+        })
     }
 
     /// Function trees handed off by the checking workers for this revision.
@@ -1127,18 +1166,12 @@ fn run(
         let moved = source.movement();
         let mut next = base.clone();
         next.incremental.revisions = table.as_ref()?.clone();
-        let mut export_revision = ExportRevision {
-            same_headers: true,
-            relocated: moved.is_some(),
-            parent: Some(base.version.clone()),
-            ..Default::default()
-        };
-        next.version = export_revision.version.clone();
         let mut memo = old.fork();
         memo.namespace = namespace;
         let mut reused = 0;
         let mut warnings = Vec::new();
         let mut calls = Vec::new();
+        let mut changes = Vec::new();
         for at in edits {
             if base.read.contains(at) {
                 return None;
@@ -1164,7 +1197,7 @@ fn run(
             next.calls[i] = result.callees;
             memo.bytes = memo.bytes - prior.entry.wire.bytes.len() + export.entry.wire.bytes.len();
             memo.entries[i] = Some(export.entry.clone());
-            export_revision.changes.push(Replacement {
+            changes.push(Replacement {
                 site: *at,
                 index,
                 tree: export.tree.clone(),
@@ -1179,6 +1212,7 @@ fn run(
             next.incremental.contents[i] = text;
         }
         next.source = source.clone();
+        next.revision = base.revision.next(moved.is_some(), changes);
         for (index, _) in &warnings {
             next.reports.jobs.remove(index);
         }
@@ -1204,7 +1238,7 @@ fn run(
         Some((
             Checked {
                 files: next.files,
-                export_revision,
+                export_revision: next.revision,
                 sigs: sigs.clone(),
                 bodies: vec![],
                 exported: Some(next.trees),
@@ -1528,7 +1562,7 @@ fn run(
             });
             memo.snapshot = Some(Snapshot {
                 source: source.clone(),
-                version: checked.export_version(),
+                revision: checked.export_revision.clone(),
                 files: checked.files.clone(),
                 positions: Arc::new(positions.collect()),
                 jobs,

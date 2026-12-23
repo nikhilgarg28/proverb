@@ -17,6 +17,8 @@ pub struct ElaborationCache {
     environment_reused: bool,
     functions: Places,
     bodies: Places,
+    statics: Places,
+    origins: Places,
 }
 
 /// Where a session keeps each function. Later stages name a function by its
@@ -57,30 +59,39 @@ impl Places {
         }
         places
     }
+
+    /// Let `name` take the place of `old`.
+    fn rename(&mut self, old: &str, name: &str) {
+        if let Some(place) = self.0.remove(old) {
+            self.0.insert(name.to_owned(), place);
+        }
+    }
 }
 
 impl ElaborationCache {
-    /// Order a program's own functions as this session keeps them. The
-    /// origins follow the bodies that have one, which stand before the rest.
+    /// Order a program's own functions and statics as this session keeps
+    /// them, and what is known of each function in the same way.
     pub fn place(
         &mut self,
         library: &c::Program,
         program: &mut c::Program,
         origins: &mut [super::FnOrigins],
     ) {
+        use proverb_core::layered::place;
         let own = program.fns.clients_mut();
         let names: Vec<_> = own.iter().map(|(name, _)| name.as_str()).collect();
         let places = self.functions.assign(&names);
-        proverb_core::layered::place(own, places);
-        let own = program.bodies.len() - library.bodies.len();
-        let bodies = program.bodies.names().skip(library.bodies.len());
+        place(own, places);
+        let names = program.bodies.names().skip(library.bodies.len());
+        let places = self.bodies.assign(&names.collect::<Vec<_>>());
+        program.bodies.place_clients(places);
+        let own = &mut program.statics.suffix_mut()[..];
+        let names: Vec<_> = own.iter().map(|s| s.name.as_str()).collect();
+        let places = self.statics.assign(&names);
+        place(own, places);
         let names: Vec<_> = origins.iter().map(|o| o.name.as_str()).collect();
-        if names.iter().copied().eq(bodies.take(names.len())) {
-            let mut places = self.bodies.assign(&names);
-            proverb_core::layered::place(origins, places.clone());
-            places.extend(origins.len()..own);
-            program.bodies.place_clients(places);
-        }
+        let places = self.origins.assign(&names);
+        place(origins, places);
     }
 
     /// Client declarations reused and elaborated on the last successful pass.
@@ -467,11 +478,53 @@ impl Entry {
 /// Unfilled assembly only. Admission is allowed to modify its own copy.
 /// The typed parent and the store lineage are independent requirements.
 struct Assembly {
-    body_by_export: Arc<Vec<Option<usize>>>,
     version: proverb_types::ExportVersion,
     library: c::Program,
     program: c::Program,
     origins: proverb_core::layered::LayeredVec<super::FnOrigins>,
+    /// where each export that is a function with a body stands
+    slots: Vec<Option<Slot>>,
+    /// how many functions call each primitive operation
+    prims: FxMap<String, u32>,
+}
+
+/// A function's place among the program's bodies and among the origins.
+#[derive(Clone, Copy)]
+struct Slot {
+    body: usize,
+    origin: usize,
+}
+
+/// What a function adds to the program besides its body and its row among
+/// the signatures.
+struct Shared<'a> {
+    prims: FxMap<&'a str, i64>,
+    /// the text places that go, and those that come instead
+    strings: (Vec<&'a str>, Vec<(&'a str, &'a str)>),
+}
+
+impl<'a> Shared<'a> {
+    /// What changes when each function becomes the other.
+    fn between(edits: impl Iterator<Item = (&'a super::ElabFn, &'a super::ElabFn)>) -> Self {
+        let mut all = Shared {
+            prims: FxMap::default(),
+            strings: (Vec::new(), Vec::new()),
+        };
+        for (old, new) in edits {
+            for name in old.prims.keys().filter(|p| !new.prims.contains_key(*p)) {
+                *all.prims.entry(name).or_default() -= 1;
+            }
+            for name in new.prims.keys().filter(|p| !old.prims.contains_key(*p)) {
+                *all.prims.entry(name).or_default() += 1;
+            }
+            // A text's name says its function and its value.
+            let gone = old.strings.keys().filter(|s| !new.strings.contains_key(*s));
+            all.strings.0.extend(gone.map(String::as_str));
+            let come = (new.strings.iter()).filter(|(s, _)| !old.strings.contains_key(*s));
+            (all.strings.1).extend(come.map(|(name, value)| (name.as_str(), value.as_str())));
+        }
+        all
+    }
 }
 
 impl ElaborationCache {
@@ -479,77 +532,89 @@ impl ElaborationCache {
         self.sparse
     }
 
+    /// Keep an assembled program, so that the next revision can replace
+    /// single functions in it.
     pub(crate) fn retain_assembly(
         &mut self,
         version: proverb_types::ExportVersion,
         library: &c::Program,
         program: &mut c::Program,
         origins: &mut proverb_core::layered::LayeredVec<super::FnOrigins>,
-        entries: usize,
     ) {
         let Some(old) = &mut self.previous else {
             return;
         };
-        // Header exports have no runtime slot. Require a one-to-one mapping
-        // for emitted bodies, independent of the ordering of header jobs.
-        // Host entries follow them. They read signatures alone, which no
-        // replacement changes.
-        if old.items.len() != old.signatures.len()
-            || program.bodies.len() != library.bodies.len() + origins.len() + entries
-        {
+        // Without a header per export, no edit can tell what it leaves alone.
+        if old.items.len() != old.signatures.len() {
             return;
         }
-        let mut body_by_export = vec![None; old.signatures.len()];
-        for (i, o) in origins.iter().enumerate() {
-            let Some(entry) = o.identity.and_then(|id| old.items.get(&id)) else {
-                return;
-            };
-            if o.contract.is_some()
-                || o.name != program.bodies[library.bodies.len() + i].0
-                || body_by_export[entry.position].replace(i).is_some()
+        let bodies: FxMap<_, _> = (program.bodies.names().enumerate())
+            .skip(library.bodies.len())
+            .map(|(i, name)| (name, i))
+            .collect();
+        let mut slots = vec![None; old.signatures.len()];
+        for (origin, o) in origins.iter().enumerate() {
+            if let Some(entry) = o.identity.and_then(|id| old.items.get(&id))
+                && let Elaborated::Fn(f) = &entry.output
+                && let Some(&body) = bodies.get(f.name.as_str())
             {
-                return;
+                slots[entry.position] = Some(Slot { body, origin });
             }
         }
-        program.inductives.share_clients();
-        program.fns.share_clients();
-        program.bodies.share_clients();
-        program.statics.share_clients();
+        let mut prims = FxMap::default();
+        for entry in old.items.values() {
+            let Elaborated::Fn(f) = &entry.output else {
+                continue;
+            };
+            for name in f.prims.keys() {
+                match prims.get_mut(name) {
+                    Some(calls) => *calls += 1,
+                    None => {
+                        prims.insert(name.clone(), 1);
+                    }
+                }
+            }
+        }
+        program.share_clients();
         origins.share_clients();
         old.assembly = Some(Assembly {
-            body_by_export: Arc::new(body_by_export),
             version,
             library: library.clone(),
             program: program.clone(),
             origins: origins.clone(),
+            slots,
+            prims,
         });
     }
 
-    /// Replace only runtime results whose entire contribution outside the
-    /// body and its source map is unchanged. Failure falls through to the
-    /// ordinary reducer, including its deterministic first diagnostic.
+    /// The program with other bodies for the functions that changed, when
+    /// nothing else of it does. None leaves the revision to the ordinary
+    /// reducer. An error is the reducer's first one, since every function
+    /// before it elaborates as before.
     pub(crate) fn replace(
         &mut self,
         st: &mut Store,
         base: &Env,
         library: &c::Program,
         checked: &proverb_types::Checked,
-    ) -> Option<(
-        c::Program,
-        proverb_core::layered::LayeredVec<super::FnOrigins>,
-    )> {
+    ) -> Option<
+        R<(
+            c::Program,
+            proverb_core::layered::LayeredVec<super::FnOrigins>,
+        )>,
+    > {
         let old = self.previous.as_mut()?;
-        let assembled = old.assembly.as_ref()?;
-        let changes = checked.replacements(&assembled.version)?;
-        if !old.same_store(st) || old.base.as_deref() != Some(base) || &assembled.library != library
+        let assembly = old.assembly.as_ref()?;
+        let changes = checked.replacements(&assembly.version)?;
+        if !old.same_store(st) || old.base.as_deref() != Some(base) || &assembly.library != library
         {
             return None;
         }
-        let mut prepared = Vec::with_capacity(changes.len());
+        let mut prepared = Vec::new();
         for change in changes {
             let i = change.index;
-            let body = assembled.body_by_export[i]?;
-            let key = assembled.origins.get(body)?.identity?;
+            let slot = assembly.slots[i]?;
+            let key = assembly.origins.get(slot.origin)?.identity?;
             let entry = old.items.get(&key)?;
             let end = Some(change.end);
             if old.signatures[i].end != end || !same_runtime_header(&entry.input, &change.tree, end)
@@ -557,37 +622,86 @@ impl ElaborationCache {
                 return None;
             }
             let (own, mut item, deps) =
-                lower(old.terms.as_ref()?, &old.env, &change.tree, None, true).ok()?;
+                match lower(old.terms.as_ref()?, &old.env, &change.tree, None, true) {
+                    Ok(product) => product,
+                    Err(e) => return Some(Err(e)),
+                };
             item.ids(&mut c::ids::Moved::new(&own, st));
             let (Elaborated::Fn(a), Elaborated::Fn(b)) = (&entry.output, &item) else {
                 return None;
             };
+            // The proofs that a signature leaves to the search are found
+            // once, and the forwarding body of a restated contract reads
+            // the signature alone.
+            let forwards = |f: &super::ElabFn| {
+                (f.adapter.as_ref()).map(|pair| (pair.sig.clone(), pair.body.clone()))
+            };
             if a.name != b.name
                 || a.sig != b.sig
-                || a.prims != b.prims
-                || a.strings != b.strings
-                || a.adapter.is_some()
-                || b.adapter.is_some()
+                || a.sig_holes != b.sig_holes
+                || forwards(a) != forwards(b)
                 || a.body.is_none()
                 || b.body.is_none()
-                || !a.sig_holes.is_empty()
-                || !b.sig_holes.is_empty()
             {
                 return None;
             }
-            prepared.push((body, key, change, item, deps));
+            prepared.push((slot, key, change, item, deps));
         }
+        let shared = Shared::between(prepared.iter().map(|(_, key, _, item, _)| {
+            match (&old.items[key].output, item) {
+                (Elaborated::Fn(a), Elaborated::Fn(b)) => (&**a, &**b),
+                _ => unreachable!("only functions were prepared"),
+            }
+        }));
+        // Every primitive operation of the program stands in its table, and
+        // no other: one that comes or goes changes the table.
+        let calls = |name: &str| i64::from(assembly.prims.get(name).copied().unwrap_or(0));
+        if (shared.prims.iter()).any(|(&name, by)| (calls(name) == 0) != (calls(name) + by == 0)) {
+            return None;
+        }
+        // A new text takes the place of an old one, as it does when the
+        // program is assembled again.
+        let (gone, come) = &shared.strings;
+        let mut texts = Vec::new();
+        if !gone.is_empty() {
+            let own = assembly.program.statics.iter().enumerate();
+            let places = own.filter(|(_, s)| gone.contains(&s.name.as_str()));
+            let rows = places.zip(come);
+            texts.extend(
+                rows.map(|((i, _), (name, value))| (i, name.to_string(), value.to_string())),
+            );
+        }
+        if gone.len() != come.len() || gone.len() != texts.len() {
+            return None;
+        }
+        let prims: Vec<_> = (shared.prims.iter())
+            .filter(|(_, by)| **by != 0)
+            .map(|(name, by)| (name.to_string(), *by))
+            .collect();
         // All replacements have passed the guards. No partial update can
         // become a parent of the next request.
         let assembly = old.assembly.as_mut()?;
-        for (body, key, change, item, dependencies) in prepared {
+        for (name, by) in prims {
+            let calls = assembly.prims.get_mut(&name).expect("a counted primitive");
+            *calls = u32::try_from(i64::from(*calls) + by).expect("calls counted before");
+        }
+        for (i, name, value) in texts {
+            let text = &mut assembly.program.statics[i];
+            self.statics.rename(&text.name, &name);
+            text.name = name;
+            text.init = c::Const::Str { value };
+        }
+        let fresh = prepared.len();
+        for (slot, key, change, item, dependencies) in prepared {
             let i = change.index;
             let Elaborated::Fn(f) = &item else {
                 unreachable!()
             };
-            assembly.program.bodies[library.bodies.len() + body].1 = f.body.clone().unwrap();
-            assembly.origins[body].origins = f.origins.clone();
-            assembly.origins[body].unwritten = f.unwritten.clone();
+            assembly.program.bodies[slot.body].1 = f.body.clone().unwrap();
+            let origins = &mut assembly.origins[slot.origin];
+            origins.origins = f.origins.clone();
+            origins.unwritten = f.unwritten.clone();
+            origins.contract = (f.adapter.as_ref()).map(|pair| Box::new(pair.origins.clone()));
             old.signatures[i] = Header {
                 end: Some(change.end),
                 inputs: Some(change.inputs.clone()),
@@ -609,9 +723,9 @@ impl ElaborationCache {
         self.early = 0;
         self.environment_reused = true;
         self.sparse = true;
-        self.counts = (old.items.len() - changes.len(), changes.len());
+        self.counts = (old.items.len() - fresh, fresh);
         // Core fills its own copy. Point updates detach only the relevant pages.
-        Some((assembly.program.clone(), assembly.origins.clone()))
+        Some(Ok((assembly.program.clone(), assembly.origins.clone())))
     }
 }
 
@@ -908,6 +1022,12 @@ mod tests {
             let names: Vec<_> = names.split_whitespace().collect();
             assert_eq!(places.assign(&names), expected, "{names:?}");
         }
+        // A static that holds a text is named after it, so another text
+        // under the same place is another name there.
+        places.rename("c", "text");
+        assert_eq!(places.assign(&["a", "text", "b", "d"]), [3, 2, 1, 0]);
+        places.rename("unknown", "e");
+        assert_eq!(places.assign(&["d", "b", "text", "a"]), [0, 1, 2, 3]);
     }
 
     #[test]

@@ -21,7 +21,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::kernel::{Inst, Kernel, Lookups, final_name, lookup};
 use super::lookup::declared;
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
@@ -305,23 +305,22 @@ pub struct Checker<'k, 'p, 'x> {
 
 #[derive(Default)]
 struct BodyReads {
-    // Positions stay local to a checked environment. Reordering or
-    // renaming any static invalidates the entire snapshot. A function's
-    // position holds another function only after a change is reported there.
-    statics: Vec<usize>,
-    signatures: super::kernel::SignatureReads,
+    // Positions stay local to a checked environment. A position holds
+    // another declaration only after a change is reported there.
+    statics: Lookups,
+    signatures: Lookups,
 }
 
 impl BodyReads {
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
-        // Even a lookup which misses is covered by the declaration
-        // environment: changing the set of names invalidates all bodies.
-        let index = k.immutable_position(name)?;
-        let decl = &k.program.statics[index];
-        if !self.statics.contains(&index) {
-            self.statics.push(index);
+        let Some(index) = k.program.constant(name) else {
+            self.statics.missed = true;
+            return None;
+        };
+        if !self.statics.found.contains(&index) {
+            self.statics.found.push(index);
         }
-        Some(decl)
+        Some(&k.program.statics[index])
     }
 }
 
@@ -4818,9 +4817,11 @@ fn check_recorded<'k>(
         let checked = check_pass(k, st, sig, &filled, None)?;
         // The job's signature log already spans both passes. A search can
         // consult statics that the explicit proof no longer mentions.
-        for index in checked.reads.statics {
-            if !result.reads.statics.contains(&index) {
-                result.reads.statics.push(index);
+        let (reads, more) = (&mut result.reads.statics, checked.reads.statics);
+        reads.missed |= more.missed;
+        for index in more.found {
+            if !reads.found.contains(&index) {
+                reads.found.push(index);
             }
         }
     }
@@ -7171,9 +7172,9 @@ pub struct Changes {
     /// projections they use before retaining any runtime product.
     pub previous_signatures: Vec<(usize, Option<(String, FnSig)>)>,
     pub bodies: std::collections::HashSet<String>,
-    /// Changed scalar positions, in source order. Valid only for the
-    /// paired snapshots whose static identities and types matched.
-    pub initializers: Vec<usize>,
+    /// The statics that stood at each position where another one does now,
+    /// or one with another type or initializer, in order.
+    pub previous_statics: Vec<(usize, Option<super::StaticDecl>)>,
     /// Declaration checks were retained after admission and comparison
     /// of the visible environment and the presence of ordinary definitions.
     pub declarations_reused: bool,
@@ -7181,32 +7182,65 @@ pub struct Changes {
     pub erased_graph_reused: bool,
 }
 
-struct EnvironmentChanges {
-    /// Positions whose function is new, gone, another one or changed.
-    signatures: Vec<usize>,
-    /// Whether some name has a function now and had none.
+/// The rows of a table that are not those of the last successful check.
+#[derive(Default)]
+struct RowChanges {
+    /// Positions whose row is new, gone, another one or changed, in order.
+    positions: Vec<usize>,
+    /// Whether some name has a row now and had none.
     named: bool,
-    initializers: Vec<usize>,
+}
+
+impl RowChanges {
+    fn statics(
+        old: &super::LayeredVec<super::StaticDecl>,
+        new: &super::LayeredVec<super::StaticDecl>,
+    ) -> Self {
+        let positions = new.changed_positions(old);
+        // Only a constant answers a lookup.
+        let named = |rows: &super::LayeredVec<super::StaticDecl>, i, name: &str| {
+            (rows.get(i)).is_some_and(|d| !d.mutable && d.name == name)
+        };
+        let named = (positions.iter())
+            .filter_map(|&i| Some((i, &new.get(i)?.name)))
+            .any(|(i, name)| named(new, i, name) && !named(old, i, name));
+        Self { positions, named }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    fn affects(&self, reads: &Lookups) -> bool {
+        (self.named && reads.missed)
+            || (reads.found.iter()).any(|i| self.positions.binary_search(i).is_ok())
+    }
+
+    /// The rows that stood where one changed.
+    fn previous<T: Clone>(&self, old: impl Fn(usize) -> Option<T>) -> Vec<(usize, Option<T>)> {
+        self.positions.iter().map(|&i| (i, old(i))).collect()
+    }
+}
+
+struct EnvironmentChanges {
+    signatures: RowChanges,
+    statics: RowChanges,
     definitions: bool,
 }
 
 impl EnvironmentChanges {
     fn unchanged(&self) -> bool {
-        self.signatures.is_empty() && self.initializers.is_empty() && !self.definitions
+        self.signatures.is_empty() && self.statics.is_empty() && !self.definitions
     }
 
     fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
-        if self.definitions || (self.signatures.is_empty() && self.initializers.is_empty()) {
+        if self.definitions || (self.signatures.is_empty() && self.statics.is_empty()) {
             return self.definitions;
         }
-        let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
+        let changed = |i: &usize| self.signatures.positions.binary_search(i).is_ok();
         job.signature.as_ref().is_some_and(changed)
             || reads.get(job.name).is_some_and(|r| {
-                (self.named && r.signatures.missed)
-                    || r.signatures.found.iter().any(changed)
-                    || r.statics
-                        .iter()
-                        .any(|i| self.initializers.binary_search(i).is_ok())
+                self.signatures.affects(&r.signatures) || self.statics.affects(&r.statics)
             })
     }
 }
@@ -7271,8 +7305,25 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             Some(&mut self.session),
             None,
         )?;
+        let session = &mut self.session;
+        // The other bodies are those of the last revision, filled in.
+        if session.work.sparse {
+            let filled = session.runtime.as_ref().and_then(|b| b.filled.clone());
+            let (mut bodies, erased) = filled.expect("the last revision was filled");
+            let changes = session.changed.as_ref().expect("the edits of this one");
+            for name in &changes.bodies {
+                let (_, body) = directory.positions(name).expect("an edited function");
+                let i = body.expect("an edited body");
+                bodies[i] = p.bodies[i].clone();
+            }
+            p.bodies = bodies;
+            p.erased_fns = erased;
+        }
         apply_fills(st, p, fills);
-        Ok((self.session.reused, directory))
+        if let Some(base) = &mut session.runtime {
+            base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
+        }
+        Ok((session.reused, directory))
     }
 
     pub fn admission_work(&self) -> AdmissionWork {
@@ -7384,15 +7435,19 @@ impl Snapshot {
     /// Common prerequisites for both admission and body reuse. The
     /// library prefix is separately verified and fixed by FillingSession.
     fn same_base(&self, st: &Store, p: &Program) -> bool {
-        // Store layers only grow. Equal numeric IDs in sibling layers
-        // cannot stand for one another.
+        self.same_store(st)
+            && self.environment.inductives == p.inductives
+            && self.environment.reserved == p.reserved
+    }
+
+    /// Store layers only grow. Equal numeric IDs in sibling layers cannot
+    /// stand for one another.
+    fn same_store(&self, st: &Store) -> bool {
         st.lineage()
             .iter()
             .map(|l| l.serial)
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial))
-            && self.environment.inductives == p.inductives
-            && self.environment.reserved == p.reserved
     }
 
     fn environment_changes(&self, p: &Program, same_logic: bool) -> Option<EnvironmentChanges> {
@@ -7412,50 +7467,23 @@ impl Snapshot {
             impls,
             erased_fns,
             bound,
-        ) || p.statics.len() != self.environment.statics.len()
-        {
+        ) {
             return None;
         }
-        // Ordinary signatures are compared by position. A function that
-        // moved counts as changed at both places, so the caller keeps
-        // results by leaving each function where it was. Every other
-        // callable table is compared above.
+        // Ordinary signatures and statics are compared by position. One
+        // that moved counts as changed at both places, so the caller keeps
+        // results by leaving each where it was. Every other callable table
+        // is compared above.
         let (old, new) = (&self.environment.fns, &p.fns);
-        let signatures = new.changed_positions(old);
-        let named = signatures
+        let positions = new.changed_positions(old);
+        let named = positions
             .iter()
             .any(|&i| i >= old.len() || i < new.len() && old.name(i) != new.name(i));
-        let mut initializers = Vec::new();
-        for (index, (old, new)) in self
-            .environment
-            .statics
-            .iter()
-            .zip(p.statics.iter())
-            .enumerate()
-        {
-            if old == new {
-                continue;
-            }
-            // A string's byte length enters lowering. Keep non-scalar
-            // storage and any change in identity or type on the cold path.
-            let scalar = |d: &super::StaticDecl| {
-                !d.mutable
-                    && matches!(
-                        d.init,
-                        Const::Bool { .. } | Const::Int { .. } | Const::Char { .. } | Const::Unit
-                    )
-            };
-            if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
-                return None;
-            }
-            initializers.push(index);
-        }
         // Logical equations affect admission, conversion and search. The
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
-            signatures,
-            named,
-            initializers,
+            signatures: RowChanges { positions, named },
+            statics: RowChanges::statics(&self.environment.statics, &p.statics),
             definitions: !same_logic,
         })
     }
@@ -7733,16 +7761,54 @@ fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
     }
 }
 
+type ErasedFns = super::LayeredVec<(String, (FnSig, Option<Stmt>))>;
+
 /// Input retained by Core after a successful ordinary check. The frontend
 /// cannot certify a change set. Only shared immutable pages can skip
 /// comparison. Never carry provisional edits across a failed check.
 struct RuntimeBase {
-    bodies: super::Bodies,
+    /// The program as it was given.
+    program: Program,
+    /// Its definitions, with a constant for each trait value type.
+    definitions: crate::proof_kernel::Definitions,
+    /// The bodies that were left to the search, filled in, when it ran.
+    filled: Option<(super::Bodies, ErasedFns)>,
     directory: std::sync::Arc<super::functions::Directory>,
     client_jobs: usize,
 }
 
+impl RuntimeBase {
+    /// The statics that changed, if nothing else did but bodies.
+    fn follow(&self, p: &Program) -> Option<RowChanges> {
+        // The exhaustive pattern makes adding a Program field without
+        // deciding its role a build error.
+        macro_rules! same {
+            ($($field:ident),+ $(,)?) => {{
+                let Program { bodies: _, statics: _, $($field),+ } = p;
+                true $(&& $field == &self.program.$field)+
+            }};
+        }
+        let same = same!(
+            pointer_width,
+            inductives,
+            definitions,
+            structs,
+            enums,
+            traits,
+            impls,
+            fns,
+            erased_fns,
+            bound,
+            reserved,
+        );
+        same.then(|| RowChanges::statics(&self.program.statics, &p.statics))
+    }
+}
+
 impl Session {
+    /// Check the edited bodies alone, when nothing else changed that a
+    /// check could read. None leaves the revision to the ordinary check.
+    /// The fills are those of the edited bodies.
     fn replace_runtime(
         &mut self,
         st: &mut Store,
@@ -7753,23 +7819,33 @@ impl Session {
     ) -> Option<Chk<Indexed>> {
         let base = self.runtime.as_ref()?;
         let old = self.previous.as_mut()?;
-        // The library prefix has already been checked in this store.
-        // User logic, changed signatures and initializers require ordinary
-        // replay. The verified directory maps retained fills to this input.
+        // The library prefix has already been checked in this store. Other
+        // logic, signatures and declarations require ordinary replay. The
+        // verified directory maps retained fills to this input.
         let pinned = library?.prefix(st, p)?;
-        if !old.same_base(st, p)
-            || p.definitions.len() != pinned.definitions.len()
-            || !old.environment_changes(p, true)?.unchanged()
-        {
+        if !old.same_store(st) {
             return None;
         }
-        let edits = base.bodies.client_changes(&p.bodies)?;
+        let statics = base.follow(p)?;
+        // A static's type stays checked with its place.
+        for &i in &statics.positions {
+            let (before, now) = (base.program.statics.get(i)?, p.statics.get(i)?);
+            if before.ty != now.ty || const_ty(&now.init).ok()? != now.ty {
+                return None;
+            }
+        }
+        let edits = base.program.bodies.client_changes(&p.bodies)?;
         let directory = base.directory.clone();
+        let added = (base.definitions != p.definitions).then(|| Program {
+            definitions: base.definitions.clone(),
+            ..p.clone()
+        });
+        let p = added.as_ref().unwrap_or(p);
         let functions = Functions::retained(p, directory.clone());
         let mut jobs = Vec::with_capacity(edits.len());
         let mut names = std::collections::HashSet::new();
         for &i in &edits {
-            let (name, before) = &base.bodies[i];
+            let (name, before) = &base.program.bodies[i];
             let (next, after) = &p.bodies[i];
             if name != next
                 || i < pinned.bodies.len()
@@ -7784,21 +7860,17 @@ impl Session {
             jobs.push(job);
             names.insert(name.clone());
         }
-        // Start from the unfilled input on every request. Replay only
-        // solutions belonging to unchanged bodies. Each edited body must
-        // supply its own proofs, even if its local hole IDs are identical.
-        let mut replay = Vec::new();
-        for (name, terms) in &old.solutions {
-            if !names.contains(name) {
-                let (slot, _) = functions.get(name)?.body?;
-                replay.push((slot, terms.clone()));
-            }
+        if !statics.is_empty()
+            && (old.reads.iter())
+                .any(|(name, reads)| statics.affects(&reads.statics) && !names.contains(name))
+        {
+            return None;
         }
         let (k, logic) = Kernel::new_over(
             st,
             p,
             library,
-            Some((&old.admission, pinned.definitions.len())),
+            Some((&old.admission, p.definitions.len())),
             functions,
         );
         if !logic.exact || k.admission_error().is_some() {
@@ -7806,7 +7878,7 @@ impl Session {
         }
         let mut reads = Dependencies::default();
         // No implementation changed, so none is checked again.
-        let mut fills = match check_local(st, k, &[], jobs, search, plan, Some(&mut reads)) {
+        let fills = match check_local(st, k, &[], jobs, search, plan, Some(&mut reads)) {
             Ok(fills) => fills,
             Err(e) => return Some(Err(e)),
         };
@@ -7822,8 +7894,13 @@ impl Session {
         }
         old.lineage = st.lineage();
         self.reused = base.client_jobs - names.len();
+        let previous_statics = statics.previous(|i| base.program.statics.get(i).cloned());
+        if !statics.is_empty() {
+            old.environment.statics = p.statics.clone();
+        }
         self.changed = Some(Changes {
             bodies: names,
+            previous_statics,
             declarations_reused: true,
             erased_graph_reused: true,
             ..Default::default()
@@ -7831,10 +7908,12 @@ impl Session {
         self.work = AdmissionWork {
             sparse: true,
             admission_reused: true,
-            ..Default::default()
+            definition_reuse: (p.definitions.len() - pinned.definitions.len(), 0),
+            primitive_reuse: (0, 0),
         };
-        self.runtime.as_mut().unwrap().bodies = p.bodies.clone();
-        fills.append(&mut replay);
+        let base = self.runtime.as_mut().expect("the base of this revision");
+        base.program.bodies = p.bodies.clone();
+        base.program.statics = p.statics.clone();
         Some(Ok((fills, directory)))
     }
 }
@@ -7868,17 +7947,19 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
+    let given = p;
     let p = &*super::any::prepare_types(&functions, st, p, library.map(|lib| lib.body_types()))?;
     let directory = functions.directory.clone();
-    let runtime = (session.is_some()
-        && base.is_some_and(|lib| lib.definitions.len() == p.definitions.len())
-        && p.fns.shared_clients()
-        && p.bodies.shared_clients())
-    .then(|| RuntimeBase {
-        bodies: p.bodies.clone(),
-        directory: functions.directory.clone(),
-        client_jobs: bodies.iter().filter(|b| !b.checked).count(),
-    });
+    let runtime =
+        (session.is_some() && p.fns.shared_clients() && p.bodies.shared_clients()).then(|| {
+            RuntimeBase {
+                program: given.clone(),
+                definitions: p.definitions.clone(),
+                filled: None,
+                directory: functions.directory.clone(),
+                client_jobs: bodies.iter().filter(|b| !b.checked).count(),
+            }
+        });
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
     let old = session
@@ -8005,15 +8086,13 @@ fn check_program_bodies(
                 old.admission = logic;
                 old.environment.definitions = p.definitions.frozen_prefix();
             }
-            let previous_signatures = delta
-                .signatures
-                .iter()
-                .map(|&i| (i, old.environment.fns.get(i).cloned()))
-                .collect();
+            let (fns, statics) = (&old.environment.fns, &old.environment.statics);
+            let previous_signatures = delta.signatures.previous(|i| fns.get(i).cloned());
+            let previous_statics = delta.statics.previous(|i| statics.get(i).cloned());
             if !delta.signatures.is_empty() {
                 old.environment.fns = p.fns.clone();
             }
-            if !delta.initializers.is_empty() {
+            if !delta.statics.is_empty() {
                 old.environment.statics = p.statics.clone();
             }
             if !invalidated.is_empty() {
@@ -8060,7 +8139,7 @@ fn check_program_bodies(
             session.changed = Some(Changes {
                 previous_signatures,
                 bodies: edits,
-                initializers: delta.initializers,
+                previous_statics,
                 declarations_reused,
                 erased_graph_reused,
             });
@@ -8131,8 +8210,7 @@ fn check_local(
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
-        let signatures = &reads.signatures;
-        if (!reads.statics.is_empty() || !signatures.found.is_empty() || signatures.missed)
+        if !(reads.statics.is_empty() && reads.signatures.is_empty())
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);

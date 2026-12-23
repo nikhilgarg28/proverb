@@ -99,8 +99,8 @@ pub(super) struct Index {
     /// The function slots given out so far, vacant ones included.
     slots: usize,
     vacant: Vec<usize>,
-    /// The slot of each runtime static, once it has one.
-    sources: Vec<Option<usize>>,
+    /// The slot of each runtime static by name, once it has one.
+    sources: FxMap<String, usize>,
     // Compare complete bounds within a receiver/trait bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
     tables: FxMap<(RTy, Option<String>), Tables>,
@@ -200,9 +200,6 @@ pub(super) fn link_with<M: Send>(
         for root in selected {
             jobs.extend(linker.job(root));
         }
-        // A rooted request shares one dense space for reachable definitions,
-        // including tables, without gaps for unreferenced source statics.
-        linker.index.sources = vec![None; cx.statics.len()];
     } else {
         let start = match roots {
             Roots::Client(n) => n,
@@ -221,8 +218,7 @@ pub(super) fn link_with<M: Send>(
         }
         // Batch linking reserves all source statics in declaration order.
         for i in 0..cx.statics.len() {
-            let slot = linker.reserve_data(Data::Source(i));
-            linker.index.sources.push(Some(slot));
+            linker.source(i);
         }
     }
     // Preserve diagnostic precedence. Discovery failures precede any
@@ -422,12 +418,26 @@ impl<'a, 'p> Linker<'a, 'p> {
     }
 
     fn source(&mut self, id: usize) -> usize {
-        if let Some(slot) = self.index.sources[id] {
+        let name = &self.cx.statics[id].decl.name;
+        if let Some(&slot) = self.index.sources.get(name) {
             return slot;
         }
         let slot = self.reserve_data(Data::Source(id));
-        self.index.sources[id] = Some(slot);
+        self.index.sources.insert(name.clone(), slot);
         slot
+    }
+
+    /// Write the value of a static again, or give a new one its slot. A
+    /// static that is gone keeps its slot, which nothing refers to.
+    pub fn redefine(&mut self, name: &str) {
+        let Some(&id) = self.cx.static_ids.get(name) else {
+            return;
+        };
+        let slot = self.source(id);
+        if slot < self.statics {
+            self.data.push((slot, Data::Source(id)));
+            self.changed.insert(slot);
+        }
     }
 
     /// The function of `slot` with the program's numbers for its own ones.

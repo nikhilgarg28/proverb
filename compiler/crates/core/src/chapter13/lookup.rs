@@ -1,7 +1,7 @@
 //! Declarations found by name, and implementations by trait and receiver,
 //! without a search through the program.
 
-use super::{EnumDecl, Impl, Program, StructDecl, TraitDecl, Ty};
+use super::{EnumDecl, Impl, Program, StaticDecl, StructDecl, TraitDecl, Ty};
 use crate::intern::FxHasher;
 use crate::layered::{Keyed, LayeredVec};
 use std::hash::{Hash, Hasher};
@@ -32,7 +32,7 @@ macro_rules! named {
         }
     )*};
 }
-named!(StructDecl, EnumDecl, TraitDecl);
+named!(StructDecl, EnumDecl, TraitDecl, StaticDecl);
 
 /// The first declaration of this name.
 pub fn declared<'a, T: Named>(rows: &'a LayeredVec<T>, name: &str) -> Option<&'a T> {
@@ -55,6 +55,14 @@ impl Keyed for Impl {
 }
 
 impl Program {
+    /// Where the constant static of this name stands.
+    pub(super) fn constant(&self, name: &str) -> Option<usize> {
+        (self.statics.positions_with_key(key(name))).find(|&i| {
+            let decl = &self.statics[i];
+            !decl.mutable && decl.name == name
+        })
+    }
+
     /// The implementations of the trait `i` whose receiver could match
     /// `receiver`: a pattern that is a struct or enum matches only that
     /// struct or enum, and any other pattern is among these.

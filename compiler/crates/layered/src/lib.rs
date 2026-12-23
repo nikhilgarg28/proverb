@@ -731,15 +731,21 @@ impl<T: Clone> LayeredVec<T> {
     where
         T: Keyed,
     {
+        self.positions_with_key(key).map(|i| &self[i])
+    }
+
+    /// Where the items whose key is `key` stand, in order.
+    pub fn positions_with_key(&self, key: u64) -> impl Iterator<Item = usize>
+    where
+        T: Keyed,
+    {
         fn rows<R>(layer: &Layer<R>, key: u64, index: impl FnOnce() -> Index) -> &[u32] {
             layer.index.get_or_init(index).rows(key)
         }
         let base = rows(&self.base, key, || Index::of(self.base.iter()));
         let own = rows(&self.own, key, || Index::of(self.own.iter()));
-        (base.iter().map(|&i| &self.base[i as usize])).chain(
-            own.iter()
-                .map(|&i| self.own.get(i as usize).expect("an indexed row")),
-        )
+        let first = self.base.len();
+        (base.iter().map(|&i| i as usize)).chain(own.iter().map(move |&i| first + i as usize))
     }
 }
 
@@ -816,9 +822,14 @@ impl<T: Clone + PartialEq> PartialEq for LayeredVec<T> {
             return false;
         }
         if self.base.len() == other.base.len() {
-            // Arc equality can skip a shared frozen library for Eq rows.
-            // Keep PartialEq semantics (e.g. NaN) and compare client rows.
-            self.base.rows == other.base.rows && self.own.iter().eq(other.own.iter())
+            // Arc equality can skip a shared frozen library, and shared
+            // pages of client rows, for Eq rows. Keep PartialEq semantics
+            // (e.g. NaN) for the others.
+            self.base.rows == other.base.rows
+                && match (&*self.own, &*other.own) {
+                    (Tail::Shared(a), Tail::Shared(b)) => a == b,
+                    (a, b) => a.iter().eq(b.iter()),
+                }
         } else {
             self.iter().eq(other.iter())
         }

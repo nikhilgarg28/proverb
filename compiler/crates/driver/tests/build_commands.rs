@@ -7615,6 +7615,96 @@ fn assert_single_body_per_target(stages: &[Value]) {
     }
 }
 
+/// A program whose functions lean on more than each other's signatures: a
+/// trait's contract that an implementation restates, lemmas, a text and a
+/// static.
+#[cfg(feature = "kv")]
+const PROVED_PROGRAM: &str = r#"
+use std::iter::Iterator;
+use std::logical::ModelOf;
+static LIMIT: usize = 3;
+struct Countdown { n: usize }
+impl Iterator for Countdown {
+    type Item = usize;
+    type Needs = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
+        if decide!(b.n === 0) { item === None && a === b }
+        else { item === Some(b.n) && a.n + 1 === b.n }
+    }
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { n.n <= o.n }
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
+        a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
+        -> @(unfold!(Self::within(o, a))) { _ }
+    fn next(&mut self) -> (item: Option<usize>)
+        needs(&())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {
+        if h: self.n == 0 { None }
+        else { let k = self.n; self.n = self.n - 1; Some(k) }
+    }
+}
+fn text() -> usize { "one".len() }
+fn at(xs: &[usize; 3], i: usize) -> (e: usize) needs(@(i < 3)) gives(@(e === xs[i])) { xs[i] }
+fn total() -> usize {
+    let mut c = Countdown { n: LIMIT };
+    let x = c.next();
+    let first = match x { Some(v) => v, None => 9 };
+    let xs = [10usize, 20usize, 30usize];
+    first.wrapping_add(text()).wrapping_add(at(&xs, 1))
+}
+#[test] fn report() -> Result<(), u32> { Err(u32::truncate(total())) }
+"#;
+
+/// An edit inside a function redoes that function alone, whatever kinds of
+/// declaration its program has.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"proved\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        args.push("report");
+        let mut command = w.command(&args);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut source = PROVED_PROGRAM.to_string();
+        for (from, to, code, sparse) in [
+            ("", "", 26, false),
+            // Another length, so the static that holds the text changes type.
+            ("\"one\"", "\"four\"", 27, true),
+            ("self.n = self.n - 1", "self.n = k - 1", 27, true),
+            ("{ xs[i] }", "{ let e = xs[i]; e }", 27, true),
+            // A static's value is no body: everything is looked at again.
+            ("LIMIT: usize = 3", "LIMIT: usize = 5", 29, false),
+            ("\"four\"", "\"five\"", 29, true),
+            ("\"five\"", "\"seven\"", 30, true),
+            ("{ let e = xs[i]; e }", "{ xs[i] }", 30, true),
+        ] {
+            if !from.is_empty() {
+                assert_eq!(source.matches(from).count(), 1, "{from}");
+                source = source.replace(from, to);
+            }
+            w.write("src/lib.prvb", &source);
+            let (events, done) = request();
+            let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+            assert_eq!(reports.len(), 1, "{to}: {events:?}");
+            assert_eq!(reports[0]["code"], code, "{to}");
+            // The check on the side looks at everything by design.
+            if sparse && !verify {
+                assert_single_body_per_target(done["stages"].as_array().unwrap());
+            }
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
 #[cfg(feature = "kv")]
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {

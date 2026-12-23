@@ -4,7 +4,8 @@ use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 const WIDTH: usize = 32;
 
-#[derive(Clone)]
+// Two shared nodes of `Eq` rows compare by identity, since `Arc` does.
+#[derive(Clone, PartialEq, Eq)]
 enum Node<T> {
     Page(Box<[T]>),
     Branch {
@@ -13,7 +14,7 @@ enum Node<T> {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pages<T> {
     root: Arc<Node<T>>,
     len: usize,

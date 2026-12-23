@@ -498,7 +498,9 @@ impl Target<'_> {
         );
         timings.reuse(
             "linked-instance",
-            revision.ir().functions.len() - revision.linked_instances,
+            // The slot of a function that is gone is written but stays empty.
+            (revision.retained_instances + revision.lowered_instances)
+                .saturating_sub(revision.linked_instances),
             revision.linked_instances,
         );
         let (publication, reuse) = timings.measure("test-verify-interface", || {

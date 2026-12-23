@@ -2,7 +2,7 @@
 //! so that an edit inside functions checks only those functions again.
 use crate::ty::FastMap;
 use crate::{
-    ExportVersion, FileTypes, FnId, Incremental, Job, items::Sigs, replay, typed_out::SharedExport,
+    ExportRevision, FileTypes, FnId, Incremental, Job, items::Sigs, replay, typed_out::SharedExport,
 };
 use proverb_layered::Pages;
 use proverb_resolve::{BodyRevision, Def, Displacement, FileId, ItemId, ModuleId, Resolved};
@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     pub source: BodyRevision,
-    pub version: ExportVersion,
+    pub revision: ExportRevision,
     pub files: Arc<Vec<FileTypes>>,
     pub jobs: Arc<Vec<Job>>,
     /// The job of each function that can be checked again on its own.

@@ -493,13 +493,14 @@ fn a_changed_initializer_requires_declaration_validation_before_publication() {
             continue;
         }
         if let Some(delta) = live.changes() {
-            assert_eq!(delta.initializers, [current.statics.len() - 1]);
+            let changed: Vec<_> = delta.previous_statics.iter().map(|(i, _)| *i).collect();
+            assert_eq!(changed, [current.statics.len() - 1]);
             assert!(!delta.declarations_reused);
             assert!(delta.erased_graph_reused);
         }
         live.check(&mut st, &current, 1).unwrap();
         assert!(live.changes().unwrap().declarations_reused);
-        assert!(live.changes().unwrap().initializers.is_empty());
+        assert!(live.changes().unwrap().previous_statics.is_empty());
     }
 }
 
@@ -630,6 +631,60 @@ fn live_search_can_read_a_static_that_the_body_does_not_name() {
         if enabled {
             assert_eq!(actual.as_ref().copied(), Ok(reuse));
         }
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn a_new_static_reaches_only_the_searches_that_missed_a_name() {
+    /// Finds a proof as long as no constant is named `disabled`.
+    struct Permitted;
+    impl c::check::Search for Permitted {
+        fn solve(
+            &self,
+            mut context: c::check::SearchContext<'_, '_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            if context.static_decl("disabled").is_some() {
+                return None;
+            }
+            Intro.solve(context, st, l, goal)
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let mut plain = sig.clone();
+    plain["gives"] = json!([]);
+    p["fns"] = json!([["searches", sig], ["plain", plain]]);
+    p["bodies"] = json!([
+        ["searches", {"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}}],
+        ["plain", {"ret":{"o":{"const":{"c":"unit"}},"gives":[]}}]
+    ]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Permitted, None);
+    let flag = |name: &str| json!({"name":name,"ty":"bool","init":{"bool":{"value":true}}});
+    for (names, reuse) in [
+        (&["other"][..], Some(0)),
+        (&["other", "another"], Some(1)),
+        (&["other", "disabled"], None),
+        // The rejected program leaves the last good one to compare with.
+        (&["another"], Some(1)),
+        (&["disabled"], None),
+        // Nothing new to find.
+        (&[], Some(2)),
+    ] {
+        p["statics"] = names.iter().copied().map(flag).collect();
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Permitted, None, 1);
+        let actual = live.check_and_fill(&mut st, &mut current, 2);
+        assert_eq!(actual.as_ref().ok().copied(), reuse, "{names:?}");
         assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
         assert_eq!(current, control);
     }
