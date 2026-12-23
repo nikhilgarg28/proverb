@@ -5705,6 +5705,29 @@ def fixedParameters (w : World) (i : TraitInstance) : Array (Nat × Ty) := Id.ru
     out := out ++ round
   return out
 
+/-- An implementation's bounds. One with logical members also has, for each
+bound on an associated type, its trait's supertraits there: its proofs may
+use their laws, so what meets them is part of what meets the implementation
+(`core.check.impl.founded.limit`). -/
+def instanceBounds (w : World) (i : TraitInstance) : Array TraitApplication := Id.run do
+  let written := declarationBounds w (instanceScope i) i.node
+  let f := w.files[i.file]!.src
+  let members := ((f.child i.node "ItemList").map f.nodes).getD #[]
+  unless members.any (f.has · "Logic") do return written
+  let model := w.lang.get? "model"
+  let mut out := #[]
+  let mut todo := written.toList
+  repeat
+    let b :: rest := todo | break
+    todo := rest
+    if out.contains b then continue
+    out := out.push b
+    if let .assoc .. := b.receiver then
+      for sup in traitRequirements w b.key do
+        if sup.receiver == .param 0 && sup.arguments.isEmpty && some sup.key != model then
+          todo := {sup with receiver := b.receiver} :: todo
+  return out
+
 def tables (w : World) : Tables := Id.run do
   let mut traits : Std.HashMap String (Array TraitApplication) := {}
   for (k, kind) in w.kinds.toList do
@@ -5714,7 +5737,7 @@ def tables (w : World) : Tables := Id.run do
     let key := w.instances[j]!.application.key
     byTrait := byTrait.insert key ((byTrait.getD key #[]).push j)
   return {traits, byTrait,
-          bounds := w.instances.map fun i => declarationBounds w (instanceScope i) i.node,
+          bounds := w.instances.map (instanceBounds w),
           fixed := w.instances.map (fixedParameters w)}
 
 /-- The form checks of each implementation, as (file, code, node), and the

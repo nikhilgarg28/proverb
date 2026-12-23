@@ -5,13 +5,9 @@ use proverb_resolve::{PackageSource, resolve};
 use proverb_types::check;
 
 /// The examples whose error a later stage finds: an implementation whose
-/// law is built from itself is well typed (`core.check.trait.acyclic`).
-const LATER: &[&str] = &[
-    "law-from-each-other",
-    "law-from-item-bound",
-    "law-from-itself",
-    "law-through-helper",
-];
+/// law is built from itself through a definition or an associated type's own
+/// bound is well typed (`core.check.trait.acyclic`).
+const LATER: &[&str] = &["law-from-item-bound", "law-through-helper"];
 
 #[test]
 fn examples_are_judged_as_the_rules_say() {

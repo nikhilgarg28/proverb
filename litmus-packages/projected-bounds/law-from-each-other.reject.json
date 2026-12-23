@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "depends on itself"
+    "contains": "goes on too long"
   }
 }
