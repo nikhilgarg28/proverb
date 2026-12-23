@@ -273,13 +273,6 @@ impl Corp for Heap {
         <Self::Stake as Charter>::valid(x)
     );
 
-    logic fn books_drop(
-        v: View,
-        x: HeapStake,
-        y: HeapStake,
-        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
-    ) -> @(Self::books(v, x));
-
     logic fn born_ok(
         v: View,
         x: HeapStake,

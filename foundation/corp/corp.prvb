@@ -336,7 +336,9 @@ pub trait Corp: Typed where Self::Stake: Charter {
     // The stake a birth of `n` bytes aligned to `al` at `a` hands out.
     logic fn born(a: Addr, n: Nat, al: Nat) -> Self::Stake;
 
-    // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`).
+    // The laws (the Lean model's `Corp`; RFC 0082 `corp.trait`). None says
+    // that the books hold with a stake missing: a `Holding` is linear, and
+    // with such a law any claim could be exchanged for one to nothing.
 
     // A Corp with no blocks and no stakes out keeps its books.
     logic fn books_empty() -> @(Self::books(nothing(), <Self::Stake as Charter>::empty()));
@@ -345,14 +347,6 @@ pub trait Corp: Typed where Self::Stake: Charter {
     logic fn books_valid(v: View, x: Self::Stake, h: @(Self::books(v, x))) -> @(
         <Self::Stake as Charter>::valid(x)
     );
-
-    // A stake can be dropped (claims are affine).
-    logic fn books_drop(
-        v: View,
-        x: Self::Stake,
-        y: Self::Stake,
-        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
-    ) -> @(Self::books(v, x));
 
     // A birth into an unused index keeps the books, with the born stake out.
     logic fn born_ok(

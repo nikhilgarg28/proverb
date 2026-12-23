@@ -2175,6 +2175,11 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let c = Spent::carve(r0);
         let size: @(r0.sz === layout_size<T>()) = _;
         let number: @(r0.cnt === total) = _;
+        let full: @(r0.sz * r0.cnt === n) = {
+            rewrite r0.sz => sz;
+            rewrite r0.cnt => cnt;
+            fits
+        };
         let len0: @(len(g0.slots()) === total) = _;
         let empty: @(every_is(g0.slots(), emptied<T>())) = {
             rewrite emptied<T>() => Slot::Uninit by prove!(emptied<T>() === unfold!(emptied<T>()));
@@ -2198,6 +2203,7 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
                 r0.cnt,
                 total,
                 Grants::slots(g0),
+                full,
                 size,
                 number,
                 len0,
@@ -2277,18 +2283,18 @@ logic fn fills_agree(
     other: Nat,
     rest: HeapStake,
     here: @(b.blk === a.blk),
-    h: @(hbooks(v, hjoin(hjoin(fill(a, n, al, Carve::Raw), fill(b, m, other, Carve::Raw)), rest))),
+    h: @(agrees(v, hjoin(hjoin(fill(a, n, al, Carve::Raw), fill(b, m, other, Carve::Raw)), rest))),
 ) -> @(other === al) {
     let x = fill(a, n, al, Carve::Raw);
     let y = fill(b, m, other, Carve::Raw);
-    let books: @(hbooks(v, hjoin(hjoin(x, y), rest))) = h;
-    let first: @(hbooks(v, hjoin(x, hjoin(y, rest)))) = {
+    let books: @(agrees(v, hjoin(hjoin(x, y), rest))) = h;
+    let first: @(agrees(v, hjoin(x, hjoin(y, rest)))) = {
         rewrite hjoin(x, hjoin(y, rest))
             => hjoin(hjoin(x, y), rest)
             by stake_sym(hassoc(x, y, rest));
         books
     };
-    let second: @(hbooks(v, hjoin(y, hjoin(x, rest)))) = {
+    let second: @(agrees(v, hjoin(y, hjoin(x, rest)))) = {
         rewrite hjoin(y, hjoin(x, rest))
             => hjoin(hjoin(y, x), rest)
             by stake_sym(hassoc(y, x, rest));
@@ -2338,7 +2344,18 @@ logic fn join_exchange(
         |v: View| |rest: HeapStake| |h: @(hbooks(v, hjoin(hjoin(x, y), rest)))| {
             let books: @(hbooks(v, hjoin(hjoin(x, y), rest))) = h;
             let same: @(other === al) =
-                fills_agree(v, a.addr(), b.addr(), n, m, al, other, rest, here, books);
+                fills_agree(
+                    v,
+                    a.addr(),
+                    b.addr(),
+                    n,
+                    m,
+                    al,
+                    other,
+                    rest,
+                    here,
+                    agrees_of(v, hjoin(hjoin(x, y), rest), books),
+                );
             rewrite fill(a.addr(), n + m, al, Carve::Raw)
                 => hjoin(x, fill(b.addr(), m, al, Carve::Raw))
                 by stake_sym(fill_split(a.addr(), b.addr(), n, m, al, Carve::Raw, at, left, right));
@@ -3596,7 +3613,17 @@ logic fn born_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i,
                         (rest.cell)(l),
                         |z: Nat| if used((v.recs)(l), (rest.cell)(l), z) {
                             let d: @(l.addr().blk !== i) =
-                                unused_block(v, rest, i, n, al, books, l, z, _);
+                                unused_block(
+                                    v,
+                                    rest,
+                                    i,
+                                    n,
+                                    al,
+                                    agrees_of(v, hjoin(rest, x), books),
+                                    l,
+                                    z,
+                                    _,
+                                );
                             unreachable(_)
                         } else {
                             _
@@ -5818,7 +5845,16 @@ logic fn fill_extent(a: Loc, n: Nat, al: Nat, some: @(n > 0)) -> @(
                     by HeapStake::join_is(x, rest);
                 h
             };
-            let facts = fill_block(v, a.addr(), n, al, Carve::Raw, rest, books);
+            let facts =
+                fill_block(
+                    v,
+                    a.addr(),
+                    n,
+                    al,
+                    Carve::Raw,
+                    rest,
+                    agrees_of(v, hjoin(x, rest), books),
+                );
             corp::contains_of(v, a, 1, contained((v.blocks)(a.addr().blk), a.addr().off, 1)(_))
         },
     )
@@ -7086,7 +7122,8 @@ logic fn apart(v: View, cells: Loc -> CellSides) -> Prop {
                             ==> same(l, m) === false ==> store_hits(l, w, m, u) === false
 }
 
-logic fn hbooks(v: View, x: HeapStake) -> Prop {
+// What the claims say of memory is so, and nothing is in use twice.
+logic fn agrees(v: View, x: HeapStake) -> Prop {
     (forall |i: Nat| blk_ok((v.blocks)(i), (x.blk)(i)))
         && (forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b)))
         && (
@@ -7909,11 +7946,11 @@ logic fn apart_from(
 // The books of a part
 // ---------------------------------------------------------------------
 
-logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x, y)))) -> @(
-    hbooks(v, x)
+logic fn agrees_drop(v: View, x: HeapStake, y: HeapStake, h: @(agrees(v, hjoin(x, y)))) -> @(
+    agrees(v, x)
 ) {
-    rewrite hbooks(v, hjoin(x, y)) => unfold!(hbooks(v, hjoin(x, y)));
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite agrees(v, hjoin(x, y)) => unfold!(agrees(v, hjoin(x, y)));
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     let bk: @(forall |i: Nat| blk_ok((v.blocks)(i), (hjoin(x, y).blk)(i))) = _;
     let by: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (hjoin(x, y).byte)(b))) = _;
     let ce: @(
@@ -7984,48 +8021,48 @@ logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x
     _
 }
 
-// What the books say of each part, and all they ask for.
-logic fn books_blk(v: View, x: HeapStake, h: @(hbooks(v, x)), i: Nat) -> @(
+// What `agrees` says of each part, and all it asks for.
+logic fn books_blk(v: View, x: HeapStake, h: @(agrees(v, x)), i: Nat) -> @(
     blk_ok((v.blocks)(i), (x.blk)(i))
 ) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     let all: @(forall |i: Nat| blk_ok((v.blocks)(i), (x.blk)(i))) = _;
     all(i)
 }
 
-logic fn books_byte(v: View, x: HeapStake, h: @(hbooks(v, x)), b: Addr) -> @(
+logic fn books_byte(v: View, x: HeapStake, h: @(agrees(v, x)), b: Addr) -> @(
     byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))
 ) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     let all: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) = _;
     all(b)
 }
 
-logic fn books_cells(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(
+logic fn books_cells(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(
     forall |l: Loc| cell_ok((v.blocks)(l.addr().blk), (v.recs)(l), l.addr().off, (x.cell)(l))
 ) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     _
 }
 
-logic fn books_cell(v: View, x: HeapStake, h: @(hbooks(v, x)), at: Loc) -> @(
+logic fn books_cell(v: View, x: HeapStake, h: @(agrees(v, x)), at: Loc) -> @(
     cell_ok((v.blocks)(at.addr().blk), (v.recs)(at), at.addr().off, (x.cell)(at))
 ) {
     books_cells(v, x, h)(at)
 }
 
-logic fn books_inside(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(inside(v, x.cell)) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+logic fn books_inside(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(inside(v, x.cell)) {
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     _
 }
 
-logic fn books_placed(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(placed(v, x.cell, x.byte)) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+logic fn books_placed(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(placed(v, x.cell, x.byte)) {
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     _
 }
 
-logic fn books_apart(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(apart(v, x.cell)) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+logic fn books_apart(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(apart(v, x.cell)) {
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     _
 }
 
@@ -8040,8 +8077,8 @@ logic fn books_of(
     all: @(inside(v, x.cell)),
     fit: @(placed(v, x.cell, x.byte)),
     gap: @(apart(v, x.cell)),
-) -> @(hbooks(v, x)) {
-    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+) -> @(agrees(v, x)) {
+    rewrite agrees(v, x) => unfold!(agrees(v, x));
     let k0: @(forall |i: Nat| blk_ok((v.blocks)(i), (x.blk)(i))) = blk;
     let k1: @(forall |b: Addr| byte_ok((v.blocks)(b.blk), b.off, (x.byte)(b))) = byte;
     let k2: @(
@@ -8501,7 +8538,7 @@ logic fn birth_blk(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, x)),
+    h: @(agrees(v, x)),
     f: @((v.blocks)(i) === Option::None),
     k: Nat,
 ) -> @(blk_ok((put_fresh(v, i, n, al).blocks)(k), (hjoin(x, hborn(i, n, al)).blk)(k))) {
@@ -8538,7 +8575,7 @@ logic fn birth_blk(
 logic fn gone_byte(
     v: View,
     x: HeapStake,
-    h: @(hbooks(v, x)),
+    h: @(agrees(v, x)),
     b: Addr,
     f: @((v.blocks)(b.blk) === Option::None),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
@@ -8553,7 +8590,7 @@ logic fn birth_byte(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, x)),
+    h: @(agrees(v, x)),
     f: @((v.blocks)(i) === Option::None),
     b: Addr,
 ) -> @(
@@ -8625,7 +8662,7 @@ logic fn birth_cell(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, x)),
+    h: @(agrees(v, x)),
     f: @((v.blocks)(i) === Option::None),
     l: Loc,
 ) -> @(
@@ -8681,15 +8718,15 @@ logic fn use_elsewhere(
     }
 }
 
-logic fn hborn_ok(
+logic fn agrees_born(
     v: View,
     x: HeapStake,
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, x)),
+    h: @(agrees(v, x)),
     f: @((v.blocks)(i) === Option::None),
-) -> @(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
+) -> @(agrees(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
     let cells: @(hjoin(x, hborn(i, n, al)).cell === x.cell) =
         quiet(x, hborn(i, n, al), |l: Loc| hborn_cell(i, n, al, l));
     let old: @(inside(v, x.cell)) = books_inside(v, x, h);
@@ -8808,7 +8845,7 @@ logic fn token_here(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
 ) -> @(blk_ok((v.blocks)(i), BlkPart::join(BlkPart::Tok(n, al), (x.blk)(i)))) {
     let k: @(blk_ok((v.blocks)(i), (hjoin(x, hborn(i, n, al)).blk)(i))) =
         books_blk(v, hjoin(x, hborn(i, n, al)), h, i);
@@ -8829,7 +8866,7 @@ logic fn block_here(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
 ) -> @(
     (x.blk)(i) === BlkPart::Nothing && there((v.blocks)(i)) === true && room((v.blocks)(i)) === n
         && grain((v.blocks)(i)) === al
@@ -8862,7 +8899,7 @@ logic fn byte_here(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
     b: Addr,
     c: @(typed::covers(Addr { blk: i, off: 0 }, n, b) === true),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
@@ -8890,7 +8927,7 @@ logic fn no_byte(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
     b: Addr,
     e: @(b.blk === i),
 ) -> @((x.byte)(b) === BytePart::Nothing) {
@@ -8899,7 +8936,7 @@ logic fn no_byte(
         byte_here(v, x, i, n, al, h, b, covers_block(n, i, b, e, _))
     } else {
         let past: @(!(b.off < typed::span(n))) = _;
-        let old = hbooks_drop(v, x, hborn(i, n, al), h);
+        let old = agrees_drop(v, x, hborn(i, n, al), h);
         let out: @(!holds_byte((v.blocks)(b.blk), b.off)) = {
             rewrite b.blk => i by e;
             rewrite holds_byte((v.blocks)(i), b.off) => unfold!(holds_byte((v.blocks)(i), b.off));
@@ -8920,14 +8957,14 @@ logic fn unused_block(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (x.cell)(l), z) === true),
 ) -> @(l.addr().blk !== i) {
     let start = Addr { blk: i, off: 0 };
     let facts = block_here(v, x, i, n, al, h);
-    let old = hbooks_drop(v, x, hborn(i, n, al), h);
+    let old = agrees_drop(v, x, hborn(i, n, al), h);
     let on: @(holds_byte((v.blocks)(l.addr().blk), l.addr().off)) =
         lives(v, x.cell, books_inside(v, x, old), l, z, u);
     let cells: @(hjoin(x, hborn(i, n, al)).cell === x.cell) =
@@ -9009,7 +9046,7 @@ logic fn no_cell(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
     l: Loc,
     e: @(l.addr().blk === i),
 ) -> @((x.cell)(l) === CellSides::nothing()) {
@@ -9025,15 +9062,15 @@ logic fn no_cell(
     )
 }
 
-logic fn hretire_ok(
+logic fn agrees_retire(
     v: View,
     x: HeapStake,
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
-) -> @(hbooks(drop_block(v, i), x)) {
-    let old = hbooks_drop(v, x, hborn(i, n, al), h);
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
+) -> @(agrees(drop_block(v, i), x)) {
+    let old = agrees_drop(v, x, hborn(i, n, al), h);
     let facts = block_here(v, x, i, n, al, h);
     let less: @(fewer(v, x.cell, drop_block(v, i), x.cell)) = {
         rewrite fewer(v, x.cell, drop_block(v, i), x.cell)
@@ -9140,14 +9177,14 @@ logic fn hborn_live(
     i: Nat,
     n: Nat,
     al: Nat,
-    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
 ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
     let facts = block_here(v, x, i, n, al, h);
     some_block((v.blocks)(i))(_)
 }
 
 // With no memory and no claims, the books hold.
-logic fn hbooks_empty() -> @(hbooks(corp::nothing(), hempty())) {
+logic fn agrees_empty() -> @(agrees(corp::nothing(), hempty())) {
     let no: @(
         forall |l: Loc|
             forall |z: Nat| used((corp::nothing().recs)(l), (hempty().cell)(l), z) === false
@@ -9282,7 +9319,7 @@ impl CellSides {
     }
 }
 
-logic fn hbooks_valid(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(hvalid(x)) {
+logic fn agrees_valid(v: View, x: HeapStake, h: @(agrees(v, x))) -> @(hvalid(x)) {
     rewrite hvalid(x) => unfold!(hvalid(x));
     let one: @(forall |i: Nat| BlkPart::valid((x.blk)(i))) =
         |i: Nat| BlkPart::ok_valid((v.blocks)(i), (x.blk)(i), books_blk(v, x, h, i));
@@ -9311,7 +9348,7 @@ logic fn fill_alone(
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     b: Addr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((rest.byte)(b) === BytePart::Nothing) {
@@ -9333,7 +9370,7 @@ logic fn filled_in(
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     b: Addr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((hjoin(fill(a, n, al, c), rest).byte)(b) === BytePart::Held(al, real(n), c)) {
@@ -9412,7 +9449,7 @@ logic fn fill_block(
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
 ) -> @(
     there((v.blocks)(a.blk)) === true && a.off + n <= room((v.blocks)(a.blk))
         && a.off + typed::span(n) <= typed::span(room((v.blocks)(a.blk)))
@@ -9606,7 +9643,7 @@ logic fn use_inside(
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
@@ -9649,7 +9686,7 @@ logic fn raw_clean(
     n: Nat,
     al: Nat,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
@@ -9675,7 +9712,7 @@ logic fn raw_vacant(
     cnt: Nat,
     rest: HeapStake,
     fits: @(sz * cnt === n),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
 ) -> @((v.recs)(l) === Option::None && (rest.cell)(l) === CellSides::nothing()) {
@@ -10029,7 +10066,7 @@ logic fn refill_byte(
     c: Carve,
     d: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     b: Addr,
 ) -> @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(fill(a, n, al, d), rest).byte)(b))) {
     let k: @(byte_ok((v.blocks)(b.blk), b.off, (hjoin(fill(a, n, al, c), rest).byte)(b))) =
@@ -10063,7 +10100,7 @@ logic fn refilled_in(
     c: Carve,
     d: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     b: Addr,
     o: @(typed::covers(a, n, b) === true),
 ) -> @((hjoin(fill(a, n, al, d), rest).byte)(b) === BytePart::Held(al, real(n), d)) {
@@ -10227,7 +10264,7 @@ logic fn run_fits(
     fits: @(sz * cnt === n),
     adequate: @(typed::block_aligned(al, alt)),
     stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
 ) -> @(fits_in((v.blocks)(l.addr().blk), l.addr().off, sz, alt)) {
@@ -10303,7 +10340,7 @@ logic fn use_new(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     i: @(in_run(l, a, sz, cnt) === true),
@@ -10358,7 +10395,7 @@ logic fn carve_placed(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     b: Addr,
@@ -10463,7 +10500,7 @@ logic fn rest_allowed(
     al: Nat,
     c: Carve,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(fill(a, n, al, c), rest))),
+    h: @(agrees(v, hjoin(fill(a, n, al, c), rest))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (rest.cell)(l), z) === true),
@@ -10534,7 +10571,7 @@ logic fn no_shared(
     cnt: Nat,
     rest: HeapStake,
     fits: @(sz * cnt === n),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
     m: Loc,
@@ -10565,7 +10602,7 @@ logic fn carve_apart(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     m: Loc,
@@ -10661,7 +10698,7 @@ logic fn carve_inside(
     rest: HeapStake,
     fits: @(sz * cnt === n),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
     l: Loc,
     z: Nat,
     u: @(used((v.recs)(l), (carved(a, n, al, sz, cnt, r, rest).cell)(l), z) === true),
@@ -10699,7 +10736,7 @@ logic fn carve_inside(
 }
 
 // The bytes a stake holds unused become a run of empty cells.
-logic fn hcarve(
+logic fn agrees_carve(
     v: View,
     a: Loc,
     n: Nat,
@@ -10713,8 +10750,8 @@ logic fn hcarve(
     adequate: @(typed::block_aligned(al, alt)),
     stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
-) -> @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))) {
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+) -> @(agrees(v, carved(a, n, al, sz, cnt, r, rest))) {
     books_of(
         v,
         carved(a, n, al, sz, cnt, r, rest),
@@ -10868,7 +10905,7 @@ logic fn empty_vacant(
     r: HeapStake,
     rest: HeapStake,
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
+    h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
 ) -> @((v.recs)(l) === Option::None && (rest.cell)(l) === CellSides::nothing()) {
@@ -10933,14 +10970,14 @@ logic fn carved_rest(
     cnt: Nat,
     r: HeapStake,
     rest: HeapStake,
-    h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))) {
-    let k: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))) = h;
+    h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
+) -> @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))) {
+    let k: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))) = h;
     rewrite carved(a, n, al, sz, cnt, r, rest) => unfold!(carved(a, n, al, sz, cnt, r, rest));
     rewrite hjoin(r, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest))
         => hjoin(hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), r)
         by hcomm(r, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest));
-    hbooks_drop(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), r, k)
+    agrees_drop(v, hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest), r, k)
 }
 
 // What is in use beside a run of empty cells is off its bytes.
@@ -10955,7 +10992,7 @@ logic fn restore_placed(
     r: HeapStake,
     rest: HeapStake,
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
+    h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
     l: Loc,
     z: Nat,
     b: Addr,
@@ -10994,7 +11031,7 @@ logic fn restore_placed(
 }
 
 // A run of empty cells becomes bytes again.
-logic fn hrestore(
+logic fn agrees_restore(
     v: View,
     a: Loc,
     n: Nat,
@@ -11005,8 +11042,8 @@ logic fn hrestore(
     r: HeapStake,
     rest: HeapStake,
     e: @(empties(r, a, sz, cnt, alt)),
-    h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
-) -> @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+    h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
+) -> @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
     let some = carved_rest(v, a, n, al, sz, cnt, r, rest, h);
     let here: @(hjoin(fill(a.addr(), n, al, Carve::Raw), rest).cell === rest.cell) =
         filled_cells(a.addr(), n, al, Carve::Raw, rest);
@@ -11113,6 +11150,1167 @@ logic fn hrestore(
     )
 }
 
+// ---------------------------------------------------------------------
+// Everything is claimed
+// ---------------------------------------------------------------------
+
+// The books say more than `agrees`: no claim is missing. Each live block,
+// each of its bytes and each cell of a run is claimed by some stake. So no
+// exchange gives a claim to live memory away, and what a cell holds is not
+// lost (the Lean model's `Accounted` and `never_lost`).
+
+// Is it a claim to a block, to a byte, to a whole cell?
+logic fn blk_held(p: BlkPart) -> bool {
+    match p {
+        BlkPart::Nothing => false,
+        BlkPart::Tok(_, _) => true,
+        BlkPart::Bad => false,
+    }
+}
+
+logic fn byte_held(p: BytePart) -> bool {
+    match p {
+        BytePart::Nothing => false,
+        BytePart::Held(_, _, _) => true,
+        BytePart::Bad => false,
+    }
+}
+
+logic fn part_held(p: CellPart) -> bool {
+    match p {
+        CellPart::Nothing => false,
+        CellPart::Whole(_, _, _) => true,
+        CellPart::Bad => false,
+    }
+}
+
+logic fn cell_held(p: CellSides) -> bool {
+    if part_held(p.left) {
+        part_held(p.right)
+    } else {
+        false
+    }
+}
+
+// Is it a claim to a byte under a run of cells?
+logic fn cut(p: BytePart) -> bool {
+    match p {
+        BytePart::Nothing => false,
+        BytePart::Held(_, _, c) => match c {
+            Carve::Raw => false,
+            Carve::Cells(_, _, _) => true,
+        },
+        BytePart::Bad => false,
+    }
+}
+
+// Byte `b`, claimed as `p`, is under the run of `count` cells of `sz` bytes
+// at `a`. All of the run's bytes are claimed like it, and all its cells are
+// claimed.
+logic fn run_held(x: HeapStake, b: Addr, p: BytePart, a: Loc, sz: Nat, count: Nat) -> Prop {
+    typed::covers(a.addr(), sz * count, b) === true
+        && (forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (x.byte)(c) === p)
+        && (forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true)
+}
+
+// A byte that is not under a run asks for nothing more.
+logic fn run_ok(x: HeapStake, b: Addr, p: BytePart) -> Prop {
+    match p {
+        BytePart::Nothing => true === true,
+        BytePart::Held(_, _, c) => match c {
+            Carve::Raw => true === true,
+            Carve::Cells(a, sz, count) => run_held(x, b, p, a, sz, count),
+        },
+        BytePart::Bad => true === true,
+    }
+}
+
+logic fn accounted(v: View, x: HeapStake) -> Prop {
+    (forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true)
+        && (
+            forall |b: Addr|
+                holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+        )
+        && (forall |b: Addr| run_ok(x, b, (x.byte)(b)))
+}
+
+// The books.
+logic fn hbooks(v: View, x: HeapStake) -> Prop {
+    agrees(v, x) && accounted(v, x)
+}
+
+logic fn agrees_of(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(agrees(v, x)) {
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    _
+}
+
+logic fn accounted_of(v: View, x: HeapStake, h: @(hbooks(v, x))) -> @(accounted(v, x)) {
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    _
+}
+
+logic fn hbooks_of(v: View, x: HeapStake, h: @(agrees(v, x)), k: @(accounted(v, x))) -> @(
+    hbooks(v, x)
+) {
+    rewrite hbooks(v, x) => unfold!(hbooks(v, x));
+    _
+}
+
+logic fn blk_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), i: Nat) -> @(
+    there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true
+) {
+    rewrite accounted(v, x) => unfold!(accounted(v, x));
+    let all: @(forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true) = _;
+    all(i)
+}
+
+logic fn byte_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: Addr) -> @(
+    holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+) {
+    rewrite accounted(v, x) => unfold!(accounted(v, x));
+    let all: @(
+        forall |b: Addr| holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+    ) = _;
+    all(b)
+}
+
+logic fn run_accounted(v: View, x: HeapStake, h: @(accounted(v, x)), b: Addr) -> @(
+    run_ok(x, b, (x.byte)(b))
+) {
+    rewrite accounted(v, x) => unfold!(accounted(v, x));
+    let all: @(forall |b: Addr| run_ok(x, b, (x.byte)(b))) = _;
+    all(b)
+}
+
+logic fn accounted_from(
+    v: View,
+    x: HeapStake,
+    blk: @(forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true),
+    byte: @(
+        forall |b: Addr| holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+    ),
+    run: @(forall |b: Addr| run_ok(x, b, (x.byte)(b))),
+) -> @(accounted(v, x)) {
+    rewrite accounted(v, x) => unfold!(accounted(v, x));
+    let k0: @(
+        forall |i: Nat| there((v.blocks)(i)) === true ==> blk_held((x.blk)(i)) === true
+    ) = blk;
+    let k1: @(
+        forall |b: Addr| holds_byte((v.blocks)(b.blk), b.off) ==> byte_held((x.byte)(b)) === true
+    ) = byte;
+    let k2: @(forall |b: Addr| run_ok(x, b, (x.byte)(b))) = run;
+    _
+}
+
+logic fn tok_held(n: Nat, al: Nat) -> @(blk_held(BlkPart::Tok(n, al)) === true) {
+    prove!(blk_held(BlkPart::Tok(n, al)) === unfold!(blk_held(BlkPart::Tok(n, al))))
+}
+
+logic fn fill_held(al: Nat, r: Nat, c: Carve) -> @(byte_held(BytePart::Held(al, r, c)) === true) {
+    prove!(byte_held(BytePart::Held(al, r, c)) === unfold!(byte_held(BytePart::Held(al, r, c))))
+}
+
+impl CellSides {
+    logic fn whole_held(sz: Nat, al: Nat, s: Option<Rec>) -> @(
+        cell_held(CellSides::whole(sz, al, s)) === true
+    ) {
+        rewrite Self::whole(sz, al, s) => unfold!(Self::whole(sz, al, s));
+        let one: @(part_held(CellPart::Whole(sz, al, s)) === true) = prove!(
+            part_held(CellPart::Whole(sz, al, s)) === unfold!(part_held(CellPart::Whole(sz, al, s)))
+        );
+        let both = CellSides {
+            left: CellPart::Whole(sz, al, s),
+            right: CellPart::Whole(sz, al, s),
+        };
+        rewrite cell_held(both) => unfold!(cell_held(both));
+        rewrite part_held(CellPart::Whole(sz, al, s)) => true by one;
+        _
+    }
+}
+
+logic fn cells_cut(al: Nat, r: Nat, a: Loc, sz: Nat, count: Nat) -> @(
+    cut(BytePart::Held(al, r, Carve::Cells(a, sz, count))) === true
+) {
+    prove!(
+        cut(BytePart::Held(al, r, Carve::Cells(a, sz, count)))
+            === unfold!(cut(BytePart::Held(al, r, Carve::Cells(a, sz, count))))
+    )
+}
+
+logic fn raw_uncut(al: Nat, r: Nat) -> @(cut(BytePart::Held(al, r, Carve::Raw)) === false) {
+    prove!(
+        cut(BytePart::Held(al, r, Carve::Raw)) === unfold!(cut(BytePart::Held(al, r, Carve::Raw)))
+    )
+}
+
+logic fn none_uncut() -> @(cut(BytePart::Nothing) === false) {
+    prove!(cut(BytePart::Nothing) === unfold!(cut(BytePart::Nothing)))
+}
+
+// A byte under a run is claimed otherwise than one that is not.
+logic fn cut_apart(
+    p: BytePart,
+    q: BytePart,
+    e: @(q === p),
+    c: @(cut(p) === true),
+    n: @(cut(q) === false),
+) -> @(false === true) {
+    let same: @(cut(p) === false) = {
+        rewrite p => q by flip(q, p, e);
+        n
+    };
+    unreachable(_)
+}
+
+logic fn run_uncut(x: HeapStake, b: Addr, p: BytePart) -> @(cut(p) === false ==> run_ok(x, b, p)) {
+    match p {
+        BytePart::Nothing => {
+            rewrite run_ok(x, b, BytePart::Nothing) => unfold!(run_ok(x, b, BytePart::Nothing));
+            |_n| _
+        },
+        BytePart::Held(al, r, c) => match c {
+            Carve::Raw => {
+                rewrite run_ok(x, b, BytePart::Held(al, r, Carve::Raw))
+                    => unfold!(run_ok(x, b, BytePart::Held(al, r, Carve::Raw)));
+                |_n| _
+            },
+            Carve::Cells(a, sz, count) => {
+                rewrite cut(BytePart::Held(al, r, Carve::Cells(a, sz, count)))
+                    => true
+                    by cells_cut(al, r, a, sz, count);
+                |h: @(true === false)| {
+                    let no: @(false === true) = flip(true, false, h);
+                    denied(run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count))), no)
+                }
+            },
+        },
+        BytePart::Bad => {
+            rewrite run_ok(x, b, BytePart::Bad) => unfold!(run_ok(x, b, BytePart::Bad));
+            |_n| _
+        },
+    }
+}
+
+logic fn run_ok_cells(x: HeapStake, b: Addr, al: Nat, r: Nat, a: Loc, sz: Nat, count: Nat) -> @(
+    run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count)))
+        === run_held(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count)), a, sz, count)
+) {
+    prove!(
+        run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count)))
+            === unfold!(run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count))))
+    )
+}
+
+// `y` claims all that `x` claims of the runs whose bytes are claimed as `p`.
+logic fn run_stays(x: HeapStake, y: HeapStake, p: BytePart) -> Prop {
+    (forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p)
+        && (
+            forall |l: Loc|
+                cut(p) === true
+                    ==> (x.byte)(l.addr()) === p
+                        ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
+        )
+}
+
+logic fn run_stays_of(
+    x: HeapStake,
+    y: HeapStake,
+    p: BytePart,
+    bytes: @(forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p),
+    cells: @(
+        forall |l: Loc|
+            cut(p) === true
+                ==> (x.byte)(l.addr()) === p
+                    ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
+    ),
+) -> @(run_stays(x, y, p)) {
+    rewrite run_stays(x, y, p) => unfold!(run_stays(x, y, p));
+    let k0: @(forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p) = bytes;
+    let k1: @(
+        forall |l: Loc|
+            cut(p) === true
+                ==> (x.byte)(l.addr()) === p
+                    ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
+    ) = cells;
+    _
+}
+
+logic fn run_held_stays(
+    x: HeapStake,
+    y: HeapStake,
+    b: Addr,
+    p: BytePart,
+    a: Loc,
+    sz: Nat,
+    count: Nat,
+    c: @(cut(p) === true),
+    s: @(run_stays(x, y, p)),
+    h: @(run_held(x, b, p, a, sz, count)),
+) -> @(run_held(y, b, p, a, sz, count)) {
+    rewrite run_stays(x, y, p) => unfold!(run_stays(x, y, p));
+    let bytes: @(forall |c: Addr| cut(p) === true ==> (x.byte)(c) === p ==> (y.byte)(c) === p) = _;
+    let cells: @(
+        forall |l: Loc|
+            cut(p) === true
+                ==> (x.byte)(l.addr()) === p
+                    ==> cell_held((x.cell)(l)) === true ==> cell_held((y.cell)(l)) === true
+    ) = _;
+    rewrite run_held(x, b, p, a, sz, count) => unfold!(run_held(x, b, p, a, sz, count));
+    let on: @(typed::covers(a.addr(), sz * count, b) === true) = _;
+    let all: @(
+        forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (x.byte)(c) === p
+    ) = _;
+    let full: @(
+        forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true
+    ) = _;
+    rewrite run_held(y, b, p, a, sz, count) => unfold!(run_held(y, b, p, a, sz, count));
+    let two: @(
+        forall |c: Addr| typed::covers(a.addr(), sz * count, c) === true ==> (y.byte)(c) === p
+    ) =
+        |d: Addr| |o: @(typed::covers(a.addr(), sz * count, d) === true)| bytes(d)(c)(all(d)(o));
+    let three: @(
+        forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((y.cell)(l)) === true
+    ) =
+        |l: Loc| |i: @(in_run(l, a, sz, count) === true)| {
+            let under: @(typed::covers(a.addr(), sz * count, l.addr()) === true) =
+                run_covers(
+                    l,
+                    a,
+                    sz,
+                    count,
+                    sz * count,
+                    _,
+                    i,
+                    l.addr(),
+                    typed::covers_start(l.addr(), sz),
+                );
+            cells(l)(c)(all(l.addr())(under))(full(l)(i))
+        };
+    _
+}
+
+logic fn run_kept(x: HeapStake, y: HeapStake, b: Addr, p: BytePart) -> @(
+    run_stays(x, y, p) ==> run_ok(x, b, p) ==> run_ok(y, b, p)
+) {
+    match p {
+        BytePart::Nothing => |_s| |_h| run_uncut(y, b, BytePart::Nothing)(none_uncut()),
+        BytePart::Held(al, r, c) => match c {
+            Carve::Raw => |_s| |_h| run_uncut(y, b, BytePart::Held(al, r, Carve::Raw))(
+                raw_uncut(al, r),
+            ),
+            Carve::Cells(a, sz, count) => {
+                let q = BytePart::Held(al, r, Carve::Cells(a, sz, count));
+                rewrite run_ok(x, b, q)
+                    => run_held(x, b, q, a, sz, count)
+                    by run_ok_cells(x, b, al, r, a, sz, count);
+                rewrite run_ok(y, b, q)
+                    => run_held(y, b, q, a, sz, count)
+                    by run_ok_cells(y, b, al, r, a, sz, count);
+                |s: @(run_stays(x, y, q))| |h: @(run_held(x, b, q, a, sz, count))| run_held_stays(
+                    x,
+                    y,
+                    b,
+                    q,
+                    a,
+                    sz,
+                    count,
+                    cells_cut(al, r, a, sz, count),
+                    s,
+                    h,
+                )
+            },
+        },
+        BytePart::Bad => {
+            rewrite run_ok(y, b, BytePart::Bad) => unfold!(run_ok(y, b, BytePart::Bad));
+            |_s| |_h| _
+        },
+    }
+}
+
+// A birth: the new block's claims are the born stake's.
+logic fn born_blk_away(x: HeapStake, i: Nat, n: Nat, al: Nat, k: Nat, d: @(k !== i)) -> @(
+    (hjoin(x, hborn(i, n, al)).blk)(k) === (x.blk)(k)
+) {
+    rewrite (hjoin(x, hborn(i, n, al)).blk)(k)
+        => BlkPart::join((x.blk)(k), (hborn(i, n, al).blk)(k))
+        by hblk(x, hborn(i, n, al), k);
+    rewrite (hborn(i, n, al).blk)(k) => (token(i, n, al).blk)(k) by hborn_blk(i, n, al, k);
+    rewrite (token(i, n, al).blk)(k) => BlkPart::Nothing by token_other(i, n, al, k, d);
+    BlkPart::none_right((x.blk)(k))
+}
+
+logic fn born_blk_held(
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    none: @((x.blk)(i) === BlkPart::Nothing),
+) -> @(blk_held((hjoin(x, hborn(i, n, al)).blk)(i)) === true) {
+    rewrite (hjoin(x, hborn(i, n, al)).blk)(i)
+        => BlkPart::join((x.blk)(i), (hborn(i, n, al).blk)(i))
+        by hblk(x, hborn(i, n, al), i);
+    rewrite (x.blk)(i) => BlkPart::Nothing by none;
+    rewrite (hborn(i, n, al).blk)(i) => (token(i, n, al).blk)(i) by hborn_blk(i, n, al, i);
+    rewrite (token(i, n, al).blk)(i) => BlkPart::Tok(n, al) by token_same(i, n, al);
+    rewrite BlkPart::join(BlkPart::Nothing, BlkPart::Tok(n, al))
+        => BlkPart::Tok(n, al)
+        by BlkPart::none_left(BlkPart::Tok(n, al));
+    tok_held(n, al)
+}
+
+// Where `x` claims nothing, the born stake's byte is all there is.
+logic fn born_byte(
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    b: Addr,
+    none: @((x.byte)(b) === BytePart::Nothing),
+) -> @(
+    (hjoin(x, hborn(i, n, al)).byte)(b)
+        === (fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
+) {
+    rewrite (hjoin(x, hborn(i, n, al)).byte)(b)
+        => BytePart::join((x.byte)(b), (hborn(i, n, al).byte)(b))
+        by hbyte(x, hborn(i, n, al), b);
+    rewrite (x.byte)(b) => BytePart::Nothing by none;
+    rewrite (hborn(i, n, al).byte)(b)
+        => (fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b)
+        by hborn_byte(i, n, al, b);
+    BytePart::none_left((fill(Addr { blk: i, off: 0 }, n, al, Carve::Raw).byte)(b))
+}
+
+logic fn born_uncut(
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    b: Addr,
+    none: @((x.byte)(b) === BytePart::Nothing),
+) -> @(cut((hjoin(x, hborn(i, n, al)).byte)(b)) === false) {
+    let start = Addr { blk: i, off: 0 };
+    rewrite (hjoin(x, hborn(i, n, al)).byte)(b)
+        => (fill(start, n, al, Carve::Raw).byte)(b)
+        by born_byte(x, i, n, al, b, none);
+    if typed::covers(start, n, b) {
+        rewrite (fill(start, n, al, Carve::Raw).byte)(b)
+            => BytePart::Held(al, real(n), Carve::Raw)
+            by fill_in(start, n, al, Carve::Raw, b, _);
+        raw_uncut(al, real(n))
+    } else {
+        rewrite (fill(start, n, al, Carve::Raw).byte)(b)
+            => BytePart::Nothing
+            by fill_out(start, n, al, Carve::Raw, b, _);
+        none_uncut()
+    }
+}
+
+logic fn born_byte_held(
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    b: Addr,
+    none: @((x.byte)(b) === BytePart::Nothing),
+    e: @(b.blk === i),
+    in_it: @(b.off < typed::span(n)),
+) -> @(byte_held((hjoin(x, hborn(i, n, al)).byte)(b)) === true) {
+    let start = Addr { blk: i, off: 0 };
+    rewrite (hjoin(x, hborn(i, n, al)).byte)(b)
+        => (fill(start, n, al, Carve::Raw).byte)(b)
+        by born_byte(x, i, n, al, b, none);
+    rewrite (fill(start, n, al, Carve::Raw).byte)(b)
+        => BytePart::Held(al, real(n), Carve::Raw)
+        by fill_in(start, n, al, Carve::Raw, b, covers_block(n, i, b, e, in_it));
+    fill_held(al, real(n), Carve::Raw)
+}
+
+logic fn fresh_span(n: Nat, al: Nat, off: Nat) -> @(
+    holds_byte(fresh_block(n, al), off) ==> off < typed::span(n)
+) {
+    let facts = fresh_facts(n, al);
+    rewrite holds_byte(fresh_block(n, al), off) => unfold!(holds_byte(fresh_block(n, al), off));
+    rewrite room(fresh_block(n, al)) => n;
+    |h: @(there(fresh_block(n, al)) === true && off < typed::span(n))| _
+}
+
+// The cells are the same with and without the born stake.
+logic fn born_cells(x: HeapStake, i: Nat, n: Nat, al: Nat) -> @(
+    hjoin(x, hborn(i, n, al)).cell === x.cell
+) {
+    quiet(x, hborn(i, n, al), |l: Loc| hborn_cell(i, n, al, l))
+}
+
+logic fn accounted_born(
+    v: View,
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(agrees(v, x)),
+    f: @((v.blocks)(i) === Option::None),
+    k: @(accounted(v, x)),
+) -> @(accounted(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
+    let y = hjoin(x, hborn(i, n, al));
+    let gone: @(forall |b: Addr| b.blk === i ==> (x.byte)(b) === BytePart::Nothing) =
+        |b: Addr| |e: @(b.blk === i)| {
+            let none: @((v.blocks)(b.blk) === Option::None) = {
+                rewrite b.blk => i by e;
+                f
+            };
+            gone_byte(v, x, h, b, none)
+        };
+    accounted_from(
+        put_fresh(v, i, n, al),
+        y,
+        |j: Nat| if decide!(j === i) {
+            let e: @(j === i) = _;
+            let none: @((x.blk)(i) === BlkPart::Nothing) = {
+                let old: @(blk_ok((v.blocks)(i), (x.blk)(i))) = books_blk(v, x, h, i);
+                rewrite (v.blocks)(i) => Option::None by f;
+                BlkPart::ok_gone((x.blk)(i))(_)
+            };
+            rewrite j => i by e;
+            |_t| born_blk_held(x, i, n, al, none)
+        } else {
+            rewrite (put_fresh(v, i, n, al).blocks)(j)
+                => (v.blocks)(j)
+                by put_fresh_other(v, i, n, al, j, _);
+            rewrite (y.blk)(j) => (x.blk)(j) by born_blk_away(x, i, n, al, j, _);
+            blk_accounted(v, x, k, j)
+        },
+        |b: Addr| if decide!(b.blk === i) {
+            let e: @(b.blk === i) = _;
+            let none: @((x.byte)(b) === BytePart::Nothing) = gone(b)(e);
+            let here: @((put_fresh(v, i, n, al).blocks)(b.blk) === fresh_block(n, al)) = {
+                rewrite b.blk => i by e;
+                fresh_here(v, i, n, al)
+            };
+            rewrite (put_fresh(v, i, n, al).blocks)(b.blk) => fresh_block(n, al) by here;
+            |on: @(holds_byte(fresh_block(n, al), b.off))| born_byte_held(
+                x,
+                i,
+                n,
+                al,
+                b,
+                none,
+                e,
+                fresh_span(n, al, b.off)(on),
+            )
+        } else {
+            rewrite (put_fresh(v, i, n, al).blocks)(b.blk)
+                => (v.blocks)(b.blk)
+                by put_fresh_other(v, i, n, al, b.blk, _);
+            rewrite (y.byte)(b) => (x.byte)(b) by born_away(x, i, n, al, b, _);
+            byte_accounted(v, x, k, b)
+        },
+        |b: Addr| if decide!(b.blk === i) {
+            run_uncut(y, b, (y.byte)(b))(born_uncut(x, i, n, al, b, gone(b)(_)))
+        } else {
+            rewrite (y.byte)(b) => (x.byte)(b) by born_away(x, i, n, al, b, _);
+            let p = (x.byte)(b);
+            let stays =
+                run_stays_of(
+                    x,
+                    y,
+                    p,
+                    |c: Addr| |t: @(cut(p) === true)| |q: @((x.byte)(c) === p)| if decide!(
+                        c.blk === i
+                    ) {
+                        let none: @(cut((x.byte)(c)) === false) = {
+                            rewrite (x.byte)(c) => BytePart::Nothing by gone(c)(_);
+                            none_uncut()
+                        };
+                        let no = cut_apart(p, (x.byte)(c), q, t, none);
+                        unreachable(_)
+                    } else {
+                        rewrite (y.byte)(c) => (x.byte)(c) by born_away(x, i, n, al, c, _);
+                        q
+                    },
+                    |_l: Loc| |_t| |_q| {
+                        rewrite y.cell => x.cell by born_cells(x, i, n, al);
+                        |on| on
+                    },
+                );
+            run_kept(x, y, b, p)(stays)(run_accounted(v, x, k, b))
+        },
+    )
+}
+
+// A retirement: what is left claims all of the other blocks.
+logic fn accounted_retire(
+    v: View,
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(agrees(v, hjoin(x, hborn(i, n, al)))),
+    k: @(accounted(v, hjoin(x, hborn(i, n, al)))),
+) -> @(accounted(drop_block(v, i), x)) {
+    let y = hjoin(x, hborn(i, n, al));
+    accounted_from(
+        drop_block(v, i),
+        x,
+        |j: Nat| if decide!(j === i) {
+            let e: @(j === i) = _;
+            rewrite j => i by e;
+            rewrite (drop_block(v, i).blocks)(i) => Option::None by corp::drop_block_same(v, i);
+            rewrite there(Option::None)
+                => false
+                by prove!(there(Option::None) === unfold!(there(Option::None)));
+            |t: @(false === true)| denied(blk_held((x.blk)(i)) === true, t)
+        } else {
+            rewrite (drop_block(v, i).blocks)(j) => (v.blocks)(j) by drop_block_other(v, i, j, _);
+            rewrite (x.blk)(j) => (y.blk)(j) by sym(born_blk_away(x, i, n, al, j, _));
+            blk_accounted(v, y, k, j)
+        },
+        |b: Addr| if decide!(b.blk === i) {
+            let e: @(b.blk === i) = _;
+            let none: @((drop_block(v, i).blocks)(b.blk) === Option::None) = {
+                rewrite b.blk => i by e;
+                corp::drop_block_same(v, i)
+            };
+            |on: @(holds_byte((drop_block(v, i).blocks)(b.blk), b.off))| {
+                let no = no_block((drop_block(v, i).blocks)(b.blk), none, b.off);
+                unreachable(_)
+            }
+        } else {
+            rewrite (drop_block(v, i).blocks)(b.blk)
+                => (v.blocks)(b.blk)
+                by drop_block_other(v, i, b.blk, _);
+            rewrite (x.byte)(b) => (y.byte)(b) by sym(born_away(x, i, n, al, b, _));
+            byte_accounted(v, y, k, b)
+        },
+        |b: Addr| if decide!(b.blk === i) {
+            let none: @(cut((x.byte)(b)) === false) = {
+                rewrite (x.byte)(b) => BytePart::Nothing by no_byte(v, x, i, n, al, h, b, _);
+                none_uncut()
+            };
+            run_uncut(x, b, (x.byte)(b))(none)
+        } else {
+            rewrite (x.byte)(b) => (y.byte)(b) by sym(born_away(x, i, n, al, b, _));
+            let p = (y.byte)(b);
+            let stays =
+                run_stays_of(
+                    y,
+                    x,
+                    p,
+                    |c: Addr| |t: @(cut(p) === true)| |q: @((y.byte)(c) === p)| if decide!(
+                        c.blk === i
+                    ) {
+                        let raw: @(cut((y.byte)(c)) === false) =
+                            born_uncut(x, i, n, al, c, no_byte(v, x, i, n, al, h, c, _));
+                        let no = cut_apart(p, (y.byte)(c), q, t, raw);
+                        unreachable(_)
+                    } else {
+                        rewrite (x.byte)(c) => (y.byte)(c) by sym(born_away(x, i, n, al, c, _));
+                        q
+                    },
+                    |_l: Loc| |_t| |_q| {
+                        rewrite y.cell => x.cell by born_cells(x, i, n, al);
+                        |on| on
+                    },
+                );
+            run_kept(y, x, b, p)(stays)(run_accounted(v, y, k, b))
+        },
+    )
+}
+
+logic fn accounted_empty() -> @(accounted(corp::nothing(), hempty())) {
+    accounted_from(
+        corp::nothing(),
+        hempty(),
+        |i: Nat| {
+            rewrite (corp::nothing().blocks)(i) => Option::None by corp::nothing_blocks(i);
+            rewrite there(Option::None)
+                => false
+                by prove!(there(Option::None) === unfold!(there(Option::None)));
+            |t: @(false === true)| denied(blk_held((hempty().blk)(i)) === true, t)
+        },
+        |b: Addr| |on: @(holds_byte((corp::nothing().blocks)(b.blk), b.off))| {
+            let no = no_block((corp::nothing().blocks)(b.blk), corp::nothing_blocks(b.blk), b.off);
+            unreachable(_)
+        },
+        |b: Addr| {
+            let none: @(cut((hempty().byte)(b)) === false) = {
+                rewrite (hempty().byte)(b) => BytePart::empty() by hempty_byte(b);
+                rewrite BytePart::empty() => BytePart::Nothing by BytePart::empty_is();
+                none_uncut()
+            };
+            run_uncut(hempty(), b, (hempty().byte)(b))(none)
+        },
+    )
+}
+
+// Raw bytes become a run of empty cells, and all of those are claimed.
+logic fn accounted_carve(
+    v: View,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    alt: Nat,
+    sz: Nat,
+    cnt: Nat,
+    r: HeapStake,
+    rest: HeapStake,
+    fits: @(sz * cnt === n),
+    e: @(empties(r, a, sz, cnt, alt)),
+    h: @(agrees(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+    k: @(accounted(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+) -> @(accounted(v, carved(a, n, al, sz, cnt, r, rest))) {
+    let x = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let y = carved(a, n, al, sz, cnt, r, rest);
+    let under = BytePart::Held(al, real(n), Carve::Cells(a, sz, cnt));
+    let on: @(forall |b: Addr| typed::covers(a.addr(), n, b) === true ==> (y.byte)(b) === under) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| {
+            rewrite (y.byte)(b)
+                => (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                by carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
+            refilled_in(v, a.addr(), n, al, Carve::Raw, Carve::Cells(a, sz, cnt), rest, h, b, o)
+        };
+    let off: @(
+        forall |b: Addr| typed::covers(a.addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
+    ) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| {
+            rewrite (y.byte)(b)
+                => (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                by carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
+            rewrite (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                => (rest.byte)(b)
+                by filled_out(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
+            sym(filled_out(a.addr(), n, al, Carve::Raw, rest, b, o))
+        };
+    let filled: @(
+        forall |l: Loc| in_run(l, a, sz, cnt) === true ==> cell_held((y.cell)(l)) === true
+    ) =
+        |l: Loc| |i: @(in_run(l, a, sz, cnt) === true)| {
+            let none = raw_vacant(v, a, n, al, sz, cnt, rest, fits, h, l, i);
+            rewrite (y.cell)(l)
+                => CellSides::join(CellSides::whole(sz, alt, Option::None), (rest.cell)(l))
+                by carved_hit(a, n, al, alt, sz, cnt, r, rest, e, l, i);
+            rewrite (rest.cell)(l) => CellSides::nothing();
+            rewrite CellSides::join(CellSides::whole(sz, alt, Option::None), CellSides::nothing())
+                => CellSides::whole(sz, alt, Option::None)
+                by CellSides::none_right(CellSides::whole(sz, alt, Option::None));
+            CellSides::whole_held(sz, alt, Option::None)
+        };
+    accounted_from(
+        v,
+        y,
+        |i: Nat| {
+            rewrite (y.blk)(i)
+                => (rest.blk)(i)
+                by carved_blk(a, n, al, alt, sz, cnt, r, rest, e, i);
+            rewrite (rest.blk)(i)
+                => (x.blk)(i)
+                by sym(filled_blk(a.addr(), n, al, Carve::Raw, rest, i));
+            blk_accounted(v, x, k, i)
+        },
+        |b: Addr| if typed::covers(a.addr(), n, b) {
+            rewrite (y.byte)(b) => under by on(b)(_);
+            |_o| fill_held(al, real(n), Carve::Cells(a, sz, cnt))
+        } else {
+            rewrite (y.byte)(b) => (x.byte)(b) by off(b)(_);
+            byte_accounted(v, x, k, b)
+        },
+        |b: Addr| if typed::covers(a.addr(), n, b) {
+            let o: @(typed::covers(a.addr(), n, b) === true) = _;
+            rewrite (y.byte)(b) => under by on(b)(o);
+            rewrite run_ok(y, b, under)
+                => run_held(y, b, under, a, sz, cnt)
+                by run_ok_cells(y, b, al, real(n), a, sz, cnt);
+            rewrite run_held(y, b, under, a, sz, cnt) => unfold!(run_held(y, b, under, a, sz, cnt));
+            rewrite sz * cnt => n by fits;
+            _
+        } else {
+            rewrite (y.byte)(b) => (x.byte)(b) by off(b)(_);
+            let p = (x.byte)(b);
+            let stays =
+                run_stays_of(
+                    x,
+                    y,
+                    p,
+                    |c: Addr| |t: @(cut(p) === true)| |q: @((x.byte)(c) === p)| if typed::covers(
+                        a.addr(),
+                        n,
+                        c,
+                    ) {
+                        let raw: @(cut((x.byte)(c)) === false) = {
+                            rewrite (x.byte)(c)
+                                => BytePart::Held(al, real(n), Carve::Raw)
+                                by filled_in(v, a.addr(), n, al, Carve::Raw, rest, h, c, _);
+                            raw_uncut(al, real(n))
+                        };
+                        let no = cut_apart(p, (x.byte)(c), q, t, raw);
+                        unreachable(_)
+                    } else {
+                        rewrite (y.byte)(c) => (x.byte)(c) by off(c)(_);
+                        q
+                    },
+                    |l: Loc| |_t| |_q| if in_run(l, a, sz, cnt) {
+                        let held = filled(l)(_);
+                        |_o| held
+                    } else {
+                        rewrite (y.cell)(l)
+                            => (rest.cell)(l)
+                            by carved_miss(a, n, al, alt, sz, cnt, r, rest, e, l, _);
+                        rewrite (x.cell)(l)
+                            => (rest.cell)(l)
+                            by filled_cell(a.addr(), n, al, Carve::Raw, rest, l);
+                        |o| o
+                    },
+                );
+            run_kept(x, y, b, p)(stays)(run_accounted(v, x, k, b))
+        },
+    )
+}
+
+// A run of empty cells becomes raw bytes. No other run had one of its bytes.
+logic fn accounted_restore(
+    v: View,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    alt: Nat,
+    sz: Nat,
+    cnt: Nat,
+    r: HeapStake,
+    rest: HeapStake,
+    fits: @(sz * cnt === n),
+    e: @(empties(r, a, sz, cnt, alt)),
+    h: @(agrees(v, carved(a, n, al, sz, cnt, r, rest))),
+    k: @(accounted(v, carved(a, n, al, sz, cnt, r, rest))),
+) -> @(accounted(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+    let x = carved(a, n, al, sz, cnt, r, rest);
+    let y = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let some = carved_rest(v, a, n, al, sz, cnt, r, rest, h);
+    let under = BytePart::Held(al, real(n), Carve::Cells(a, sz, cnt));
+    let on: @(forall |b: Addr| typed::covers(a.addr(), n, b) === true ==> (x.byte)(b) === under) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| {
+            rewrite (x.byte)(b)
+                => (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                by carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
+            filled_in(v, a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, some, b, o)
+        };
+    let raw: @(
+        forall |b: Addr|
+            typed::covers(a.addr(), n, b) === true
+                ==> (y.byte)(b) === BytePart::Held(al, real(n), Carve::Raw)
+    ) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === true)| refilled_in(
+            v,
+            a.addr(),
+            n,
+            al,
+            Carve::Cells(a, sz, cnt),
+            Carve::Raw,
+            rest,
+            some,
+            b,
+            o,
+        );
+    let off: @(
+        forall |b: Addr| typed::covers(a.addr(), n, b) === false ==> (y.byte)(b) === (x.byte)(b)
+    ) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| {
+            rewrite (x.byte)(b)
+                => (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                by carved_byte(a, n, al, alt, sz, cnt, r, rest, e, b);
+            rewrite (hjoin(fill(a.addr(), n, al, Carve::Cells(a, sz, cnt)), rest).byte)(b)
+                => (rest.byte)(b)
+                by filled_out(a.addr(), n, al, Carve::Cells(a, sz, cnt), rest, b, o);
+            filled_out(a.addr(), n, al, Carve::Raw, rest, b, o)
+        };
+    // a byte off the run is not claimed as the run's bytes are
+    let apart_from: @(
+        forall |b: Addr|
+            typed::covers(a.addr(), n, b) === false ==> (x.byte)(b) === under ==> false === true
+    ) =
+        |b: Addr| |o: @(typed::covers(a.addr(), n, b) === false)| |q: @((x.byte)(b) === under)| {
+            let own: @(run_ok(x, b, (x.byte)(b))) = run_accounted(v, x, k, b);
+            rewrite (x.byte)(b) => under by q;
+            rewrite run_ok(x, b, under)
+                => run_held(x, b, under, a, sz, cnt)
+                by run_ok_cells(x, b, al, real(n), a, sz, cnt);
+            rewrite run_held(x, b, under, a, sz, cnt) => unfold!(run_held(x, b, under, a, sz, cnt));
+            rewrite sz * cnt => n by fits;
+            let c: @(typed::covers(a.addr(), n, b) === true) = _;
+            unreachable(_)
+        };
+    accounted_from(
+        v,
+        y,
+        |i: Nat| {
+            rewrite (y.blk)(i) => (rest.blk)(i) by filled_blk(a.addr(), n, al, Carve::Raw, rest, i);
+            rewrite (rest.blk)(i)
+                => (x.blk)(i)
+                by sym(carved_blk(a, n, al, alt, sz, cnt, r, rest, e, i));
+            blk_accounted(v, x, k, i)
+        },
+        |b: Addr| if typed::covers(a.addr(), n, b) {
+            rewrite (y.byte)(b) => BytePart::Held(al, real(n), Carve::Raw) by raw(b)(_);
+            |_o| fill_held(al, real(n), Carve::Raw)
+        } else {
+            rewrite (y.byte)(b) => (x.byte)(b) by off(b)(_);
+            byte_accounted(v, x, k, b)
+        },
+        |b: Addr| if typed::covers(a.addr(), n, b) {
+            rewrite (y.byte)(b) => BytePart::Held(al, real(n), Carve::Raw) by raw(b)(_);
+            run_uncut(y, b, BytePart::Held(al, real(n), Carve::Raw))(raw_uncut(al, real(n)))
+        } else {
+            let o: @(typed::covers(a.addr(), n, b) === false) = _;
+            rewrite (y.byte)(b) => (x.byte)(b) by off(b)(o);
+            let p = (x.byte)(b);
+            // `b` is not under the run at `a`, so no byte claimed like it is
+            let clear: @(
+                forall |c: Addr|
+                    typed::covers(a.addr(), n, c) === true ==> (x.byte)(c) === p ==> false === true
+            ) =
+                |c: Addr| |i: @(typed::covers(a.addr(), n, c) === true)| |q: @((x.byte)(c) === p)| {
+                    let like: @((x.byte)(b) === under) = {
+                        rewrite (x.byte)(b) => (x.byte)(c) by flip((x.byte)(c), (x.byte)(b), q);
+                        on(c)(i)
+                    };
+                    apart_from(b)(o)(like)
+                };
+            let stays =
+                run_stays_of(
+                    x,
+                    y,
+                    p,
+                    |c: Addr| |_t| |q: @((x.byte)(c) === p)| if typed::covers(a.addr(), n, c) {
+                        let no = clear(c)(_)(q);
+                        unreachable(_)
+                    } else {
+                        rewrite (y.byte)(c) => (x.byte)(c) by off(c)(_);
+                        q
+                    },
+                    |l: Loc| |_t| |q: @((x.byte)(l.addr()) === p)| if in_run(l, a, sz, cnt) {
+                        let i: @(in_run(l, a, sz, cnt) === true) = _;
+                        let no =
+                            clear(l.addr())(
+                                run_covers(
+                                    l,
+                                    a,
+                                    sz,
+                                    cnt,
+                                    n,
+                                    fits,
+                                    i,
+                                    l.addr(),
+                                    typed::covers_start(l.addr(), sz),
+                                ),
+                            )(q);
+                        unreachable(_)
+                    } else {
+                        rewrite (y.cell)(l)
+                            => (rest.cell)(l)
+                            by filled_cell(a.addr(), n, al, Carve::Raw, rest, l);
+                        rewrite (x.cell)(l)
+                            => (rest.cell)(l)
+                            by carved_miss(a, n, al, alt, sz, cnt, r, rest, e, l, _);
+                        |u| u
+                    },
+                );
+            run_kept(x, y, b, p)(stays)(run_accounted(v, x, k, b))
+        },
+    )
+}
+
+// A cell's new record leaves it as claimed as it was.
+logic fn accounted_swap(
+    v: View,
+    w: View,
+    a: Loc,
+    sz: Nat,
+    al: Nat,
+    s0: Option<Rec>,
+    s1: Option<Rec>,
+    rest: HeapStake,
+    h: @(agrees(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
+    eb: @(w.blocks === v.blocks),
+    k: @(accounted(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
+) -> @(accounted(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))) {
+    let x = hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest);
+    let y = hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest);
+    let facts = cell_facts(v, a, sz, al, s0, rest, h);
+    let ra: @((rest.cell)(a) === CellSides::nothing()) = _;
+    let same_bytes: @(y.byte === x.byte) =
+        trans(
+            oc_bytes(a, CellSides::whole(sz, al, s1), rest),
+            sym(oc_bytes(a, CellSides::whole(sz, al, s0), rest)),
+        );
+    accounted_from(
+        w,
+        y,
+        |i: Nat| {
+            rewrite w.blocks => v.blocks by eb;
+            rewrite (y.blk)(i)
+                => (rest.blk)(i)
+                by BlkPart::oc_blk(a, CellSides::whole(sz, al, s1), rest, i);
+            rewrite (rest.blk)(i)
+                => (x.blk)(i)
+                by sym(BlkPart::oc_blk(a, CellSides::whole(sz, al, s0), rest, i));
+            blk_accounted(v, x, k, i)
+        },
+        |b: Addr| {
+            rewrite w.blocks => v.blocks by eb;
+            rewrite y.byte => x.byte by same_bytes;
+            byte_accounted(v, x, k, b)
+        },
+        |b: Addr| {
+            let p = (x.byte)(b);
+            let stays =
+                run_stays_of(
+                    x,
+                    y,
+                    p,
+                    |_c: Addr| |_t| {
+                        rewrite y.byte => x.byte by same_bytes;
+                        |q| q
+                    },
+                    |l: Loc| |_t| |_q| if same(a, l) {
+                        rewrite (y.cell)(l)
+                            => CellSides::whole(sz, al, s1)
+                            by CellSides::oc_same(a, CellSides::whole(sz, al, s1), rest, l, _, ra);
+                        |_o| CellSides::whole_held(sz, al, s1)
+                    } else {
+                        let d: @(same(a, l) === false) = _;
+                        rewrite (y.cell)(l)
+                            => (rest.cell)(l)
+                            by CellSides::oc_off(a, CellSides::whole(sz, al, s1), rest, l, d);
+                        rewrite (x.cell)(l)
+                            => (rest.cell)(l)
+                            by CellSides::oc_off(a, CellSides::whole(sz, al, s0), rest, l, d);
+                        |o| o
+                    },
+                );
+            let one: @((y.byte)(b) === (x.byte)(b)) = {
+                rewrite y.byte => x.byte by same_bytes;
+                _
+            };
+            rewrite (y.byte)(b) => (x.byte)(b) by one;
+            run_kept(x, y, b, p)(stays)(run_accounted(v, x, k, b))
+        },
+    )
+}
+
+// The books across a birth, a retirement, a carve, a restore and a write.
+logic fn hborn_ok(
+    v: View,
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(hbooks(v, x)),
+    f: @((v.blocks)(i) === Option::None),
+) -> @(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
+    let says = agrees_of(v, x, h);
+    hbooks_of(
+        put_fresh(v, i, n, al),
+        hjoin(x, hborn(i, n, al)),
+        agrees_born(v, x, i, n, al, says, f),
+        accounted_born(v, x, i, n, al, says, f, accounted_of(v, x, h)),
+    )
+}
+
+logic fn hretire_ok(
+    v: View,
+    x: HeapStake,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(hbooks(v, hjoin(x, hborn(i, n, al)))),
+) -> @(hbooks(drop_block(v, i), x)) {
+    let y = hjoin(x, hborn(i, n, al));
+    let says = agrees_of(v, y, h);
+    hbooks_of(
+        drop_block(v, i),
+        x,
+        agrees_retire(v, x, i, n, al, says),
+        accounted_retire(v, x, i, n, al, says, accounted_of(v, y, h)),
+    )
+}
+
+logic fn hbooks_empty() -> @(hbooks(corp::nothing(), hempty())) {
+    hbooks_of(corp::nothing(), hempty(), agrees_empty(), accounted_empty())
+}
+
+logic fn hcarve(
+    v: View,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    alt: Nat,
+    sz: Nat,
+    cnt: Nat,
+    r: HeapStake,
+    rest: HeapStake,
+    fits: @(sz * cnt === n),
+    adequate: @(typed::block_aligned(al, alt)),
+    stride: @(forall |j: Nat| typed::multiple(a.addr().off + j * sz, alt)),
+    e: @(empties(r, a, sz, cnt, alt)),
+    h: @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))),
+) -> @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))) {
+    let x = hjoin(fill(a.addr(), n, al, Carve::Raw), rest);
+    let says = agrees_of(v, x, h);
+    hbooks_of(
+        v,
+        carved(a, n, al, sz, cnt, r, rest),
+        agrees_carve(v, a, n, al, alt, sz, cnt, r, rest, fits, adequate, stride, e, says),
+        accounted_carve(v, a, n, al, alt, sz, cnt, r, rest, fits, e, says, accounted_of(v, x, h)),
+    )
+}
+
+logic fn hrestore(
+    v: View,
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    alt: Nat,
+    sz: Nat,
+    cnt: Nat,
+    r: HeapStake,
+    rest: HeapStake,
+    fits: @(sz * cnt === n),
+    e: @(empties(r, a, sz, cnt, alt)),
+    h: @(hbooks(v, carved(a, n, al, sz, cnt, r, rest))),
+) -> @(hbooks(v, hjoin(fill(a.addr(), n, al, Carve::Raw), rest))) {
+    let x = carved(a, n, al, sz, cnt, r, rest);
+    let says = agrees_of(v, x, h);
+    hbooks_of(
+        v,
+        hjoin(fill(a.addr(), n, al, Carve::Raw), rest),
+        agrees_restore(v, a, n, al, alt, sz, cnt, r, rest, e, says),
+        accounted_restore(v, a, n, al, alt, sz, cnt, r, rest, fits, e, says, accounted_of(v, x, h)),
+    )
+}
+
+logic fn swap_books(
+    v: View,
+    w: View,
+    a: Loc,
+    sz: Nat,
+    al: Nat,
+    s0: Option<Rec>,
+    s1: Option<Rec>,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
+    eb: @(w.blocks === v.blocks),
+    er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
+    ea: @((w.recs)(a) === s1),
+    width: @(forall |r: Rec| s1 === Option::Some(r) ==> r.width === sz),
+) -> @(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))) {
+    let x = hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest);
+    let says = agrees_of(v, x, h);
+    hbooks_of(
+        w,
+        hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest),
+        agrees_swap(v, w, a, sz, al, s0, s1, rest, says, eb, er, ea, width),
+        accounted_swap(v, w, a, sz, al, s0, s1, rest, says, eb, accounted_of(v, x, h)),
+    )
+}
+
 impl Corp for Heap {
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
@@ -11140,23 +12338,7 @@ impl Corp for Heap {
             => hbooks(v, x)
             by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
         rewrite <HeapStake as Charter>::valid(x) => hvalid(x) by HeapStake::valid_is(x);
-        hbooks_valid(v, x, h)
-    }
-
-    logic fn books_drop(
-        v: View,
-        x: HeapStake,
-        y: HeapStake,
-        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
-    ) -> @(Self::books(v, x)) {
-        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
-        rewrite Self::books(v, hjoin(x, y))
-            => hbooks(v, hjoin(x, y))
-            by prove!(Self::books(v, hjoin(x, y)) === unfold!(Self::books(v, hjoin(x, y))));
-        rewrite Self::books(v, x)
-            => hbooks(v, x)
-            by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
-        hbooks_drop(v, x, y, h)
+        agrees_valid(v, x, agrees_of(v, x, h))
     }
 
     logic fn born_ok(
@@ -11258,7 +12440,7 @@ impl Corp for Heap {
                 Self::books(v, hjoin(x, hborn(i, n, al)))
                     === unfold!(Self::books(v, hjoin(x, hborn(i, n, al))))
             );
-        hborn_live(v, x, i, n, al, h)
+        hborn_live(v, x, i, n, al, agrees_of(v, hjoin(x, hborn(i, n, al)), h))
     }
 }
 
@@ -11408,7 +12590,7 @@ logic fn cell_facts(
     al: Nat,
     s: Option<Rec>,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s)), rest))),
+    h: @(agrees(v, hjoin(one_cell(a, CellSides::whole(sz, al, s)), rest))),
 ) -> @(
     fits_in((v.blocks)(a.addr().blk), a.addr().off, sz, al) && (v.recs)(a) === s
         && (rest.cell)(a) === CellSides::nothing()
@@ -11643,7 +12825,7 @@ logic fn swap_fewer(
 
 // The books hold after the record of the cell at `a` changes from `s0` to
 // `s1`, the cell's stake changing with it, and nothing else changing.
-logic fn swap_books(
+logic fn agrees_swap(
     v: View,
     w: View,
     a: Loc,
@@ -11652,12 +12834,12 @@ logic fn swap_books(
     s0: Option<Rec>,
     s1: Option<Rec>,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
+    h: @(agrees(v, hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest))),
     eb: @(w.blocks === v.blocks),
     er: @(forall |l: Loc| same(a, l) === false ==> (w.recs)(l) === (v.recs)(l)),
     ea: @((w.recs)(a) === s1),
     width: @(forall |r: Rec| s1 === Option::Some(r) ==> r.width === sz),
-) -> @(hbooks(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))) {
+) -> @(agrees(w, hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest))) {
     let x = hjoin(one_cell(a, CellSides::whole(sz, al, s0)), rest);
     let y = hjoin(one_cell(a, CellSides::whole(sz, al, s1)), rest);
     let facts = cell_facts(v, a, sz, al, s0, rest, h);
@@ -11738,7 +12920,7 @@ logic fn empty_misses_in(
     sz: Nat,
     al: Nat,
     rest: HeapStake,
-    h: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))),
+    h: @(agrees(v, hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))),
     b: Loc,
     r: Rec,
     e: @((v.recs)(b) === Option::Some(r)),
@@ -12128,7 +13310,7 @@ logic fn empty_misses(
     rest: HeapStake,
     g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
     h: @(
-        hbooks(
+        agrees(
             view(m, typeid<Heap>()),
             hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
         )
@@ -12164,6 +13346,25 @@ impl Heap {
             => hbooks(v, x)
             by prove!(<Heap as Corp>::books(v, x) === unfold!(<Heap as Corp>::books(v, x)));
         _
+    }
+
+    // What the books say of a claim, whatever the others.
+    logic fn books_part(
+        v: View,
+        x: HeapStake,
+        rest: HeapStake,
+        h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+    ) -> @(agrees(v, x)) {
+        let all: @(hbooks(v, hjoin(x, rest))) = {
+            rewrite hjoin(x, rest)
+                => <HeapStake as Charter>::join(x, rest)
+                by stake_sym(HeapStake::join_is(x, rest));
+            rewrite hbooks(v, <HeapStake as Charter>::join(x, rest))
+                => <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))
+                by sym(Heap::books_is(v, <HeapStake as Charter>::join(x, rest)));
+            h
+        };
+        agrees_drop(v, x, rest, agrees_of(v, hjoin(x, rest), all))
     }
 
     // After a store into an empty cell, the books hold with the cell's
@@ -12331,7 +13532,13 @@ impl Heap {
                         )
                     )
             );
-        let cf = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::None, rest, h2);
+        let says =
+            agrees_of(
+                view(m, typeid<Heap>()),
+                hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest),
+                h2,
+            );
+        let cf = cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::None, rest, says);
         let fa: @(
             fits_in((view(m, typeid<Heap>()).blocks)(a.addr().blk), a.addr().off, sz, al)
         ) = _;
@@ -12341,7 +13548,7 @@ impl Heap {
                 id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
             let fit = typed_fit<T>(m, a, sz, al, width, align, g, fa);
             let miss: @(typed::misses(m, a, layout_size<T>())) = {
-                let local: @(typed::misses(m, a, sz)) = empty_misses(m, a, sz, al, rest, g, h2);
+                let local: @(typed::misses(m, a, sz)) = empty_misses(m, a, sz, al, rest, g, says);
                 rewrite sz => layout_size<T>() by width;
                 local
             };
@@ -12479,7 +13686,19 @@ impl Heap {
                     )
             );
         let cf =
-            cell_facts(view(m, typeid<Heap>()), a, sz, al, Option::Some(rec_of(v, cp)), rest, h2);
+            cell_facts(
+                view(m, typeid<Heap>()),
+                a,
+                sz,
+                al,
+                Option::Some(rec_of(v, cp)),
+                rest,
+                agrees_of(
+                    view(m, typeid<Heap>()),
+                    hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest),
+                    h2,
+                ),
+            );
         let fa: @(
             fits_in((view(m, typeid<Heap>()).blocks)(a.addr().blk), a.addr().off, sz, al)
         ) = _;
@@ -12727,6 +13946,7 @@ logic fn restore_exchange<T: ?Discard>(
     cnt: Nat,
     count: Nat,
     slots: List<Snap<Slot<T>>>,
+    fits: @(sz * cnt === n),
     size: @(sz === layout_size<T>()),
     number: @(cnt === count),
     length: @(len(slots) === count),
@@ -12777,6 +13997,7 @@ logic fn restore_exchange<T: ?Discard>(
                 len(slots),
                 r,
                 rest,
+                fits,
                 run_empties<T>(a, slots, empty),
                 cut,
             )
@@ -12994,8 +14215,7 @@ logic fn observed_read<T: ?Discard>(
             ),
         | {
             let w = view(m, typeid<Heap>());
-            let own: @(<Heap as Corp>::books(w, x)) = <Heap as Corp>::books_drop(w, x, rest, h);
-            rewrite <Heap as Corp>::books(w, x) => hbooks(w, x) by Heap::books_is(w, x);
+            let own: @(agrees(w, x)) = Heap::books_part(w, x, rest, h);
             let here: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, (x.cell)(a))) =
                 books_cell(w, x, own, a);
             rewrite (x.cell)(a) => p by one_cell_at(a, p);
@@ -13358,9 +14578,7 @@ logic fn permitted_join(
         |v: View| |rest: HeapStake| |
             h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(j, rest))),
         | {
-            let mine = <Heap as Corp>::books_drop(v, j, rest, h);
-            let good: @(<HeapStake as Charter>::valid(j)) = <Heap as Corp>::books_valid(v, j, mine);
-            rewrite <HeapStake as Charter>::valid(j) => hvalid(j) by HeapStake::valid_is(j);
+            let good: @(hvalid(j)) = agrees_valid(v, j, Heap::books_part(v, j, rest, h));
             let same: @(j === one_cell(a, z)) =
                 one_cell_join(a, x, y, z, finish(joined_parts(a, x, y, _)));
             rewrite one_cell(a, z) => j by stake_sym(same);
@@ -13852,8 +15070,7 @@ logic fn portion_extent<T: ?Discard>(a: Loc, s: Snap<Slot<T>>, f: Frac, side: Si
         |w: View| |rest: HeapStake| |
             h: @(<Heap as Corp>::books(w, <HeapStake as Charter>::join(x, rest))),
         | {
-            let own: @(<Heap as Corp>::books(w, x)) = <Heap as Corp>::books_drop(w, x, rest, h);
-            rewrite <Heap as Corp>::books(w, x) => hbooks(w, x) by Heap::books_is(w, x);
+            let own: @(agrees(w, x)) = Heap::books_part(w, x, rest, h);
             let here: @(cell_ok((w.blocks)(a.addr().blk), (w.recs)(a), a.addr().off, (x.cell)(a))) =
                 books_cell(w, x, own, a);
             rewrite (x.cell)(a) => p by one_cell_at(a, p);
