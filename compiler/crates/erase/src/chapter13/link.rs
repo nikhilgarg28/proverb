@@ -231,7 +231,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
         let mut item = recipe.item;
         item.ty = types.runtime(&recipe.types[item.ty.0])?;
         for word in &mut item.init {
-            if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
+            if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
                 *t = types.runtime(&recipe.types[t.0])?;
             }
         }
@@ -556,6 +556,10 @@ impl<'a, 'p> Types<'a, 'p> {
                         name: "drop".into(),
                         ty: drop,
                     },
+                    Field {
+                        name: "pointer".into(),
+                        ty: self.runtime(&RTy::Bool)?,
+                    },
                 ];
                 if *n > 0 {
                     fields.push(Field {
@@ -592,7 +596,13 @@ impl<'a, 'p> Types<'a, 'p> {
                     Box::new(RTy::unit()),
                 ))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
-                    for (w, ty) in [("size", word), ("align", word), ("drop", drop)] {
+                    let record = [
+                        ("size", word),
+                        ("align", word),
+                        ("drop", drop),
+                        ("pointer", self.runtime(&RTy::Bool)?),
+                    ];
+                    for (w, ty) in record {
                         fields.push(Field {
                             name: format!("{a}.{w}"),
                             ty,

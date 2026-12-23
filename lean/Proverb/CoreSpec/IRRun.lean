@@ -52,8 +52,11 @@ structure Mem where
   /-- The slot stack's block, once a slot is made, and its top. The block
   grows as slots need it, up to `SLOT_STACK_BYTES`. -/
   slotBlock : Option Nat := none
-  /-- Synthetic pointers can coincide at runtime. They name no writable byte. -/
+  /-- What a pointer to a value with no bytes points to. Such pointers can
+  coincide at runtime, and name no writable byte. -/
   emptyBlock : Option Nat := none
+  /-- What the null pointer points to, which no `Ptr` does (`types.ptr`). -/
+  nullBlock : Option Nat := none
   /-- Blocks that can be returned to System. Scratch slots and the null
   sentinel are never members. -/
   system : List Nat := []
@@ -289,6 +292,7 @@ def constType (P : IProgram) : IOperand → Option IType
   | .unit => some .unit
   | .function _ => some (.ptr .unit)
   | .sizeOf _ | .alignOf _ => some (usize P)
+  | .isPointer _ => some .bool
   | .read _ => none
 
 /-- An operand's image, and its type. -/
@@ -306,6 +310,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
   | .unit => pure (#[], .unit)
   | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
+  | .isPointer t => pure (scalar (.bool (isPointer P t)) 1, .bool)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
   let (img, t) ← operand P fr o
@@ -335,11 +340,30 @@ bytes. -/
 def assemble (n : Nat) (parts : List (Image × Nat)) : Image :=
   parts.foldl (fun img (p, off) => place img p off) (empty n)
 
-def nullBlock : M Nat := do
+def emptyBlock : M Nat := do
   if let some b := (← get).emptyBlock then return b
   let l ← alloc 0
   modify fun h => { h with emptyBlock := some l.block }
   return l.block
+
+def null : M Loc := do
+  if let some b := (← get).nullBlock then return ⟨b, 0⟩
+  let l ← alloc 0
+  modify fun h => { h with nullBlock := some l.block }
+  return l
+
+def isNull (p : Loc) : M Bool := return (← get).nullBlock == some p.block && p.off == 0
+
+/-- The variant that a value of the enum `t` holds: its tag, a `u32` at
+offset 0 (`CoreSpec.Layout`), or whether it is the null pointer. -/
+def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
+  match (← lay P t).null with
+  | some none_ =>
+    let .ptr b off ← scalarAs (.ptr .unit) (img.extract 0 (ptrBytes P)) | stuck "a case on a value with no pointer"
+    pure (if ← isNull ⟨b, off⟩ then none_ else 1 - none_)
+  | none =>
+    let .int tag ← scalarAs .u32 (img.extract 0 4) | stuck "a case on a value with no tag"
+    pure tag.toNat
 
 /-- Only the requested extent is accessible, even if C rounds up. The
 interpreter models an allocator that declines requests over 8 MiB. -/
@@ -348,7 +372,7 @@ def tryAlloc (P : IProgram) (n a : Nat) : M Loc := do
   let align := max a (ptrBytes P)
   let rounded := (n + align - 1) / align * align
   if n == 0 || rounded >= 2 ^ (P.word - 1) || n > 8 * 2 ^ 20 then
-    return ⟨← nullBlock, 0⟩
+    return ← null
   let l ← alloc n
   modify fun h => { h with system := l.block :: h.system }
   return l
@@ -369,6 +393,7 @@ def environment (P : IProgram) (g : String) (args : List Cell) : M (Option Image
     let l ← alloc n.toNat
     pure (some (scalar (.ptr l.block l.off) (ptrBytes P)))
   | "free", [.ptr b off] =>
+    if ← isNull ⟨b, off⟩ then return some #[]
     if off != 0 || (← get).emptyBlock == some b then stuck "free of a pointer the allocator did not give"
     let some (some _) := (← get).blocks[b]? | stuck "free of a retired block"
     free ⟨b, off⟩
@@ -481,8 +506,14 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let some offs := ly.variants[v]? | stuck "no such variant"
     let parts ← os.mapM fun o => return (← operand P fr o).1
     -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
-    -- body reads and writes it as one. A union stores none.
+    -- body reads and writes it as one. A union stores none, nor does an
+    -- enum stored as a pointer.
     if P.untagged.contains n then return assemble ly.size (parts.zip offs)
+    if let some none_ := ly.null then
+      if v == none_ then
+        let p ← null
+        return scalar (.ptr p.block p.off) ly.size
+      return assemble ly.size (parts.zip offs)
     pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
   | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .array os => do
@@ -512,7 +543,10 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .slotMark => do pure (scalar (.int (← get).slotTop) (ptrBytes P))
   | .emptyPtr => do
-    pure (scalar (.ptr (← nullBlock) 0) (ptrBytes P))
+    pure (scalar (.ptr (← emptyBlock) 0) (ptrBytes P))
+  | .nullPtr => do
+    let p ← null
+    pure (scalar (.ptr p.block p.off) (ptrBytes P))
   | .tryAlloc size align => do
     let n ← asNat (← cell P fr size)
     let a ← asNat (← cell P fr align)
@@ -520,7 +554,7 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .isNull ptr => do
     let p ← asLoc (← cell P fr ptr)
-    pure (scalar (.bool ((← get).emptyBlock == some p.block && p.off == 0)) 1)
+    pure (scalar (.bool (← isNull p)) 1)
   | .offset base bytes => do
     let l ← asLoc (← cell P fr base)
     let n ← asNat (← cell P fr bytes)
@@ -546,8 +580,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
     | _ => stuck "a branch on a value that is not a boolean"
   | .case o arms => do
     let (img, t) ← operand P fr o
-    let .int tag ← scalarAs .u32 (img.extract 0 4) | stuck "a case on a value with no tag"
-    let v := tag.toNat
+    let v ← variantOf P t img
     let some (_, binds, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
     let some offs := (← lay P t).variants[v]? | stuck "no such variant"
     for (x, off) in binds.zip offs do
@@ -555,9 +588,8 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
       writeImage fr.locals[x]! (cut img off n)
     exec P fr body
   | .casePlace p arms => do
-    let (l, _) ← placeOf P fr p
-    let .int tag ← readScalar P l .u32 | stuck "a case on a value with no tag"
-    let v := tag.toNat
+    let (l, t) ← placeOf P fr p
+    let v ← variantOf P t (← readImage l (← size P t))
     let some (_, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
     exec P fr body
   | .loop l body => do
@@ -625,6 +657,7 @@ def allocStatics (P : IProgram) : M Unit :=
         -- A witness in a member table.
         | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P))
         | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P))
+        | .isPointer t => pure (scalar (.bool (isPointer P t)) 1)
         | _ => pure #[]
       writeImage (offsetBy l off) img
       off := off + ly.size

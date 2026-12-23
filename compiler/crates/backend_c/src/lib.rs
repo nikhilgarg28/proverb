@@ -74,8 +74,9 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 }
             }
             writeln!(out, "struct pv_e{id} {{").unwrap();
-            // a union stores no tag (`types.union`)
-            if !d.untagged {
+            // a union stores no tag (`types.union`), nor does an enum
+            // stored as a nullable pointer
+            if !d.untagged && p.nullable(id).is_none() {
                 out.push_str("  uint32_t tag;\n");
             }
             if d.variants
@@ -200,7 +201,30 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
                 f.name
             ));
         }
-        writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
+        // Declared under a name of its own: the C library headers of the
+        // runtime may declare the symbol with C types that this unit's own
+        // names are not compatible with.
+        let params = f
+            .params
+            .iter()
+            .map(|a| (a.mode, f.locals[a.local.0].ty))
+            .filter(|&(_, t)| !p.zero_sized(t))
+            .map(|(mode, t)| match mode {
+                Mode::Value => c_type(p.c_value(t).1),
+                _ => format!("{} *", c_type(t)),
+            })
+            .collect::<Vec<_>>();
+        writeln!(
+            out,
+            "extern {} pv_x{id}({}) PV_SYMBOL({symbol});",
+            c_type(p.c_value(f.result).1),
+            if params.is_empty() {
+                "void".into()
+            } else {
+                params.join(", ")
+            }
+        )
+        .unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
@@ -218,11 +242,33 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
             arg(1)
         )
         .unwrap(),
-        Binding::External(symbol) => {
-            let args = (0..f.params.len()).filter(|i| !p.zero_sized(f.locals[f.params[*i].local.0].ty)).map(arg).collect::<Vec<_>>().join(", ");
-            if p.zero_sized(f.result) { writeln!(out, "  {symbol}({args});\n  return;").unwrap(); }
-            else { writeln!(out, "  return {symbol}({args});").unwrap(); }
-        },
+        Binding::External(_) => {
+            // C takes and gives the part of a value that it sees.
+            let seen = |value: String, ty: TypeId| within(p, value, ty, &p.c_value(ty).0);
+            let args = f
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (i, a.mode, f.locals[a.local.0].ty))
+                .filter(|&(_, _, t)| !p.zero_sized(t))
+                .map(|(i, mode, t)| match mode {
+                    Mode::Value => seen(arg(i), t),
+                    _ => arg(i),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            if p.zero_sized(f.result) {
+                writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
+                    c_type(f.result),
+                    seen("r".into(), f.result)
+                )
+                .unwrap();
+            }
+        }
     }
     out.push_str("}\n");
     Ok(out)
@@ -349,6 +395,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
         };
@@ -399,6 +446,20 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     Ok(namespace_types(p, &out))
 }
 
+/// The part of the C value `out` of type `ty` at the end of a path of
+/// fields and payloads.
+fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String {
+    for &proj in path {
+        out = match (proj, &p.types[ty.0]) {
+            (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(p, *s, f)),
+            (Proj::Payload { variant, field }, _) => format!("({out}).payload.v{variant}.f{field}"),
+            _ => unreachable!("verified place"),
+        };
+        ty = p.project(ty, proj).expect("verified place");
+    }
+    out
+}
+
 /// Field spelling in an emitted struct, for host code using the internal ABI.
 pub fn field_name(p: &Program, id: usize, field: usize) -> String {
     let d = &p.structs[id];
@@ -423,6 +484,12 @@ typedef void pv_unit;
 #else
 # define PV_UNREACHABLE() do {} while (1)
 #endif
+/* A declaration of the C symbol `name` under another name. */
+#define PV_TEXT(x) #x
+#define PV_TEXT_OF(x) PV_TEXT(x)
+#define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
+/* The address of a value with no bytes: a pointer is never null. */
+#define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();

@@ -50,10 +50,15 @@ impl Lower<'_> {
     fn type_id(&self, t: Type) -> TypeId {
         self.type_ids[&t]
     }
+    /// The address of a value with no bytes.
+    fn no_bytes(&self) -> String {
+        let at = proverb_codegen::native_layout::no_bytes_address(self.p);
+        format!("inttoptr (i64 {} to ptr)", at.cast_signed())
+    }
     fn stack(&mut self, t: TypeId) -> String {
         let size = self.layouts[t.0].size;
         if size == 0 {
-            return "null".into();
+            return self.no_bytes();
         }
         let n = format!("%{}", self.id());
         // Hoist every temporary into the entry block, including loop-body
@@ -161,7 +166,7 @@ impl Lower<'_> {
         };
         let stride = self.layouts[t.0].size;
         if stride == 0 {
-            return ("null".into(), t);
+            return (self.no_bytes(), t);
         }
         let ix = self.index(i);
         let offset = self.expr(format!("mul i64 {ix}, {stride}"));
@@ -169,6 +174,15 @@ impl Lower<'_> {
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
         )
+    }
+    /// The variant of the enum of type `ty` at `ptr`, as an `i32`.
+    fn variant(&mut self, ptr: &str, ty: TypeId) -> String {
+        let Some(null) = self.layouts[ty.0].null else {
+            return self.expr(format!("load i32, ptr {ptr}, align 4"));
+        };
+        let pointer = self.expr(format!("load ptr, ptr {ptr}, align 1"));
+        let is_null = self.expr(format!("icmp eq ptr {pointer}, null"));
+        self.expr(format!("select i1 {is_null}, i32 {null}, i32 {}", 1 - null))
     }
     /// The address of a place and its type.
     fn place(&mut self, p: &Place) -> (String, TypeId) {
@@ -227,6 +241,10 @@ impl Lower<'_> {
             Operand::Bool(b) => Val {
                 ty: self.type_id(Type::Bool),
                 v: u8::from(b).to_string(),
+            },
+            Operand::IsPointer(t) => Val {
+                ty: self.type_id(Type::Bool),
+                v: u8::from(self.p.is_pointer(t)).to_string(),
             },
             Operand::Unit => Val {
                 ty: self.type_id(Type::Unit),
@@ -417,6 +435,10 @@ impl Lower<'_> {
                 }
             }
             Value::EmptyPtr => Val {
+                ty: expected,
+                v: self.no_bytes(),
+            },
+            Value::NullPtr => Val {
                 ty: expected,
                 v: "null".into(),
             },
@@ -714,8 +736,11 @@ impl Lower<'_> {
             Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
                 let ptr = self.stack(expected);
                 self.zero(&ptr, self.layouts[expected.0].size);
+                // a union stores no tag (`types.union`), and the zeroed
+                // pointer of a nullable enum is already null
                 if let Value::Enum(e, tag, _) = v
                     && !self.p.enums[*e].untagged
+                    && self.layouts[expected.0].null.is_none()
                 {
                     self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
                 }
@@ -881,7 +906,7 @@ impl Lower<'_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.expr(format!("load i32, ptr {saved}, align 4"));
+                let tag = self.variant(&saved, ty);
                 let join = self.id();
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
@@ -907,7 +932,7 @@ impl Lower<'_> {
                             Val {
                                 ty: field,
                                 v: if self.layouts[t.0].size == 0 {
-                                    "null".into()
+                                    self.no_bytes()
                                 } else {
                                     p
                                 },
@@ -1138,12 +1163,29 @@ pub(crate) fn function(
                     v: "null".into(),
                 }
             }
-            Binding::External(s) => l.call(
-                &format!("@{s}"),
-                &Abi::function(p, layouts, id, true),
-                f.result,
-                &args,
-            ),
+            Binding::External(s) => {
+                // What C sees of a value starts at the value's address.
+                let args = args
+                    .iter()
+                    .zip(&f.params)
+                    .map(|(arg, param)| match p.c_value(arg.ty) {
+                        (path, seen) if param.mode == Mode::Value && !path.is_empty() => {
+                            l.load(&arg.v, seen)
+                        }
+                        _ => arg.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                let abi = Abi::function(p, layouts, id, true);
+                let (path, seen) = p.c_value(f.result);
+                let value = l.call(&format!("@{s}"), &abi, seen, &args);
+                if path.is_empty() {
+                    value
+                } else {
+                    let ptr = l.stack(f.result);
+                    l.store(&ptr, &value);
+                    l.load(&ptr, f.result)
+                }
+            }
         };
         l.return_(v);
     }
