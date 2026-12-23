@@ -31,15 +31,7 @@ fn-result/key-per-arm.accept.prvb P0200
 fn-result/scope-mut-own-key.accept.prvb P0201
 fn-result/scope-own-key.accept.prvb P0200
 gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
-gen-equiv-laws/derive-writes-laws.accept.prvb P0203
-gen-equiv-laws/generic-symm.accept.prvb P0312
-gen-equiv-laws/generic-trans.accept.prvb P0312
-gen-equiv-laws/helper-relation.accept.prvb P0105
-gen-equiv-laws/members-written.accept.prvb P0105
-gen-equiv-laws/parenthesized-relation.accept.prvb P0105
-gen-exact-equiv/generic-bound.accept.prvb P0100
-gen-exact-equiv/goal-equiv.accept.prvb P0300
-gen-exact-equiv/list.accept.prvb P0100
+gen-exact-equiv/list.accept.prvb P0312
 gen-exact-equiv/option-model.accept.prvb P0312
 gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300
