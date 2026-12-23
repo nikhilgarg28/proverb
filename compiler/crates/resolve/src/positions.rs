@@ -63,6 +63,19 @@ impl<T: Anchored> Positions<T> {
         }
     }
 
+    /// The positions of the other files, where the rows of these say where
+    /// they stand.
+    fn without(&self, files: &[FileId], anchors: Arc<Vec<u32>>) -> Self {
+        let mut moved = self.files.clone();
+        moved.retain(|file, _| !files.contains(file));
+        Self {
+            anchors,
+            files: moved,
+            cache: Cache::default(),
+            translated: AtomicUsize::new(0),
+        }
+    }
+
     pub fn translated(&self) -> usize {
         self.translated.load(Ordering::Relaxed)
     }
@@ -108,7 +121,46 @@ pub struct Items {
     #[serde(skip)]
     positions: Option<Arc<Positions<Item>>>,
 }
+
+/// What an edit replaced in the table of items.
+pub(crate) struct OldItems {
+    rows: Vec<(ItemId, Option<Item>)>,
+    len: usize,
+    positions: Option<Arc<Positions<Item>>>,
+}
+
 impl Items {
+    /// Write these rows of these files, new ones at the end. `anchors` says
+    /// for every row where its declaration stood when the row was written.
+    pub(crate) fn revise(
+        &mut self,
+        files: &[FileId],
+        rows: impl IntoIterator<Item = (ItemId, Option<Item>)>,
+        anchors: &Arc<Vec<u32>>,
+    ) -> OldItems {
+        let positions = self.positions.take();
+        self.positions = (positions.as_ref()).map(|p| Arc::new(p.without(files, anchors.clone())));
+        let len = self.rows.len();
+        self.rows.resize_with(anchors.len(), || None);
+        let replace = |(id, row): (ItemId, _)| {
+            let old = std::mem::replace(&mut self.rows[id.0 as usize], row);
+            (id, old)
+        };
+        OldItems {
+            rows: rows.into_iter().map(replace).collect(),
+            len,
+            positions,
+        }
+    }
+
+    pub(crate) fn restore(&mut self, old: OldItems) {
+        for (id, row) in old.rows {
+            self.rows[id.0 as usize] = row;
+        }
+        self.rows.truncate(old.len);
+        self.positions = old.positions;
+    }
+
     pub(crate) fn advance(
         &mut self,
         anchors: Arc<Vec<u32>>,
@@ -147,6 +199,11 @@ impl Items {
             None => row,
             Some(positions) => positions.get(i, row),
         })
+    }
+    /// The row of an item, whose positions can be those of an earlier
+    /// revision.
+    pub(crate) fn row(&self, id: ItemId) -> &Item {
+        self.rows[id.0 as usize].as_ref().expect("item index")
     }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (ItemId, &Item)> {
         self.iter_from(0)

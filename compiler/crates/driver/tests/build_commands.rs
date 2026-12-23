@@ -7606,7 +7606,8 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             assert_eq!(reports.len(), 1, "{events:?}");
             assert_eq!(reports[0]["code"], code);
             let stages = done["stages"].as_array().unwrap();
-            let hit = if retain { (1, 0) } else { (0, 1) };
+            // The resolution follows an edit to a header too.
+            let hit = if code == 11 { (0, 1) } else { (1, 0) };
             assert_eq!(revision_counts(stages, "resolved-environment"), [hit, hit]);
             let counts = revision_counts(stages, "typed-export");
             assert_eq!(counts.len(), 2);
@@ -7934,7 +7935,7 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
             .any(|e| e["event"] == "finished" && e["code"] == 7),
         "{events:?}"
     );
-    // A field rename invalidates the enclosing environment.
+    // A field rename keeps the environment, and reaches the uses of the field.
     w.write(
         "src/math.prvb",
         source("self.value", "self.read()", "x").replace("value:", "renamed:"),
@@ -7943,7 +7944,7 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
     assert!(events.iter().any(|e| e["code"] == "P0203"), "{events:?}");
     assert_eq!(
         revision_counts(done["stages"].as_array().unwrap(), "resolved-environment")[0],
-        (0, 1)
+        (1, 0)
     );
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));

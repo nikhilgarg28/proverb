@@ -1,15 +1,19 @@
 //! A live organized target. While its files keep the same declarations,
 //! an edit resolves only the functions it changed: every other name still
-//! means what it did, and only moved. An edit to a declaration resolves
-//! every name again, but each declaration that is still there keeps its
-//! address and each item its number, so that what later stages know of the
-//! others stays true.
+//! means what it did, and only moved. An edit to a declaration resolves the
+//! files that it can change the meaning of a name in (`edit`). Each
+//! declaration that is still there keeps its address and each item its
+//! number, so that what later stages know of the others stays true.
+
+mod edit;
 
 use super::{
     CrateEdges, Def, FileId, FileNames, PackageSource, Parsed, Resolved, StdPrefix, TraitImport,
     organization::ModuleInput, resolve,
 };
+use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Change, Expansion, Kind, Node, SourceText, Span, Tree, expansion::Assembly};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Process-local identity of numbered declarations and bindings. This
@@ -142,9 +146,13 @@ impl Resolved {
             });
             uses.collect()
         };
-        // An edit puts the uses in its functions after the others.
-        let imported = |uses: &[(u32, usize)]| {
-            let mut uses = uses.to_vec();
+        // An edit puts the uses in its functions after the others, and an
+        // import that it adds after every other one.
+        let imported = |resolved: &Self, uses: &[(u32, usize)]| {
+            let places = &resolved.world.imports.places;
+            let mut uses: Vec<_> = (uses.iter())
+                .map(|&(at, leaf)| (at, places[leaf]))
+                .collect();
             uses.sort_unstable();
             uses
         };
@@ -176,7 +184,7 @@ impl Resolved {
                 (&names.used_imports, &new.used_imports),
                 (&names.import_uses, &new.import_uses),
             ] {
-                assert_eq!(imported(uses), imported(new), "{}", file.path);
+                assert_eq!(imported(self, uses), imported(fresh, new), "{}", file.path);
             }
         }
         let imports = |resolved: &Self| -> Vec<_> {
@@ -198,6 +206,53 @@ impl Resolved {
             items
         };
         assert_eq!(items(self), items(fresh));
+        let named =
+            |resolved: &Self, names: &FastMap<String, Vec<super::ItemId>>| -> BTreeMap<_, _> {
+                let places = |ids: &Vec<_>| {
+                    ids.iter()
+                        .map(|&id| place(resolved, id))
+                        .collect::<Vec<_>>()
+                };
+                (names.iter())
+                    .map(|(name, ids)| (name.clone(), places(ids)))
+                    .collect()
+            };
+        assert_eq!(
+            named(self, &self.world.by_name),
+            named(fresh, &fresh.world.by_name)
+        );
+        for (module, new) in self.world.modules.iter().zip(&fresh.world.modules) {
+            assert_eq!(
+                named(self, &module.names),
+                named(fresh, &new.names),
+                "{}",
+                new.shown()
+            );
+        }
+        let watched = |resolved: &Self| -> Vec<_> {
+            let imports = &resolved.world.imports;
+            let bound = imports.bound();
+            let watched = bound.into_iter().filter(|&leaf| imports.watched[leaf]);
+            let mut places: Vec<_> = watched.map(|leaf| imports.places[leaf]).collect();
+            places.sort_unstable();
+            places
+        };
+        assert_eq!(watched(self), watched(fresh));
+        let traits = |resolved: &Self| -> BTreeMap<_, _> {
+            let traits = |(module, ids): (&super::ModuleId, &FastSet<super::ItemId>)| {
+                let mut ids: Vec<_> = ids.iter().map(|&id| place(resolved, id)).collect();
+                ids.sort_unstable();
+                (module.0, ids)
+            };
+            resolved
+                .world
+                .imports
+                .method_traits
+                .iter()
+                .map(traits)
+                .collect()
+        };
+        assert_eq!(traits(self), traits(fresh));
         for i in (first as u32..)
             .map(FileId)
             .take(self.world.files.len() - first)
@@ -244,14 +299,19 @@ struct Source {
     path: String,
     text: SourceText,
     parsed: Parsed,
+    mentions: Arc<edit::Mentions>,
 }
 
 struct Snapshot {
-    /// Where the declaration of each item stood when `resolved` was new.
+    /// Where the declaration of each item stood when its row was written.
     anchors: Arc<Vec<u32>>,
     prefix: Arc<()>,
     inputs: Inputs,
     sources: Vec<Source>,
+    /// The items of each source, in the order of the text.
+    items: Vec<Vec<super::ItemId>>,
+    /// How many imports there were when every name was resolved.
+    imports: usize,
     /// How many names use each module-level import.
     import_uses: Vec<u32>,
     resolved: Arc<Resolved>,
@@ -304,18 +364,34 @@ impl ResolutionSession {
                 },
                 text: text.clone(),
                 parsed,
+                mentions: Arc::default(),
             })
             .collect();
         let last = self.0.as_mut();
         let mut last = last.filter(|s| Arc::ptr_eq(&std.identity, &s.prefix));
         let changes = last.as_ref().and_then(|s| s.compare(&inputs, &mut given));
-        let followed = match (&mut last, &changes) {
-            (Some(last), Some(changes)) => last.advance(&inputs, &given, changes).is_some(),
-            _ => false,
-        };
-        for file in &mut given {
+        let mentions = super::in_parallel(given.len(), threads, |i| {
+            let old = last.as_ref().and_then(|last| last.sources.get(i));
+            let new = &given[i];
+            let same = |old: &&Source| {
+                old.parsed.tree.shares_nodes(&new.parsed.tree) && old.text.same(&new.text)
+            };
+            match old.filter(same) {
+                Some(old) => old.mentions.clone(),
+                None => Arc::new(edit::Mentions::of(&new.parsed.tree, &new.text)),
+            }
+        });
+        for (file, mentions) in given.iter_mut().zip(mentions) {
+            file.mentions = mentions;
             file.parsed.tree.address_functions();
         }
+        let followed = match (&mut last, &changes) {
+            (Some(last), Some(changes)) => {
+                last.advance(&inputs, &given, changes).is_some()
+                    || last.follow(&inputs, &given, changes, threads).is_some()
+            }
+            _ => false,
+        };
         let whole = |last: Option<&super::World>| {
             let parsed = given.iter().map(|file| file.parsed.clone()).collect();
             let (modules, edges) = (inputs.modules.clone(), inputs.edges.clone());
@@ -330,12 +406,7 @@ impl ResolutionSession {
             snapshot.inputs = inputs;
             return (snapshot.resolved.clone(), true);
         }
-        // Items that are gone leave their numbers behind. When there are
-        // more of these than of the others, start again.
-        let last = last.filter(|last| {
-            let items = &last.resolved.world.items;
-            items.len() < 2 * items.iter().count()
-        });
+        let last = last.filter(|last| last.is_dense());
         let last = last.as_deref().filter(|_| changes.is_some());
         let mut resolved = whole(last.map(|last| &last.resolved.world));
         let first = resolved.world.files.len() - given.len();
@@ -362,12 +433,21 @@ impl ResolutionSession {
             import_uses[leaf] += 1;
         }
         let mut anchors = vec![0; world.items.len()];
+        let mut items = vec![Vec::new(); given.len()];
         for (id, item) in world.items.iter() {
             let tree = &world.file(item.file).parsed.tree;
             anchors[id.0 as usize] = tree.node(item.node).span().start;
+            if let Some(file) = (item.file.0 as usize).checked_sub(first) {
+                items[file].push(id);
+            }
+        }
+        for ids in &mut items {
+            ids.sort_unstable_by_key(|&id| world.item(id).node);
         }
         self.0 = Some(Snapshot {
             anchors: Arc::new(anchors),
+            items,
+            imports: world.imports.places.len(),
             prefix: std.identity.clone(),
             inputs,
             sources: given,
@@ -411,54 +491,104 @@ impl Snapshot {
             .collect()
     }
 
+    /// Whether most numbers of items and imports are those of ones that are
+    /// still there. Those that are gone leave their numbers behind.
+    fn is_dense(&self) -> bool {
+        let world = &self.resolved.world;
+        let used: usize = self.items.iter().map(Vec::len).sum();
+        let spare = |all: usize, used: usize| all < 2 * used + 1000;
+        spare(world.items.len(), used) && spare(world.imports.places.len(), self.imports)
+    }
+
     /// What `next` changed: the declarations that differ in the text, and
     /// those in which a name means something else. Both number the
     /// declarations and the items that they share alike.
     fn revision(&self, next: &Resolved) -> Option<BodyRevision> {
         let first = next.world.files.len() - self.sources.len();
-        let mut found = Declarations::default();
-        let mut moved = Vec::new();
-        for i in first..next.world.files.len() {
+        let old = &self.resolved;
+        let files = (first..next.world.files.len()).map(|i| {
             let id = FileId(i as u32);
-            let (old, new) = (self.resolved.world.file(id), next.world.file(id));
-            let tree = &new.parsed.tree;
-            let change = tree.change_from(&old.parsed.tree, [&old.text, &new.text])?;
-            let named = |list: &[u32]| list.iter().map(|&at| (id, at)).collect::<Vec<_>>();
-            found.added.extend(named(change.added()));
-            found.removed.extend(named(change.removed()));
-            let mut changed = change.changed().to_vec();
-            let mut bodies = change.bodies().to_vec();
-            let names = [&self.resolved.files[i], &next.files[i]];
-            for (node, first) in reinterpreted(names, [&old.parsed.tree, tree])? {
-                let at = node.index();
-                let body = node.child(Kind::Block).map(|body| body.index());
-                if change.changed().binary_search(&at).is_ok() {
-                } else if node.kind() != Kind::FnItem || body.is_none_or(|body| first < body) {
-                    bodies.retain(|body| *body != at);
-                    changed.push(at);
-                } else if change.bodies().binary_search(&at).is_err() {
-                    bodies.push(at);
-                }
-            }
-            changed.sort_unstable();
-            bodies.sort_unstable();
-            found.changed.extend(named(&changed));
-            found.bodies.extend(named(&bodies));
-            if !change.is_empty() {
-                found.files.push(id);
-            }
-            if change.moves() {
-                moved.push((id, change));
-            }
-        }
-        let epoch = self.resolved.epoch.clone()?;
+            let files = [old.world.file(id), next.world.file(id)];
+            FileChange::between(id, files, [&old.files[i], &next.files[i]])
+        });
+        let (moved, declarations) = summary(files.collect::<Option<_>>()?);
         Some(BodyRevision {
-            movement: Some((epoch, Displacement(moved.into()))),
+            movement: Some((old.epoch.clone()?, moved)),
             id: Arc::new(()),
-            parent: self.resolved.revision.as_ref().map(|r| r.id.clone()),
+            parent: old.revision.as_ref().map(|r| r.id.clone()),
             edits: Arc::default(),
-            declarations: Some(Arc::new(found)),
+            declarations: Some(Arc::new(declarations)),
         })
+    }
+
+    /// Advance to the revision `given`, whatever differs. None, with nothing
+    /// changed, if it has an error, or something that this does not follow.
+    fn follow(
+        &mut self,
+        inputs: &Inputs,
+        given: &[Source],
+        changes: &[Change],
+        threads: usize,
+    ) -> Option<()> {
+        if !self.is_dense() {
+            return None;
+        }
+        let resolved = Arc::get_mut(&mut self.resolved)?;
+        let first = resolved.world.files.len() - given.len();
+        let mut blocks = resolved.world.spec_blocks.keys();
+        if blocks.any(|id| id.0 as usize >= first) {
+            return None;
+        }
+        let last = edit::Last {
+            sources: &self.sources,
+            items: &self.items,
+            import_uses: &self.import_uses,
+            names: &resolved.files,
+        };
+        let anchors = self.anchors.clone();
+        let mut edit = edit::Edit::new(&mut resolved.world, last, given, anchors, threads);
+        let found = (edit.run(changes)).and_then(|found| {
+            let changes = edit.changes(&found)?;
+            Some((found, changes))
+        });
+        let Some((found, changes)) = found else {
+            edit.undo();
+            return None;
+        };
+        let (items, anchors) = edit.finish();
+        self.anchors = anchors;
+        for (i, ids) in items {
+            self.items[i] = ids;
+        }
+        resolved.world.place_modules(first, &inputs.modules);
+        let imports = resolved.world.imports.places.len();
+        self.import_uses.resize(imports, 0);
+        for (&leaf, &uses) in &found.import_uses {
+            self.import_uses[leaf] = uses;
+        }
+        found.record(resolved, first, &self.import_uses);
+
+        let (moved, declarations) = summary(changes);
+        let same = declarations.added.is_empty()
+            && declarations.removed.is_empty()
+            && declarations.changed.is_empty();
+        let movement = (!same || moved.files().next().is_some()).then(|| {
+            let epoch = DeclarationEpoch(Arc::new(()));
+            let prior = resolved.epoch.replace(epoch).expect("a live revision");
+            (prior, moved)
+        });
+        resolved.revision = Some(BodyRevision {
+            movement,
+            id: Arc::new(()),
+            parent: resolved.revision.as_ref().map(|r| r.id.clone()),
+            edits: if same {
+                declarations.bodies.clone().into()
+            } else {
+                Arc::default()
+            },
+            declarations: (!same).then(|| Arc::new(declarations)),
+        });
+        Some(())
     }
 
     /// Advance to the revision `given`. None, with nothing changed, if the
@@ -550,6 +680,67 @@ impl Snapshot {
         });
         Some(())
     }
+}
+
+/// What an edit did to a file.
+struct FileChange {
+    file: FileId,
+    change: Change,
+    /// The declarations that say something else, and the functions of which
+    /// only the body does, with those in which a name means something else.
+    changed: Vec<u32>,
+    bodies: Vec<u32>,
+}
+
+impl FileChange {
+    /// What differs between two revisions of a file and of its names. None
+    /// if that cannot be told by declaration.
+    fn between(id: FileId, [old, new]: [&super::File; 2], names: [&FileNames; 2]) -> Option<Self> {
+        let trees = [&old.parsed.tree, &new.parsed.tree];
+        let change = trees[1].change_from(trees[0], [&old.text, &new.text])?;
+        let mut changed = change.changed().to_vec();
+        let mut bodies = change.bodies().to_vec();
+        for (node, first) in reinterpreted(names, trees)? {
+            let at = node.index();
+            let body = node.child(Kind::Block).map(|body| body.index());
+            if change.changed().binary_search(&at).is_ok() {
+            } else if node.kind() != Kind::FnItem || body.is_none_or(|body| first < body) {
+                bodies.retain(|body| *body != at);
+                changed.push(at);
+            } else if change.bodies().binary_search(&at).is_err() {
+                bodies.push(at);
+            }
+        }
+        changed.sort_unstable();
+        bodies.sort_unstable();
+        Some(Self {
+            file: id,
+            change,
+            changed,
+            bodies,
+        })
+    }
+}
+
+/// Where the text of these files moved, and what became of their
+/// declarations.
+fn summary(files: Vec<FileChange>) -> (Displacement, Declarations) {
+    let mut found = Declarations::default();
+    let mut moved = Vec::new();
+    for file in files {
+        let named = |list: &[u32]| list.iter().map(|&at| (file.file, at)).collect::<Vec<_>>();
+        found.added.extend(named(file.change.added()));
+        found.removed.extend(named(file.change.removed()));
+        found.changed.extend(named(&file.changed));
+        found.bodies.extend(named(&file.bodies));
+        if !file.change.is_empty() {
+            found.files.push(file.file);
+        }
+        if file.change.moves() {
+            moved.push((file.file, file.change));
+        }
+    }
+    (Displacement(moved.into()), found)
 }
 
 /// Each declaration of a file with the names in it, less those that its

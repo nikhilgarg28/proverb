@@ -1023,7 +1023,7 @@ impl Tree {
 
     /// Whether both have the same nodes in one allocation, however they
     /// are numbered.
-    pub(crate) fn shares_nodes(&self, other: &Self) -> bool {
+    pub fn shares_nodes(&self, other: &Self) -> bool {
         self.elems.same(&other.elems)
     }
 

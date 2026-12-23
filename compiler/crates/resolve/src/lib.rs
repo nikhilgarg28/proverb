@@ -107,7 +107,7 @@ impl Resolved {
     pub fn import_work(&self) -> (usize, usize) {
         let imports = &self.world.imports;
         (
-            imports.leaf_files.len() - imports.resolved_leaves,
+            imports.places.len() - imports.resolved_leaves,
             imports.resolved_leaves,
         )
     }
@@ -362,24 +362,26 @@ fn resolve_world(
         world.number_as(last, prefix.map_or(0, |p| p.world.items.len()));
     }
     world.imports = Default::default();
-    let import_files = if world.organized_modules.is_empty() {
+    let done_leaves = previous.places.len();
+    let (import_files, notes) = if world.organized_modules.is_empty() {
         world.imports = previous;
-        Vec::new()
+        Default::default()
     } else {
-        let (imports, files) = previous.extend(&world, done_files);
+        let (imports, files, notes) = previous.extend(&world, done_files);
         world.imports = imports;
-        files
+        (files, notes)
     };
     let across = resolve::across_files(&world, done_modules);
     let spaces: Box<_> = (0..world.items.len()).map(|_| OnceLock::new()).collect();
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| match prefix {
         Some(p) if i < done_files => p.files[i].clone(),
-        _ => resolve::file(&world, FileId(i as u32), &spaces),
+        _ => resolve::file(&world, FileId(i as u32), Some(&spaces)),
     });
     for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
         let uses = output.uses.edit();
         uses.extend(&imports.uses);
         uses.sort_by_key(|use_| use_.at);
+        output.used_imports.extend(imports.used_imports);
         output.diags.extend(imports.diags);
     }
     for (file, d) in across {
@@ -403,17 +405,17 @@ fn resolve_world(
     exposure::report(&world, &mut files);
     specs::report(&world, &mut files, done_files);
     // U1: each module-level entry that nothing used, read or named
-    let mut used = std::mem::take(&mut world.imports.read);
-    let watched =
-        (world.imports.notes.iter().zip(&used)).map(|(note, read)| note.is_some() && !read);
-    world.imports.watched = watched.collect();
-    for f in &files[done_files..] {
-        for &(_, origin) in &f.used_imports {
-            used[origin] = true;
+    let mut used = vec![false; notes.len()];
+    let own = |leaf: usize| leaf.checked_sub(done_leaves);
+    for &(_, leaf) in files[done_files..].iter().flat_map(|f| &f.used_imports) {
+        if let Some(leaf) = own(leaf) {
+            used[leaf] = true;
         }
     }
+    let watched = &mut world.imports.watched;
+    watched.resize(done_leaves, false);
+    watched.extend(notes.iter().map(|note| note.is_some()));
     let mut trait_imports = Vec::new();
-    let notes = std::mem::take(&mut world.imports.notes);
     for (note, used) in notes.into_iter().zip(used) {
         if let Some(note) = note.filter(|n| !used && !world.beside_std(n.file)) {
             let diags = &mut files[note.file.0 as usize].diags;

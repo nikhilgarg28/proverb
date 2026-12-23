@@ -172,18 +172,12 @@ fn edits_inside_functions_follow_in_every_kind_of_file() {
 }
 
 #[test]
-fn edits_that_reach_further_resolve_the_target_again() {
+fn edits_that_reach_further_are_followed_too() {
     let mut package = Crate::new("reach");
     let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];
     for edits in [
-        // a function that declares another, before or after
-        &[(
-            "fn inner(m: u32) -> u32 { m }",
-            "fn inner(m: u32) -> u32 { n }",
-        )][..],
-        &[("let m = p.x;", "fn g() -> u32 { 1u32 } let m = g();")],
-        // an error
-        &[("self.x }", "missing }")],
+        // a function that declares another
+        &[("let m = p.x;", "fn g() -> u32 { 1u32 } let m = g();")][..],
         // the last use of an import, and the first of one
         &[("Point { x: 1u32, y: 2u32 }; p.x }", "4u32; p }")],
         &[("let p = Point {", "let q = second; let p = Point {")],
@@ -192,6 +186,7 @@ fn edits_that_reach_further_resolve_the_target_again() {
         &[("const LIMIT: u32 = 10u32", "const LIMIT: u32 = 11u32")],
         &[("struct Point { x: u32", "struct Point { x: u64")],
         &[("#[derive(PartialEq, Copy)]", "#[derive(PartialEq)]")],
+        &[("#[derive(PartialEq, Copy)]", "#[derive(Copy)]")],
         &[("fn second", "fn added() {}\nfn second")],
         // text inside a header, whose positions no longer move as one
         &[("struct Point { x", "struct Point { // across\nx")],
@@ -203,11 +198,238 @@ fn edits_that_reach_further_resolve_the_target_again() {
         assert_eq!(package.resolve(&start).0.errors(), 0);
         assert!(package.resolve(&start).1);
         let text = at(edits, ROOT);
-        assert!(!package.resolve(&[("lib.prvb", &text)]).1, "{edits:?}");
+        let (resolved, followed) = package.resolve(&[("lib.prvb", &text)]);
+        assert_eq!(resolved.errors(), 0, "{edits:?}");
+        assert!(followed, "{edits:?}");
     }
-    // The last revision without errors is still there to follow.
+}
+
+#[test]
+fn an_edit_with_an_error_leaves_the_last_revision_to_follow() {
+    let mut package = Crate::new("errors");
+    let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];
     package.resolve(&start);
-    assert_ne!(package.resolve(&[("lib.prvb", "fn")]).0.errors(), 0);
+    for (lib, helpers) in [
+        // a name that nothing declares
+        (&[("self.x }", "missing }")][..], &[][..]),
+        // the errors are in the other file
+        (&[], &[("pub fn area(side: u32) -> u32 { side }", "")]),
+        (&[], &[("pub fn area", "fn area")]),
+        (&[], &[("pub struct Shape", "pub struct Form")]),
+        // two items of one name, and an item with the name of an import
+        (&[("fn second", "fn first() {}\nfn second")], &[]),
+        (&[("fn second", "fn area() {}\nfn second")], &[]),
+        (
+            &[("use std::iter::Iterator;", "use std::iter::Iterators;")],
+            &[],
+        ),
+        // after changes that are undone
+        (
+            &[
+                ("fn second", "struct Added {}\nfn other"),
+                ("struct Point", "struct Place"),
+            ],
+            &[],
+        ),
+        (&[("mod helpers;", "mod helpers; fn")], &[]),
+    ] {
+        let texts = [at(lib, ROOT), at(helpers, HELPERS)];
+        let edit = [("lib.prvb", &texts[0][..]), ("helpers.prvb", &texts[1][..])];
+        let (resolved, followed) = package.resolve(&edit);
+        assert_ne!(resolved.errors(), 0, "{lib:?} {helpers:?}");
+        assert!(!followed);
+        let (resolved, followed) = package.resolve(&start);
+        assert_eq!(resolved.errors(), 0);
+        assert!(followed, "{lib:?} {helpers:?}");
+    }
+}
+
+/// Texts that a file is put together from, at random: one of each list.
+type Choices<'a> = &'a [&'a [&'a str]];
+
+/// What modules can say of each other: names that they declare or import
+/// under other names, and what is known of a declaration only through the
+/// ones that it mentions.
+const MODULES: [(&str, Choices<'static>); 4] = [
+    (
+        "lib.prvb",
+        &[
+            &["mod shapes; mod names; mod users;"],
+            &[
+                "",
+                "pub use self::shapes::Shape;",
+                "pub use self::names::Shape as Shape;",
+            ],
+            &["", "fn free() -> u32 { 1u32 }", "const free: u32 = 1u32;"],
+            &["", "struct Local { x: u32 }", "pub struct Local(u32);"],
+            &["", "// a comment\n", "\n\n"],
+            &["use self::shapes::total as own;", ""],
+            &[
+                "pub fn top() -> u32 { 2u32 }",
+                "pub fn top(x: u32) -> u32 { x }",
+            ],
+        ],
+    ),
+    (
+        "shapes.prvb",
+        &[
+            &["", "use std::cmp::Ordering;"],
+            &[
+                "pub struct Shape { pub side: u32 }",
+                "#[derive(PartialEq)]\npub struct Shape { pub side: u32 }",
+                "#[derive(Logical)]\npub struct Shape { pub side: u32 }",
+                "pub enum Shape { Round, Square }",
+                "pub trait Shape { fn side(&self) -> u32; }",
+                "pub type Shape = u32;",
+            ],
+            &[
+                "",
+                "pub enum Kind { Round, Square(u32) }",
+                "pub enum Kind { Square, Round }",
+            ],
+            &[
+                "",
+                "pub fn area(side: u32) -> u32 { side }",
+                "fn area(side: u32) -> u32 { side }",
+            ],
+            &["", "fn compare(o: Ordering) -> Ordering { o }"],
+            &[
+                "pub fn total() -> u32 { 1u32 }",
+                "pub fn total<T>(t: T) -> T { t }",
+            ],
+            &[
+                "pub use std::cmp::PartialEq as Same;",
+                "pub use std::cmp::Eq as Same;",
+                "pub trait Same {}",
+            ],
+        ],
+    ),
+    (
+        "names.prvb",
+        &[
+            &[
+                "pub use super::shapes::Shape;",
+                "pub use super::shapes::Shape as Form; pub use super::shapes::Shape;",
+                "pub struct Shape { pub side: u32 }",
+                "use super::shapes::Shape as Inner; pub type Shape = Inner;",
+            ],
+            &[
+                "",
+                "pub use super::shapes::area;",
+                "pub use super::shapes::total as area;",
+            ],
+            &["", "pub struct Holder<T: Shape> { pub value: u32 }"],
+            &[
+                "",
+                "pub use super::shapes::Kind::{Round, Square};",
+                "pub use super::shapes::Kind;",
+            ],
+            &["", "pub fn Round() -> u32 { 3u32 }"],
+            &[
+                "pub use super::shapes::Same;",
+                "pub use super::shapes::Same as Same;",
+            ],
+        ],
+    ),
+    (
+        "users.prvb",
+        &[
+            &[
+                "use super::names::Shape;",
+                "use super::Shape;",
+                "use super::shapes::Shape;",
+                "",
+            ],
+            &["", "use super::names::area;", "use super::shapes::area;"],
+            &[
+                "",
+                "use super::names::Round;",
+                "use super::names::{Kind, Round};",
+            ],
+            &["", "use super::names::Holder;"],
+            &["", "fn takes(s: &Shape) {}", "fn takes<T: Shape>(t: T) {}"],
+            &[
+                "",
+                "fn uses() -> u32 { area(1u32) }",
+                "fn uses() -> u32 { super::top() }",
+            ],
+            &["", "fn picks(n: u32) -> u32 { match n { Round => 1u32 } }"],
+            // a name that is a type and a function, as an argument
+            &["struct Both { x: u32 } fn Both() -> u32 { 1u32 }"],
+            &[
+                "",
+                "fn holds(h: &Holder<Both>) {}",
+                "fn holds<x: Shape>(h: &Holder<x>) {}",
+            ],
+            &["", "fn total() -> u32 { super::shapes::total() }"],
+            &[
+                "",
+                "#[derive(PartialEq)]\nstruct Own { x: u32 }",
+                "struct Own { x: u32 }",
+            ],
+            &["", "trait PartialEq {}"],
+            &[
+                "use super::names::Same;\n#[derive(Same)]\nstruct Like { x: u32 }",
+                "",
+            ],
+            &[
+                "",
+                "fn reads() -> u32 { super::own() }",
+                "fn reads() -> u32 { 5u32 }",
+            ],
+            &[
+                "",
+                "fn calls() -> u32 { crate::free() }",
+                "fn calls() -> u32 { crate::free }",
+            ],
+        ],
+    ),
+];
+
+#[test]
+fn random_edits_mean_the_same_as_a_fresh_resolution() {
+    let mut package = Crate::new("random");
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % n as u64) as usize
+    };
+    let mut chosen = MODULES.map(|(_, choices)| vec![0; choices.len()]);
+    let text = |file: usize, chosen: &[usize]| -> String {
+        let parts = MODULES[file].1.iter().zip(chosen);
+        parts.map(|(list, &i)| format!("{}\n", list[i])).collect()
+    };
+    let texts: Vec<_> = (0..MODULES.len()).map(|i| text(i, &chosen[i])).collect();
+    let files = MODULES.iter().zip(&texts);
+    let files: Vec<_> = files.map(|((path, _), text)| (*path, &text[..])).collect();
+    let (resolved, _) = package.resolve(&files);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    drop(resolved);
+    let (mut clean, mut followed) = (0, 0);
+    let rounds = std::env::var("PROVERB_ROUNDS").map_or(3000, |n| n.parse().unwrap());
+    for _ in 0..rounds {
+        let last = chosen.clone();
+        for _ in 0..=random(3) {
+            let file = random(MODULES.len());
+            let part = random(chosen[file].len());
+            chosen[file][part] = random(MODULES[file].1[part].len());
+        }
+        let texts: Vec<_> = (0..MODULES.len()).map(|i| text(i, &chosen[i])).collect();
+        let files = MODULES.iter().zip(&texts);
+        let files: Vec<_> = files.map(|((path, _), text)| (*path, &text[..])).collect();
+        // The session compares what it follows with a fresh resolution.
+        let (resolved, was_followed) = package.resolve(&files);
+        followed += usize::from(was_followed);
+        if resolved.errors() == 0 {
+            clean += 1;
+        } else {
+            chosen = last;
+        }
+    }
+    println!("{clean} of {rounds} without errors, {followed} followed");
+    assert!(followed * 10 > clean * 9 && clean * 4 > rounds);
 }
 
 /// The declarations of a list, each by its name, or its text up to a brace
@@ -291,6 +513,7 @@ fn an_edit_to_declarations_tells_which_ones_it_changed() {
             [&[], &[], &["Point"], &["measure", "second", "check"]],
         ),
     ] {
+        // A session that still shows the last revision resolves every name.
         package.resolve(&start);
         let (old, _) = package.resolve(&start);
         assert_eq!(old.errors(), 0);

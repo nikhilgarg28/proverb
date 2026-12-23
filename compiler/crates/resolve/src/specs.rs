@@ -316,8 +316,8 @@ fn closed(world: &World, inside: &FastSet<FileId>, spec: FileId, out: &mut Repor
     let mut found: Vec<(Span, String, bool)> = Vec::new();
     for &(token, leaf) in &names.import_uses {
         let at = f.parsed.tree.node(token).span();
-        let from = world.imports.leaf_files.get(leaf);
-        if !within(&exempt, at) && from.is_some_and(|f| inside.contains(f)) {
+        let (from, _) = world.imports.places[leaf];
+        if !within(&exempt, at) && inside.contains(&from) {
             found.push((
                 at,
                 f.text[at.start as usize..at.end as usize].to_string(),

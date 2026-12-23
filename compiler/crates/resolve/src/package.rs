@@ -441,11 +441,16 @@ impl World {
     /// Take where each module of the files from `first` on is declared now.
     /// They are the same modules as before, in the same files.
     pub(crate) fn place_modules(&mut self, first: usize, modules: &[Option<ModuleInput>]) {
+        // the files of a package stand together
+        let mut package = None;
         for (id, input) in (first as u32..).map(FileId).zip(modules) {
+            let own = self.module(self.file(id).module).package;
+            let entries = match package {
+                Some((last, entries)) if last == own => entries,
+                _ => id.0,
+            };
+            package = Some((own, entries));
             let Some(input) = input else { continue };
-            let package = self.module(self.file(id).module).package;
-            let root = (self.files.iter()).position(|f| self.module(f.module).package == package);
-            let entries = root.expect("the package of a file") as u32;
             if let Some(declared) = declared(input, entries) {
                 self.declared_in.insert(id, declared);
             }
@@ -984,6 +989,46 @@ impl World {
         }
     }
 
+    /// The item that a declaration of a file is.
+    fn item_of(&self, id: FileId, name: Node<'_>, n: Node<'_>, kind: ItemKind) -> Item {
+        let file = self.file(id);
+        let variants = n
+            .children()
+            .flat_map(|c| match c.kind() {
+                Kind::VariantList => c.children().collect::<Vec<_>>(),
+                Kind::PropCtor => vec![c],
+                _ => Vec::new(),
+            })
+            .filter(|v| matches!(v.kind(), Kind::Variant | Kind::PropCtor))
+            .filter_map(|v| v.child(Kind::Ident))
+            .map(|v| (v.text(&file.text).to_string(), v.span()))
+            .collect();
+        Item {
+            name: name.text(&file.text).to_string(),
+            kind,
+            vis: self.visibility_of(id, n),
+            module: file.module,
+            file: id,
+            node: n.index(),
+            name_span: name.span(),
+            variants,
+            constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
+        }
+    }
+
+    /// The items that a file declares, in the order of the text, where the
+    /// module has no spec.
+    pub(crate) fn declared_items(&self, id: FileId) -> Vec<Item> {
+        let file = self.file(id);
+        let mut found = Vec::new();
+        collect(file.parsed.tree.root(), &file.text, &mut found);
+        let item = |(node, kind)| {
+            let n = file.parsed.tree.node(node);
+            Some(self.item_of(id, name_of(n)?, n, kind))
+        };
+        found.into_iter().filter_map(item).collect()
+    }
+
     /// Enter the declarations of a file into its module.
     fn declare(&mut self, id: FileId) {
         let file = &self.files[id.0 as usize];
@@ -1061,28 +1106,7 @@ impl World {
                     continue;
                 }
             }
-            let variants = n
-                .children()
-                .flat_map(|c| match c.kind() {
-                    Kind::VariantList => c.children().collect::<Vec<_>>(),
-                    Kind::PropCtor => vec![c],
-                    _ => Vec::new(),
-                })
-                .filter(|v| matches!(v.kind(), Kind::Variant | Kind::PropCtor))
-                .filter_map(|v| v.child(Kind::Ident))
-                .map(|v| (v.text(&file.text).to_string(), v.span()))
-                .collect();
-            let item = Item {
-                name: name.text(&file.text).to_string(),
-                kind,
-                vis: self.visibility_of(id, n),
-                module,
-                file: id,
-                node,
-                name_span: name.span(),
-                variants,
-                constructor: kind == ItemKind::Struct && n.child(Kind::TupleFieldList).is_some(),
-            };
+            let item = self.item_of(id, name, n, kind);
             let item_id = ItemId(self.items.len() as u32);
             self.modules[module.0 as usize]
                 .names

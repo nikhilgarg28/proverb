@@ -362,18 +362,8 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
-            for (i, &later) in ids.iter().enumerate().skip(1) {
-                let b = w.item(later);
-                // two that cannot both be seen from any one file do not clash
-                let clash = ids[..i].iter().copied().find(|&first| {
-                    let a = w.item(first);
-                    share_namespace(w, Def::Item(first), Def::Item(later))
-                        && (a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module)
-                });
-                let Some(a) = clash.map(|id| w.item(id)) else {
-                    continue;
-                };
-                let (fa, fb) = (w.file(a.file), w.file(b.file));
+            for (first, later) in clashes(w, ids) {
+                let (a, b) = (w.item(first), w.item(later));
                 let d = Diagnostic::new(
                     codes::DECLARED_TWICE,
                     format!(
@@ -387,10 +377,9 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
                 let d = if a.file == b.file {
                     d.also(a.name_span, first)
                 } else {
-                    d.related(&fa.source(), a.name_span, first)
+                    d.related(&w.file(a.file).source(), a.name_span, first)
                         .note("the files of a module share one set of names")
                 };
-                let _ = fb;
                 out.push((b.file, d));
             }
         }
@@ -398,6 +387,25 @@ pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> 
     out.extend(package_cycles(w));
     out.extend(named_std(w));
     out
+}
+
+/// Of the items of a module with one name, each that an earlier one clashes
+/// with, after the first such one.
+pub(crate) fn clashes<'a>(
+    w: &'a World,
+    ids: &'a [ItemId],
+) -> impl Iterator<Item = (ItemId, ItemId)> + 'a {
+    let clash = move |(i, &later): (usize, &ItemId)| {
+        let b = w.item(later);
+        // two that cannot both be seen from any one file do not clash
+        let first = ids[..i].iter().copied().find(|&first| {
+            let a = w.item(first);
+            share_namespace(w, Def::Item(first), Def::Item(later))
+                && (a.file == b.file || a.vis >= Vis::Module || b.vis >= Vis::Module)
+        });
+        Some((first?, later))
+    };
+    ids.iter().enumerate().skip(1).filter_map(clash)
 }
 
 /// The primitive types: usable in every file with no import
@@ -480,7 +488,7 @@ fn named_std(w: &World) -> Vec<(FileId, Diagnostic)> {
 }
 
 /// `mod.cycles`: if a package uses another, the other does not use it.
-fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn package_cycles(w: &World) -> Vec<(FileId, Diagnostic)> {
     // for each package, the packages its imports name, with one import of each
     let n = w.packages.len();
     let mut uses: Vec<Vec<(usize, FileId, Span)>> = vec![Vec::new(); n];
@@ -605,10 +613,11 @@ pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileName
     names
 }
 
-pub(crate) fn file(w: &World, id: FileId, spaces: &ArgumentSpaces) -> FileNames {
+/// Resolve a file, with what `spaces` shares between them all if they are.
+pub(crate) fn file(w: &World, id: FileId, spaces: Option<&ArgumentSpaces>) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
-    r.shared_spaces = Some(spaces);
+    r.shared_spaces = spaces;
     // about one node in eight is a name
     r.uses.reserve(f.parsed.tree.len() / 8);
     let root = f.parsed.tree.root();
