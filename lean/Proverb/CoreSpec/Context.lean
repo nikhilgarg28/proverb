@@ -442,8 +442,13 @@ structure Logic (Tm LT : Type) where
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
   /-- The content of the range `lo..hi` of an array or a slice of content
   `t`, a slice, given `f`, a proof that `hi` fits `usize`
-  (`core.check.element`). -/
+  (`core.check.element`). A range that `covers` an array has the element
+  list of `t` itself. -/
   range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The range `lo..hi` covers an array of length `n`
+  (`core.check.element`): `lo` is the literal 0 and `hi` is `n`, the same
+  literal or the same const parameter. Nothing is computed or proved. -/
+  covers : Tm → Tm → Tm → Bool := fun _ _ _ => false
   /-- The proof that the model of an index, a snapshot of the unsigned type
   of the width given, fits `usize`. -/
   indexFits : Nat → Tm → Tm

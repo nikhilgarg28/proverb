@@ -464,6 +464,42 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     mk::lam(st, domain, body)
 }
 
+/// An index model as written: of a constant's, `PSigma.fst (PSigma.mk n _)`,
+/// the numeral `n` (`indexNumeral`).
+fn index_numeral(st: &Store, t: Tm) -> Tm {
+    let app = |t: Tm| match st.tm_view(t) {
+        View::App { f, a } => Some((f, a)),
+        _ => None,
+    };
+    let value = || {
+        let (f, pair) = app(t)?;
+        let (f, _) = app(f)?;
+        let (f, _) = app(f)?;
+        match st.tm_view(f) {
+            View::Const { name, .. } if st.name(name) == "PSigma.fst" => seq_pair(st, pair),
+            _ => None,
+        }
+    };
+    value().map_or(t, |(n, _)| n)
+}
+
+/// The range `lo..hi` covers an array of length `n` (`rangeCovers`,
+/// `core.check.element`): `lo` is the numeral 0 and `hi` is `n`, by their
+/// form.
+pub fn covers(st: &mut Store, lo: Tm, hi: Tm, n: Tm) -> bool {
+    index_numeral(st, lo) == mk::nat(st, 0) && index_numeral(st, hi) == index_numeral(st, n)
+}
+
+/// `fits (len xs)` from `had : len xs = n` and `f : fits n`, by the
+/// prelude's lemmas, so that the proof holds `xs` only in its length.
+fn whole_fits(st: &mut Store, max: Tm, e: Tm, xs: Tm, n: Tm, had: Tm, f: Tm) -> Tm {
+    let len = list_len(st, e, xs);
+    let of_eq = c(st, "Nat.le_of_eq'", &[]);
+    let le = apps(st, of_eq, [len, n, had]);
+    let trans = c(st, "Nat.le_trans", &[]);
+    apps(st, trans, [len, n, max, le, f])
+}
+
 /// The snapshot type of a slice of elements of snapshot type `E`.
 pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
     let r = slice_range(st, width, e);
@@ -4577,8 +4613,16 @@ impl<'p> Kernel<'p> {
     /// given `f`, a proof that `hi` fits `usize`.
     pub fn range(&self, st: &mut Store, ty: &Ty, t: &Tm, lo: &Tm, hi: &Tm, f: Tm) -> Tm {
         match self.seq_parts(st, ty) {
-            Some((e, r, _, _)) => {
+            Some((e, r, _, n)) => {
                 let xs = seq_list(st, e, r, *t);
+                // a range of the whole array has the array's own list
+                if let Some(n) = n.filter(|n| covers(st, *lo, *hi, *n)) {
+                    let had = seq_proof(st, e, r, *t);
+                    let max = mk::nat(st, self.usize_max());
+                    let h = whole_fits(st, max, e, xs, n, had, f);
+                    let sr = slice_range(st, self.usize(), e);
+                    return seq_mk(st, e, sr, xs, h);
+                }
                 let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
                 let taken = apps(st, take, [e, *hi, xs]);
                 let sub = apps(st, drop, [e, *lo, taken]);

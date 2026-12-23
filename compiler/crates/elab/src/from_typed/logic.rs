@@ -4631,6 +4631,11 @@ impl Types<'_> {
                 Some(v) => self.term(v, s)?,
                 None => n.clone(),
             };
+            // the whole of an array: its list, as Core has it
+            if n != t_::list_len(ty.clone(), xs.clone()) && t_::covers(&lo, &hi, &n) {
+                let length = t_::list_len(ty, xs.clone());
+                return Ok((elem, xs, length));
+            }
             let goal = t_::and_prop(
                 t_::nat_le(lo.clone(), hi.clone()),
                 t_::nat_le(hi.clone(), n),

@@ -3975,6 +3975,16 @@ impl Element {
     }
 }
 
+/// A range `array[0..hi]` that covers its array.
+#[derive(Clone)]
+struct Covering {
+    array: c::Place,
+    hi: c::Operand,
+    /// the snapshot type of the array's elements
+    snapshot: c::TmTree,
+    len: c::TmTree,
+}
+
 #[derive(Clone, Copy)]
 struct Types<'a> {
     // The inductive model binds each parameter's model directly.
@@ -6196,6 +6206,8 @@ struct Body<'a> {
     /// Each element place an alias was bound to, by its sequence's place
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
+    /// Each range that covers an array (`core.check.element`).
+    covering: Vec<Covering>,
     /// Contract outputs in declaration order, including owned permissions.
     split_result: Option<results::Split>,
     /// The Core type of an owned result, which a result whose proof
@@ -6807,6 +6819,7 @@ impl<'a> Body<'a> {
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
+            covering: vec![],
             gives: &f.gives,
             result_gives,
             result_temp: None,
@@ -7134,8 +7147,9 @@ impl<'a> Body<'a> {
         let ps = ps
             .into_iter()
             .zip(modes)
-            .map(|(p, exclusive)| c::Place::Loc {
-                x: self.hold_place(p, exclusive),
+            .map(|(p, exclusive)| {
+                let (_, p) = self.hold_view(p, exclusive);
+                self.fresh_bounds(p)
             })
             .collect();
         self.release_holds(|_, h| !through.contains(h));
@@ -7448,6 +7462,9 @@ impl<'a> Body<'a> {
 
     /// An alias's next use has its own bound obligations, in a new context.
     fn fresh_bounds(&mut self, mut p: c::Place) -> c::Place {
+        if let Some(Covering { array, hi, .. }) = self.covering(&p) {
+            return self.covering_range(array, hi).unwrap_or(p);
+        }
         element_steps(&mut p, &mut |_, proof| {
             let id = self.next_id;
             self.next_id += 1;
@@ -7556,7 +7573,133 @@ impl<'a> Body<'a> {
                     .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
                     .ok()
             }
+            c::Place::Range { .. } => {
+                let Covering {
+                    array,
+                    hi,
+                    snapshot,
+                    len,
+                } = self.covering(p)?;
+                let at = self.place_snapshot(&array)?;
+                let hi = self.integer_snapshot(&hi)?;
+                let width = self.tys.env.pointer_width;
+                Some(c::tree::whole_range(width, snapshot, len, at, hi))
+            }
             _ => None,
+        }
+    }
+
+    /// The array the range `p` covers, where it covers one.
+    fn covering(&self, p: &c::Place) -> Option<Covering> {
+        let c::Place::Range { p, hi, .. } = p else {
+            return None;
+        };
+        self.covering
+            .iter()
+            .find(|c| c.array == **p && c.hi == **hi)
+            .cloned()
+    }
+
+    /// Record that the range `p[lo..hi]` of `base` covers an array, if it
+    /// does: `lo` is 0, and `hi` the array's length, which it is where the
+    /// program leaves it out (`whole`).
+    fn note_covering(
+        &mut self,
+        base: &t::Expr,
+        p: &c::Place,
+        [lo, hi]: [&c::Operand; 2],
+        whole: bool,
+    ) -> R<Option<Covering>> {
+        use c::tree as tr;
+        let width = self.tys.env.pointer_width;
+        let t::Ty::Array { elem, len } = self.tys.d.ty(base.ty) else {
+            return Ok(None);
+        };
+        let (elem, len) = (*elem, logic::len_tm(len, width));
+        let (Some(lo), Some(end)) = (self.integer_snapshot(lo), self.integer_snapshot(hi)) else {
+            return Ok(None);
+        };
+        let [lo, end] = [lo, end].map(|n| tr::int_model_of(width, false, n));
+        let end = if whole { &len } else { &end };
+        if !tr::covers(&lo, end, &len) {
+            return Ok(None);
+        }
+        let covering = Covering {
+            array: p.clone(),
+            hi: hi.clone(),
+            snapshot: self.tys.snapshot_type(base.node, elem)?,
+            len,
+        };
+        if !self
+            .covering
+            .iter()
+            .any(|c| c.array == covering.array && c.hi == covering.hi)
+        {
+            self.covering.push(covering.clone());
+        }
+        Ok(Some(covering))
+    }
+
+    /// The length of a range that covers an array as a fact of the rest of
+    /// the block, as [`Self::range_length`] states another's.
+    fn covering_length(&mut self, covering: &Covering) {
+        use c::tree as tr;
+        let Covering {
+            array,
+            hi,
+            snapshot,
+            len,
+        } = covering;
+        if !root(array).is_some_and(|x| self.readable(x)) {
+            return;
+        }
+        let (Some(at), Some(hi)) = (self.place_snapshot(array), self.integer_snapshot(hi)) else {
+            return;
+        };
+        let hi = tr::int_model_of(self.tys.env.pointer_width, false, hi);
+        let list = tr::array_list(snapshot.clone(), len.clone(), at.clone());
+        let length = tr::list_len(snapshot.clone(), list);
+        let x = self.fresh("range");
+        self.known(
+            x,
+            &tr::eq(tr::c("Nat", &[]), length, hi),
+            &arrays::snd(snapshot, len, &at),
+        );
+    }
+
+    /// The range `array[0..hi]`, which covers `array`: in bounds, since
+    /// `hi` is the array's length.
+    fn covering_range(&mut self, array: c::Place, hi: c::Operand) -> Option<c::Place> {
+        use c::tree as tr;
+        let width = self.tys.env.pointer_width;
+        let at = self.integer_snapshot(&hi)?;
+        let n = tr::int_model_of(width, false, at);
+        let proof = tr::apps(
+            tr::c("And.intro", &[]),
+            [
+                tr::nat_le(tr::nat(0), n.clone()),
+                tr::nat_le(n.clone(), n.clone()),
+                tr::app(tr::c("Nat.zero_le", &[]), n.clone()),
+                tr::app(tr::c("Nat.le.refl", &[]), n),
+            ],
+        );
+        Some(c::Place::Range {
+            p: Box::new(array),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(hi),
+            proof: self.id(&proof),
+        })
+    }
+
+    /// The constant index `n`.
+    fn index_constant(&self, n: u64) -> c::Operand {
+        c::Operand::Const {
+            c: c::Const::Int {
+                value: c::Integer::new(false, n.into()).expect("a length fits"),
+                width: self.tys.env.pointer_width,
+                signed: false,
+                size: true,
+            },
         }
     }
 
@@ -11117,7 +11260,12 @@ impl<'a> Body<'a> {
             }
             K::Local(l) => Ok(match self.aliases.get(l).cloned() {
                 // each use of an alias of an element proves its bound anew
-                Some(p) => self.fresh_bounds(p),
+                Some(p) => {
+                    if let Some(covering) = self.covering(&p) {
+                        self.covering_length(&covering);
+                    }
+                    self.fresh_bounds(p)
+                }
                 None => c::Place::Loc { x: self.local(*l) },
             }),
             // A text literal is an unsized constant place (text.lit.str).
@@ -11192,18 +11340,10 @@ impl<'a> Body<'a> {
                     return self.place(base);
                 }
                 let width = self.tys.env.pointer_width;
-                let constant = |n: u64| c::Operand::Const {
-                    c: c::Const::Int {
-                        value: c::Integer::new(false, n.into()).expect("a length fits"),
-                        width,
-                        signed: false,
-                        size: true,
-                    },
-                };
                 let p = self.place(base)?;
                 let lo = match start {
                     Some(start) => self.operand(start)?,
-                    None => constant(0),
+                    None => self.index_constant(0),
                 };
                 let hi = match (end, self.tys.d.ty(base.ty)) {
                     (Some(end), _) => self.operand(end)?,
@@ -11213,7 +11353,7 @@ impl<'a> Body<'a> {
                             len: t::LenKey::Lit(n),
                             ..
                         },
-                    ) => constant(*n),
+                    ) => self.index_constant(*n),
                     (
                         None,
                         t::Ty::Slice(_)
@@ -11274,8 +11414,15 @@ impl<'a> Body<'a> {
                     }
                     _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
+                let covering = self.note_covering(base, &p, [&lo, &hi], end.is_none())?;
                 let at = mem::replace(&mut self.at, e.node);
-                let proof = self.range_length(base, &p, [&lo, &hi], proof);
+                let proof = match covering {
+                    Some(covering) => {
+                        self.covering_length(&covering);
+                        proof
+                    }
+                    None => self.range_length(base, &p, [&lo, &hi], proof),
+                };
                 self.at = at;
                 Ok(c::Place::Range {
                     p: Box::new(p),
@@ -13222,7 +13369,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::Hold {
                     x: x.clone(),
                     exclusive: *mode == t::Mode::Mut,
-                    p: p.clone(),
+                    p: self.covering(&p).map_or_else(|| p.clone(), |c| c.array),
                 });
                 self.release_hold(x);
                 (p, false)
@@ -13685,9 +13832,40 @@ impl<'a> Body<'a> {
         x
     }
 
+    /// Hold `place` under a name, and the place that name stands for: a
+    /// range that covers an array holds the array, and stands for the
+    /// range of the held name that covers it (`core.check.alias`).
+    fn hold_view(&mut self, place: c::Place, exclusive: bool) -> (String, c::Place) {
+        let Some(covering) = self.covering(&place) else {
+            let x = self.hold_place(place, exclusive);
+            return (x.clone(), c::Place::Loc { x });
+        };
+        // the bound lives as long as the alias
+        if let c::Operand::Copy {
+            p: c::Place::Loc { x },
+        } = &covering.hi
+            && is_temp(x)
+        {
+            self.alias_temps.insert(x.clone());
+        }
+        let x = self.hold_place(covering.array.clone(), exclusive);
+        let covering = Covering {
+            array: c::Place::Loc { x: x.clone() },
+            ..covering
+        };
+        let place = c::Place::Range {
+            p: Box::new(covering.array.clone()),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(covering.hi.clone()),
+            proof: self.id(&c::tree::nat(0)),
+        };
+        self.covering.push(covering);
+        (x, place)
+    }
+
     fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
-        let x = self.hold_place(place, exclusive);
-        self.aliases.insert(local, c::Place::Loc { x: x.clone() });
+        let (x, place) = self.hold_view(place, exclusive);
+        self.aliases.insert(local, place);
         x
     }
 

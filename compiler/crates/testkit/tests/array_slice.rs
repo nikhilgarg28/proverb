@@ -1104,3 +1104,133 @@ fn a_range_is_borrowed_beside_a_held_or_moved_part_of_its_parent() {
         assert!(errors.is_empty(), "{text}: {errors:?}");
     }
 }
+
+#[test]
+fn a_view_of_a_whole_array_writes_the_array() {
+    let text = r#"
+fn put(s: &mut [u32], i: usize, x: u32) needs(@(i < s.len())) { s[i] = x; }
+fn sum(s: &[u32]) -> u32 {
+    let mut n = 0u32;
+    let mut i = 0usize;
+    while i < s.len() { n = n % 1000u32 + s[i] % 1000u32; i = i + 1; }
+    n
+}
+fn fill<const N: usize>(a: &mut [u32; N], x: u32) -> usize {
+    let v = &mut a[..];
+    let mut i = 0usize;
+    while i < v.len() { v[i] = x; i = i + 1; }
+    v.len()
+}
+struct Grid { rows: [[u32; 3]; 2], tag: u32 }
+fn main() -> u32 {
+    let mut a = [1u32, 2u32, 3u32];
+    {
+        let v = &mut a[..];
+        put(&mut v, 0, 10);
+        v[1] = 20;
+        let w = &mut v[1..];
+        w[1] = 30;
+    }
+    if a[0] != 10 || a[1] != 20 || a[2] != 30 { return 1; }
+    {
+        let shared = &a[..];
+        if sum(&shared) != 60 || sum(&a[..]) != 60 { return 2; }
+    }
+    let mut g = Grid { rows: [[0u32; 3]; 2], tag: 7 };
+    {
+        let row = &mut g.rows[1][..];
+        put(&mut row, 2, 9);
+    }
+    if g.rows[1][2] != 9 || g.rows[0][2] != 0 || g.tag != 7 { return 3; }
+    if fill(&mut a, 14) != 3 || sum(&a[0..3]) != 42 { return 4; }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+/// RFC 0106: a range that covers an array has the array's own elements, so
+/// what one use of `a[..]` proves holds of the next.
+#[test]
+fn views_of_a_whole_array_share_their_facts() {
+    let program = |body: &str| {
+        format!(
+            "use std::slice::{{binary_search, sort}};
+             struct Grid {{ rows: [[u32; 3]; 2] }}
+             fn three(s: &[u32]) needs(@(s.len() === 3)) {{}}
+             fn nine(x: u32) needs(@(x === 9)) {{}}
+             fn touch(_s: &mut [u32]) {{}}
+             {body}"
+        )
+    };
+    let search = "let (_found, _i) = binary_search";
+    for body in [
+        // one loan after another
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); {search}(&a[..], &key); }}"
+        ),
+        // before a view is named, while it is, and after it ends
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &a[..]; {search}(&v, &key); }}"
+        ),
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &mut a[..]; {search}(&v, &key); }}"
+        ),
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key); }}"
+        ),
+        format!(
+            "fn f<const N: usize>(a: &mut [u32; N], key: u32) {{
+                 {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key);
+             }}"
+        ),
+        // a view of a view, and of part of one
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
+                 let v = &mut a[..]; sort(&mut v); let w = &v[..]; {search}(&w, &key);
+             }}"
+        ),
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
+                 let v = &mut a[..]; let w = &mut v[1..]; sort(&mut w); {search}(&w, &key);
+             }}"
+        ),
+        format!(
+            "fn f(g: &mut Grid, key: u32) {{
+                 let v = &mut g.rows[1][..]; sort(&mut v); {search}(&v, &key);
+             }}"
+        ),
+        // the view keeps the array's length, whatever a callee says
+        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(&mut v); three(&v); }"
+            .to_owned(),
+        // an element written through the view is the array's
+        "fn f() { let mut a = [7u32, 1u32, 2u32]; { let v = &mut a[..]; v[0] = 9; } nine(a[0]); }"
+            .to_owned(),
+    ] {
+        let report = proverb_testkit::litmus::report(&program(&body));
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        assert!(errors.is_empty(), "{body}: {errors:?}");
+    }
+    for body in [
+        // a write between the two
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); a[0] = 9; {search}(&a[..], &key); }}"
+        ),
+        // only part of the array was sorted
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[0..2]); {search}(&a[..], &key); }}"
+        ),
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; sort(&mut v) }} {search}(&a[..], &key); }}"
+        ),
+        // the callee does not say what it left
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); touch(&mut a[..]); {search}(&a[..], &key); }}"
+        ),
+        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
+            .to_owned(),
+    ] {
+        let report = proverb_testkit::litmus::report(&program(&body));
+        assert!(report.all().any(|e| e.code == "P0312"), "{body}");
+    }
+}

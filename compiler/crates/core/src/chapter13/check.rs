@@ -21,7 +21,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::kernel::{Inst, Kernel, covers, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -206,6 +206,17 @@ fn without<T: Clone>(xs: &[T], i: usize) -> Vec<T> {
 /// The names an arm gives its payload's components (`payloadNames`).
 fn payload_names(h: &str, n: usize) -> Vec<String> {
     (0..n).map(|i| format!("{h}.{i}")).collect()
+}
+
+/// How a place passed by `&mut` is written after the call (the model's
+/// `Lent`, `core.check.call.part`).
+struct Lent {
+    /// The place that gets the fresh content, and its type.
+    place: RPlace,
+    ty: Ty,
+    /// For an argument that is a range covering the array at `place`: the
+    /// models of its bounds, and the proof that the upper one fits `usize`.
+    whole: Option<[Tm; 3]>,
 }
 
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
@@ -1871,10 +1882,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.require_type(&t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
+                    let lent = self.lent(&s, place, rp.clone(), t)?;
                     let fv = self.fresh(&s)?;
-                    s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
-                    inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
-                    ws.push((rp.clone(), var(self.st, &fv)));
+                    s = s.add_logic([(fv.clone(), k.snap(self.st, &lent.ty))]);
+                    let new = var(self.st, &fv);
+                    let last = self.lent_final(&lent, new);
+                    inst = inst.bind(x, v).bind(&final_name(x), last);
+                    ws.push((lent.place, new));
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
                 }
@@ -1920,21 +1934,77 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
+                    let lents = places
+                        .iter()
+                        .zip(&parts)
+                        .map(|(p, (rp, t, _))| self.lent(&s, p, rp.clone(), t.clone()))
+                        .collect::<Chk<Vec<_>>>()?;
                     let fv = self.fresh(&s)?;
-                    s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
-                    inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
-                    for (i, (rp, _, _)) in parts.into_iter().enumerate() {
-                        let v = var(self.st, &fv);
-                        ws.push((
-                            rp.clone(),
-                            k.part(self.st, &v, &RProj::Field(i.to_string())),
-                        ));
+                    let fresh = Ty::tuple(lents.iter().map(|l| l.ty.clone()).collect());
+                    s = s.add_logic([(fv.clone(), k.snap(self.st, &fresh))]);
+                    let new = var(self.st, &fv);
+                    let news: Vec<Tm> = (0..lents.len())
+                        .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
+                        .collect();
+                    // the fresh tuple itself, unless a part covers an array
+                    // (`lentTuple`)
+                    let last = if lents.iter().any(|l| l.whole.is_some()) {
+                        let parts = lents.iter().zip(&news);
+                        let parts = parts.map(|(l, v)| self.lent_final(l, *v)).collect();
+                        k.tuple(self.st, &t, parts)
+                    } else {
+                        new
+                    };
+                    inst = inst.bind(x, v).bind(&final_name(x), last);
+                    ws.extend(lents.into_iter().map(|l| l.place).zip(news));
+                    for (rp, _, _) in parts {
                         used.push((rp.clone(), Mode::Mut));
                         held.push((rp, Mode::Mut));
                     }
                 }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
+        }
+    }
+
+    /// How the place `p`, resolved to `rp` of type `ty`, is written after a
+    /// call that takes it by `&mut` (`LentOk`): a range that covers an
+    /// array gives the array a fresh content.
+    fn lent(&mut self, s: &State, p: &Place, rp: RPlace, ty: Ty) -> Chk<Lent> {
+        if let Place::Range {
+            p: array, lo, hi, ..
+        } = p
+            && let (ra, t @ Ty::Array { .. }, Content::Whole(w)) = self.place(s, array)?
+            && let Some((_, n)) = self.elems(&t, &w)
+        {
+            let (index, lo, _) = self.operand(s.clone(), lo)?;
+            let (_, hi, _) = self.operand(s.clone(), hi)?;
+            if let Some(width) = unsigned_width(&index) {
+                let fits = self.k.index_fits(self.st, width, &hi);
+                let lo = self.k.index_model(self.st, width, &lo);
+                let hi = self.k.index_model(self.st, width, &hi);
+                if covers(self.st, lo, hi, n) {
+                    return Ok(Lent {
+                        place: ra,
+                        ty: t,
+                        whole: Some([lo, hi, fits]),
+                    });
+                }
+            }
+        }
+        Ok(Lent {
+            place: rp,
+            ty,
+            whole: None,
+        })
+    }
+
+    /// What an argument passed by `&mut` holds after the call, given the
+    /// fresh content `v` of the place written (`Lent.final`).
+    fn lent_final(&mut self, lent: &Lent, v: Tm) -> Tm {
+        match &lent.whole {
+            Some([lo, hi, fits]) => self.k.range(self.st, &lent.ty, &v, lo, hi, *fits),
+            None => v,
         }
     }
 
