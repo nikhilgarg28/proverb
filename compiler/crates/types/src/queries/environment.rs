@@ -496,7 +496,7 @@ impl<'p> Environment<'p> {
                             ..Classes::default()
                         });
                     }
-                    let (parameters, logical, fields, copy, discard) =
+                    let (parameters, logical, fields, copy, discard, drops) =
                         if let Some(d) = this.program.structure(n) {
                             (
                                 &d.parameters,
@@ -508,6 +508,7 @@ impl<'p> Environment<'p> {
                                     .collect::<Vec<_>>(),
                                 d.definition.copy,
                                 !d.definition.linear,
+                                d.definition.drops,
                             )
                         } else {
                             return Err(format!("unknown generic type {n}"));
@@ -531,7 +532,7 @@ impl<'p> Environment<'p> {
                     for f in fields {
                         let f = this.classes(scope, &subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= f.discard;
+                        c.discard &= drops || f.discard;
                     }
                     c
                 }

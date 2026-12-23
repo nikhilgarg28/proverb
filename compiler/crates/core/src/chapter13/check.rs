@@ -3640,10 +3640,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok((r, out))
     }
 
-    fn locals_discardable(&mut self, s: &State) -> bool {
-        s.locals
-            .iter()
-            .all(|e| e.1.access != Access::Owned || self.discardable(&e.1.ty, &e.1.content))
+    /// `Discardable`, for a place let go of here. A value declared
+    /// `!Discard` that only had its fields moved out is still to be
+    /// consumed, which is for the program to do.
+    fn let_go(&mut self, t: &Ty, c: &Content, rule: Rule, what: &str) -> Chk<()> {
+        fn owed(c: &Content) -> bool {
+            matches!(c, Content::Opened(fs, ob) if *ob || fs.iter().any(|e| owed(&e.2)))
+        }
+        if self.discardable(t, c) {
+            return Ok(());
+        }
+        let e = CoreError::new(rule, format!("{what} is neither moved-out nor plain"));
+        Err(if owed(c) { e.because(Cause::NoDrop) } else { e })
+    }
+
+    fn locals_let_go(&mut self, s: &State, rule: Rule) -> Chk<()> {
+        for (_, l) in &s.locals {
+            if l.access == Access::Owned {
+                self.let_go(&l.ty, &l.content, rule, "a local")?;
+            }
+        }
+        Ok(())
     }
 
     /// `Checks`.
@@ -4341,11 +4358,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "a trait value is still open at a return; pack it first"
                 );
-                need!(
-                    self.locals_discardable(&s1),
-                    Rule::CheckReturn,
-                    "a local is neither moved-out nor plain"
-                );
+                self.locals_let_go(&s1, Rule::CheckReturn)?;
                 need!(
                     self.drop_self(sig, &s1),
                     Rule::CheckDropDef,
@@ -4385,11 +4398,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::AnyExit,
                     "an owned trait value is still open at a return; pack it first"
                 );
-                need!(
-                    self.locals_discardable(&s),
-                    Rule::CheckReturn,
-                    "a local is neither moved-out nor plain"
-                );
+                self.locals_let_go(&s, Rule::CheckReturn)?;
                 let fvs = self.fresh_names(&s, cs.len())?;
                 let s0 = s.clone().add_logic(
                     fvs.iter()
@@ -4457,11 +4466,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnd,
                     "{x} is not an owned local"
                 );
-                need!(
-                    self.discardable(&l.ty, &l.content),
-                    Rule::CheckEnd,
-                    "{x} is neither moved-out nor plain"
-                );
+                self.let_go(&l.ty, &l.content, Rule::CheckEnd, x)?;
                 need!(!s.holds_on(x), Rule::CheckEnd, "a hold is in force on {x}");
                 Ok(Some((s.remove_local(x), rest)))
             }
@@ -4472,11 +4477,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckClear,
                     "the place is not a local or a field of one"
                 );
-                need!(
-                    self.discardable(&t, &c),
-                    Rule::CheckClear,
-                    "the place is neither moved-out nor plain"
-                );
+                self.let_go(&t, &c, Rule::CheckClear, "the place")?;
                 need!(
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
