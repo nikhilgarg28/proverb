@@ -158,6 +158,7 @@ when it is out of date.
 | [Order of memory work: up to Heap (unlocking `Box`/`Vec`), then transmute and its relatives, then threads and atomics; the machine RFC carries the plan](memory-work-order.md) | 2026-12-18 06:10Z | RFC 0082 plan | D159 |
 | [Merges to main by squash or rebase only](merge-by-squash-or-rebase.md) | 2026-12-12 19:18Z | process | D67 |
 | [Agents proceed with the migration without waiting for RFC acceptance or merges; the owner accepts afterwards](migration-proceeds-before-acceptance.md) | 2026-12-17 19:12Z | process | D124 |
+| [An implementation's bound on `ModelOf<T>` is a hidden proof parameter in Core: its witness, stated about the `==` that `T`'s own bounds give](model-bound-as-hidden-proof.md) | 2026-12-23 08:39Z | `core.check.impl.founded`, `core.check.trait` (RFC 0099) | — |
 | [A named proof is captured once where written (`logic.capture`) and stays valid after the value moves](named-proof-captured-once.md) | 2026-12-16 07:33Z | ch05 | D111 |
 | [Agent, on Nikhil's deferral: a function's named results are one dependent tuple in every function, so a body returns the whole tuple and no result type is special](named-results-are-one-dependent-tuple.md) | 2026-12-23 | `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`, `core.check.trait` | — |
 | [The definitions and lemmas a strategy may use are named at the proof, with `names!`, and not inside a strategy](names-are-given-at-the-proof.md) | 2026-12-23 06:43Z | `logic.strategy.names` (RFC 0101, S5) | — |
