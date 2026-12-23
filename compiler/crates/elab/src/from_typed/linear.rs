@@ -1145,6 +1145,7 @@ fn reach(
             }
             nat_facts(k, st, l, &a, &mut own);
             quotient_facts(&a, &mut own);
+            mask_facts(&a, &mut own);
             if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(&a)
                 && let [x] = args.as_slice()
                 && !ints.contains(x)
@@ -1177,6 +1178,21 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
     }
     for (prop, proof) in super::logic::quotient_gives_positive(x, m) {
         own.extend(comparisons(&proof, &prop));
+    }
+}
+
+/// A bitwise and, `x & y`: `x & y <= x` and `x & y <= y`, by the prelude's
+/// `Nat.land_le_left` and `Nat.land_le_right` (`logic.hole.linear.facts`).
+fn mask_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
+    let Some(("Nat.land", args)) = spine(a) else {
+        return;
+    };
+    let [x, y] = args.as_slice() else {
+        return;
+    };
+    for (side, lemma) in [(x, "Nat.land_le_left"), (y, "Nat.land_le_right")] {
+        let proof = apps(konst(lemma), [(*x).clone(), (*y).clone()]);
+        own.push(Fact::Le(a.clone(), (*side).clone(), proof));
     }
 }
 

@@ -1,0 +1,43 @@
+// `x & y` is at most each operand (`logic.hole.linear.facts`), so a mask
+// bounds an index.
+//~ exit 42
+fn low_bits(xs: &[u32; 16], h: u32) -> u32 {
+    xs[(h & 15) as usize]
+}
+
+fn mask(xs: &[u32], h: usize) -> u32 needs(@(xs.len() > 0)) {
+    xs[h & (xs.len() - 1)]
+}
+
+// Either operand is the bound.
+fn first(xs: &[u32], i: usize, m: usize) -> u32 needs(@(i < xs.len())) {
+    xs[i & m]
+}
+
+fn said(h: u8) -> (r: u8) gives(@(r <= 7), @(r === h & 7)) {
+    h & 7
+}
+
+// Many of them leave a proof about the same operand within the limits of
+// `logic.hole.linear`: only an `&` the proof reaches is read.
+fn many(i: usize, n: usize) -> (r: usize) needs(@(i < n)) gives(@(r <= n)) {
+    let a = (i & 1) ^ (i & 2) ^ (i & 3) ^ (i & 4) ^ (i & 5) ^ (i & 6) ^ (i & 7) ^ (i & 8);
+    let b = (i & 9) ^ (i & 10) ^ (i & 11) ^ (i & 12) ^ (i & 13) ^ (i & 14) ^ (i & 15) ^ (i & 16);
+    let c = (i & 17) ^ (i & 18) ^ (i & 19) ^ (i & 20) ^ (i & 21) ^ (i & 22) ^ (i & 23) ^ (i & 24);
+    let d = (i & 25) ^ (i & 26) ^ (i & 27) ^ (i & 28) ^ (i & 29) ^ (i & 30) ^ (i & 31) ^ (i & 32);
+    if a ^ b ^ c ^ d == 1000 {
+        0
+    } else {
+        i + 1
+    }
+}
+
+fn main() -> u32 needs(Abort) {
+    let xs = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    assert(low_bits(&xs, 0xffff_fff9) == 9);
+    assert(mask(&xs[..], 37) == 5);
+    assert(first(&xs[..], 12, 6) == 4);
+    assert(said(255) == 7);
+    assert(many(5, 6) == 6);
+    42
+}
