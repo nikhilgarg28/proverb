@@ -3679,7 +3679,7 @@ mod take_tests {
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
             r#type: Term::Sort { level: 0 },
-            value,
+            value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));

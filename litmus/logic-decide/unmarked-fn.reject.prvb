@@ -1,0 +1,9 @@
+//~ question: Is a logic fn that returns `Prop` undecided without `#[decidable]`, whatever its body?
+//~ spec: logic.decide.fn, logic.decide.forms
+//~ rfc: 0113
+
+logic fn even(n: Nat) -> Prop { n % 2 === 0 }
+
+logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } } //~ error[P0325]: `even` has no decider
+
+fn main() {}

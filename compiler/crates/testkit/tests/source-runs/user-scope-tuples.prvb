@@ -1,0 +1,73 @@
+//~ exit 42
+// A tuple of scopes is entered component by component, each with its own
+// key, and left in reverse (`gen.scope.tuple`, `ops.using.heads`).
+use std::lifetime::{Scope, ScopeMut};
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _s: () }
+
+impl<k: Nat> Fungible for Pass<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+pub struct Door { v: u32 }
+
+impl Scope for Door {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = Pass<k>;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&self) -> (k: Nat, x: u32) gives(Pass<k>, @(x === self.v)) {
+        let pass: Pass<0> = Pass { _s: () };
+        (0, self.v) # (pass, _)
+    }
+    fn exit<k: Nat>(&self) needs(pass: Pass<k>) { let Pass { _s } = pass; }
+}
+
+// Its digits are the order the gates are left in.
+pub struct Gate { v: u32, left: u32 }
+
+impl ScopeMut for Gate {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
+    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.v)) { ((), self.v) }
+    fn exit<k: ()>(&mut self) needs(_h: ()) { self.left = self.left.wrapping_add(1u32); }
+}
+
+fn needs_pass<k: Nat>(x: u32) -> u32 needs(_pass: &Pass<k>) { x }
+
+fn second(d: &(Door, Door)) -> (r: u32) gives(@(r === d.1.v)) { using d as (_x, y) { y } }
+fn whole(d: &(Door, Door)) -> u32 { using d as p { p.0 } }
+fn nested(d: &((Door, Door), Door)) -> (r: u32) gives(@(r === (d.0).1.v)) {
+    using d as ((_a, b), _c) { b }
+}
+fn mixed(d: &(Door, Door), e: &Door) -> (r: u32) gives(@(r === d.0.v)) {
+    using (d, e) as ((a, _b), _c) { a }
+}
+fn named(d: &(Door, Door)) -> u32 { using<k> d as (x, _y) { needs_pass<{k.0}>(x) } }
+// the key's parts, each named by the pattern
+fn parts(d: &(Door, Door)) -> u32 {
+    using<(j, k)> d as (x, y) { needs_pass<j>(x).wrapping_add(needs_pass<k>(y)) }
+}
+fn early(d: &(Door, Door)) -> u32 {
+    using d as (x, y) { if x == 1u32 { return y; } x }
+}
+fn both(d: &Door, g: &mut Gate) -> u32 { using (d, g) as (x, y) { x.wrapping_add(y) } }
+
+fn main() -> u32 {
+    let d = (Door { v: 1u32 }, Door { v: 4u32 });
+    let e = ((Door { v: 1u32 }, Door { v: 9u32 }), Door { v: 2u32 });
+    let a = second(&d).wrapping_add(whole(&d)).wrapping_add(nested(&e));  // 4 + 1 + 9
+    let b = mixed(&d, &e.1).wrapping_add(named(&d)).wrapping_add(early(&d)); // 1 + 1 + 4
+    let mut g = Gate { v: 6u32, left: 0u32 };
+    let c = both(&d.1, &mut g).wrapping_add(both(&d.0, &mut g));          // 10 + 7
+    // of a value whose parts are known where it is entered
+    let f = using (d.0, d.1) as (x, y) { x.wrapping_add(y).wrapping_sub(2u32) }; // 3
+    let h = parts(&d).wrapping_sub(5u32);                                 // 0
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(f).wrapping_add(g.left).wrapping_add(h)
+}
