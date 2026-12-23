@@ -74,13 +74,9 @@ use foundation::typed::{
     same_refl,
     same_eq,
     same_other,
-    cell_at_blk,
-    cell_at_off,
-    cell_at_cell,
     store,
     stored,
     store_of,
-    neighbors,
     misses_block,
     store_hits,
     take_stored,
@@ -111,7 +107,7 @@ use foundation::corp::{
     takes,
     takes_of,
 };
-use foundation::marker::{TypeId, typeid, id_eq, id_eq_sound};
+use foundation::marker::{typeid, id_eq, id_eq_sound};
 
 // ---------------------------------------------------------------------
 // The Heap Corp (`heap.grant`)

@@ -9,7 +9,7 @@
 // System reserves and returns storage through the Heap protocol.
 // Global is an ambient entry (`fn.contract.ambient`).
 
-use foundation::logical::{Nat, Snap};
+use foundation::logical::Nat;
 use foundation::mem::{Loc, aligned};
 use foundation::corp::Fresh;
 use foundation::perm::Fungible;

@@ -4,7 +4,7 @@
 // them beside the roots, which stay in `std`.
 
 use foundation::marker::{Copy, Logical, Phantom};
-use foundation::logical::{Nat, Snap};
+use foundation::logical::Nat;
 
 #[attr(Lang { item: "fungible" })]
 pub trait Fungible {

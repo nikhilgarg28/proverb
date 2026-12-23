@@ -18,7 +18,6 @@ impl<a: Loc, n: Nat> Raw<a, n> {
         needs(@(self.ticket.direct()))
         gives(@(p.loc() === a), @(al === self.bytes.align() && from === self.ticket.issuer()))
     {
-        let r0 = snap!(self);
         let Raw { ptr, at, bytes, ticket, paired } = self;
         let (al, from, f) = Heap::release(bytes, ticket);
         (al, from, ptr, f)

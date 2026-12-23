@@ -1979,7 +1979,6 @@ logic fn run_hit<T: ?Discard>(
     (run_of<T>(a, slots).cell)(l)
         === CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)
 ) {
-    let k = minus(l.cell(), a.cell());
     let at: @(l === a.step(layout_size<T>(), minus(l.cell(), a.cell()))) =
         in_run_at(l, a, layout_size<T>(), len(slots), within);
     let bound: @(minus(l.cell(), a.cell()) < len(slots)) =
@@ -2600,7 +2599,7 @@ logic fn born_is(a: Loc, n: Nat, al: Nat, start: @(a.addr().off === 0)) -> @(
 
 logic fn start_addr(a: Addr) -> @(a.off === 0 ==> a === Addr { blk: a.blk, off: 0 }) {
     match a {
-        Addr { blk, off } => |h: @(off === 0)| {
+        Addr { blk: _blk, off } => |h: @(off === 0)| {
             let zero: @(off === 0) = h;
             rewrite off => 0 by zero;
             _
@@ -2807,7 +2806,7 @@ fn nothing(origin: AllocId, align: usize) -> (
 fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     needs(@(n === 0), @(ticket.align() === b.align()))
 {
-    let (al, from, f) = give_back(b, ticket);
+    let (_al, _from, f) = give_back(b, ticket);
     corp::forget_empty(f)
 }
 
@@ -6796,7 +6795,7 @@ logic fn hbooks_drop(v: View, x: HeapStake, y: HeapStake, h: @(hbooks(v, hjoin(x
     };
     let root: @(rooted(v, v, x.cell)) = {
         rewrite rooted(v, v, x.cell) => unfold!(rooted(v, v, x.cell));
-        |l: Loc| |z: Nat| |_u| |h| h
+        |_l: Loc| |_z: Nat| |_u| |h| h
     };
     let keep: @(kept(v, x.cell, hjoin(x, y).byte, x.byte)) = {
         rewrite kept(v, x.cell, hjoin(x, y).byte, x.byte)
@@ -7554,8 +7553,6 @@ logic fn hborn_ok(
     h: @(hbooks(v, x)),
     f: @((v.blocks)(i) === Option::None),
 ) -> @(hbooks(put_fresh(v, i, n, al), hjoin(x, hborn(i, n, al)))) {
-    let w = put_fresh(v, i, n, al);
-    let y = hjoin(x, hborn(i, n, al));
     let cells: @(hjoin(x, hborn(i, n, al)).cell === x.cell) =
         quiet(x, hborn(i, n, al), |l: Loc| hborn_cell(i, n, al, l));
     let old: @(inside(v, x.cell)) = books_inside(v, x, h);
@@ -7563,7 +7560,7 @@ logic fn hborn_ok(
         rewrite fewer(v, x.cell, put_fresh(v, i, n, al), x.cell)
             => unfold!(fewer(v, x.cell, put_fresh(v, i, n, al), x.cell));
         rewrite put_fresh(v, i, n, al).recs => v.recs by put_fresh_recs(v, i, n, al);
-        |l: Loc| |z: Nat| |u| u
+        |_l: Loc| |_z: Nat| |u| u
     };
     let root: @(rooted(v, put_fresh(v, i, n, al), x.cell)) = {
         rewrite rooted(v, put_fresh(v, i, n, al), x.cell)
@@ -7935,7 +7932,7 @@ logic fn hretire_ok(
     let keep: @(kept(drop_block(v, i), x.cell, x.byte, x.byte)) = {
         rewrite kept(drop_block(v, i), x.cell, x.byte, x.byte)
             => unfold!(kept(drop_block(v, i), x.cell, x.byte, x.byte));
-        |l: Loc| |z: Nat| |b: Addr| |_u| |_c| |ok| ok
+        |_l: Loc| |_z: Nat| |_b: Addr| |_u| |_c| |ok| ok
     };
     books_of(
         drop_block(v, i),
@@ -8286,7 +8283,6 @@ logic fn fill_block(
 ) {
     let some: @(1 <= typed::span(n)) = span_pos(n);
     let more: Nat = typed::span(n) - 1;
-    let last = Addr { blk: a.blk, off: a.off + more };
     let o: @(typed::covers(a, n, Addr { blk: a.blk, off: a.off + more }) === true) =
         typed::covers_of(a, n, Addr { blk: a.blk, off: a.off + more }, _, _, _);
     let k: @(
@@ -9098,7 +9094,6 @@ logic fn run_fits(
     l: Loc,
     i: @(in_run(l, a, sz, cnt) === true),
 ) -> @(fits_in((v.blocks)(l.addr().blk), l.addr().off, sz, alt)) {
-    let k = minus(l.cell(), a.cell());
     let at: @(
         l.addr() === Addr { blk: a.addr().blk, off: a.addr().off + minus(l.cell(), a.cell()) * sz }
     ) =
@@ -10538,13 +10533,13 @@ logic fn swap_books(
     let root: @(rooted(v, w, y.cell)) = {
         rewrite rooted(v, w, y.cell) => unfold!(rooted(v, w, y.cell));
         rewrite w.blocks => v.blocks by eb;
-        |l: Loc| |z: Nat| |_u| |on| on
+        |_l: Loc| |_z: Nat| |_u| |on| on
     };
     let keep: @(kept(w, y.cell, x.byte, y.byte)) = {
         rewrite kept(w, y.cell, x.byte, y.byte) => unfold!(kept(w, y.cell, x.byte, y.byte));
         rewrite x.byte => rest.byte by bx;
         rewrite y.byte => rest.byte by by;
-        |l: Loc| |z: Nat| |b: Addr| |_u| |_o| |ok| ok
+        |_l: Loc| |_z: Nat| |_b: Addr| |_u| |_o| |ok| ok
     };
     books_of(
         w,
@@ -11757,7 +11752,7 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
     let r0 = snap!(raw);
     let named: @(Receipt::issuer(r0.ticket) === System::id()) = _;
     let Raw { ptr, at: base, bytes, ticket, paired } = raw;
-    let (al, from, f) = give_back(bytes, ticket);
+    let (_al, from, f) = give_back(bytes, ticket);
     let issued: @(from === Receipt::issuer(r0.ticket)) = _;
     return_system(ptr, f) # (_, trans(issued, named), base)
 }
