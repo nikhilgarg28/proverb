@@ -422,7 +422,10 @@ def reexportSites (w : World) : Array (Nat × List String × String) := Id.run d
           out := out.push (wf.module, segs, (u.alias.map f.text).getD last)
       | some es =>
         for (t, a) in es do
-          out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
+          if f.kind t == "SelfLower" then
+            if let some last := segs.getLast? then
+              out := out.push (wf.module, segs, (a.map f.text).getD last)
+          else out := out.push (wf.module, segs ++ [f.text t], (a.getD t) |> f.text)
   return out
 
 /-- Settle the re-exports in rounds: a target may itself be re-exported. -/
@@ -1899,9 +1902,10 @@ def imports : M Unit := do
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
     | some es =>
-      -- each entry, `name [as alias]`
+      -- each entry, `name [as alias]`; `self` is the module itself
       for (t, a) in es do
-        for d in (← importTargets mod t) do bring (a.getD t) d
+        if f.kind t == "SelfLower" then bring (a.getD segs.back!) (.module mod)
+        else for d in (← importTargets mod t) do bring (a.getD t) d
 
 /-- A module loaded from its module roots imports for all its files: a
 file there sees the imports its module's other files write (`mod.use`),

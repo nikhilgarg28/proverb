@@ -606,6 +606,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .brk l => pure (.brk l)
   | .cont l => pure (.cont l)
   | .ret o => do pure (.ret (← operand P fr o).1)
+  | .unreachable => stuck "a statement with a proof of False ran"
   | .abort => throw .abort
   | .endE _ => pure .normal
   | .free ptr => do

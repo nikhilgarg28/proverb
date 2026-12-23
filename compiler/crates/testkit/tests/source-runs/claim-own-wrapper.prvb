@@ -96,7 +96,7 @@ impl<T: ?Discard> Value<T> {
     logic fn reads(self: Snap<Self>, a: Loc, now: Snap<T>, at: @(self.now === now)) -> @(
         may_read<T, HeapStake, Heap, Loc, Value<T>>(self, a, a, now)
     ) {
-        let ok: @(reads<Heap, Snap<T>>(Self::stake(self, a), a, now, copyable<T>())) = {
+        let ok: @(reads<Heap, T>(Self::stake(self, a), a, now, copyable<T>())) = {
             rewrite Self::stake(self, a)
                 => cell_of<T>(a, filled<T>(now))
                 by Self::stake_is(self, a, now, at);
@@ -114,7 +114,7 @@ impl<T: ?Discard> Value<T> {
         next: Snap<Self>,
         to: @(next.now === v),
     ) -> @(
-        writes<Heap, Snap<T>>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a))
+        writes<Heap, T>(Self::stake(self, a), a, old, v, copyable<T>(), Self::stake(next, a))
     ) {
         rewrite Self::stake(self, a)
             => cell_of<T>(a, filled<T>(old))

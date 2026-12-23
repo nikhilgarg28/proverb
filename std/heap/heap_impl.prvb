@@ -231,9 +231,7 @@ logic fn take_cell_ok<T: ?Discard>(
     slot: Snap<Slot<T>>,
     old: Snap<T>,
     at: @(slot === Slot::Init(old)),
-) -> @(
-    takes<Heap, Snap<T>>(cell_of<T>(a, slot), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit))
-) {
+) -> @(takes<Heap, T>(cell_of<T>(a, slot), a, old, copyable<T>(), cell_of<T>(a, Slot::Uninit))) {
     let full: @(
         cell_of<T>(a, slot)
             === one_cell(
@@ -265,7 +263,7 @@ logic fn take_cell_ok<T: ?Discard>(
     rewrite cell_of<T>(a, Slot::Uninit)
         => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))
         by empty;
-    Heap::cell_takes<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, old, copyable<T>())
+    Heap::cell_takes<T>(a, layout_size<T>(), layout_align<T>(), _, _, old, copyable<T>())
 }
 
 logic fn store_cell_ok<T: ?Discard>(
@@ -273,9 +271,7 @@ logic fn store_cell_ok<T: ?Discard>(
     slot: Snap<Slot<T>>,
     v: Snap<T>,
     at: @(slot === Slot::Init(v)),
-) -> @(
-    stores<Heap, Snap<T>>(cell_of<T>(a, Slot::Uninit), a, v, copyable<T>(), cell_of<T>(a, slot))
-) {
+) -> @(stores<Heap, T>(cell_of<T>(a, Slot::Uninit), a, v, copyable<T>(), cell_of<T>(a, slot))) {
     let full: @(
         cell_of<T>(a, slot)
             === one_cell(
@@ -307,7 +303,7 @@ logic fn store_cell_ok<T: ?Discard>(
     rewrite cell_of<T>(a, Slot::Uninit)
         => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))
         by empty;
-    Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>())
+    Heap::cell_stores<T>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>())
 }
 
 // Empty cells have no payload type in the books. A whole cell can
@@ -322,7 +318,7 @@ logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
     size: @(layout_size<T>() === layout_size<U>()),
     align: @(layout_align<T>() === layout_align<U>()),
 ) -> @(
-    corp::replaces<Heap, Snap<T>, Snap<U>>(
+    corp::replaces<Heap, T, U>(
         cell_of<T>(a, slot),
         a,
         old,
@@ -352,7 +348,7 @@ logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
         _
     };
     let install: @(
-        stores<Heap, Snap<U>>(
+        stores<Heap, U>(
             cell_of<T>(a, Slot::Uninit),
             a,
             v,
@@ -363,7 +359,7 @@ logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
         rewrite cell_of<T>(a, Slot::Uninit) => cell_of<U>(a, Slot::Uninit) by clear;
         store_cell_ok<U>(a, filled<U>(v), v, filled_is<U>(v))
     };
-    corp::replaces_from_take_store<Heap, Snap<T>, Snap<U>>(
+    corp::replaces_from_take_store<Heap, T, U>(
         cell_of<T>(a, slot),
         a,
         old,
@@ -378,13 +374,13 @@ logic fn replace_cell_ok<T: ?Discard, U: ?Discard>(
 }
 
 logic fn cell_reads<T: ?Discard>(a: Loc, v: Snap<T>) -> @(
-    corp::reads<Heap, Snap<T>>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>())
+    corp::reads<Heap, T>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>())
 ) {
     portion_reads<T>(a, filled<T>(v), FULL, Side { first: true }, v, filled_is<T>(v))
 }
 
 logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
-    corp::writes<Heap, Snap<T>>(
+    corp::writes<Heap, T>(
         cell_of<T>(a, filled<T>(old)),
         a,
         old,
@@ -393,7 +389,7 @@ logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
         cell_of<T>(a, filled<T>(v)),
     )
 ) {
-    corp::same_type_write<Heap, Snap<T>>(
+    corp::same_type_write<Heap, T>(
         cell_of<T>(a, filled<T>(old)),
         a,
         old,
@@ -426,7 +422,7 @@ logic fn slot_writes<T: ?Discard>(
         old,
         |v: Snap<T>| cell_filled<T>(c, v),
         |v: Snap<T>| Cell::refl(cell_filled<T>(c, v), (a, FULL)),
-        |v: Snap<T>| corp::same_type_write<Heap, Snap<T>>(
+        |v: Snap<T>| corp::same_type_write<Heap, T>(
             cell_of<T>(a, c.slot),
             a,
             old,
@@ -768,7 +764,7 @@ fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
             )
     ) = _;
     let ok: @(
-        stores<Heap, Snap<T>>(
+        stores<Heap, T>(
             cell_of<T>(a, slot),
             p.loc(),
             v,
@@ -777,15 +773,7 @@ fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
         )
     ) = {
         let c =
-            Heap::cell_stores<Snap<T>>(
-                a,
-                layout_size<T>(),
-                layout_align<T>(),
-                _,
-                _,
-                v,
-                copyable<T>(),
-            );
+            Heap::cell_stores<T>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>());
         rewrite p.loc() => a;
         rewrite cell_of<T>(a, slot)
             => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))
@@ -859,24 +847,9 @@ fn take<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>) -> (x: T, h: Grant
             === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))
     ) = _;
     let ok: @(
-        takes<Heap, Snap<T>>(
-            cell_of<T>(a, slot),
-            p.loc(),
-            v,
-            copyable<T>(),
-            cell_of<T>(a, Slot::Uninit),
-        )
+        takes<Heap, T>(cell_of<T>(a, slot), p.loc(), v, copyable<T>(), cell_of<T>(a, Slot::Uninit))
     ) = {
-        let c =
-            Heap::cell_takes<Snap<T>>(
-                a,
-                layout_size<T>(),
-                layout_align<T>(),
-                _,
-                _,
-                v,
-                copyable<T>(),
-            );
+        let c = Heap::cell_takes<T>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>());
         rewrite p.loc() => a;
         rewrite cell_of<T>(a, slot)
             => one_cell(
@@ -2155,7 +2128,7 @@ logic fn focus_store<T: ?Discard>(
     v: Snap<T>,
     right: List<Snap<Slot<T>>>,
 ) -> @(
-    corp::writes<Heap, Snap<T>>(
+    corp::writes<Heap, T>(
         run_of<T>(a, append(left, List::Cons(filled<T>(old), right))),
         a.elem<T>(len(left)),
         old,
@@ -2181,7 +2154,7 @@ logic fn focus_store<T: ?Discard>(
     let x = cell_of<T>(b, filled<T>(old));
     let y = cell_of<T>(b, filled<T>(v));
     let clear = cell_of<T>(b, Slot::Uninit);
-    corp::writes_from_take_store<Heap, Snap<T>>(
+    corp::writes_from_take_store<Heap, T>(
         <HeapStake as Charter>::join(x, frame),
         b,
         old,
@@ -2189,7 +2162,7 @@ logic fn focus_store<T: ?Discard>(
         copyable<T>(),
         <HeapStake as Charter>::join(clear, frame),
         <HeapStake as Charter>::join(y, frame),
-        corp::takes_frame<Heap, Snap<T>>(
+        corp::takes_frame<Heap, T>(
             x,
             b,
             old,
@@ -2198,7 +2171,7 @@ logic fn focus_store<T: ?Discard>(
             frame,
             take_cell_ok<T>(b, filled<T>(old), old, filled_is<T>(old)),
         ),
-        corp::stores_frame<Heap, Snap<T>>(
+        corp::stores_frame<Heap, T>(
             clear,
             b,
             v,
@@ -2245,7 +2218,7 @@ logic fn run_writes<T: ?Discard>(
     bound: @(i < len(slots)),
     at: @(get(slots, i) # (bound) === filled<T>(old)),
 ) -> @(
-    corp::writes<Heap, Snap<T>>(
+    corp::writes<Heap, T>(
         run_of<T>(a, slots),
         a.elem<T>(i),
         old,
@@ -2284,7 +2257,7 @@ logic fn run_reads<T: ?Discard>(
     v: Snap<T>,
     bound: @(i < len(slots)),
     at: @(get(slots, i) # (bound) === filled<T>(v)),
-) -> @(corp::reads<Heap, Snap<T>>(run_of<T>(a, slots), a.elem<T>(i), v, copyable<T>())) {
+) -> @(corp::reads<Heap, T>(run_of<T>(a, slots), a.elem<T>(i), v, copyable<T>())) {
     let sides = logical::repeat(len(slots), Side { first: true });
     let spec = logical::repeat_spec(len(slots), Side { first: true });
     let size: @(len(sides) === len(slots)) = _;
@@ -4320,9 +4293,7 @@ logic fn part_reads<T: ?Discard>(
     bound: @(i < len(slots)),
     at: @(get(slots, i) # (bound) === filled<T>(v)),
     right: @(i < len(sides)),
-) -> @(
-    corp::reads<Heap, Snap<T>>(run_part<T>(a, slots, sides, f), a.elem<T>(i), v, copyable<T>())
-) {
+) -> @(corp::reads<Heap, T>(run_part<T>(a, slots, sides, f), a.elem<T>(i), v, copyable<T>())) {
     let side = get(sides, i) # (right);
     let b = a.elem<T>(i);
     let x = portion<T>(b, filled<T>(v), f, side);
@@ -4330,7 +4301,7 @@ logic fn part_reads<T: ?Discard>(
     rewrite run_part<T>(a, slots, sides, f)
         => <HeapStake as Charter>::join(x, frame)
         by marked_focus<T>(a, slots, sides, f, i, filled<T>(v), side, bound, right, at, _);
-    corp::reads_frame<Heap, Snap<T>>(
+    corp::reads_frame<Heap, T>(
         x,
         b,
         v,
@@ -10552,7 +10523,7 @@ logic fn fits_own(
 }
 
 // Expose the same guard to the typed machine and its extent to Ptr::add.
-logic fn typed_fit<T: Logical + Copy>(
+logic fn typed_fit<T: ?Discard>(
     m: Mem,
     a: Loc,
     sz: Nat,
@@ -10657,12 +10628,12 @@ impl Heap {
 
     // After a store into an empty cell, the books hold with the cell's
     // stake holding the stored value.
-    logic fn cell_store_post<T: Logical + Copy>(
+    logic fn cell_store_post<T: ?Discard>(
         m: Mem,
         a: Loc,
         sz: Nat,
         al: Nat,
-        v: T,
+        v: Snap<T>,
         cp: bool,
         rest: HeapStake,
         width: @(sz === layout_size<T>()),
@@ -10756,13 +10727,13 @@ impl Heap {
     // One step of a store into an empty cell: in a memory whose books hold
     // with the empty cell's stake, the store is the Heap's, does not fault,
     // and leaves books that hold with the full cell's stake.
-    logic fn cell_store_step<T: Logical + Copy>(
+    logic fn cell_store_step<T: ?Discard>(
         a: Loc,
         sz: Nat,
         al: Nat,
         width: @(sz === layout_size<T>()),
         align: @(al === layout_align<T>()),
-        v: T,
+        v: Snap<T>,
         cp: bool,
         m: Mem,
         rest: HeapStake,
@@ -10859,13 +10830,13 @@ impl Heap {
     }
 
     // The Heap lets a store into an empty cell fill it.
-    logic fn cell_stores<T: Logical + Copy>(
+    logic fn cell_stores<T: ?Discard>(
         a: Loc,
         sz: Nat,
         al: Nat,
         width: @(sz === layout_size<T>()),
         align: @(al === layout_align<T>()),
-        v: T,
+        v: Snap<T>,
         cp: bool,
     ) -> @(
         stores<Heap, T>(
@@ -10899,13 +10870,13 @@ impl Heap {
 
 impl Heap {
     // One step of a take from a full cell.
-    logic fn cell_take_step<T: Logical + Copy>(
+    logic fn cell_take_step<T: ?Discard>(
         a: Loc,
         sz: Nat,
         al: Nat,
         width: @(sz === layout_size<T>()),
         align: @(al === layout_align<T>()),
-        v: T,
+        v: Snap<T>,
         cp: bool,
         m: Mem,
         rest: HeapStake,
@@ -11069,13 +11040,13 @@ impl Heap {
     }
 
     // The Heap lets a take empty a full cell, giving its value.
-    logic fn cell_takes<T: Logical + Copy>(
+    logic fn cell_takes<T: ?Discard>(
         a: Loc,
         sz: Nat,
         al: Nat,
         width: @(sz === layout_size<T>()),
         align: @(al === layout_align<T>()),
-        v: T,
+        v: Snap<T>,
         cp: bool,
     ) -> @(
         takes<Heap, T>(
@@ -12269,13 +12240,13 @@ logic fn one_cell_join(
 
 // Read from the observation justified by this side, even if the frame
 // contains the other side. The read does not change any records.
-logic fn observed_read<T: Logical + Copy>(
+logic fn observed_read<T: ?Discard>(
     a: Loc,
     sz: Nat,
     al: Nat,
     width: @(sz === layout_size<T>()),
     align: @(al === layout_align<T>()),
-    v: T,
+    v: Snap<T>,
     cp: bool,
     p: CellSides,
     see: @(
@@ -12396,7 +12367,7 @@ logic fn portion_reads<T: ?Discard>(
     side: Side,
     old: Snap<T>,
     at: @(s === Slot::Init(old)),
-) -> @(corp::reads<Heap, Snap<T>>(portion<T>(a, s, f, side), a, old, copyable<T>())) {
+) -> @(corp::reads<Heap, T>(portion<T>(a, s, f, side), a, old, copyable<T>())) {
     let sz = layout_size<T>();
     let al = layout_align<T>();
     let r = Option::Some(rec_of(old, copyable<T>()));
@@ -12406,7 +12377,7 @@ logic fn portion_reads<T: ?Discard>(
         _
     };
     rewrite portion<T>(a, s, f, side) => one_cell(a, p) by eq;
-    observed_read<Snap<T>>(
+    observed_read<T>(
         a,
         sz,
         al,

@@ -516,3 +516,47 @@ fn shared_memory_uses_the_pointee_parameter_even_with_another_type_first() {
         erase_with(&checked, target, policy, 1).unwrap();
     }
 }
+
+/// Core accepts a struct that holds itself at larger arguments behind a
+/// pointer. Each step of this one doubles its argument, so a limit on how
+/// deep a type nests would be reached only after 2^64 types.
+#[test]
+fn a_struct_that_holds_itself_at_larger_arguments_is_refused() {
+    let mut st = c::new_store();
+    let mut p = corpus_program(
+        &mut st,
+        "trait-members-a-value-of-a-struct-that-holds-itself-through-a-pointer.accept.json",
+    );
+    let tree = |args| c::Ty::Named {
+        name: "Tree".into(),
+        args,
+        indices: vec![],
+    };
+    let of = |p: &c::Program, name: &str| p.structs.iter().position(|d| d.name == name).unwrap();
+    let parameter = p.structs[of(&p, "Held")].type_params[0].clone();
+    let t = c::Ty::Param {
+        name: parameter.name.clone(),
+    };
+    let at = of(&p, "Tree");
+    let decl = &mut p.structs[at];
+    decl.type_params = vec![parameter];
+    for (_, field) in &mut decl.fields {
+        if let c::Ty::Named { args, .. } = field {
+            *args = vec![tree(vec![c::Ty::tuple(vec![t.clone(), t.clone()])])];
+        }
+    }
+    let (_, main) = p.fns.iter_mut().find(|(name, _)| name == "main").unwrap();
+    main.params[0].1.1 = tree(vec![c::Ty::Bool]);
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    for policy in [
+        Specialization::AlwaysShare,
+        Specialization::AlwaysSpecialize,
+    ] {
+        let target = proverb_target::Target::LITTLE_64;
+        let error = erase_with(&checked, target, policy, 1).unwrap_err();
+        assert_eq!(
+            error.message,
+            "Held is used at ever larger types, so it cannot be compiled once per type"
+        );
+    }
+}

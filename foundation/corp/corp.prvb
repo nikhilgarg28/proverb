@@ -529,10 +529,10 @@ impl<S: Charter, K: Corp<Stake = S>, x: S> Holding<S, K, x> {
 // memory its books accept with `x` and any rest, `a` is in one of its
 // blocks, the store does not fault, and what it leaves the books accept
 // with `y` and the same rest. The store touches no other Corp's view.
-pub logic fn stores<K: Corp, T: Logical + Copy>(
+pub logic fn stores<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
@@ -553,10 +553,10 @@ pub logic fn stores<K: Corp, T: Logical + Copy>(
 // value taken is `v`: in every memory its books accept with `x` and any
 // rest, `a` is in one of its blocks, the take does not fault, it gives
 // `v`, and what it leaves the books accept with `y` and the same rest.
-pub logic fn takes<K: Corp, T: Logical + Copy>(
+pub logic fn takes<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
@@ -576,10 +576,10 @@ pub logic fn takes<K: Corp, T: Logical + Copy>(
 // A borrowed observation checks liveness and the exact record. The last
 // argument of take is its logical post-state. No authority to exchange x
 // for a claim on an empty cell follows from reads.
-pub logic fn reads<K: Corp, T: Logical + Copy>(
+pub logic fn reads<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
 ) -> Prop {
     forall |m: Mem|
@@ -594,11 +594,11 @@ pub logic fn reads<K: Corp, T: Logical + Copy>(
 // The old snapshot is the one selected by the place's load law. A
 // replacement returns the old value and installs the new value. The
 // intermediate empty cell need not be a state in the Corp's books.
-pub logic fn writes<K: Corp, T: Logical + Copy>(
+pub logic fn writes<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: T,
+    old: Snap<T>,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
 ) -> Prop {
@@ -623,10 +623,10 @@ pub logic fn writes<K: Corp, T: Logical + Copy>(
 }
 
 // Direct introductions for Corps whose permissions cannot be taken apart.
-pub logic fn reads_of<K: Corp, T: Logical + Copy>(
+pub logic fn reads_of<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     h: @(
         forall |m: Mem|
@@ -641,11 +641,11 @@ pub logic fn reads_of<K: Corp, T: Logical + Copy>(
     h
 }
 
-pub logic fn writes_of<K: Corp, T: Logical + Copy>(
+pub logic fn writes_of<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: T,
+    old: Snap<T>,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     h: @(
@@ -672,10 +672,10 @@ pub logic fn writes_of<K: Corp, T: Logical + Copy>(
     h
 }
 
-pub logic fn reads_from_take<K: Corp, T: Logical + Copy>(
+pub logic fn reads_from_take<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     h: @(takes<K, T>(x, a, v, cp, y)),
@@ -714,11 +714,11 @@ pub logic fn reads_from_take<K: Corp, T: Logical + Copy>(
 // their copy flags are independent. This is only the permission law:
 // byte validity, layout and conservation of the value's own holdings
 // are separate obligations of a conversion. This law grants no cast.
-pub logic fn replaces<K: Corp, T: Logical + Copy, U: Logical + Copy>(
+pub logic fn replaces<K: Corp, T: ?Discard, U: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: U,
+    old: Snap<T>,
+    v: Snap<U>,
     before: bool,
     after: bool,
     y: <K as Corp>::Stake,
@@ -745,11 +745,11 @@ pub logic fn replaces<K: Corp, T: Logical + Copy, U: Logical + Copy>(
 
 // A Corp that can expose an empty state gets the stronger direct
 // replacement law by composing its existing take and store proofs.
-pub logic fn replaces_from_take_store<K: Corp, T: Logical + Copy, U: Logical + Copy>(
+pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: U,
+    old: Snap<T>,
+    v: Snap<U>,
     before: bool,
     after: bool,
     mid: <K as Corp>::Stake,
@@ -823,11 +823,11 @@ pub logic fn replaces_from_take_store<K: Corp, T: Logical + Copy, U: Logical + C
 }
 
 // Specializing to a single type recovers the ordinary mutable place law.
-pub logic fn same_type_write<K: Corp, T: Logical + Copy>(
+pub logic fn same_type_write<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: T,
+    old: Snap<T>,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     h: @(replaces<K, T, T>(x, a, old, v, cp, cp, y)),
@@ -838,11 +838,11 @@ pub logic fn same_type_write<K: Corp, T: Logical + Copy>(
 
 // A Corp that can expose an empty state gets the stronger direct
 // replacement law by composing its existing take and store proofs.
-pub logic fn writes_from_take_store<K: Corp, T: Logical + Copy>(
+pub logic fn writes_from_take_store<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    old: T,
-    v: T,
+    old: Snap<T>,
+    v: Snap<T>,
     cp: bool,
     mid: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
@@ -862,10 +862,10 @@ pub logic fn writes_from_take_store<K: Corp, T: Logical + Copy>(
 
 // A frame is held unchanged across an access. This lets a place in a
 // range use the law for one cell while retaining both neighbors.
-pub logic fn takes_frame<K: Corp, T: Logical + Copy>(
+pub logic fn takes_frame<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
@@ -964,10 +964,10 @@ pub logic fn takes_frame<K: Corp, T: Logical + Copy>(
     )
 }
 
-pub logic fn stores_frame<K: Corp, T: Logical + Copy>(
+pub logic fn stores_frame<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     frame: <K as Corp>::Stake,
@@ -1066,10 +1066,10 @@ pub logic fn stores_frame<K: Corp, T: Logical + Copy>(
 }
 
 // `stores` from its statement, for Corps outside this module.
-pub logic fn stores_of<K: Corp, T: Logical + Copy>(
+pub logic fn stores_of<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     h: @(
@@ -1090,10 +1090,10 @@ pub logic fn stores_of<K: Corp, T: Logical + Copy>(
 }
 
 // `takes` from its statement, for Corps outside this module.
-pub logic fn takes_of<K: Corp, T: Logical + Copy>(
+pub logic fn takes_of<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
     h: @(
@@ -1131,7 +1131,7 @@ pub fn store_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, y: S>(
     v: T,
     h: Holding<S, K, x>,
 ) -> Holding<S, K, y>
-    needs(@(stores<K, Snap<T>>(x, p.loc(), snap!(v), copyable<T>(), y)));
+    needs(@(stores<K, T>(x, p.loc(), snap!(v), copyable<T>(), y)));
 
 // The machine's `take` through a Corp's claim: the value in the
 // cell `p` points to moves out, it is `v`, and the claim's stake becomes
@@ -1141,7 +1141,7 @@ pub fn take_at<T: ?Discard, S: Charter, K: Corp<Stake = S>, x: S, v: Snap<T>, y:
     p: Ptr<T>,
     h: Holding<S, K, x>,
 ) -> (w: T, s: Holding<S, K, y>)
-    needs(@(takes<K, Snap<T>>(x, p.loc(), v, copyable<T>(), y)))
+    needs(@(takes<K, T>(x, p.loc(), v, copyable<T>(), y)))
     gives(@(snap!(w) === v));
 
 // Pointer arithmetic needs a live extent. It does not need an initialized
@@ -1320,10 +1320,10 @@ fn forget_empty<a: Loc, n: Nat, al: Nat, from: AllocId>(f: Fresh<a, n, al, from>
 
 // A read depends only on the observed claim. In particular an adjacent
 // run is allowed to contain rights to different sides of its cells.
-pub logic fn reads_frame<K: Corp, T: Logical + Copy>(
+pub logic fn reads_frame<K: Corp, T: ?Discard>(
     x: <K as Corp>::Stake,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     frame: <K as Corp>::Stake,
     ok: @(reads<K, T>(x, a, v, cp)),
@@ -1447,7 +1447,7 @@ pub logic fn may_write<
 >(x: Snap<G>, i: I, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
     forall |v: Snap<T>|
         G::holds(next(v), i)
-            && writes<K, Snap<T>>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
+            && writes<K, T>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
 }
 
 pub logic fn may_read<
@@ -1457,7 +1457,7 @@ pub logic fn may_read<
     I: Logical + Copy,
     G: ?Discard + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, v: Snap<T>) -> Prop {
-    reads<K, Snap<T>>(G::stake(x, i), a, v, copyable<T>())
+    reads<K, T>(G::stake(x, i), a, v, copyable<T>())
 }
 
 #[attr(Lang { item: "mem.via" })]
@@ -1522,7 +1522,7 @@ pub logic fn may_read_of<
     i: I,
     a: Loc,
     v: Snap<T>,
-    ok: @(reads<K, Snap<T>>(G::stake(x, i), a, v, copyable<T>())),
+    ok: @(reads<K, T>(G::stake(x, i), a, v, copyable<T>())),
 ) -> @(may_read<T, S, K, I, G>(x, i, a, v)) {
     ok
 }
@@ -1543,7 +1543,7 @@ pub logic fn may_write_of<
     good: @(forall |v: Snap<T>| G::holds(next(v), i)),
     ok: @(
         forall |v: Snap<T>|
-            writes<K, Snap<T>>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
+            writes<K, T>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
     ),
 ) -> @(may_write<T, S, K, I, G>(x, i, a, old, next)) {
     rewrite may_write<T, S, K, I, G>(x, i, a, old, next)

@@ -136,7 +136,8 @@ def useParts (f : SFile) (it : Nat) : UseParts := Id.run do
       for e in f.nodes l do
         if f.kind e != "UseTree" then continue
         let ts := f.children e
-        let names := ts.filter (fun t => f.kind t == "Ident")
+        -- `self` is the prefix the list follows (`mod.use`)
+        let names := ts.filter (fun t => f.kind t == "Ident" || f.kind t == "SelfLower")
         let as := ts.any (fun t => f.kind t == "As")
         match names[0]? with
         | some n => entries := entries.push (n, if as then names[1]? else none)

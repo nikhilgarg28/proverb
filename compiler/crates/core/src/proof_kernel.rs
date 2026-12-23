@@ -2102,16 +2102,50 @@ impl CheckedLogicEnv {
         }
     }
 
+    /// Whether this environment was made in `st` or a store it extends,
+    /// after exactly these inductive types and reserved names. A checker
+    /// can then start from its definitions ([`Self::revise`]).
+    pub(crate) fn declared_after<'a>(
+        &self,
+        st: &Store,
+        inductives: impl Iterator<Item = &'a Inductive>,
+        reserved: impl Iterator<Item = &'a String>,
+    ) -> bool {
+        let made_in = self.kernel.lineage.iter().map(|l| l.serial);
+        let here = st.lineage();
+        here.iter()
+            .map(|l| l.serial)
+            .take(self.kernel.lineage.len())
+            .eq(made_in)
+            && self.inductives.iter().eq(inductives)
+            && self.reserved.iter().eq(reserved)
+    }
+
+    /// How many leading definitions include every one that was taken as
+    /// checked ([`Self::admit_checked`]), not checked here.
+    pub(crate) fn assumed(&self) -> usize {
+        self.definitions
+            .iter()
+            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
+            .map_or(0, |last| last + 1)
+    }
+
     /// Recheck the suffix in declaration order. The caller has established
     /// the exact prefix and store lineage. Through opaque value edits the
     /// visible prefix remains equal, so an unchanged row keeps its checked
     /// terms. Never expose a later declaration while checking an edit.
+    ///
+    /// `None` where an inductive type was admitted after a definition that
+    /// has changed: the type may be admitted no more, and it must not be
+    /// seen by the definitions before it.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn revise<'a>(
         &self,
         st: &mut Store,
         mut prefix: usize,
         suffix: impl Iterator<Item = &'a Definition>,
-    ) -> std::result::Result<(Self, AdmissionReuse), (&'a str, String, Option<FailedBinding>)> {
+    ) -> Option<std::result::Result<(Self, AdmissionReuse), (&'a str, String, Option<FailedBinding>)>>
+    {
         let mut suffix = suffix.peekable();
         while let Some(old) = self.definitions.get(prefix) {
             if suffix.next_if(|d| *d == old.as_ref()).is_none() {
@@ -2119,6 +2153,20 @@ impl CheckedLogicEnv {
             }
             prefix += 1;
         }
+        if !in_admission_order(&self.inductives, prefix) {
+            return None;
+        }
+        Some(self.revise_after(st, prefix, suffix))
+    }
+
+    /// [`Self::revise`] once `prefix` holds every definition the inductive
+    /// types were admitted after.
+    fn revise_after<'a>(
+        &self,
+        st: &mut Store,
+        prefix: usize,
+        mut suffix: std::iter::Peekable<impl Iterator<Item = &'a Definition>>,
+    ) -> std::result::Result<(Self, AdmissionReuse), (&'a str, String, Option<FailedBinding>)> {
         let mut next = self.fork_prefix(prefix);
         if suffix.peek().is_none() {
             let exact = prefix == self.definitions.len();
@@ -2202,10 +2250,12 @@ impl CheckedLogicEnv {
             telescope: Context::default(),
         }
     }
-    /// Admit one more inductive type (RFC 0031) after what is admitted. An
-    /// error leaves the environment not to be used again.
-    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+    /// Admit one more inductive type (RFC 0031) after what is admitted,
+    /// which its `after` then says. An error leaves the environment not to
+    /// be used again.
+    pub fn admit_inductive(&mut self, mut inductive: Inductive) -> Result<()> {
         self.own();
+        inductive.after = Some(self.definitions.len() as u32);
         self.kernel.admit_inductive(&inductive)?;
         Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
@@ -2251,8 +2301,7 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
-    /// may use this to construct candidates; later core admission remains
-    /// independent of any judgement retained by the elaborator.
+    /// may use this to construct candidates.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;

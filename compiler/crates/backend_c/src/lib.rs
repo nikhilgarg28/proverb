@@ -1075,25 +1075,13 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
 
 /// The C compiler lays out the program's types; a shared generic body
 /// computes offsets by the backends' layout rule
-/// (`proverb_codegen::native_layout`). Every type whose size or alignment
-/// the program names is checked to agree, where the C is compiled.
+/// (`proverb_codegen::native_layout`), and proofs know every type's size by
+/// it (`mach.value.size`). A proof leaves no trace here, so every type of the
+/// program is checked to agree, where the C is compiled.
 fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
-    let mut named = vec![false; p.types.len()];
-    for f in &p.functions {
-        for s in &f.statements {
-            s.for_each_operand(|o| {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
-                    named[t.0] = true;
-                }
-            });
-        }
-    }
-    if !named.contains(&true) {
-        return Ok(());
-    }
     let layouts = proverb_codegen::native_layout::layouts(p)?;
     for (i, l) in layouts.iter().enumerate() {
-        if named[i] && !p.zero_sized(TypeId(i)) {
+        if !p.zero_sized(TypeId(i)) {
             let t = c_type(TypeId(i));
             writeln!(
                 out,

@@ -140,6 +140,24 @@ fn byte_forms_run_alike_on_every_backend() {
     }
 }
 
+/// Proofs know every type's size, and are gone here: a type whose size no
+/// function and no static names is checked against the C compiler too.
+#[test]
+fn c_checks_the_layout_of_a_type_whose_size_is_not_named() {
+    let mut p = program();
+    p.functions[0].statements = vec![Stmt::Return(Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: IntegerValue::Unsigned(0),
+    })];
+    p.functions[0].body = Some(StmtId(0));
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(
+        c.contains("sizeof(pv_t2) == 16 && _Alignof(pv_t2) == 8"),
+        "{c}"
+    );
+}
+
 /// A slot larger than the slot stack aborts on every backend.
 #[test]
 fn a_slot_past_the_slot_stack_aborts() {

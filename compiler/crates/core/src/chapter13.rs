@@ -1890,6 +1890,7 @@ mod functions;
 pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
+pub mod layout;
 pub mod lower;
 pub mod mentions;
 pub mod print;

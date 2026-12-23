@@ -313,6 +313,7 @@ inductive IStmt where
   | brk (l : Nat)
   | cont (l : Nat)
   | ret (o : IOperand)
+  | unreachable
   | abort
   | endE (l : Nat)
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
@@ -981,6 +982,35 @@ partial def sharedComponents (ts : List RTy) : List RTy :=
     | .tuple (x :: xs) => sharedComponents (x :: xs)
     | t => [t]
 
+/-- The deepest type argument that a function or a declared type may take,
+and the most types one may be made of. A generic function that calls itself
+at ever larger types, or a struct that holds itself so, asks for instances
+without end. The type checker rejects both (`gen.recursion`), but Core does
+not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles a
+type and nests it only once more. -/
+def argumentDepth : Nat := 64
+def argumentSize : Nat := 65536
+
+/-- What is left of `size` after taking the types that `t` is made of, or
+nothing when `t` nests deeper than `depth` or is made of more. -/
+def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
+  | 0, _, _ | _, 0, _ => none
+  | d + 1, n + 1, t =>
+    let parts := match t with
+      | .ptr t | .array t _ | .slice t | .any _ _ t => [t]
+      | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts
+      | .fnPtr _ ps r | .externFn ps r => r :: ps
+      | _ => []
+    parts.foldlM (takeType d) n
+
+/-- Whether a type argument is over either limit. -/
+def tooLarge (args : List Kernel.Ty) : Bool :=
+  args.any fun t => (takeType argumentDepth argumentSize t).isNone
+
+/-- The error of a program that asks for instances at ever larger types. -/
+def everLarger (what : String) : String :=
+  s!"{what}, so it cannot be compiled once per type"
+
 mutual
 /-- The IR type of a runtime type; none for a logical one. -/
 partial def itype : RTy → RM (Option IType)
@@ -1031,8 +1061,10 @@ partial def itype : RTy → RM (Option IType)
       setStruct name fields
     pure (some (.struct name))
   | t@(.named n _) => do
-    let name := t.show
     let ty := t.toTy
+    if let .named _ args _ := ty then
+      if tooLarge args then throw (everLarger s!"{n} is used at ever larger types")
+    let name := t.show
     if P.structs.any (·.name == n) then
       if !((← get).structs.any (·.1 == name)) then
         modify fun r => { r with structs := r.structs ++ [(name, [])] }
@@ -3151,9 +3183,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let o := (← operand P o).getD .unit
     emit (.ret o)
   | .retPlaces ps _ => returnPlaces P ps
-  -- Unreachable (its proof of `False`): it runs as an abort would, which
-  -- no run reaches.
-  | .absurd _ => emit .abort
+  -- Unreachable (its proof of `False`).
+  | .absurd _ => emit .unreachable
   -- A logical trait value has no witness data at runtime. Its
   -- continuation may still contain ordinary computations.
   | .openAny p ty types _ body => do
@@ -3704,23 +3735,6 @@ end
 
 /-! ## Linking -/
 
-/-- How deeply a type nests: 1 for a type with no type in it. -/
-partial def tyDepth : Kernel.Ty → Nat
-  | .ptr t | .array t _ | .slice t | .any _ _ t => 1 + tyDepth t
-  | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => 1 + (ts.map tyDepth).foldl max 0
-  | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
-  | _ => 1
-
-/-- The deepest type argument an instance may take. A generic function that
-calls itself at ever larger types would ask for instances without end, so
-compiling it once per argument stops here. -/
-def instanceDepth : Nat := 64
-
-/-- The error of an instance whose function asks for instances at ever
-larger types. -/
-def unbounded (f : String) : String :=
-  s!"{f} is called at ever larger types, so it cannot be compiled once per type"
-
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
 cleanup. -/
@@ -3754,8 +3768,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
-        if c.types.any fun t => tyDepth t > instanceDepth then
-          throw (EraseError.of (unbounded inst.name))
+        if tooLarge c.types then
+          throw (EraseError.of (everLarger s!"{inst.name} is called at ever larger types"))
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t) in l.tables do
         let rt ← rty P t
@@ -3928,6 +3942,7 @@ partial def IStmt.json : IStmt → Json
   | .brk l => tagged "break" (toJson l)
   | .cont l => tagged "continue" (toJson l)
   | .ret o => tagged "return" o.json
+  | .unreachable => "unreachable"
   | .abort => "abort"
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])

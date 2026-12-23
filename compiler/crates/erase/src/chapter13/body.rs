@@ -1874,10 +1874,9 @@ impl Fx<'_, '_> {
                     self.return_places(ps, out)?;
                     return Ok(None);
                 }
-                // An absurd statement is unreachable (its proof of `False`):
-                // it runs as an abort would, which no run reaches.
+                // An absurd statement is unreachable (its proof of `False`).
                 c::Stmt::Absurd { .. } => {
-                    let id = self.emit(Stmt::Abort);
+                    let id = self.emit(Stmt::Unreachable);
                     out.push(id);
                     return Ok(None);
                 }

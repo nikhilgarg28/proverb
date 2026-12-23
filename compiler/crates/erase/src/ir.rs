@@ -129,6 +129,9 @@ pub struct Local {
     pub name: String,
     pub ty: TypeId,
 }
+/// How a parameter is passed. A borrowed place is exclusive for the whole
+/// call, as Core checked (`core.check.call`): no other argument overlaps it,
+/// unless both are `Shared`. A backend may rely on that.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode {
     Value,
@@ -450,6 +453,7 @@ pub enum Stmt {
     Break(usize),
     Continue(usize),
     Return(Operand),
+    /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
     End(LocalId),
