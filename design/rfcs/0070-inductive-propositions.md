@@ -405,7 +405,7 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 | Contracts, logic and proofs | Declared propositions, recursive ones included, become checkable; `p \|\| q` can be split by hand; `exists` gets its representation; recursive lemmas over proofs. Proof patterns gain `@ (h1, .., hn)`. |
 | Ownership and permissions | None. Proofs carry no permission. |
 | Erasure and runtime behavior | None: proofs and propositions erase. |
-| Modules, compilation and caching | A proposition is admitted once per declaration, before definitions, like a logical type. Std's are admitted when std is checked at compiler build. `Or` and `Exists` join the standard names of `mod.prelude`. Each match adds one equality per index to its motive; the build records the cost with `cargo xtask bench`. |
+| Modules, compilation and caching | A proposition is admitted once per declaration, after the logic fns its arms use (`Reachable` after `transition`). Std's are admitted when std is checked at compiler build. `Or` and `Exists` join the standard names of `mod.prelude`. Each match adds one equality per index to its motive; the build records the cost with `cargo xtask bench`. |
 | C interoperability | None. |
 | Diagnostics | P0239 extended to propositions (title and page). New P0288: wrong number of parts, with a help line naming both forms. P0312 for a non-structural recursive call on a proof, as for logical types; its page gains a section on termination, which RFC 0031 also uses. P0232 covers every value taken out of a match on a proof. |
 | Trust model and Lean model | No new trust: admission and recursors are kernel-checked; Lean's kernel is the reference. `choose` stays unbuilt. The Rust kernel gains indices, `Prop` as a target, and a recursor that only proves. `Or` adds nothing to it. |
@@ -435,6 +435,12 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 - **A special form for splitting `||`**, or letting the hole split it. A
   second construct for what `match` does, or search that doubles at each
   `||`. The owner chose the match.
+- **A short form for one arm**, `prop P(x: T) { cond }` with an arm named
+  `Default`. A `logic fn` returning `Prop` already says a condition with no
+  witness, and one returning `exists |x: T| ..` a condition with one. Only a
+  recursive proposition with one arm needs `prop`, and `let P::Arm @ h = p;`
+  already takes it apart. The short form would add a name the declaration
+  does not show, and look like a `logic fn` while being used differently.
 - **Parts named only through search** (keep `@ h` only): no syntax change,
   but no termination rule could point at the smaller proof, and the parts
   of a proof would be facts nobody can name.
