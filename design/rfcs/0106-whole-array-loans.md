@@ -207,11 +207,13 @@ named views, nor any Lean.
 | 5 | 707,417 B | 77,452 B |
 | 8 | 2,085,017 B | 109,217 B |
 
-- **Time.** A clean check of std took 14.4 s against 14.2 s today, the mean
-  of four runs each, which is within their spread. One program got slower:
-  16 searches of two arrays of `Option` and `Result` values took 25.6 s and
-  1.2 GB against 21.2 s and 0.8 GB, two runs each. The cause is not known
-  and has to be found before this is built for real.
+- **Time.** A clean check of std took as long as today: 17.8 s and 18.0 s
+  on average, two runs each. 16 searches of two arrays of `Option` and
+  `Result` values took 20.1 s and 0.7 GB against 21.8 s and 0.8 GB today.
+  The first version of the experiment took 27.7 s there. It wrote out the
+  proof that the slice's length fits `usize`, which repeated the array's
+  list, and Core inferred its type at every use. The proof has to go through
+  `Nat.le_of_eq'` and `Nat.le_trans`, which the prelude has.
 - **Tests.** The 41 tests of std's slices pass, also the one that ran out of
   memory with facts restated in elaboration.
 
