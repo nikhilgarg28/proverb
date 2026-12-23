@@ -602,6 +602,39 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    // `t * j` and `u * k` are the same value exactly when `t` is `u` and `j`
+    // is `k`, unless both are numerals (or `j` and `k` are zero).
+    let factors = [
+        ("x", b(0)),
+        ("y", b(1)),
+        ("x + 1", a(c("Nat.succ"), b(0))),
+        ("y + 1", a(c("Nat.succ"), b(1))),
+        ("x + 2", apps(c("Nat.add"), [b(0), n(2)])),
+        ("x * 2", apps(c("Nat.mul"), [b(0), n(2)])),
+        ("3", n(3)),
+        ("6", n(6)),
+    ];
+    for (i, (left, t)) in factors.iter().enumerate() {
+        for (j, (right, u)) in factors.iter().enumerate() {
+            for (m, l) in [(0u32, 0u32), (2, 2), (1, 2), (3, 2), (0, 2)] {
+                let same = match (*left, *right) {
+                    ("3", "6") => 3 * m == 6 * l,
+                    ("6", "3") => 6 * m == 3 * l,
+                    _ => i == j && m == l || m == 0 && l == 0,
+                };
+                let lhs = apps(c("Nat.mul"), [t.clone(), n(m)]);
+                let rhs = apps(c("Nat.mul"), [u.clone(), n(l)]);
+                add(
+                    &format!("{left} times {m} against {right} times {l}"),
+                    r(
+                        lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                        pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), lhs, rhs))),
+                    ),
+                    same,
+                );
+            }
+        }
+    }
     let recurse = |value| {
         apps(
             cu("Nat.rec", vec![1]),
