@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 1,
   "tys": [
@@ -60,7 +60,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 32,
   "tys": [
@@ -109,7 +109,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 52,
   "tys": [
@@ -508,7 +508,7 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 162,
   "tys": [
@@ -730,7 +730,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 238,
   "tys": [
@@ -1096,10 +1096,10 @@
     "matching::first",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#f82220ec3c7751a146cbd713965b22c1c06503eac9b6f8c3f67eb96dd824ea6e",
+    "std::slice::impl#c23b8add7c36173bff88c7c1b0b08491b0857da06b9084e606e02c50fb54feec",
     "std::ops::impl#edcab743bc2f06d16f2f5c78fb989d3587c0bd9c8dcd029b89d0684542646141"
   ],
-  "file": 29,
+  "file": 32,
   "module": "matching",
   "node": 345,
   "tys": [
