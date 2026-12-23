@@ -4390,7 +4390,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|e| (e.0.0.clone(), var(self.st, e.1)))
                     .collect();
                 let s1 = self.writes_all(s0, &ws)?;
-                let s2 = self.unwinds(s1)?;
+                // The one part a release may not write back is a field
+                // another field of its parent depends on.
+                let s2 = self.unwinds(s1).map_err(|e| {
+                    if e.rule == Rule::CheckCallPart {
+                        e.because(Cause::DependentField)
+                    } else {
+                        e
+                    }
+                })?;
                 need!(
                     s2.locals.iter().all(|e| !e.1.content.has_any_open()),
                     Rule::AnyExit,
