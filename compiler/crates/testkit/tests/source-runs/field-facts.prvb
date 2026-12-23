@@ -54,10 +54,10 @@ fn twice_tagged(r: &mut Tagged<A>, i: u64, m: u64)
     raise_tagged(&mut r);
 }
 
-fn main() -> i32 {
+fn main() -> u32 {
     let mut p = plain(20u64);
     twice(&mut p, 1u64, 21u64);
     let mut t = tagged(18u64);
     twice_tagged(&mut t, 2u64, 20u64);
-    if p.bits + t.bits == 42u64 { 42i32 } else { 1i32 }
+    if p.bits + t.bits == 42u64 { 42u32 } else { 1u32 }
 }
