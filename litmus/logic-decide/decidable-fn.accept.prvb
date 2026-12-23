@@ -1,0 +1,19 @@
+//~ question: Does `#[decidable]` give a logic fn that returns `Prop` a decider from its body?
+//~ spec: logic.decide.fn, logic.decide.itself
+//~ rfc: 0113
+use std::logical::List;
+
+#[decidable]
+logic fn even(n: Nat) -> Prop { n % 2 === 0 }
+
+logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } }
+
+#[decidable]
+logic fn all_even(l: List<Nat>) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(x, rest) => even(x) && all_even(rest),
+    }
+}
+
+fn main() {}

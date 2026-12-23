@@ -104,9 +104,9 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty).map_err(|e| {
+            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
                 let (node, diagnostic) = match e {
-                    super::holes::Unfilled::Unproved(id, _) => {
+                    super::holes::Unfilled::Unproved { id, why, .. } => {
                         let h = self.holes.iter().find(|h| h.id == id);
                         (
                             h.map_or(self.node, |h| h.node),
@@ -114,6 +114,7 @@ impl PendingProp {
                                 super::Unproved {
                                     file: self.file,
                                     callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                                    why,
                                 }
                                 .into(),
                             ),
@@ -344,7 +345,7 @@ impl Types<'_> {
                 "a proposition whose type parameter is bound by a trait with logical members",
             );
         }
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let mut params = vec![];
         for (i, q) in p.params.iter().enumerate() {
             let ty = match self.d.ty(q.ty) {
@@ -373,7 +374,7 @@ impl Types<'_> {
         p: &t::PropDecl,
         mut head: PropInfo,
     ) -> R<(PropInfo, Vec<super::holes::Hole>)> {
-        let names = super::names_for(&p.locals);
+        let names = super::names_for(&p.type_params, &p.locals);
         let params: Vec<_> = (0..p.params.len() as u32).map(t::LocalId).collect();
         let mut s = Scope::new(&[], &[], &names);
         s.holes = Some(vec![]);

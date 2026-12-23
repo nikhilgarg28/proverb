@@ -1,0 +1,18 @@
+//~ question: Does `#[decidable(p)]` use the `bool` fn that the proof `p` is about?
+//~ spec: logic.decide.fn.proof
+//~ rfc: 0113
+
+#[decidable(even_ok)]
+logic fn even(n: Nat) -> Prop { n % 2 < 1 }
+
+logic fn is_even(n: Nat) -> bool { decide!(n % 2 === 0) }
+
+logic fn even_ok(n: Nat) -> @(is_even(n) === true <==> even(n)) {
+    rewrite is_even(n) => unfold!(is_even(n));
+    rewrite even(n) => unfold!(even(n));
+    if decide!(n % 2 === 0) { _ } else { _ }
+}
+
+logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } }
+
+fn main() {}
