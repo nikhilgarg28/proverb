@@ -104,9 +104,9 @@ impl PendingProp {
             if ty.holes().is_empty() {
                 continue;
             }
-            *ty = super::holes::fill(k, st, ty).map_err(|e| {
+            *ty = super::holes::fill(k, st, ty, &[]).map_err(|e| {
                 let (node, diagnostic) = match e {
-                    super::holes::Unfilled::Unproved(id, _) => {
+                    super::holes::Unfilled::Unproved { id, why, .. } => {
                         let h = self.holes.iter().find(|h| h.id == id);
                         (
                             h.map_or(self.node, |h| h.node),
@@ -114,6 +114,7 @@ impl PendingProp {
                                 super::Unproved {
                                     file: self.file,
                                     callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                                    why,
                                 }
                                 .into(),
                             ),

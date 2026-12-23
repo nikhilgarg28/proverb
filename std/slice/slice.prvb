@@ -2391,9 +2391,14 @@ logic fn outer_flip<T: Logical + Copy, M: Logical + Copy>(
                 sym(trans(modified_length(mid, r, |_v: T| x), modified_length(xs, i, |_v: T| y))),
                 a,
             );
+        let apart: @(k < i || hi <= k) = if decide!(k < i) {
+            _
+        } else {
+            _
+        };
         trans(
             swapped_others(xs, i, y, r, x, f)(k, u, _, _),
-            ends(k, j, from, until, _, mirror, u, b),
+            ends(k, j, from, until, apart, mirror, u, b),
         )
     }
 }
@@ -2445,6 +2450,23 @@ logic fn finish_flip<T: Logical + Copy, M: Logical + Copy>(
         ends(i, j, l, h, _, m, flip_bound(length(xs), i, length(orig), size, a), b)
     } else {
         ends(i, j, l, h, _, m, flip_bound(length(xs), i, length(orig), size, a), b)
+    }
+}
+
+// A position outside `start..end` is not one inside it.
+logic fn not_inside(
+    k: Nat,
+    i: Nat,
+    start: Nat,
+    end: Nat,
+    outside: @(k < start || end <= k),
+    from: @(start <= i),
+    until: @(i < end),
+) -> @(!(k === i)) {
+    if decide!(k < start) {
+        _
+    } else {
+        _
     }
 }
 
@@ -2641,8 +2663,8 @@ fn reverse_range<T: ?Discard + Model>(s: &mut [T], start: usize, end: usize)
                     swapped_others(prev, model!(lo), vy, model!(r), vx, |v: Snap<T>| T::model(v))(
                         k,
                         flip_bound(length(prev), k, length(orig), plen, b),
-                        _,
-                        _,
+                        not_inside(k, model!(lo), model!(start), model!(end), g, _, _),
+                        not_inside(k, model!(r), model!(start), model!(end), g, _, _),
                     ),
                     keep(k, g, flip_bound(length(prev), k, length(orig), plen, b), b),
                 ),
@@ -3384,9 +3406,19 @@ logic fn rotation<T: Logical + Copy, M: Logical + Copy>(
     let ic =
         flip_bound(length(c), i, length(b), csize, flip_bound(length(b), i, length(a), bsize, u));
     if decide!(k < left) {
+        let wrapped: @(i + left === j + n) = if decide!(i + left === j + n) {
+            _
+        } else {
+            _
+        };
         trans(all(i, ic, k, kc, _), trans(head(k, kb, _), first(k, ka, j, v, _, _, _)))
     } else {
         let jb = flip_bound(length(b), j, length(a), bsize, v);
+        let shifted: @(i + left === j) = if decide!(i + left === j) {
+            _
+        } else {
+            _
+        };
         trans(all(i, ic, k, kc, _), trans(last(k, kb, j, jb, _, _, _), tail(j, v, _)))
     }
 }
@@ -3556,7 +3588,11 @@ fn rotate_parts<T: ?Discard + Model>(s: &mut [T], left: usize, right: usize)
             u,
             j,
             v,
-            _,
+            if decide!(j + model!(right) === i) {
+                _
+            } else {
+                _
+            },
         );
     () # (size, proof, right_proof)
 }
@@ -3698,7 +3734,17 @@ logic fn grow_block<T: Logical + Copy>(
         )
     } else {
         let p = flip_bound(length(xs), k, length(after), sym(same), u);
-        trans(other_cell(xs, i, x, k, _, p, u), prev(k, t, _, _, _, p, v))
+        let from: @(lo <= k) = if decide!(lo === l) {
+            _
+        } else {
+            _
+        };
+        let until: @(k < hi) = if decide!(hi === h) {
+            _
+        } else {
+            _
+        };
+        trans(other_cell(xs, i, x, k, _, p, u), prev(k, t, from, until, _, p, v))
     }
 }
 

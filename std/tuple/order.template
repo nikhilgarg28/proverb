@@ -193,13 +193,31 @@ logic fn lex_total(
     u: @(p || !p),
     v: @(q || !q),
 ) -> @((p && (q ==> r)) || (q && (p ==> s))) {
-    _
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match y {
+                Or::Left @ hr => _,
+                Or::Right @ hs => _,
+            },
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
 }
 
 logic fn lex_decidable(p: Prop, q: Prop, r: Prop, u: @(p || !p), v: @(q || !q), w: @(r || !r)) -> @(
     (p && (q ==> r)) || !(p && (q ==> r))
 ) {
-    _
+    match u {
+        Or::Left @ hp => match v {
+            Or::Left @ hq => match w {
+                Or::Left @ hr => _,
+                Or::Right @ nr => _,
+            },
+            Or::Right @ nq => _,
+        },
+        Or::Right @ np => _,
+    }
 }
 
 // Use the pair of the prefix and the last component. This grouping
