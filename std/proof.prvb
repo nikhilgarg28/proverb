@@ -136,7 +136,9 @@ impl Goal {
     }
 
     // `by_cases` on the condition of the goal's first `if`.
-    pub logic fn split(self, yes: Goal -> Option<Proof>, no: Goal -> Option<Proof>) -> Option<Proof> {
+    pub logic fn split(self, yes: Goal -> Option<Proof>, no: Goal -> Option<Proof>) -> Option<
+        Proof,
+    > {
         match condition(self.want) {
             Option::Some(c) => self.by_cases(c, yes, no),
             Option::None => Option::None,
@@ -144,16 +146,19 @@ impl Goal {
     }
 
     // Proves `p && q` by a strategy for each half.
-    pub logic fn and(self, first: Goal -> Option<Proof>, second: Goal -> Option<Proof>) -> Option<Proof> {
+    pub logic fn and(self, first: Goal -> Option<Proof>, second: Goal -> Option<Proof>) -> Option<
+        Proof,
+    > {
         self.whole(both(on(self.half(true), first), on(self.half(false), second)))
     }
 
     // Proves `forall |x: A| p` or `a ==> p` by a strategy for `p`.
     pub logic fn intro(self, rest: Goal -> Option<Proof>) -> Option<Proof> {
-        self.whole(match on(self.rest(), rest) {
+        let parts = match on(self.rest(), rest) {
             Option::Some(p) => List::Cons(p, List::Nil),
             Option::None => List::Nil,
-        })
+        };
+        self.whole(parts)
     }
 
     // ---- steps that change a goal ----

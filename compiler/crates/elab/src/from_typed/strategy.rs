@@ -378,7 +378,10 @@ pub(super) fn prove(
     let due = host.due(l, &want);
     if let Some((step, reason)) = direct {
         host.tried = Some((step, due));
-        return Err(host.left(due, reason));
+        let (want, mut e) = host.left(due);
+        e.message = format!("cannot prove {want} by {step}");
+        e.notes.extend(reason);
+        return Err(Why::Strategy(Box::new(e)));
     }
     match host.found(due, strategy) {
         Ok(proof) => {
@@ -466,7 +469,7 @@ impl Host<'_, '_> {
             }))
         };
         match stop {
-            None => self.left(due, None),
+            None => Why::Strategy(Box::new(self.left(due).1)),
             Some(Stop::Unknown(x)) => plain(
                 format!("the value of `{x}` is not known here"),
                 "the next step of the strategy depends on it",
@@ -505,9 +508,9 @@ impl Host<'_, '_> {
         }
     }
 
-    /// What a strategy that found no proof was left with, and why its last
-    /// step gave up, where that is known.
-    fn left(&mut self, due: GoalId, reason: Option<String>) -> Why {
+    /// What a strategy that found no proof was left to prove, and the error
+    /// that says so.
+    fn left(&mut self, due: GoalId) -> (String, Unfound) {
         let (step, goal) = match self.tried {
             Some((step, goal)) => (Some(step), goal),
             None => (None, due),
@@ -527,8 +530,7 @@ impl Host<'_, '_> {
             let known: Vec<String> = known.iter().rev().map(|f| format!("`{f}`")).collect();
             notes.push(format!("known here: {}", known.join(", ")));
         }
-        notes.extend(reason);
-        Why::Strategy(Box::new(Unfound {
+        let e = Unfound {
             hole: self.hole,
             code: crate::codes::PROOF_NOT_FOUND.0,
             message: "the strategy found no proof".into(),
@@ -542,7 +544,8 @@ impl Host<'_, '_> {
                 _ => "Add a step that brings the goal closer to what is known, or prove what is missing as a lemma and name it with `names!`.",
             }
             .into(),
-        }))
+        };
+        (want, e)
     }
 
     // ---- goals ----

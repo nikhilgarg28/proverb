@@ -7830,8 +7830,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
     }
 
-    // A failed computation stops in elaboration. An edit that only
-    // moves the proof must still report the current source position.
+    // A failed computation stops where proofs are filled, as any strategy
+    // does. An edit that only moves the proof must still report the
+    // current source position.
     for line in [1, 3] {
         w.write(
             "src/lib.prvb",
@@ -7842,7 +7843,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         );
         let (events, done) = request();
         assert_eq!(done["success"], false);
-        comparisons(done["stages"].as_array().unwrap(), 1, 0, 0);
+        comparisons(done["stages"].as_array().unwrap(), 1, 1, 0);
         assert_eq!(events.len(), 1, "{events:?}");
         assert_eq!(events[0]["code"], "P0312");
         assert_eq!(events[0]["primary"]["line"], line);

@@ -113,7 +113,7 @@ review:
 | The limit of a run | 4,000,000 units of work. An evaluation step is one, and a search for a hole is 1,000 and 10 for each node of the terms it reads. A run that only evaluates gets there in 0.3 s in a release build |
 | The bounds of `search` | 12 rounds between two case splits, 6 splits deep, 400 facts in one branch, 128 goals on the way from the first to the one being tried, and 4,000 steps in all. A fact that no single call has all variables of is matched by at most 8 choices of calls that have them together |
 | Error codes | P0327 for a `names!` that is misplaced or too long, and P0328 for a run that cannot go on: an unknown value, the limit, a body it may not read, or a proof of another goal. A run that finds nothing is P0312, as a hole is |
-| `by compute` and `by linear` that fail | They are strategies, so they have the error of one, which shows the goal |
+| `by compute` and `by linear` that fail | The error names the goal and the step, `cannot prove false by compute`, as `litmus-packages/code-organization/logical-prove.reject` decides. Any other strategy says that it found no proof, and shows the goal it was left with |
 | Proofs in the signature of a logic fn | Each is held as a definition of its own beside the fn. A strategy can then prove one, and so can `_` |
 | Type arguments in a `Term` | They are part of the `Symbol`, so `Call` has arguments that are values only. Two uses of a fn at different types have different symbols |
 | A lemma that only a trait states | `names!` refuses it, both through a bound (`T::comm`) and where a type takes the trait's default. The rule allows it, as it allows any lemma that may be called, so this is still to build. Until then a call of it bound with `let` is a fact that a strategy has |

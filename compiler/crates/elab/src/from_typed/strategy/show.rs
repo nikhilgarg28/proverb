@@ -77,11 +77,14 @@ impl Show<'_, '_, '_> {
             Form::Bound(_) => whole("_".into()),
             Form::Number(n) => whole(n),
             Form::Name(t) => match spine(&t) {
+                Some(("Bool.true", ..)) => whole("true".into()),
+                Some(("Bool.false", ..)) => whole("false".into()),
                 Some((name, _, _)) => whole(source_name(name)),
                 None => whole("..".into()),
             },
             // a condition that holds is what it decides
             Form::Same(a, b) => match self.decided(&a) {
+                None if b == boolean(true) && (a == b || a == boolean(false)) => self.written(&a),
                 Some(said) if b == boolean(true) => said,
                 Some(_) if b == boolean(false) => self.not(&a),
                 _ => self.compare(&a, "===", &b),

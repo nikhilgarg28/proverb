@@ -488,7 +488,7 @@ mod tests {
         for (text, expected) in [
             (
                 "logic fn bad() -> @(2 === 3) { prove!(2 === 3) by compute }",
-                "the strategy found no proof",
+                "cannot prove 2 === 3 by compute",
             ),
             (
                 "logic fn bad() -> @(2 === 3) { prove!(2 === 2) by compute }",
