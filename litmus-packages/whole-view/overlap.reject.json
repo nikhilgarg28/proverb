@@ -1,0 +1,17 @@
+{
+  "question": "Does a whole view of an array overlap each element of it?",
+  "spec": [
+    "core.check.apart",
+    "core.check.hold"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn both(s: &mut [u32], x: &u32) {}\n\nfn overlap() {\n    let mut a = [3u32, 1u32, 2u32];\n    both(&mut a[..], &a[0]);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "conflicting borrows"
+  }
+}
