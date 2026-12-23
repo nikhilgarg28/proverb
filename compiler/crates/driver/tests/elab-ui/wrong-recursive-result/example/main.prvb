@@ -1,0 +1,8 @@
+#[decreases(m)]
+logic fn all_zero(m: Nat) -> @(m === 0) {
+    if decide!(m === 0) {
+        _
+    } else {
+        all_zero(m - 1)
+    }
+}

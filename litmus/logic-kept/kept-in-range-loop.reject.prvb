@@ -1,0 +1,12 @@
+//~ question: Must a `for` that writes a place a kept binding reads assign the binding again on every path?
+//~ spec: logic.kept.loop, ops.for.kept
+
+fn last(xs: &[u32], steps: u32) -> u32 needs(@(xs.len() > 0)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    for i in 0u32..steps { //~ error[P0312]: the proof carried by this path no longer establishes the required fact
+        if i == 3 { at = 0; inside = _; } else { at = 9; }
+    }
+    xs[at]
+}
+//~ if-run: reads past the end of `xs` where `steps` is 1
