@@ -1,0 +1,2 @@
+use app::bridge::big_len;
+fn main() -> u32 { big_len() }

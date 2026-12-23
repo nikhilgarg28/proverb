@@ -1,0 +1,2 @@
+use app::bridge::Date;
+fn main() -> u32 { let d = Date::panicking_from_ymd(2026i32, 2, 30); d.ordinal() }
