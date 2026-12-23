@@ -253,7 +253,7 @@ impl<'a> Emit<'a> {
         // `ModelOf<X>`: `X` as written, so an indexed projection inside
         // (`ModelOf<Self::Inside<{k}>>`) keeps its index terms
         if syntax.kind() == K::PathType
-            && let Kind::Associated(tr, _, l) = self.view.kind(ty)
+            && let Kind::Associated(tr, _, l, _) = self.view.kind(ty)
             && Some(tr) == self.sigs.model_trait
             && let Some(Def::Planned(i)) = self.def_of_path(syntax)
             && proverb_resolve::names::PLANNED[i as usize].0 == "ModelOf"
@@ -1339,7 +1339,7 @@ impl<'a> Emit<'a> {
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
             // a member bounded by `Logical` names a logical type, as a
             // scope's `Key` (`types.logical.opaque`)
-            Kind::Associated(id, token, _)
+            Kind::Associated(id, token, ..)
                 if self.sigs.traits.get(&id).is_some_and(|tr| {
                     tr.associated.iter().any(|a| a.token == token && a.logical)
                 }) =>
