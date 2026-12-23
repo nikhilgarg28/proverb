@@ -110,7 +110,7 @@ impl Elements {
 
 #[derive(Clone)]
 pub struct Tree {
-    pub(crate) directory: Arc<OnceLock<Directory>>,
+    shared: Arc<Shared>,
     pub(crate) elems: Elements,
     pub(crate) body_parent: Option<Arc<BodyParent>>,
     pub(crate) slots: Option<Arc<Vec<u32>>>,
@@ -208,7 +208,16 @@ struct Region {
     bytes_after: i64,
 }
 
-pub(crate) struct Directory {
+/// What is asked again of every revision of one parsed file, found once in
+/// the array that its revisions share.
+#[derive(Default)]
+pub(crate) struct Shared {
+    directory: OnceLock<Directory>,
+    /// The packed indices of callback literals and callback types.
+    callbacks: OnceLock<Vec<u32>>,
+}
+
+struct Directory {
     functions: Vec<(u32, Option<[u32; 2]>)>,
     starts: Option<Arc<Vec<u32>>>,
 }
@@ -232,6 +241,13 @@ impl Edited {
         self.regions[..n]
             .last()
             .map_or((0, 0), |r| (r.nodes_after, r.bytes_after))
+    }
+    /// Whether an element of the base is inside a function replaced since.
+    fn replaces(&self, base: u32) -> bool {
+        let n = self.regions.partition_point(|r| r.base <= base);
+        self.regions[..n]
+            .last()
+            .is_some_and(|r| base < self.base[r.base as usize].next)
     }
     fn base_index(&self, index: u32) -> u32 {
         let n = self.regions.partition_point(|r| r.start <= index);
@@ -378,7 +394,7 @@ impl Tree {
 
     fn over(elems: Elements) -> Self {
         Self {
-            directory: Default::default(),
+            shared: Default::default(),
             elems,
             body_parent: None,
             slots: None,
@@ -562,7 +578,7 @@ impl Tree {
                 regions,
                 flat: OnceLock::new(),
             }))),
-            directory: self.directory.clone(),
+            shared: self.shared.clone(),
             slots: None,
             body_parent: None,
         })
@@ -618,7 +634,7 @@ impl Tree {
     }
 
     fn directory(&self) -> &Directory {
-        self.directory.get_or_init(|| {
+        self.shared.directory.get_or_init(|| {
             // Always describe the original array, including when the first
             // lookup is on a selected projection of a later revision.
             let base = Self::over(match self.elems.base() {
@@ -657,6 +673,29 @@ impl Tree {
                 starts: eligible.then(|| Arc::new(starts)),
             }
         })
+    }
+
+    /// Whether the tree has a callback literal or a callback type. A new
+    /// revision looks only at the functions that were replaced.
+    pub fn has_callbacks(&self) -> bool {
+        let callback = |e: &Elem| matches!(e.kind, Kind::ClosureExpr | Kind::ClosureType);
+        let Some(base) = self.elems.base() else {
+            return self.flat().iter().any(callback);
+        };
+        let found = self.shared.callbacks.get_or_init(|| {
+            (0..)
+                .zip(base.iter())
+                .filter(|(_, e)| callback(e))
+                .map(|(i, _)| i)
+                .collect()
+        });
+        match self.elems.edited() {
+            None => !found.is_empty(),
+            Some(edited) => {
+                edited.regions.iter().any(|r| r.elems.iter().any(callback))
+                    || found.iter().any(|&i| !edited.replaces(i))
+            }
+        }
     }
 
     /// Find a top-level function or direct method in source order.
@@ -838,7 +877,7 @@ impl Tree {
         }
         elems[0].next = elems.len() as u32;
         self.elems = Elements::live(elems.into());
-        self.directory = Default::default();
+        self.shared = Default::default();
         self.body_parent = None;
     }
 

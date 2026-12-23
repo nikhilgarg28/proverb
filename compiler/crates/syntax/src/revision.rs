@@ -355,6 +355,34 @@ mod tests {
     }
 
     #[test]
+    fn callbacks_are_found_as_in_a_whole_file_after_each_edit() {
+        let mut text = "fn f(x: u32) { g(x) }\nfn g(x: u32) { x; }\nfn h(x: u32) {}\n".to_owned();
+        let mut parsed = parse_direct_captures(&text);
+        assert!(!parsed.tree.has_callbacks());
+        // Add a callback, edit another function, remove the first callback,
+        // then do the same to a file parsed with a callback in it.
+        for (from, to, found) in [
+            ("g(x)", "g(|y| y)", true),
+            ("x;", "x; x;", true),
+            ("g(|y| y)", "g(x)", false),
+            ("x; x;", "k(|z| z);", true),
+        ] {
+            let next = text.replacen(from, to, 1);
+            parsed = reparse_module(&text, &parsed, &next).unwrap();
+            assert_eq!(parsed.tree.has_callbacks(), found, "{next}");
+            text = next;
+        }
+        parsed = parse_direct_captures(&text);
+        assert!(parsed.tree.has_callbacks());
+        for (from, to, found) in [("g(x)", "g(1u32)", true), ("k(|z| z);", "x;", false)] {
+            let next = text.replacen(from, to, 1);
+            parsed = reparse_module(&text, &parsed, &next).unwrap();
+            assert_eq!(parsed.tree.has_callbacks(), found, "{next}");
+            text = next;
+        }
+    }
+
+    #[test]
     fn captures_in_an_edited_body_parse_as_in_a_whole_file() {
         let text = "fn f(x: u32) { g(x) }\nfn g(x: u32) {}\n";
         let old = parse_direct_captures(text);

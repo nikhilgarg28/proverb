@@ -1295,12 +1295,7 @@ impl ExpansionSession {
 }
 
 fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
-    use proverb_syntax::Kind as K;
-    parsed.iter().any(|p| {
-        p.tree
-            .all()
-            .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
-    })
+    parsed.iter().any(|p| p.tree.has_callbacks())
 }
 
 /// Lower callback literals of packages with manifests to ordinary items,
