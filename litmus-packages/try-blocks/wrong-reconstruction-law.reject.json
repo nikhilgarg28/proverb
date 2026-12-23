@@ -5,9 +5,6 @@
   ],
   "rfc": "0002",
   "entry": "app",
-  "unparsed": {
-    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
-  },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "mod attempt;\n\nuse crate::attempt::Attempt;\n\nfn f(input: Attempt<u32>) -> Attempt<bool> {\n    try { input? > 0u32 }\n}\n",

@@ -1,0 +1,18 @@
+//~ question: Can a contract compare values of a generic enum that also holds a scalar?
+//~ spec: types.logical.model.structural
+
+enum Attempt<T: ?Discard> {
+    Done(T),
+    Failed(u32),
+}
+
+fn same<T: ?Discard>(a: Attempt<T>) -> (b: Attempt<T>) gives(@(a === b)) {
+    a
+}
+
+fn rebuilt<T: ?Discard>(a: Attempt<T>) -> (b: Attempt<T>) gives(@(a === b)) {
+    match a {
+        Attempt::Done(x) => Attempt::Done(x),
+        Attempt::Failed(e) => Attempt::Failed(e),
+    }
+}

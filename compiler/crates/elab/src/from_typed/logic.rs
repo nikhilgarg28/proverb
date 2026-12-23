@@ -1908,8 +1908,10 @@ impl Types<'_> {
                         return unsupported(node, "a non-record variant payload");
                     };
                     let mut arm = construct(i, fields, true)?;
+                    // The model of a payload reads its shape at its binder,
+                    // a scalar's as well.
                     for (_, s) in fields.iter().rev() {
-                        arm = c::tree::lam(shape_type(s.clone()), arm);
+                        arm = c::tree::lam(T::ShapeTy { s: s.clone() }, arm);
                     }
                     arms.push(arm);
                 }
@@ -4210,6 +4212,7 @@ impl Types<'_> {
                 t_::apps(equation, spine)
             };
             s.openings.push(super::opening::Opening {
+                ty: self.call_result(path, &lhs),
                 call: lhs,
                 body: body.clone(),
                 proof,

@@ -1,0 +1,16 @@
+//~ question: Can a `let` name the proof that the operand of `?` was the success?
+//~ spec: ops.try.fact, fn.contract.explicit
+
+fn option<T>(input: Option<T>) -> Option<T> {
+    let before = model!(input);
+    let x # known = input?;
+    let _success: @(before === Some(x)) = known;
+    Some(x)
+}
+
+fn result(input: Result<u32, bool>) -> Result<u32, bool> {
+    let before = model!(input);
+    let x # (known) = input?;
+    let _success: @(before === Ok(x)) = known;
+    Ok(x)
+}

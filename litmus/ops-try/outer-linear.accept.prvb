@@ -1,0 +1,18 @@
+//~ question: Does a linear value outside a try block survive a `?` that leaves only the block?
+//~ spec: ops.try.linear, ops.try.join
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn redeem(t: Ticket) -> u32 {
+    let Ticket { id } = t;
+    id
+}
+
+fn f(t: Ticket, step: Option<u32>) -> u32 {
+    let _r: Option<u32> = try {
+        let n = step?;
+        n
+    };
+    redeem(t)
+}

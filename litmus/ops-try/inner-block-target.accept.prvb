@@ -1,0 +1,11 @@
+//~ question: Does `?` go to the innermost try block, whatever the function returns?
+//~ spec: ops.try.control, ops.try.block
+
+fn f(a: Option<u32>, r: Result<u32, bool>) -> Result<u32, bool> {
+    let x = r?;
+    let _inner: Option<u32> = try {
+        let y = a?;
+        y
+    };
+    Ok(x)
+}

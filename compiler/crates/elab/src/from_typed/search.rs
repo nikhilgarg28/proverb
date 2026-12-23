@@ -20,6 +20,7 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::terms::{Terms, View};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
 
@@ -208,11 +209,7 @@ fn written(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
-    let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
-    let x = l
-        .iter()
-        .find_map(|(y, _)| y.strip_prefix(&marker))?
-        .to_string();
+    let x = written_name(id, l)?.to_string();
     let only: Vec<(String, c::LogicalTy)> = l
         .iter()
         .filter(|(y, _)| *y == x || y.starts_with("$rewrite"))
@@ -220,6 +217,37 @@ fn written(
         .collect();
     let p = solve(k, st, &only, a)?;
     occurs(&c::TmTree::Var { x }, &p).then_some(p)
+}
+
+/// The proof the hole `id` stands for, by its marker fact.
+fn written_name(id: u32, l: &[(String, c::LogicalTy)]) -> Option<&str> {
+    let marker = format!("{WRITTEN_FACT}{}.", id % super::holes::LIMIT);
+    l.iter().find_map(|(y, _)| y.strip_prefix(&marker))
+}
+
+/// What the proof `h` of a `?` says on the path that continues
+/// (`ops.try.fact`), and its proof: `h` is what the operand's `branch`
+/// gives of the value it returned, the last value bound before `h`, and
+/// that value is known there to be `Continue(x)`.
+fn continued(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    h: &str,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let at = l.iter().position(|(x, _)| x == h)?;
+    let given = prop_of(st, &l[at].1)?;
+    let (branch, _) = l[..at]
+        .iter()
+        .rev()
+        .find(|(x, a)| matches!(a, c::LogicalTy::Snap { .. }) && given.any_var(&|y| y == x))?;
+    let e = known_constructors(k, st, l)
+        .into_iter()
+        .find(|e| matches!(&e.call, c::TmTree::Var { x } if x == branch))?;
+    let body = abstract_term(&given, &e.call, 1)?;
+    let prop = super::holes::instantiate(&abstract_term(&given, &e.call, 0)?, &e.to);
+    let proof = forward(&e.ty, &e.call, &e.to, &e.h, body, c::tree::var(h));
+    Some((computed_values(k, st, l, &prop), proof))
 }
 
 /// Core retains the entire telescope for checking. Only the elaborator
@@ -375,6 +403,32 @@ impl c::check::Search for ProofSearch {
                 .collect(),
         )
     }
+
+    fn stated(
+        &self,
+        context: c::check::SearchContext<'_, '_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        value: &c::Tm,
+    ) -> Option<(c::Tm, c::Tm)> {
+        let l = visible(l);
+        match st.tm_view(*value) {
+            View::Hole { id } if super::holes::is_written(id) => {
+                let (prop, proof) = continued(context.kernel, st, &l, written_name(id, &l)?)?;
+                Some((c::tree::id(st, &prop), c::tree::id(st, &proof)))
+            }
+            View::Hole { .. } => None,
+            View::Var { x } => {
+                let ty = c::kernel::lookup(l.iter(), st.name(x))?;
+                Some((prop_id(ty)?, *value))
+            }
+            _ => {
+                let (prop, sort) = context.kernel.type_of(st, &l, value)?;
+                (sort == 0).then_some((prop, *value))
+            }
+        }
+    }
+
     fn common(
         &self,
         context: c::check::SearchContext<'_, '_>,
@@ -785,23 +839,27 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
 }
 
 /// The defined variables of `l` (`core.ctx`) that search reads through, each
-/// with its value, itself read through: a `bool`'s (a comparison's decider,
-/// `!` of one) and a record's (an overflowing operation's pair). An
+/// with its value, itself read through: another name of a value
+/// (`let before = model!(input);`), a `bool`'s (a comparison's decider,
+/// `!` of one) and a record's (an overflowing operation's pair). Any other
 /// integer's value is not: each value mentions its operands, and reading
 /// those in turn would restate every operand at each use; the linear
 /// procedure reads an integer's model one definition at a time instead.
 fn definitions(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(String, c::TmTree)> {
     let mut out: Vec<(String, c::TmTree)> = vec![];
     for (x, a) in l {
-        if let c::LogicalTy::Defined { r#type, value } = a
-            && match r#type.shape().map(|s| c::tree::shape_tree(st, s)) {
+        let c::LogicalTy::Defined { r#type, value } = a else {
+            continue;
+        };
+        let value = c::tree::tree(st, *value);
+        if named_value(&value)
+            || match r#type.shape().map(|s| c::tree::shape_tree(st, s)) {
                 Some(c::ShapeTree::Scalar { r#type }) => *r#type == c::tree::bool_ty(),
                 Some(c::ShapeTree::Record { .. }) => true,
                 _ => false,
             }
         {
-            let value = read_through(&out, &c::tree::tree(st, *value));
-            out.push((x.clone(), value));
+            out.push((x.clone(), read_through(&out, &value)));
         }
     }
     out
@@ -2457,11 +2515,29 @@ fn pow2_equations(
     out
 }
 
-/// The goal `a`, proved with the goal and the facts read along `eqs`:
-/// each fact that names an equation's left side is also known at its
-/// right side (let-bound in the proof as `{prefix}{fact}`), and the goal
-/// is proved at its right sides and moved back. `None` when that proof
-/// is not found.
+/// A scope and a goal read along equations ([`read_along`]).
+struct Read {
+    /// the scope with each restated fact after the facts as they were
+    scope: Vec<(String, c::LogicalTy)>,
+    goal: c::TmTree,
+    /// the restated facts: name, proposition and proof
+    facts: Vec<(String, c::TmTree, c::TmTree)>,
+    /// the equations the goal moved along, each with its motive's body
+    back: Vec<(Equation, c::TmTree)>,
+}
+
+impl Read {
+    /// The proof of the goal as it was, from `p`, its proof as read.
+    fn prove(self, mut p: c::TmTree) -> Option<c::TmTree> {
+        for (e, body) in self.back.into_iter().rev() {
+            p = transport(&e.ty, &e.call, &e.to, &e.h, body, p);
+        }
+        super::binding::lets(p, self.facts)
+    }
+}
+
+/// The goal `a`, proved with the goal and the facts read along `eqs`
+/// ([`read_along`]). `None` when that proof is not found.
 fn along(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -2470,8 +2546,75 @@ fn along(
     eqs: &[Equation],
     prefix: &str,
 ) -> Option<c::TmTree> {
+    let goal = prop_of(st, a)?;
+    let read = read_along(k, st, l, goal, eqs, prefix, moved_to_arm)?;
+    let goal = prop(st, &read.goal);
+    let p = solve(k, st, &read.scope, &goal)?;
+    read.prove(p)
+}
+
+/// How a fact is restated, given whether an equation moved it; `None`
+/// leaves it out ([`moved_to_arm`], [`read_at_known`]).
+type Restate = fn(
+    &c::kernel::Kernel<'_>,
+    &mut Store,
+    &[(String, c::LogicalTy)],
+    c::TmTree,
+    bool,
+) -> Option<c::TmTree>;
+
+/// A moved fact that matches on a value written out is its arm, as the
+/// recursor reduces by iota (as `derive` reads a goal).
+fn moved_to_arm(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    mut t: c::TmTree,
+    moved: bool,
+) -> Option<c::TmTree> {
+    if !moved {
+        return None;
+    }
+    while spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"))
+        && let Some(arm) = arm_at(k, st, l, &t)
+        && arm != t
+    {
+        t = arm;
+    }
+    Some(t)
+}
+
+/// A fact read at the constructors known in scope (`logic.hole.fact`): one
+/// an equation moved, or a match, whose value the arm of an explicit match
+/// around the hole may already have written out.
+fn read_at_known(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: c::TmTree,
+    moved: bool,
+) -> Option<c::TmTree> {
+    let t = zeta_head(t);
+    let matches = spine(&t).is_some_and(|(h, _, _)| h.ends_with(".rec"));
+    (moved || matches).then(|| computed_values(k, st, l, &t))
+}
+
+/// The scope `l` and `goal` read along `eqs`: each fact that names an
+/// equation's left side is also known at its right side, as `restate`
+/// states it (let-bound in the proof as `{prefix}{fact}`), and the goal is
+/// stated at its right sides. `None` when that adds no fact and leaves the
+/// goal as it was.
+fn read_along(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: c::TmTree,
+    eqs: &[Equation],
+    prefix: &str,
+    restate: Restate,
+) -> Option<Read> {
     // facts, each moved along every equation it names
-    let mut moved: Vec<(String, c::TmTree, c::TmTree)> = vec![];
+    let mut facts: Vec<(String, c::TmTree, c::TmTree)> = vec![];
     for (x, t) in l {
         let name = format!("{prefix}{x}");
         if x.starts_with(prefix) || l.iter().any(|(y, _)| *y == name) {
@@ -2487,16 +2630,7 @@ fn along(
         for _ in 0..eqs.len() {
             let mut again = false;
             for e in eqs {
-                // A generic contract can map an enum's payloads with
-                // explicit cases. At a concrete call this may be the
-                // caller's structural model by kernel conversion.
-                if let c::TmTree::App { a, .. } = &mut cur
-                    && matches!(&**a, c::TmTree::Cases { .. })
-                    && matches!(e.call, c::TmTree::Model { .. })
-                    && same(k, st, l, a, &e.call)
-                {
-                    **a = e.call.clone();
-                }
+                cur = respelled(k, st, l, cur, &e.call);
                 let Some(at) = abstract_outside_proofs(&cur, &e.call, 0) else {
                     continue;
                 };
@@ -2515,45 +2649,79 @@ fn along(
                 break;
             }
         }
-        if changed {
-            // a fact that matched on what is now a written value is its
-            // arm, as the recursor reduces by iota (as `derive` reads a goal)
-            while spine(&cur).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-                && let Some(arm) = reduce_head(k, st, l, &cur)
-                && arm != cur
-            {
-                cur = arm;
+        if let Some(cur) = restate(k, st, l, cur, changed) {
+            let stated = c::tree::id(st, &cur);
+            // what the scope already states adds nothing
+            if !l.iter().any(|(_, b)| prop_id(b) == Some(stated)) {
+                facts.push((name, cur, pf));
             }
-            moved.push((name, cur, pf));
         }
     }
-    let mut inner = l.to_vec();
-    for (x, f, _) in &moved {
-        inner.push((x.clone(), prop(st, f)));
+    let mut scope = l.to_vec();
+    for (x, f, _) in &facts {
+        scope.push((x.clone(), prop(st, f)));
     }
     // the goal, moved along every equation it names
-    let mut g = prop_of(st, a)?;
-    let mut back: Vec<(&Equation, c::TmTree)> = vec![];
+    let mut goal = goal;
+    let mut back = vec![];
     for e in eqs {
+        let g = respelled(k, st, l, goal.clone(), &e.call);
         let Some(at) = abstract_outside_proofs(&g, &e.call, 0) else {
             continue;
         };
         if at == g {
             continue;
         }
-        let body = abstract_outside_proofs(&g, &e.call, 1)?;
-        back.push((e, body));
-        g = super::holes::instantiate(&at, &e.to);
+        back.push((e.clone(), abstract_outside_proofs(&g, &e.call, 1)?));
+        goal = super::holes::instantiate(&at, &e.to);
     }
-    if moved.is_empty() && back.is_empty() {
+    if facts.is_empty() && back.is_empty() {
         return None;
     }
-    let goal = prop(st, &g);
-    let mut p = solve(k, st, &inner, &goal)?;
-    for (e, body) in back.into_iter().rev() {
-        p = transport(&e.ty, &e.call, &e.to, &e.h, body, p);
+    Some(Read {
+        scope,
+        goal,
+        facts,
+        back,
+    })
+}
+
+/// `t` with the model `call` of a value written one way. A generic
+/// contract maps an enum's payloads with explicit cases, which at a
+/// concrete call are the caller's structural model by conversion.
+fn respelled(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: c::TmTree,
+    call: &c::TmTree,
+) -> c::TmTree {
+    let Some(value) = modeled(call) else {
+        return t;
+    };
+    let mut others: Vec<c::TmTree> = vec![];
+    let _ = super::binding::visit(&t, 0, &mut |u, _| {
+        if modeled(u) == Some(value) && u != call && !has_loose_at(u) && !others.contains(u) {
+            others.push(u.clone());
+        }
+        false
+    });
+    others
+        .iter()
+        .filter(|u| same(k, st, l, u, call))
+        .fold(t, |t, u| match abstract_term(&t, u, 0) {
+            Some(at) => super::holes::instantiate(&at, call),
+            None => t,
+        })
+}
+
+/// The run-time value whose model `t` is: `v` of `M[v]`, written as a
+/// model or as the cases that map its payload.
+fn modeled(t: &c::TmTree) -> Option<&c::TmTree> {
+    match t {
+        c::TmTree::Model { t, .. } | c::TmTree::Cases { t, .. } => Some(t),
+        _ => None,
     }
-    super::binding::lets(p, moved)
 }
 
 /// [`abstract_term`], leaving alone a proof written into the term (a
@@ -2816,8 +2984,10 @@ fn derive_reporting(
     // A `match` goal on a known value is its arm: the recursor reduces by
     // iota, unfolding no definition.
     if spine(goal).is_some_and(|(h, _, _)| h.ends_with(".rec"))
-        && let Some(arm) = reduce_head(k, st, l, goal)
+        && let Some(arm) = arm_at(k, st, l, goal)
     {
+        // with the matches and fields of written-out values inside it
+        let arm = computed_values(k, st, l, &arm);
         return required(st, &arm);
     }
     // Kernel::first_same prefers identical IDs over conversion, with
@@ -5434,9 +5604,7 @@ fn read_known_facts(
         .filter(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }))
         .filter_map(|(x, b)| Some((x.clone(), zeta_head(prop_of(st, b)?))))
         .collect();
-    known_matches(k, st, l, goal, &props, plans)
-        .or_else(|| known_snapshots(k, st, l, goal, &props, plans))
-        .or_else(|| returned_match(k, st, l, goal, &props))
+    known_values_read(k, st, l, goal, plans).or_else(|| returned_match(k, st, l, goal, &props))
 }
 
 /// A written match may be on a call result. For example, replace gives
@@ -5590,13 +5758,28 @@ fn computed_values(
                 (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
                     && args.last().is_some_and(|v| constructor_headed(v))
             });
-            match eliminates.then(|| reduce_head(k, st, l, &t)).flatten() {
+            if !eliminates {
+                return t;
+            }
+            match arm_at(k, st, l, &t) {
                 Some(r) if r != t => computed_values(k, st, l, &r),
                 _ => t,
             }
         }
         _ => t,
     }
+}
+
+/// `t`, a match or projection of a value written out, one step on: the
+/// match's arm as it is written, where the kernel's own reduction would
+/// also open the models of the other values the arm names.
+fn arm_at(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
+    super::linear::projected(k, t).or_else(|| reduce_head(k, st, l, t))
 }
 
 /// `let x := v; b` at its head as `b[v]`, the definitions it opens with
@@ -5609,39 +5792,93 @@ fn zeta_head(t: c::TmTree) -> c::TmTree {
     t
 }
 
-/// The goal from a fact that matches on a value an equation in scope
-/// fixes (`logic.match.refine`), at that value and computed to its arm,
-/// in place of the fact: a match on `M[x]` where `x = C(y)` and `y = D`
-/// are known (a run-time match's arms) is the arm at `C(D)`. The fact
-/// leaves the scope, so each is read so once.
-fn known_matches(
+/// The goal from the scope read at each value it fixes to a constructor
+/// (`logic.hole.fact`): a match on `M[x]` where `M[x] = C(y)` is known is
+/// the arm at `C(y)`. What a fact says there may fix another value, so the
+/// scope is read again until nothing new is known, and searched once.
+fn known_values_read(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
-    props: &[(String, c::TmTree)],
     plans: Option<&super::linear::Plans>,
 ) -> Option<c::TmTree> {
-    let known = facts(st, l);
-    for (h, fact) in props.iter().rev() {
-        let Some((g, f)) = read_match(k, st, l, &known, h, fact) else {
+    let goal = read_through(&definitions(st, l), goal);
+    let mut reads: Vec<Read> = vec![];
+    for n in 0..MATCH_ROUNDS {
+        let (scope, goal) = match reads.last() {
+            Some(r) => (r.scope.clone(), r.goal.clone()),
+            None => (l.to_vec(), goal.clone()),
+        };
+        let known = known_constructors(k, st, &scope);
+        let prefix = format!("$known{n}:");
+        match read_along(k, st, &scope, goal, &known, &prefix, read_at_known) {
+            Some(read) => reads.push(read),
+            None => break,
+        }
+    }
+    let last = reads.last()?;
+    let goal = prop(st, &last.goal);
+    let p = solve_reporting(k, st, &last.scope, &goal, plans, &mut None)?;
+    reads.into_iter().rev().try_fold(p, |p, read| read.prove(p))
+}
+
+/// The values the facts in scope fix to a constructor by sameness, each as
+/// the equation `t = C(..)` with `t` a variable or the model of a run-time
+/// place, written either way round. One equation per value, the last in
+/// scope.
+fn known_constructors(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<Equation> {
+    let mut out: Vec<Equation> = vec![];
+    for (h, b) in facts(st, l) {
+        let Some(("Eq", [1], args)) = spine(&b) else {
             continue;
         };
-        let n = fresh(l, &["$known"]);
-        let y = format!("$known{n}");
-        let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
-        inner.push((y.clone(), prop(st, &f)));
-        let wanted = prop(st, goal);
-        let p = solve_reporting(k, st, &inner, &wanted, plans, &mut None)?;
-        return Some(c::tree::app(
-            c::TmTree::Lam {
-                domain: Box::new(f),
-                body: Box::new(abstract_var(&p, &y, 0)?),
-            },
-            g,
-        ));
+        let &[ty, x, y] = args.as_slice() else {
+            continue;
+        };
+        let (call, to, h) = if named_value(x) && case_pattern(k, y) {
+            (x, y, h)
+        } else if named_value(y) && case_pattern(k, x) {
+            let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), x.clone()]);
+            let back = c::tree::eq(ty.clone(), c::TmTree::Bound { i: 1 }, x.clone());
+            (y, x, forward(ty, x, y, &h, back, refl))
+        } else {
+            continue;
+        };
+        if occurs(call, to)
+            || out.iter().any(|e| {
+                e.call == *call
+                    || modeled(call).is_some()
+                        && modeled(&e.call) == modeled(call)
+                        && same(k, st, l, &e.call, call)
+            })
+        {
+            continue;
+        }
+        out.push(Equation {
+            call: call.clone(),
+            to: to.clone(),
+            ty: ty.clone(),
+            h,
+        });
     }
-    None
+    out
+}
+
+/// Whether `t` is a variable, or the model of a run-time place.
+fn named_value(t: &c::TmTree) -> bool {
+    fn place(t: &c::TmTree) -> bool {
+        match t {
+            c::TmTree::Var { .. } => true,
+            c::TmTree::Field { t, .. } => place(t),
+            _ => false,
+        }
+    }
+    matches!(t, c::TmTree::Var { .. }) || modeled(t).is_some_and(place)
 }
 
 /// The fact `h : fact`, a match on a value that equations of `known` fix,
@@ -5679,64 +5916,6 @@ fn read_match(
     moved.then_some((g, f))
 }
 
-/// The goal from a fact that mentions a run-time value's snapshot `x` that
-/// an equation in scope fixes to a value written out, `x = V(..)` (a
-/// match's arm): the fact at `V(..)`, its models and case analyses of it
-/// computed ([`computed_values`]), in place of the fact. The fact leaves
-/// the scope, so each is read so once.
-fn known_snapshots(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: &c::TmTree,
-    props: &[(String, c::TmTree)],
-    plans: Option<&super::linear::Plans>,
-) -> Option<c::TmTree> {
-    let known: Vec<(c::TmTree, c::TmTree)> = facts(st, l)
-        .into_iter()
-        .filter(|(_, b)| {
-            matches!(spine(b), Some(("Eq", [1], args)) if matches!(
-                args.as_slice(),
-                [_, c::TmTree::Var { x }, c::TmTree::Variant { .. } | c::TmTree::Record { .. }]
-                    if matches!(c::kernel::lookup(l, x.as_str()), Some(c::LogicalTy::Snap { .. }))
-            ))
-        })
-        .collect();
-    if known.is_empty() {
-        return None;
-    }
-    // not the equations themselves
-    let is_known = |h: &str| {
-        known
-            .iter()
-            .any(|(p, _)| matches!(p, c::TmTree::Var { x } if x == h))
-    };
-    for (h, fact) in props.iter().rev() {
-        if is_known(h) {
-            continue;
-        }
-        let g = c::TmTree::Var { x: h.clone() };
-        let Some((g, f)) = known_values(&known, &g, fact) else {
-            continue;
-        };
-        let f = computed_values(k, st, l, &f);
-        let n = fresh(l, &["$known"]);
-        let y = format!("$known{n}");
-        let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
-        inner.push((y.clone(), prop(st, &f)));
-        let wanted = prop(st, goal);
-        let p = solve_reporting(k, st, &inner, &wanted, plans, &mut None)?;
-        return Some(c::tree::app(
-            c::TmTree::Lam {
-                domain: Box::new(f),
-                body: Box::new(abstract_var(&p, &y, 0)?),
-            },
-            g,
-        ));
-    }
-    None
-}
-
 /// The fact `f`, proved by `g`, at the constructor's value `v` of each
 /// variable `x` it mentions that a fact `x = v` of `known` gives, along
 /// `x = v` ([`forward`]); `None` if it mentions none.
@@ -5768,7 +5947,7 @@ fn known_values(
     changed.then_some((g, f))
 }
 
-/// How many known values [`known_matches`] reads into one fact.
+/// How many known values are read into one fact, one through another.
 const MATCH_ROUNDS: usize = 4;
 
 /// Read an already determined arm using the facts the ordinary lookup
