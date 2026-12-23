@@ -302,6 +302,12 @@ struct Kernel {
     contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
     inferred: HashMap<(ContextId, Id, bool), Id>,
     normalized: HashMap<(ContextId, Id), Id>,
+    /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
+    /// order asked; an error is not kept. Comparing two applications asks
+    /// about their arguments several times over (before unfolding, after,
+    /// and along the spine), so without this the work doubles or worse with
+    /// each level of nesting.
+    compared: HashMap<(ContextId, Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
@@ -357,6 +363,7 @@ impl Kernel {
         self.normalized.retain(|(_, t), u| ok(t) && ok(u));
         self.comparison_normalized
             .retain(|(_, t), u| ok(t) && ok(u));
+        self.compared.retain(|(_, a, b, _), _| ok(a) && ok(b));
         self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
         self.substituted
             .retain(|(t, v, _), u| ok(t) && ok(v) && ok(u));
@@ -1507,6 +1514,15 @@ impl Kernel {
         if a == b {
             return Ok(true);
         }
+        let key = (context.id(), a, b, self.preserve_definitions);
+        if let Some(&same) = self.compared.get(&key) {
+            return Ok(same);
+        }
+        let same = self.equal_uncached(context, a, b)?;
+        self.compared.insert(key, same);
+        Ok(same)
+    }
+    fn equal_uncached(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         // `t + j` and `u + k`, as numerals of `Nat.succ` over `t` and `u`,
         // are equal exactly when their difference over the smaller offset
         // is: compared so, not one unit at a time.
@@ -2069,6 +2085,7 @@ impl CheckedLogicEnv {
             kernel.inferred = k.inferred.clone();
             kernel.normalized = k.normalized.clone();
             kernel.comparison_normalized = k.comparison_normalized.clone();
+            kernel.compared = k.compared.clone();
             kernel.shifted = k.shifted.clone();
             kernel.substituted = k.substituted.clone();
             kernel.next_context = k.next_context;
@@ -3155,6 +3172,61 @@ mod let_tests {
             let lhs = k.app(f, n);
             let rhs = k.app(g, n);
             assert_eq!(k.equal(&mut context, lhs, rhs).unwrap(), expected);
+        }
+    }
+
+    /// `x_n` and `y_n`, with `t_(i+1) = t_i + t_i` over two variables, share
+    /// their halves: each pair of them is compared once, not once for each
+    /// of the paths to it, of which there are more than `2^n`.
+    #[test]
+    fn comparing_shared_terms_asks_each_question_once() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let add = k.constant("Nat.add");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let mut x = k.intern(Node::Bound(1));
+        let mut y = k.intern(Node::Bound(0));
+        for _ in 0..60 {
+            x = k.apps(add, &[x, x]);
+            y = k.apps(add, &[y, y]);
+        }
+        assert!(!k.equal(&mut context, x, y).unwrap());
+    }
+
+    /// An answer kept for one context is not given in another, where a
+    /// variable stands for something else, nor when definitions are kept
+    /// folded.
+    #[test]
+    fn a_kept_comparison_is_of_its_context_and_mode() {
+        let mut k = Kernel::default();
+        k.admit(&Definition {
+            name: "five".into(),
+            r#type: c("Nat"),
+            value: Term::Nat { value: "5".into() },
+            opaque_body: false,
+        })
+        .unwrap();
+        let nat = k.constant("Nat");
+        let x = k.intern(Node::Bound(0));
+        let [four, five] = [4u32, 5].map(|n| k.mk_nat(n.into()));
+        for (value, expected) in [
+            (None, false),
+            (Some(five), true),
+            (Some(four), false),
+            (None, false),
+            (Some(five), true),
+        ] {
+            let mut context = Context::default();
+            k.bind_entry(&mut context, nat, value);
+            assert_eq!(k.equal(&mut context, x, five).unwrap(), expected);
+        }
+        let named = k.constant("five");
+        for (folded, expected) in [(false, true), (true, false), (false, true)] {
+            k.preserve_definitions = folded;
+            let same = k.equal(&mut Context::default(), named, five).unwrap();
+            assert_eq!(same, expected);
         }
     }
 
