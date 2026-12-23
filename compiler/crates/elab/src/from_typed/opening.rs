@@ -397,6 +397,17 @@ pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
 }
 
 impl Opening {
+    /// This opening read under `n` more binders.
+    pub fn shift(&self, n: u32) -> Opening {
+        let at = |t: &c::TmTree| super::holes::shift(t, n);
+        Opening {
+            call: at(&self.call),
+            body: at(&self.body),
+            ty: self.ty.as_ref().map(at),
+            proof: at(&self.proof),
+        }
+    }
+
     pub fn fold_argument(&self, expected: &c::TmTree, proof: &c::TmTree) -> Option<c::TmTree> {
         if spine(expected)?.0 != spine(&self.call)?.0 {
             return None;

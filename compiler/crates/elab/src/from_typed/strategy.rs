@@ -331,7 +331,7 @@ pub(super) fn prove(
         *strategy
     } else {
         filled = holes::fill_with(search, k, st, l, strategy).map_err(|e| match e {
-            holes::Unfilled::Unproved(_, Some(why)) => why,
+            holes::Unfilled::Unproved { why: Some(why), .. } => why,
             _ => Why::Strategy(Box::new(Unfound {
                 hole: *id,
                 code: crate::codes::PROOF_NOT_FOUND.0,

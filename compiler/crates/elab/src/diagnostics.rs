@@ -153,10 +153,15 @@ pub fn rejection<'a>(
         return Ok((error.file, source_error(&error, tree.node(node.0))));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
-        && let Some(node) = f.logical_bindings.get(*index)
+        && let Some(at) = f.logical_bindings.get(*index)
         && let Some((tree, text)) = file(f.file)
     {
-        return Ok((f.file, failure.at(tree.node(node.0), text)));
+        let node = tree.node(at.0);
+        let d = match f.stated_proof(*at) {
+            Some(error) => source_error(&error, node),
+            None => failure.at(node, text),
+        };
+        return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
@@ -237,10 +242,6 @@ pub fn rejection<'a>(
 /// different premise of the same rule can still be a compiler error.
 /// A proof a path carries to a join or a return that does not prove what
 /// is due there.
-/// A `let` whose value is not of the type written for it.
-pub(crate) const BINDING_TYPE: &str = "the term does not have the expected logical type";
-pub(crate) const BINDING_TYPE_HELP: &str = "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.";
-
 const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
 const JOIN_PROOF_HELP: &str =
     "After changing a value, update the proof about it on every path before continuing.";
@@ -385,17 +386,21 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
         // a written proof met along the rewrites in force that does not
         // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => {
-            Failure::new(200, BINDING_TYPE, BINDING_TYPE_HELP)
-        }
+        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",
             "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
         ),
-        Some(Cause::BindingType | Cause::LogicalBinding(_)) => {
-            Failure::new(200, BINDING_TYPE, BINDING_TYPE_HELP)
-        }
+        Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
         Some(Cause::TraitSignature | Cause::TraitGuarantee(_)) => Failure::new(
             200,
             "this method's `needs` and `gives` are not the contract its trait declares",
