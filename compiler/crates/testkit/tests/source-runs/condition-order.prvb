@@ -1,0 +1,70 @@
+// A condition with `&&`, `||` and `!` runs its operands from left to right,
+// each only where those before it do not decide the whole, and each branch
+// once. A local that some paths moved is dropped on the others.
+//~ exit 42
+struct Noisy { n: u32 }
+struct Log { calls: u32, drops: u32 }
+
+fn ask(log: &mut Log, r: bool) -> bool { log.calls = log.calls.wrapping_add(1u32); r }
+fn eat(log: &mut Log, s: Noisy, r: bool) -> bool { log.drops = log.drops.wrapping_add(s.n); r }
+
+fn mixed(log: &mut Log, a: bool, b: bool, c: bool, d: bool) -> u32 {
+    let mut r = 0u32;
+    if (ask(&mut log, a) || ask(&mut log, b)) && !(ask(&mut log, c) && ask(&mut log, d)) {
+        r = r.wrapping_add(1u32);
+        r = r.wrapping_add(log.calls);
+    } else {
+        r = r.wrapping_add(50u32);
+        r = r.wrapping_add(log.calls);
+    }
+    r
+}
+
+fn moved(log: &mut Log, a: bool, b: bool) -> u32 {
+    let s = Noisy { n: 7u32 };
+    if a || eat(&mut log, s, b) {
+        log.calls = log.calls.wrapping_add(1u32);
+        log.drops
+    } else {
+        log.calls = log.calls.wrapping_add(2u32);
+        log.drops.wrapping_add(20u32)
+    }
+}
+
+fn or3(log: &mut Log, a: bool, b: bool, c: bool) -> u32 {
+    if ask(&mut log, a) || ask(&mut log, b) || ask(&mut log, c) {
+        log.drops = log.drops.wrapping_add(1u32);
+        log.calls
+    } else {
+        log.drops = log.drops.wrapping_add(10u32);
+        log.calls.wrapping_add(100u32)
+    }
+}
+
+// The second operand writes what the branches read.
+fn written(a: u32, b: u32) -> u32 {
+    let mut x = a;
+    if x > 3u32 || { x = b; x > 5u32 } { x = x.wrapping_add(1u32); } else { x = x.wrapping_add(100u32); }
+    x
+}
+
+fn main() -> u32 {
+    let mut l = Log { calls: 0u32, drops: 0u32 };
+    if or3(&mut l, false, true, false) != 2u32 { return 1u32; }
+    if or3(&mut l, true, true, false) != 3u32 { return 2u32; }
+    if or3(&mut l, false, false, true) != 6u32 { return 3u32; }
+    if or3(&mut l, false, false, false) != 109u32 { return 4u32; }
+    if l.drops != 13u32 { return 5u32; }
+    l.calls = 0u32;
+    if mixed(&mut l, false, false, false, false) != 52u32 { return 6u32; }
+    if mixed(&mut l, true, false, false, false) != 5u32 { return 7u32; }
+    if mixed(&mut l, false, true, true, true) != 58u32 { return 8u32; }
+    if mixed(&mut l, true, false, true, false) != 12u32 { return 9u32; }
+    l.calls = 0u32; l.drops = 0u32;
+    if moved(&mut l, true, false) != 0u32 { return 10u32; }
+    if moved(&mut l, false, true) != 7u32 { return 11u32; }
+    if moved(&mut l, false, false) != 34u32 { return 12u32; }
+    if l.calls != 4u32 { return 13u32; }
+    if written(4u32, 0u32) != 5u32 || written(1u32, 6u32) != 7u32 || written(1u32, 2u32) != 102u32 { return 14u32; }
+    42u32
+}
