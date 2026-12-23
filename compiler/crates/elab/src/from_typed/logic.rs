@@ -3172,11 +3172,11 @@ impl Types<'_> {
             } => self.forall(binders, body, s),
             K::Quant { binders, body, .. } => self.exists(e.node, binders, body, s),
             K::PropBuild {
+                prop,
                 arm,
                 witnesses,
                 proofs,
-                ..
-            } => self.build_proof(e, arm, witnesses, proofs, goal, s),
+            } => self.build_proof(e, *prop, arm, witnesses, proofs, goal, s),
             K::FnItem(callee) if matches!(self.d.ty(e.ty), t::Ty::Arrow { .. }) => {
                 let path = self.d.path_of(callee.item);
                 let args = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
@@ -3502,7 +3502,13 @@ impl Types<'_> {
             // (`logic.prop.forall`, `logic.hole`)
             let mut t = match &a.kind {
                 t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
-                _ => self.term(a, s)?,
+                _ => {
+                    // a proof written as a function proves the premise
+                    if matches!(self.d.ty(a.ty), t::Ty::Proof(_)) {
+                        s.goal = Some(super::search::beta_head((*domain).clone()));
+                    }
+                    self.term(a, s)?
+                }
             };
             if *domain == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                 t = t_::int_of_nat(t);
@@ -3552,6 +3558,20 @@ impl Types<'_> {
             return Ok(prop);
         }
         match &e.kind {
+            // the fn being defined, whose recursive call is not yet a call
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            } if s
+                .this
+                .as_ref()
+                .is_some_and(|this| this.path == self.d.path_of(callee.item)) =>
+            {
+                let vals = self.recursion_values(e, args, needs, s)?;
+                let this = s.this.as_ref().expect("in a logic fn");
+                Ok(rebase(&this.ret, this.locals.len(), &vals))
+            }
             t::ExprKind::Call { callee, .. } => self
                 .call_result_at(
                     self.d.path_of(callee.item),
@@ -3689,6 +3709,35 @@ impl Types<'_> {
         matches!(self.d.ty(e.ty), t::Ty::Proof(_))
             && matches!(&e.kind, t::ExprKind::Call { callee, .. }
                 if !self.env.unreachable_fns.contains(self.d.path_of(callee.item)))
+    }
+
+    /// A proof of `due` left to the search, compared along the rewrites in
+    /// force (`logic.rewrite.compare`).
+    pub(super) fn found_at(
+        &self,
+        node: t::NodeId,
+        due: &c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let goal = self.rewritten(node, due.clone(), s)?;
+        let found = self.hole(node, goal, "", s)?;
+        self.along_rewrites(node, found, None, due, s)
+    }
+
+    /// The written proof `e`, whose term is `value`, as one of `due`,
+    /// compared along the rewrites in force.
+    pub(super) fn written_at(
+        &self,
+        e: &t::Expr,
+        value: c::TmTree,
+        due: &c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let actual = match !s.rewrites.is_empty() && self.lemma_call(e) {
+            true => Some(self.proof_type(e, &value, s)?),
+            false => None,
+        };
+        self.along_rewrites(e.node, value, actual.as_ref(), due, s)
     }
 
     /// `value`, a proof of `actual`, as a proof of `due`, the two compared

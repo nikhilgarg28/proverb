@@ -697,6 +697,7 @@ impl<'a> Types<'a> {
     pub(super) fn build_proof(
         &self,
         e: &t::Expr,
+        prop: t::PathId,
         arm: &str,
         witnesses: &[t::Expr],
         proofs: &[t::Expr],
@@ -714,6 +715,30 @@ impl<'a> Types<'a> {
                 "a proof built where another proposition than its own is due",
             );
         };
+        let path = self.d.path_of(prop);
+        if self.env.bound.get(path).map_or(path, |b| b) != of.info.name {
+            let short = |path: &str| path.rsplit("::").next().unwrap_or(path).to_string();
+            return Err(super::Unsupported {
+                node: e.node,
+                file: None,
+                construct: "a proof of another proposition".into(),
+                diagnostic: Some(super::SourceError {
+                    file: self.d.file,
+                    code: proverb_types::codes::MISMATCH.0,
+                    message: super::SourceMessage::Text(
+                        format!(
+                            "this proves `{}`, and a proof of `{}` is due",
+                            short(path),
+                            short(&of.info.name)
+                        )
+                        .into(),
+                    ),
+                    help: "Build the proof from a way to prove the proposition that is due."
+                        .into(),
+                }),
+                internal: false,
+            });
+        }
         let Some((k, a)) = of
             .info
             .arms
@@ -767,7 +792,7 @@ impl<'a> Types<'a> {
                     vals.push(match proofs {
                         // `@ _`: each part is left to the search, with the
                         // ones before it proved
-                        [h] if parts.len() > 1 => self.hole(h.node, due, "", s)?,
+                        [h] if parts.len() > 1 => self.found_at(h.node, &due, s)?,
                         _ => match proofs.get(i) {
                             Some(h) => self.proof_at(h, &due, s)?,
                             None => {
@@ -787,10 +812,11 @@ impl<'a> Types<'a> {
             return self.term(e, s);
         }
         match e.kind {
-            t::ExprKind::Hole => self.hole(e.node, goal.clone(), "", s),
+            t::ExprKind::Hole => self.found_at(e.node, goal, s),
             _ => {
                 s.set_goal(goal.clone());
-                self.term(e, s)
+                let value = self.term(e, s)?;
+                self.written_at(e, value, goal, s)
             }
         }
     }
@@ -1221,7 +1247,7 @@ impl<'a> Types<'a> {
                     std::cmp::Ordering::Greater => own(n + r, depth + 2),
                 })
                 .collect();
-            moved = super::search::forward(
+            moved = along(
                 &shift(&index_tys[q], (depth - n) as u32),
                 &own(n + q, depth),
                 &goals[q],
@@ -1355,6 +1381,24 @@ impl<'a> Types<'a> {
                 .chain(refls),
         )))
     }
+}
+
+/// A proof of `body` at `v` from `p`, one at `t`, along `h : t = v` at
+/// `ty`. `body` is under a binder for the value and one for the equation.
+fn along(
+    ty: &c::TmTree,
+    t: &c::TmTree,
+    v: &c::TmTree,
+    h: &c::TmTree,
+    body: c::TmTree,
+    p: c::TmTree,
+) -> c::TmTree {
+    let to_here = t_::eq(shift(ty, 1), shift(t, 1), c::TmTree::Bound { i: 0 });
+    let motive = t_::lam(ty.clone(), t_::lam(to_here, body));
+    t_::apps(
+        t_::c("Eq.rec", &[0, 1]),
+        [ty.clone(), t.clone(), motive, p, v.clone(), h.clone()],
+    )
 }
 
 /// Mark the binders that `t`, over the first `n`, names.

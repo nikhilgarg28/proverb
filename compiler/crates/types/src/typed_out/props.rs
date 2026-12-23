@@ -266,7 +266,13 @@ impl<'a> Emit<'a> {
                 let ty = if open {
                     self.intern(t::Ty::Infer)
                 } else {
-                    self.ty(w, self.body.pats[&w.index()])?
+                    let ty = self.body.pats[&w.index()];
+                    match self.view.kind(ty) {
+                        // a proof among the values: its proposition is the
+                        // arm's
+                        crate::ty::Kind::Proof => self.proof_from_callee(w),
+                        _ => self.ty(w, ty)?,
+                    }
                 };
                 t::PatKind::Bind {
                     local: self.declare(name, name.text(self.text), ty, false),
