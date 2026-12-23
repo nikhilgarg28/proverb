@@ -1,6 +1,5 @@
 //~ question: Is the model of an Option or Result exact where the models of what it holds are?
 //~ spec: gen.std.exact-equiv
-//~ rfc: 0084
 
 use std::logical::{ExactEquiv, ModelOf};
 logic fn nested(

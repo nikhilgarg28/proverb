@@ -185,7 +185,7 @@ gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
 gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
 gen-exact-equiv/key-only.reject.prvb:28 P0312: reported
-gen-exact-equiv/option-law-inexact.reject.prvb:7 P0225: reported
+gen-exact-equiv/option-law-inexact.reject.prvb:6 P0225: reported
 gen-exact-equiv/refl-missing.reject.prvb:22 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: reported
 gen-impl/concrete-equality-conditional-impls.reject.prvb:5 P0103: reported
