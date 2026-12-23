@@ -5417,6 +5417,51 @@ fn a_bounds_failure_does_not_label_other_accesses() {
     assert!(!rendered.contains("a bounds proof"), "{rendered}");
 }
 
+/// GCC 12 and 13 took the write to change nothing: the slice
+/// iterator is a structure read through a pointer into a call that returns
+/// the element's address (`copied` in the C backend's `emit.rs`).
+#[test]
+fn a_write_through_an_iterated_element_survives_optimization() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::iter::Iterator;
+fn main() -> u32 {
+    let mut data = [1u32, 2, 3];
+    {
+        let view = &mut data[..];
+        using view.lend_mut() as r {
+            let mut it = r.iter_mut();
+            match it.next() {
+                Some(mut item) => { item.deref_mut() = 7; },
+                None => {},
+            }
+        }
+    }
+    data[0]
+}
+",
+    );
+    for backend in ["c", "llvm", "cranelift"] {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(7),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[test]
 fn chapter13_slice_ranges_check_the_written_bounds() {
     let w = Workspace::new();

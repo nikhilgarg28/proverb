@@ -2891,6 +2891,11 @@ impl Types<'_> {
                 let ty = t_::lower_under(params, &ty).or_else(|_| {
                     unsupported(node, "a logical type the proof checker does not represent")
                 })?;
+                // Inductive types are admitted before every definition, and a
+                // pointer's snapshot is an opaque one (`mem.model`).
+                if super::constants(&ty).contains("Ptr") {
+                    return unsupported(node, "a logical type that holds a pointer");
+                }
                 Ok(Ctor {
                     name: format!("{name}.{c}"),
                     r#type: over_params(ty),
