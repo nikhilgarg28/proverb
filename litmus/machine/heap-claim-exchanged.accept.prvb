@@ -1,0 +1,33 @@
+//~ question: May a program exchange the claim to a full cell of the Heap for a claim that covers the same cell?
+//~ spec: corp.trait
+//~ rfc: 0116
+
+use foundation::corp::{Corp, Holding, View, exchanges, exchanges_by};
+use foundation::mem::{FULL, Loc};
+use foundation::perm::Charter;
+use std::heap::{Grant, HeapStake, Slot, cell_of};
+use std::logical::Snap;
+use std::perm::Heap;
+
+// The books go on to hold, whatever the other stakes are.
+logic fn exchanged(x: HeapStake) -> @(exchanges<Heap>(x, x)) {
+    exchanges_by<Heap>(
+        x,
+        x,
+        |v: View| |rest: HeapStake| |
+            h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        | h,
+    )
+}
+
+fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, FULL>)
+    gives(@(kept.slot() === full.slot()))
+{
+    let s: Snap<Slot<T>> = Grant::slot(snap!(full));
+    let claim = full.into_holding(s);
+    let same = exchanged(cell_of<T>(a, s));
+    let again = Holding::exchange(claim, cell_of<T>(a, s), same);
+    Grant::from_holding(s, again)
+}
+
+fn main() -> u32 { 0 }

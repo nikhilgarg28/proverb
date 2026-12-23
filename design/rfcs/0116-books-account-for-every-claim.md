@@ -90,9 +90,9 @@ back to its allocator: that it has no records.
 
 | Rule | Examples |
 |---|---|
-| `corp.trait` | `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb`, `litmus/machine/heap-claim-for-nothing.reject.prvb` |
+| `corp.trait` | `litmus/machine/heap-claim-exchanged.accept.prvb`, `litmus/machine/corp-empty-books.reject.prvb`, `litmus/machine/corp-invalid-born.reject.prvb`, `litmus/machine/heap-claim-for-nothing.reject.prvb` |
 
-The first two only lose the member `books_drop`, as does `env.birth`'s
+The two `corp-` examples only lose the member `books_drop`, as does `env.birth`'s
 `litmus/machine/birth-corp-binding.accept.prvb`. Their verdicts stay.
 
 ## Interactions
@@ -103,7 +103,7 @@ The first two only lose the member `books_drop`, as does `env.birth`'s
 | Contracts, logic and proofs | `<K as Corp>::books_drop` is gone. Only std's own proofs about the Heap used it. |
 | Ownership and permissions | A claim to live heap memory leaves a program only as the block goes back. |
 | Erasure and runtime behavior | None. |
-| Modules, compilation and caching | std has more to prove about the Heap. |
+| Modules, compilation and caching | std has about 1,200 more lines of proof about the Heap. The time to check all of std does not change measurably. |
 | C interoperability | None. |
 | Diagnostics | None. |
 | Trust model and Lean model | One obligation less in the trait. The model's steps lose the drop of a stake. |
