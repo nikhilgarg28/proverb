@@ -10,6 +10,7 @@ use super::search;
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
+use std::sync::Arc;
 
 // The IDs belong to elaboration. Keep procedure choice in the identity
 // of a pending proof so a change to `by` also invalidates retained fills.
@@ -248,6 +249,39 @@ pub(super) fn fill(
     t: &c::TmTree,
 ) -> Result<c::TmTree, Unfilled> {
     fill_in(k, st, &[], t)
+}
+
+/// `jobs` independent jobs on up to `threads` workers, in order. Each
+/// worker has the logic `fork` gives it, and a store of its own over `st`,
+/// so a result can hold no term of the store.
+pub(super) fn each<K, F: FnOnce() -> K + Send, T: Send>(
+    st: &mut Store,
+    threads: usize,
+    jobs: usize,
+    fork: impl Fn() -> F,
+    job: impl Fn(&mut K, &mut Store, usize) -> T + Sync,
+) -> Vec<T> {
+    let sealed = Arc::new(std::mem::take(st));
+    let mut out = Vec::with_capacity(jobs);
+    let Ok(()) = proverb_work::ordered_with(
+        jobs,
+        threads,
+        |i| [i as u8; 32],
+        || {
+            let (logic, job, sealed) = (fork(), &job, sealed.clone());
+            move || {
+                let mut logic = logic();
+                let mut own = Store::over_sealed(sealed);
+                move |i| job(&mut logic, &mut own, i)
+            }
+        },
+        |_, result| {
+            out.push(result);
+            Ok::<_, std::convert::Infallible>(())
+        },
+    );
+    *st = Arc::into_inner(sealed).expect("the workers are done");
+    out
 }
 
 /// [`fill`] in the logical context `l`.
