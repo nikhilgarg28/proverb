@@ -1,0 +1,12 @@
+{
+  "question": "Does a fact about an element of an array hold of the same element of `a[..]`?",
+  "spec": [
+    "core.check.array-slice"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn wants(s: &[u32]) needs(@(1 <= s.len()), @(s[0] == 7)) {}\n\nfn go(a: &[u32; 3]) needs(@(a[0] == 7)) {\n    wants(&a[..]);\n}\n"
+  }
+}

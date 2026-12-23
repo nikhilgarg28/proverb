@@ -541,3 +541,21 @@ enclosing range's offset. On release, the slice receives the final array
 snapshot list, including after whole-array assignment. Restore any
 enclosing range with the usual splice. Erasure drops the evidence and
 preserves the location. A zero width requires no element access.
+
+## Proposed array views (RFC 0106)
+
+r[core.check.array-slice]
+`p as [T]` is a place for `p` of type
+`[T; n]` and whole content: the array's elements as a slice. Its type is
+`[T]`. Its content is the element list of `p`'s content, with the proof
+that `n` fits `usize`, and needs no proof from the program. It is the place
+`p` itself: it has `p`'s path, so it overlaps what `p` overlaps, and it
+grants the access `p` grants. It is passed or held by `&` or `&mut`, or
+yielded by an accessor, and is no part of a longer place: its elements and
+ranges are those of `p`. Passing it by `&mut` replaces `p`'s content by a
+fresh variable `v : Snap [T; n]`, as passing `p` does, and the final content
+of the argument is the element list of `v`. A hold of it is a hold of `p`,
+whose name stands for `p as [T]`. An accessor that yields it restores `p` by
+the same fresh variable. `a[..]` on an array `a`, in code and in logic,
+elaborates to this place and this list. `a[lo..hi]` stays a range, also
+where it covers the array.

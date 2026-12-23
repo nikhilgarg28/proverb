@@ -1,8 +1,7 @@
 {
   "question": "Does what a call proves about `a[..]` hold at the next `a[..]`?",
   "spec": [
-    "core.check.element",
-    "core.check.call.part"
+    "core.check.array-slice"
   ],
   "rfc": "0106",
   "entry": "app",

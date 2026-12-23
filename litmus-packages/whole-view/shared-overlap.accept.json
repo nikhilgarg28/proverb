@@ -1,7 +1,7 @@
 {
   "question": "Can a whole view of an array and an element of it both be read by one call?",
   "spec": [
-    "core.check.apart"
+    "core.check.array-slice"
   ],
   "rfc": "0106",
   "entry": "app",

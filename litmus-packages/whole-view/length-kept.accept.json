@@ -1,0 +1,12 @@
+{
+  "question": "Is the length of `a[..]` known after a call that does not state it?",
+  "spec": [
+    "core.check.array-slice"
+  ],
+  "rfc": "0106",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn touch(s: &mut [u32]) {}\n\nfn wants(s: &[u32]) needs(@(s.len() === 3)) {}\n\nfn go() {\n    let mut a = [7u32, 1u32, 2u32];\n    touch(&mut a[..]);\n    wants(&a[..]);\n}\n"
+  }
+}

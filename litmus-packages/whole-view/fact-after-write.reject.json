@@ -1,8 +1,7 @@
 {
   "question": "Is a fact about `a[..]` gone once an element of `a` is written?",
   "spec": [
-    "core.check.element",
-    "core.check.call.part"
+    "core.check.array-slice"
   ],
   "rfc": "0106",
   "entry": "app",

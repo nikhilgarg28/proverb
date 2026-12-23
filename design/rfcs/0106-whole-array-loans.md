@@ -1,4 +1,4 @@
-# RFC 0106: A whole-array loan keeps the array
+# RFC 0106: Lending an array as a slice is a conversion
 
 - **Status:** draft
 - **Issue:** issues/whole-array-loans.md
@@ -6,17 +6,17 @@
 
 ## Summary
 
-`&a[..]` and `&mut a[..]` lend a whole array as a slice. Today Core treats
-them as the range `a[0..N]`, so what a callee proves about the slice it
-was lent is lost at the next `a[..]`. This RFC makes `a[..]` its own form
-of place: the array itself, read as a slice. Facts then carry from one
-loan to the next with no proof step.
+Core gets one new form, the conversion of an array place to a slice:
+`p as [T]`. Elaboration writes it for `a[..]` on an array, so Core never
+sees the brackets. The array and the slice then have one list of elements,
+and what a program knows of one it knows of the other.
 
-It relies on a rule that is already accepted: a slice's length is the same
-in every version of it (`types.slice`, `core.ctx.unsized`). It changes no
-accepted decision, no syntax and nothing in proof search. Nothing here is
-implemented. The wording proposed for `spec/13-core.md` is below; the
-chapter is unchanged until the owner decides.
+Today `a[..]` becomes the range `a[0..N]`, whose content is a different
+term. Facts are lost at each `a[..]`.
+
+It relies on an accepted rule: a slice's length is the same in every
+version of it (`types.slice`, `core.ctx.unsized`). It changes no accepted
+decision, no syntax and nothing in proof search. It is not implemented.
 
 ## Motivation
 
@@ -32,137 +32,161 @@ fn find() -> bool {
 }
 ```
 
-This is refused with P0312: `binary_search` needs its slice sorted, and
-nothing says that `a[..]` is. `sort` did prove it, about the slice it was
-lent. Write `l` for the list of `a` before the call and `v` for the final
-content of that slice. Afterwards Core has these contents:
+This is refused with P0312: `binary_search` needs its slice sorted. `sort`
+did prove it, about the slice it was lent. Write `l` for the list of `a`
+before the call and `v` for the final list of that slice:
 
-| Place | Content now | What `sort` proved |
+| Place | Content after the call, today | With this RFC |
 |---|---|---|
-| `a` | `splice l 0 3 v` | |
-| `a[..]` | `drop 0 (take 3 (splice l 0 3 v))` | `sorted v` |
+| `a` | `splice l 0 3 v` | `v` |
+| `a[..]` | `drop 0 (take 3 (splice l 0 3 v))` | `v` |
 
-The two lists are equal only because `v` has three elements. That is a
-theorem and not a computation, so the kernel does not see that they are
-one list, and the search does not rewrite with it.
+Today both equal `v` only by a theorem about lengths. The kernel does not
+see one list, and the search does not rewrite with the theorem.
 
-Two forms already work. A slice parameter `s` keeps its facts, since
-`s[..]` is `s`. So does a view with a name:
-
-```
-let v = &mut a[..];
-sort(&mut v);
-let (found, _i) = binary_search(&v, &key);
-```
+The same happens between `a[..]` and `a`. A call that promises `s[0] == 7`
+of `a[..]` does not meet a function that needs `a[0] == 7`, nor the other
+way round.
 
 ## Design
 
-A place gets one new form. For a place `p` of type `[T; n]`, `p[..]` is
-the whole of `p` as a slice.
+`[T; n]` to `[T]` is a change of type that keeps the place, as in Rust.
+`a[..]` is how a program writes it. So elaboration turns the spelling into
+the conversion, and Core has a rule for the conversion.
 
-- **Reading.** The content of `p[..]` is the list of `p`'s content, with
-  the proof that `n` fits `usize`.
-- **Lending by `&mut`.** After the call, the content of `p` is a fresh
-  variable `v` of type `Snap [T; n]`. Where the callee's `gives` say
-  `final!(s)`, they are read at the list of `v`.
-- **Holding.** `hold x = &mut p[..]` keeps `p`'s content, an array's. `x`
-  has type `[T]`, and reading it gives that array's list. Writes to an
-  element or a range of `x`, and passing `x` on by `&mut`, change the
-  content as they change an array's. `release x` puts it back in `p`.
+```rust
+sort(&mut a[..]);     // Core: sort(&mut (a as [u32]))
+```
 
-In the example `a` then holds `v`. Both the slice `sort` proved sorted and
-the slice `binary_search` is given are the list of `v`: the same term.
+`p as [T]`, for a place `p` of type `[T; n]`:
 
-`p[..]` needs no bounds proof. It overlaps every element and range of `p`,
-as `p` does. `a[0..3]` stays a range, even where it covers the array.
-`s[..]` of a slice `s` stays `s`.
+- **Type and content.** It has type `[T]` and the elements of `p`. That `n`
+  fits `usize` is known from the type, so there is nothing to prove.
+- **Path.** It is the place `p`. It overlaps `p`, each element and each
+  range of `p`, with no change to `core.check.apart`.
+- **Passing it by `&mut`.** Afterwards `p` has a fresh value `v` of type
+  `Snap [T; n]`, exactly as after passing `p` by `&mut`. What the callee
+  says of `final!(s)` is said of the elements of `v`.
+- **Naming it.** `let v = &mut a[..]` holds `a`, and each use of `v` as a
+  slice is `v as [T]`. `core.check.hold` and `core.check.release` do not
+  change.
+- **Yielding it.** An accessor may yield `self.items[..]`. Its release
+  restores the array by the same fresh value.
 
-**Why the callee cannot break it.** Typing the fresh content as an array
-states that the callee returns as many elements as it was given. A body
-changes a slice only by writing elements and ranges, or by passing it on.
-None of these changes the length, which is what `types.slice` states.
-Today's content for a lent range relies on the same fact:
-`splice l lo hi v` always has the length of `l`, whatever `v` has.
+It is never part of a longer place. `a[..][i]` is `a[i]`, and
+`a[..][1..2]` is `a[1..2]`. It cannot be moved, copied or assigned. A
+written `a[0..3]` stays a range, even where it covers the array, and `s[..]`
+of a slice stays `s`.
 
-### Proposed wording
+In logic, `a[..]` is the slice with the elements of `a`, in the same form.
 
-`core.check.element` gains, after its sentence on range places:
+**Why the callee cannot break it.** Giving `p` a value of type
+`Snap [T; n]` states that the callee returns as many elements as it got. A
+body changes a slice only by writing elements and ranges or by passing it
+on, and none of these changes its length. That is `types.slice`, which a
+trusted or extern function has to respect too. Today's `splice` keeps the
+length whatever the callee does, so it does not lean on that rule here.
+This RFC does, which is the one point of trust to look at.
 
-> A whole view `p[..]` needs `p` of type `[T; n]` and no proof. Its type is
-> `[T]` and its content is the list of `p`'s content.
+The proposed rule is `core.check.array-slice` in
+[array.md](../../spec/array.md).
 
-`core.check.call.part` gains, after its list of parts:
+### What it does not do
 
-> For a whole view `p[..]` the fresh variable `v` has type `Snap [T; n]`
-> and replaces `p`'s content. The final content of the argument is the
-> list of `v`.
-
-`core.check.hold` gains:
-
-> A hold of a whole view `p[..]` has the content of `p`, and reads as its
-> list.
-
-`core.check.apart` treats `p[..]` as `p`.
+- **`Vec` and other owners.** Their view is a function call, and Core does
+  not know that it returns the owner's elements. Elaboration can restate
+  the facts along the equation in the function's contract. That needs no
+  rule, and was prototyped (see Alternatives). It is separate work.
+- **Facts about all indices, between `a` and `a[..]`.** In logic `a.len()`
+  of a `[T; 3]` is the literal `3`, and `s.len()` is the length of a list.
+  So `forall |j: Nat| j < a.len() ==> ..` and the same for `a[..]` differ
+  in their first hypothesis. Facts carried from one `a[..]` to the next
+  are not affected, nor are facts about single elements. This needs its
+  own decision about what `a.len()` means in logic.
+- **Ranges.** `sort(&mut a[0..2])` then `&a[0..2]` still loses facts.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `core.check.element` | `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json` |
-| `core.check.call.part` | `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json` |
-| `core.check.hold` | `litmus-packages/whole-view/fact-after-hold.accept.json`, `litmus-packages/whole-view/overlap.reject.json` |
-| `core.check.apart` | `litmus-packages/whole-view/shared-overlap.accept.json`, `litmus-packages/whole-view/overlap.reject.json` |
+| `core.check.array-slice` | `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/fact-after-hold.accept.json`, `litmus-packages/whole-view/element-from-slice.accept.json`, `litmus-packages/whole-view/element-to-slice.accept.json`, `litmus-packages/whole-view/length-kept.accept.json`, `litmus-packages/whole-view/shared-overlap.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json`, `litmus-packages/whole-view/unstated-change.reject.json`, `litmus-packages/whole-view/overlap.reject.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | None. `a[..]` keeps the type `[T]`. |
-| Contracts, logic and proofs | More programs are accepted. A `final!(s).len() === s.len()` in a callee's `gives` is no longer needed for whole-array loans; it still is for ranges. In logic, `a[..]` means the same list, written in fewer terms. |
-| Ownership and permissions | None. Holds, modes and separation are those of `p`. |
-| Erasure and runtime behavior | None. A whole view is the address of the array and the length `n`, as the range is today. |
-| Modules, compilation and caching | Core's serialized places get one form, so stored library results change version. Terms get smaller, and there is no bound to prove. |
+| Types and interfaces | None. `a[..]` keeps the type `[T]`. No conversion is inserted where none is written. |
+| Contracts, logic and proofs | More programs are accepted. For `a[..]`, a callee no longer has to state `final!(s).len() === s.len()`. For ranges it still does. |
+| Ownership and permissions | None. Access, holds and separation are those of the array. |
+| Erasure and runtime behavior | None. The address of the array and the length `n`, as the range `a[0..n]` is today. |
+| Modules, compilation and caching | One more form of place in serialized Core, so the version of stored libraries changes. Terms get smaller, and a bounds proof goes away. |
 | C interoperability | None. |
-| Diagnostics | None new. |
-| Trust model and Lean model | No new trusted function. The Lean model needs the place form, its content, and its part in calls, holds and separation, before the compiler. |
-| RFC 0103, array loans | The inverse direction: it lends a slice as an array. `as_mut_array` of a whole view gives back the array's own content. |
+| Diagnostics | Overlapping loans of `a[..]` and `a[i]` are P0307, conflicting borrows, where today they ask for a proof that cannot exist (P0312). |
+| Trust model and Lean model | No new trusted function. The Lean model gets the form first. See the point of trust above. |
+| RFC 0103, array loans | The inverse: a slice, with a proof of its length, lent as an array. Both keep the path and change the type. |
 
 ## Alternatives
 
-**Leave it, and name the view.** No work, and the named form above checks
-today. But the direct program is what people write first, and its error
-does not point to the workaround.
+**Leave it, and name the view.** `let v = &mut a[..]`, then `v` for both
+calls, checks today. But the direct program is what people write first, and
+facts still do not pass between `a` and `a[..]`.
 
-**Add a step to proof search.** The search could rewrite
-`drop 0 (take n (splice l 0 n v))` to `v` when it can prove `v`'s length.
-No rule changes. Every search would try one more rewrite, which slows
-compiles for programs that never lend an array, and the owner asked on
-2026-12-23 that the default search not get more complex.
+**Restate the facts in elaboration.** Prototyped on the branch
+`claude/view-facts-spike`. When a loan starts or ends, elaboration proves
+each known fact again for the other list. Core stays as it is, and it is
+the way to serve `Vec`. For arrays it was too costly: every `a[..]` restates
+every fact, and one test of std's slices, with 15 searches of two arrays,
+ran out of memory at 14 GB. It also missed facts about single elements from
+`a[..]` to `a`.
 
-**Give the length as a fact.** After any `&mut` loan of a slice, Core could
-add `len(new) === len(old)`. This would help ranges and slice parameters
-too, and callees could stop stating it. On its own it does not fix the
-example: the two lists would still be equal only by a theorem. It also
-adds a fact to every body that lends a slice, which the search then reads.
+Restating only when a `&mut a[..]` ends is cheap and makes the example
+check. Facts between `a` and `a[..]` are still lost.
+
+**Rewrite in proof search.** Every search would try one more step, which
+slows programs that never lend an array. The owner asked on 2026-12-23 that
+the default search not get more complex.
+
+**Reduce the range in the kernel.** `drop 0 (take n l)` is not `l` by
+computation when `l` is a variable, so this needs a new equation in both
+kernels. That is a larger addition to what is trusted.
+
+## Evidence
+
+The conversion is not built. After it, a call on `a[..]` leaves the array
+as a call on `a` does today, so programs whose functions take
+`&mut [u32; 3]` show what to expect. On the slice stack with PR 504:
+
+| Program | Core output | Check time |
+|---|---|---|
+| 1 sort of the whole array | 31,608 B | 0.24 s |
+| 5 sorts | 32,767 B | 0.24 s |
+| 10 sorts | 34,261 B | 0.27 s |
+| 1 sort, then 16 searches | 36,548 B | 0.25 s |
+
+Each further sort adds about 300 B. Through `a[..]` today, five sorts take
+707,414 B. Facts about the order and about single elements carry between
+those calls, and are gone after a write to `a[0]`.
+
+The examples of this RFC ran on the same compiler. `fact-between-loans`,
+`fact-after-hold`, `element-from-slice` and `element-to-slice` are refused
+today with P0312 and would be accepted. `overlap` is refused with P0312 and
+would be refused with P0307. The other four already have their outcome.
 
 ## Prior art
 
-Rust has no contracts to keep, and there `&mut a[..]` is an ordinary call
-of `IndexMut` with a full range. The verifiers for Rust are the closer
-comparison, and have not been studied for this draft.
+Rust converts `&mut [T; N]` to `&mut [T]` by an
+[unsized coercion](https://doc.rust-lang.org/reference/type-coercions.html#unsized-coercions),
+which it inserts where a slice is expected. Here the program writes
+`a[..]`, and nothing is inserted. Other verifiers for Rust have not been
+studied for this draft.
 
 ## Unresolved questions
 
-The choice between this rule and the alternatives is recorded in
-[the issue](../../issues/whole-array-loans.md). The recommendation is this
-rule. It blocks nothing: the slice and array work can merge without it.
+The decision is recorded in
+[the issue](../../issues/whole-array-loans.md). It blocks nothing: the slice
+and array work can merge without it.
 
-If accepted, the order is the Lean model with accepted and rejected Core
-programs, then the Rust checker compared with it, then elaboration of
-`a[..]` on an array. The check time of std is measured before and after.
-
-The examples were run on the current compiler. `fact-between-loans` and
-`fact-after-hold` are refused today with P0312, as the motivation says.
-`shared-overlap` is accepted and `fact-after-write` is refused, as marked.
-`overlap` is refused with P0312, since a range and an element can be
-apart, and would be refused with P0307.
+If accepted: the Lean model with accepted and rejected Core programs, then
+the Rust checker compared with it, then elaboration of `a[..]`, then the
+check time of std before and after. To verify while building: a closure that
+captures a named view, which has to capture the array and convert inside.
