@@ -3158,6 +3158,11 @@ def isLinearStruct (P : Program) : Ty → Bool
   | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.linear)
   | _ => false
 
+/-- A struct type with a `Drop` implementation. -/
+def hasDropImpl (P : Program) : Ty → Bool
+  | .named nm _ _ _ => (P.structs.find? (·.name == nm)).any (·.drop.isSome)
+  | _ => false
+
 /-- Every signature of the program: its functions, the trusted erased
 functions, and the erased functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
@@ -3402,6 +3407,7 @@ def decls (P : Program) : Decls KTm KTy where
   dependedOn T f := dependedOnTy P T f = true
   destructible T m := canDestruct P T m = true
   linear T := isLinearStruct P T
+  dropImpl T := hasDropImpl P T
   variants
     | .never => some []
     | .bool => some [("true", []), ("false", [])]
@@ -3441,6 +3447,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   dependedOn := dependedOnTy P
   destructible := canDestruct P
   linear := isLinearStruct P
+  dropImpl := hasDropImpl P
   complete := foreignValue P P.structs.length
   erasable := isPhantom P
   sealedFrom := isSealedFrom P

@@ -179,8 +179,9 @@ A change to a measured stage is measured: run `cargo xtask bench --record`
 before it and after it on the same machine, and say in the pull request
 what the two lines show ([perf/README.md](perf/README.md)). Continuous
 integration runs `cargo xtask bench-gate` on every pull request and fails
-if the core checker executes over 5% more instructions than the base
-does; a pull request that is meant to cost more carries the label
+if a measured stage executes over 5% more instructions than the base
+does, or if an average line of the standard library costs over 5% more
+to check; a pull request that is meant to cost more carries the label
 `compile-time-change` and says why.
 
 ## Writing
@@ -209,7 +210,7 @@ cargo xtask decisions             # write design/decisions/README.md, the index 
 cargo xtask rfcs                  # numbered RFCs and their decision status
 cargo xtask std                   # rewrite std/prim's integer files from int.template; check fails if they are stale
 cargo xtask pr-check --base origin/main
-cargo xtask diff-run              # litmus-chapter13 mains: chapter 13 erasure + C, Cranelift and LLVM against Lean's run (needs `lake build core-run`, LLVM 19)
+cargo xtask diff-run              # litmus-chapter13 mains: chapter 13 erasure + C, Cranelift and LLVM against Lean's run (needs `lake build core-run`, LLVM 23 or 19)
 cargo xtask diff-run --fuzz 200    # the same for random chapter 13 programs from lean/Proverb/CoreSpec/Fuzz.lean, plus a mutant of each the compiler's checker must reject with the model's error (needs `lake build export core-run`)
 cargo xtask lean-compare erase    # litmus-chapter13: chapter 13 erasure against Lean's Erase model, as canonical IR JSON (needs `lake build core-erase`)
 cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt

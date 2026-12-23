@@ -1,0 +1,26 @@
+//~ question: Can a claim be dropped?
+//~ spec: corp.claim
+//~ rfc: 0107
+
+use foundation::corp::{Claim, State};
+use foundation::logical::Snap;
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{cell_of, filled, Heap, HeapStake};
+
+// A cell that always holds 7.
+#[derive(Phantom)]
+pub struct Seven { pub now: Snap<u32> }
+
+impl State<HeapStake, Loc> for Seven {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop { self.now === 7 }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake { cell_of<u32>(a, filled<u32>(self.now)) }
+}
+
+fn lose<a: Loc>(c: Claim<Heap, Loc, Seven, a>) { //~ error[P0311]: a linear value would be discarded
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: a linear value stored in the cell would be lost with nothing said

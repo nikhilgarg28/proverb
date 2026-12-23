@@ -660,6 +660,12 @@ struct Emit<'a> {
     loop_binds: Option<(u32, Node<'a>)>,
     /// Only written contracts can carry facts out of a loop (RFC 0040).
     loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// The labels of the try blocks around, innermost last: where a `?`
+    /// that fails goes (`ops.try.control`).
+    try_labels: Vec<String>,
+    /// The proofs the `let` being built names of a `?` (`ops.try.fact`),
+    /// bound after it.
+    continued: Vec<t::Stmt>,
     /// the tail `v # (p)` of the `else` block being emitted, with the
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
@@ -798,6 +804,8 @@ impl<'a> Emit<'a> {
             givens: None,
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
+            try_labels: Vec::new(),
+            continued: Vec::new(),
             exit_tail: None,
             yields: HashSet::default(),
             exit_entries: Vec::new(),
@@ -2817,7 +2825,9 @@ impl<'a> Emit<'a> {
     fn unreachable_proof(&self, n: Node<'a>) -> Option<Node<'a>> {
         match n.kind() {
             k if proverb_syntax::identity::is_declaration(k) => return None,
-            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr => return Some(n),
+            K::ProveExpr | K::UnfoldExpr | K::RewriteStmt | K::SnapExpr | K::ModelExpr => {
+                return Some(n);
+            }
             K::LetStmt if n.proof_annotation().is_some() => return Some(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => return Some(n),
             _ => {}
@@ -2860,7 +2870,10 @@ impl<'a> Emit<'a> {
             }
             let last = i + 1 == parts.len();
             match s.kind() {
-                K::LetStmt => stmts.push(self.let_stmt(*s)?),
+                K::LetStmt => {
+                    stmts.push(self.let_stmt(*s)?);
+                    stmts.append(&mut self.continued);
+                }
                 K::ExprStmt => {
                     let Some(inner) = s.children().find(|c| !c.is_token()) else {
                         continue;
@@ -2872,10 +2885,6 @@ impl<'a> Emit<'a> {
                         stmts.push(t::Stmt::Expr(self.value(inner)?));
                     }
                 }
-                k if (is_expr(k) || k == K::RefExpr) && last => {
-                    tail = Some(Box::new(self.value(*s)?))
-                }
-                k if is_expr(k) => stmts.push(t::Stmt::Expr(self.value(*s)?)),
                 K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 // a declaration in a block is a declaration of its own, with
                 // a tree of its own; it runs nothing here (`mod.names.block`)
@@ -2889,6 +2898,8 @@ impl<'a> Emit<'a> {
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}
+                k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
+                k if is_expr(k) => stmts.push(t::Stmt::Expr(self.value(*s)?)),
                 _ => return unsupported(*s, "this statement"),
             }
             if !self.logic && !diverged && !last {
@@ -3902,6 +3913,45 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// The base of the field expression `n`, and the field it names.
+    fn field_step(&self, n: Node<'a>) -> R<(Node<'a>, String)> {
+        let base = n.children().find(|c| !c.is_token()).unwrap();
+        let field = n
+            .children()
+            .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+            .last()
+            .ok_or_else(|| Unsupported::new(n.index(), "a field with no name"))?;
+        Ok((base, field.text(self.text).to_string()))
+    }
+
+    /// `n`, the field `field` of `base`, which is not a place
+    /// (`values.place.fresh`). A path of fields is one read, so what lies on
+    /// the way to the last is not moved out; parentheses end the path.
+    fn fresh_field(&mut self, n: Node<'a>, base: Node<'a>, field: String) -> R<t::ExprKind> {
+        let mut path = vec![field];
+        let mut value = base;
+        while value.kind() == K::FieldExpr {
+            let (base, field) = self.field_step(value)?;
+            path.push(field);
+            value = base;
+        }
+        path.reverse();
+        let copy = self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.is_copy(ty));
+        Ok(t::ExprKind::FreshField {
+            mode: if copy {
+                t::UseMode::Copy
+            } else {
+                t::UseMode::Move
+            },
+            value: Box::new(self.value(value)?),
+            path,
+        })
+    }
+
     /// The checker's bare Proof kind omits the proposition. Follow a
     /// projection through the written tuple type to keep each component's
     /// own proof, including when the tuple is forwarded to another call.
@@ -4140,18 +4190,14 @@ impl<'a> Emit<'a> {
             K::MatchExpr => self.match_expr(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
-                let base = n.children().find(|c| !c.is_token()).unwrap();
-                let field = n
-                    .children()
-                    .filter(|c| matches!(c.kind(), K::Ident | K::Int))
-                    .last()
-                    .ok_or_else(|| Unsupported::new(n.index(), "a field with no name"))?;
-                if !self.place_expr(base) {
-                    return unsupported(n, "a field of a value that is not a place");
-                }
-                t::ExprKind::Field {
-                    base: Box::new(self.expr(base)?),
-                    field: field.text(self.text).to_string(),
+                let (base, field) = self.field_step(n)?;
+                if self.place_expr(base) {
+                    t::ExprKind::Field {
+                        base: Box::new(self.expr(base)?),
+                        field,
+                    }
+                } else {
+                    self.fresh_field(n, base, field)?
                 }
             }
             K::TupleExpr => {
@@ -4234,6 +4280,8 @@ impl<'a> Emit<'a> {
                 }
             }
             K::ForExpr => self.for_expr(n)?,
+            K::TryExpr => self.try_expr(n)?,
+            K::TryBlockExpr => self.try_block(n)?,
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
@@ -4310,9 +4358,9 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
-            // `snap!(x)` in run-time code is logical: its value is a term
-            // (`logic.capture`)
-            K::SnapExpr => {
+            // `snap!(x)` and `model!(x)` in run-time code are logical: their
+            // value is a term (`logic.capture`)
+            K::SnapExpr | K::ModelExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
@@ -4558,6 +4606,186 @@ impl<'a> Emit<'a> {
             },
             name,
         })
+    }
+
+    /// A call of one of `Try`'s members, kept by the typer at `key`, of
+    /// `args`, returning `ty`.
+    fn try_member_call(&mut self, key: Node<'a>, ty: t::TyId, args: Vec<t::Expr>) -> R<t::Expr> {
+        let (sig, callee) = self.callee(key)?;
+        let needs = self.call_needs(key, sig, &callee.types)?;
+        Ok(self.node_expr(
+            key,
+            ty,
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            },
+        ))
+    }
+
+    /// `e?` (`ops.try`): `match Try::branch(e) { Continue(v) => v,
+    /// Break(r) => exit }`, the exit a `break` to the innermost try block
+    /// or else a `return`, of the destination's `Try::from_residual(r)`
+    /// (`ops.try.control`).
+    fn try_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (Some(operand), Some(q)) = (crate::check::first_expr(n), n.child(K::Question)) else {
+            return unsupported(n, "a `?` with no operand");
+        };
+        let operand = self.value(operand)?;
+        let branch_ty = self.expr_ty(q)?;
+        let t::Ty::Adt { args, .. } = self.tys[branch_ty.0 as usize].clone() else {
+            return unsupported(n, "a `?` whose carrier this stage did not find");
+        };
+        let [out, residual] = args[..] else {
+            return unsupported(n, "a `?` whose carrier this stage did not find");
+        };
+        let mut branch = self.try_member_call(n, branch_ty, vec![operand])?;
+        self.name_continuing(n, &mut branch);
+        let v = self.declare(q, "v", out, false);
+        let r = self.declare(q, "r", residual, false);
+        let bind = |local, ty| t::Pat {
+            node: t::NodeId(q.index()),
+            ty,
+            kind: t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        // whether each payload is `Copy`, by the typer's own types
+        let copy = |s: &Self, ty: Option<Ty>| ty.is_some_and(|ty| s.is_copy(ty));
+        let out_copy = copy(self, self.body.exprs.get(&n.index()).copied());
+        let res_copy = match self.body.exprs.get(&q.index()).map(|&b| self.view.kind(b)) {
+            Some(Kind::Adt(_, l)) => copy(self, self.view.list(l).get(1).copied()),
+            _ => false,
+        };
+        let read = |s: &mut Self, local, ty, copy: bool| {
+            let place = s.node_expr(q, ty, t::ExprKind::Local(local));
+            s.node_expr(
+                q,
+                ty,
+                t::ExprKind::Use {
+                    mode: if copy {
+                        t::UseMode::Copy
+                    } else {
+                        t::UseMode::Move
+                    },
+                    place: Box::new(place),
+                },
+            )
+        };
+        let failure = read(self, r, residual, res_copy);
+        let dest = match &self.body.calls.get(&q.index()) {
+            Some(_) => {
+                let (_, callee) = self.callee(q)?;
+                callee.types[0]
+            }
+            None => return unsupported(n, "a `?` whose destination this stage did not find"),
+        };
+        let rebuilt = self.try_member_call(q, dest, vec![failure])?;
+        let exit = match self.try_labels.last() {
+            Some(label) => t::ExprKind::Break {
+                label: Some(label.clone()),
+                value: Some(Box::new(rebuilt)),
+                entries: vec![],
+            },
+            None => t::ExprKind::Return(Some(Box::new(rebuilt))),
+        };
+        let never = self.intern(t::Ty::Never);
+        let exit = self.node_expr(q, never, exit);
+        let value = read(self, v, out, out_copy);
+        Ok(t::ExprKind::Match {
+            scrutinee: Box::new(branch),
+            arms: vec![
+                t::Arm {
+                    pat: t::Pat {
+                        node: t::NodeId(q.index()),
+                        ty: branch_ty,
+                        kind: t::PatKind::Variant {
+                            variant: "Continue".into(),
+                            fields: vec![bind(v, out)],
+                        },
+                    },
+                    guard: None,
+                    body: value,
+                    name: None,
+                },
+                t::Arm {
+                    pat: t::Pat {
+                        node: t::NodeId(q.index()),
+                        ty: branch_ty,
+                        kind: t::PatKind::Variant {
+                            variant: "Break".into(),
+                            fields: vec![bind(r, residual)],
+                        },
+                    },
+                    guard: None,
+                    body: exit,
+                    name: None,
+                },
+            ],
+        })
+    }
+
+    /// `let x # known = e?;` (`ops.try.fact`): `known` is what `branch` gives
+    /// read at `Continue(x)`, so the call binds its proof to a local of its
+    /// own and `known` is bound from it after the `let`.
+    fn name_continuing(&mut self, n: Node<'a>, branch: &mut t::Expr) {
+        let t::ExprKind::Call { callee, .. } = &mut branch.kind else {
+            return;
+        };
+        for (_, give) in &mut callee.outputs {
+            let ty = self.proof_from_callee(n);
+            let given = self.declare(n, "_", ty, false);
+            let known = std::mem::replace(&mut give.local, given);
+            let ty = std::mem::replace(&mut give.ty, ty);
+            let node = self.locals[known.0 as usize].node;
+            self.continued.push(t::Stmt::Let {
+                pat: t::Pat {
+                    node,
+                    ty,
+                    kind: t::PatKind::Bind {
+                        local: known,
+                        mode: t::BindMode::ByValue,
+                        sub: None,
+                    },
+                },
+                init: Some(t::Expr {
+                    node,
+                    ty,
+                    role: t::Role::Proof,
+                    kind: t::ExprKind::Continued(given),
+                }),
+                els: None,
+                name: None,
+            });
+        }
+    }
+
+    /// `try { body }` (`ops.try.block`): its body, its tail wrapped by the
+    /// carrier's `Try::from_output`, `()` where it has none.
+    fn try_block(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(body) = n.child(K::Block) else {
+            return unsupported(n, "a try block with no body");
+        };
+        let label = format!("try {}", n.index());
+        self.try_labels.push(label.clone());
+        let body = self.block(body);
+        self.try_labels.pop();
+        let mut body = body?;
+        let carrier = self.expr_ty(n)?;
+        let tail = match body.tail.take() {
+            Some(t) => *t,
+            None => {
+                let unit = self.intern(t::Ty::Tuple(vec![]));
+                self.node_expr(n, unit, t::ExprKind::Lit(t::Lit::Unit))
+            }
+        };
+        let wrapped = self.try_member_call(n, carrier, vec![tail])?;
+        body.tail = Some(Box::new(wrapped));
+        body.ty = carrier;
+        Ok(t::ExprKind::TryBlock { label, body })
     }
 
     /// `for pat in head { .. }` (`ops.for.iter`, `ops.for.place`): the
@@ -6233,7 +6461,7 @@ impl<'a> Emit<'a> {
     fn match_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let scrut = n
             .children()
-            .find(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
+            .find(|c| is_expr(c.kind()))
             .ok_or_else(|| Unsupported::new(n.index(), "a `match` with nothing to match"))?;
         // a named arm's proposition reads the scrutinee, a place, where it is
         let named = n
@@ -6264,7 +6492,7 @@ impl<'a> Emit<'a> {
             let pat = self.pattern(p)?;
             // Use the same arm grammar as checking. In particular a proof
             // hole is an expression here even without parentheses.
-            let mut es = arm.children().filter(|c| crate::check::is_expr(c.kind()));
+            let mut es = arm.children().filter(|c| is_expr(c.kind()));
             let guard = if arm.child(K::If).is_some() {
                 match es.next() {
                     Some(g) => Some(self.value(g)?),
@@ -6392,7 +6620,7 @@ impl<'a> Emit<'a> {
                 part.children().find(|c| is_pattern(c.kind())),
                 part.children()
                     .skip_while(|c| c.kind() != K::Eq)
-                    .find(|c| c.kind() == K::RefExpr || is_expr(c.kind())),
+                    .find(|c| is_expr(c.kind())),
             ) else {
                 return unsupported(part, "a `let` link with no pattern or value");
             };
@@ -6464,44 +6692,7 @@ fn range_ends<'a>(range: Node<'a>) -> R<(Option<Node<'a>>, Option<Node<'a>>)> {
     Ok((start, end))
 }
 
-fn is_expr(k: K) -> bool {
-    matches!(
-        k,
-        K::Lit
-            | K::PathExpr
-            | K::ParenExpr
-            | K::NamedCond
-            | K::TupleExpr
-            | K::ArrayExpr
-            | K::RepeatExpr
-            | K::Block
-            | K::IfExpr
-            | K::WhileExpr
-            | K::UsingExpr
-            | K::LoopExpr
-            | K::BreakExpr
-            | K::ContinueExpr
-            | K::AbortExpr
-            | K::ReturnExpr
-            | K::AssignExpr
-            | K::BinExpr
-            | K::PrefixExpr
-            | K::CallExpr
-            | K::StructExpr
-            | K::CastExpr
-            | K::FieldExpr
-            | K::MatchExpr
-            | K::MethodCall
-            | K::IndexExpr
-            | K::LetExpr
-            | K::WithPerms
-            | K::ByExpr
-            | K::DecideExpr
-            | K::UnfoldExpr
-    )
-}
-
-use crate::check::is_pattern;
+use crate::check::{is_expr, is_pattern};
 
 /// The typed tree of a struct or enum declaration.
 ///
@@ -7124,7 +7315,7 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
                         yielded(e, places, out);
                     }
                 }
-                k if is_expr(k) || k == K::RefExpr => yielded(last, places, out),
+                k if is_expr(k) => yielded(last, places, out),
                 _ => {}
             }
         }
@@ -7142,21 +7333,14 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
-                if let Some(body) = arm
-                    .children()
-                    .filter(|c| crate::check::is_expr(c.kind()))
-                    .last()
-                {
+                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
                     yielded(body, places, out);
                 }
             }
         }
         K::TupleExpr if places => {
             out.insert(n.index());
-            for c in n
-                .children()
-                .filter(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
-            {
+            for c in n.children().filter(|c| is_expr(c.kind())) {
                 out.insert(c.index());
             }
         }

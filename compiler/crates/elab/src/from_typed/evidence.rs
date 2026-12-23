@@ -107,10 +107,10 @@ impl Types<'_> {
     }
 
     /// The evidence of a trait member call that goes straight to `f`, the
-    /// function a non-generic implementation gives for the member: that of
-    /// the bounds `f` itself has. The receiver's selected `f`, and what
-    /// only the default asks (of `Self`, or of a `$where` parameter) `f`
-    /// does not.
+    /// function the implementation the receiver selects gives for the
+    /// member: that of the bounds `f` itself has, the implementation's
+    /// first. What only the default asks (of `Self`, or of a `$where`
+    /// parameter) `f` does not.
     pub(super) fn override_evidence(
         &self,
         st: &mut Store,
@@ -122,11 +122,17 @@ impl Types<'_> {
         let member = self.env.bound_traits.get(self.d.path_of(callee.item));
         let own = self.env.bound_traits.get(f);
         let mut met = callee.impls.iter();
-        let mut out = vec![];
+        let Some(t::ImplRef::Impl {
+            path, args, impls, ..
+        }) = callee.impls.first()
+        else {
+            return unsupported(node, "a call of a function no implementation gives");
+        };
+        let mut out = self.evidence_for_bounds(st, node, self.d.path_of(*path), impls)?;
         for (i, q) in member.into_iter().flatten().enumerate() {
             let asked = i
                 .checked_sub(arity)
-                .and_then(|j| own?.get(j))
+                .and_then(|j| own?.get(args.len() + j))
                 .is_some_and(|bs| !bs.is_empty());
             for tr in q {
                 let Some(r) = met.next() else {

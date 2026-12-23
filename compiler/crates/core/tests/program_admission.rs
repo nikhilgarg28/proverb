@@ -869,3 +869,67 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));
 }
+
+/// The checker takes the logic elaboration leaves, and elaboration is not
+/// trusted. Whatever it hands over, the verdict and the logic coming out
+/// are those of a check that starts from nothing.
+#[test]
+fn logic_left_by_elaboration_never_changes_the_verdict() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value),
+        opaque_body: false,
+    };
+    let good = define("extra", "Bool", "Bool.true");
+    let forged = define("extra", "False", "True.intro");
+    let program = |d: Option<&Definition>| {
+        let mut p = local.clone();
+        p.definitions.extend(d.cloned());
+        p.after(c::prelude())
+    };
+    // `base` is what the elaborator claims was checked before.
+    let left = |st: &mut Store, p: &c::Program, base: &c::Program| {
+        c::kernel::Admission::new_after(st, p, base).logic()
+    };
+    let check = |st: &mut Store, p: &c::Program, logic| {
+        let mut p = p.clone();
+        c::check::check_and_fill_library(st, &mut p, &Intro, 1, logic)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+
+    let p = program(Some(&good));
+    check(&mut st, &p, None).unwrap();
+    for base in [&c::Program::default(), c::prelude(), &p] {
+        let logic = left(&mut st, &p, base);
+        check(&mut st, &p, Some(logic)).unwrap();
+    }
+
+    // Claimed as checked, by calling the whole program its own base.
+    let p = program(Some(&forged));
+    let expected = check(&mut st, &p, None).unwrap_err();
+    assert!(expected.contains("`extra` is not admitted"), "{expected}");
+    let logic = left(&mut st, &p, &p);
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+
+    // Left by another program: one without the definition, one with an
+    // honest definition of the same name, one that reserves more names,
+    // and one in another store.
+    for other in [program(None), program(Some(&good))] {
+        let logic = left(&mut st, &other, c::prelude());
+        assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    }
+    let mut other = program(None);
+    other.reserved.push("Bool".into());
+    let logic = left(&mut st, &other, c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    let logic = left(&mut c::new_store(), &program(None), c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
+}

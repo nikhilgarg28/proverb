@@ -78,6 +78,8 @@ structure Oracle (Tm LT : Type) where
   destructible : CTy Tm LT → Option String → Bool
   /-- Declared `!Discard` (`Decls.linear`). -/
   linear : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.dropImpl`. -/
+  dropImpl : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   /-- `Decls.sealedFrom`. -/
@@ -1364,6 +1366,9 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
         | .loc x => (S.lookup x).all fun l => !l.content.sharedOpenOn rp.path
         | .stat _ => true)
       (err "core.any.exit" "a place of a trait value opened with read access is returned by &mut")
+    -- returning a place is a use of it, so not one against a hold in force
+    need (if ex then canWrite K S rp else canRead K S rp)
+      (err "core.check.hold" "a yielded place is held")
     let (ts, rps, hs) ← yields sig S ps cs
     -- coexisting yielded places, one of them exclusive, are apart
     need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q)
@@ -1381,7 +1386,7 @@ def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
   | .anyOpen .val _ _ .moved => true
   | .anyOpen .. => false
   | .opened fs ob =>
-    O.plain T || (!ob && fs.attach.all fun e =>
+    O.plain T || (!ob && !O.dropImpl T && fs.attach.all fun e =>
       have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
         have h := List.sizeOf_lt_of_mem e.2
         have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by

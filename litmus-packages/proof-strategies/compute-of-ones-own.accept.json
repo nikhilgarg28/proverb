@@ -1,0 +1,13 @@
+{
+  "question": "Does a module's own `compute` stand for itself after `by`?",
+  "spec": [
+    "logic.prove.strategy",
+    "mod.prelude"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\n/// Evaluates, and otherwise tries arithmetic.\nlogic fn compute(g: Goal) -> Option<Proof> {\n    std::proof::or_else(g.compute(), g.linear())\n}\n\nlogic fn weaker(a: Nat, b: Nat, h: @(a < b)) -> @(a <= b) { prove!(a <= b) by compute }\n"
+  }
+}

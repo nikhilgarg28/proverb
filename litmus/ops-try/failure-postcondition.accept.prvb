@@ -1,0 +1,25 @@
+//~ question: Does the failure `?` returns prove the function's guarantee?
+//~ spec: ops.try.fact, ops.try.standard
+
+fn same(input: Result<u32, u32>) -> (r: Result<u32, u32>) gives(@(r === input)) {
+    let x = input?;
+    Ok(x)
+}
+
+fn absent(input: Option<u32>) -> (r: Option<u32>) gives(@(input === None ==> r === None)) {
+    let x = input?;
+    Some(x)
+}
+
+fn f(n: u32) -> u32 {
+    let kept = match same(Err(n)) {
+        Ok(x) => x,
+        Err(e) => e,
+    };
+    match absent(None) {
+        Some(_) => 0u32,
+        None => kept,
+    }
+}
+
+//~ run: f(4u32) => 4

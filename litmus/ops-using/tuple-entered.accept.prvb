@@ -1,0 +1,15 @@
+//~ question: Does a tuple scope state what each of its components entered?
+//~ spec: gen.scope.tuple, life.lend, core.check.enter.tuple, perm.tuple
+//~ rfc: 0087
+
+fn both() -> u32 {
+    let a = 1u32;
+    let b = 2u32;
+    using (a.lend(), b.lend()) as (x, y) {
+        let s = x.get() + y.get();
+        prove!(s === 3u32);
+        s
+    }
+}
+
+fn main() {}

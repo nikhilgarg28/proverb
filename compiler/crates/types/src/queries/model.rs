@@ -84,6 +84,9 @@ pub struct StructDecl {
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub linear: bool,
+    /// Implements `Drop`: `Discard` whatever its fields are
+    /// (`values.drop.discharges`).
+    pub drops: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,

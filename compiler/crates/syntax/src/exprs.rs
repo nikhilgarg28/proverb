@@ -122,6 +122,7 @@ impl P<'_> {
             Prove,
             Unfold,
             Using,
+            Try,
             SelfLower,
             SelfUpper,
             Lt,
@@ -132,7 +133,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -392,6 +393,7 @@ impl P<'_> {
             return;
         }
         let using = self.tok(0).span();
+        let at = self.pos;
         self.bump();
         let start = self.tok(0).start;
         // a proof that `by` takes as written, or one that needs parentheses
@@ -404,7 +406,7 @@ impl P<'_> {
         }
         let end = self.prev_end();
         let text = self.text;
-        self.report(|_| {
+        self.report_at(at, |_| {
             let d = Diagnostic::new(
                 codes::OLD_SPELLING,
                 "a rewrite takes its proof after `by`",
@@ -910,6 +912,13 @@ impl P<'_> {
                 self.body("the body of the loop");
                 self.loop_else();
                 ForExpr
+            }
+            // `try { body }`: the local destination of the `?`s in it
+            // (`ops.try.block`)
+            Try => {
+                self.bump();
+                self.body("the body of the try block");
+                TryBlockExpr
             }
             Using => {
                 self.using_head();
