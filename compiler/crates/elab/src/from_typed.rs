@@ -1866,7 +1866,13 @@ fn elaborate_with_reads(
             };
             let value = lower(&value)?;
             if constants(&value).contains(name.as_str()) {
-                return unsupported(d.node, "a recursive logic fn");
+                // through a definition or an implementation its calls are
+                // given; a recursive call is `Pending` above
+                return Err(logical_cycle(
+                    d.file,
+                    d.node,
+                    "A call in it is given an implementation that needs this definition. Prove it without that call.".into(),
+                ));
             }
             let definition = proverb_core::proof_kernel::Definition {
                 r#type: lower(&ty)?,
@@ -3552,7 +3558,18 @@ fn logical_cycles(
         .skip(2)
         .map(|n| format!(", which uses `{n}`"))
         .collect::<String>();
-    Err(Unsupported {
+    let help = format!(
+        "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
+        names[0],
+        names.get(1).unwrap_or(&names[0]),
+        names[0]
+    );
+    Err(logical_cycle(file, node, help))
+}
+
+/// P0326 at a definition that uses itself.
+fn logical_cycle(file: u32, node: t::NodeId, help: String) -> Unsupported {
+    Unsupported {
         node,
         construct: "a proof".into(),
         internal: false,
@@ -3563,14 +3580,9 @@ fn logical_cycles(
             message: SourceMessage::Plain(
                 "this logical definition depends on itself through the definitions it uses",
             ),
-            help: format!(
-                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
-                names[0],
-                names.get(1).unwrap_or(&names[0]),
-                names[0]
-            ),
+            help,
         }),
-    })
+    }
 }
 
 /// A logical definition's name as written: a trait member's
