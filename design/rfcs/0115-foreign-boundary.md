@@ -527,8 +527,9 @@ functions borrow with `&mut`. The class is also a bound, for a library that
 runs a callback on its own threads: `fn pool_run<C: AnyThread>(ctx: &C, ..)`.
 
 A library whose functions share something unguarded, such as the buffer of
-`strtok`, says so with `&Globals`, which one thread at a time may have. So that a caller
-can see who has it, an object or a context that holds `Globals` does not cross.
+`strtok`, says so with `&Globals`, which one thread at a time may have. That alone does
+not stop a callback from calling the function again, because a context may hold `Globals`
+itself. Bounding the context by `AnyThread` does.
 
 Why this is enough for proofs that know one thread: a checked body touches only what it
 has a right to, and the rights of two calls that run at once have nothing in common, or
@@ -724,7 +725,7 @@ functions with variable arguments.
 | `foreign.own.cross` | `litmus-packages/foreign-boundary/box-may-be-null.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/box-after-it-was-given.reject.json` |
 | `foreign.result` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/result-with-error.accept.json`, `litmus-packages/foreign-boundary/option-as-parameter.reject.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json` |
 | `foreign.result.right` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/right-beside-a-result.accept.json`, `litmus-packages/foreign-boundary/right-from-an-export.reject.json` |
-| `foreign.callback` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/globals-in-a-context.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
+| `foreign.callback` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
 | `foreign.callback.generic` | `litmus-packages/foreign-boundary/closure-as-context.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/exported-generic.reject.json` |
 | `foreign.callback.type` | `litmus-packages/foreign-boundary/callback-in-a-variable.accept.json`, `litmus-packages/foreign-boundary/callback-left-out.accept.json`, `litmus-packages/foreign-boundary/callback-variable-of-another-type.reject.json` |
 | `foreign.callback.pointer` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/pointer-type-in-parentheses.accept.json`, `litmus-packages/foreign-boundary/callback-needs-more.reject.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json` |
@@ -733,7 +734,7 @@ functions with variable arguments.
 | `foreign.thread` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/bound-context-on-other-threads.reject.json`, `litmus-packages/foreign-boundary/context-with-a-pointer-to-a-bound-object.reject.json`, `litmus-packages/foreign-boundary/context-with-a-sealed-permission.reject.json` |
 | `foreign.thread.claim` | `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/any-thread-without-trust.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
-| `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/globals-in-a-context.reject.json` |
+| `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
 | `foreign.frame` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/state-as-an-object.accept.json` |
 | `foreign.frame.shared` | `litmus-packages/foreign-boundary/several-owners.accept.json` |
 | `foreign.frame.kept` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/pointer-kept-until-a-change.accept.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json`, `litmus-packages/foreign-boundary/object-ended-while-kept.reject.json`, `litmus-packages/foreign-boundary/pointer-kept-over-a-change.reject.json` |
@@ -892,8 +893,11 @@ for it on 2026-12-10. The text and the examples answer these. A sixth
 review read only what had changed and reported 15 findings, 6 of them serious: `&mut` to
 an object with a second owner, `&mut` results out of something lent with `&`, and four
 ways past the thread rule, through a pointer, a sealed permission, a context that holds
-`Globals`, and a `static mut` given back on another thread. Those are answered too, and
-the answers were checked by their author only.
+`Globals`, and a `static mut` given back on another thread. A seventh read only the
+answers to these and found 8 gaps in them, 5 serious, such as two objects that share a
+part without being one object. The answers to that one were checked by their author only.
+The rules on threads and on several owners are the newest part of this RFC and the part
+most worth a proof in Lean when it is built.
 
 **What does not fit yet.** Each of these can be added without changing a rule here:
 

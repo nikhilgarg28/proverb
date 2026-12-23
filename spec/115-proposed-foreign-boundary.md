@@ -163,8 +163,7 @@ fields, or with logical fields only. The type may have logical parameters, as
 neither. A **Proverb object** has the type of a struct
 or enum that Proverb code declares, and that is neither a plain value nor
 `Phantom`. For a Proverb object, C sees `struct Name`, declared and never defined;
-nothing is promised about its layout. A type that has `Globals` as a part
-(`foreign.thread`) is an error, since a caller could not see that the call uses it. In the signature of an imported function, or
+nothing is promised about its layout. In the signature of an imported function, or
 of one that is exported by name, the type of a Proverb object has no parameters,
 because it needs a name in C.
 
@@ -266,7 +265,7 @@ or as the argument of `Box`, in the function's parameters and in those of its
 `extern fn` pointer types, and has no bound but `?Discard` and `AnyThread`
 (`foreign.thread`). C sees `void *`, or
 `const void *` for `&`. The argument for one is any type but that of a foreign
-object, or one that has `Globals` as a part (`foreign.thread`). It crosses as an address also when the type is `Phantom`; that address is
+object. It crosses as an address also when the type is `Phantom`; that address is
 not null, and nothing may be read or written through it.
 
 ```proverb
@@ -367,7 +366,8 @@ the declarations which types have it. A type has it unless it has one of these p
 
 The parts of a type are the types of its fields, payloads, components and elements, of
 what a closure captures, and of what a `Ptr` points to, and in turn their parts, as deep
-as they go. A snapshot, a proof and a function pointer have none. A trait value has the
+as they go. A struct that claims the class has no parts but its type arguments. A
+snapshot, a proof and a function pointer have none. A trait value has the
 parts of its body, where each hidden type is a type parameter with the bounds that the
 type gives it (`gen.any.class`). A type without the class is **bound to its thread**.
 
@@ -422,13 +422,13 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
 
 1. **Values.** Each argument is a value of its type: a pointer that may not be
    null is not null, a `bool` is 0 or 1, a tag names a variant, a `char` is one,
-   and text is UTF-8. A function pointer is that of a function with its C type,
+   a `&str` is UTF-8, and a `&CStr` ends with a zero byte. A function pointer is that of a function with its C type,
    which behaves as `foreign.frame` says.
 2. **Borrowed memory.** What a borrow or a slice covers is live and aligned and
    holds initialised values of its type, also where it is lent to be overwritten.
-   While the loan lasts, nothing writes to what is lent with `&`, apart from what
-   `foreign.frame.shared` allows a library, and nothing but
-   this call reads or writes what is lent with `&mut`. Two arguments do not overlap
+   While the loan lasts, and apart from what `foreign.frame.shared` allows a library,
+   nothing writes to what is lent with `&`, and nothing but this call reads or writes
+   what is lent with `&mut`. Two arguments do not overlap
    if one of them is lent with `&mut`. The caller uses a borrowed result only while
    it keeps the loan, and leaves a value of the type in what a `&mut` result covers.
 3. **Objects.** A pointer to an object points to a live object of that type: a
@@ -441,15 +441,18 @@ When it calls a defined `extern fn`, by name or through a pointer, it promises:
    permission is one that the import from which the call comes has in its `needs`
    block, with the same arguments. So a kept callback is not called after an index in
    its permission has changed. While the call has a permission with `&mut`, nothing else
-   uses what it stands for, and no other argument covers a part of that, except that an
-   argument may be an object to which it belongs.
+   uses what it stands for, and no other argument covers a part of that. An argument may
+   be an object to which the permission belongs, if every function that ends such an
+   object asks for the permission by value. It counts as one with several owners
+   (`foreign.frame.shared`), since what stands for a type parameter may own it too.
 5. **Threads.** Promises 2 to 4 hold against every thread, and what another thread did
    to the memory or the object is complete and visible before the call. An object, a
-   permission, or what stands for a type parameter, whose type is bound to its thread
+   sealed permission, or what stands for a type parameter, whose type is bound to its thread
    (`foreign.thread`), is used and ended on the thread on which it was made, and nowhere
-   else. One thread at a time has `Globals`: `main` does if it takes it, and so does a
-   call that borrows it, until it returns. A function that borrows `&Globals` is called on
-   that thread or while there is none. What interrupts a thread, as a signal handler
+   else. One thread at a time has `Globals`: that of `main` if `main` takes it, and
+   otherwise the thread of a call that borrows it, until the call returns. A function that
+   borrows `&Globals` is called on that thread or while there is none, and what a thread
+   did while it had `Globals` is visible to the next. What interrupts a thread, as a signal handler
    does, calls no Proverb function.
 
 The signature says which of these a function asks for, and nothing else in the
@@ -474,14 +477,17 @@ whatever its signature is. The function:
   value of its result type, so an object with the declared fields exists. What it
   returns or passes on as a `Box` was given to it as one and has no other owner, and
   what it returns or passes on as an `Own` has none but those that
-  `foreign.frame.shared` allows;
+  `foreign.frame.shared` allows. An object or a sealed permission whose type is bound to
+  its thread was made on the thread on which the function returns it or passes it on;
 - keeps no pointer into what it is lent after it returns, except in a borrowed
   result or as `foreign.frame.kept` allows. What a borrowed result covers is live,
   and nothing changes it while the result is in use;
 - may run at the same time as any other call on another thread, unless both borrow
   `&Globals`, or one has with `&mut` or by value an object or a permission that the
-  other has too, or an object or a permission bound to its thread is in both. So a
-  function that keeps something unguarded in its library's globals borrows `&Globals`;
+  other has too, or an object or a sealed permission bound to its thread is in both. So
+  a function that keeps something unguarded in its library's globals borrows `&Globals`.
+  This does not keep a callback from calling it again, since what stands for a type
+  parameter may hold `Globals`, unless the parameter is bounded by `AnyThread`;
 - calls Proverb functions as `foreign.caller` says. Since it does not know what stands
   for a type parameter without the bound `AnyThread`, it passes that to a callback only
   on the thread on which it was given it;
@@ -504,18 +510,20 @@ is true although
   counts owners does, or a thread of the library changes an object at any time, as one
   that tidies up a database does, if no declared field of an object changes, and nothing
   that a borrowed result in use covers;
-- several `Own`s stand for one object, or for objects with a common part, as the copies
-  of a counted handle do, if each may be ended whatever becomes of the others.
+- several `Own`s stand for one foreign object, or for foreign objects with a common
+  part, as the copies of a counted handle do, if each may be ended whatever becomes of
+  the others.
 
 The library itself keeps such changes apart from each other and from its other
 functions, on every thread on which the object may be used.
 
-Where several `Own`s may stand for one object, having it with `&mut` or by value is no
-sign that nobody else has it. In `foreign.frame`, `foreign.frame.kept` and
-`foreign.thread.claim` it counts as having it with `&`. No function returns a `&mut`
-result that covers a part of it. A declared field of it says what never changes while it
-lives, or what this one `Own` decides alone, and a function that changes it through one
-`Own` changes nothing that a field, or a borrowed result in use, shows through another.
+Where this may be so, having one of them with `&mut` or by value is no sign that nobody
+else has what they share. In `foreign.frame`, `foreign.frame.kept` and
+`foreign.thread.claim`, what they share counts as lent with `&`, and no function returns a
+`&mut` result that covers any of it. A declared field says what never changes while the
+object lives, or what this one `Own` decides alone. A function that changes something
+through one `Own` changes nothing that a field, or a borrowed result in use, shows through
+another.
 
 r[foreign.frame.kept]
 Foreign objects may keep pointers to one another, as a statement does to its
