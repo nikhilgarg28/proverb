@@ -1158,49 +1158,48 @@ fn main() -> u32 {
 fn views_of_a_whole_array_share_their_facts() {
     let program = |body: &str| {
         format!(
-            "use std::slice::{{binary_search, sort}};
-             struct Grid {{ rows: [[u32; 3]; 2] }}
+            "struct Grid {{ rows: [[u32; 3]; 2] }}
              fn three(s: &[u32]) needs(@(s.len() === 3)) {{}}
              fn nine(x: u32) needs(@(x === 9)) {{}}
              fn touch(_s: &mut [u32]) {{}}
              {body}"
         )
     };
-    let search = "let (_found, _i) = binary_search";
+    let search = "let _found =";
     for body in [
         // one loan after another
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); {search} a[..].binary_search(&key); }}"
         ),
         // before a view is named, while it is, and after it ends
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &a[..]; {search}(&v, &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); let v = &a[..]; {search} v.binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &mut a[..]; {search}(&v, &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); let v = &mut a[..]; {search} v.binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; v.sort() }} {search} a[..].binary_search(&key); }}"
         ),
         format!(
             "fn f<const N: usize>(a: &mut [u32; N], key: u32) {{
-                 {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key);
+                 {{ let v = &mut a[..]; v.sort() }} {search} a[..].binary_search(&key);
              }}"
         ),
         // a view of a view, and of part of one
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
-                 let v = &mut a[..]; sort(&mut v); let w = &v[..]; {search}(&w, &key);
+                 let v = &mut a[..]; v.sort(); let w = &v[..]; {search} w.binary_search(&key);
              }}"
         ),
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
-                 let v = &mut a[..]; let w = &mut v[1..]; sort(&mut w); {search}(&w, &key);
+                 let v = &mut a[..]; let w = &mut v[1..]; w.sort(); {search} w.binary_search(&key);
              }}"
         ),
         format!(
             "fn f(g: &mut Grid, key: u32) {{
-                 let v = &mut g.rows[1][..]; sort(&mut v); {search}(&v, &key);
+                 let v = &mut g.rows[1][..]; v.sort(); {search} v.binary_search(&key);
              }}"
         ),
         // the view keeps the array's length, whatever a callee says
@@ -1217,18 +1216,18 @@ fn views_of_a_whole_array_share_their_facts() {
     for body in [
         // a write between the two
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); a[0] = 9; {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); a[0] = 9; {search} a[..].binary_search(&key); }}"
         ),
         // only part of the array was sorted
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[0..2]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[0..2].sort(); {search} a[..].binary_search(&key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; sort(&mut v) }} {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; v.sort() }} {search} a[..].binary_search(&key); }}"
         ),
         // the callee does not say what it left
         format!(
-            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); touch(&mut a[..]); {search}(&a[..], &key); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); touch(&mut a[..]); {search} a[..].binary_search(&key); }}"
         ),
         "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
             .to_owned(),
