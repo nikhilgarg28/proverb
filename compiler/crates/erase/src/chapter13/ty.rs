@@ -31,6 +31,35 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         }
 }
 
+/// Whether a type names a declaration that `named` picks, apart from what
+/// its logic does: that has no run-time effect.
+pub(super) fn mentions(t: &Ty, named: &dyn Fn(&str) -> bool) -> bool {
+    let any = |ts: &[Ty]| ts.iter().any(|t| mentions(t, named));
+    match t {
+        Ty::Named { name, args, .. } => named(name) || any(args),
+        Ty::Assoc { r#trait, args, .. } => named(r#trait) || any(args),
+        Ty::Any { binders, body, .. } => {
+            let mut bounds = binders.iter().flat_map(|(bounds, _)| bounds);
+            mentions(body, named) || bounds.any(|(name, args)| named(name) || any(args))
+        }
+        Ty::Tuple { elems, .. } => any(elems),
+        Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
+            mentions(t, named)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            any(params) || mentions(ret, named)
+        }
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. }
+        | Ty::Logical { .. } => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum RTy {
     Int {
@@ -75,6 +104,31 @@ pub enum RTy {
 impl RTy {
     pub(crate) fn unit() -> RTy {
         RTy::Tuple(vec![])
+    }
+
+    /// Whether it names a declaration that `named` picks: a struct, an enum
+    /// or a trait.
+    pub(super) fn mentions(&self, named: &dyn Fn(&str) -> bool) -> bool {
+        let any = |ts: &[RTy]| ts.iter().any(|t| t.mentions(named));
+        match self {
+            RTy::Named { name, args } => named(name) || any(args),
+            RTy::Table(name) => named(name),
+            RTy::Package(t, groups) => {
+                t.mentions(named) || groups.iter().flatten().any(|name| named(name))
+            }
+            RTy::Tuple(ts) => any(ts),
+            RTy::Ptr(t) | RTy::Array(t, _) | RTy::Slice(t) => t.mentions(named),
+            RTy::FnPtr(ps, r) => ps.iter().any(|p| p.1.mentions(named)) || r.mentions(named),
+            RTy::Int { .. }
+            | RTy::Size { .. }
+            | RTy::Bool
+            | RTy::Char
+            | RTy::Float(_)
+            | RTy::Str
+            | RTy::Never
+            | RTy::Erased
+            | RTy::Record(_) => false,
+        }
     }
 
     pub(crate) fn is_runtime(&self) -> bool {

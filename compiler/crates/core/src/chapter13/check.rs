@@ -7252,6 +7252,20 @@ pub struct Changes {
     pub declarations_reused: bool,
     /// All inputs to erased-call expansion match a successful check.
     pub erased_graph_reused: bool,
+    /// What an edit of a type, a trait or an implementation leads to. The
+    /// functions whose bodies do are among `bodies`.
+    pub retyped: Option<Reached>,
+}
+
+/// Where a type, trait, implementation or logical declaration that is new,
+/// gone or another one can be read.
+pub struct Reached {
+    /// Its name, and those of the declarations that name it, also through
+    /// others. An implementation goes by one of the program's own types in
+    /// its head, else by its trait.
+    pub names: crate::intern::FxSet<String>,
+    /// The positions that functions whose signatures do had before.
+    pub signatures: Vec<usize>,
 }
 
 /// The rows of a table that are not those of the last successful check.
@@ -8153,14 +8167,14 @@ impl Session {
         // What names one of them reads its signature. Where another row
         // stands than before, it is checked in any case.
         let named = base.named.get_or_init(|| NamedFunctions::of(&base.program));
-        let restated: Vec<_> = restated
+        let restating: Vec<_> = restated
             .iter()
             .map(|&i| base.program.fns.name(i).as_str())
             .collect();
         for name in declared
             .iter()
             .map(|name| name.as_str())
-            .chain(restated.iter().copied())
+            .chain(restating.iter().copied())
         {
             let members = named.impls.get(name).into_iter().flatten();
             rows.extend(members.map(|&i| (Table::Impl, i)));
@@ -8219,7 +8233,7 @@ impl Session {
         let functions: std::collections::BTreeSet<_> = (declared.iter().copied())
             .chain(checks.iter().filter_map(new).map(|b| &b.0))
             .map(String::as_str)
-            .chain(restated)
+            .chain(restating)
             .filter_map(|name| directory.positions(name))
             .collect();
         let mut nodes = vec![];
@@ -8290,7 +8304,7 @@ impl Session {
             let before = old.solutions.remove(name);
             // A fresh judgment for the same syntax can keep its lowering
             // when all filled terms are unchanged too.
-            if new || before.as_ref() != fresh.get(name.as_str()).copied() {
+            if new || !retyped.is_empty() || before.as_ref() != fresh.get(name.as_str()).copied() {
                 bodies_changed.insert(name.clone());
             }
             if new {
@@ -8330,13 +8344,16 @@ impl Session {
         }
         let client_jobs = base.client_jobs + p.bodies.len() - base.program.bodies.len();
         self.reused = client_jobs - count;
-        // Of an edit of types, the changed bodies do not tell all.
-        self.changed = retyped.is_empty().then(|| Changes {
+        self.changed = Some(Changes {
             bodies: bodies_changed,
             previous_signatures: signatures.previous(|i| base.program.fns.get(i).cloned()),
             previous_statics: statics.previous(|i| base.program.statics.get(i).cloned()),
             declarations_reused: functions.is_empty() && statics.is_empty(),
             erased_graph_reused: !erased,
+            retyped: (!retyped.is_empty()).then(|| Reached {
+                names: names.iter().map(|&name| name.to_owned()).collect(),
+                signatures: restated,
+            }),
         });
         self.work = AdmissionWork {
             sparse: true,
@@ -8633,6 +8650,7 @@ fn check_program_bodies(
                 previous_statics,
                 declarations_reused,
                 erased_graph_reused,
+                retyped: None,
             });
         } else {
             session.changed = None;

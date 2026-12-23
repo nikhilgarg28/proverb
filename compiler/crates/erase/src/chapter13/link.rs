@@ -6,6 +6,7 @@
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
 use proverb_work::Pending;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
@@ -131,6 +132,41 @@ impl Index {
         self.functions.remove(key);
     }
 
+    /// Forget the types and tables of declarations that say something else
+    /// now. Whatever refers to one of these has to be linked again, and asks
+    /// for a new one then.
+    pub fn forget(&mut self, named: &dyn Fn(&str) -> bool) -> Forgotten {
+        let gone = self.types.extract_if(|t, _| t.mentions(named));
+        let types = gone.map(|(_, id)| id).collect();
+        let mut data = vec![];
+        self.tables.retain(|(t, family), tables| {
+            let every = t.mentions(named) || family.as_ref().is_some_and(|name| named(name));
+            tables.retain(|(table, slot)| {
+                let gone = every
+                    || match table {
+                        Table::Members(b) => b.args.iter().any(|t| super::ty::mentions(t, named)),
+                        Table::Record => false,
+                    };
+                if gone {
+                    data.push(*slot);
+                }
+                !gone
+            });
+            !tables.is_empty()
+        });
+        data.sort_unstable();
+        // The members that are called come back with their callers.
+        self.families.retain(|name, _| !named(name));
+        for family in self.families.values_mut() {
+            let kept = |(slot, _): &(usize, _)| data.binary_search(slot).is_err();
+            family.tables.retain(kept);
+        }
+        Forgotten {
+            tables: data,
+            types,
+        }
+    }
+
     /// Let later functions have these slots. A caller is linked again only
     /// if its own instructions change, so a slot must not pass from one
     /// function to another within one revision.
@@ -150,6 +186,13 @@ impl Index {
         self.functions.insert(key.clone(), slot);
         (slot, true)
     }
+}
+
+/// Numbers that nothing may refer to any more.
+#[derive(Default)]
+pub(super) struct Forgotten {
+    pub tables: Vec<usize>,
+    pub types: HashSet<TypeId>,
 }
 
 /// The member tables of one trait. A table's entry for a member is lowered
@@ -334,6 +377,20 @@ impl<'a, 'p> Linker<'a, 'p> {
         });
         self.data.push((slot, data));
         slot
+    }
+
+    /// Leave nothing in the slot of a table that is gone. Nothing refers to
+    /// it, but what it refers to may be gone too.
+    pub fn vacate(&mut self, slot: usize) {
+        let unit = self.node(Type::Unit);
+        let program = self.image();
+        program.statics[slot] = Static {
+            name: String::new(),
+            ty: unit,
+            init: vec![Operand::Unit],
+        };
+        program.generated_data.remove(&slot);
+        self.changed.insert(slot);
     }
 
     fn family(&mut self, name: &str) -> Result<&mut Family> {

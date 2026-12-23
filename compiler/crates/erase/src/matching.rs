@@ -211,7 +211,9 @@ impl Program {
         )?;
         let statics = pair(
             "static",
-            (0..self.statics.len()).map(|i| (i, self.data_symbol(i))),
+            (0..self.statics.len())
+                .filter(|&i| !self.statics[i].name.is_empty())
+                .map(|i| (i, self.data_symbol(i))),
             (0..clean.statics.len()).map(|i| (i, clean.data_symbol(i), false)),
             |i| clean.statics[i].name.clone(),
         )?;

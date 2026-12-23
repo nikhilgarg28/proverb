@@ -460,6 +460,24 @@ pub(crate) struct Instance {
     pub(crate) key: InstanceKey,
 }
 
+impl Instance {
+    /// Whether it is one at a type, or of a trait, that `named` picks.
+    fn mentions(&self, named: &dyn Fn(&str) -> bool) -> bool {
+        self.types.iter().any(|t| ty::mentions(t, named))
+            || match &self.key {
+                InstanceKey::Thunk { r#trait: name, .. }
+                | InstanceKey::Uncalled { r#trait: name, .. }
+                | InstanceKey::SharedNamedGlue(name) => named(name),
+                // Their types are among those of the instance.
+                InstanceKey::Function { .. }
+                | InstanceKey::Shared(_)
+                | InstanceKey::Glue(_)
+                | InstanceKey::RecordDrop(_)
+                | InstanceKey::SharedTupleGlue(_) => false,
+            }
+    }
+}
+
 /// A runtime symbol, independent of display syntax, discovery order,
 /// store IDs and the position of a method in its table. An adapter and
 /// a specialized definition implement the same externally callable symbol.

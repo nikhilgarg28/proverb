@@ -383,9 +383,15 @@ impl Snapshot {
         constraints: &HashSet<String>,
         plan: c::check::BodySchedule<'_>,
     ) -> Result<(usize, LinkedPatch)> {
-        let affected = &self.affected(cx, edits, signatures, constraints);
         let mut written = BTreeMap::new();
         let mut removed = vec![];
+        let mut forgotten = link::Forgotten::default();
+        if let Some(reached) = &edits.retyped {
+            let named = |name: &str| reached.names.contains(name);
+            self.forget(&named, &mut removed);
+            forgotten = self.index.forget(&named);
+        }
+        let affected = &self.affected(cx, edits, signatures, constraints);
         for (_, old) in &edits.previous_signatures {
             let Some((name, old)) = old else { continue };
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
@@ -413,6 +419,9 @@ impl Snapshot {
         let before = Extent::of(&self.ir);
         let policy = self.policy;
         let mut linker = link::Linker::new(cx, policy.entries, &mut self.index, &mut self.ir);
+        for slot in forgotten.tables {
+            linker.vacate(slot);
+        }
         for (i, _) in &edits.previous_signatures {
             if let Some((name, sig)) = cx.p.fns.get(*i)
                 && let Some(root) = Instance::root(name, sig)
@@ -466,7 +475,18 @@ impl Snapshot {
                 linker.redefine(&decl.name);
             }
         }
+        if let Some(reached) = &edits.retyped {
+            for s in cx
+                .statics
+                .iter()
+                .filter(|s| reached.names.contains(&s.decl.name))
+            {
+                linker.redefine(&s.decl.name);
+            }
+        }
         let statics = linker.define_data()?;
+        #[cfg(debug_assertions)]
+        assert!(self.leads_nowhere(&removed, &forgotten.types));
         self.index.reuse(removed);
         let (functions, replaced) = written.into_iter().unzip();
         let patch = LinkedPatch {
@@ -476,6 +496,46 @@ impl Snapshot {
             before,
         };
         Ok((lowered, patch))
+    }
+
+    /// Forget the functions made for a type, or for a trait, that says
+    /// something else now. What calls one of them is lowered again.
+    fn forget(&mut self, named: &dyn Fn(&str) -> bool, removed: &mut Vec<usize>) {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let Some(entry) = slot.take_if(|entry| entry.input.mentions(named)) else {
+                continue;
+            };
+            self.index.remove(&entry.input.key);
+            let all = self.by_name.get_mut(&entry.input.name);
+            all.expect("a function by name").retain(|&other| other != i);
+            removed.push(i);
+        }
+    }
+
+    /// Whether no function refers to one that is gone, nor to a type of a
+    /// declaration as it was.
+    #[cfg(debug_assertions)]
+    fn leads_nowhere(&self, removed: &[usize], types: &HashSet<crate::TypeId>) -> bool {
+        use crate::ir::GlobalRef;
+        let removed: HashSet<_> = removed.iter().collect();
+        self.ir.functions.iter().all(|f| {
+            let mut locals = f.locals.iter().map(|local| local.ty).chain([f.result]);
+            let mut statements = f.statements.iter();
+            !locals.any(|t| types.contains(&t))
+                && statements.all(|stmt| {
+                    let fresh = stmt.try_for_each_global(|r| {
+                        let stale = match r {
+                            GlobalRef::Function(i) => removed.contains(i),
+                            GlobalRef::Type(t) => types.contains(t),
+                            GlobalRef::Static(_) | GlobalRef::Struct(_) | GlobalRef::Enum(_) => {
+                                false
+                            }
+                        };
+                        if stale { Err(()) } else { Ok(()) }
+                    });
+                    fresh.is_ok()
+                })
+        })
     }
 
     /// Forget the instances of a function that `gone` picks.
@@ -835,7 +895,10 @@ impl<'p> PendingRevision<'_, 'p> {
             signatures.named |=
                 new.is_some_and(|(at, _)| old.as_ref().is_none_or(|(name, _)| name != at));
         }
-        let local = edits.filter(|_| signatures.is_empty());
+        let reached = edits.and_then(|delta| delta.retyped.as_ref());
+        let restated = reached.iter().flat_map(|reached| &reached.signatures);
+        signatures.positions.extend(restated);
+        let local = edits.filter(|_| signatures.is_empty() && reached.is_none());
         if let (Some(old), Some(delta)) = (last.as_mut(), local)
             && delta.bodies.is_empty()
             && delta.previous_statics.is_empty()
