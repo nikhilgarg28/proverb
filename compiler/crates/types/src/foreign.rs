@@ -233,7 +233,7 @@ pub(crate) fn types(reader: &Reader<'_>, values: &Values<'_>) -> Vec<(FileId, Di
             ));
         }
     }
-    for item in reader.resolved().world.items.iter() {
+    for (_, item) in reader.resolved().world.items.iter() {
         if matches!(
             item.kind,
             proverb_resolve::ItemKind::Perm | proverb_resolve::ItemKind::Prop

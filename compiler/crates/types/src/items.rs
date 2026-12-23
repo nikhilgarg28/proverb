@@ -3355,13 +3355,12 @@ fn collect_merged(
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
-        .enumerate()
         .filter(|(_, i)| i.kind == ItemKind::Type)
-        .map(|(n, i)| (ItemId(n as u32), (i.file, i.node)))
+        .map(|(id, i)| (id, (i.file, i.node)))
         .collect();
     let mut items_of: Vec<Vec<ItemId>> = vec![Vec::new(); world.files.len()];
-    for (n, item) in world.items.iter().enumerate() {
-        items_of[item.file.0 as usize].push(ItemId(n as u32));
+    for (id, item) in world.items.iter() {
+        items_of[item.file.0 as usize].push(id);
     }
     // runs of files, a few for each thread, so that each run is worth an
     // interner of its own. How the files are cut into runs does not change

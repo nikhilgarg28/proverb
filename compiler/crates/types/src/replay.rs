@@ -874,7 +874,7 @@ impl Revisions {
             write(&mut layout, &(module.package, &module.path, &module.files));
         }
         let mut function_headers = vec![None; world.items.len()];
-        for item in world.items.iter() {
+        for (_, item) in world.items.iter() {
             write(
                 &mut layout,
                 &(&item.name, item.kind, item.vis, item.module, item.file),
@@ -1101,7 +1101,7 @@ impl Revisions {
                 write(&mut hash, &file.expanded_derives);
             }
         }
-        for item in resolved.world.items.iter() {
+        for (_, item) in resolved.world.items.iter() {
             hash.update(&item.node.to_le_bytes());
         }
         for (file, node) in sigs.fns.locations() {

@@ -183,11 +183,11 @@ impl Identities {
         let known = shared + local;
         self.own.items.reserve(world.items.len() - known);
         self.own.by_item.reserve(world.items.len() - known);
-        for (i, item) in world.items.iter().enumerate().skip(known) {
-            self.own
-                .items
-                .insert((item.file, item.node), ItemId(i as u32));
-            self.own.by_item.push(self.of(item.file, item.node));
+        for (id, item) in world.items.iter_from(known) {
+            self.own.items.insert((item.file, item.node), id);
+            let identity = self.of(item.file, item.node);
+            self.own.by_item.resize(id.0 as usize - shared, None);
+            self.own.by_item.push(identity);
         }
     }
 

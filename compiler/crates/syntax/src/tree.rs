@@ -254,12 +254,24 @@ struct Numbers {
     of: Vec<u32>,
 }
 
+impl Numbers {
+    /// Each slot has the strides up to the next one's first.
+    fn new(first: Vec<u32>, len: u32) -> Self {
+        let mut of = Vec::with_capacity(len as usize);
+        for i in 0..first.len() as u32 {
+            of.resize(first.get(i as usize + 1).map_or(len, |&n| n) as usize, i);
+        }
+        Self { first, of }
+    }
+}
+
 impl Slots {
     /// The packed length each slot starts with decides its room.
     fn new(starts: Vec<u32>, len: u32) -> Option<Self> {
         let strides = |spare: u32| {
             let ends = starts.iter().skip(1).copied().chain([len]);
-            let mut next = 0u32;
+            // room for one before the first, too
+            let mut next = spare - 1;
             let mut first = Vec::with_capacity(starts.len());
             for (&start, end) in starts.iter().zip(ends) {
                 first.push(next);
@@ -267,12 +279,89 @@ impl Slots {
             }
             (next <= STRIDES).then_some((first, next))
         };
-        let (first, len) = [ROOM, 2, 1].into_iter().find_map(strides)?;
-        let mut of = Vec::with_capacity(len as usize);
-        for i in 0..starts.len() as u32 {
-            of.resize(first.get(i as usize + 1).map_or(len, |&n| n) as usize, i);
+        let (first, len) = [ROOM, 8, 2, 1].into_iter().find_map(strides)?;
+        let numbers = Arc::new(Numbers::new(first, len));
+        Some(Self { starts, numbers })
+    }
+
+    /// Slots that keep their numbers from `old` where `kept` says which one
+    /// they were, in order. The others share the room that they find after
+    /// the slot before them. Where that is too little, the next slot is not
+    /// kept either, with the members that `holders` says are its.
+    fn after(
+        old: &Self,
+        starts: Vec<u32>,
+        len: u32,
+        kept: &mut [Option<u32>],
+        holders: &[Option<usize>],
+    ) -> Option<Self> {
+        assert_eq!(starts.len(), kept.len());
+        let count = starts.len();
+        let length = |i: usize| starts.get(i + 1).unwrap_or(&len) - starts[i];
+        let need = |i: usize| length(i).div_ceil(STRIDE).max(1);
+        let before = &old.numbers;
+        let taken = |at: &u32| before.first.binary_search(at).is_ok();
+        let first_of = |slot: Option<u32>| slot.map(|slot| before.first[slot as usize]);
+        let mut first: Vec<u32> = Vec::with_capacity(count);
+        let mut len = before.of.len() as u32;
+        // Each run is a kept slot, or the start of the file, and the slots
+        // after it that are not kept.
+        while first.len() < count {
+            let i = first.len();
+            let own = first_of(kept[i]);
+            let start = own.unwrap_or(0);
+            let mut next = i;
+            let mut needed = 0;
+            let mut enough = 1;
+            loop {
+                needed += need(next);
+                next += 1;
+                if next < count && kept[next].is_none() {
+                    continue;
+                }
+                let end = if next == count {
+                    len = len.max(start.checked_add(needed.checked_mul(ROOM)?)?);
+                    len
+                } else {
+                    first_of(kept[next])?
+                };
+                let run = || {
+                    let spare = (end - start).checked_sub(needed)?;
+                    if next == i + 1 && own.is_some() {
+                        return Some(vec![start]);
+                    }
+                    let spare = spare / ((next - i) as u32 + u32::from(own.is_none()));
+                    let mut found = Vec::with_capacity(next - i);
+                    let (mut free, mut at) = (start, own.unwrap_or(start + spare));
+                    for (i, kept) in (i..).zip(&kept[i..next]) {
+                        let mut first = at.max(free);
+                        // No address stands for two declarations in two
+                        // revisions that follow each other.
+                        while kept.is_none() && taken(&first) {
+                            first += 1;
+                        }
+                        found.push(first);
+                        free = first + need(i);
+                        at += need(i) + spare;
+                    }
+                    (spare >= enough && free <= end).then_some(found)
+                };
+                if let Some(run) = run() {
+                    first.extend(run);
+                    break;
+                }
+                // The more of them move, the more room they leave between
+                // them, so that this one spot can take more declarations.
+                enough = (enough + 4).min(ROOM / 2);
+                let moved = next;
+                kept[moved] = None;
+                let members = holders[moved + 1..].iter().zip(moved + 1..);
+                for (_, member) in members.take_while(|(holder, _)| **holder == Some(moved)) {
+                    kept[member] = None;
+                }
+            }
         }
-        let numbers = Arc::new(Numbers { first, of });
+        let numbers = (len <= STRIDES).then(|| Arc::new(Numbers::new(first, len)))?;
         Some(Self { starts, numbers })
     }
 
@@ -517,7 +606,7 @@ const STRIDE: u32 = 4096;
 const STRIDES: u32 = (u32::MAX - 1) / STRIDE;
 /// How many times its first length a declaration can grow to in its slot.
 /// A file with too many declarations for that has less room, or none.
-const ROOM: u32 = 16;
+const ROOM: u32 = 64;
 
 impl Tree {
     /// A tree with an address for each packed index and no history.
@@ -881,14 +970,34 @@ impl Tree {
         let slots = Slots { starts, numbers };
         // The parsed file is this revision, or one whose replaced functions
         // are looked at on their own.
-        let len = self.elems.base().map_or(self.len(), |rows| rows.len());
-        let ends = slots.starts.iter().skip(1).copied().chain([len as u32]);
+        let ends = (slots.starts.iter().skip(1).copied()).chain([self.base_len()]);
         let roomy = slots.starts.len() == slots.numbers.first.len()
             && (0..)
                 .zip(slots.starts.iter().zip(ends))
                 .all(|(i, (start, end))| end - start <= slots.room(i));
         self.slots = (roomy && self.fits(&slots)).then(|| Arc::new(slots));
         self.slots.as_ref().map(|_| ())
+    }
+
+    /// Give the declarations addresses, those that `old` has where `kept`
+    /// says which of its slots each one was. Where the others find too
+    /// little room between them, some of these are not kept.
+    pub(crate) fn number_after(
+        &mut self,
+        old: &Self,
+        kept: &mut [Option<u32>],
+        holders: &[Option<usize>],
+    ) -> Option<()> {
+        let slots = old.slots.as_ref()?;
+        let starts = self.directory().slots.as_ref()?.starts.clone();
+        let slots = Slots::after(slots, starts, self.base_len(), kept, holders)?;
+        self.slots = Some(Arc::new(slots)).filter(|slots| self.fits(slots));
+        self.slots.as_ref().map(|_| ())
+    }
+
+    /// How many elements the parsed file has that this is a revision of.
+    fn base_len(&self) -> u32 {
+        self.elems.base().map_or(self.len(), |rows| rows.len()) as u32
     }
 
     /// The declarations of the file, and the members of those that hold
@@ -903,6 +1012,13 @@ impl Tree {
                 end: next.map_or(self.len() as u32, |&next| self.packed(next)),
             }
         }))
+    }
+
+    /// The declarations of the file, and the members of the implementations
+    /// and traits among them, in order. None if they have no addresses.
+    pub fn declarations(&self) -> Option<impl ExactSizeIterator<Item = Node<'_>>> {
+        let slots = self.slots().filter(|_| self.addressed())?;
+        Some(slots.map(|slot| slot.node()))
     }
 
     /// Whether both have the same nodes in one allocation, however they
@@ -1041,13 +1157,19 @@ impl Tree {
             .sum::<usize>();
         // Comparison derives run after name collection. Preserve all
         // published addresses and give the generated suffix a contiguous
-        // tail, even for a generated implementation larger than a slot.
-        // Expanded files do not participate in live body replay.
+        // tail, even for a generated implementation larger than a slot. It
+        // starts at a power of two, to stay there when the module grows.
         if let Some(slots) = &self.slots {
             let end = u32::try_from(len + added).expect("module too large");
             let mut starts: Vec<_> = slots.starts.iter().map(|&s| self.packed(s)).collect();
             let Numbers { first, of } = &*slots.numbers;
             let (mut first, mut of) = (first.clone(), of.clone());
+            let tail = (of.len() + 1).next_power_of_two();
+            if let Some(&last) = of.last()
+                && tail + (end - len as u32).div_ceil(STRIDE) as usize <= STRIDES as usize
+            {
+                of.resize(tail, last);
+            }
             for start in (len as u32..end).step_by(STRIDE as usize) {
                 of.push(starts.len() as u32);
                 first.push(of.len() as u32 - 1);

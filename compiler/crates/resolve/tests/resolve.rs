@@ -402,10 +402,10 @@ fn written(r: &proverb_resolve::Resolved) -> String {
         w.files.len(),
         w.items.len()
     );
-    for (i, it) in w.items.iter().enumerate() {
+    for (id, it) in w.items.iter() {
         out += &format!(
-            "item {i}: {} {:?} {:?} {}\n",
-            it.name, it.module, it.file, it.node
+            "item {}: {} {:?} {:?} {}\n",
+            id.0, it.name, it.module, it.file, it.node
         );
     }
     for (i, f) in r.files.iter().enumerate() {

@@ -774,14 +774,14 @@ impl World {
     /// The declarations of `std` marked as language items, by name.
     fn find_lang_items(&self) -> FastMap<String, ItemId> {
         let mut lang = FastMap::default();
-        for (i, item) in self.items.iter().enumerate() {
+        for (id, item) in self.items.iter() {
             if !self.in_std(item.module) {
                 continue;
             }
             let file = self.file(item.file);
             let decl = file.parsed.tree.node(item.node);
             if let Some(name) = lang_attr(decl, &file.text) {
-                lang.entry(name).or_insert(ItemId(i as u32));
+                lang.entry(name).or_insert(id);
             }
         }
         lang
@@ -929,6 +929,45 @@ impl World {
                     .nth(i as usize)
             })
             .is_some_and(|v| v.child(Kind::TupleType).is_none())
+    }
+
+    /// Give each item from `first` on the number that `last` has for the one
+    /// in its place, and the others numbers of their own.
+    pub(crate) fn number_as(&mut self, last: &World, first: usize) {
+        let known: FastMap<_, _> = (last.items.iter_from(first))
+            .map(|(id, item)| ((item.file, item.node), id))
+            .collect();
+        let mut len = last.items.len() as u32;
+        let ids: Vec<ItemId> = (self.items.iter_from(first))
+            .map(|(_, item)| {
+                let same = |id: &ItemId| {
+                    let old = last.item(*id);
+                    (old.kind, &old.name) == (item.kind, &item.name)
+                };
+                let id = known.get(&(item.file, item.node)).copied();
+                id.filter(same).unwrap_or_else(|| {
+                    len += 1;
+                    ItemId(len - 1)
+                })
+            })
+            .collect();
+        self.items.number(first, &ids, len as usize);
+        let number = |id: ItemId| match (id.0 as usize).checked_sub(first) {
+            Some(own) => ids[own],
+            None => id,
+        };
+        let lists = (self.modules.iter_mut().flat_map(|m| m.names.values_mut()))
+            .chain(self.by_name.values_mut());
+        for id in lists.flatten() {
+            *id = number(*id);
+        }
+        let declarations = std::mem::take(&mut self.spec_declarations);
+        self.spec_declarations = (declarations.into_iter())
+            .map(|(id, at)| (number(id), at))
+            .collect();
+        for (_, _, id) in &mut self.written_again {
+            *id = number(*id);
+        }
     }
 
     /// Enter the declarations of a file into its module.

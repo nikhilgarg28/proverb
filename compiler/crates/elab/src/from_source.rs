@@ -30,15 +30,14 @@ pub fn foreign_declarations(
     mut emit: impl FnMut(ForeignDecl),
 ) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
     use proverb_core::chapter13::Ty;
-    use proverb_resolve::{ItemId, ItemKind, Vis};
+    use proverb_resolve::{ItemKind, Vis};
     use proverb_syntax::Diagnostic;
     use proverb_types::{IntTy, Kind, typed_out::item_path};
     let kind = |ty| sigs.interner.global_kind(ty);
-    for (n, item) in resolved.world.items.iter().enumerate() {
+    for (id, item) in resolved.world.items.iter() {
         if resolved.world.in_std(item.module) {
             continue;
         }
-        let id = ItemId(n as u32);
         let public = item.vis == Vis::Public;
         let unsupported = |at, label| {
             let d = Diagnostic::new(

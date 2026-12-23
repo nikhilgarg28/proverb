@@ -6943,11 +6943,10 @@ pub(super) fn headers(
             out.push(Header::Impl(i));
         }
     }
-    for (i, item) in world.items.iter().enumerate().skip(start.items) {
+    for (id, item) in world.items.iter_from(start.items) {
         if !wanted(item.file) {
             continue;
         }
-        let id = ItemId(i as u32);
         if let Some(header) = Header::item(resolved, sigs, id) {
             out.push(header);
         }

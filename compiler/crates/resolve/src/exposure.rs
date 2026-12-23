@@ -56,12 +56,11 @@ pub(crate) fn report(world: &World, files: &mut [FileNames]) {
     }
 
     let mut surface = VecDeque::new();
-    for (index, item) in world.items.iter().enumerate() {
+    for (id, item) in world.items.iter() {
         let krate = world.module(item.module).package;
         if item.vis != Vis::Public || world.edges(krate).is_none() {
             continue;
         }
-        let id = ItemId(index as u32);
         if library(world, krate)
             && (world.imports.public_modules.contains(&item.module)
                 || world.imports.public_items.contains(&id))

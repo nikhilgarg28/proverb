@@ -302,10 +302,11 @@ mod tests {
     fn generated_suffix_retains_dense_addresses_across_slots() {
         let mut t = parse_direct_captures("struct A {} impl A { fn m(&self) {} }").tree;
         t.address_functions();
-        let start = t.root().end_index();
+        let written = t.len();
         let suffix = parse_direct_captures(&"fn generated() {} ".repeat(900));
         t.append_items(&suffix.tree, 100);
-        let tail = t.all().filter(|n| n.index() >= start);
+        let start = t.address(written as u32);
+        let tail = t.all().skip(written);
         for (i, n) in tail.enumerate() {
             assert_eq!(n.index(), start + i as u32);
             assert_eq!(t.node(n.index()).span(), n.span());
