@@ -147,10 +147,15 @@ pub fn rejection<'a>(
         return Ok((error.file, source_error(&error, tree.node(node.0), text)));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
-        && let Some(node) = f.logical_bindings.get(*index)
+        && let Some(at) = f.logical_bindings.get(*index)
         && let Some((tree, text)) = file(f.file)
     {
-        return Ok((f.file, failure.at(tree.node(node.0), text)));
+        let node = tree.node(at.0);
+        let d = match f.stated_proof(*at) {
+            Some(error) => source_error(&error, node, text),
+            None => failure.at(node, text),
+        };
+        return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
