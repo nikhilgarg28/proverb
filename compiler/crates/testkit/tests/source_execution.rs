@@ -368,3 +368,10 @@ fn a_search_reads_no_more_than_the_slice_it_borrows() {
 fn array_fills_store_the_value_in_every_element() {
     assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
 }
+
+/// `rem_once` agrees with `%` below twice the divisor, on every unsigned
+/// type, and its contract is enough to index with the result.
+#[test]
+fn a_remainder_by_one_subtraction_is_the_remainder() {
+    assert_source_returns_42(include_str!("source-runs/rem-once.prvb"));
+}

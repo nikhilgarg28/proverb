@@ -112,6 +112,14 @@ impl {T} {
     pub fn saturating_neg(self) -> (r: {T})
         gives(@(r === 0))
     { 0{T} }
+
+    // `self % m` for a `self` below `2 * m`, such as the sum of two numbers
+    // below `m`, or an index one past the last. It compares and subtracts
+    // where `%` divides.
+    pub fn rem_once(self, m: {T}) -> (r: {T})
+        needs(@(self < 2 * m))
+        gives(@(r < m && (r === self || r + m === self)))
+    { if self < m { self } else { self - m } }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
