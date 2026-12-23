@@ -1,3 +1,4 @@
+//~ exit 42
 // `rem_once` is `%` for a number below twice the divisor. Its contract gives
 // a bound to index with, and says which of the two results it is.
 fn agrees(limit: u32) -> bool needs(@(limit <= 1000)) {
