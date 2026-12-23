@@ -63,6 +63,7 @@ predate numbered RFCs without changing their status.
 | [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
 | [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
 | [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
+| [99-proposed-projected-bounds](99-proposed-projected-bounds.md) | Bounds on associated types in implementations (RFC 0099, proposed) |
 
 ## Conventions
 
