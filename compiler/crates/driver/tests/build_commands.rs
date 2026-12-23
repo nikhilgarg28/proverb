@@ -9059,7 +9059,7 @@ fn typed_record_footprints_cover_both_overlap_directions_and_zero_sized_cells() 
     w.write("empty/lib.prvb", "");
     let std = w.0.join("empty");
     let std = std.to_str().unwrap();
-    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, fits, multiple, offset_multiple, store_hits, cell_at, record_width, rec_of};
+    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, fits, multiple, offset_multiple, block_aligned, block_alignment, block_factor, store_hits, cell_at, record_width, rec_of};
 use foundation::mem::layout_size;
 
 logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
@@ -9078,6 +9078,17 @@ logic fn stride<T: ?Discard>(i: Nat)
     -> @(multiple(i * layout_size<T>(), foundation::mem::layout_align<T>()))
 {
     offset_multiple<T>(i)
+}
+
+logic fn heap_alignment<T: ?Discard>(n: Nat, power: @(foundation::mem::is_pow2(n)),
+    enough: @(foundation::mem::layout_align<T>() <= n))
+    -> @(block_aligned(n, foundation::mem::layout_align<T>()))
+{
+    block_alignment<T>(n, power, enough)
+}
+
+logic fn other_alignment() -> @(block_aligned(12, 4)) {
+    block_factor(12, 4, 3, _)
 }
 
 logic fn overlaps() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(1, 1, 1), 1) === true) { _ }

@@ -11,7 +11,7 @@ use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
-use foundation::mem::{layout_size, layout_align, layout_count, layout_size_mul};
+use foundation::mem::{layout_size, layout_align, layout_count, layout_size_mul, is_pow2, layout_align_is_pow2};
 
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
@@ -220,12 +220,47 @@ pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(multiple(i * layout_size<
     }
 }
 
-pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
-    match (m.raw.blocks)(a.addr.blk) {
-        Option::Some(b) => b.live === true && a.addr.off + layout_size<T>() <= b.size
-            && multiple(a.addr.off, layout_align<T>()) && multiple(b.align, layout_align<T>()),
+// The two forms are equivalent to divisibility (Machine.blockAligned_iff).
+// Heap gets powers of two at allocation. A different Corp can exhibit
+// the factor directly, even if it uses a different allocation scheme.
+pub logic fn block_aligned(al: Nat, req: Nat) -> Prop {
+    (is_pow2(al) && is_pow2(req) && req <= al) || multiple(al, req)
+}
+
+pub logic fn block_alignment<T: ?Discard>(al: Nat, p: @(is_pow2(al)), enough: @(layout_align<T>() <= al))
+    -> @(block_aligned(al, layout_align<T>()))
+{
+    let valid = layout_align_is_pow2<T>();
+    rewrite block_aligned(al, layout_align<T>()) => unfold!(block_aligned(al, layout_align<T>()));
+    _
+}
+
+pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req))
+    -> @(block_aligned(al, req))
+{
+    let factor: @(multiple(al, req)) = {
+        rewrite multiple(al, req) => unfold!(multiple(al, req));
+        |h: @(forall |q: Nat| al !== q * req)| {
+            let all: @(forall |q: Nat| al !== q * req) = h;
+            let no: @(al !== k * req) = all(k);
+            unreachable(_)
+        }
+    };
+    rewrite block_aligned(al, req) => unfold!(block_aligned(al, req));
+    _
+}
+
+// The same predicate works on a Corp's visible blocks and on raw memory.
+pub logic fn fits_in(blocks: Nat -> Option<Block>, a: Loc, sz: Nat, al: Nat) -> Prop {
+    match blocks(a.addr.blk) {
+        Option::Some(b) => b.live === true && a.addr.off + sz <= b.size
+            && multiple(a.addr.off, al) && block_aligned(b.align, al),
         Option::None => true === false,
     }
+}
+
+pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
+    fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
 }
 
 // A zero-byte write replaces only its own cell. A positive-width write

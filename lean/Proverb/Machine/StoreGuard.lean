@@ -35,6 +35,29 @@ theorem fits_by_multiples {off : Nat} :
       multiple off (Vs.align t) ∧ multiple b.align (Vs.align t) := by
   rw [fits, multiple_iff, multiple_iff, Nat.dvd_iff_mod_eq_zero (n := off)]
 
+/-- Heap can use the power-of-two facts it gets from the allocator and
+the element layout. Other Corps can supply a factor directly. -/
+def blockAligned (actual required : Nat) : Prop :=
+  ((¬ ∀ i : Nat, actual ≠ 2 ^ i) ∧ (¬ ∀ j : Nat, required ≠ 2 ^ j) ∧ required ≤ actual) ∨
+  multiple actual required
+
+theorem blockAligned_iff {actual required : Nat} :
+    blockAligned actual required ↔ required ∣ actual := by
+  rw [blockAligned, multiple_iff]
+  refine ⟨?_, Or.inr⟩
+  rintro (⟨ha, hr, le⟩ | h)
+  · simp only [Classical.not_forall, ne_eq] at ha hr
+    obtain ⟨a, ha⟩ := ha
+    obtain ⟨r, hr⟩ := hr
+    rw [Classical.byContradiction ha, Classical.byContradiction hr] at le ⊢
+    exact Nat.pow_dvd_pow 2 ((Nat.pow_le_pow_iff_right (by decide : 1 < 2)).mp le)
+  · exact h
+
+theorem fits_by_alignment {off : Nat} :
+    fits b t off ↔ off + Vs.size t ≤ b.size ∧
+      multiple off (Vs.align t) ∧ blockAligned b.align (Vs.align t) := by
+  rw [fits_by_multiples, blockAligned_iff, multiple_iff (n := b.align)]
+
 def storeGuard (b : Block Vs) (t : Vs.Ty) (a : Loc) : Prop :=
   b.toBlock.fits a.addr.off (Vs.size t) (Vs.align t) ∧
     ∀ off cell r, b.find off cell = some r → storeHits a (Vs.size t) r → Vs.copyable r.g
