@@ -56,6 +56,7 @@ layout_size<u32>()       === 4
 layout_size<Padded>()    === 12
 layout_size<[u8; 4]>()   === layout_size<u32>()
 layout_size<Ptr<T>>()    === layout_size<usize>()   // whatever T is
+layout_size<Option<Ptr<T>>>() === layout_size<Ptr<T>>()
 layout_size<Snap<u32>>() === 0
 layout_size<T>()                                    // unknown, one for each T
 ```
@@ -74,6 +75,12 @@ it asks its caller with `needs`, and a caller with concrete types proves it
 by computing. An associated type of a parameter has a variable too, and
 where a bound fixes the type (`T: Tr<Out = U>`) its layout is `U`'s. A
 length that is a parameter is a term, so `[u8; N]` has a layout over `N`.
+
+**An enum of one pointer.** `trust.layout` promises that `Option<Ptr<T>>`
+is a nullable C pointer, so it takes a pointer's 8 bytes and has no tag. The
+rule is general: it covers every enum of two variants where one is a pointer
+and the other has no bytes. Generic code cannot see which case it is in, so
+the size of `Option<T>` stays unknown, and is not `T`'s size plus a tag.
 
 **Trait values.** What a trait value takes beside its payload is the
 compiler's business, so its layout is opaque. It is looked up by the
@@ -101,8 +108,8 @@ limit of the implementation and not of the rule.
 24 bytes and the library adds a field, the client stops checking. It cannot
 go wrong at run time, because the proof is checked again. Rust's
 `transmute` ties two types' sizes in the same way. The same holds for a
-change to the compiler's own rule, such as storing `Option<Ptr<T>>` in a
-pointer's 8 bytes, which `trust.layout` promises and no backend does yet.
+change to the compiler's own rule, such as leaving out the tag of more
+enums.
 
 *A proof can depend on the target.* `layout_size<usize>() === 8` checks for
 a 64-bit target and fails for a 32-bit one, as RFC 0082 has it.
@@ -124,7 +131,7 @@ scalar's alignment from the target is left to RFC 0111.
 | Rule | Examples |
 |---|---|
 | `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb`, `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-of-parameter.reject.prvb`, `litmus/machine/size-of-associated.reject.prvb` |
-| `mach.value.size` | `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-rounded.accept.prvb`, `litmus/machine/size-over-limit.reject.prvb`, `litmus/machine/size-of-snapshot.reject.prvb`, `litmus/machine/size-of-snapshot-part.reject.prvb`, `litmus/machine/size-of-snapshot-generic.reject.prvb`, `litmus/machine/size-of-union.reject.prvb` |
+| `mach.value.size` | `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-rounded.accept.prvb`, `litmus/machine/size-pointer-or-nothing.accept.prvb`, `litmus/machine/size-option-of-parameter.reject.prvb`, `litmus/machine/size-over-limit.reject.prvb`, `litmus/machine/size-of-snapshot.reject.prvb`, `litmus/machine/size-of-snapshot-part.reject.prvb`, `litmus/machine/size-of-snapshot-generic.reject.prvb`, `litmus/machine/size-of-union.reject.prvb` |
 
 ## Interactions
 

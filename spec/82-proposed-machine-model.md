@@ -84,7 +84,15 @@ as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
 its variants placed as a union's at the next multiple of their alignment;
 where no variant has bytes it is the tag alone. A struct, tuple, union or
 enum is aligned to the largest alignment in it, and its size is rounded up
-to a multiple of that. Where a size computed this way is over the target's
+to a multiple of that. One kind of enum has no tag: one of exactly two
+variants, where one has no bytes and the other holds one `Ptr<T>` and
+nothing else with bytes, has the size and alignment of that pointer, and
+null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
+pointer may be inside structs and tuples whose other fields have no bytes.
+A function pointer does not count, nor does an enum that is stored this way
+itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
+`Option<T>` has a tag depends on the type parameter, so its size is not
+known. Where a size computed this way is over the target's
 largest `isize`, the layout is instead that of a type without bytes, and a
 program that has a value of the type or asks for its size is not built. A
 fact about a type parameter's size therefore holds of a type made of it
