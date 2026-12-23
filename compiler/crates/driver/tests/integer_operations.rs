@@ -95,6 +95,33 @@ fn rendered_shift_and_remainder_diagnostics() {
     }
 }
 
+/// The run-time operations' facts are exactly those of `ops.result-facts`:
+/// nothing stronger, and only from a proof that the divisor is not zero.
+#[test]
+fn a_quotient_by_a_variable_gives_only_what_holds() {
+    for (source, message) in [
+        (
+            "fn f(a: u32, m: u32) -> (r: u32) needs(@(m != 0)) gives(@(r + 1 < m)) { a % m }",
+            "cannot prove the function's guarantee at this return",
+        ),
+        (
+            "fn f(a: u32, m: u32) -> (r: u32) needs(@(m != 0)) gives(@(r < a)) { a / m }",
+            "cannot prove the function's guarantee at this return",
+        ),
+        (
+            "fn f(a: u32, m: u32, h: @(m != 1)) -> u32 { (a % m) by h }",
+            "this term does not prove `b != 0`",
+        ),
+        (
+            "fn f(a: u32, m: u32) -> u32 { let mut d = a; d /= m; d }",
+            "cannot prove `b != 0`",
+        ),
+    ] {
+        let actual = diagnose(source).expect(source);
+        assert!(actual.contains(message), "{source}\n{actual}");
+    }
+}
+
 #[test]
 fn full_width_shift_and_signed_remainder_proofs() {
     for (ty, bits) in [

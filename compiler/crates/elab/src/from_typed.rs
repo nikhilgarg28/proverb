@@ -5396,6 +5396,15 @@ impl Origins {
 /// A statement with the origins of its chain.
 type Closed = (c::Stmt, Vec<Origin>);
 
+/// An unsigned `a / m` or `a % m`: the values of its operands and their
+/// type.
+struct Quotient {
+    op: c::ArithOp,
+    a: c::Tm,
+    m: c::Tm,
+    ty: c::Ty,
+}
+
 /// A statement waiting for the rest of its block.
 enum Frame {
     Var {
@@ -11674,33 +11683,118 @@ impl<'a> Body<'a> {
     fn primitive(
         &mut self,
         (g, sig): (String, c::FnSig),
-        operands: Vec<c::Operand>,
+        mut operands: Vec<c::Operand>,
         proof: Option<&t::PrimProof>,
     ) -> R<c::RVal> {
+        let quotient = self.quotient(&sig, &mut operands)?;
         let proved = !sig.needs.is_empty();
         // `(e by p)` passes `p`; with no `by` the proof is a hole.
-        let largs = if proved {
-            let t = match proof {
+        let proof = if proved {
+            Some(match proof {
                 Some(t::PrimProof::Term(p)) => self.width_proof(&sig, &operands, p)?,
                 _ => self.proof_slot(proof)?,
-            };
-            vec![c::LArg::Term { t }]
+            })
         } else {
-            vec![]
+            None
         };
         self.prims.insert(g.clone(), sig);
         let args = operands.into_iter().map(|o| c::Arg::Val { o }).collect();
-        Ok(c::RVal::Call {
+        let call = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn { g },
                 types: vec![],
                 indices: vec![],
             },
             args,
-            largs,
+            largs: proof.iter().map(|t| c::LArg::Term { t: *t }).collect(),
             binds: vec![],
             apart: vec![],
-        })
+        };
+        match (quotient, proof) {
+            (Some(q), Some(nonzero)) => Ok(self.quotient_result(q, nonzero, call)),
+            _ => Ok(call),
+        }
+    }
+
+    /// The operands of `a / m` or `a % m` on an unsigned type, when the
+    /// result's fact goes into scope with it. After a numeral divisor it
+    /// does not: `linear` reads the fact off the quotient itself
+    /// (`logic.hole.linear.facts`).
+    fn quotient(&mut self, sig: &c::FnSig, operands: &mut [c::Operand]) -> R<Option<Quotient>> {
+        use c::ArithOp as A;
+        let (
+            Some(c::Intrinsic::Arith {
+                op: op @ (A::Div | A::Rem),
+                ..
+            }),
+            [(_, (_, ty)), _],
+            [a, m],
+        ) = (sig.intrinsic, sig.params.as_slice(), operands)
+        else {
+            return Ok(None);
+        };
+        let c::Ty::Int {
+            width,
+            signed: false,
+            ..
+        } = ty
+        else {
+            return Ok(None);
+        };
+        if matches!(m, c::Operand::Const { .. }) {
+            return Ok(None);
+        }
+        let mut value = |o: &mut c::Operand| match o {
+            c::Operand::Const {
+                c: c::Const::Int { value, .. },
+            } => Ok(c::terms::mk::nat(self.st, *value)),
+            _ => {
+                let snapshot = self.named_operand(o, ty)?;
+                let snapshot = self.id(&snapshot);
+                Ok(c::kernel::int_model_of(self.st, *width, false, snapshot))
+            }
+        };
+        Ok(Some(Quotient {
+            op,
+            a: value(a)?,
+            m: value(m)?,
+            ty: ty.clone(),
+        }))
+    }
+
+    /// `call`, which is the operation `q`, and the fact of its result
+    /// (`ops.result-facts`): `a % m < m` or `a / m <= a`. The fact is of
+    /// the operands' values, so the result goes to a temporary first: its
+    /// destination may be an operand. `nonzero` is the operation's own
+    /// proof of `m != 0`, which the operation has found or checked by then.
+    fn quotient_result(&mut self, q: Quotient, nonzero: c::Tm, call: c::RVal) -> c::RVal {
+        let result = c::Place::Loc { x: self.temp(q.ty) };
+        self.write(result.clone(), call);
+        let (prop, proof) = logic::quotient_result(self.st, q.op, q.a, q.m, nonzero);
+        let x = self.fresh("given");
+        self.let_known(x.clone(), prop, proof);
+        if self.level > 0 {
+            self.scoped_facts.push((x, self.level));
+        }
+        c::RVal::Use {
+            o: c::Operand::Copy { p: result },
+        }
+    }
+
+    /// The snapshot of the operand `o`, of the integer type `ty`. An
+    /// operand logic does not follow, such as an element of an array, is
+    /// read into a local first.
+    fn named_operand(&mut self, o: &mut c::Operand, ty: &c::Ty) -> R<c::TmTree> {
+        if let Some(snapshot) = self.integer_snapshot(o) {
+            return Ok(snapshot);
+        }
+        let p = c::Place::Loc {
+            x: self.temp(ty.clone()),
+        };
+        let o = mem::replace(o, c::Operand::Copy { p: p.clone() });
+        self.write(p.clone(), c::RVal::Use { o });
+        self.place_snapshot(&p)
+            .map_or_else(|| bug(self.at, "a local without a snapshot"), Ok)
     }
 
     /// The logical arguments of a call, one per entry of the callee's
