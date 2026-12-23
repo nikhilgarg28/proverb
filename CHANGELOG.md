@@ -17,6 +17,18 @@ only the current rules; the history lives here.
   then applying `?` gives it back. A returned failure proves the function's
   guarantee from what the type states.
 
+## 2026-12-22
+
+### Scopes entered exclusively (RFC 0087, accepted, being built)
+
+- `std::lifetime::ScopeMut` is a second scope trait whose `enter` and
+  `exit` take `&mut self`. `LendingMut` implements it, not `Scope`, so one
+  exclusive loan cannot be entered twice at once (`ops.using.exclusive`,
+  `core.check.enter.exclusive`). A head of several places enters each by
+  its own trait (`ops.using.head`). An entry uses the held place as an
+  argument is used, so an earlier hold of it excludes the entry
+  (`core.check.enter`).
+
 ## 2026-12-20
 
 ### Explicit lending and iterator loop heads (RFC 0092)
@@ -133,6 +145,24 @@ only the current rules; the history lives here.
   `ops.try.cleanup`, `ops.try.join`).
 
 ## 2026-12-13
+
+### `using` blocks move into the chapters (RFC 0030)
+
+- The rules of chapter 32 join the chapters: `ops.using.as` and
+  `ops.using.head` chapter 6, `gen.scope.tuple` chapter 7 and
+  `core.check.enter.tuple` chapter 13. `ops.using`, `ops.using.key`,
+  `ops.using.deed`, `ops.using.order`, `perm.tuple`, `ops.for.lend`,
+  `elab.hold` and `elab.table` take the revised text. Before, `using name = e;`
+  lasted to the end of the enclosing block, `using name = e { body }` was a
+  second form (`ops.using.block`), several scopes were a pair pattern
+  (`ops.using.pattern`) and the key was named by that pattern. Chapter 32 is
+  removed.
+- In chapter 13, an associated type of a type parameter with logical
+  parameters of its own (`Scope::Inside<k>`) is a family over its indices,
+  each typed at its type's model, as the trait's interface takes it. Before,
+  the text did not say how such a member is seen in logic.
+- `Scope`'s associated permission type is `Held<k>`, renamed from `Deed<k>`
+  now that RFC 0080's build renamed `Deed` to `Share` (owner, 2026-12-19).
 
 ### Arguments choose among the implementations of one trait (RFC 0073)
 
