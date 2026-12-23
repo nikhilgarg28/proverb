@@ -1155,6 +1155,13 @@ impl<'s> Solver<'s> {
                 }
             }
             if nested.len() == imp.bounds.len() {
+                let mut args = args;
+                if !projected.is_empty() {
+                    for projection in crate::items::impl_projected(sigs, imp) {
+                        let value = store.subst(projection, &args[..imp.generics.len()]);
+                        args.push(self.resolve(store, value, 0));
+                    }
+                }
                 return (
                     Some(crate::check::CallImpl::Impl { id, args, nested }),
                     all,

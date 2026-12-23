@@ -153,7 +153,9 @@ fn corpus(root: &Path) -> Vec<Case> {
         let case: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                 .unwrap_or_default();
-        let text = case["files"]["app/src/lib.prvb"].as_str().unwrap_or_default();
+        let text = case["files"]["app/src/lib.prvb"]
+            .as_str()
+            .unwrap_or_default();
         cases.push(Case {
             pointer_bits: 64,
             name: repo::rel(root, &path),

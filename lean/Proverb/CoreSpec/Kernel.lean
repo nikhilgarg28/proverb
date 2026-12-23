@@ -1699,11 +1699,12 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
       let σ := (i.typeParams.map (·.name)).zip types
       let ι := (i.indices.map (·.1)).zip idx
       let inst (U : Ty) : Ty := normTy P (U.subst σ (KTm.subst ι) (KTy.subst ι))
+      -- a projection takes its evidence from the requirements', each of
+      -- which is checked below
+      let evs := evidenceFor i.typeParams reqs
       let reqBounds := i.typeParams.flatMap fun q =>
         q.bounds.map fun J => ((σ.lookup q.name).getD (.param q.name),
-          { J with args := J.args.map (·.subst σ (KTm.subst ι) (KTy.subst ι))
-                   indices := J.indices.map (KTm.subst ι)
-                   bindings := J.bindings.map fun (n, u) => (n, u.subst σ (KTm.subst ι) (KTy.subst ι)) })
+          P.substBoundEv σ ι evs i.typeParams J)
       !abstract && i.trait == b.trait &&
         types.length == i.typeParams.length && idx.length == i.indices.length &&
         inst i.ty == T && i.args.map inst == args &&
@@ -1713,7 +1714,9 @@ partial def checkEvidence (P : Program) (e : Ev) (T : Ty) (b : Bound) : Bool :=
         (implIndices i (T :: args) (some b.indices)).isSome &&
         reqs.length == reqBounds.length &&
         (reqBounds.zip reqs).all (fun ((U, J), r) => checkEvidence P r U J) &&
-        b.bindings.all fun (n, u) => ((i.assocTys.lookup n).map inst) == some (normTy P u)
+        b.bindings.all fun (n, u) =>
+          ((i.assocTys.lookup n).map fun D => normTy P (P.substTyEv σ ι evs i.typeParams D)) ==
+            some (normTy P u)
   | .bound recv k via =>
     normTy P recv == T &&
     match P.boundAlong recv k via with
@@ -1834,6 +1837,14 @@ partial def Program.substTyEv (P : Program) (σ : List (String × Ty)) (ι : Lis
     (evs : List (String × List Ev)) (params : List TyParam) (T : Ty) : Ty :=
   (P.annotateEv params evs T).subst σ (KTm.subst ι) (KTy.subst ι) (fun e => (P.substEv σ ι evs e).getD e)
 
+/-- A bound with the type parameters of `σ` replaced and the indices of `ι`,
+its arguments and bindings carrying evidence (`Program.substTyEv`). -/
+partial def Program.substBoundEv (P : Program) (σ : List (String × Ty)) (ι : List (String × KTm))
+    (evs : List (String × List Ev)) (params : List TyParam) (b : Bound) : Bound :=
+  { b with args := b.args.map (P.substTyEv σ ι evs params)
+           indices := b.indices.map (KTm.subst ι)
+           bindings := b.bindings.map fun (n, u) => (n, P.substTyEv σ ι evs params u) }
+
 /-- A type with each projection `a::N` of one of `params` that carries no
 evidence given the evidence of the bound of `a` it projects from: the first
 path from `a`'s bounds to the projection's trait at its arguments
@@ -1950,7 +1961,9 @@ def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
 one per bound in order (`core.check.evidence`). -/
 def boundsMetBy (P : Program) (params : List TyParam) (types : List Ty) (es : List Ev) : Bool :=
   let σ := (params.map TyParam.name).zip types
-  let bounds := (params.zip types).flatMap fun (q, T) => q.bounds.map fun b => (T, b.subst σ)
+  let evs := evidenceFor params es
+  let bounds := (params.zip types).flatMap fun (q, T) =>
+    q.bounds.map fun b => (T, P.substBoundEv σ [] evs params b)
   es.length == bounds.length && (es.zip bounds).all fun (e, T, b) => checkEvidence P e T b
 
 def Shape.asType : Option Shape → KTm
@@ -3607,9 +3620,28 @@ partial def assocGoals : Ty → List (List Ty)
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).flatMap assocGoals
   | _ => []
 
-/-- Each implementation's head names no associated type, each bound is
-below the head and names no associated type, its parameters in the head
-(`core.check.impl.founded`), and each associated type it gives names
+/-- The type parameters of an implementation that only a binding fixes, `X`
+in `a: Source<Item = X>`: found in rounds, from those its type and arguments
+name, each by a bound whose own parameters are known. -/
+def Impl.fixedParams (i : Impl) : List String := Id.run do
+  let vars := i.typeParams.map (·.name)
+  let mut known := (i.ty :: i.args).flatMap (tyParamsIn vars)
+  let mut fixed := []
+  for _ in vars do
+    let round := (i.typeParams.filter fun q => known.contains q.name).flatMap fun q =>
+      (q.bounds.filter fun b => (b.args.flatMap (tyParamsIn vars)).all known.contains).flatMap fun b =>
+        b.bindings.filterMap fun (_, u) => match u with
+          | .param a => if known.contains a then none else some a
+          | _ => none
+    known := known ++ round
+    fixed := fixed ++ round
+  return fixed
+
+/-- Each implementation's head names no associated type; each bound names
+only parameters in the head or that a binding fixes, and is below the head
+unless it names an associated type or a fixed parameter
+(`core.check.impl.founded`): Core follows the evidence it is given, so such
+a bound may be any size here; and each associated type it gives names
 associated types only of goals below the head, not nested
 (`core.check.impl.founded.assoc`). Checked once per implementation; no
 other termination analysis runs. -/
@@ -3624,26 +3656,26 @@ def Program.foundedOk (P : Program) : Chk Unit := do
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let vars := i.typeParams.map (·.name)
-    let inHead := head.flatMap (tyParamsIn vars)
+    let fixed := i.fixedParams
+    let known := head.flatMap (tyParamsIn vars) ++ fixed
     for q in i.typeParams do
       for b in q.bounds do
         let goal := (CTy.param q.name : Ty) :: b.args
-        if b.args.any namesAssoc then
-          bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names an associated type"
-        unless (goal.flatMap (tyParamsIn vars)).all inHead.contains do
+        let named := goal.flatMap (tyParamsIn vars)
+        unless named.all known.contains do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} names a parameter not in its type or arguments"
-        unless goalBelow vars goal head do
+        unless b.args.any namesAssoc || named.any fixed.contains || goalBelow vars goal head do
           bad "core.check.impl.founded" s!"the bound {q.name}: {b.trait} is not below the implemented type"
         -- a binding `N = U` names no associated type, and only parameters
-        -- of the head
+        -- of the head or that a binding fixes
         for (n, u) in b.bindings do
           if namesAssoc u then
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names an associated type"
-          unless (tyParamsIn vars u).all inHead.contains do
+          unless (tyParamsIn vars u).all known.contains do
             bad "core.check.impl.founded" s!"the binding {n} of {q.name}: {b.trait} names a parameter not in its type or arguments"
     for (N, T) in i.assocTys do
       for g in assocGoals T do
-        if g.any namesAssoc then
+        if g.any namesAssoc || (g.flatMap (tyParamsIn vars)).any fixed.contains then
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of an associated type"
         unless goalBelow vars g head do
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
@@ -3740,7 +3772,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
         | throw (err "core.check.trait" s!"no trait {i.trait}")
       let vars := i.typeParams.map (·.name)
       let head := (i.ty :: i.args).flatMap (tyParamsIn vars)
-      unless vars.all head.contains do
+      unless vars.all fun a => head.contains a || i.fixedParams.contains a do
         throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
       if i.traitIndices.length != t.indices.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")

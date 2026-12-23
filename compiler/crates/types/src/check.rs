@@ -521,7 +521,8 @@ pub enum CallImpl {
     /// caller's terms.
     Bound(TraitApplication),
     /// An implementation at these arguments, with what meets each of its
-    /// own bounds.
+    /// own bounds. After its parameters' come the associated types its
+    /// bounds are on (`items::impl_projected`).
     Impl {
         id: ImplId,
         args: Vec<Ty>,
@@ -4253,20 +4254,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.unify(a, *b);
                 }
             }
-            let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
-            let own: Vec<TraitApplication> = imp
-                .bounds
-                .iter()
-                .map(|b| TraitApplication {
+            for (parameter, projection) in crate::founded::fixed(&self.tys, imp) {
+                let value = self.tys.subst(projection, &fresh);
+                let value = self.resolved_type(value);
+                self.unify(fresh[parameter as usize], value);
+            }
+            let mut args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
+            let projected = crate::founded::projected_bounds(&self.tys, imp, &[]);
+            let mut own: Vec<TraitApplication> = Vec::with_capacity(imp.bounds.len());
+            for (i, b) in imp.bounds.iter().enumerate() {
+                let resolve = projected.contains(&i);
+                let mut at = |t: Ty| {
+                    let t = self.tys.subst(t, &args);
+                    if resolve { self.resolved_type(t) } else { t }
+                };
+                own.push(TraitApplication {
                     interface: b.interface,
-                    receiver: self.tys.subst(b.receiver, &args),
-                    arguments: b
-                        .arguments
-                        .iter()
-                        .map(|t| self.tys.subst(*t, &args))
-                        .collect(),
-                })
-                .collect();
+                    receiver: at(b.receiver),
+                    arguments: b.arguments.iter().map(|&t| at(t)).collect(),
+                });
+            }
+            if !projected.is_empty() {
+                for projection in crate::items::impl_projected(sigs, imp) {
+                    let value = self.tys.subst(projection, &args[..fresh.len()]);
+                    let value = self.resolved_type(value);
+                    args.push(value);
+                }
+            }
             let nested = if own.is_empty() {
                 Vec::new()
             } else {
@@ -4276,7 +4290,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     &self.tys,
                     &self.f,
                     (imp.file, &imp.generics),
-                    &args,
+                    &args[..fresh.len()],
                     &own,
                 ) {
                     Ok(crate::queries::CallEvidence::Satisfied(_, picked)) => {
@@ -4362,6 +4376,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return false;
             }
             let mut subst = vec![None; imp.generics.len()];
+            let fixed = crate::founded::fixed(&self.tys, imp);
             crate::founded::matches(&self.tys, head.receiver, goal.receiver, &mut subst)
                 && head
                     .arguments
@@ -4372,7 +4387,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .generics
                     .iter()
                     .zip(&subst)
-                    .all(|(g, s)| s.is_some() || g.kind != GenericKind::Type)
+                    .enumerate()
+                    .all(|(i, (g, s))| {
+                        s.is_some()
+                            || g.kind != GenericKind::Type
+                            || fixed.iter().any(|&(p, _)| p as usize == i)
+                    })
         });
         match (found.next(), found.next()) {
             (Some(i), None) => Some(i),

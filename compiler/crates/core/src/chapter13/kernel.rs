@@ -2627,6 +2627,32 @@ impl<'p> Impls<'p, '_> {
         u.subst(st, sigma, iota)
     }
 
+    /// A bound with the type parameters of `sigma` replaced and the indices
+    /// of `iota`, its arguments and bindings carrying evidence
+    /// ([`Self::subst_ty_ev`], `Kernel.Program.substBoundEv`).
+    fn subst_bound_ev(
+        &self,
+        st: &mut Store,
+        sigma: &[(String, Ty)],
+        iota: &[(String, Tm)],
+        evs: &[(String, Vec<super::Ev>)],
+        params: &[TyParam],
+        b: &Bound,
+    ) -> Bound {
+        let mut at = b.subst_all(st, sigma, iota);
+        for (t, u) in at.args.iter_mut().zip(&b.args) {
+            if super::founded::names_assoc(u) {
+                *t = self.subst_ty_ev(st, sigma, iota, evs, params, u);
+            }
+        }
+        for ((_, t), (_, u)) in at.bindings.iter_mut().zip(&b.bindings) {
+            if super::founded::names_assoc(u) {
+                *t = self.subst_ty_ev(st, sigma, iota, evs, params, u);
+            }
+        }
+        at
+    }
+
     /// A type with each projection `a::N` of one of `params` that carries
     /// no evidence given the evidence of the bound of `a` it projects from:
     /// the first of `a`'s bounds whose trait is or has the projection's
@@ -2805,6 +2831,8 @@ impl<'p> Impls<'p, '_> {
                 if impl_indices(st, m, &ts, Some(&b.indices)).is_none() {
                     return false;
                 }
+                // what the requirements' evidence gives: each is checked below
+                let evs = evidence_for(&m.type_params, reqs);
                 let mut req_bounds = vec![];
                 for q in &m.type_params {
                     let u = lookup(&sigma, q.name.as_str())
@@ -2813,7 +2841,8 @@ impl<'p> Impls<'p, '_> {
                             name: q.name.clone(),
                         });
                     for j in &q.bounds {
-                        req_bounds.push((u.clone(), j.subst_all(st, &sigma, &iota)));
+                        let j = self.subst_bound_ev(st, &sigma, &iota, &evs, &m.type_params, j);
+                        req_bounds.push((u.clone(), j));
                     }
                 }
                 if reqs.len() != req_bounds.len() {
@@ -2828,7 +2857,9 @@ impl<'p> Impls<'p, '_> {
                     .iter()
                     .all(|(n, u)| match lookup(&m.assoc_tys, n.as_str()) {
                         Some(given) => {
-                            let given = inst(st, given);
+                            let given =
+                                self.subst_ty_ev(st, &sigma, &iota, &evs, &m.type_params, given);
+                            let given = self.norm_ty(st, &given);
                             given == self.norm_ty(st, u)
                         }
                         None => false,
@@ -3689,14 +3720,16 @@ impl<'p> Kernel<'p> {
             .map(|q| q.name.clone())
             .zip(types.iter().cloned())
             .collect();
-        let bounds: Vec<(&Ty, Bound)> = params
-            .iter()
-            .zip(types)
-            .flat_map(|(q, t)| {
-                let sigma = &sigma;
-                q.bounds.iter().map(move |b| (t, b.subst(sigma)))
-            })
-            .collect();
+        let evs = evidence_for(params, es);
+        let mut bounds: Vec<(&Ty, Bound)> = vec![];
+        for (q, t) in params.iter().zip(types) {
+            for b in &q.bounds {
+                let b = self
+                    .impls()
+                    .subst_bound_ev(st, &sigma, &[], &evs, params, b);
+                bounds.push((t, b));
+            }
+        }
         es.len() == bounds.len()
             && es
                 .iter()

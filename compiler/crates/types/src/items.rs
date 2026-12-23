@@ -307,32 +307,48 @@ pub struct FnSig {
 // function binds that argument to the associated type on the original
 // owner, so Core checks both the equality and every prerequisite.
 pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
-    let mut types = Vec::new();
+    let mut types = f.owner.map_or_else(Vec::new, |id| {
+        impl_projected(sigs, &sigs.impls[id.0 as usize])
+    });
     if !f.logic {
-        for t in f
-            .bounds
-            .iter()
-            .map(|b| b.receiver)
-            .chain(f.projected_copy.iter().copied())
-        {
-            // Emit each owner before its child, independently of predicate
-            // order. Callers and definitions use this same ordering.
-            let start = types.len();
-            let mut part = t;
-            while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
-                if types.contains(&part) {
-                    break;
-                }
-                types.push(part);
-                let Some(&receiver) = sigs.interner.global_list(args).first() else {
-                    break;
-                };
-                part = receiver;
-            }
-            types[start..].reverse();
-        }
+        let copy = f.projected_copy.iter().copied();
+        with_owners(
+            sigs,
+            f.bounds.iter().map(|b| b.receiver).chain(copy),
+            &mut types,
+        );
     }
     types
+}
+
+/// The associated types an implementation's bounds are on, as `projected`
+/// lists a function's: each function of the implementation takes them
+/// before its own.
+pub(crate) fn impl_projected(sigs: &Sigs, imp: &ImplSig) -> Vec<Ty> {
+    let mut types = Vec::new();
+    with_owners(sigs, imp.bounds.iter().map(|b| b.receiver), &mut types);
+    types
+}
+
+/// Add each associated type of `found` to `types`, each after the one it
+/// is an associated type of, independently of the order of the predicates.
+/// Callers and definitions use this same ordering.
+fn with_owners(sigs: &Sigs, found: impl Iterator<Item = Ty>, types: &mut Vec<Ty>) {
+    for t in found {
+        let start = types.len();
+        let mut part = t;
+        while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
+            if types.contains(&part) {
+                break;
+            }
+            types.push(part);
+            let Some(&receiver) = sigs.interner.global_list(args).first() else {
+                break;
+            };
+            part = receiver;
+        }
+        types[start..].reverse();
+    }
 }
 
 impl FnSig {

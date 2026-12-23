@@ -5048,7 +5048,10 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         for t in std::iter::once(&i.ty).chain(&i.args) {
             super::kernel::ty_params_in(st, &vars, t, &mut head);
         }
-        if !vars.iter().all(|a| head.contains(a)) {
+        if !vars.iter().all(|a| head.contains(a))
+            && let fixed = super::founded::fixed_params(st, i)
+            && !vars.iter().all(|a| head.contains(a) || fixed.contains(a))
+        {
             fail!(
                 Rule::CheckTrait,
                 "a parameter of an implementation of {} is not in its type or arguments",
