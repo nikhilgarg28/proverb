@@ -1118,41 +1118,21 @@ logic fn refl(n: Nat) -> @(n === n) {
     _
 }
 
-logic fn size_within<sa: Nat, sb: Nat, a: Nat, b: Nat>(
-    ea: @(sa === a),
-    eb: @(sb === b),
-    h: @(sa <= sb),
-) -> @(a <= b) {
-    rewrite a => sa by sym(ea);
-    rewrite b => sb by sym(eb);
-    h
-}
-
-logic fn is_plus<text: List<Nat>, radix: Nat, sv: Nat, m: Nat, v: Int>(
-    e: @(sv === m),
+logic fn is_plus<text: List<Nat>, radix: Nat, m: Nat, v: Int>(
     same: @(v === m),
-    h: @(signed_value(text, radix) === plus(Some(sv))),
+    h: @(signed_value(text, radix) === plus(Some(m))),
 ) -> @(signed_value(text, radix) === Some(v)) {
-    let k: @(widen<Nat, Int>(sv) === v) = {
-        rewrite sv => m by e;
-        _
-    };
-    let p: @(plus(Some(sv)) === Some(widen(sv))) = prove!(
-        plus(Some(sv)) === unfold!(plus(Some(sv)))
-    );
+    let k: @(widen<Nat, Int>(m) === v) = _;
+    let p: @(plus(Some(m)) === Some(widen(m))) = prove!(plus(Some(m)) === unfold!(plus(Some(m))));
     subst(k, |n: Int| signed_value(text, radix) === Some(n), trans(h, p))
 }
 
-logic fn is_minus<text: List<Nat>, radix: Nat, sv: Nat, m: Nat, v: Int>(
-    e: @(sv === m),
+logic fn is_minus<text: List<Nat>, radix: Nat, m: Nat, v: Int>(
     same: @(v === -m),
-    h: @(signed_value(text, radix) === minus(Some(sv))),
+    h: @(signed_value(text, radix) === minus(Some(m))),
 ) -> @(signed_value(text, radix) === Some(v)) {
-    let k: @(-sv === v) = {
-        rewrite sv => m by e;
-        _
-    };
-    let p: @(minus(Some(sv)) === Some(-sv)) = prove!(minus(Some(sv)) === unfold!(minus(Some(sv))));
+    let k: @(-m === v) = _;
+    let p: @(minus(Some(m)) === Some(-m)) = prove!(minus(Some(m)) === unfold!(minus(Some(m))));
     subst(k, |n: Int| signed_value(text, radix) === Some(n), trans(h, p))
 }
 
@@ -1164,6 +1144,76 @@ logic fn bounds<text: List<Nat>, radix: Nat, sl: Nat, sm: Nat, least: Nat, most:
     rewrite least => sl by sym(el);
     rewrite most => sm by sym(em);
     h
+}
+
+fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => unsigned_value(text, radix) === Some(W::nat(v)),
+                Err(_) => above(unsigned_value(text, radix), W::greatest()),
+            }
+        ),
+    )
+{
+    let most = W::most();
+    let em: @(W::size(most) === W::greatest()) = _;
+    match unsigned<W>(&text, radix, most) {
+        Ok(n) => {
+            let _fits: @(W::size(n) <= W::greatest()) = _;
+            let v = n.narrow();
+            let same: @(W::nat(v) === W::size(n)) = _;
+            let _value: @(unsigned_value(text, radix) === Some(W::nat(v))) =
+                subst(sym(same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
+            Ok(v)
+        }
+        Err(e) => {
+            let _above: @(above(unsigned_value(text, radix), W::greatest())) =
+                subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
+            Err(e)
+        },
+    }
+}
+
+fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => signed_value(text, radix) === Some(W::int(v)),
+                Err(_) => outside(signed_value(text, radix), -W::least(), W::greatest()),
+            }
+        ),
+    )
+{
+    let (least, most) = W::limits();
+    let el: @(W::size(least) === W::least()) = _;
+    let em: @(W::size(most) === W::greatest()) = _;
+    let read = signed<W>(&text, radix, least, most);
+    match read {
+        Ok(Signed::Positive(m)) => {
+            let v = m.positive();
+            let same: @(W::int(v) === W::size(m)) = _;
+            let _value: @(signed_value(text, radix) === Some(W::int(v))) = is_plus(same, _);
+            Ok(v)
+        }
+        Ok(Signed::Negative(m)) => {
+            let v = m.negative();
+            let same: @(W::int(v) === -W::size(m)) = _;
+            let _value: @(signed_value(text, radix) === Some(W::int(v))) = is_minus(same, _);
+            Ok(v)
+        }
+        Err(e) => {
+            let _outside: @(outside(signed_value(text, radix), -W::least(), W::greatest())) =
+                bounds(el, em, _);
+            Err(e)
+        },
+    }
 }
 
 impl<T: Copy + Zeroable> NonZero<T> {

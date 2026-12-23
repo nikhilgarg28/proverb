@@ -221,30 +221,6 @@ pub(crate) logic fn less_same<v: Nat, w: Nat, m: Nat>(e: @(v === w), h: @(m < v)
 
 pub(crate) logic fn refl(n: Nat) -> @(n === n);
 
-pub(crate) logic fn size_within<sa: Nat, sb: Nat, a: Nat, b: Nat>(
-    ea: @(sa === a),
-    eb: @(sb === b),
-    h: @(sa <= sb),
-) -> @(a <= b);
-
-pub(crate) logic fn is_plus<text: List<Nat>, radix: Nat, sv: Nat, m: Nat, v: Int>(
-    e: @(sv === m),
-    same: @(v === m),
-    h: @(signed_value(text, radix) === plus(Some(sv))),
-) -> @(signed_value(text, radix) === Some(v));
-
-pub(crate) logic fn is_minus<text: List<Nat>, radix: Nat, sv: Nat, m: Nat, v: Int>(
-    e: @(sv === m),
-    same: @(v === -m),
-    h: @(signed_value(text, radix) === minus(Some(sv))),
-) -> @(signed_value(text, radix) === Some(v));
-
-pub(crate) logic fn bounds<text: List<Nat>, radix: Nat, sl: Nat, sm: Nat, least: Nat, most: Nat>(
-    el: @(sl === least),
-    em: @(sm === most),
-    h: @(outside(signed_value(text, radix), -sl, sm)),
-) -> @(outside(signed_value(text, radix), -least, most));
-
 // What a loop over a slice knows: at `i`, the rest of the list is the
 // element there and the rest after it, and at the end nothing is left.
 pub(crate) fn rest_opens<T: ?Discard + Model>(s: &[T], i: usize)
@@ -284,6 +260,70 @@ pub(crate) fn signed<T: Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: 
                 Ok(Signed::Negative(v)) => signed_value(s, radix) === minus(Some(T::size(v)))
                     && T::size(v) <= T::size(least),
                 Err(_) => outside(signed_value(s, radix), -T::size(least), T::size(most)),
+            }
+        ),
+    );
+
+// A magnitude that `T`, an unsigned type, is read as.
+pub(crate) trait Reads<T: Model>: Magnitude {
+    // The number a `T` stands for.
+    logic fn nat(v: ModelOf<T>) -> Nat;
+
+    logic fn greatest() -> Nat;
+
+    fn most() -> (r: Self) gives(@(Self::size(r) === Self::greatest()));
+
+    fn narrow(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::greatest()))
+        gives(@(Self::nat(r) === Self::size(self)));
+}
+
+// The `T` that a text is written for, read as the magnitude `W`.
+pub(crate) fn read_unsigned<T: Model, W: Copy + Reads<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => unsigned_value(text, radix) === Some(W::nat(v)),
+                Err(_) => above(unsigned_value(text, radix), W::greatest()),
+            }
+        ),
+    );
+
+// A magnitude that `T`, a signed type, is read as after its sign.
+pub(crate) trait ReadsSigned<T: Model>: Magnitude {
+    // The number a `T` stands for.
+    logic fn int(v: ModelOf<T>) -> Int;
+
+    // The least value of `T` without its sign.
+    logic fn least() -> Nat;
+
+    logic fn greatest() -> Nat;
+
+    fn limits() -> (r: (Self, Self))
+        gives(@(Self::size(r.0) === Self::least()), @(Self::size(r.1) === Self::greatest()));
+
+    fn positive(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::greatest()))
+        gives(@(Self::int(r) === Self::size(self)));
+
+    fn negative(self) -> (r: T)
+        needs(@(Self::size(self) <= Self::least()))
+        gives(@(Self::int(r) === -Self::size(self)));
+}
+
+// The same for a signed type.
+pub(crate) fn read_signed<T: Model, W: Copy + ReadsSigned<T>>(text: &[u8], radix: u32) -> (
+    r: Result<T, IntErrorKind>,
+)
+    needs(@(radix <= 36))
+    gives(
+        @(
+            match r {
+                Ok(v) => signed_value(text, radix) === Some(W::int(v)),
+                Err(_) => outside(signed_value(text, radix), -W::least(), W::greatest()),
             }
         ),
     );

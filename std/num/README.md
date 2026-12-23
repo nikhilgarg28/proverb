@@ -42,6 +42,12 @@ most two copies of the loop. Its invariant is that the digits not read yet,
 after the value so far, are worth what the whole text is. A signed type
 reads the number without its sign, up to `-MIN` after a minus.
 
+The step from the 64-bit or 128-bit number to the type asked for is also
+one function for all unsigned types and one for all signed ones,
+`read_unsigned` and `read_signed`. An integer type only gives its limits and
+its conversions (`Reads` and `ReadsSigned`), so `from_ascii_radix` of each
+type is one call.
+
 ## Nonzero integers
 
 `NonZero<T>` holds a value with a proof that it is not zero. `new` tests the

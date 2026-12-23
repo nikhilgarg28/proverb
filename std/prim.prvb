@@ -5,7 +5,8 @@ use std::num::{
     self,
     IntErrorKind,
     Magnitude,
-    Signed,
+    Reads,
+    ReadsSigned,
     Zeroable,
     ReadAscii,
     unsigned_value,
@@ -24,8 +25,6 @@ use std::logical::{
     widen,
     integer_bits,
     ModelOf,
-    subst,
-    trans,
 };
 use std::ops::{
     Assurance,
@@ -1259,24 +1258,6 @@ impl ProductItem for i128 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl i128 {
-    // `-m`. The least `i128` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u128) -> (r: i128)
-        needs(@(m <= 170141183460469231731687303715884105728))
-        gives(@(r === -m))
-    {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as i128;
-        let _same: @(c === less) = _;
-        let _room: @(-170141183460469231731687303715884105728 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i128, IntErrorKind>)
@@ -1313,44 +1294,55 @@ impl i128 {
             ),
         )
     {
-        let least = 170141183460469231731687303715884105728u128;
-        let most = 170141183460469231731687303715884105727u128;
-        let el: @(<u128 as Magnitude>::size(least) === 170141183460469231731687303715884105728) =
-            u128::same_size(least);
-        let em: @(<u128 as Magnitude>::size(most) === 170141183460469231731687303715884105727) =
-            u128::same_size(most);
-        let read = num::signed<u128>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u128 as Magnitude>::size(m) === m) = u128::same_size(m);
-                let _fits: @(m <= 170141183460469231731687303715884105727) =
-                    num::size_within(ev, em, _);
-                let v = m as i128;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u128 as Magnitude>::size(m) === m) = u128::same_size(m);
-                let _fits: @(m <= 170141183460469231731687303715884105728) =
-                    num::size_within(ev, el, _);
-                let v = i128::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(
-                    outside(
-                        signed_value(text, radix),
-                        -170141183460469231731687303715884105728,
-                        170141183460469231731687303715884105727,
-                    )
-                ) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<i128, u128>(&text, radix)
+    }
+}
+
+impl ReadsSigned<i128> for u128 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        170141183460469231731687303715884105728
+    }
+
+    logic fn greatest() -> Nat {
+        170141183460469231731687303715884105727
+    }
+
+    fn limits() -> (r: (Self, Self))
+        gives(
+            @(r.0 === 170141183460469231731687303715884105728),
+            @(r.1 === 170141183460469231731687303715884105727),
+        )
+    {
+        (170141183460469231731687303715884105728, 170141183460469231731687303715884105727)
+    }
+
+    fn positive(self) -> (r: i128)
+        needs(@(self <= 170141183460469231731687303715884105727))
+        gives(@(r === self))
+    {
+        self as i128
+    }
+
+    // The least `i128` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: i128)
+        needs(@(self <= 170141183460469231731687303715884105728))
+        gives(@(r === -self))
+    {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as i128;
+        let _same: @(c === less) = _;
+        let _room: @(-170141183460469231731687303715884105728 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -2518,21 +2510,6 @@ impl ProductItem for i16 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl i16 {
-    // `-m`. The least `i16` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u64) -> (r: i16) needs(@(m <= 32768)) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as i16;
-        let _same: @(c === less) = _;
-        let _room: @(-32768 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i16, IntErrorKind>)
@@ -2561,34 +2538,44 @@ impl i16 {
             ),
         )
     {
-        let least = 32768u64;
-        let most = 32767u64;
-        let el: @(<u64 as Magnitude>::size(least) === 32768) = u64::same_size(least);
-        let em: @(<u64 as Magnitude>::size(most) === 32767) = u64::same_size(most);
-        let read = num::signed<u64>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 32767) = num::size_within(ev, em, _);
-                let v = m as i16;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 32768) = num::size_within(ev, el, _);
-                let v = i16::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(outside(signed_value(text, radix), -32768, 32767)) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<i16, u64>(&text, radix)
+    }
+}
+
+impl ReadsSigned<i16> for u64 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        32768
+    }
+
+    logic fn greatest() -> Nat {
+        32767
+    }
+
+    fn limits() -> (r: (Self, Self)) gives(@(r.0 === 32768), @(r.1 === 32767)) {
+        (32768, 32767)
+    }
+
+    fn positive(self) -> (r: i16) needs(@(self <= 32767)) gives(@(r === self)) {
+        self as i16
+    }
+
+    // The least `i16` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: i16) needs(@(self <= 32768)) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as i16;
+        let _same: @(c === less) = _;
+        let _room: @(-32768 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -3787,21 +3774,6 @@ impl ProductItem for i32 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl i32 {
-    // `-m`. The least `i32` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u64) -> (r: i32) needs(@(m <= 2147483648)) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as i32;
-        let _same: @(c === less) = _;
-        let _room: @(-2147483648 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i32, IntErrorKind>)
@@ -3830,34 +3802,44 @@ impl i32 {
             ),
         )
     {
-        let least = 2147483648u64;
-        let most = 2147483647u64;
-        let el: @(<u64 as Magnitude>::size(least) === 2147483648) = u64::same_size(least);
-        let em: @(<u64 as Magnitude>::size(most) === 2147483647) = u64::same_size(most);
-        let read = num::signed<u64>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 2147483647) = num::size_within(ev, em, _);
-                let v = m as i32;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 2147483648) = num::size_within(ev, el, _);
-                let v = i32::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(outside(signed_value(text, radix), -2147483648, 2147483647)) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<i32, u64>(&text, radix)
+    }
+}
+
+impl ReadsSigned<i32> for u64 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        2147483648
+    }
+
+    logic fn greatest() -> Nat {
+        2147483647
+    }
+
+    fn limits() -> (r: (Self, Self)) gives(@(r.0 === 2147483648), @(r.1 === 2147483647)) {
+        (2147483648, 2147483647)
+    }
+
+    fn positive(self) -> (r: i32) needs(@(self <= 2147483647)) gives(@(r === self)) {
+        self as i32
+    }
+
+    // The least `i32` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: i32) needs(@(self <= 2147483648)) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as i32;
+        let _same: @(c === less) = _;
+        let _room: @(-2147483648 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -5074,21 +5056,6 @@ impl ProductItem for i64 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl i64 {
-    // `-m`. The least `i64` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u64) -> (r: i64) needs(@(m <= 9223372036854775808)) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as i64;
-        let _same: @(c === less) = _;
-        let _room: @(-9223372036854775808 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i64, IntErrorKind>)
@@ -5125,36 +5092,46 @@ impl i64 {
             ),
         )
     {
-        let least = 9223372036854775808u64;
-        let most = 9223372036854775807u64;
-        let el: @(<u64 as Magnitude>::size(least) === 9223372036854775808) = u64::same_size(least);
-        let em: @(<u64 as Magnitude>::size(most) === 9223372036854775807) = u64::same_size(most);
-        let read = num::signed<u64>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 9223372036854775807) = num::size_within(ev, em, _);
-                let v = m as i64;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 9223372036854775808) = num::size_within(ev, el, _);
-                let v = i64::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(
-                    outside(signed_value(text, radix), -9223372036854775808, 9223372036854775807)
-                ) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<i64, u64>(&text, radix)
+    }
+}
+
+impl ReadsSigned<i64> for u64 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        9223372036854775808
+    }
+
+    logic fn greatest() -> Nat {
+        9223372036854775807
+    }
+
+    fn limits() -> (r: (Self, Self))
+        gives(@(r.0 === 9223372036854775808), @(r.1 === 9223372036854775807))
+    {
+        (9223372036854775808, 9223372036854775807)
+    }
+
+    fn positive(self) -> (r: i64) needs(@(self <= 9223372036854775807)) gives(@(r === self)) {
+        self as i64
+    }
+
+    // The least `i64` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: i64) needs(@(self <= 9223372036854775808)) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as i64;
+        let _same: @(c === less) = _;
+        let _room: @(-9223372036854775808 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -6300,21 +6277,6 @@ impl ProductItem for i8 {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl i8 {
-    // `-m`. The least `i8` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u64) -> (r: i8) needs(@(m <= 128)) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as i8;
-        let _same: @(c === less) = _;
-        let _room: @(-128 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<i8, IntErrorKind>)
@@ -6343,34 +6305,44 @@ impl i8 {
             ),
         )
     {
-        let least = 128u64;
-        let most = 127u64;
-        let el: @(<u64 as Magnitude>::size(least) === 128) = u64::same_size(least);
-        let em: @(<u64 as Magnitude>::size(most) === 127) = u64::same_size(most);
-        let read = num::signed<u64>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 127) = num::size_within(ev, em, _);
-                let v = m as i8;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 128) = num::size_within(ev, el, _);
-                let v = i8::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(outside(signed_value(text, radix), -128, 127)) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<i8, u64>(&text, radix)
+    }
+}
+
+impl ReadsSigned<i8> for u64 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        128
+    }
+
+    logic fn greatest() -> Nat {
+        127
+    }
+
+    fn limits() -> (r: (Self, Self)) gives(@(r.0 === 128), @(r.1 === 127)) {
+        (128, 127)
+    }
+
+    fn positive(self) -> (r: i8) needs(@(self <= 127)) gives(@(r === self)) {
+        self as i8
+    }
+
+    // The least `i8` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: i8) needs(@(self <= 128)) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as i8;
+        let _same: @(c === less) = _;
+        let _room: @(-128 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -7593,21 +7565,6 @@ impl ProductItem for isize {
 // for the 128-bit types as a 128-bit one, never past the greatest value of
 // the type asked for.
 impl isize {
-    // `-m`. The least `isize` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: u64) -> (r: isize) needs(@(m <= 9223372036854775808)) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as isize;
-        let _same: @(c === less) = _;
-        let _room: @(-9223372036854775808 <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<isize, IntErrorKind>)
@@ -7644,36 +7601,46 @@ impl isize {
             ),
         )
     {
-        let least = 9223372036854775808u64;
-        let most = 9223372036854775807u64;
-        let el: @(<u64 as Magnitude>::size(least) === 9223372036854775808) = u64::same_size(least);
-        let em: @(<u64 as Magnitude>::size(most) === 9223372036854775807) = u64::same_size(most);
-        let read = num::signed<u64>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 9223372036854775807) = num::size_within(ev, em, _);
-                let v = m as isize;
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<u64 as Magnitude>::size(m) === m) = u64::same_size(m);
-                let _fits: @(m <= 9223372036854775808) = num::size_within(ev, el, _);
-                let v = isize::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(
-                    outside(signed_value(text, radix), -9223372036854775808, 9223372036854775807)
-                ) =
-                    num::bounds(el, em, _);
-                Err(e)
-            },
+        num::read_signed<isize, u64>(&text, radix)
+    }
+}
+
+impl ReadsSigned<isize> for u64 {
+    logic fn int(v: Int) -> Int {
+        v
+    }
+
+    logic fn least() -> Nat {
+        9223372036854775808
+    }
+
+    logic fn greatest() -> Nat {
+        9223372036854775807
+    }
+
+    fn limits() -> (r: (Self, Self))
+        gives(@(r.0 === 9223372036854775808), @(r.1 === 9223372036854775807))
+    {
+        (9223372036854775808, 9223372036854775807)
+    }
+
+    fn positive(self) -> (r: isize) needs(@(self <= 9223372036854775807)) gives(@(r === self)) {
+        self as isize
+    }
+
+    // The least `isize` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: isize) needs(@(self <= 9223372036854775808)) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as isize;
+        let _same: @(c === less) = _;
+        let _room: @(-9223372036854775808 <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 
@@ -8877,28 +8844,28 @@ impl u128 {
             ),
         )
     {
-        let most = 340282366920938463463374607431768211455u128;
-        let em: @(<u128 as Magnitude>::size(most) === 340282366920938463463374607431768211455) =
-            u128::same_size(most);
-        match num::unsigned<u128>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u128 as Magnitude>::size(n) === n) = u128::same_size(n);
-                let _fits: @(n <= 340282366920938463463374607431768211455) =
-                    num::size_within(en, em, _);
-                let v = n as u128;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(
-                    above(unsigned_value(text, radix), 340282366920938463463374607431768211455)
-                ) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<u128, u128>(&text, radix)
+    }
+}
+
+impl Reads<u128> for u128 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        340282366920938463463374607431768211455
+    }
+
+    fn most() -> (r: Self) gives(@(r === 340282366920938463463374607431768211455)) {
+        340282366920938463463374607431768211455
+    }
+
+    fn narrow(self) -> (r: u128)
+        needs(@(self <= 340282366920938463463374607431768211455))
+        gives(@(r === self))
+    {
+        self as u128
     }
 }
 
@@ -9940,24 +9907,25 @@ impl u16 {
             ),
         )
     {
-        let most = 65535u64;
-        let em: @(<u64 as Magnitude>::size(most) === 65535) = u64::same_size(most);
-        match num::unsigned<u64>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u64 as Magnitude>::size(n) === n) = u64::same_size(n);
-                let _fits: @(n <= 65535) = num::size_within(en, em, _);
-                let v = n as u16;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), 65535)) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<u16, u64>(&text, radix)
+    }
+}
+
+impl Reads<u16> for u64 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        65535
+    }
+
+    fn most() -> (r: Self) gives(@(r === 65535)) {
+        65535
+    }
+
+    fn narrow(self) -> (r: u16) needs(@(self <= 65535)) gives(@(r === self)) {
+        self as u16
     }
 }
 
@@ -11001,24 +10969,25 @@ impl u32 {
             ),
         )
     {
-        let most = 4294967295u64;
-        let em: @(<u64 as Magnitude>::size(most) === 4294967295) = u64::same_size(most);
-        match num::unsigned<u64>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u64 as Magnitude>::size(n) === n) = u64::same_size(n);
-                let _fits: @(n <= 4294967295) = num::size_within(en, em, _);
-                let v = n as u32;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), 4294967295)) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<u32, u64>(&text, radix)
+    }
+}
+
+impl Reads<u32> for u64 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        4294967295
+    }
+
+    fn most() -> (r: Self) gives(@(r === 4294967295)) {
+        4294967295
+    }
+
+    fn narrow(self) -> (r: u32) needs(@(self <= 4294967295)) gives(@(r === self)) {
+        self as u32
     }
 }
 
@@ -12166,24 +12135,25 @@ impl u64 {
             ),
         )
     {
-        let most = 18446744073709551615u64;
-        let em: @(<u64 as Magnitude>::size(most) === 18446744073709551615) = u64::same_size(most);
-        match num::unsigned<u64>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u64 as Magnitude>::size(n) === n) = u64::same_size(n);
-                let _fits: @(n <= 18446744073709551615) = num::size_within(en, em, _);
-                let v = n as u64;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), 18446744073709551615)) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<u64, u64>(&text, radix)
+    }
+}
+
+impl Reads<u64> for u64 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        18446744073709551615
+    }
+
+    fn most() -> (r: Self) gives(@(r === 18446744073709551615)) {
+        18446744073709551615
+    }
+
+    fn narrow(self) -> (r: u64) needs(@(self <= 18446744073709551615)) gives(@(r === self)) {
+        self as u64
     }
 }
 
@@ -13206,24 +13176,25 @@ impl u8 {
             ),
         )
     {
-        let most = 255u64;
-        let em: @(<u64 as Magnitude>::size(most) === 255) = u64::same_size(most);
-        match num::unsigned<u64>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u64 as Magnitude>::size(n) === n) = u64::same_size(n);
-                let _fits: @(n <= 255) = num::size_within(en, em, _);
-                let v = n as u8;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), 255)) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<u8, u64>(&text, radix)
+    }
+}
+
+impl Reads<u8> for u64 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        255
+    }
+
+    fn most() -> (r: Self) gives(@(r === 255)) {
+        255
+    }
+
+    fn narrow(self) -> (r: u8) needs(@(self <= 255)) gives(@(r === self)) {
+        self as u8
     }
 }
 
@@ -14282,24 +14253,25 @@ impl usize {
             ),
         )
     {
-        let most = 18446744073709551615u64;
-        let em: @(<u64 as Magnitude>::size(most) === 18446744073709551615) = u64::same_size(most);
-        match num::unsigned<u64>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<u64 as Magnitude>::size(n) === n) = u64::same_size(n);
-                let _fits: @(n <= 18446744073709551615) = num::size_within(en, em, _);
-                let v = n as usize;
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), 18446744073709551615)) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            },
-        }
+        num::read_unsigned<usize, u64>(&text, radix)
+    }
+}
+
+impl Reads<usize> for u64 {
+    logic fn nat(v: Nat) -> Nat {
+        v
+    }
+
+    logic fn greatest() -> Nat {
+        18446744073709551615
+    }
+
+    fn most() -> (r: Self) gives(@(r === 18446744073709551615)) {
+        18446744073709551615
+    }
+
+    fn narrow(self) -> (r: usize) needs(@(self <= 18446744073709551615)) gives(@(r === self)) {
+        self as usize
     }
 }
 

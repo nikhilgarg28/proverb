@@ -12,7 +12,8 @@ use std::num::{
     self,
     IntErrorKind,
     Magnitude,
-    Signed,
+    Reads,
+    ReadsSigned,
     Zeroable,
     ReadAscii,
     unsigned_value,
@@ -31,8 +32,6 @@ use std::logical::{
     widen,
     integer_bits,
     ModelOf,
-    subst,
-    trans,
 };
 use std::ops::{
     Assurance,
@@ -1110,44 +1109,22 @@ impl {T} {
             Err(_) => above(unsigned_value(text, radix), {MAX}),
         }))
     {
-        let most = {MAX}{WIDE};
-        let em: @(<{WIDE} as Magnitude>::size(most) === {MAX}) = {WIDE}::same_size(most);
-        match num::unsigned<{WIDE}>(&text, radix, most) {
-            Ok(n) => {
-                let en: @(<{WIDE} as Magnitude>::size(n) === n) = {WIDE}::same_size(n);
-                let _fits: @(n <= {MAX}) = num::size_within(en, em, _);
-                let v = n as {T};
-                let same: @(n === v) = _;
-                let _value: @(unsigned_value(text, radix) === Some(v)) =
-                    subst(trans(en, same), |k: Nat| unsigned_value(text, radix) === Some(k), _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _above: @(above(unsigned_value(text, radix), {MAX})) =
-                    subst(em, |k: Nat| above(unsigned_value(text, radix), k), _);
-                Err(e)
-            }
-        }
+        num::read_unsigned<{T}, {WIDE}>(&text, radix)
     }
+}
+
+impl Reads<{T}> for {WIDE} {
+    logic fn nat(v: Nat) -> Nat { v }
+
+    logic fn greatest() -> Nat { {MAX} }
+
+    fn most() -> (r: Self) gives(@(r === {MAX})) { {MAX} }
+
+    fn narrow(self) -> (r: {T}) needs(@(self <= {MAX})) gives(@(r === self)) { self as {T} }
 }
 #end
 #signed
 impl {T} {
-    // `-m`. The least `{T}` is not the negation of one, so what is negated
-    // is one less than `m`.
-    fn negated(m: {WIDE}) -> (r: {T}) needs(@(m <= {LOW})) gives(@(r === -m)) {
-        if m == 0 {
-            return 0;
-        }
-        let less = m - 1;
-        let c = less as {T};
-        let _same: @(c === less) = _;
-        let _room: @({MIN} <= -c - 1) = _;
-        let r = -c - 1;
-        let _value: @(r === -c - 1) = _;
-        r
-    }
-
     // The number a text of ASCII digits is written for, in base ten. The
     // digits may follow a `+` or a `-`.
     pub fn from_ascii(text: &[u8]) -> (r: Result<{T}, IntErrorKind>)
@@ -1168,34 +1145,34 @@ impl {T} {
             Err(_) => outside(signed_value(text, radix), {MIN}, {MAX}),
         }))
     {
-        let least = {LOW}{WIDE};
-        let most = {MAX}{WIDE};
-        let el: @(<{WIDE} as Magnitude>::size(least) === {LOW}) = {WIDE}::same_size(least);
-        let em: @(<{WIDE} as Magnitude>::size(most) === {MAX}) = {WIDE}::same_size(most);
-        let read = num::signed<{WIDE}>(&text, radix, least, most);
-        match read {
-            Ok(Signed::Positive(m)) => {
-                let ev: @(<{WIDE} as Magnitude>::size(m) === m) = {WIDE}::same_size(m);
-                let _fits: @(m <= {MAX}) = num::size_within(ev, em, _);
-                let v = m as {T};
-                let _same: @(v === m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_plus(ev, _, _);
-                Ok(v)
-            }
-            Ok(Signed::Negative(m)) => {
-                let ev: @(<{WIDE} as Magnitude>::size(m) === m) = {WIDE}::same_size(m);
-                let _fits: @(m <= {LOW}) = num::size_within(ev, el, _);
-                let v = {T}::negated(m);
-                let _same: @(v === -m) = _;
-                let _value: @(signed_value(text, radix) === Some(v)) = num::is_minus(ev, _, _);
-                Ok(v)
-            }
-            Err(e) => {
-                let _outside: @(outside(signed_value(text, radix), {MIN}, {MAX})) =
-                    num::bounds(el, em, _);
-                Err(e)
-            }
+        num::read_signed<{T}, {WIDE}>(&text, radix)
+    }
+}
+
+impl ReadsSigned<{T}> for {WIDE} {
+    logic fn int(v: Int) -> Int { v }
+
+    logic fn least() -> Nat { {LOW} }
+
+    logic fn greatest() -> Nat { {MAX} }
+
+    fn limits() -> (r: (Self, Self)) gives(@(r.0 === {LOW}), @(r.1 === {MAX})) { ({LOW}, {MAX}) }
+
+    fn positive(self) -> (r: {T}) needs(@(self <= {MAX})) gives(@(r === self)) { self as {T} }
+
+    // The least `{T}` is not the negation of one, so what is negated is one
+    // less than `self`.
+    fn negative(self) -> (r: {T}) needs(@(self <= {LOW})) gives(@(r === -self)) {
+        if self == 0 {
+            return 0;
         }
+        let less = self - 1;
+        let c = less as {T};
+        let _same: @(c === less) = _;
+        let _room: @({MIN} <= -c - 1) = _;
+        let r = -c - 1;
+        let _value: @(r === -c - 1) = _;
+        r
     }
 }
 #end
