@@ -2936,3 +2936,51 @@ fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
         "P0300",
     );
 }
+
+/// The model of a struct that holds a pointer names a definition, so it is
+/// admitted among the definitions. A tuple that holds the struct names its
+/// model only inside the tuple's snapshot type.
+#[test]
+fn a_tuple_that_holds_a_struct_with_a_pointer_is_a_type_argument() {
+    for argument in [
+        "P",
+        "(u8, P)",
+        "(P, P)",
+        "(u8, (P, bool))",
+        "Option<(u8, P)>",
+    ] {
+        expect_accepted(&format!(
+            "use std::mem::Ptr; struct P {{ a: Ptr<i64> }} \
+             logic fn f<T>() -> bool {{ true }} \
+             logic fn p() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}"
+        ));
+    }
+}
+
+/// A value whose type holds a proof has a model wherever the proof sits:
+/// in an enum's payload, a list's element or a tuple's component, and
+/// where the proof is about a field before it. A changed value is told
+/// apart from the old one.
+#[test]
+fn a_proof_held_at_any_depth_does_not_hide_the_model() {
+    let types = "struct S { x: u32, y: u32, h: @(x <= y) } \
+                 struct Cell<k: Nat> { v: bool, at: @(k === k) } \
+                 struct Indexed { m: Snap<Nat>, all: [Cell<m>; 2] }";
+    for ty in [
+        "Option<S>",
+        "(u8, Option<S>)",
+        "[S; 2]",
+        "Option<[(bool, S); 2]>",
+        "Indexed",
+    ] {
+        expect_accepted(&format!(
+            "{types} fn f(o: &{ty}) -> (r: bool, pf: @(o === o)) {{ (true, _) }}"
+        ));
+        expect_source_error(
+            &format!(
+                "{types} fn f(o: &{ty}, p: &{ty}) -> (r: bool, pf: @(o === p)) {{ (true, _) }}"
+            ),
+            "P0312",
+        );
+    }
+}

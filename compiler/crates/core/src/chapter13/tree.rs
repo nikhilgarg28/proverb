@@ -290,7 +290,8 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 }
 
 // Array and slice contents (RFC 0031), as [`super::kernel::list_ty`] ..
-// make them in the store.
+// make them in the store. An element type names the binders outside it
+// here, by name and not by index, so it reads the same under these binders.
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {

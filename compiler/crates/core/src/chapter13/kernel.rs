@@ -299,6 +299,7 @@ pub fn list_len(st: &mut Store, e: Tm, xs: Tm) -> Tm {
 pub fn array_range(st: &mut Store, e: Tm, n: Tm) -> Tm {
     let domain = list_ty(st, e);
     let (nat, b0) = (c(st, "Nat", &[]), mk::bound(st, 0));
+    let (e, n) = (super::terms::shift(st, e, 1), super::terms::shift(st, n, 1));
     let len = list_len(st, e, b0);
     let body = eq(st, nat, len, n);
     mk::lam(st, domain, body)
@@ -353,6 +354,7 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let domain = list_ty(st, e);
     let fits = c(st, &fits_name(width, false), &[]);
     let b0 = mk::bound(st, 0);
+    let e = super::terms::shift(st, e, 1);
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)

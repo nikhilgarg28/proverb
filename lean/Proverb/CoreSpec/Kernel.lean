@@ -75,7 +75,7 @@ inductive KTm where
   /-- `model t : R`, the model of `t`, a snapshot of a struct or enum
   value, as a value of `R`, an inductive type whose constructors correspond
   to the variants in order (one for a struct), each taking the models of
-  the variant's fields (`EnumModel.modelTerm`). -/
+  the variant's fields (`modelOfShape`). -/
   | model (t : KTm) (R : KTm)
   /-- A term of a type that is not represented. -/
   | unrepresented (what : String)
@@ -1698,7 +1698,7 @@ def ownLen : String := "length "
 
 /-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
 def arrayRange (E n : KTm) : KTm :=
-  .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
+  .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen (E.lift 1 0) (.bound 0), n.lift 1 0])
 
 /-- A sequence's snapshot type: its list of elements of snapshot type `E`
 with the proof that `R` holds of it, as an integer's snapshot is its value
@@ -1727,7 +1727,7 @@ def Program.usize (P : Program) : Nat := P.pointerWidth?.getD 64
 /-- What a slice's snapshot proves of its list: its length fits `usize`
 (`core.check.len`), so that `len(&p)` has a `usize` content. -/
 def sliceRange (width : Nat) (E : KTm) : KTm :=
-  .lam (listTy E) (.app (c (fitsName width false)) (listLen E (.bound 0)))
+  .lam (listTy E) (.app (c (fitsName width false)) (listLen (E.lift 1 0) (.bound 0)))
 
 /-- The snapshot type of a slice of elements of snapshot type `E`. -/
 def sliceTy (width : Nat) (E : KTm) : KTm := seqTy E (sliceRange width E)
@@ -2526,14 +2526,6 @@ def plainFields (fs : List (String × Shape)) : Bool :=
   (fs.zipIdx).all fun ((_, s), i) =>
     !(match s with | .proof _ => true | _ => false) && !s.boundBelow i 0
 
-/-- Every record in the shape, at any depth, has plain fields
-(`plainFields`): a value's model is `EnumModel.modelTerm` of its snapshot. -/
-partial def Shape.plainDeep : Shape → Bool
-  | .scalar (.shapeTy s) => s.plainDeep
-  | .scalar _ | .proof _ => true
-  | .record _ fs => plainFields fs.toList && fs.toList.all (·.2.plainDeep)
-  | .enum _ vs => vs.toList.all fun e => e.2.plainDeep
-
 /-- The index of the variable among the binders: the names of `L` outermost
 first, then `depth` binders of the term itself. -/
 private def varIndex (names : List String) (depth : Nat) (x : String) : Except String Nat :=
@@ -2585,66 +2577,90 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     let arms ← arms.toList.mapM (lower inds L names bound)
     EnumModel.cases payloads (← lower inds L names bound R) u arms (← lower inds L names bound t)
-  -- a tuple's model (`modelOfTy`): the tuple of its components' models,
-  -- a component whose model type is its snapshot type kept as it is
-  | .model t (.shapeTy s@(.record "()" fs)) => do
-    let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
-    let mut values := []
-    -- a proof component has no model: the model's components are found in
-    -- the value's by name (`types.tuple.dependent`)
-    for (f, j) in fs.toList.zipIdx do
-      let some i := sfs.toList.findIdx? (·.1 == f.1) | throw "the model of a tuple with another component"
-      let r := sfs.toList.getD i f
-      -- model component `j` is under the binders of the `j` components
-      -- before it, and the value's component `i` under `i`
-      let .scalar R := f.2.drop j 0 | throw "a tuple model component that is not a type"
-      let field := KTm.field t f.1
-      values := values ++ [if (← lowerShape inds L names bound (r.2.drop i 0)) == (← lower inds L names bound R)
-        then field else .model field R]
-    lower inds L names bound (.record s (.ofList values))
-  | .model t R => do modelAt inds L names bound t (← lower inds L names bound R)
+  | .model t R => do
+    modelOfShape inds L names bound [] 0 (← shapeOf L bound t) (← lower inds L names bound t) (← lower inds L names bound R)
   | .unrepresented what => throw s!"{what} is not represented in the kernel logic"
   | .hole _ => throw "a proof is left to find"
   | .now _ x => throw s!"the value of {x} here is left to fill in"
-/-- The model of `t` at the kernel type `r` (`KTm.model`). -/
-partial def modelAt (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
-    (t : KTm) (r : KTerm) : Except String KTerm := do
-  modelOfShape inds L names bound [] (← shapeOf L bound t) (← lower inds L names bound t) r
-/-- The model of `value`, a snapshot of shape `s` written under the binders
-of the fields before it, which `inst` names (the nearest first), at the
-kernel type `r`. A struct with a proof field or a field whose type names
-the fields before it (`Shape.plainDeep`) has the constructor of `r` applied
-to `r`'s arguments and the models of its other fields; a proof field has no
-model (`types.logical.model.structural`). -/
+/-- The model of `value`, a snapshot of shape `s`, at the kernel type `r`
+(`types.logical.model.structural`): `value` itself where `r` is its own type,
+as of a snapshot a struct keeps; an integer's value; any other scalar itself;
+and of a struct or enum value the constructor of `r` for its variant applied
+to `r`'s arguments and the models of its fields. A proof field has no model.
+
+`s` was written under the binders of the fields before it, whose values
+`inst` gives, the nearest first, and stands `out` binders further in than
+where those fields' struct was written. `value`, `r` and `inst` are terms
+here. -/
 partial def modelOfShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape))
-    (inst : List KTerm) (s : Shape) (value r : KTerm) : Except String KTerm := do
+    (inst : List KTerm) (out : Nat) (s : Shape) (value r : KTerm) : Except String KTerm := do
   let s := match s with | .scalar (.shapeTy inner) => inner | s => s
   let k := inst.length
   let under := bound ++ List.replicate k none
-  -- a term lowered under those binders, `d` more in, with each named
+  -- a term written where `s` was, `d` binders further in, as one here
   let here (d : Nat) (t : KTerm) : KTerm := RuntimeModel.mapBound d (fun j d =>
     match inst[j]? with
     | some v => RuntimeModel.shift d v
-    | none => .bound (j - k + d)) t
-  -- a value whose model type is its own type, such as a snapshot a struct
-  -- keeps, is its own model
-  if here 0 (← lowerShape inds L names under s) == r then return value
-  if s.plainDeep then
-    let x ← lowered inds L names under s
-    return ← EnumModel.modelTerm inds (x.mapTerm (here 0)) value r
-  let .record n fs := s | throw "the model of an enum with proof fields is not represented"
-  let (ctors, args) ← EnumModel.ctorsAt inds r
-  let [(ctor, rs)] := ctors | throw "the model of a struct at a type with other than one constructor"
-  let fs := fs.toList
-  let types := (← fieldTypes inds L names under fs).mapIdx fun j (t, u) => (here j t, u)
-  let tail := (RuntimeModel.marker { name := n }).1
-  let values ← (List.range fs.length).mapM (RuntimeModel.telescopeProject types tail value)
-  let runtime := fs.zipIdx.filter fun (e, _) => !(match e.2 with | .proof _ => true | _ => false)
-  unless rs.length == runtime.length do throw s!"the model {ctor} has a different number of fields"
-  let mut parts := args
-  for ((f, i), r) in runtime.zip rs do
-    parts := parts ++ [← modelOfShape inds L names bound ((values.take i).reverse ++ inst) f.2 values[i]! r]
-  return kapps (kc ctor) parts
+    | none => .bound (j - k + out + d)) t
+  let type := here 0 (← lowerShape inds L names under s)
+  if type == r then return value
+  -- the model at `r` of a part of `value`, `n` binders further in
+  let part (n : Nat) := modelOfShape inds L names bound (inst.map (RuntimeModel.shift n)) (out + n)
+  match s with
+  | .proof _ => pure value
+  | .scalar A => do
+    -- a value of a type variable `a` at `a`'s model type is `a::model_of` of it
+    if let .var x := A then
+      if names.contains (modelFnName x) then
+        return .app (here 0 (← lower inds L names under (.var (modelFnName x)))) value
+    let (.constant "PSigma" [1, 0], [a, b]) := EnumModel.spine type | return value
+    let fst := kapps (kc "PSigma.fst" [1, 0]) [a, b, value]
+    if a == r then return fst
+    -- an array's or a slice's list of its elements' models (`seqTy`), each
+    -- element mapped to its model by the list's recursor
+    match A, EnumModel.spine a, EnumModel.spine r with
+    | .app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) elem)) _,
+      (.constant "List" [], [E]), (.constant "List" [], [M]) => do
+      let list (t : KTerm) : KTerm := .app (kc "List") t
+      let model ← part 3 (.scalar elem) (.bound 2) (RuntimeModel.shift 3 M)
+      return kapps (kc "List.rec" [1])
+        [E, .lam (list E) (list (RuntimeModel.shift 1 M)), .app (kc "List.Nil") M,
+         .lam E (.lam (list (RuntimeModel.shift 1 E)) (.lam (list (RuntimeModel.shift 2 M))
+           (kapps (kc "List.Cons") [RuntimeModel.shift 3 M, model, .bound 0]))),
+         fst]
+    | _, _, _ => return value
+  | .record n fs => do
+    let fs := fs.toList
+    let types := (← fieldTypes inds L names under fs).mapIdx fun j (t, u) => (here j t, u)
+    let values ← (List.range fs.length).mapM
+      (RuntimeModel.telescopeProject types (RuntimeModel.marker { name := n }).1 value)
+    let runtime := fs.zipIdx.filter fun (e, _) => !(match e.2 with | .proof _ => true | _ => false)
+    let models (rs : List KTerm) : Except String (List KTerm) := do
+      unless rs.length == runtime.length do throw s!"the model of {n} has a different number of fields"
+      (runtime.zip rs).mapM fun ((f, i), r) =>
+        modelOfShape inds L names bound ((values.take i).reverse ++ inst) out f.2 values[i]! r
+    -- a tuple of models (`modelOfTy`): the product of its components' models
+    if let some (rs, tail) := EnumModel.tupleParts r then
+      return ← RuntimeModel.productValue rs tail (← models rs) (← EnumModel.markerValue tail)
+    let ([(ctor, rs)], args) ← EnumModel.ctorsAt inds r
+      | throw "the model of a struct at a type with other than one constructor"
+    return kapps (kc ctor) (args ++ (← models rs))
+  | .enum _ vs => do
+    let (ctors, args) ← EnumModel.ctorsAt inds r
+    let vs := vs.toList
+    unless ctors.length == vs.length do throw "the model of an enum at a type with other constructors"
+    let payloads ← vs.mapM fun e => return (← payloadTypes inds L names under e.2).map (here 0)
+    let arms ← (ctors.zip (vs.zip payloads)).mapM fun ((ctor, rs), (_, payload), types) => do
+      let .record _ fs := payload | throw "a payload that is not a record"
+      let n := types.length
+      unless rs.length == n do throw s!"the model {ctor} has a different number of fields"
+      -- `fun c0 .. cn => ctor args (model c0) .. (model cn)`; component `j`
+      -- mentions none of the `j` before it (`payloadTypes`)
+      let models ← (fs.toList.zip rs).zipIdx.mapM fun ((f, r), j) =>
+        part n (f.2.drop j 0) (.bound (n - 1 - j)) (RuntimeModel.shift n r)
+      let arm := kapps (kc ctor) (args.map (RuntimeModel.shift n) ++ models)
+      return types.zipIdx.foldr (fun (t, j) arm => .lam (RuntimeModel.shift j t) arm) arm
+    EnumModel.cases payloads (.lam type (RuntimeModel.shift 1 r)) 1 arms value
 partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String KTerm
   | .scalar A | .proof A => lower inds L names bound A
@@ -2654,32 +2670,6 @@ partial def lowerShape (inds : List ProofKernel.Inductive) (L : List (String × 
   | .enum _ variants => do
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     pure (EnumModel.payloadType payloads)
-/-- A shape with its kernel types, for `EnumModel.modelTerm`. -/
-partial def lowered (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
-    Shape → Except String EnumModel.Lowered
-  | s@(.scalar A) => do
-    let modelOf ← match A with
-      | .var x => if names.contains (modelFnName x) then some <$> lower inds L names bound (.var (modelFnName x)) else pure none
-      | _ => pure none
-    -- an array's or a slice's snapshot (`seqTy`): its elements' shape,
-    -- for the list of their models
-    let elem ← match A with
-      | .app (.app (.const "PSigma" [1, 0]) (.app (.const "List" []) E)) _ =>
-        some <$> lowered inds L names bound (match E with | .shapeTy s => s | E => .scalar E)
-      | _ => pure none
-    return .scalar (← lowerShape inds L names bound s) modelOf elem
-  | s@(.proof _) => return .scalar (← lowerShape inds L names bound s) none none
-  | s@(.record n fs) => do
-    unless plainFields fs.toList do throw "the model of a record with proof fields is not represented"
-    -- field `j` is under the binders of the `j` fields before it, which it
-    -- does not mention
-    let fields ← fs.toList.zipIdx.mapM fun (e, j) => lowered inds L names bound (e.2.drop j 0)
-    return .record (← lowerShape inds L names bound s) fields (RuntimeModel.marker { name := n }).1
-  | s@(.enum _ vs) => do
-    let variants ← vs.toList.mapM fun e => match e.2 with
-      | .record _ fs => fs.toList.zipIdx.mapM fun (f, j) => lowered inds L names bound (f.2.drop j 0)
-      | _ => throw "a payload that is not a record"
-    return .enum (← lowerShape inds L names bound s) variants
 /-- The types of a payload's components. -/
 partial def payloadTypes (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     Shape → Except String (List KTerm)
