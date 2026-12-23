@@ -3088,6 +3088,14 @@ impl<'p> Kernel<'p> {
             .any(|d| d.own.as_ref().is_some_and(|o| o.r#fn == f))
     }
 
+    /// The definition that is the own model of the struct `name`, which has
+    /// no type parameter.
+    pub fn own_model(&self, name: &str) -> Option<&str> {
+        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
+        Some(&own.r#fn)
+    }
+
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
     fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {

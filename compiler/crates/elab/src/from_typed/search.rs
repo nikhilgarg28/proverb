@@ -744,30 +744,16 @@ fn equation_of(t: &c::TmTree) -> Option<[&c::TmTree; 3]> {
     }
 }
 
-/// The type of the model of a snapshot of type `ty`, and the model of the
-/// snapshot `v`. The type of an integer, a `char` or a type parameter names
-/// its model function. The type of a struct or an enum does not, and `at`
-/// gives its model type where one is known.
-fn model_of(
-    ty: &c::TmTree,
-    at: Option<&c::TmTree>,
-    v: c::TmTree,
-) -> Option<(c::TmTree, c::TmTree)> {
+/// The model of the snapshot `v` of type `ty`, where `ty` tells which
+/// function that is: at an integer, a `char`, a type parameter, a struct
+/// whose own model has no type parameter, and a slice or an array of these.
+/// The type of any other struct or enum does not name its model type.
+fn model_at(k: &c::kernel::Kernel<'_>, ty: &c::TmTree, v: c::TmTree) -> Option<c::TmTree> {
     match ty {
-        c::TmTree::Var { x: param } => Some((
-            c::tree::var(&c::kernel::model_name(param)),
-            c::tree::app(c::tree::var(&c::kernel::model_fn_name(param)), v),
-        )),
-        c::TmTree::ShapeTy { .. } => {
-            let r = at.filter(|r| *r != ty)?;
-            Some((
-                r.clone(),
-                c::TmTree::Model {
-                    t: Box::new(v),
-                    r: Box::new(r.clone()),
-                },
-            ))
-        }
+        c::TmTree::Var { x } => Some(c::tree::app(c::tree::var(&c::kernel::model_fn_name(x)), v)),
+        c::TmTree::ShapeTy {
+            s: c::ShapeTree::Record { name, .. },
+        } => Some(c::tree::app(konst(k.own_model(name)?), v)),
         _ => {
             let ("PSigma", levels @ [1, 0], parts) = spine(ty)? else {
                 return None;
@@ -780,59 +766,10 @@ fn model_of(
                 [value.clone(), fits.clone(), v],
             );
             match spine(value)? {
-                ("Nat" | "Int", _, _) => Some((value.clone(), content)),
-                // a slice's or an array's: the list of its elements' models
-                ("List", _, elem) => {
-                    let &[elem] = elem.as_slice() else {
-                        return None;
-                    };
-                    let at = at.and_then(|r| match spine(r)? {
-                        ("List", _, r) => r.first().copied(),
-                        _ => None,
-                    });
-                    if *elem == c::tree::bool_ty() {
-                        return Some((value.clone(), content));
-                    }
-                    let (to, image) = model_of(elem, at, c::TmTree::Bound { i: 0 })?;
-                    let f = c::tree::lam(elem.clone(), image);
-                    Some((
-                        c::tree::list_ty(to.clone()),
-                        c::tree::list_map(elem.clone(), to, f, content),
-                    ))
-                }
+                ("Nat" | "Int", _, _) => Some(content),
                 _ => None,
             }
         }
-    }
-}
-
-/// `h : x === y`, an equation of snapshots, as the equation of their
-/// models (`logic.hole.fact`): by `Eq.rec` along `h`.
-fn equal_models(
-    h: &c::TmTree,
-    t: &c::TmTree,
-    at: Option<&c::TmTree>,
-) -> Option<(c::TmTree, c::TmTree)> {
-    let [ty, x, y] = equation_of(t)?;
-    let (to, from) = model_of(ty, at, x.clone())?;
-    let (_, image) = model_of(ty, at, c::TmTree::Bound { i: 1 })?;
-    let (_, there) = model_of(ty, at, y.clone())?;
-    let body = c::tree::eq(to.clone(), from.clone(), image);
-    let refl = apps(c::tree::c("Eq.refl", &[1]), [to.clone(), from.clone()]);
-    Some((
-        forward(ty, x, y, h, body, refl),
-        c::tree::eq(to, from, there),
-    ))
-}
-
-/// The type of a snapshot that is one value: an integer's, a `char`'s or a
-/// type parameter's.
-fn scalar_snapshot(t: &c::TmTree) -> bool {
-    match equation_of(t) {
-        Some([c::TmTree::Var { .. }, ..]) => true,
-        Some([ty, ..]) => matches!(spine(ty), Some(("PSigma", _, p))
-            if p.first().is_some_and(|v| **v == konst("Nat") || **v == konst("Int"))),
-        None => false,
     }
 }
 
@@ -931,49 +868,86 @@ fn mapped(step: &c::TmTree) -> Option<(&c::TmTree, &c::TmTree)> {
     }
 }
 
-/// The equation of the models of `x` and `y`, for a fact `h : x === y`
-/// about snapshots, where the goal is that equation: `from` and `to` are its
-/// two sides, and `from` is the model of `x` as written.
-fn models_as_written(
-    k: &c::kernel::Kernel<'_>,
-    h: &c::TmTree,
-    t: &c::TmTree,
-    goal: [&c::TmTree; 3],
-) -> Option<(c::TmTree, c::TmTree)> {
-    let [ty, x, y] = equation_of(t)?;
-    let [r, from, _] = goal;
-    if from == x || !is_model(k, from, x, ty) {
-        return None;
-    }
-    let there = super::holes::instantiate(&abstract_term(from, x, 0)?, y);
-    let body = c::tree::eq(r.clone(), from.clone(), abstract_term(from, x, 1)?);
-    let refl = apps(c::tree::c("Eq.refl", &[1]), [r.clone(), from.clone()]);
-    Some((
-        forward(ty, x, y, h, body, refl),
-        c::tree::eq(r.clone(), from.clone(), there),
-    ))
-}
-
-/// [`equal_models`] for every other snapshot, at the goal. A struct's model
-/// is known only from there, and nothing but an equation of models at the
-/// goal's type uses the fact.
-fn models_at_goal(
+/// What each equation of snapshots among `known` says of the models, with
+/// its proof (`logic.hole.fact`): from `h : x = y`, the equation `m x = m y`
+/// for the model function `m`, by `Eq.rec` along `h`. The type of `x` names
+/// `m`, or else a model of `x` or of `y` that the goal or a fact mentions is
+/// `m` applied: with neither, no fact here is about those models.
+fn models_of_equations(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
     known: &Facts,
-) -> Option<c::TmTree> {
-    let sides @ [r, ..] = equation_of(goal)?;
-    let mut models = vec![];
-    for (h, t) in known.iter().filter(|(_, t)| !scalar_snapshot(t)) {
-        models.extend(models_as_written(k, h, t, sides));
-        models.extend(equal_models(h, t, Some(r)));
+) -> Vec<(c::TmTree, c::TmTree)> {
+    let mut out: Vec<(c::TmTree, c::TmTree)> = vec![];
+    for (h, t) in known {
+        let Some([ty, x, y]) = equation_of(t) else {
+            continue;
+        };
+        if !snapshot_type(ty) {
+            continue;
+        }
+        let mut images = vec![];
+        images.extend(model_at(k, ty, c::TmTree::Bound { i: 0 }));
+        if images.is_empty()
+            && matches!(ty, c::TmTree::ShapeTy { .. })
+            && let Some([r, ..]) = equation_of(goal)
+            && r != ty
+        {
+            images.push(c::TmTree::Model {
+                t: Box::new(c::TmTree::Bound { i: 0 }),
+                r: Box::new(r.clone()),
+            });
+        }
+        for p in std::iter::once(goal).chain(known.iter().map(|(_, t)| t)) {
+            for v in [x, y] {
+                super::binding::visit(p, 0, &mut |t, _| {
+                    if t != v
+                        && is_model(k, t, v, ty)
+                        && let Some(image) = abstract_term(t, v, 0)
+                        && !images.contains(&image)
+                    {
+                        images.push(image);
+                    }
+                    false
+                });
+            }
+        }
+        for image in images {
+            let from = super::holes::instantiate(&image, x);
+            let from_id = c::tree::id(st, &from);
+            let Some((r, 1)) = k.type_of(st, l, &from_id) else {
+                continue;
+            };
+            let r = c::tree::tree(st, r);
+            let q = c::tree::eq(
+                r.clone(),
+                from.clone(),
+                super::holes::instantiate(&image, y),
+            );
+            let refl = apps(c::tree::c("Eq.refl", &[1]), [r.clone(), from.clone()]);
+            let body = c::tree::eq(
+                r,
+                from,
+                super::holes::instantiate(&image, &c::TmTree::Bound { i: 1 }),
+            );
+            let proof = forward(ty, x, y, h, body, refl);
+            let a = prop(st, &q);
+            if has_type(k, st, l, &proof, &a) {
+                out.push((proof, q));
+            }
+        }
     }
-    let props: Vec<_> = models.iter().map(|(_, t)| t).collect();
-    let i = first_same(k, st, l, goal, &props)?;
-    let a = prop(st, goal);
-    has_type(k, st, l, &models[i].0, &a).then(|| models[i].0.clone())
+    out
+}
+
+/// A type of snapshots that are not their own models.
+fn snapshot_type(ty: &c::TmTree) -> bool {
+    match ty {
+        c::TmTree::Var { .. } | c::TmTree::ShapeTy { .. } => true,
+        _ => matches!(spine(ty), Some(("PSigma", _, _))),
+    }
 }
 
 /// The facts in scope with the parts of each conjunction, as proofs and
@@ -1000,11 +974,6 @@ fn split_fact(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, 
     if let c::TmTree::IsBool { t: b, value } = &t {
         let v = konst(if *value { "Bool.true" } else { "Bool.false" });
         out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
-    }
-    if scalar_snapshot(&t)
-        && let Some(models) = equal_models(&p, &t, None)
-    {
-        out.push(models);
     }
     // Reflect both forms of a decision through the same checked lemma.
     if let Some((d, value)) = decided(&t)
@@ -1953,6 +1922,7 @@ fn solve_reporting(
             }
             along(k, st, l, a, &eqs, CASE_VALUE)
         })
+        .or_else(|| models_step(k, st, l, a))
 }
 
 /// The prefix of a fact restated at a matched value ([`case_values`]).
@@ -3116,11 +3086,21 @@ fn forward_step(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
-    let known = facts(st, l);
+    let added = forward_facts(k, st, l, &facts(st, l));
+    with_facts(st, l, FORWARD, added, |st, wider| derive(k, st, wider, a))
+}
+
+/// The facts [`forward_step`] adds to `known`, each with its proof.
+fn forward_facts(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &Facts,
+) -> Vec<(c::TmTree, c::TmTree)> {
     // each field of an equation between values of one constructor or of
     // one record shape, which may be the premise of a fact below
-    let mut fields = injections_of(k, st, l, &known);
-    fields.extend(record_fields_of_equations(k, st, l, &known));
+    let mut fields = injections_of(k, st, l, known);
+    fields.extend(record_fields_of_equations(k, st, l, known));
     let mut added: Vec<(c::TmTree, c::TmTree)> = vec![];
     for (p, q) in fields {
         if !known.iter().any(|(_, u)| *u == q) && !added.iter().any(|(_, u)| *u == q) {
@@ -3128,7 +3108,7 @@ fn forward_step(
         }
     }
     let fields = added.len();
-    for (h, t) in &known {
+    for (h, t) in known {
         let c::TmTree::Pi { domain, body } = t else {
             continue;
         };
@@ -3153,17 +3133,53 @@ fn forward_step(
             added.push((apps(h.clone(), [p]), q));
         }
     }
+    added
+}
+
+/// What `find` proves with the facts `added`, named from `prefix`, in scope.
+fn with_facts(
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    prefix: &str,
+    added: Vec<(c::TmTree, c::TmTree)>,
+    find: impl FnOnce(&mut Store, &[(String, c::LogicalTy)]) -> Option<c::TmTree>,
+) -> Option<c::TmTree> {
     if added.is_empty() {
         return None;
     }
-    let names: Vec<String> = (0..added.len()).map(|i| format!("{FORWARD}{i}")).collect();
+    let names: Vec<String> = (0..added.len()).map(|i| format!("{prefix}{i}")).collect();
     let mut wider = l.to_vec();
     for (x, (_, q)) in names.iter().zip(&added) {
         let q = prop(st, q);
         wider.push((x.clone(), q));
     }
-    let t = derive(k, st, &wider, a)?;
+    let t = find(st, &wider)?;
     apply_facts(t, names, added)
+}
+
+/// The name of a fact [`models_step`] adds.
+const MODELS: &str = "$models";
+
+/// The goal with what the equations of snapshots in scope, and those that
+/// [`forward_facts`] reads out of a fact, say of the models
+/// (`logic.hole.fact`). Once per search, and the last thing tried.
+fn models_step(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<c::TmTree> {
+    if l.iter().any(|(x, _)| x.starts_with(MODELS)) {
+        return None;
+    }
+    let goal = prop_of(st, a)?;
+    let mut known = facts(st, l);
+    let read = forward_facts(k, st, l, &known);
+    known.extend(read);
+    let added = models_of_equations(k, st, l, &goal, &known);
+    with_facts(st, l, MODELS, added, |st, wider| {
+        solve(k, st, wider, a).or_else(|| read_known_facts(k, st, wider, &goal, None))
+    })
 }
 
 /// Bind the derived facts as lambda arguments. Each fact may refer to
@@ -3244,7 +3260,6 @@ fn derive_reporting(
     let known = &facts(st, l);
     if let Some(t) = fact_from(k, st, l, id, known)
         .or_else(|| direct_match(k, st, l, id, known))
-        .or_else(|| models_at_goal(k, st, l, goal, known))
         .or_else(|| equation(k, st, l, goal))
         .or_else(|| reflect(k, st, l, goal, known))
         .or_else(|| bool_branch(k, st, l, goal))
