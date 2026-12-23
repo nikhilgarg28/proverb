@@ -11,7 +11,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
     let g = init(p, g, Point { x: 2, y: 3 });
     let (l, r) = halves(g);
-    let s = p.via(&l).x + p.via(&r).y;
+    let s = l.get(p).x + r.get(p).y;
     let (_v, g) = take(p, whole(l, r));
     free(p, g, b);
     s

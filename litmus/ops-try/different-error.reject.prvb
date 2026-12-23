@@ -1,0 +1,7 @@
+//~ question: Is `?` rejected when the function takes another error type?
+//~ spec: ops.try.residual
+
+fn f(r: Result<u32, bool>) -> Result<u32, u32> {
+    let x = r?; //~ error[P0200]: passes on `ResultResidual<bool>`
+    Ok(x)
+}

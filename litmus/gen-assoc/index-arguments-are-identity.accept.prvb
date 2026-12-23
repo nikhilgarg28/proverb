@@ -1,0 +1,11 @@
+//~ question: Is an associated type at an index argument the same type at that argument?
+//~ spec: gen.assoc
+//~ rfc: 0087
+
+use std::lifetime::Scope;
+
+fn keep<S: Scope, k: S::Key>(x: S::Inside<{k}>) -> S::Inside<{k}> {
+    x
+}
+
+fn main() {}

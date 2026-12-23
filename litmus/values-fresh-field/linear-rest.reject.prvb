@@ -1,0 +1,12 @@
+//~ question: Can a field be read off a value whose other field is linear?
+//~ spec: values.place.fresh.rest
+//~ rfc: 0100
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn make(k: u32) -> (Ticket, u32) { (Ticket { n: k }, k) }
+
+fn f(k: u32) -> u32 {
+    make(k).1 //~ error[P0311]: the ticket is left behind
+}

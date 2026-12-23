@@ -1,0 +1,49 @@
+//~ question: Can a pointer move to a cell of the run that a claim covers?
+//~ spec: ptr.offset
+//~ rfc: 0107
+
+use foundation::corp::{offset, valid, within, Claim, State};
+use foundation::logical::{len, List, Snap};
+use foundation::marker::Phantom;
+use foundation::mem::{layout_size, Loc};
+use std::heap::{run_of, run_within, Heap, HeapStake, Slot};
+
+// `n` cells from `a`.
+#[derive(Phantom)]
+pub struct Cells<T: ?Discard> { pub slots: List<Snap<Slot<T>>> }
+
+impl<T: ?Discard> State<HeapStake, (Loc, Nat)> for Cells<T> {
+    logic fn holds(self: Snap<Self>, i: (Loc, Nat)) -> Prop { len(self.slots) === i.1 }
+
+    logic fn stake(self: Snap<Self>, i: (Loc, Nat)) -> HeapStake { run_of<T>(i.0, self.slots) }
+}
+
+impl<T: ?Discard> Cells<T> {
+    logic fn inside(self: Snap<Self>, a: Loc, n: Nat, k: Nat, fits: @(Self::holds(self, (a, n))), low: @(k < n))
+        -> @(within<Heap>(Self::stake(self, (a, n)), a.elem<T>(k), layout_size<T>()))
+    {
+        let count: @(unfold!(Self::holds(self, (a, n)))) = fits;
+        let bound: @(k < len(self.slots)) = {
+            rewrite len(self.slots) => n by count;
+            low
+        };
+        rewrite Self::stake(self, (a, n)) => unfold!(Self::stake(self, (a, n)));
+        run_within<T>(a, self.slots, k, bound)
+    }
+}
+
+fn cell<T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, c: &Claim<Heap, (Loc, Nat), Cells<T>, {(a, n)}>, k: usize) -> (q: Ptr<T>)
+    needs(@(p.loc() === a), low: @(k < n))
+    gives(@(q.loc() === p.loc().elem<T>(k)))
+{
+    let fits = valid<HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(&c);
+    let ok: @(within<Heap>(Cells::stake(c.state, (a, n)), p.loc().elem<T>(k), layout_size<T>())) = {
+        let there: @(within<Heap>(Cells::stake(c.state, (a, n)), a.elem<T>(k), layout_size<T>())) =
+            Cells::inside(c.state, a, n, k, fits, low);
+        rewrite p.loc() => a;
+        _
+    };
+    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, &c, k) # (ok)
+}
+
+fn main() -> u32 { 0 }
