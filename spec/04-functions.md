@@ -80,6 +80,14 @@ When a function returns, each proof in `gives` is discharged as a hole and
 each permission is found by exact type. An explicit proof is attached to the
 returned expression with `#`.
 
+r[fn.contract.release]
+At an accessor return, a proof entry written as a closure binds one
+snapshot per mutable result, in result order. Each parameter has type
+`Snap<T>` for the corresponding `&mut T`. Shared results add no binder.
+The proof is applied to the arbitrary snapshots used to restore those
+places and checked against the guarantee at release. These names are
+local to the proof. They cannot be used by runtime code.
+
 r[fn.contract.final]
 In a `gives` block, `final!(x)` names the value that the `&mut` parameter `x`
 has when the function returns, and `x` alone names its value at entry.
