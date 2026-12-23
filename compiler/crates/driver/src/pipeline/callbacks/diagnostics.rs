@@ -16,18 +16,16 @@ pub(crate) fn validate(
     let mut edits: Vec<Vec<super::Edit>> = (first..resolved.world.files.len())
         .map(|_| Vec::new())
         .collect();
-    for (id, (f, body)) in checked.sigs.fns.iter().zip(&checked.bodies).enumerate() {
+    for (id, f) in checked.sigs.fns.beside_image() {
         if f.file.0 as usize >= first
             && f.restates.is_some()
-            && let Some(error) = proverb_types::closure_restatement(
-                resolved,
-                &checked.sigs,
-                proverb_types::FnId(id as u32),
-            )
+            && let Some(error) = proverb_types::closure_restatement(resolved, &checked.sigs, id)
         {
             resolved.files[f.file.0 as usize].diags.push(error);
         }
-        let Some(body) = body else { continue };
+        let Some(body) = &checked.bodies[id.0 as usize] else {
+            continue;
+        };
         if (f.file.0 as usize) < first || f.logic || f.erase {
             continue;
         }

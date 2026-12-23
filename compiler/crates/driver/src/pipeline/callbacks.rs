@@ -1,12 +1,15 @@
 //! Expand callback literals using provisional
 //! type information. Only the second, ordinary check can admit generated code.
-use proverb_resolve::{Def, PackageSource, Resolved, captures};
+use proverb_resolve::{Def, FileId, PackageSource, Resolved, captures};
 use proverb_syntax::{
     Kind as K, Node, Parsed,
     expansion::{Tokens, expand_expressions},
     quote,
 };
-use proverb_types::{Body, BodyCall, Checked, FnSig, Generic, GenericKind, Kind, Mode, View};
+use proverb_types::{
+    Body, BodyCall, Checked, FnId, FnSig, Generic, GenericKind, Kind, Mode, Sigs, View,
+};
+use std::collections::HashSet;
 
 pub(super) mod diagnostics;
 mod immediate;
@@ -721,6 +724,68 @@ fn pointer(
     Some((c.index(), name, decl))
 }
 
+/// Each checked body with its signature. A function without one is not
+/// looked up, which would decode the library's.
+fn bodies(checked: &Checked) -> impl Iterator<Item = (&FnSig, &Body)> {
+    let bodies = checked.bodies.iter().enumerate();
+    bodies.filter_map(|(i, body)| Some((&checked.sigs.fns[i], body.as_ref()?)))
+}
+
+/// The functions whose checked bodies `validate` and `lower` read: those
+/// that write a callback or its type, those that take a callback, and those
+/// that name a function declaring one. Every other body waits for the
+/// ordinary check of the expanded package.
+pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnId> {
+    let functions = || {
+        sigs.fns
+            .beside_image()
+            .filter(|(_, f)| f.file.0 as usize >= first && !f.logic && !f.erase)
+    };
+    let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
+    let declares: HashSet<(FileId, u32)> = functions()
+        .filter(|(_, f)| f.owner.is_none() && f.trait_owner.is_none())
+        .filter(|(_, f)| {
+            tree(f.file)
+                .node(f.node)
+                .child(K::Params)
+                .is_some_and(|ps| {
+                    ps.children()
+                        .any(|p| p.kind() == K::Param && p.child(K::ClosureType).is_some())
+                })
+        })
+        .map(|(_, f)| (f.file, f.node))
+        .collect();
+    // where each file writes a callback or names such a function, in order
+    let sites: Vec<Vec<u32>> = (first..resolved.world.files.len())
+        .map(|i| {
+            let tree = tree(FileId(i as u32));
+            let mut sites = Vec::new();
+            if tree.has_callbacks() {
+                let callback = |n: &Node<'_>| matches!(n.kind(), K::ClosureExpr | K::ClosureType);
+                sites.extend(tree.all().filter(callback).map(|n| n.index()));
+            }
+            if !declares.is_empty() {
+                sites.extend(resolved.files[i].uses.iter().filter_map(|u| {
+                    let Def::Item(id) = u.def else { return None };
+                    let item = resolved.world.item(id);
+                    declares.contains(&(item.file, item.node)).then_some(u.at)
+                }));
+                sites.sort_unstable();
+            }
+            sites
+        })
+        .collect();
+    functions()
+        .filter(|(_, f)| {
+            let sites = &sites[f.file.0 as usize - first];
+            let next = sites.partition_point(|&at| at < f.node);
+            (sites.get(next)).is_some_and(|&at| at < tree(f.file).node(f.node).end_index())
+                || (0..f.params.len()).any(|i| immediate::takes_callback(sigs, f, i))
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub(super) fn lower(
     resolved: &Resolved,
     checked: &Checked,
@@ -732,10 +797,7 @@ pub(super) fn lower(
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
     let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
-    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
-        let Some(body) = body else {
-            continue;
-        };
+    for (f, body) in bodies(checked) {
         let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
             continue;
         };
@@ -755,12 +817,11 @@ pub(super) fn lower(
     let pointers = edits.iter().any(|v| !v.is_empty());
     // A binding can be passed to several immediate callbacks. Lower it
     // before erasing their closure types, so each use can reborrow it.
-    for (f, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+    for (f, body) in bodies(checked) {
         if !pointers
             && let Some(slot) = (f.file.0 as usize).checked_sub(start)
             && !f.logic
             && !f.erase
-            && let Some(body) = body
             && let Some(edit) = local::lower(resolved, checked, f, body)
         {
             edits[slot].push(edit);
@@ -784,9 +845,7 @@ pub(super) fn lower(
     // A changed signature needs a fresh check before its arguments
     // have contextual types, including calls from other source files.
     let signatures_changed = edits.iter().any(|e| !e.is_empty());
-    for (i, body) in checked.bodies.iter().enumerate() {
-        let Some(body) = body else { continue };
-        let f = &checked.sigs.fns[i];
+    for (f, body) in bodies(checked) {
         let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
             continue;
         };

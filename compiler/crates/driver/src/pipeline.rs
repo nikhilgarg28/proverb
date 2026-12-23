@@ -1332,20 +1332,14 @@ fn expand_callbacks(
         if provisional.errors() != 0 {
             break;
         }
-        let checked = match prefix {
-            Some(prefix) => proverb_types::check_beside_prefix(
-                &prefix.types,
-                &provisional,
-                options.threads,
-                true,
-                options.target,
-            ),
-            None => {
-                proverb_types::check_for_target(&provisional, options.threads, true, options.target)
-            }
-        };
-
         let start = provisional.world.files.len() - clients;
+        let checked = proverb_types::check_selected(
+            prefix.map(|p| &p.types),
+            &provisional,
+            options.threads,
+            options.target,
+            &|sigs| callbacks::readers(&provisional, sigs, start),
+        );
         let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
         if provisional.errors() != 0 {
             return Ok(Expanded::Rejected(Box::new(provisional)));

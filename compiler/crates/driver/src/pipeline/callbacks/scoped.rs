@@ -15,7 +15,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
     let source = resolved.world.file(file);
     let tree = &source.parsed.tree;
     let start = resolved.world.files.len() - edits.len();
-    for (id, f) in checked.sigs.fns.iter().enumerate() {
+    for (id, f) in checked.sigs.fns.beside_image() {
         if f.file != file || f.logic || f.erase {
             continue;
         }
@@ -45,24 +45,17 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         let borrowed_input = ty
             .children()
             .any(|p| p.kind() == K::Param && p.child(K::RefType).is_some());
-        let forwarded = checked
-            .sigs
-            .fns
-            .iter()
-            .zip(&checked.bodies)
-            .any(|(caller, b)| {
-                let tree = &resolved.world.file(caller.file).parsed.tree;
-                b.as_ref().is_some_and(|b| {
-                    b.calls.iter().any(|(&at, c)| {
-                        c.function.0 as usize == id
-                            && tree
-                                .node(at)
-                                .child(K::Args)
-                                .and_then(|a| a.children().filter(|p| !p.is_token()).nth(*index))
-                                .is_some_and(|a| a.kind() == K::PathExpr)
-                    })
-                })
-            });
+        let forwarded = super::bodies(checked).any(|(caller, b)| {
+            let tree = &resolved.world.file(caller.file).parsed.tree;
+            b.calls.iter().any(|(&at, c)| {
+                c.function == id
+                    && tree
+                        .node(at)
+                        .child(K::Args)
+                        .and_then(|a| a.children().filter(|p| !p.is_token()).nth(*index))
+                        .is_some_and(|a| a.kind() == K::PathExpr)
+            })
+        });
         let indirect = resolved.files[file.0 as usize].uses.iter().any(|u| {
             matches!(u.def,Def::Local(l) if l.decl==binding.index())
                 && !(item.index()..u.at).rev().map(|i| tree.node(i)).any(|n| {
@@ -114,7 +107,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         if f.restates.is_some() {
             declarations = Tokens::default();
         }
-        for (caller, body) in checked.sigs.fns.iter().zip(&checked.bodies) {
+        for (caller, body) in super::bodies(checked) {
             if (caller.file.0 as usize) < start
                 || caller.logic
                 || caller.erase
@@ -122,12 +115,11 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
             {
                 continue;
             }
-            let Some(body) = body else { continue };
             let mut calls = body
                 .calls
                 .iter()
                 .filter(|(_, c)| {
-                    c.function.0 as usize == id
+                    c.function == id
                         || Some(c.function) == f.restated_by
                         || Some(c.function) == f.restates
                 })

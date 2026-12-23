@@ -321,6 +321,21 @@ pub fn check_beside_prefix(
     .0
 }
 
+/// Check only the bodies that `wanted` lists from the signatures, for a
+/// source transformation that reads nothing else. The other bodies are
+/// absent, and their errors are not reported. No body's check depends on
+/// another's, so each listed body is what a full check finds.
+pub fn check_selected(
+    prefix: Option<&TypesPrefix>,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    wanted: &(dyn Fn(&Sigs) -> Vec<FnId> + Sync),
+) -> Checked {
+    let plan = Bodies::Selected(wanted);
+    run(resolved, threads, true, target, None, plan, prefix).0
+}
+
 /// `check_for_target` for a program resolved after `std`'s prefix: the
 /// library's bodies are checked too, for the stages that lower some of
 /// them from source; its identities and signatures are not found again.
@@ -496,6 +511,7 @@ fn body_context<'r>(
 enum Bodies<'a> {
     All,
     Client,
+    Selected(&'a (dyn Fn(&Sigs) -> Vec<FnId> + Sync)),
     Export(Option<ExportRequests<'a>>),
 }
 
@@ -652,6 +668,10 @@ fn run(
         .map_or_else(DeclStart::default, |p| p.end);
     let jobs = parent.map_or_else(
         || {
+            if let Bodies::Selected(wanted) = plan {
+                let wanted = wanted(&sigs).into_iter();
+                return Arc::new(wanted.map(|id| Job::Function(id.0 as usize)).collect());
+            }
             let mut jobs = Vec::new();
             if export {
                 // Publication follows the same order as batch export, regardless

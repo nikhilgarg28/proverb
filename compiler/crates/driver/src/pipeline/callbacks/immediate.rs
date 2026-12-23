@@ -76,10 +76,20 @@ pub(super) fn declared(r: &Resolved, f: &proverb_types::FnSig, pos: usize) -> bo
 }
 
 pub(super) fn immediate(checked: &Checked, f: &proverb_types::FnSig, pos: usize) -> bool {
+    takes_callback(&checked.sigs, f, pos)
+}
+
+/// Whether a parameter has the anonymous type that an expanded closure
+/// parameter declares.
+pub(super) fn takes_callback(
+    sigs: &proverb_types::Sigs,
+    f: &proverb_types::FnSig,
+    pos: usize,
+) -> bool {
     let Some(p) = f.params.get(pos) else {
         return false;
     };
-    let Kind::Param(i) = checked.sigs.interner.global_kind(p.ty) else {
+    let Kind::Param(i) = sigs.interner.global_kind(p.ty) else {
         return false;
     };
     f.generics

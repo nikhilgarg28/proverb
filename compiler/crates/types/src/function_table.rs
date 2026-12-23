@@ -215,6 +215,13 @@ impl Functions {
         self.indexed_from(0).map(|(_, f)| f)
     }
 
+    /// The functions that no loaded library image holds, with their
+    /// numbers. This decodes nothing of the library.
+    pub fn beside_image(&self) -> impl DoubleEndedIterator<Item = (crate::FnId, &FnSig)> {
+        self.indexed_from(self.prefix())
+            .map(|(i, f)| (crate::FnId(i as u32), f))
+    }
+
     // Start the range before mapping. Calling skip on a mapped iterator
     // would still run the decoder for every skipped function.
     pub(crate) fn indexed_from(
