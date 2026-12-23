@@ -168,7 +168,7 @@ pub(super) fn stored(st: &mut Store, case: &Case, x: &T, y: &T, negative: &str) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::search::{occurs, prop};
+    use super::super::super::trees::{occurs, prop};
     use super::*;
 
     #[test]
@@ -184,22 +184,21 @@ mod tests {
             ("first".into(), prop(st, &le(succ(x.clone()), y.clone()))),
             ("last".into(), prop(st, &le(succ(y.clone()), z.clone()))),
         ];
-        let goal = le(succ(x.clone()), z.clone());
-        let proof = prove(&k, st, &l, &goal).unwrap();
+        let goal = c::tree::id(st, &le(succ(x.clone()), z.clone()));
+        let id = prove(&k, st, &l, goal).unwrap();
+        let proof = c::tree::tree(st, id);
         assert!(occurs(&konst("Nat.le_trans"), &proof));
         assert!(occurs(&konst("Nat.lt_le"), &proof));
         assert!(!occurs(&var("dead"), &proof));
         assert!(!occurs(&konst("Lin.farkas"), &proof));
-        let id = prove_id(&k, st, &l, &goal, None).unwrap();
-        assert_eq!(id, c::tree::id(st, &proof));
         // A weak first link cannot stand in for the strict one.
         l[4].1 = prop(st, &le(x.clone(), y.clone()));
-        let a = prop(st, &goal);
+        let a = c::LogicalTy::Ty { r#type: goal };
         assert!(!k.has_type(st, &l, &id, &a));
         l[5].1 = prop(st, &le(y.clone(), z));
-        assert!(prove_id(&k, st, &l, &goal, None).is_err());
+        assert!(prove(&k, st, &l, goal).is_err());
         l.push(("cycle".into(), prop(st, &le(y, x))));
-        assert!(prove_id(&k, st, &l, &goal, None).is_err());
+        assert!(prove(&k, st, &l, goal).is_err());
     }
 
     #[test]
@@ -251,9 +250,7 @@ mod tests {
             ("y".into(), prop(st, &nat_ty())),
         ];
         l.extend((0..FACTS).map(|i| (format!("h{i}"), prop(st, &goal))));
-        assert_eq!(
-            prove_id(&k, st, &l, &goal, None),
-            Err(GaveUp::Cap("facts", FACTS))
-        );
+        let goal = c::tree::id(st, &goal);
+        assert_eq!(prove(&k, st, &l, goal), Err(GaveUp::Cap("facts", FACTS)));
     }
 }

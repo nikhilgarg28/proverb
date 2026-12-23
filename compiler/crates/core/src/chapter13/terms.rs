@@ -927,48 +927,16 @@ pub fn map_children<E>(
 }
 
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
-/// by `f(i - d, d)`. A part with no index free there is kept as it is.
+/// by `f(i - d, d)`. A part with no index free there is kept as it is. A
+/// part `t` shares is rewritten once for each depth it occurs at, so what
+/// `f` gives must depend on its arguments only.
 pub fn map_free(
     st: &mut Store,
     t: TmId,
     d: u32,
     f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
 ) -> TmId {
-    if st.info(t.0).loose() <= d {
-        return t;
-    }
-    if let View::Bound { i } = st.tm_view(t) {
-        return f(st, i - d, d);
-    }
-    let r: Result<TmId, std::convert::Infallible> = map_children(st, t, &mut |st, c, under| {
-        Ok(map_free(st, c, d + u32::from(under), f))
-    });
-    let Ok(t) = r;
-    // the shape a term carries: its types may mention the binders too
-    let v = st.tm_view(t);
-    let w = match v {
-        View::ShapeTy { s } => View::ShapeTy {
-            s: map_free_shape(st, s, d, f),
-        },
-        View::Record { s, values } => View::Record {
-            s: map_free_shape(st, s, d, f),
-            values,
-        },
-        View::Variant { s, v, values } => View::Variant {
-            s: map_free_shape(st, s, d, f),
-            v,
-            values,
-        },
-        View::Cases { s, t, r, u, arms } => View::Cases {
-            u,
-            s: map_free_shape(st, s, d, f),
-            t,
-            r,
-            arms,
-        },
-        _ => return t,
-    };
-    if w == v { t } else { st.tm(w) }
+    TmId(map_free_in(st, t.0, d, f, &mut Default::default()))
 }
 
 /// [`map_free`] in a shape: a record's field is under a binder for each
@@ -979,41 +947,31 @@ pub fn map_free_shape(
     d: u32,
     f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
 ) -> ShapeId {
-    if st.info(s.0).loose() <= d {
-        return s;
+    ShapeId(map_free_in(st, s.0, d, f, &mut Default::default()))
+}
+
+fn map_free_in(
+    st: &mut Store,
+    id: Id,
+    d: u32,
+    f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
+    memo: &mut proverb_store::fx::FxMap<(Id, u32), Id>,
+) -> Id {
+    if st.info(id).loose() <= d {
+        return id;
     }
-    let v = match st.shape_view(s) {
-        ShapeView::Scalar { r#type } => ShapeView::Scalar {
-            r#type: map_free(st, r#type, d, f),
-        },
-        ShapeView::Proof { prop } => ShapeView::Proof {
-            prop: map_free(st, prop, d, f),
-        },
-        ShapeView::Record { name, fields } => {
-            let items: Vec<_> = st
-                .parts_items(fields)
-                .into_iter()
-                .enumerate()
-                .map(|(j, (n, x))| (n, map_free_shape(st, x, d + j as u32, f)))
-                .collect();
-            ShapeView::Record {
-                name,
-                fields: st.parts(&items),
-            }
-        }
-        ShapeView::Enum { name, variants } => {
-            let items: Vec<_> = st
-                .parts_items(variants)
-                .into_iter()
-                .map(|(n, x)| (n, map_free_shape(st, x, d, f)))
-                .collect();
-            ShapeView::Enum {
-                name,
-                variants: st.parts(&items),
-            }
-        }
-    };
-    st.shape(v)
+    let n = st.node(id);
+    if n.tag == tag::BOUND {
+        return f(st, n.ops[0] - d, d).0;
+    }
+    if let Some(&r) = memo.get(&(id, d)) {
+        return r;
+    }
+    let r = st.map_children(id, &mut |st, c, under| {
+        map_free_in(st, c, d + under, f, memo)
+    });
+    memo.insert((id, d), r);
+    r
 }
 
 /// The shape `s`, found under `by` binders, outside them: none where it
@@ -1040,12 +998,17 @@ pub fn shift_shape(st: &mut Store, s: ShapeId, by: u32) -> ShapeId {
     map_free_shape(st, s, 0, &mut |st, j, d| mk::bound(st, j + by + d))
 }
 
-/// `t` moved under `by` more binders.
-pub fn shift(st: &mut Store, t: TmId, by: u32) -> TmId {
+/// `t`, `d` binders in, moved under `by` more binders outside those.
+pub fn shift_at(st: &mut Store, t: TmId, by: u32, d: u32) -> TmId {
     if by == 0 {
         return t;
     }
-    map_free(st, t, 0, &mut |st, j, d| mk::bound(st, j + by + d))
+    map_free(st, t, d, &mut |st, j, d| mk::bound(st, j + by + d))
+}
+
+/// `t` moved under `by` more binders.
+pub fn shift(st: &mut Store, t: TmId, by: u32) -> TmId {
+    shift_at(st, t, by, 0)
 }
 
 /// `t`, found under `by` binders, outside them: none where it names one
@@ -1073,106 +1036,77 @@ pub fn instantiate(st: &mut Store, t: TmId, v: TmId) -> TmId {
 /// the bound variable that many binders out: a record's field read as the
 /// bound variable of a field before it (`types.logical.snapshot`).
 pub fn bind_names(st: &mut Store, t: TmId, names: &[(Sym, u32)], d: u32) -> TmId {
-    if names.is_empty() || !st.info(t.0).has_var() {
-        return t;
-    }
-    match st.tm_view(t) {
-        View::Var { x } => match names.iter().find(|(y, _)| *y == x) {
-            Some((_, k)) => mk::bound(st, k + d),
-            None => t,
-        },
-        View::ShapeTy { s } => {
-            let s = bind_names_shape(st, s, names, d);
-            st.tm(View::ShapeTy { s })
-        }
-        _ => {
-            let r: Result<TmId, std::convert::Infallible> =
-                map_children(st, t, &mut |st, c, under| {
-                    Ok(bind_names(st, c, names, d + u32::from(under)))
-                });
-            match r {
-                Ok(t) => t,
-            }
-        }
-    }
+    TmId(bind_names_in(st, t.0, names, d, &mut Default::default()))
 }
 
 /// [`bind_names`] in a shape: a record's field is under a binder for each
 /// field before it.
 pub fn bind_names_shape(st: &mut Store, s: ShapeId, names: &[(Sym, u32)], d: u32) -> ShapeId {
-    if names.is_empty() || !st.info(s.0).has_var() {
-        return s;
+    ShapeId(bind_names_in(st, s.0, names, d, &mut Default::default()))
+}
+
+fn bind_names_in(
+    st: &mut Store,
+    id: Id,
+    names: &[(Sym, u32)],
+    d: u32,
+    memo: &mut proverb_store::fx::FxMap<(Id, u32), Id>,
+) -> Id {
+    if names.is_empty() || !st.info(id).has_var() {
+        return id;
     }
-    match st.shape_view(s) {
-        ShapeView::Scalar { r#type } => {
-            let r#type = bind_names(st, r#type, names, d);
-            st.shape(ShapeView::Scalar { r#type })
-        }
-        ShapeView::Proof { prop } => {
-            let prop = bind_names(st, prop, names, d);
-            st.shape(ShapeView::Proof { prop })
-        }
-        ShapeView::Record { name, fields } => {
-            let parts = st.parts_items(fields);
-            let items: Vec<_> = parts
-                .into_iter()
-                .enumerate()
-                .map(|(j, (f, x))| (f, bind_names_shape(st, x, names, d + j as u32)))
-                .collect();
-            let fields = st.parts(&items);
-            st.shape(ShapeView::Record { name, fields })
-        }
-        ShapeView::Enum { name, variants } => {
-            let parts = st.parts_items(variants);
-            let items: Vec<_> = parts
-                .into_iter()
-                .map(|(v, x)| (v, bind_names_shape(st, x, names, d)))
-                .collect();
-            let variants = st.parts(&items);
-            st.shape(ShapeView::Enum { name, variants })
-        }
+    let n = st.node(id);
+    if n.tag == tag::VAR {
+        return match names.iter().find(|(y, _)| y.0 == n.ops[0]) {
+            Some((_, k)) => mk::bound(st, k + d).0,
+            None => id,
+        };
     }
+    if let Some(&r) = memo.get(&(id, d)) {
+        return r;
+    }
+    let r = st.map_children(id, &mut |st, c, under| {
+        bind_names_in(st, c, names, d + under, memo)
+    });
+    memo.insert((id, d), r);
+    r
 }
 
 /// Whether `t`, `d` binders in, mentions one of the `n` bound variables
 /// nearest outside it.
 pub fn bound_below(st: &Store, t: TmId, n: u32, d: u32) -> bool {
-    bound_below_in(st, t.0, n, d)
+    bound_below_in(st, t.0, n, d, &mut Default::default())
 }
 
 /// [`bound_below`] in a shape: a record's field is under a binder for each
 /// field before it.
 pub fn shape_bound_below(st: &Store, s: ShapeId, n: u32, d: u32) -> bool {
-    bound_below_in(st, s.0, n, d)
+    bound_below_in(st, s.0, n, d, &mut Default::default())
 }
 
-fn bound_below_in(st: &Store, id: Id, n: u32, d: u32) -> bool {
+/// `seen` holds the parts already known to mention none, by their depth.
+fn bound_below_in(
+    st: &Store,
+    id: Id,
+    n: u32,
+    d: u32,
+    seen: &mut proverb_store::fx::FxMap<(Id, u32), ()>,
+) -> bool {
     if n == 0 || st.info(id).loose() <= d {
         return false;
     }
     let node = st.node(id);
-    let [a, b, c] = node.ops;
-    match node.tag {
-        tag::BOUND => d <= a && a < d + n,
-        tag::LAM | tag::PI => {
-            bound_below_in(st, Id(a), n, d) || bound_below_in(st, Id(b), n, d + 1)
-        }
-        tag::LET_E => {
-            bound_below_in(st, Id(a), n, d)
-                || bound_below_in(st, Id(b), n, d)
-                || bound_below_in(st, Id(c), n, d + 1)
-        }
-        tag::SHAPE_RECORD => st
-            .items(List(b))
-            .into_iter()
-            .enumerate()
-            .any(|(j, x)| bound_below_in(st, Id(x), n, d + j as u32)),
-        _ => {
-            let mut found = false;
-            st.children(id, &mut |x| found = found || bound_below_in(st, x, n, d));
-            found
-        }
+    if node.tag == tag::BOUND {
+        return d <= node.ops[0] && node.ops[0] < d + n;
     }
+    if seen.insert((id, d), ()).is_some() {
+        return false;
+    }
+    let mut found = false;
+    st.children_under(id, &mut |c, under| {
+        found = found || bound_below_in(st, c, n, d + under, seen);
+    });
+    found
 }
 
 /// The names of the constants `t` mentions.
@@ -1355,12 +1289,6 @@ pub fn terms_in_json(v: &serde_json::Value, out: &mut Vec<Tm>) {
         Value::Object(m) => m.values().for_each(|x| terms_in_json(x, out)),
         _ => {}
     }
-}
-
-/// Every term of the exported chapter 13 corpus, for tests.
-#[cfg(test)]
-pub(crate) fn corpus_terms_for_tests() -> Vec<Tm> {
-    tests::corpus_terms()
 }
 
 #[cfg(test)]

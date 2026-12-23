@@ -396,17 +396,22 @@ impl Walk<'_, '_> {
         }
         // each law of each relation's dictionary in scope, named
         // (`logic.hole.laws`)
-        facts.extend(super::laws::entries(self.k, self.st, &self.l));
-        facts.extend(super::laws::concrete_entries(
-            self.k, self.st, &self.l, &goal,
+        let goal_id = c::tree::id(self.st, &goal);
+        let mut laws = super::laws::entries(self.k, self.st, &self.l);
+        laws.extend(super::laws::concrete_entries(
+            self.k, self.st, &self.l, goal_id,
         ));
+        for (x, prop, proof) in laws {
+            let (prop, proof) = (c::tree::tree(self.st, prop), c::tree::tree(self.st, proof));
+            facts.push((x, prop, proof));
+        }
         let mut l = self.l.clone();
         for (x, prop, _) in &facts {
-            l.push((x.clone(), search::prop(self.st, prop)));
+            l.push((x.clone(), super::trees::prop(self.st, prop)));
         }
-        let goal = search::prop(self.st, &goal);
+        let goal = super::trees::prop(self.st, &goal);
         let proof = self.search.solution(id, self.k, self.st, &l, &goal)?;
-        super::binding::lets(proof, facts)
+        super::binding::lets(c::tree::tree(self.st, proof), facts)
     }
 
     fn all(&mut self, ts: &[c::TmTree]) -> Result<Vec<c::TmTree>, Unfilled> {
@@ -416,7 +421,7 @@ impl Walk<'_, '_> {
     /// The body of a binder of type `domain`, its variable a named local
     /// while the walk is under it.
     fn under(&mut self, domain: &c::TmTree, body: &c::TmTree) -> Result<c::TmTree, Unfilled> {
-        let domain = search::prop(self.st, domain);
+        let domain = super::trees::prop(self.st, domain);
         self.open_binder(domain, body)
     }
 
@@ -429,7 +434,7 @@ impl Walk<'_, '_> {
         body: &c::TmTree,
     ) -> Result<c::TmTree, Unfilled> {
         let defined = c::LogicalTy::Defined {
-            r#type: std::sync::Arc::new(search::prop(self.st, ty)),
+            r#type: std::sync::Arc::new(super::trees::prop(self.st, ty)),
             value: c::tree::id(self.st, value),
         };
         self.open_binder(defined, body)

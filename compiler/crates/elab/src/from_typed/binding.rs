@@ -174,7 +174,7 @@ fn visit_shape(s: &Shape, k: u32, go: &mut dyn FnMut(&Tm, u32) -> Option<()>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::from_typed::search::{abstract_term, occurs};
+    use crate::from_typed::trees::{abstract_term, occurs};
     use proverb_core::chapter13::tree::{app, bound, lam, nat, pi, var};
 
     fn let_e(ty: Tm, value: Tm, body: Tm) -> Tm {

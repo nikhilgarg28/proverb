@@ -1,287 +1,140 @@
 //! Models derived from actual runtime declarations. Nominal markers and phantom
 //! arguments are ordinary checked terms; no axiom or runtime storage is added.
+//!
+//! The terms are kernel terms in a store, where equal parts are one node. A
+//! pair names its first type twice, so written as a tree a snapshot type at
+//! least doubles with each level of nesting; in the store it does not.
+use crate::chapter13::terms::{Terms, TmId as Tm, View, map_free, mk, shift, shift_at};
 use crate::proof_kernel::Term;
 use num_bigint::BigUint;
-use serde::{Deserialize, Serialize};
+use proverb_store::terms::Store;
+use std::cmp::Ordering;
 
 /// The declaration a model stands for, with its checked arguments: the
 /// nominal marker of a runtime type's model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelOrigin {
     pub name: String,
-    #[serde(default)]
-    pub arguments: Vec<Term>,
+    pub arguments: Vec<Tm>,
 }
 
 type Result<T> = std::result::Result<T, String>;
-fn c(name: &str, levels: &[u32]) -> Term {
-    Term::Constant {
-        name: name.into(),
-        levels: levels.into(),
-    }
-}
-fn app(f: Term, a: Term) -> Term {
-    Term::App {
-        r#fn: Box::new(f),
-        arg: Box::new(a),
-    }
-}
-fn apps(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
-    args.into_iter().fold(f, app)
-}
-fn lam(domain: Term, body: Term) -> Term {
-    Term::Lam {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    }
-}
-fn pi(domain: Term, body: Term) -> Term {
-    Term::Pi {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    }
-}
-pub fn shift(term: &Term, count: u32, depth: u32) -> Result<Term> {
-    Ok(match term {
-        Term::Bound { index } if *index >= depth => Term::Bound {
-            index: index
-                .checked_add(count)
-                .ok_or("runtime model: binder overflow")?,
-        },
-        Term::App { r#fn, arg } => app(shift(r#fn, count, depth)?, shift(arg, count, depth)?),
-        Term::Lam { domain, body } => lam(
-            shift(domain, count, depth)?,
-            shift(
-                body,
-                count,
-                depth
-                    .checked_add(1)
-                    .ok_or("runtime model: binder overflow")?,
-            )?,
-        ),
-        Term::Pi { domain, body } => pi(
-            shift(domain, count, depth)?,
-            shift(
-                body,
-                count,
-                depth
-                    .checked_add(1)
-                    .ok_or("runtime model: binder overflow")?,
-            )?,
-        ),
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(shift(r#type, count, depth)?),
-            value: Box::new(shift(value, count, depth)?),
-            body: Box::new(shift(
-                body,
-                count,
-                depth
-                    .checked_add(1)
-                    .ok_or("runtime model: binder overflow")?,
-            )?),
-        },
-        _ => term.clone(),
-    })
-}
-/// `term` with the `count` binders at `depth` taken away: a reference to
-/// one of them is an error, one past them moves down by `count`.
-pub fn unshift(term: &Term, count: u32, depth: u32) -> Result<Term> {
-    let under = |d: u32| d.checked_add(1).ok_or("runtime model: binder overflow");
-    Ok(match term {
-        Term::Bound { index } if *index >= depth => {
-            if *index < depth + count {
-                return Err(
-                    "runtime model: a field's type mentions a field the product leaves out".into(),
-                );
-            }
-            Term::Bound {
-                index: index - count,
-            }
-        }
-        Term::App { r#fn, arg } => app(unshift(r#fn, count, depth)?, unshift(arg, count, depth)?),
-        Term::Lam { domain, body } => lam(
-            unshift(domain, count, depth)?,
-            unshift(body, count, under(depth)?)?,
-        ),
-        Term::Pi { domain, body } => pi(
-            unshift(domain, count, depth)?,
-            unshift(body, count, under(depth)?)?,
-        ),
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(unshift(r#type, count, depth)?),
-            value: Box::new(unshift(value, count, depth)?),
-            body: Box::new(unshift(body, count, under(depth)?)?),
-        },
-        _ => term.clone(),
-    })
-}
-pub fn marker(origin: &ModelOrigin) -> Result<(Term, Term)> {
+
+/// The marker's type and its one value.
+pub fn marker(st: &mut Store, origin: &ModelOrigin) -> (Tm, Tm) {
     let bytes: Vec<_> = std::iter::once(1).chain(origin.name.bytes()).collect();
-    let identity = Term::Nat {
-        value: BigUint::from_bytes_be(&bytes).to_string(),
-    };
-    let tag = apps(c("Eq", &[1]), [c("Nat", &[]), identity.clone(), identity]);
-    let domains = std::iter::once(&tag)
-        .chain(&origin.arguments)
-        .enumerate()
-        .map(|(i, t)| {
-            shift(
-                t,
-                i.try_into()
-                    .map_err(|_| "runtime model: too many arguments")?,
-                0,
-            )
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut ty = c("PUnit", &[1]);
-    let mut value = c("PUnit.unit", &[1]);
-    for domain in domains.into_iter().rev() {
-        ty = pi(domain.clone(), ty);
-        value = lam(domain, value);
+    let identity = mk::nat(st, BigUint::from_bytes_be(&bytes));
+    let (eq, nat) = (mk::c(st, "Eq", &[1]), mk::c(st, "Nat", &[]));
+    let tag = mk::apps(st, eq, [nat, identity, identity]);
+    let mut domains = vec![tag];
+    for (i, t) in origin.arguments.iter().enumerate() {
+        domains.push(shift(st, *t, i as u32 + 1));
     }
-    Ok((ty, value))
+    let mut ty = mk::c(st, "PUnit", &[1]);
+    let mut value = mk::c(st, "PUnit.unit", &[1]);
+    for domain in domains.into_iter().rev() {
+        ty = mk::pi(st, domain, ty);
+        value = mk::lam(st, domain, value);
+    }
+    (ty, value)
 }
-pub fn product_type(fields: &[Term], tail: Term) -> Result<Term> {
-    fields.iter().rev().try_fold(tail, |rest, field| {
-        Ok(apps(
-            c("PSigma", &[1, 1]),
-            [field.clone(), lam(field.clone(), shift(&rest, 1, 0)?)],
-        ))
+
+/// `head` at universe levels `[u, 1]`, applied: `PSigma`, its constructor
+/// or a projection.
+fn pair(st: &mut Store, head: &str, u: u32, args: impl IntoIterator<Item = Tm>) -> Tm {
+    let f = mk::c(st, head, &[u, 1]);
+    mk::apps(st, f, args)
+}
+
+pub fn product_type(st: &mut Store, fields: &[Tm], tail: Tm) -> Tm {
+    fields.iter().rev().fold(tail, |rest, &field| {
+        let rest = shift(st, rest, 1);
+        let family = mk::lam(st, field, rest);
+        pair(st, "PSigma", 1, [field, family])
     })
 }
+
 pub fn product_value(
-    fields: &[Term],
-    tail_type: Term,
-    values: &[Term],
-    tail: Term,
-) -> Result<Term> {
-    if fields.len() != values.len() {
-        return Err("runtime model: wrong constructor field arity".into());
-    }
-    let mut ty = tail_type;
-    let mut result = tail;
-    for (field, value) in fields.iter().zip(values).rev() {
-        let family = lam(field.clone(), shift(&ty, 1, 0)?);
-        result = apps(
-            c("PSigma.mk", &[1, 1]),
-            [field.clone(), family.clone(), value.clone(), result],
-        );
-        ty = apps(c("PSigma", &[1, 1]), [field.clone(), family]);
-    }
-    Ok(result)
+    st: &mut Store,
+    fields: &[Tm],
+    tail_type: Tm,
+    values: &[Tm],
+    tail: Tm,
+) -> Result<Tm> {
+    let families = families(st, fields, tail_type);
+    product_value_at(st, fields, &families, values, tail)
 }
+
 /// The family of each pair of the product `fields` then `tail`, field by
 /// field: entry `k` is `fun x: fields[k] => product of fields[k+1..]`, so
 /// that the product from `k` is `PSigma fields[k] family[k]`. Built once,
 /// from the last field, so a projection costs no rebuilt products.
-pub fn families(fields: &[Term], tail: &Term) -> Result<Vec<Term>> {
+pub fn families(st: &mut Store, fields: &[Tm], tail: Tm) -> Vec<Tm> {
     let mut out = Vec::with_capacity(fields.len());
-    let mut rest = tail.clone();
-    for field in fields.iter().rev() {
-        let family = lam(field.clone(), shift(&rest, 1, 0)?);
-        rest = apps(c("PSigma", &[1, 1]), [field.clone(), family.clone()]);
+    let mut rest = tail;
+    for &field in fields.iter().rev() {
+        let under = shift(st, rest, 1);
+        let family = mk::lam(st, field, under);
+        rest = pair(st, "PSigma", 1, [field, family]);
         out.push(family);
     }
     out.reverse();
-    Ok(out)
+    out
 }
 
 /// [`product_value`] with the product's [`families`] built already.
 pub fn product_value_at(
-    fields: &[Term],
-    families: &[Term],
-    values: &[Term],
-    tail: Term,
-) -> Result<Term> {
+    st: &mut Store,
+    fields: &[Tm],
+    families: &[Tm],
+    values: &[Tm],
+    tail: Tm,
+) -> Result<Tm> {
     if fields.len() != values.len() || families.len() != fields.len() {
         return Err("runtime model: wrong constructor field arity".into());
     }
     let mut result = tail;
-    for ((field, family), value) in fields.iter().zip(families).zip(values).rev() {
-        result = apps(
-            c("PSigma.mk", &[1, 1]),
-            [field.clone(), family.clone(), value.clone(), result],
-        );
+    for ((&field, &family), &value) in fields.iter().zip(families).zip(values).rev() {
+        result = pair(st, "PSigma.mk", 1, [field, family, value, result]);
     }
     Ok(result)
 }
 
-/// `count` second projections of `value`, through the pairs of `fields`.
-fn snds(fields: &[Term], families: &[Term], mut value: Term, count: usize) -> Term {
-    for i in 0..count {
-        value = apps(
-            c("PSigma.snd", &[1, 1]),
-            [fields[i].clone(), families[i].clone(), value],
-        );
-    }
-    value
-}
-
-pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Result<Term> {
-    if index >= fields.len() {
-        return Err("runtime model: unknown field".into());
-    }
-    project_at(fields, &families(fields, tail)?, value, index)
+pub fn project(st: &mut Store, fields: &[Tm], tail: Tm, value: Tm, index: usize) -> Result<Tm> {
+    let families = families(st, fields, tail);
+    project_at(st, fields, &families, value, index)
 }
 
 /// [`project`] with the product's [`families`] built already.
-pub fn project_at(fields: &[Term], families: &[Term], value: Term, index: usize) -> Result<Term> {
+pub fn project_at(
+    st: &mut Store,
+    fields: &[Tm],
+    families: &[Tm],
+    value: Tm,
+    index: usize,
+) -> Result<Tm> {
     if index >= fields.len() || families.len() != fields.len() {
         return Err("runtime model: unknown field".into());
     }
-    let value = snds(fields, families, value, index);
-    Ok(apps(
-        c("PSigma.fst", &[1, 1]),
-        [fields[index].clone(), families[index].clone(), value],
+    let mut value = value;
+    for i in 0..index {
+        value = pair(st, "PSigma.snd", 1, [fields[i], families[i], value]);
+    }
+    Ok(pair(
+        st,
+        "PSigma.fst",
+        1,
+        [fields[index], families[index], value],
     ))
-}
-
-/// `term` with each free variable mapped by `f(index, depth)`, `depth` the
-/// binders entered inside `term`.
-pub(crate) fn map_bound(
-    term: &Term,
-    depth: u32,
-    f: &dyn Fn(u32, u32) -> Result<Term>,
-) -> Result<Term> {
-    Ok(match term {
-        Term::Bound { index } if *index >= depth => f(*index, depth)?,
-        Term::App { r#fn, arg } => app(map_bound(r#fn, depth, f)?, map_bound(arg, depth, f)?),
-        Term::Lam { domain, body } => {
-            lam(map_bound(domain, depth, f)?, map_bound(body, depth + 1, f)?)
-        }
-        Term::Pi { domain, body } => {
-            pi(map_bound(domain, depth, f)?, map_bound(body, depth + 1, f)?)
-        }
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Term::LetE {
-            r#type: Box::new(map_bound(r#type, depth, f)?),
-            value: Box::new(map_bound(value, depth, f)?),
-            body: Box::new(map_bound(body, depth + 1, f)?),
-        },
-        _ => term.clone(),
-    })
 }
 
 /// `term` with the variable `j` binders out replaced by `value`, written
 /// outside the term, and the variables beyond it moved one binder in.
-fn instantiate_at(j: u32, value: &Term, term: &Term) -> Result<Term> {
-    map_bound(term, 0, &|i, d| {
-        Ok(match (i - d).cmp(&j) {
-            std::cmp::Ordering::Less => Term::Bound { index: i },
-            std::cmp::Ordering::Equal => shift(value, d + j, 0)?,
-            std::cmp::Ordering::Greater => Term::Bound { index: i - 1 },
-        })
+pub(crate) fn instantiate_at(st: &mut Store, j: u32, value: Tm, term: Tm) -> Tm {
+    map_free(st, term, 0, &mut |st, i, d| match i.cmp(&j) {
+        Ordering::Less => mk::bound(st, i + d),
+        Ordering::Equal => shift(st, value, d + j),
+        Ordering::Greater => mk::bound(st, i + d - 1),
     })
 }
 
@@ -291,160 +144,152 @@ fn instantiate_at(j: u32, value: &Term, term: &Term) -> Result<Term> {
 // mention no earlier field and are all in `Type` is the one
 // `product_type` builds.
 
-/// The fields after the first, with the first's binder replaced by
-/// `value`: the `j`th of them is under `j + 1` binders.
-fn telescope_rest(rest: &[(Term, u32)], value: &Term) -> Result<Vec<(Term, u32)>> {
-    rest.iter()
-        .enumerate()
-        .map(|(j, (t, u))| Ok((instantiate_at(j as u32, value, t)?, *u)))
-        .collect()
+pub fn telescope_type(st: &mut Store, fields: &[(Tm, u32)], tail: Tm) -> Tm {
+    let Some((&(first, u), rest)) = fields.split_first() else {
+        return tail;
+    };
+    let family = telescope_family(st, first, rest, tail);
+    pair(st, "PSigma", u, [first, family])
 }
 
-pub fn telescope_type(fields: &[(Term, u32)], tail: &Term) -> Result<Term> {
-    let Some(((first, u), rest)) = fields.split_first() else {
-        return Ok(tail.clone());
-    };
-    Ok(apps(
-        c("PSigma", &[*u, 1]),
-        [
-            first.clone(),
-            lam(first.clone(), telescope_type(rest, &shift(tail, 1, 0)?)?),
-        ],
-    ))
+/// `fun x: first => product of rest`.
+fn telescope_family(st: &mut Store, first: Tm, rest: &[(Tm, u32)], tail: Tm) -> Tm {
+    let tail = shift(st, tail, 1);
+    let body = telescope_type(st, rest, tail);
+    mk::lam(st, first, body)
 }
 
 pub fn telescope_value(
-    fields: &[(Term, u32)],
-    tail_type: &Term,
-    values: &[Term],
-    tail: Term,
-) -> Result<Term> {
+    st: &mut Store,
+    fields: &[(Tm, u32)],
+    tail_type: Tm,
+    values: &[Tm],
+    tail: Tm,
+) -> Result<Tm> {
     match (fields.split_first(), values.split_first()) {
         (None, None) => Ok(tail),
-        (Some(((first, u), rest)), Some((value, values))) => {
-            let family = lam(
-                first.clone(),
-                telescope_type(rest, &shift(tail_type, 1, 0)?)?,
-            );
-            let more = telescope_value(&telescope_rest(rest, value)?, tail_type, values, tail)?;
-            Ok(apps(
-                c("PSigma.mk", &[*u, 1]),
-                [first.clone(), family, value.clone(), more],
-            ))
+        (Some((&(first, u), rest)), Some((&value, values))) => {
+            let family = telescope_family(st, first, rest, tail_type);
+            // the fields after the first, with the first's binder replaced
+            // by `value`: the `j`th of them is under `j + 1` binders
+            let rest: Vec<_> = rest
+                .iter()
+                .enumerate()
+                .map(|(j, &(t, u))| (instantiate_at(st, j as u32, value, t), u))
+                .collect();
+            let more = telescope_value(st, &rest, tail_type, values, tail)?;
+            Ok(pair(st, "PSigma.mk", u, [first, family, value, more]))
         }
         _ => Err("runtime model: wrong constructor field arity".into()),
     }
 }
 
 pub fn telescope_project(
-    fields: &[(Term, u32)],
-    tail: &Term,
-    value: Term,
+    st: &mut Store,
+    fields: &[(Tm, u32)],
+    tail: Tm,
+    value: Tm,
     index: usize,
-) -> Result<Term> {
+) -> Result<Tm> {
     // A later field's projection names the value at each step before it,
     // and each step's types name the earlier steps' first projections: a
     // value that is itself a projection would be copied into the term
     // that many times over, so a large one is bound once by a `let`.
-    if index > 0 && !matches!(value, Term::Bound { .. } | Term::Constant { .. }) {
-        let fields_in = fields
+    if index > 0 && !matches!(st.tm_view(value), View::Bound { .. } | View::Const { .. }) {
+        let fields_in: Vec<_> = fields
             .iter()
             .enumerate()
-            .map(|(j, (t, u))| Ok((shift(t, 1, j as u32)?, *u)))
-            .collect::<Result<Vec<_>>>()?;
-        let tail_in = shift(tail, 1, fields.len() as u32)?;
-        let body = telescope_project(&fields_in, &tail_in, Term::Bound { index: 0 }, index)?;
-        return Ok(Term::LetE {
-            r#type: Box::new(telescope_type(fields, tail)?),
-            value: Box::new(value),
-            body: Box::new(body),
-        });
+            .map(|(j, &(t, u))| (shift_at(st, t, 1, j as u32), u))
+            .collect();
+        let tail_in = shift(st, tail, 1);
+        let bound = mk::bound(st, 0);
+        let body = telescope_project(st, &fields_in, tail_in, bound, index)?;
+        let ty = telescope_type(st, fields, tail);
+        return Ok(mk::let_e(st, ty, value, body));
     }
-    let Some(((first, u), rest)) = fields.split_first() else {
+    let Some((&(first, u), rest)) = fields.split_first() else {
         return Err("runtime model: unknown field".into());
     };
-    let family = lam(first.clone(), telescope_type(rest, &shift(tail, 1, 0)?)?);
-    let args = |v: Term| [first.clone(), family.clone(), v];
-    let fst = apps(c("PSigma.fst", &[*u, 1]), args(value.clone()));
+    let family = telescope_family(st, first, rest, tail);
+    let fst = pair(st, "PSigma.fst", u, [first, family, value]);
     if index == 0 {
         return Ok(fst);
     }
     // The first projection, which the later fields' types name, bound
     // once: the later fields' types are under its binder already.
-    let snd = apps(c("PSigma.snd", &[*u, 1]), args(value));
-    let body = telescope_project(rest, &shift(tail, 1, 0)?, shift(&snd, 1, 0)?, index - 1)?;
-    Ok(Term::LetE {
-        r#type: Box::new(first.clone()),
-        value: Box::new(fst),
-        body: Box::new(body),
-    })
+    let snd = pair(st, "PSigma.snd", u, [first, family, value]);
+    let (tail, snd) = (shift(st, tail, 1), shift(st, snd, 1));
+    let body = telescope_project(st, rest, tail, snd, index - 1)?;
+    Ok(mk::let_e(st, first, fst, body))
 }
 
-fn enum_family(first: &Term, rest: &Term) -> Result<Term> {
-    Ok(lam(
-        c("Bool", &[]),
-        apps(
-            c("Bool.rec", &[2]),
-            [
-                lam(c("Bool", &[]), Term::Sort { level: 1 }),
-                shift(first, 1, 0)?,
-                shift(rest, 1, 0)?,
-                Term::Bound { index: 0 },
-            ],
-        ),
-    ))
+fn enum_family(st: &mut Store, first: Tm, rest: Tm) -> Tm {
+    let bool = mk::c(st, "Bool", &[]);
+    let level = mk::sort(st, 1);
+    let motive = mk::lam(st, bool, level);
+    let (first, rest) = (shift(st, first, 1), shift(st, rest, 1));
+    let (rec, tag) = (mk::c(st, "Bool.rec", &[2]), mk::bound(st, 0));
+    let body = mk::apps(st, rec, [motive, first, rest, tag]);
+    mk::lam(st, bool, body)
 }
-pub fn enum_payload_type(variants: &[Vec<Term>]) -> Result<Term> {
-    let mut rest = apps(
-        c("PSigma", &[0, 1]),
-        [c("False", &[]), lam(c("False", &[]), c("PUnit", &[1]))],
-    );
+
+/// `False` and `fun _: False => PUnit`: the pair no variant is left in.
+fn no_variant(st: &mut Store) -> [Tm; 2] {
+    let (no, unit) = (mk::c(st, "False", &[]), mk::c(st, "PUnit", &[1]));
+    [no, mk::lam(st, no, unit)]
+}
+
+pub fn enum_payload_type(st: &mut Store, variants: &[Vec<Tm>]) -> Tm {
+    let none = no_variant(st);
+    let mut rest = pair(st, "PSigma", 0, none);
+    let (bool, unit) = (mk::c(st, "Bool", &[]), mk::c(st, "PUnit", &[1]));
     for fields in variants.iter().rev() {
-        let first = product_type(fields, c("PUnit", &[1]))?;
-        rest = apps(
-            c("PSigma", &[1, 1]),
-            [c("Bool", &[]), enum_family(&first, &rest)?],
-        );
+        let first = product_type(st, fields, unit);
+        let family = enum_family(st, first, rest);
+        rest = pair(st, "PSigma", 1, [bool, family]);
     }
-    Ok(rest)
+    rest
 }
-pub fn enum_payload_value(variants: &[Vec<Term>], index: usize, values: &[Term]) -> Result<Term> {
+
+pub fn enum_payload_value(
+    st: &mut Store,
+    variants: &[Vec<Tm>],
+    index: usize,
+    values: &[Tm],
+) -> Result<Tm> {
     let (fields, rest) = variants
         .split_first()
         .ok_or("enum model: unknown variant")?;
-    let first = product_type(fields, c("PUnit", &[1]))?;
-    let family = enum_family(&first, &enum_payload_type(rest)?)?;
-    let value = if index == 0 {
-        product_value(fields, c("PUnit", &[1]), values, c("PUnit.unit", &[1]))?
+    let unit = mk::c(st, "PUnit", &[1]);
+    let first = product_type(st, fields, unit);
+    let others = enum_payload_type(st, rest);
+    let family = enum_family(st, first, others);
+    let (tag, value) = if index == 0 {
+        let end = mk::c(st, "PUnit.unit", &[1]);
+        ("Bool.false", product_value(st, fields, unit, values, end)?)
     } else {
-        enum_payload_value(rest, index - 1, values)?
+        (
+            "Bool.true",
+            enum_payload_value(st, rest, index - 1, values)?,
+        )
     };
-    Ok(apps(
-        c("PSigma.mk", &[1, 1]),
-        [
-            c("Bool", &[]),
-            family,
-            c(
-                if index == 0 {
-                    "Bool.false"
-                } else {
-                    "Bool.true"
-                },
-                &[],
-            ),
-            value,
-        ],
-    ))
+    let (bool, tag) = (mk::c(st, "Bool", &[]), mk::c(st, tag, &[]));
+    Ok(pair(st, "PSigma.mk", 1, [bool, family, tag, value]))
 }
+
 /// The arm applied to the components of `payload`, a value of the product
 /// of `fields`.
-fn apply_fields(fields: &[Term], arm: Term, payload: &Term) -> Result<Term> {
+fn apply_fields(st: &mut Store, fields: &[Tm], arm: Tm, payload: Tm) -> Result<Tm> {
+    let unit = mk::c(st, "PUnit", &[1]);
+    let families = families(st, fields, unit);
     let mut out = arm;
     for i in 0..fields.len() {
-        out = app(out, project(fields, &c("PUnit", &[1]), payload.clone(), i)?);
+        let part = project_at(st, fields, &families, payload, i)?;
+        out = mk::app(st, out, part);
     }
     Ok(out)
 }
+
 /// Case analysis of the enum payload `value` into `family`, a function of
 /// the payloads to types of `Sort level` (`EnumModel.cases`): each arm, in
 /// variant order, is a function of its variant's components to `family`
@@ -453,98 +298,67 @@ fn apply_fields(fields: &[Term], arm: Term, payload: &Term) -> Result<Term> {
 /// `b ↦ (p : family_b) → family ⟨b, p⟩`; an arm's type agrees with its
 /// case's by the eta rules of pairs and of the unit.
 pub fn enum_cases(
-    variants: &[Vec<Term>],
-    family: &Term,
+    st: &mut Store,
+    variants: &[Vec<Tm>],
+    family: Tm,
     level: u32,
-    arms: &[Term],
-    value: Term,
-) -> Result<Term> {
+    arms: &[Tm],
+    value: Tm,
+) -> Result<Tm> {
     match (variants.split_first(), arms.split_first()) {
-        (None, None) => Ok(apps(
-            c("False.elim", &[level]),
-            [
-                app(family.clone(), value.clone()),
-                apps(
-                    c("PSigma.fst", &[0, 1]),
-                    [
-                        c("False", &[]),
-                        lam(c("False", &[]), c("PUnit", &[1])),
-                        value,
-                    ],
-                ),
-            ],
-        )),
-        (Some((fields, rest)), Some((arm, arms))) => {
-            let first = product_type(fields, c("PUnit", &[1]))?;
-            let rest_ty = enum_payload_type(rest)?;
-            let tags = enum_family(&first, &rest_ty)?;
-            let fst = apps(
-                c("PSigma.fst", &[1, 1]),
-                [c("Bool", &[]), tags.clone(), value.clone()],
-            );
-            let snd = apps(
-                c("PSigma.snd", &[1, 1]),
-                [c("Bool", &[]), tags.clone(), value],
-            );
-            // `⟨b, p⟩` under `k` more binders
-            let pair = |b: Term, p: Term, k: u32| -> Result<Term> {
-                Ok(apps(
-                    c("PSigma.mk", &[1, 1]),
-                    [c("Bool", &[]), shift(&tags, k, 0)?, b, p],
-                ))
+        (None, None) => {
+            let [no, none] = no_variant(st);
+            let at = mk::app(st, family, value);
+            let absurd = pair(st, "PSigma.fst", 0, [no, none, value]);
+            let elim = mk::c(st, "False.elim", &[level]);
+            Ok(mk::apps(st, elim, [at, absurd]))
+        }
+        (Some((fields, rest)), Some((&arm, arms))) => {
+            let unit = mk::c(st, "PUnit", &[1]);
+            let bool = mk::c(st, "Bool", &[]);
+            let first = product_type(st, fields, unit);
+            let rest_ty = enum_payload_type(st, rest);
+            let tags = enum_family(st, first, rest_ty);
+            let fst = pair(st, "PSigma.fst", 1, [bool, tags, value]);
+            let snd = pair(st, "PSigma.snd", 1, [bool, tags, value]);
+            let (near, far) = (mk::bound(st, 0), mk::bound(st, 1));
+            // `family ⟨b, p⟩` under `k` more binders
+            let at_pair = |st: &mut Store, b: Tm, p: Tm, k: u32| {
+                let tags = shift(st, tags, k);
+                let made = pair(st, "PSigma.mk", 1, [bool, tags, b, p]);
+                let family = shift(st, family, k);
+                mk::app(st, family, made)
             };
-            let motive = lam(
-                c("Bool", &[]),
-                pi(
-                    app(shift(&tags, 1, 0)?, Term::Bound { index: 0 }),
-                    app(
-                        shift(family, 2, 0)?,
-                        pair(Term::Bound { index: 1 }, Term::Bound { index: 0 }, 2)?,
-                    ),
-                ),
-            );
+            let motive = {
+                let to = at_pair(st, far, near, 2);
+                let tags = shift(st, tags, 1);
+                let payload = mk::app(st, tags, near);
+                let body = mk::pi(st, payload, to);
+                mk::lam(st, bool, body)
+            };
             // Under the arm's binder the payload types, which may name
             // outer binders, are shifted with everything else.
-            let under = |ts: &[Term]| {
-                ts.iter()
-                    .map(|t| shift(t, 1, 0))
-                    .collect::<Result<Vec<_>>>()
+            let under = |st: &mut Store, ts: &[Tm]| -> Vec<Tm> {
+                ts.iter().map(|t| shift(st, *t, 1)).collect()
             };
-            let on_first = lam(
-                first,
-                apply_fields(
-                    &under(fields)?,
-                    shift(arm, 1, 0)?,
-                    &Term::Bound { index: 0 },
-                )?,
-            );
-            let arms = arms
-                .iter()
-                .map(|a| shift(a, 1, 0))
-                .collect::<Result<Vec<_>>>()?;
+            let on_first = {
+                let (fields, arm) = (under(st, fields), shift(st, arm, 1));
+                let body = apply_fields(st, &fields, arm, near)?;
+                mk::lam(st, first, body)
+            };
+            let arms = under(st, arms);
             // the rest at `fun w => family ⟨true, w⟩`
-            let rest_family = lam(
-                rest_ty.clone(),
-                app(
-                    shift(family, 1, 0)?,
-                    pair(c("Bool.true", &[]), Term::Bound { index: 0 }, 1)?,
-                ),
-            );
-            let rest = rest.iter().map(|v| under(v)).collect::<Result<Vec<_>>>()?;
-            let on_rest = lam(
-                rest_ty,
-                enum_cases(
-                    &rest,
-                    &shift(&rest_family, 1, 0)?,
-                    level,
-                    &arms,
-                    Term::Bound { index: 0 },
-                )?,
-            );
-            Ok(apps(
-                c("Bool.rec", &[level]),
-                [motive, on_first, on_rest, fst, snd],
-            ))
+            let rest_family = {
+                let yes = mk::c(st, "Bool.true", &[]);
+                let body = at_pair(st, yes, near, 1);
+                mk::lam(st, rest_ty, body)
+            };
+            let rest: Vec<_> = rest.iter().map(|v| under(st, v)).collect();
+            let rest_family = shift(st, rest_family, 1);
+            let on_rest = enum_cases(st, &rest, rest_family, level, &arms, near)?;
+            let on_rest = mk::lam(st, rest_ty, on_rest);
+            let rec = mk::c(st, "Bool.rec", &[level]);
+            Ok(mk::apps(st, rec, [motive, on_first, on_rest, fst, snd]))
         }
         _ => Err("enum cases: the arms and the variants differ in number".into()),
     }
@@ -561,6 +375,20 @@ pub(crate) fn integer_domain(width: u32, signed: bool) -> Result<&'static str> {
 
 /// The scalar snapshot preserves the mathematical value and checked range.
 pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
+    let c = |name: &str, levels: &[u32]| Term::Constant {
+        name: name.into(),
+        levels: levels.into(),
+    };
+    let apps = |f: Term, args: Vec<Term>| {
+        args.into_iter().fold(f, |f, a| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        })
+    };
+    let lam = |domain: Term, body: Term| Term::Lam {
+        domain: Box::new(domain),
+        body: Box::new(body),
+    };
     let domain = c(integer_domain(width, signed)?, &[]);
     let parameter = Term::Bound { index: 0 };
     let magnitude = if signed {
@@ -569,7 +397,7 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
         let identity = lam(c("Nat", &[]), parameter.clone());
         apps(
             c("Int.rec", &[1]),
-            [
+            vec![
                 lam(domain.clone(), c("Nat", &[])),
                 identity.clone(),
                 identity,
@@ -582,7 +410,7 @@ pub fn integer_snapshot(width: u32, signed: bool) -> Result<(Term, Term)> {
     let max = Term::Nat {
         value: (u128::MAX >> (128 - (width - u32::from(signed)))).to_string(),
     };
-    let range = lam(domain.clone(), apps(c("Nat.le", &[]), [magnitude, max]));
+    let range = lam(domain.clone(), apps(c("Nat.le", &[]), vec![magnitude, max]));
     Ok((domain, range))
 }
 
@@ -592,25 +420,36 @@ mod tests {
     use crate::proof_kernel::CheckedLogicEnv;
     #[test]
     fn declaration_names_and_phantom_models_are_not_definitional_equalities() {
+        let st = &mut Store::new();
         let mut env = CheckedLogicEnv::new(vec![]).unwrap();
+        let (nat, bool) = (mk::c(st, "Nat", &[]), mk::c(st, "Bool", &[]));
         let origin = ModelOrigin {
             name: "Pair".into(),
-            arguments: vec![c("Nat", &[])],
+            arguments: vec![nat],
         };
-        let (a, value) = marker(&origin).unwrap();
-        env.check(value.clone(), a).unwrap();
+        let (a, value) = marker(st, &origin);
+        let mut check = |st: &mut Store, ty: Tm| {
+            env.with_store(st, |env| {
+                let (value, ty) = (
+                    env.take_here(|_| Ok(value.0))?,
+                    env.take_here(|_| Ok(ty.0))?,
+                );
+                env.check_ids_here(value, ty)
+            })
+        };
+        check(st, a).unwrap();
         for other in [
             ModelOrigin {
                 name: "Other".into(),
                 ..origin.clone()
             },
             ModelOrigin {
-                arguments: vec![c("Bool", &[])],
+                arguments: vec![bool],
                 ..origin
             },
         ] {
-            let (b, _) = marker(&other).unwrap();
-            assert!(env.check(value.clone(), b).is_err());
+            let (b, _) = marker(st, &other);
+            assert!(check(st, b).is_err());
         }
     }
 }
