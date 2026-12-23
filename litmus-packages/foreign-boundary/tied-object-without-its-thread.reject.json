@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/job.h": "struct job;\nvoid job_run(struct job *j);\nvoid job_cancel(const struct job *j);\n",
+    "app/src/job.h": "struct job;\nvoid job_run(const struct job *j);\nvoid job_cancel(const struct job *j);\n",
     "app/src/lib.prvb": "use std::thread::ThreadId;\n\nimport c \"job.h\" {\n    pub struct job;\n    trusted \"sets an atomic flag of the library, which job_run reads\"\n    fn job_cancel<t: ThreadId>(j: &job);\n}\n"
   },
   "unparsed": {

@@ -1,0 +1,16 @@
+{
+  "question": "Is it rejected that a `Ref` is made to a `Here`?",
+  "spec": [
+    "types.class.send"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Ref;\nuse std::thread::{Here, ThreadId};\n\n#[derive(!Discard)]\npub struct Kept<k: Lifetime, t: ThreadId> { to: Ref<k, Here<t>> }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Here<t>` is not `Send`, and `T` of `Ref` is not marked `?Send`"
+  }
+}

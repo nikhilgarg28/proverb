@@ -1,16 +1,16 @@
 {
-  "question": "Is a `Here` rejected for a type parameter that is not marked `?Move`?",
+  "question": "Is a `Here` rejected for a type parameter that is not marked `?Send`?",
   "spec": [
-    "types.class.move"
+    "types.class.send"
   ],
   "rfc": "0115",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nfn put_back<T: ?Discard>(x: &mut T) { let mine = x; x = mine; }\n\npub fn relay<t: ThreadId>(h: &mut Here<t>) { put_back(&mut h) }\n"
+    "app/src/lib.prvb": "use std::thread::{Here, ThreadId};\n\nfn hold<T: ?Discard>(x: &T) { }\n\npub fn relay<t: ThreadId>(h: &Here<t>) { hold(&h) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`T` is not marked `?Move`"
+    "contains": "`Here<t>` is not `Send`, and `T` is not marked `?Send`"
   }
 }

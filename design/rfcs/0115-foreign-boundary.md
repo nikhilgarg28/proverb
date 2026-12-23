@@ -536,29 +536,26 @@ The `Editor` itself may be moved, stored and read anywhere. Only what touches th
 is held to the thread. `main` and each exported function can borrow the `Here` of the
 thread that runs them, and nothing else makes one.
 
-**A `Here` never leaves its thread.** It is only ever lent, and generic code has to say
-that it can cope with such a value. For this there is one class, `Move`
-(`types.class.move`), that works like `Discard`: every type parameter has it unless it is
-marked, as in `T: ?Move`, and of all types only `Here<t>`, `Alive<k>` and what contains
-one lack it. So a pool of threads is declared without a word about threads:
+**A `Here` never leaves its thread.** It is only ever lent, with `&`, so no value can
+carry it. What is left is generic code that hands a loan of anything to other threads:
 
 ```proverb
 import c "pool.h" {
     trusted "calls work with ctx and each number below n, on several threads at once, and returns when all are done"
     fn pool_run<C: ?Discard>(n: u32, ctx: &C, work: extern fn(&C, u32));
 }
+
+pool_run(4, &editor, count)        // the workers carry the window, and cannot draw it
+pool_run(4, &here, draw)           // error: `Here<t>` is not `Send`
 ```
 
-`C` can be anything but a `Here`, or a closure that has borrowed one. If it holds a
-window, the workers can carry it and cannot draw it. The mark is written mostly in the
-standard library: on `Ref`, `Ptr`, the trait `Lend`, and the associated types that say
-which permissions a closure needs.
-
-One way is left. `Ref<k, Here<t>>` is an ordinary value that may go anywhere, and is
-of use to whoever also has `&Alive<k>`. So a function that hands a permission it was lent
-to code on other threads borrows `&mut Here<t>` (`foreign.thread.other`). Whoever has
-that knows that nobody has a loan of the `Here`, through a `Ref` or otherwise. Only pools
-whose jobs use what their caller has lent for some `k` need this.
+So there is a class `Send` after all (`types.class.send`). It asks what Rust's asks, whether
+another thread may use this, and gets the answer no for one type only, the right itself.
+A window, a pointer and a counted reference are `Send`, since whoever wants to touch what
+is behind them has to have the right as well. Every type parameter is `Send` unless it is
+marked `?Send`, as `Sized` works in Rust, so ordinary code never writes it. The mark is
+needed where a trait names the permissions that its implementations ask for, as
+`type Needs` of an iterator does. That is about 15 places in the standard library.
 
 **A foreign object is tied to its thread unless its declaration says otherwise.** For
 `struct window;` the compiler adds the parameter `t`, and `&Here<t>` to each function
@@ -594,8 +591,7 @@ What this costs: a type that holds something tied to a thread shows it, as `Edit
 does, and so does every function between the thread's entry and the call that needs it.
 A call that has no argument with `t` in its type writes it, as `window_open<t>()` does,
 or passes the right, as `window_open() # (&here)` does (`fn.contract.determined`). Code
-that touches no such object sees none of this. It needs no bound such as `F: Send`
-either, in a generic function, in a trait value or on a callback.
+that touches no such object sees none of this.
 
 A generated interface passes on what the types say. Rust gets a type that is not `Send`
 where a `ThreadId` is among the parameters and one that is `Send` and `Sync` elsewhere.
@@ -630,11 +626,10 @@ RFC adds. An imported function:
   stays live and unchanged while it is in use;
 - may run on any thread unless it borrows a `Here`, and at the same time as other calls,
   unless one of them has something with `&mut` that the other has too;
-- borrows `&mut Here<t>` if it hands a permission that it is lent, other than a root, to
-  Proverb code on other threads;
-- returns, on the thread that called it, or ends the program and borrows `&Abort`. It does not unwind into
-  Proverb code, and no `longjmp` skips a Proverb function. Nor does Proverb
-  unwind into foreign code.
+- lends Proverb code on another thread no `Here` but that of the thread;
+- returns, on the thread that called it, or ends the program and borrows `&Abort`. It
+  does not unwind into Proverb code, and no `longjmp` skips a Proverb function. Nor does
+  Proverb unwind into foreign code.
 
 What the function leaves running when it returns, such as a thread or a signal
 handler, is bound by the same list. So is code that no declaration names, such as the
@@ -804,9 +799,9 @@ functions with variable arguments.
 | `foreign.roots` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/exported-index.reject.json`, `litmus-packages/foreign-boundary/exported-thread-that-nothing-names.reject.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json` |
 | `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json` |
 | `foreign.thread` | `litmus-packages/foreign-boundary/library-state.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/library-state-shared.reject.json` |
-| `foreign.thread.here` | `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/here-in-a-field.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
-| `types.class.move` | `litmus-packages/foreign-boundary/here-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/here-as-a-context.reject.json`, `litmus-packages/foreign-boundary/here-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/here-in-a-field.reject.json`, `litmus-packages/foreign-boundary/here-moved.reject.json`, `litmus-packages/foreign-boundary/here-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/marked-value-moved.reject.json` |
-| `foreign.thread.other` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/loan-used-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/here-as-a-context.reject.json`, `litmus-packages/foreign-boundary/pool-while-here-is-lent.reject.json`, `litmus-packages/foreign-boundary/pool-with-a-shared-here.reject.json`, `litmus-packages/foreign-boundary/window-used-by-workers.reject.json` |
+| `foreign.thread.here` | `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/here-lent-to-be-changed.reject.json`, `litmus-packages/foreign-boundary/here-taken.reject.json`, `litmus-packages/foreign-boundary/two-threads-at-once.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
+| `types.class.send` | `litmus-packages/foreign-boundary/here-to-marked-code.accept.json`, `litmus-packages/foreign-boundary/permission-of-a-job.accept.json`, `litmus-packages/foreign-boundary/here-as-a-context.reject.json`, `litmus-packages/foreign-boundary/here-behind-a-ref.reject.json`, `litmus-packages/foreign-boundary/here-behind-an-associated-type.reject.json`, `litmus-packages/foreign-boundary/here-to-generic-code.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json` |
+| `foreign.thread.other` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/loan-used-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/here-as-a-context.reject.json`, `litmus-packages/foreign-boundary/marked-parameter-to-a-pool.reject.json`, `litmus-packages/foreign-boundary/window-used-by-workers.reject.json` |
 | `foreign.thread.object` | `litmus-packages/foreign-boundary/function-with-its-own-rules.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/own-of-plain-data.accept.json`, `litmus-packages/foreign-boundary/posted-to-its-thread.accept.json`, `litmus-packages/foreign-boundary/struct-that-names-a-tied-object.accept.json`, `litmus-packages/foreign-boundary/window-carried-by-workers.accept.json`, `litmus-packages/foreign-boundary/window-on-its-thread.accept.json`, `litmus-packages/foreign-boundary/any-thread-claimed-for-a-proverb-type.reject.json`, `litmus-packages/foreign-boundary/own-of-plain-data-without-a-claim.reject.json`, `litmus-packages/foreign-boundary/tied-object-without-its-thread.reject.json`, `litmus-packages/foreign-boundary/window-on-another-thread.reject.json`, `litmus-packages/foreign-boundary/window-without-its-thread.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
 | `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
@@ -825,12 +820,14 @@ reject no program, since the compiler cannot see a promise broken in C.
 The rules these amend are listed at the end of
 [the proposed chapter](../../spec/115-proposed-foreign-boundary.md) with their new
 words: `mod.use.c`, `mod.use.reserved`, `text.lit.bare`, `syntax.lex.names`, `syntax.item`,
-`syntax.type`, `trust.abi`, `trust.base`, `types.param.type`,
-`types.logical.snapshot`, `types.logical.model.structural`, `trust.import.check`, `trust.import.struct`,
+`syntax.type`, `mod.std.builtin`, `mod.prelude`, `trust.abi`, `trust.base`,
+`types.param.type`, `types.logical.snapshot`, `types.logical.model.structural`, `trust.import.check`, `trust.import.struct`,
 `trust.import.all-trusted`, `trust.abi.definition`, `trust.abi.values`,
 `trust.abi.type`, `trust.abi.checks`, `trust.abi.callback`, `trust.abi.foreign`,
-`fn.pointer.from`, `fn.pointer.extern`, `core.check.fn-address`, `erase.phantom`, `fn.entry.roots`, `pkg.native.providers`
-and `core.check.foreign`. They keep their text until the owner decides.
+`fn.pointer.from`, `fn.pointer.extern`, `gen.any.type`, `gen.any.class`,
+`gen.any.construct`, `core.any.type`, `core.any.construct`, `core.check.generic`,
+`core.check.fn-address`, `erase.phantom`, `fn.entry.roots`, `test.permissions`,
+`mach.model`, `static.mut.globals`, `pkg.native.providers` and `core.check.foreign`. They keep their text until the owner decides.
 
 ## Decided examples this changes
 
@@ -850,14 +847,14 @@ They stay as they are until the owner decides.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `Own<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. `Here<t>` and `ThreadId` in `std::thread`. |
+| Types and interfaces | `Own<T>` and `CStr` in `std::ffi`. Imported structs may have logical fields and parameters and are unsized. `extern fn` pointer types may list borrowed rights. `Here<t>` and `ThreadId` in `std::thread`, and a class `Send` that every type but `Here<t>` has. |
 | Contracts, logic and proofs | Contracts on imports speak of a foreign object's logical fields as of any value's. No new form of proof. |
 | Ownership and permissions | Loans across the boundary are ordinary loans. `Own` is linear. No permission crosses except borrowed roots and, to a callback, what the import borrows. |
 | Erasure and runtime behavior | Logical fields and rights erase. `Option` and `Result` are converted at a crossing call. Nothing is checked at run time. |
 | Modules, compilation and caching | `use` no longer takes a header. A provider's output is cached by the block, the foreign compiler and its inputs (`pkg.build-task.inputs`), so an edit elsewhere builds no foreign code. |
 | C interoperability | This RFC. |
 | Diagnostics | The old spelling of a C block, and a block without a language, are P0017 with a fix-it. A type that cannot cross is reported at the parameter, with the form that can. |
-| Threads | `Here<t>` is the way that `spec/12-deferred.md` asks for to keep a type on its thread. The threads design builds on it: starting a thread that borrows for some `k` takes `&mut Here<t>`, as `foreign.thread.other` says for a library. Nothing here lets Proverb start one. A fiber that may go on on another thread is lent no `Here`. |
+| Threads | `Here<t>` is the way that `spec/12-deferred.md` asks for to keep a type on its thread. The threads design builds on it: a function that starts one takes what is `Send`, and lends the new thread a `Here` of its own. Nothing here lets Proverb start one. A fiber that may go on on another thread is lent no `Here`. |
 | Trust model and Lean model | Two trusted types are added, `Own` and `Here`, and claims that a foreign object is tied to no thread. `assumed.foreign-callers` states the five promises, and `assumed.c-contracts` the frame. Core's check of a foreign entry admits the new forms. |
 
 RFC 0090 lets C give and take whole blocks of raw memory, with the allocator
@@ -919,15 +916,16 @@ token that a function must have to touch Python's objects, and `Send` borrowed a
 to keep the token off other threads, which its documentation calls unsound together with
 a crate that wraps types to be `Send`. The owner chose `Here` (2026-12-23, 19:18Z).
 
-**`Here` without the class `Move`.** The first version of these rules had a rule for
-`Here` alone, that it is not moved and not lent with `&mut` to generic code. Then nothing
-says of a generic function whether a loan of a `Here` may be inside what it is given. So
-each function that hands work to other threads has to borrow `&mut Here<t>`, a parallel
-sort too, and so do all its callers, and none of them can be used while a window is lent.
-A review also found two ways round the rule, through an associated type and through a
-borrowed result. `Move` is one default bound that ordinary code never writes. It could
-later replace the list of places where the type of a foreign object may stand
-(`foreign.object.foreign`), since such an object is not moved either.
+**`Here` without a class.** The first version of these rules had none. Then nothing says
+of a generic function whether a loan of a `Here` may be inside what it is given. So each
+function that hands work to other threads has to borrow `&mut Here<t>`, a parallel sort
+too, and so do all its callers, and none of them can be used while a window is lent. A
+review also found ways round it, through an associated type and through a borrowed result.
+
+**`Here` with `&mut`, or by value.** Neither has a use that a permission declared for the
+purpose does not serve better, and each lets code move the right out of its place and
+pass it on. An earlier version allowed `&mut` and had a class of types that can be moved.
+It forbade much more, such as returning an `Alive<k>`.
 
 **Let the author write everything about threads.** Without the added `t`, a binding
 whose author did not think of threads would claim of each object that it can be used
@@ -968,19 +966,22 @@ foreign function does, or lists what a program trusts.
 
 ## Unresolved questions
 
-I1 to I12 are in [the issue](../../issues/foreign-boundary.md) with the answers. None
-waits for the owner.
+I1 to I13 are in [the issue](../../issues/foreign-boundary.md). The owner has answered all
+but I13, the class `Send`. The text follows the recommendation there.
 
 **What has been run.** No compiler reads this syntax. The accepted examples were
-checked on `main` (`d4ebe1587`) with foreign code replaced by ordinary functions
-and types of the same signatures and `extern` removed. All pass but three. The
+checked on `main` (`f6fb53b60`) with foreign code replaced by ordinary functions
+and types of the same signatures, `extern` and `?Send` removed, and `Here` as an ordinary
+sealed struct. All pass but four. The
 pointer types that list a root, in `callback-with-a-root` and
-`pointer-type-in-parentheses`, and `CStr`, in `c-string`, have no counterpart there. In
-two others the part that has none was left out: the call that passes a callback with a
-permission, and a result in which two parts mention an earlier one, which the compiler
-does not support yet. That tests the Proverb around the boundary and none of the new
-rules. The packages in the trial used the compiler of pull request 472 with the patch
-of pull request 527.
+`pointer-type-in-parentheses`, and `CStr`, in `c-string`, have no counterpart there. That
+compiler also refuses `callback-with-a-permission`, for a gap of its own: a function with
+two permissions, one of them indexed by a logical struct such as `ThreadId`, gets P0201,
+and passes with a `Nat` as the index. In two examples a part was left out: the call that
+passes a callback with a permission, and a result in which two parts mention an earlier
+one, which the compiler does not support yet. That tests the Proverb around the boundary
+and none of the new rules. The packages in the trial used the compiler of pull request 472
+with the patch of pull request 527.
 
 **What reviews found.** Two reviews in fresh sessions read the chapter for C. The first
 reported 20 findings, 7 of them serious, and the second, on the rules changed in answer
@@ -997,9 +998,18 @@ an object with a second owner, `&mut` results out of something lent with `&`, an
 ways past the thread rule, through a pointer, a sealed permission, a context that holds
 `Globals`, and a `static mut` given back on another thread. A seventh read only the
 answers to these and found 8 gaps in them, 5 serious, such as two objects that share a
-part without being one object. The answers to that one were checked by their author only.
-The rules on threads and on several owners are the newest part of this RFC and the part
-most worth a proof in Lean when it is built.
+part without being one object.
+
+Then `Here<t>` took the place of a class of types that are good for any thread, and two
+more reviews read the new rules on threads. The first reported 18 findings, 4 of them ways
+to use something on two threads at once: a function that returns on another thread than
+it was called on, `&mut Globals`, a borrowed result that carries a loan beyond the call,
+and an associated type that stands for a `Here`. The second read the answers and reported
+12, one of them such a way, the hidden type of a trait value. It tried the permissions of
+the standard library one by one and found no other. The answers to the last review, and
+with them the final form of `types.class.send`, were checked by their author only. The
+rules on threads and on several owners are the newest part of this RFC and the part most
+worth a proof in Lean when it is built.
 
 **What does not fit yet.** Each of these can be added without changing a rule here:
 
@@ -1024,6 +1034,9 @@ most worth a proof in Lean when it is built.
   `Here`. For now such a right is the result of an imported function that asks for it, as
   `PyGILState_Ensure` does.
 - Work that one call starts, that borrows from its caller, and that another call joins.
+- What a library keeps for each thread and overwrites, such as the text that `dlerror`
+  returns. No function can lend it, since the next call on the thread changes it. The
+  binding copies it out, or declares a permission for it.
 - A borrowed result that may be missing, as in `getenv`, since no value of Proverb is
   an optional borrow.
 

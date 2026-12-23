@@ -1,4 +1,4 @@
-# Code that has to run on one thread borrows `Here<t>`, the right to run on thread `t`; there is no class of types such as `Send` or `Sync`, and a foreign object is tied to its thread unless its declaration says otherwise
+# Code that has to run on one thread borrows `Here<t>`, the right to run on thread `t`; the values it works on may travel, and a foreign object is tied to its thread unless its declaration says otherwise
 
 - **Aliases:** —
 - **Date (UTC):** 2026-12-23 19:18Z
