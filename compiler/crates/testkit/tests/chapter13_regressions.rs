@@ -3045,8 +3045,11 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
                  prove!(model!(s) === model!(y));
              }
          }",
-        "fn f<k: Lifetime>(r: Ref<k, u32>) needs(_: &Alive<k>) {
-             using r.lend() as w { prove!(model!(w) === model!(r)); }
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
          }",
         "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
         "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
