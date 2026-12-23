@@ -1,0 +1,17 @@
+{
+  "question": "Does a hole refuse to prove `q || p` from `p || q`, which needs both cases?",
+  "spec": [
+    "logic.hole.ruled-out",
+    "logic.hole.principle"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn swapped(p: Prop, q: Prop, h: @(p || q)) -> @(q || p) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

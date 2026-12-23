@@ -414,24 +414,27 @@ pub fn stale(root: &Path) -> Vec<String> {
 
 /// Where the compiler's table of the prelude and the specification's
 /// (`mod.prelude`) differ: a name each has that the other has not, or has
-/// in another module.
+/// in another module. The rule's second table, whose rows also name an
+/// RFC, lists the names that join the prelude when that RFC's build lands:
+/// the compiler may have them or not.
 pub fn prelude_differs(root: &Path) -> Vec<String> {
     let spec = fs::read_to_string(root.join("spec/16-modules.md")).unwrap_or_default();
     let mut lines = spec.lines().skip_while(|l| l.trim() != "r[mod.prelude]");
     let mut written = std::collections::BTreeSet::new();
-    let mut in_table = false;
+    let mut being_built = std::collections::BTreeSet::new();
     for line in lines.by_ref().skip(1) {
         let line = line.trim();
+        if line.starts_with("r[") {
+            break;
+        }
         if !line.starts_with('|') {
-            if in_table {
-                break;
-            }
             continue;
         }
-        in_table = true;
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let [names, module] = cells.as_slice() else {
-            continue;
+        let (names, module, table) = match cells.as_slice() {
+            [names, module] => (names, module, &mut written),
+            [names, module, _rfc] => (names, module, &mut being_built),
+            _ => continue,
         };
         let Some(module) = module
             .strip_prefix("`std::")
@@ -440,7 +443,7 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
             continue;
         };
         for name in names.split(',').map(|n| n.trim().trim_matches('`')) {
-            written.insert((name.to_string(), module.to_string()));
+            table.insert((name.to_string(), module.to_string()));
         }
     }
     let compiler: std::collections::BTreeSet<(String, String)> = proverb_resolve::names::PRELUDE
@@ -456,7 +459,10 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
             "`mod.prelude` has `{n}` in `std::{m}`, and the compiler's prelude (compiler/crates/resolve/src/names.rs) does not"
         ));
     }
-    for (n, m) in compiler.difference(&written) {
+    for (n, m) in compiler
+        .difference(&written)
+        .filter(|name| !being_built.contains(*name))
+    {
         out.push(format!(
             "the compiler's prelude has `{n}` in `std::{m}`, and `mod.prelude` does not"
         ));
