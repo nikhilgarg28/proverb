@@ -1,0 +1,13 @@
+{
+  "question": "Is a condition written with `decide!` a fact in its branch, and proved from what it says?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.goal"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn known(x: Nat, h: @(decide!(x < 3 || x > 10) === true)) -> @(x < 3 || x > 10) { _ }\nlogic fn part(x: Nat, h: @(decide!(x > 3 && x < 10) === true)) -> @(x < 10) { _ }\nlogic fn otherwise(x: Nat, h: @(decide!(x > 3 && x < 10) === false)) -> @(!(x > 3 && x < 10)) { _ }\nlogic fn implied(x: Nat, h: @(decide!(x < 3 ==> x > 10) === true), k: @(x < 3)) -> @(x > 10) { _ }\nlogic fn asked(x: Nat, h: @(x < 3 ==> x > 10)) -> @(decide!(x < 3 ==> x > 10) === true) { _ }\nfn both(a: bool, b: bool) -> (r: bool) gives(@(r <==> a == b)) { a == b }\nlogic fn either_way(x: Nat) -> @((x < 3 || x > 10) || !(x < 3 || x > 10)) {\n    if decide!(x < 3 || x > 10) { _ } else { _ }\n}\n"
+  }
+}

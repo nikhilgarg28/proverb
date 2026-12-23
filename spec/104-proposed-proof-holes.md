@@ -54,6 +54,7 @@ By the form of the goal alone, `_` proves:
 | `if c { p } else { q }`, for propositions `p` and `q` | `p` where `c` is a fact, and `q` where `!c` is |
 | a `match` on a value whose constructor is known | its arm for that constructor |
 | `C(a, ..) === C(b, ..)`, for one constructor or struct `C` | the equation of each field |
+| `decide!(p) === true`, or `decide!(p) === false` | `p`, or `!p` |
 | `f(a, ..) === f(b, ..)`, for one logic fn, function value or operator `f` | the equation of each argument that differs |
 
 The two goals of an `if` are its parts, so this proves nothing twice. A goal
@@ -129,7 +130,10 @@ their logical form" gains ", up to evaluation". "and a goal that holds in each c
 of a `||` fact, or in each value of a `bool` atom that a fact mentions, each case
 with the facts it decides (a `bool` equation and a `||` goal included)" becomes "and
 a side that `logic.hole.ruled-out` leaves". It gains: "A fact on `bool` is read through `!`:
-`!b === false` is `b === true`. A fact `a === b` is also the fact `b === a`. A
+`!b === false` is `b === true`. What a `bool` decides is a fact as well:
+`decide!(p) === true` is also the fact `p`, and `decide!(p) === false` the fact `!p`.
+A `bool` that an operation on `bool`s gives, such as `a == b`, is read the same way.
+A fact `a === b` is also the fact `b === a`. A
 goal `a === c` holds when `a === b` and `b === c` are facts for some `b`; this takes
 one step and does not chain. A proposition and its negation, both facts, prove any
 goal." "Each case is searched

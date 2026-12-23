@@ -22,6 +22,7 @@ all but H6. H2 changes what existing programs mean.
 | H6 | Accept RFC 0104? | accept; reject | open: after a fresh review, and after RFC 0101, whose steps it needs |
 | H7 | Does `_` prove `f(a) === f(b)` from `a === b`, and `b === a` from `a === b`? | (a) both; (b) neither, and the programmer writes `congr` and `sym`, as now; (c) also `a === c` through a `b` in the facts | (a): both meet H1. The owner was told that with (c) the hole would have to pick `b`, which is not so: see H8 |
 | H8 | `logic.hole.laws` proves `a == c` from facts `a == b` and `b == c`, in one step that does not chain. Does `_` do the same for `===`? | (a) yes, one step; (b) no, and `==` keeps its step; (c) no, and `==` loses its step | (a): the facts give `b`, so it meets H1, and in a trial it cost no measurable time |
+| H9 | Does `_` read a fact `decide!(p) === true` as `p`, and `=== false` as `!p`, and prove such a goal from `p`, or from `!p`? | (a) yes, for each `p` that `decide!` takes; (b) no: as now it does so for a comparison only | (a): it meets H1. With (b), H2 (a) would stop `if decide!(p \|\| q) { _ } else { .. }` from proving its own condition |
 
 ## Said by the owner
 
@@ -66,3 +67,8 @@ the rule and so changes with `range`. It also raised H8.
 H8 (a): the owner was told that the earlier reason against the step was wrong, and
 was asked whether `_` should prove `a === c` "in one step, as it already does for
 `==`". The answer was "Sure".
+
+H9 (a): building the search showed the gap. The owner was shown the `if` on
+`decide!(x < 3 || x > 10)` that would stop working, and was asked "Should `_` read
+`decide!(P) === true` as `P`, and `=== false` as `!P`?", with (a) recommended. The
+answer was "Yep".

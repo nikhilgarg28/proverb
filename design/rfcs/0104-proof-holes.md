@@ -18,10 +18,10 @@ Everything else is a strategy, which the programmer asks for by name
 ([RFC 0101](0101-proof-strategies.md)). One thing that `_` does today fails the
 second condition: proving a goal once in each case of a fact `p || q`, or of a
 fact that is an `if`. `_` stops doing that, and instead uses such a fact where one
-of its sides is ruled out by the other facts. Three steps that meet both
-conditions are new: `f(a) === f(b)` from `a === b`, `b === a` from `a === b`, and
-`a === c` from `a === b` and `b === c`. The RFC also lists the steps that the
-compiler takes and the specification does not mention.
+of its sides is ruled out by the other facts. Four steps that meet both
+conditions are new: `f(a) === f(b)` from `a === b`, `b === a` from `a === b`,
+`a === c` from `a === b` and `b === c`, and `p` from `decide!(p) === true`. The RFC
+also lists the steps that the compiler takes and the specification does not mention.
 
 By RFC 0101 a hole asks for the strategy `check`, so this RFC says what `check`
 does.
@@ -46,6 +46,7 @@ accept this RFC.
 | H5 | What becomes of steps the specification does not mention | They get rules |
 | H7 | Whether `_` proves `f(a) === f(b)` from `a === b`, and reads an equation both ways | Yes |
 | H8 | Whether `_` proves `a === c` from `a === b` and `b === c`, as it does for `==` | Yes, in one step that does not chain |
+| H9 | Whether `_` reads `decide!(p) === true` as `p`, and `decide!(p) === false` as `!p` | Yes, as facts and as goals |
 
 ## Motivation
 
@@ -86,6 +87,7 @@ logic fn small(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) {
 | Reading `a === b` as `b === a` | Yes | Yes |
 | `f(a) === f(b)` from `a === b` | Yes: the goal has `f` in it | Yes: one equation for each argument |
 | `a === c` from `a === b` and `b === c` | Yes: the facts have `b` in them | Yes: nothing is left to prove |
+| Reading `decide!(p) === true` as `p`, and `=== false` as `!p` | Yes | Yes |
 | `compute` | Yes | Yes: it evaluates what is written |
 | `linear` | Yes | It splits, but 3 times at most |
 
@@ -177,6 +179,25 @@ logic fn third(a: List<Nat>, b: List<Nat>, c: List<Nat>, h: @(a === b), k: @(c =
 It looks at pairs of facts, and does not use what it proves for another round, so
 `a === d` from three equations is left to a strategy.
 
+### A condition that `decide!` decided
+
+An `if` on `decide!(p)` gives the fact `decide!(p) === true` in one branch and
+`decide!(p) === false` in the other (`logic.if`). Where `p` is a comparison, or
+the `!` of one, `_` reads it as `p` or `!p` today. Where `p` is made of others by `&&`,
+`||`, `==>` or `<==>`, it does not. Only `||` works, because trying both of its cases
+also finds it. Without that, the second line here would stop working:
+
+```
+if decide!(x < 3 || x > 10) {
+    _                                  // needs `x < 3 || x > 10`
+} else { .. }
+```
+
+By H9 the condition is a fact in the form it was written in, whatever `p` is made
+of. As a goal, `decide!(p) === true` is proved from `p`. It is one reading of one
+fact, so it meets both conditions. It matters more with this RFC than without, since
+a split that `_` no longer makes is written as an `if` on such a condition.
+
 ### What to write instead of a split
 
 A split on a condition that can be decided is an `if` in the proof, and one on an
@@ -203,20 +224,22 @@ splits on facts by itself (`logic.strategy.search`).
 | Rule | Examples |
 |---|---|
 | `logic.hole.principle` | `litmus-packages/proof-holes/forall-goal.accept.json`, `litmus-packages/proof-holes/if-goal.accept.json`, `litmus-packages/proof-holes/known-value.accept.json`, `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/solver-with-no-input.accept.json`, `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/opened-by-hand.accept.json`, `litmus-packages/proof-holes/forall-fact.reject.json`, `litmus-packages/proof-holes/if-in-a-value.reject.json`, `litmus-packages/proof-holes/equation-of-variables.reject.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/both-branches.reject.json`, `litmus-packages/proof-holes/constructors-not-listed.reject.json`, `litmus-packages/proof-holes/equal-for-another-reason.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json`, `litmus-packages/proof-holes/swapped-sides.reject.json` |
-| `logic.hole.goal` | `litmus-packages/proof-holes/goal-taken-apart.accept.json`, `litmus-packages/proof-holes/forall-goal.accept.json`, `litmus-packages/proof-holes/if-goal.accept.json`, `litmus-packages/proof-holes/known-value.accept.json`, `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/if-in-a-value.reject.json`, `litmus-packages/proof-holes/equation-of-variables.reject.json`, `litmus-packages/proof-holes/constructors-not-listed.reject.json`, `litmus-packages/proof-holes/equal-for-another-reason.reject.json`, `litmus-packages/proof-holes/argument-in-a-proof.reject.json`, `litmus-packages/proof-holes/record-by-its-fields.reject.json` |
-| `logic.hole.ruled-out` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/ruled-out-in-turn.accept.json`, `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/branch-ruled-out.accept.json`, `litmus-packages/proof-holes/range-index.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/bool-ruled-out.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/both-branches.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json`, `litmus-packages/proof-holes/swapped-sides.reject.json` |
+| `logic.hole.goal` | `litmus-packages/proof-holes/goal-taken-apart.accept.json`, `litmus-packages/proof-holes/forall-goal.accept.json`, `litmus-packages/proof-holes/if-goal.accept.json`, `litmus-packages/proof-holes/known-value.accept.json`, `litmus-packages/proof-holes/decided-condition.accept.json`, `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/if-in-a-value.reject.json`, `litmus-packages/proof-holes/equation-of-variables.reject.json`, `litmus-packages/proof-holes/constructors-not-listed.reject.json`, `litmus-packages/proof-holes/equal-for-another-reason.reject.json`, `litmus-packages/proof-holes/argument-in-a-proof.reject.json`, `litmus-packages/proof-holes/record-by-its-fields.reject.json` |
+| `logic.hole.ruled-out` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/ruled-out-in-turn.accept.json`, `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/branch-ruled-out.accept.json`, `litmus-packages/proof-holes/range-index.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/decided-side-ruled-out.accept.json`, `litmus-packages/proof-holes/bool-ruled-out.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/both-branches.reject.json`, `litmus-packages/proof-holes/decided-two-cases.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json`, `litmus-packages/proof-holes/swapped-sides.reject.json` |
 | `logic.hole` | `litmus-packages/proof-holes/goal-taken-apart.accept.json`, `litmus-packages/proof-holes/solver-with-no-input.accept.json`, `litmus-packages/proof-holes/opened-by-hand.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json` |
-| `logic.hole.fact` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/equation-reversed.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/facts-that-contradict.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/through-two-values.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json` |
+| `logic.hole.fact` | `litmus-packages/proof-holes/other-side.accept.json`, `litmus-packages/proof-holes/negated-bool.accept.json`, `litmus-packages/proof-holes/decided-condition.accept.json`, `litmus-packages/proof-holes/decided-side-ruled-out.accept.json`, `litmus-packages/proof-holes/equation-reversed.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/facts-that-contradict.accept.json`, `litmus-packages/proof-holes/two-cases.reject.json`, `litmus-packages/proof-holes/decided-two-cases.reject.json`, `litmus-packages/proof-holes/through-two-values.reject.json`, `litmus-packages/proof-holes/goal-from-either-side.reject.json` |
 | `logic.hole.narrow` | `litmus-packages/proof-holes/cases-by-hand.accept.json`, `litmus-packages/proof-holes/forall-fact.reject.json` |
 | `logic.eq.use` | `litmus-packages/proof-holes/equal-arguments.accept.json`, `litmus-packages/proof-holes/through-a-third.accept.json`, `litmus-packages/proof-holes/known-value-in-a-fact.accept.json`, `litmus-packages/proof-holes/through-two-values.reject.json` |
 
 The amendments to `logic.hole.length`, `logic.hole.laws` and `elab.hole` change only
 how they refer to the steps, so they have no examples of their own.
 
-One decided example would change: `litmus/logic-hole/or-fact-cases.accept.prvb`,
+Two decided examples would change. `litmus/logic-hole/or-fact-cases.accept.prvb`,
 from RFC 0047, asks whether a hole reads a `||` fact case by case. Both of its
-lemmas need two cases, and would each need an `if`. It stays as it is until this RFC
-is accepted.
+lemmas need two cases, and would each need an `if`.
+`litmus/unfold-term/signature-restated.accept.prvb`, from RFC 0046, copies `Range` from
+std, and its lemma `within_step` needs an `if`, as std's does; what it asks about stays
+the same. Both stay as they are until this RFC is accepted.
 
 ## Interactions
 
@@ -230,7 +253,7 @@ is accepted.
 | Erasure and runtime behavior | None: proofs are erased. |
 | Modules, compilation and caching | A proof that was found stays valid, so a stored one needs no new search (`logic.hole.store`). |
 | C interoperability | None. |
-| Diagnostics | Where a hole fails and a fact in scope has two open sides, P0312 names the fact and suggests an `if` on its condition. |
+| Diagnostics | Where a hole fails, and its goal holds in each case of a fact with two open sides, P0312 names the fact and suggests an `if` on its condition. |
 | Trust model and Lean model | None: the kernel checks what a hole finds. |
 
 ## Alternatives
@@ -248,6 +271,8 @@ is accepted.
 - **No step for equal arguments** (H7 (b)) or for a third value (H8 (b)). `_` stays
   smaller by three steps, and the programmer goes on writing `congr`, `sym` and
   `trans` where the goal and the facts say which.
+- **Leave `decide!(p)` as it is** (H9 (b)). `_` stays smaller by one step. A branch of
+  `if decide!(p || q)` would have to split again on what its condition says.
 - **A step `split_fact` of strategies** (H4 (a)). It needs no syntax, but takes
   the newest fact that has two sides, and the programmer cannot say which.
 
@@ -282,36 +307,37 @@ proving and which have failed. That changes no answer.
 Trial builds of the compiler, not in this pull request, ran the search as this
 RFC says. The programs are std, the litmus programs and the examples.
 
-| | Number | `_` as now | Never uses a fact with two sides | This RFC |
-|---|---|---|---|---|
-| std, proofs per target | 1,933 | all | 40 not found | 38 not found |
-| Programs that the compiler accepts | 648 | all | 7 refused | 3 refused |
+| | Number | `_` as now | Never uses a fact with two sides | This RFC without H9 | This RFC |
+|---|---|---|---|---|---|
+| std, proofs per target | 1,933 | all | 40 not found | 38 not found | 12 not found |
+| Programs that the compiler accepts | 648 | all | 7 refused | 3 refused | 2 refused |
 
-The 38 come from few places, since std writes its integer types from templates:
-`within_step` of `Range` (12), the overflowing operations of the signed integers
-(24) and two others. The 3 programs are `or-fact-cases`, which tests the split
-itself; a lemma that needs an `if`; and a comparison of two `bool`s with a contract
-that has both directions. Without the sentence on `bool` values in
-`logic.hole.ruled-out`, 2 more proofs of std per target and 3 more programs are
-refused. None of the 1,393 programs that the compiler refuses now is accepted.
+The 12 are one lemma, `within_step` of `Range`, which std writes for 12 integer types.
+Without H9, the overflowing operations of the signed integers (24) and two proofs
+about `bool` need a split too. The 2 programs are the decided examples named above.
+Without the sentence on `bool` values in `logic.hole.ruled-out`, more proofs of std
+and more programs are refused. None of the 1,393 programs that the compiler refuses
+now is accepted.
 
 **It does not change the time to check std.** The search for std's proofs, on its
 four targets, was timed three times each way, in turn. Single runs of the same
 compiler differed by up to 3 s, so the figures take each proof's fastest run:
 
-| | `_` as now | This RFC |
+| | `_` as now | This RFC without H9 |
 |---|---|---|
 | The 7,580 proofs that both find | 18.96 s | 18.95 s |
 | The 152 that need a split | 3.53 s | 3.73 s |
 
-The second row goes away when those proofs get their split. Two ways to save
+The second row goes away when those proofs get their split. With H9 and the splits
+written, the whole check of std was timed four times each way, in turn. The fastest
+run took 25.7 s, and 25.8 s as now. The slowest took 30.2 s and 29.4 s. Two ways to save
 repeated work were tried: keeping the proof that a side is impossible, and
 remembering the sides already tested. Neither saved measurable time. The search is
 about 18% of the time to check std. The reason for the change is that the rule can
 be stated, not speed.
 
-The 30 examples were run too. The trial agrees with all of them. Today's compiler
-agrees with 22. The other 8 are the changes: `two-cases`, `both-branches`,
+The 33 examples were run too. The trial agrees with all of them. Today's compiler
+agrees with 23. The other 10 are the changes: `two-cases`, `both-branches`,
 `goal-from-either-side` and `swapped-sides` need two cases, and `equal-arguments`,
-`equation-reversed`, `through-a-third` and `bool-ruled-out` are proofs that it does
-not find.
+`equation-reversed`, `through-a-third`, `bool-ruled-out`, `decided-condition` and
+`decided-side-ruled-out` have proofs that it does not find.
