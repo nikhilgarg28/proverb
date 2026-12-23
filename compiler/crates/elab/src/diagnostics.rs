@@ -272,6 +272,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
         ),
+        Some(Cause::HeldResult) => Failure::new(
+            307,
+            "a returned place overlaps one that is still borrowed",
+            "Return the place through the alias or the call that borrows it, or return a place apart from it.",
+        ),
         Some(Cause::ArithmeticProof {
             op,
             width,
