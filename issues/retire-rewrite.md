@@ -99,7 +99,31 @@ No strategy was found for the other four:
 | `CellSides::none_of` | `search` does not see that a struct equals a literal when it learns so from what a call returns |
 | `coherent_swap`, `coherent_carve` | Not known. They are the longest, with 8 and 14 rewrites |
 
-So the proofs are less than half as long, and slower to check. W1 is not answered
-yet: a `rewrite` in the body of a run-time fn also reaches the proofs of `a + b` and
-of what the fn returns, and no such body has been converted. std has 220 rewrites,
-and `Vec` comes with pull request 463.
+So the proofs are less than half as long, and slower to check.
+
+Then the run-time fns, where a `rewrite` also reaches the proofs of `a + b` and of
+what the fn returns.
+
+- **std has 108, and needs none of them.** They are one statement in each shift, bit
+  and `!` operator of the twelve integer types, about the operator's own bound. With
+  all of them deleted std checks, on `main`'s compiler too. Pull request 576 deletes
+  them. Checking std takes 1.5% fewer instructions without them.
+- **Pull request 463 has 62, for the heap, `Box` and `Vec`.** Each stands in a named
+  proof, `let ok: @(..) = { rewrite ..; _ };`, so none uses the reach. Its std does not
+  run on a compiler with strategies yet, so they were not converted in place. They
+  have ten shapes, by the number of equations and by what follows. Each shape was
+  written in a small package, inside a run-time fn, with a `rewrite` and without.
+
+| Ten shapes, 12 times each | Lines | Work to check |
+|---|---|---|
+| With `rewrite` | 2,238 | 0.46 billion |
+| `substitute`, `open`, or a plain `_` | 1,806 | 0.48 billion, 5% more |
+| `search` | 1,794 | 0.61 billion, 33% more |
+
+Two of the ten need only `_`. Seven need one or two steps, and the one that goes
+on to use a lemma needs `search` with the lemma's name.
+
+This answers step 2 of the plan. Proofs come out shorter everywhere, and take from
+5% to 23% more work to check. Four lemmas still need `rewrite`. By the test that the
+plan set, as short and as fast, W1 (b) is recommended: `rewrite` stays, and
+strategies are used where they are shorter.
