@@ -237,6 +237,17 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         "case binding count differs from variant",
     );
     statement(
+        Stmt::Case(
+            Operand::Read(Place::local(LocalId(3))),
+            vec![Arm {
+                variant: 0,
+                binds: vec![LocalId(0), LocalId(1)],
+                body: StmtId(0),
+            }],
+        ),
+        "case binding count differs from variant",
+    );
+    statement(
         Stmt::CasePlace(
             Place::local(LocalId(3)),
             vec![Arm {
@@ -881,5 +892,23 @@ fn parallel_body_errors_keep_the_first_invalid_declaration() {
     assert!(serial.contains("first"), "{serial}");
     for threads in [2, 4, 8] {
         assert_eq!(verify(&p, threads).unwrap_err(), serial);
+    }
+}
+
+/// An arm that leaves the value alone (`core.check.case`, `V => s`) binds
+/// nothing, whatever its payload holds.
+#[test]
+fn accepts_a_case_arm_that_binds_none_of_its_payload() {
+    for binds in [vec![], vec![LocalId(0)]] {
+        let mut p = program();
+        p.functions[0].statements[1] = Stmt::Case(
+            Operand::Read(Place::local(LocalId(3))),
+            vec![Arm {
+                variant: 0,
+                binds,
+                body: StmtId(0),
+            }],
+        );
+        verify(&p, 1).unwrap();
     }
 }

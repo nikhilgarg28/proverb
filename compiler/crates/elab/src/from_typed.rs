@@ -11763,8 +11763,10 @@ impl<'a> Body<'a> {
 //
 // A scrutinee read by move is matched by value: each `case` moves the
 // place and binds its payload to fresh locals, which the rows then test
-// and bind from. Any other scrutinee is matched in place: `case` on the
-// place, payload as places, bindings by copy.
+// and bind from. An arm whose rows bind none of the payload leaves the
+// value whole and tests the payload in place. Any other scrutinee is
+// matched in place: `case` on the place, payload as places, bindings by
+// copy.
 
 /// A place being matched, and whether it is matched by value.
 #[derive(Debug, Clone, PartialEq)]
@@ -13210,8 +13212,14 @@ impl<'a> Body<'a> {
                             x: binds[i].clone(),
                         })?
                     } else {
+                        // The payload stays part of the value, so what its
+                        // patterns test is tested in place too.
                         binds.clear();
-                        self.specialize(&rows, &col, v, n, |i| payload_place(&col.place, v, i))?
+                        let kept = Col {
+                            by_value: false,
+                            ..col.clone()
+                        };
+                        self.specialize(&rows, &kept, v, n, |i| payload_place(&col.place, v, i))?
                     };
                     let mut flow = self.seg.flow.clone();
                     if moving {
