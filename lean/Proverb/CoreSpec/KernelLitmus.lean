@@ -2927,16 +2927,18 @@ def coverCases : List TraitCase :=
       (main read (listOf sl (fin "b"))
         (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
-    -- in a function `main` does not call: erasure needs a length it knows
-    { name := "an array of a const length lent whole"
-      fns := fns ++ [("lend", main [("n", .val, .int 64 false false), ("a", .mut, wide), ("s", .shr, sl)]
-        (listOf wide (fin "a")) (listOf sl (v "s")))]
-      bodies := [("pair_get", pairGetBody), ("lend",
-        call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "n"))
-            (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
-              apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
-          .shr (loc "s")] "h" [] (done (v "h")))]
-      sig := { ret := .owned (.tuple []) }, body := .ret (.const .unit) [], expect := "ok" },
+    -- erasure does not translate an array of a const length, so this one is
+    -- rejected, for `old`: were the array not covered, the message would
+    -- name `new`, and the compiler's checker is compared on the message
+    case "an array of a const length lent whole, said to keep its old elements"
+      { params := [("n", .val, .int 64 false false), ("a", .mut, wide), ("s", .shr, sl)]
+        ret := .owned (.tuple [])
+        gives := [("new", same (listOf wide (fin "a")) (listOf sl (v "s"))),
+          ("old", same (listOf wide (fin "a")) (listOf wide (v "a")))] }
+      (call "take" [.mut (.range (loc "a") (ixc 0) (.copy (loc "n"))
+          (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
+            apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
+        .shr (loc "s")] "h" [] (.ret (.const .unit) [.term (v "h"), .term (v "h")])) "core.check.join",
     case "a range up to a value only proved to be the length does not cover the array"
       { params := [("a", .mut, three), ("k", .val, .int 64 false false), ("s", .shr, sl)]
         needs := [{ name := "e", ty := .ty (andProp (natLe (.nat 0) (intModel 64 false "k"))
