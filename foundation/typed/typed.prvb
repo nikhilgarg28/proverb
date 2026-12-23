@@ -6,7 +6,7 @@
 // load, take and store relations check the live block's extent and alignment.
 // The store guard still needs to cover records at overlapping locations.
 
-use foundation::logical::{Nat, funext, add_mul, succ_mul, sym, trans, zero_mul};
+use foundation::logical::{Nat, funext, cell_ends_inside, add_mul, succ_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
@@ -278,15 +278,27 @@ pub logic fn fits_of<T: Logical + Copy>(m: Mem, a: Loc,
     h
 }
 
+// In a positive-width write, count a previously stored zero-sized
+// record if its address is inside the byte range.
+logic fn span(width: Nat) -> Nat { if decide!(width === 0) { 1 } else { width } }
+
+logic fn overlaps(left: Nat, size: Nat, right: Nat, width: Nat) -> bool {
+    if decide!(0 < size) {
+        if decide!(right < left + size) {
+            decide!(left < right + span(width))
+        } else { false }
+    } else { false }
+}
+
 // A zero-byte write replaces only its own cell. A positive-width write
 // clears zero-sized records in the written byte range too (D147).
 pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
     if same(a, b) {
         true
     } else {
-        let span: Nat = if decide!(width === 0) { 1 } else { width };
-        decide!(a.addr.blk === b.addr.blk && 0 < size
-            && b.addr.off < a.addr.off + size && a.addr.off < b.addr.off + span)
+        if decide!(a.addr.blk === b.addr.blk) {
+            overlaps(a.addr.off, size, b.addr.off, width)
+        } else { false }
     }
 }
 
@@ -631,4 +643,115 @@ pub logic fn observe_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, c: bool)
     let r = Option::Some(rec_of(v, c));
     rewrite observe(with_rec(m, a, r), a, v, c) => unfold!(observe(with_rec(m, a, r), a, v, c));
     with_rec_same(m, a, r)
+}
+
+// Carving at a regular stride is sufficient for disjointness.
+logic fn not_lt(x: Nat, y: Nat, le: @(x <= y)) -> @(decide!(y < x) === false) {
+    if decide!(y < x) {
+        let clash: @(y < x) = _;
+        unreachable(_)
+    } else { _ }
+}
+
+logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k))
+    -> @(overlaps(j * size, size, k * size, size) === false)
+{
+    rewrite overlaps(j * size, size, k * size, size) => unfold!(overlaps(j * size, size, k * size, size));
+    if decide!(size === 0) {
+        rewrite decide!(0 < size) => false;
+        _
+    } else {
+        rewrite decide!(0 < size) => true;
+        let width: @(span(size) === size) = {
+            rewrite span(size) => unfold!(span(size));
+            rewrite decide!(size === 0) => false by ne_decide(size, 0, _);
+            _
+        };
+        rewrite span(size) => size by width;
+        if decide!(j < k) {
+            rewrite decide!(k * size < j * size + size) => false by not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
+            _
+        } else {
+            rewrite decide!(j * size < k * size + size) => false by not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
+            if decide!(k * size < j * size + size) {
+                rewrite decide!(k * size < j * size + size) => true;
+                _
+            } else {
+                rewrite decide!(k * size < j * size + size) => false;
+                _
+            }
+        }
+    }
+}
+
+pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k))
+    -> @(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === false)
+{
+    let off: @(same(cell_at(i, size, j), cell_at(i, size, k)) === false) =
+        same_other(cell_at(i, size, j), cell_at(i, size, k), |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
+            let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
+            let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
+            rewrite cell_at(i, size, j) => cell_at(i, size, k) by e;
+            unreachable(_)
+        });
+    let eq: @(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === overlaps(j * size, size, k * size, size)) = {
+        rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
+            => unfold!(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size));
+        rewrite same(cell_at(i, size, j), cell_at(i, size, k)) => false by off;
+        rewrite cell_at(i, size, j).addr.blk => i by cell_at_blk(i, size, j);
+        rewrite cell_at(i, size, k).addr.blk => i by cell_at_blk(i, size, k);
+        rewrite cell_at(i, size, j).addr.off => j * size by cell_at_off(i, size, j);
+        rewrite cell_at(i, size, k).addr.off => k * size by cell_at_off(i, size, k);
+        rewrite decide!(i === i) => true by eq_decide(i, i, _);
+        _
+    };
+    rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) => overlaps(j * size, size, k * size, size) by eq;
+    separate(size, j, k, d)
+}
+
+// A record in another block is never cleared by this store.
+pub logic fn misses_block(a: Loc, size: Nat, b: Loc, width: Nat,
+    d: @(a.addr().blk !== b.addr().blk)) -> @(store_hits(a, size, b, width) === false)
+{
+    let off = same_blocks(a, b, d);
+    let diff: @(a.addr.blk !== b.addr.blk) = d;
+    rewrite store_hits(a, size, b, width) => unfold!(store_hits(a, size, b, width));
+    rewrite same(a, b) => false by off;
+    rewrite decide!(a.addr.blk === b.addr.blk) => false by ne_decide(a.addr.blk, b.addr.blk, diff);
+    _
+}
+
+logic fn indexed_miss(a: Loc, b: Loc, i: Nat, size: Nat, j: Nat, k: Nat,
+    first: @(a === cell_at(i, size, j)), next: @(b === cell_at(i, size, k)), different: @(a !== b))
+    -> @(store_hits(a, size, b, size) === false)
+{
+    let no: @(same(a, b) === false) = same_other(a, b, different);
+    rewrite a => cell_at(i, size, j) by first;
+    rewrite b => cell_at(i, size, k) by next;
+    let d: @(j !== k) = |e: @(j === k)| {
+        let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) = same_refl(cell_at(i, size, k));
+        rewrite j => k by e;
+        unreachable(_)
+    };
+    distinct_cells(i, size, j, k, d)
+}
+
+// Two indexed cells, even at stride zero, can only collide at equal indices.
+pub logic fn neighbors(a: Loc, size: Nat, b: Loc, width: Nat,
+    first: @(a === cell_at(a.addr().blk, size, a.cell())),
+    next: @(b === cell_at(b.addr().blk, size, b.cell())),
+    equal: @(width === size), different: @(a !== b))
+    -> @(store_hits(a, size, b, width) === false)
+{
+    if decide!(a.addr().blk === b.addr().blk) {
+        let blk: @(a.addr().blk === b.addr().blk) = _;
+        let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = {
+            rewrite a.addr().blk => b.addr().blk by blk;
+            _
+        };
+        rewrite width => size by equal;
+        indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different)
+    } else {
+        misses_block(a, size, b, width, _)
+    }
 }
