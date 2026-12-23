@@ -167,6 +167,7 @@ when it is out of date.
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
+| [The compiler has no optimization layer of its own between checked Core and the backends; lowering gives LLVM the proved facts, and complexity is added later](release-pipeline-has-no-shared-rewrite-layer.md) | 2026-12-23 06:56Z | compiler pipeline, release optimization | — |
 | [`rewrite .. using p;` reports the existing P0017 (a spelling Proverb no longer has), not a new code P0024](rewrite-old-spelling-is-p0017.md) | 2026-12-19 16:27Z | `logic.rewrite.by` (RFC 0086), diagnostics P0017 | — |
 | [A rewrite takes its proof after `by`, as a hard switch: `rewrite .. using p;` becomes a syntax error (P0024) with a fix-it, with no period in which both spellings are accepted](rewrite-proof-after-by-hard-switch.md) | 2026-12-19 06:52Z | `logic.rewrite`, `logic.rewrite.by` (RFC 0086), `syntax.stmt` | — |
 | [The proof after a rewrite's `by` has the form of `e by p` (RFC 0036's `ops.by`): a postfix proof, `_`, `compute` or `linear`](rewrite-proof-has-proof-slot-form.md) | 2026-12-19 06:52Z | `logic.rewrite.by` (RFC 0086), `ops.by` | — |
