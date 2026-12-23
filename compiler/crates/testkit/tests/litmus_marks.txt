@@ -1135,6 +1135,7 @@ values-match/guarded-name-pattern-only.reject.prvb:7 P0200: reported
 values-match/guarded-payload-identity-variant-2.reject.prvb:33 P0300: reported
 values-match/guarded-payload-identity.reject.prvb:33 P0243: reported
 values-match/guarded-place-evidence.reject.prvb:10 P0310: reported
+values-match/ignored-linear-payload-of-fresh-value.reject.prvb:11 P0245: reported
 values-match/indexed-match-borrows-variant-2.reject.prvb:12 P0312: reported
 values-match/indexed-match-borrows-variant-3.reject.prvb:21 P0307: reported
 values-match/integer-pattern-proofs-variant-2.reject.prvb:26 P0200: reported
