@@ -1,7 +1,8 @@
-//! Direct lowering of verified runtime IR to LLVM 19, with checked arithmetic.
+//! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
 mod llvm;
 mod lower;
+pub use llvm::llvm_major;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
@@ -14,6 +15,42 @@ use std::{
 pub struct NativeOptions {
     pub optimize: bool,
     pub retain_ir: bool,
+    pub cpu: TargetCpu,
+}
+
+/// The processors that the object may run on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TargetCpu {
+    /// Every x86-64 processor.
+    #[default]
+    Baseline,
+    V2,
+    V3,
+    V4,
+    /// This machine, with every feature LLVM finds on it.
+    Native,
+}
+impl TargetCpu {
+    const ALL: [Self; 5] = [Self::Baseline, Self::V2, Self::V3, Self::V4, Self::Native];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Baseline => "x86-64",
+            Self::V2 => "x86-64-v2",
+            Self::V3 => "x86-64-v3",
+            Self::V4 => "x86-64-v4",
+            Self::Native => "native",
+        }
+    }
+}
+impl std::str::FromStr for TargetCpu {
+    type Err = String;
+    fn from_str(name: &str) -> Result<Self> {
+        let cpu = Self::ALL.into_iter().find(|cpu| cpu.name() == name);
+        cpu.ok_or_else(|| {
+            let names = Self::ALL.map(Self::name).join(", ");
+            format!("unknown target CPU {name:?}; use one of {names}")
+        })
+    }
 }
 pub struct Output {
     pub object: Vec<u8>,
@@ -245,7 +282,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
     }
     let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let out = llvm::compile(&ir, native.optimize, native.retain_ir)?;
+    let out = llvm::compile(&ir, native.optimize, native.retain_ir, native.cpu)?;
     Ok(Output {
         object: out.object,
         ir: out.ir,
