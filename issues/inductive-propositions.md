@@ -55,7 +55,7 @@ The owner asked for declared propositions and matching on their proofs
 (08:06Z), and approved splitting `p || q` with `Or::Left @ a` and
 `Or::Right @ b`. The revision: adds `logic.prop.or`; states what the
 kernels add as Rust-style code; renames the parts-count code from P0264,
-since taken, to P0293; lists the decided examples whose text or code
+since taken, to P0288; lists the decided examples whose text or code
 changes, which the first draft missed; and raises D6. The program corpus
 of `litmus/logic-prop/` landed after the first draft, so its examples of
 recursive propositions had not been checked against D3.
@@ -66,3 +66,7 @@ recursor's goal takes the proof too; `Or` is stated as the exception to
 "holes treat a declared proposition as opaque" and to `core.decl.prop`;
 `||` chains nest to the left; the list of changed examples gained three
 entries; and four examples were corrected.
+
+Later the same day main took P0288 as well (RFC 0099), so the parts-count
+code is P0293. The build showed that a proposition is admitted after the
+logic fns its arms use, not before every definition; the RFC now says so.
