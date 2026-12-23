@@ -1394,6 +1394,20 @@ fn inspect(x: u8) {
                 "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
                 "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
             ),
+            // a proof a branch or a test assigns goes on with the paths that
+            // ran it, and one that writes what it reads assigns it again
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 2; h = _; } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 4; } let k: @(z < 3) = h;",
+            ),
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 2; h = _; z }) > y { } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 4; z }) > y { } let k: @(z < 3) = h;",
+            ),
         ] {
             let program = |body| format!("fn f(a: bool, b: bool, x: u32, y: u32) {{ {body} }}");
             check_example(&program(right)).expect(right);

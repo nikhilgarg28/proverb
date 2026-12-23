@@ -248,13 +248,39 @@ enum Carried {
     Named(TmTree),
 }
 
+/// Where a path has got to, for one that goes on from there.
+struct Standing {
+    flow: Flow,
+    /// The current name of each kept binding (`logic.kept`).
+    proofs: Vec<(t::LocalId, String)>,
+    /// The scoped facts it has over those of the path it left.
+    facts: Vec<(String, usize)>,
+}
+
+/// The tests of a condition, a path of their own that the current one goes
+/// on as ([`Body::go_on`]).
+struct Tests {
+    path: Seg,
+    end: Standing,
+}
+
+impl Tests {
+    fn ended(&self) -> bool {
+        self.path.tail.is_some()
+    }
+}
+
 /// The branch of a compound condition that more than one path reaches.
 struct Shared<T> {
     j: String,
     listed: Vec<(String, String)>,
     params: Vec<(String, c::LogicalTy)>,
-    /// What its code is on arrival, and what elaborating it gave.
-    flow: Flow,
+    /// What is saved for the kept bindings before its code, and where that
+    /// starts.
+    saved: Vec<(t::NodeId, Frame)>,
+    start: Standing,
+    /// Its code, and what elaborating it gave.
+    path: Seg,
     out: T,
 }
 
@@ -391,18 +417,12 @@ impl Body<'_> {
             let p = match first.outcome(self.st, !on) {
                 // each of several paths would write the rest of the proof
                 Some(failed) if first.often_not(on) => {
-                    let start = self.seg.frames.len();
-                    let params = self.carry(Some(&Carried::Came(failed)));
-                    let (p, failed) = self.gather(
-                        first,
-                        on,
-                        Some(Carried::Came(failed)),
-                        params,
-                        &mut |fx, p| fx.path(|fx| first_fails(fx, p)),
-                    )?;
-                    if let Some(failed) = failed {
-                        self.place_shared(start, failed);
-                    }
+                    let carried = Some(Carried::Came(failed));
+                    let params = self.carry(carried.as_ref());
+                    let (p, tests, failed) =
+                        self.gather(first, on, carried, params, false, &mut first_fails)?;
+                    self.push_shared(failed);
+                    self.go_on(tests);
                     p
                 }
                 _ => self.test(first, on, &mut first_fails)?,
@@ -451,16 +471,9 @@ impl Body<'_> {
             self.seg.tail = Some(rest);
             return Ok(None);
         }
-        let (flow, listed) = self.merge(&base.scope, &entries, &written)?;
         let params = self.carry(carried.as_ref());
         let proof = params.first().map(|(x, _)| mk::var(self.st, x));
-        self.push(Frame::Join {
-            j,
-            listed,
-            params,
-            rest,
-        });
-        self.seg.flow = flow;
+        self.join_with(j, &base.scope, &entries, &written, params, rest)?;
         Ok(proof)
     }
 
@@ -514,23 +527,23 @@ impl Body<'_> {
         self.drop_doomed(j)?;
         self.end_to(depth)?;
         entries.push(self.seg.flow.clone());
-        let j = j.to_string();
-        self.end_with(c::Stmt::Jump { j, args }, vec![]);
+        let jump = self.jump_with(j.to_string(), args);
+        self.end_with(jump, vec![]);
         Ok(())
     }
 
-    /// The tests of the compound condition `e` on the current path, which
-    /// goes on where `e` comes to `on`, the value it has on one path only
-    /// ([`one_way`]). The branch for the other value is what `other` writes,
-    /// at a join point: none where no path reaches it. `name` proves in each
-    /// branch what `e` came to there.
+    /// The tests of the compound condition `e`, a path that goes on where `e`
+    /// comes to `on`, the value it has on one path only ([`one_way`]). The
+    /// branch for the other value is what `other` writes, at a join point:
+    /// none where no path reaches it. `name` proves in each branch what `e`
+    /// came to there.
     fn decide<T>(
         &mut self,
         e: &t::Expr,
         on: bool,
         name: Option<t::LocalId>,
         other: &mut dyn FnMut(&mut Self) -> R<T>,
-    ) -> R<Option<Shared<T>>> {
+    ) -> R<(Tests, Option<Shared<T>>)> {
         let (mut cond, mut to) = (self.condition(e), on);
         let carried = match (cond.outcome(self.st, !on), name) {
             (Some(p), Some(_)) => Some(Carried::Came(p)),
@@ -547,57 +560,71 @@ impl Body<'_> {
             Some(h) => self.named_params(Some((h, !on)), e.node)?,
             None => self.carry(carried.as_ref()),
         };
-        let (proof, shared) = self.gather(&cond, to, carried, params, &mut |fx, _| other(fx))?;
+        let (proof, mut tests, shared) =
+            self.gather(&cond, to, carried, params, true, &mut |fx, _| other(fx))?;
         if let Some(h) = name
-            && !self.ended()
+            && !tests.ended()
         {
-            self.named_fact_by(h, e.node, on, proof)?;
+            ((), tests) = self.aside(|fx| {
+                fx.go_on(tests);
+                fx.named_fact_by(h, e.node, on, proof)
+            })?;
         }
-        Ok(shared)
+        Ok((tests, shared))
     }
 
-    /// [`Self::test`], where the paths on which `cond` does not come to `on`
-    /// meet at a join point with `params`, what is `carried` there. `other`
+    /// [`Self::test`] on a path of its own, where the paths on which `cond`
+    /// does not come to `on` meet at a join point with `params`, what is
+    /// `carried` there, and with `common` the facts they all know. `other`
     /// writes its code, given the proof it has; nothing where no path does.
     fn gather<T>(
         &mut self,
         cond: &Condition<'_>,
         on: bool,
         carried: Option<Carried>,
-        params: Vec<(String, c::LogicalTy)>,
+        mut params: Vec<(String, c::LogicalTy)>,
+        common: bool,
         other: &mut dyn FnMut(&mut Self, Option<c::Tm>) -> R<T>,
-    ) -> R<(Option<c::Tm>, Option<Shared<T>>)> {
+    ) -> R<(Option<c::Tm>, Tests, Option<Shared<T>>)> {
         let j = self.fresh("j");
-        let base = self.seg.flow.clone();
-        let depth = base.scope.len();
-        let start = self.seg.frames.len();
-        let before = mem::take(&mut self.seg.written);
-        let (proof, entries) = self.with_drops(&j, &base.scope, |fx| {
-            fx.restart(start, &base);
+        let scope = self.seg.flow.scope.clone();
+        let ((proof, tests), entries) = self.with_drops(&j, &scope, |fx| {
             let mut entries = vec![];
-            let proof = fx.test(cond, on, &mut |fx, p| {
-                fx.enter(&j, depth, carried.as_ref(), p, &mut entries)
+            let tests = fx.aside(|fx| {
+                fx.test(cond, on, &mut |fx, p| {
+                    fx.enter(&j, scope.len(), carried.as_ref(), p, &mut entries)
+                })
             })?;
-            Ok((proof, entries))
+            Ok((tests, entries))
         })?;
-        let mut shared = None;
-        if !entries.is_empty() {
-            let written = self.seg.written.clone();
-            let (flow, listed) = self.merge(&base.scope, &entries, &written)?;
-            let came = params.first().map(|(x, _)| mk::var(self.st, x));
-            let tested = mem::replace(&mut self.seg.flow, flow.clone());
-            let out = other(self, came)?;
-            self.seg.flow = tested;
-            shared = Some(Shared {
-                j,
-                listed,
-                params,
-                flow,
-                out,
-            });
+        if entries.is_empty() {
+            return Ok((proof, tests, None));
         }
-        self.seg.written.extend(before);
-        Ok((proof, shared))
+        let (flow, listed) = self.merge(&scope, &entries, &tests.path.written)?;
+        let came = params.first().map(|(x, _)| mk::var(self.st, x));
+        let known = self.scoped_facts.len();
+        let ((saved, start, out), path) = self.on_path(flow, |fx| {
+            let proved = fx.join_kept(&j, &mut params)?;
+            if common {
+                fx.keep_common(&mut params);
+            }
+            for h in proved {
+                fx.save_reads(h)?;
+            }
+            let saved = mem::take(&mut fx.seg.frames);
+            let start = fx.standing(known);
+            Ok((saved, start, other(fx, came)?))
+        })?;
+        let shared = Shared {
+            j,
+            listed,
+            params,
+            saved,
+            start,
+            path,
+            out,
+        };
+        Ok((proof, tests, Some(shared)))
     }
 
     /// Whether the code after `if e { then } else { els }` knows what the
@@ -633,108 +660,88 @@ impl Body<'_> {
         let on = one_way(e);
         let j = self.fresh("j");
         self.result_join(&j, &dest);
-        let base = self.seg.flow.clone();
-        let depth = base.scope.len();
-        let start = self.seg.frames.len();
-        let before = mem::take(&mut self.seg.written);
-        let branch = |fx: &mut Self, value: bool| match els {
-            _ if value => fx.block(then, dest.clone()),
-            Some(e) => fx.expr_into(e, dest.clone()),
-            None => {
-                fx.unit_into(dest.clone());
-                Ok(())
+        let scope = self.seg.flow.scope.clone();
+        // a branch, on a path of its own that began with `depth` locals
+        let branch = |fx: &mut Self, value: bool, depth: usize| {
+            match els {
+                _ if value => fx.block(then, dest.clone())?,
+                Some(e) => fx.expr_into(e, dest.clone())?,
+                None => fx.unit_into(dest.clone()),
             }
+            fx.leave_arm(depth, Exit::Jump(j.clone()))
         };
-        let (branches, _) = self.with_drops(&j, &base.scope, |fx| {
-            fx.restart(start, &base);
-            let shared = fx.decide(e, on, name, &mut |fx| {
-                fx.arm(depth, Exit::Jump(j.clone()), |fx| branch(fx, !on))
-            })?;
-            let Some(shared) = shared else {
-                return Ok((None, vec![]));
-            };
-            let mut arrivals: Vec<Flow> = shared.out.1.iter().cloned().collect();
+        let ((tests, shared, single), arrivals) = self.with_drops(&j, &scope, |fx| {
+            let (tests, shared) = fx.decide(e, on, name, &mut |fx| branch(fx, !on, scope.len()))?;
+            let mut arrivals: Vec<Flow> = shared.iter().filter_map(|s| s.out.clone()).collect();
             // Where the shared branch does not finish, the code after the
             // `if` stands inside this one, where its tests still hold.
             let depth = match arrivals.is_empty() {
-                true => fx.seg.flow.scope.len(),
-                false => depth,
+                true => tests.end.flow.scope.len(),
+                false => scope.len(),
             };
-            let single = match fx.ended() {
+            let single = match tests.ended() {
                 true => None,
-                false => Some(fx.arm(depth, Exit::Jump(j.clone()), |fx| branch(fx, on))?),
+                false => Some(fx.on_path(tests.end.flow.clone(), |fx| {
+                    fx.stand(&tests.end);
+                    branch(fx, on, depth)
+                })?),
             };
-            arrivals.extend(single.iter().filter_map(|s| s.1.clone()));
-            Ok((Some((shared, single)), arrivals))
+            arrivals.extend(single.iter().filter_map(|(ends, _)| ends.clone()));
+            Ok(((tests, shared, single), arrivals))
         })?;
-        let tested = mem::replace(&mut self.seg.written, before);
-        self.seg.written.extend(tested.iter().cloned());
-        let Some((shared, single)) = branches else {
-            return Ok(());
-        };
-        let (shared_arm, shared_ends, shared_writes) = shared.out;
-        let mut arms = vec![shared_arm];
-        let (mut single_ends, mut single_writes) = (None, BTreeSet::new());
-        if let Some((arm, ends, writes)) = single {
-            arms.push(arm);
-            (single_ends, single_writes) = (ends, writes);
-        }
-        self.seg.written.extend(shared_writes.iter().cloned());
-        self.seg.written.extend(single_writes.iter().cloned());
-        let mut params = self.join_proofs.remove(&j).unwrap_or_default();
-        self.join_kept(&j, &mut arms, &mut params)?;
-        let single = if arms.len() > 1 { arms.pop() } else { None };
-        let shared_arm = arms.pop().expect("the shared branch");
-        if let (Some(ends), None) = (&shared_ends, &single_ends) {
-            // the code after the `if` stands in the shared branch
-            let tests = self.seg.frames.split_off(start);
-            let tail = match single {
-                Some(arm) => arm.close(),
-                None => self.seg.tail.take().expect("the tests end"),
-            };
-            self.push(Frame::Join {
-                j: shared.j,
-                listed: shared.listed,
-                params: shared.params,
-                rest: close(tests, tail),
-            });
-            self.seg.flow = shared.flow;
-            return self.only_branch(j, shared_arm, ends, &shared_writes, params);
-        }
-        let mut shared = Shared {
-            j: shared.j,
-            listed: shared.listed,
-            params: shared.params,
-            flow: shared.flow,
-            out: shared_arm.close(),
-        };
-        self.keep_common(&mut shared.params);
-        self.place_shared(start, shared);
-        let Some(single) = single else {
-            return Ok(());
-        };
-        match (shared_ends, single_ends) {
-            (None, Some(ends)) => self.only_branch(j, single, &ends, &single_writes, params),
-            (Some(a), Some(b)) => {
-                let tests = self.seg.frames.split_off(start);
-                let rest = close(tests, single.close());
-                let written = [tested, shared_writes, single_writes]
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                let (flow, listed) = self.merge(&base.scope, &[a, b], &written)?;
-                self.push(Frame::Join {
-                    j,
-                    listed,
-                    params,
-                    rest,
-                });
-                self.seg.flow = flow;
-                Ok(())
+        let shared_ends = shared.as_ref().is_some_and(|s| s.out.is_some());
+        let (single, single_writes) = match single {
+            Some((_, path)) => {
+                let (arm, writes) = path.arm();
+                (Some(arm), writes)
             }
-            _ => {
-                self.seg.tail = Some(single.close());
-                Ok(())
+            None => (None, BTreeSet::new()),
+        };
+        self.seg.written.extend(single_writes.iter().cloned());
+        match (shared, arrivals.as_slice()) {
+            // the code after the `if` stands in the shared branch
+            (Some(shared), [arrival]) if shared_ends => {
+                self.seg.written.extend(tests.path.written);
+                let tail = match single {
+                    Some(arm) => arm.close(),
+                    None => tests.path.tail.expect("the tests end"),
+                };
+                let join = Frame::Join {
+                    j: shared.j,
+                    listed: shared.listed,
+                    params: shared.params,
+                    rest: close(tests.path.frames, tail),
+                };
+                self.seg.frames.push((self.at, join));
+                self.seg.frames.extend(shared.saved);
+                self.stand(&shared.start);
+                let (arm, writes) = shared.path.arm();
+                self.seg.written.extend(writes.iter().cloned());
+                self.only_branch(j, arm, arrival, &writes)
+            }
+            (shared, [_, _]) => {
+                let ((), whole) = self.aside(|fx| {
+                    fx.push_shared(shared);
+                    fx.go_on(tests);
+                    fx.seg.written.extend(single_writes);
+                    fx.seg.tail = single.map(Arm::close);
+                    Ok(())
+                })?;
+                let (arm, written) = whole.path.arm();
+                self.seg.written.extend(written.iter().cloned());
+                self.join(j, &scope, &arrivals, &written, arm.close())
+            }
+            (shared, arrivals) => {
+                self.push_shared(shared);
+                self.go_on(tests);
+                match (single, arrivals) {
+                    (Some(arm), [arrival]) => self.only_branch(j, arm, arrival, &single_writes),
+                    (Some(arm), _) => {
+                        self.seg.tail = Some(arm.close());
+                        Ok(())
+                    }
+                    (None, _) => Ok(()),
+                }
             }
         }
     }
@@ -749,16 +756,13 @@ impl Body<'_> {
         branch: &mut dyn FnMut(&mut Self, bool) -> R<()>,
     ) -> R<()> {
         let on = one_way(e);
-        let start = self.seg.frames.len();
-        let shared = self.decide(e, on, name, &mut |fx| fx.path(|fx| branch(fx, !on)))?;
-        if !self.ended() {
-            branch(self, on)?;
+        let (tests, shared) = self.decide(e, on, name, &mut |fx| branch(fx, !on))?;
+        self.push_shared(shared);
+        self.go_on(tests);
+        if self.ended() {
+            return Ok(());
         }
-        if let Some(mut shared) = shared {
-            self.keep_common(&mut shared.params);
-            self.place_shared(start, shared);
-        }
-        Ok(())
+        branch(self, on)
     }
 
     /// A link of a condition on the current path: it goes on where `e`
@@ -778,23 +782,59 @@ impl Body<'_> {
         }
     }
 
-    /// Take the current path back to its first `start` frames, where the
-    /// flow was `base`.
-    fn restart(&mut self, start: usize, base: &Flow) {
-        self.seg.frames.truncate(start);
-        self.seg.flow = base.clone();
-        self.seg.tail = None;
+    /// Run `f` on a path of its own from where the current one is, which may
+    /// go on as it.
+    fn aside<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Tests)> {
+        let known = self.scoped_facts.len();
+        let ((out, end), path) = self.on_path(self.seg.flow.clone(), |fx| {
+            let out = f(fx)?;
+            Ok((out, fx.standing(known)))
+        })?;
+        Ok((out, Tests { path, end }))
     }
 
-    /// Write the code of the join point `shared` before the frames from
-    /// `start` on, the tests that jump to it.
-    fn place_shared(&mut self, start: usize, shared: Shared<Closed>) {
-        let frame = Frame::Shared {
+    /// Where the current path is, which left another where it had `known`
+    /// scoped facts.
+    fn standing(&self, known: usize) -> Standing {
+        Standing {
+            flow: self.seg.flow.clone(),
+            proofs: self.kept_now(),
+            facts: self.scoped_facts[known..].to_vec(),
+        }
+    }
+
+    /// Go on from `at`, which a path from here got to.
+    fn stand(&mut self, at: &Standing) {
+        self.seg.flow = at.flow.clone();
+        for (h, x) in &at.proofs {
+            self.names[h.0 as usize] = x.clone();
+        }
+        self.scoped_facts.extend(at.facts.iter().cloned());
+    }
+
+    /// Go on as the path of `tests`.
+    fn go_on(&mut self, tests: Tests) {
+        self.stand(&tests.end);
+        self.seg.frames.extend(tests.path.frames);
+        self.seg.written.extend(tests.path.written);
+        self.seg.tail = tests.path.tail;
+    }
+
+    /// Write the code of the join point `shared`, before the tests that jump
+    /// to it.
+    fn push_shared<T>(&mut self, shared: Option<Shared<T>>) {
+        let Some(shared) = shared else {
+            return;
+        };
+        let (arm, written) = shared.path.arm();
+        self.seg.written.extend(written);
+        let mut code = shared.saved;
+        code.extend(arm.frames);
+        self.push(Frame::Shared {
             j: shared.j,
             listed: shared.listed,
             params: shared.params,
-            body: shared.out,
-        };
-        self.seg.frames.insert(start, (self.at, frame));
+            body: close(code, arm.tail),
+        });
     }
 }
