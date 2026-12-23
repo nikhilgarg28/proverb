@@ -1157,9 +1157,10 @@ abbrev TyParam := CoreSpec.TyParam KTm KTy
 /-- Element `i` of the tuple `elems`, outside the tuple: each element before
 it that it mentions as a bound variable named by its position, as a
 struct's field names an earlier one (`types.tuple.dependent`). Inside
-element `i`, `bound k` is element `i - 1 - k`. -/
-def tupleElement (elems : List Ty) (i : Nat) : Ty :=
-  let f (j d : Nat) : KTm := if j < i then .var (toString (i - 1 - j)) else .bound (j - i + d)
+element `i`, `bound k` is element `i - 1 - k`. `name` gives an element
+another name. -/
+def tupleElement (elems : List Ty) (i : Nat) (name : Nat → String := toString) : Ty :=
+  let f (j d : Nat) : KTm := if j < i then .var (name (i - 1 - j)) else .bound (j - i + d)
   (elems.getD i .never).mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
 abbrev Bound := CoreSpec.Bound KTm KTy
 
@@ -1243,11 +1244,15 @@ structure StructDecl where
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
-with no name in the source. -/
+with no name in the source.
+
+With no initializer it is a static block (`static.mut.block`): uninitialized
+bytes, which the source declares `static mut`. Its value never changes. It
+says which static it is and where its bytes are (`isStaticBlock`). -/
 structure StaticDecl where
   name : String
   ty : Ty
-  init : Const
+  init : Option Const
   mutable : Bool := false
 
 /-- A trait, as far as the logic sees it: the family `Type → Type` of the
@@ -1705,6 +1710,10 @@ def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
     type := tele .pi (.sort 1) n
     value := tele .lam (.constant "PUnit" [1]) n
     opaqueBody := true }
+
+/-- The name of the kernel's constant for the field `f` of the static block
+`x`. -/
+def blockField (x f : String) : String := s!"Static#{x}.{f}"
 
 /-! ## Array and slice contents (RFC 0031) -/
 
@@ -2448,6 +2457,49 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     d.fieldsAt P (image P) (modelImage P) ts is false (some (modelFn P))
   | _ => none
 
+/-- The type of a static block (`static.mut.block`), as the core sees it: a
+struct of a logical number, which says which static it is, and at run time
+the address of its bytes and the address of the flag that says they are
+given out. Its two indices are the size and the alignment of the bytes. -/
+def isStaticBlock (P : Program) : Ty → Bool
+  | T@(.named _ [] [_, _]) => match fieldsOf P T with
+    | some [(_, .logical (.ty key)), (_, .ptr (.int 8 false false)), (_, .ptr .bool)] => key == c "Nat"
+    | _ => false
+  | _ => false
+
+/-- The largest alignment of a static block: a page, which every loader
+honors. -/
+def maxBlockAlign : Nat := 4096
+
+/-- The size and the alignment of the static block a type describes. -/
+def blockExtent (P : Program) (T : Ty) : Option (Nat × Nat) := do
+  let .named _ _ [.nat size, .nat align] := T | none
+  guard (isStaticBlock P T && 0 < size && size < 2 ^ (P.usize - 1))
+  guard (align &&& (align - 1) == 0 && 0 < align && align ≤ maxBlockAlign)
+  pure (size, align)
+
+/-- The value of the static block `x`: a constant for each field. -/
+def blockValue (P : Program) (x : String) (T : Ty) : KTm :=
+  match shapeOfTy P fuel T with
+  | some (.record n shape) =>
+    .record (.record n shape) (.ofList (shape.toList.map fun (f, _) => c (blockField x f)))
+  | _ => .unrepresented "a static block"
+
+/-- The kernel's constants for the fields of the static block `x`
+(`static.mut.block`): its key, a number, and the addresses of its bytes and
+of whether they are out. Nothing is known of them, so two blocks' keys are
+not known to be equal. They are opaque definitions, not axioms: the key's
+body is `0`, and an address's is some pointer. -/
+def blockDefinitions (P : Program) (x : String) (T : Ty) : List ProofKernel.Definition :=
+  let field (f : String) (type value : KTerm) : ProofKernel.Definition :=
+    { name := blockField x f, type, value, opaqueBody := true }
+  let address (f A : String) := field f (.app (.constant "Ptr" []) (.constant A []))
+    (.app (.constant "Ptr.unknown" []) (.constant A []))
+  match fieldsOf P T with
+  | some [(key, _), (bytes, _), (out, _)] =>
+    [field key (.constant "Nat" []) (.nat "0"), address bytes "Nat", address out "Bool"]
+  | _ => []
+
 /-- The field `f` of `T` is mentioned by the type of a sibling, which
 names it (`values.open.dependent`): a write to it alone would leave that
 sibling's type about another value. -/
@@ -2927,7 +2979,7 @@ partial def convTyIn (P : Program) (L : List (String × KTy)) (T U : Ty) : Bool 
   let T := normTy P T
   let U := normTy P U
   T == U ||
-    match skeleton false T U with
+    match skeleton L T U with
     | none => false
     | some false => true
     | some true => accepted (convertible P L (snapOf T) (snapOf U))
@@ -2937,25 +2989,34 @@ where
     | some s => .snap s
     | none => .none
   /-- `T` and `U` alike but for their logical components; `some true` when
-  those differ. An index is the same term under `L`; inside a tuple, where
-  it may name earlier elements, it is written alike. -/
-  skeleton (bound : Bool) : Ty → Ty → Option Bool
-    | .ptr T, .ptr U | .slice T, .slice U => skeleton bound T U
-    | .array T n, .array U m => if n == m then skeleton bound T U else none
+  those differ. An index is the same term under `L`. -/
+  skeleton (L : List (String × KTy)) : Ty → Ty → Option Bool
+    | .ptr T, .ptr U | .slice T, .slice U => skeleton L T U
+    | .array T n, .array U m => if n == m then skeleton L T U else none
     | .tuple Ts ps, .tuple Us qs =>
-      if ps == qs && Ts.length == Us.length then all true (Ts.zip Us) else none
+      if ps == qs && Ts.length == Us.length then elements L.length Ts Us L 0 else none
     | .named n ts is, .named m us js =>
       if n == m && ts.length == us.length && is.length == js.length &&
-          (is.zip js).all (fun e => e.1 == e.2 || (!bound && accepted (sameIn P L e.1 e.2)))
-      then all bound (ts.zip us) else none
+          (is.zip js).all (fun e => accepted (sameIn P L e.1 e.2))
+      then all L (ts.zip us) else none
     | .logical A, .logical B => some (A != B)
     | T, U => if T == U then some false else none
-  all (bound : Bool) : List (Ty × Ty) → Option Bool
+  all (L : List (String × KTy)) : List (Ty × Ty) → Option Bool
     | [] => some false
     | (T, U) :: rest => do
-      let a ← skeleton bound T U
-      let b ← all bound rest
+      let a ← skeleton L T U
+      let b ← all L rest
       pure (a || b)
+  /-- The elements of two tuples from `i` on. An element may name the
+  earlier ones, which are variables of their snapshot types to it. The
+  variables are numbered from `n`, so a tuple inside has others. -/
+  elements (n : Nat) (Ts Us : List Ty) (L : List (String × KTy)) (i : Nat) : Option Bool := do
+    if i ≥ Ts.length then return false
+    let name (k : Nat) := s!"({n + k})"
+    let T := tupleElement Ts i name
+    let a ← skeleton L T (tupleElement Us i name)
+    let b ← elements n Ts Us (L ++ [(name i, snapOf T)]) (i + 1)
+    pure (a || b)
 
 /-! ## The logic, the declarations and their deciders -/
 
@@ -3517,7 +3578,9 @@ def decls (P : Program) : Decls KTm KTy where
       e.variantsAt P (image P) ts
     | _ => none
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
-    (d.ty, (logic P).const d.init)
+    (d.ty, match d.init with
+      | some init => (logic P).const init
+      | none => blockValue P d.name d.ty)
   usize := P.usize
   complete T := foreignValue P P.structs.length T = true
   erasable T := isPhantom P T = true
@@ -4027,9 +4090,9 @@ def sigTys (sig : FnSig KTm KTy) : List Ty :=
     | .places cs => cs.map (·.2)
 
 /-- The program with the kernel's constant for each trait value type it
-writes (`core.any.kernel`), one per skeleton. A skeleton does not change
-under substitution, so the types a program writes give every constant its
-checking needs. -/
+writes (`core.any.kernel`), one per skeleton, and for each static block. A
+skeleton does not change under substitution, so the types a program writes
+give every constant its checking needs. -/
 def Program.prepareTypes (P : Program) : Chk Program := do
   let tys := P.sigs.flatMap (fun f => sigTys f.2)
     ++ P.structs.flatMap (fun d => d.fields.map (·.2))
@@ -4050,7 +4113,8 @@ def Program.prepareTypes (P : Program) : Chk Program := do
       if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
       else acc ++ [anyDefinition skeleton holes.length]
     | none => acc
-  return { P with definitions := P.definitions ++ defs }
+  let blocks := (P.statics.filter (·.init.isNone)).flatMap fun d => blockDefinitions P d.name d.ty
+  return { P with definitions := P.definitions ++ defs ++ blocks }
 
 /-- Each library declaration bound to a prelude declaration is that
 declaration exactly (`core.check.bound`): an inductive type with the same
@@ -4186,7 +4250,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (isStaticBlock P) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }
@@ -4230,9 +4294,14 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
   for d in P.statics do
-    let T ← (constTy d.init : Chk Ty)
-    unless normTy P T == normTy P d.ty do
-      throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
+    match d.init with
+    | some init =>
+      let T ← (constTy init : Chk Ty)
+      unless normTy P T == normTy P d.ty do
+        throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
+    | none =>
+      unless !d.mutable && (blockExtent P (normTy P d.ty)).isSome do
+        throw { decl := d.name, rule := "core.check.static", detail := "a static without an initializer that is not a block" }
   let mut erasedBodies := []
   for (name, sig, body) in P.erasedFns do
     unless sig.erased do

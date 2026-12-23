@@ -92,6 +92,9 @@ structure Heap where
   `o` sits in the cells from `o` (a value has no more cells than bytes). The
   memory operations reach only these blocks. -/
   machine : List (Nat × Nat) := []
+  /-- The blocks of `machine` that are static blocks (`static.mut.block`):
+  they live as long as the program, so nothing frees them. -/
+  fixed : List Nat := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -329,7 +332,7 @@ def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) 
     pure (some [.ptr l.block 0])
   | "free", [[.ptr blk off]] =>
     let h ← get
-    if !(h.machine.any fun (b, al) => b == blk && al != 0) || off != 0 then
+    if !(h.machine.any fun (b, al) => b == blk && al != 0) || h.fixed.contains blk || off != 0 then
       stuck "free of a pointer the allocator did not give"
     if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
     free ⟨blk, off⟩
@@ -591,6 +594,24 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let l ← alloc (List.replicate n .empty)
     modify fun h => { h with machine := (l.block, a) :: h.machine }
     return .ret [.tag 0, .ptr l.block 0]
+  -- A static block's value is the address of its bytes, then the address of
+  -- the flag that says they are given out (`allocStatics`).
+  if op matches .reserveStatic | .returnStatic then
+    let self :: rest := args | stuck "a static block operation without its block"
+    let [.ptr bytes _, .ptr flag _] ← read P self | stuck "a value that is not a static block"
+    let [.bool out] ← readCells ⟨flag, 0⟩ 1 | stuck "a static block without its flag"
+    if op == .reserveStatic then
+      if out then return .ret [.tag 1, .empty]
+      writeCells ⟨flag, 0⟩ [.bool true]
+      return .ret [.tag 0, .ptr bytes 0]
+    let p :: _ := rest | stuck "a static block given back without its pointer"
+    let [.ptr blk 0] ← read P p | stuck "a static block given back at another address"
+    if !out || blk != bytes then stuck "a static block given back that is not out"
+    -- What was written there is gone for the next owner.
+    let some (some old) := (← get).blocks[bytes]? | stuck "a static block that was freed"
+    writeCells ⟨bytes, 0⟩ (List.replicate old.size .empty)
+    writeCells ⟨flag, 0⟩ [.bool false]
+    return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
@@ -874,11 +895,19 @@ inductive Outcome where
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
   P.statics.forM fun d => do
-    let cs := constCells d.init
-    let l ← alloc cs
-    let b := match d.init with
-      | .str _ => Binding.at l .str (some cs.length)
-      | _ => Binding.at l d.ty none
+    let b ← match d.init with
+      | some init =>
+        let cs := constCells init
+        let l ← alloc cs
+        pure (match init with
+          | .str _ => Binding.at l .str (some cs.length)
+          | _ => Binding.at l d.ty none)
+      | none =>
+        let some (size, align) := blockExtent P (normTy P d.ty) | stuck "a static block of no size"
+        let bytes ← alloc (List.replicate size .empty)
+        let flag ← alloc [.bool false]
+        modify fun h => { h with machine := (bytes.block, align) :: h.machine, fixed := bytes.block :: h.fixed }
+        pure (.at (← alloc [.ptr bytes.block 0, .ptr flag.block 0]) d.ty none)
     modify fun h => { h with statics := h.statics ++ [(d.name, b)] }
 
 /-- Run `g` with no arguments, on at most `fuel` calls and iterations. -/

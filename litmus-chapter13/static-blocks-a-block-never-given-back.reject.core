@@ -1,0 +1,96 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+struct StaticBlock<; n, al> { key: Nat, bytes: Ptr<u8>, out: Ptr<bool> }
+
+#[linear]
+struct Held<; k> {  }
+
+enum Opt { None, Some(bool) }
+
+#[plain]
+enum Maybe<T: ?Discard> { Some(T), None }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+static FIRST: StaticBlock<; 8, 16>;
+
+static SECOND: StaticBlock<; 8, 16>;
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+#[intrinsic(reserve_static)]
+fn acquire<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>) -> (result: val Maybe<(Ptr<u8>, Held<; self.key>)>);
+
+#[intrinsic(return_static)]
+fn release<; n: Nat, al: Nat>(self: &StaticBlock<; n, al>, p: Ptr<u8>, h: Held<; self.key>) -> (result: val ());
+
+fn keep<; k: Nat>(h: Held<; k>) -> (result: val Held<; k>);
+
+fn agree<; x: Ptr Nat, y: Ptr Nat>(; same: Eq.{1} (Ptr Nat) x y) -> (result: val ());
+
+#[intrinsic(load)]
+fn load<T: ?Discard>(p: Ptr<T>) -> (result: val T);
+
+#[intrinsic(store)]
+fn store<T: ?Discard>(p: Ptr<T>, v: T) -> (result: val ());
+
+fn main() -> (result: val u8) {
+    var a: Maybe<(Ptr<u8>, Held<; Static#FIRST.key>)>;
+    a := acquire<; 8, 16>(&static FIRST);
+    case move a as was_a of {
+        Some(ga) => {
+            destruct ga;
+            var pa: Ptr<u8>;
+            pa := copy ga.0;
+            var ha: Held<; Static#FIRST.key>;
+            ha := move ga.1;
+            return (0u8)
+        }
+        None() => {
+            return (1u8)
+        }
+    }
+}

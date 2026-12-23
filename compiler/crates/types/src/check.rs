@@ -623,6 +623,9 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// The initializer of the `static mut` being checked, the one place
+    /// for a static block (`static.mut.block`).
+    storage: Option<u32>,
     /// What each parameter of a call stands for in its signature's types,
     /// by the call's node, where the call's `needs` entries mention one
     /// (`types.param.index`, `fn.contract.entries`)
@@ -992,6 +995,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            storage: None,
             call_values: FastMap::default(),
             contract_call: None,
             named_call: None,
@@ -1265,17 +1269,47 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     }
 }
 
-pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId, Diagnostic)> {
+/// The errors in the initializer of a constant or a static, and whether it
+/// makes the static a block of storage (`static.mut.block`).
+pub(crate) fn check_initializer(
+    cx: &Cx<'_>,
+    id: ItemId,
+    ty: Ty,
+) -> (Vec<(FileId, Diagnostic)>, bool) {
     let item = cx.reader.resolved().world.item(id);
     let decl = cx.reader.node(item.file, item.node);
     let scope = item_scope(item, ty);
     let mut fcx = Fcx::new(cx, &scope);
+    let mut block = false;
     if let Some(init) = decl
         .children()
         .skip_while(|c| c.kind() != K::Eq)
         .find(|c| !c.is_token())
     {
         fcx.check(init, Some(&Exp { ty, why: None }));
+        block = item.kind == ItemKind::Static
+            && fcx
+                .calls
+                .iter()
+                .any(|&(at, f, _)| at == init.index() && Some(f) == cx.sigs.static_uninit);
+        if block {
+            fcx.storage = Some(init.index());
+            if decl.child(K::Mut).is_none() {
+                fcx.report(
+                    Diagnostic::new(
+                        codes::STATIC_BLOCK,
+                        "a static block is declared with `static mut`",
+                        item.name_span,
+                        "its bytes are written while the program runs",
+                    )
+                    .fix(
+                        "declare it `mut`",
+                        Span::at(item.name_span.start),
+                        "mut ",
+                    ),
+                );
+            }
+        }
     }
     if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1285,13 +1319,52 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId,
             "the value would never be consumed",
         ));
     }
-    fcx.finish().diags
+    (fcx.finish().diags, block)
+}
+
+/// The logical code of the types a struct or a static is declared with.
+pub(crate) fn check_written_types(cx: &Cx<'_>, id: ItemId) -> FnResult {
+    match cx.reader.resolved().world.item(id).kind {
+        ItemKind::Struct => check_struct(cx, id),
+        ItemKind::Static => check_static_type(cx, id),
+        _ => FnResult::default(),
+    }
+}
+
+/// The logical code of a static's type, `StaticBlock<{1 << 20}, 4096>`
+/// (`static.class`), which names no parameter.
+fn check_static_type(cx: &Cx<'_>, id: ItemId) -> FnResult {
+    let item = cx.reader.resolved().world.item(id);
+    let decl = cx.reader.node(item.file, item.node);
+    let (Some(&ty), Some(written)) = (
+        cx.sigs.values.get(&id),
+        decl.children()
+            .find(|c| crate::items::is_type_node(c.kind())),
+    ) else {
+        return FnResult::default();
+    };
+    let names = |tok: u32| cx.reader.def(item.file, tok);
+    let mut found = Vec::new();
+    proposition_at(written, &names, &mut found);
+    let scope = FnSig {
+        logic: true,
+        ..item_scope(item, ty)
+    };
+    let mut fcx = Fcx::new(cx, &scope);
+    fcx.type_application(ty, written.span(), &mut Vec::new());
+    for p in found {
+        fcx.proposition(p);
+    }
+    let mut result = fcx.finish();
+    result.logical = result.body.take();
+    result.locals.clear();
+    result
 }
 
 /// The logical code of a struct's field types, `small: @(n < 100)`:
 /// checked in the struct's scope, each field a value of its type
 /// (`types.struct.fields`).
-pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
+fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     let adt = &cx.sigs.adts[&item];
     if adt.kind != AdtKind::Struct {
         return FnResult::default();
@@ -3855,6 +3928,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("use a signed type, or subtract from a larger value");
                 self.report(d);
+            }
+        }
+        // the bytes of a static block are in its static, so it has no value
+        // anywhere else (`static.mut.block`)
+        if let Some(uninit) = self.cx.sigs.static_uninit {
+            let stray: Vec<u32> = (self.calls.iter())
+                .filter(|&&(at, f, _)| f == uninit && Some(at) != self.storage)
+                .map(|&(at, ..)| at)
+                .collect();
+            for at in stray {
+                let span = self.cx.reader.node(self.file, at).span();
+                self.report(
+                    Diagnostic::new(
+                        codes::STATIC_BLOCK,
+                        "a static block has no value outside a `static mut`",
+                        span,
+                        "not the initializer of a `static mut`",
+                    )
+                    .help(
+                        "declare the storage as an item, such as \
+                         `static mut POOL: StaticBlock<64, 8> = StaticBlock::uninit();`, \
+                         and use it by name",
+                    ),
+                );
             }
         }
         if let Some(start) = self.definition_calls {

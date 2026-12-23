@@ -2,8 +2,10 @@
 Writes the chapter 13 programs (`CoreSpec.Export`), each with its text
 (`CoreSpec.Print`): a prelude and one file per program.
 
-  export chapter13 <dir>
+  export chapter13 <dir> [<text>]
   export fuzz <first seed> <count> <dir>
+
+With a text, `export chapter13` writes only the programs whose names hold it.
 
 `export fuzz` writes the random programs of `CoreSpec.Kernel.Fuzz`, one
 per seed, and for each seed a mutant with one planted mistake, the kind
@@ -36,6 +38,7 @@ import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.StaticBlockLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -101,7 +104,8 @@ def main (args : List String) : IO UInt32 := do
             IO.FS.writeFile s!"{dir}/{name}.planted.core" (CoreSpec.Print.program f.program)
       IO.println s!"wrote {count} programs and {count} with a planted mistake to {dir}, {rejected} wrong verdicts"
       pure (if rejected == 0 then 0 else 1)
-  | ["chapter13", dir] =>
+  | "chapter13" :: dir :: only =>
+      let wanted (name : String) := only.all fun text => (name.splitOn text).length > 1
       Lean.initSearchPath (← Lean.findSysroot)
       let env ← Lean.importModules #[{module := `Init}] {}
       IO.FS.createDirAll dir
@@ -113,7 +117,9 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
+        ++ CoreSpec.Kernel.StaticBlockLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
+      let programs := programs.filter (wanted ·.1)
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with
           | .ok f => pure f
@@ -121,7 +127,7 @@ def main (args : List String) : IO UInt32 := do
         let kind := if f.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
         IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
-      let fills := CoreSpec.Kernel.KernelLitmus.fillPrograms base
+      let fills := (CoreSpec.Kernel.KernelLitmus.fillPrograms base).filter (wanted ·.1)
       for (name, P) in fills do
         let f ← match CoreSpec.Kernel.fillFixture prelude name P with
           | .ok f => pure f
@@ -132,5 +138,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {programs.length + fills.length} programs to {dir}"
       pure 0
   | _ =>
-      IO.eprintln "usage: export chapter13 <dir> | export fuzz <first seed> <count> <dir>"
+      IO.eprintln "usage: export chapter13 <dir> [<text>] | export fuzz <first seed> <count> <dir>"
       pure 1

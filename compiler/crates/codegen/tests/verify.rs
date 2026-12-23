@@ -88,6 +88,7 @@ fn validates_parameter_slots_before_reading_a_static_method_signature() {
                 name: "method".into(),
                 ty,
                 init: vec![Operand::Function(0)],
+                block: None,
             });
         },
         "parameter has unknown local",
@@ -390,6 +391,7 @@ fn revised_program() -> Program {
         name: "values".into(),
         ty: TypeId(6),
         init: vec![Operand::U32(1), Operand::U32(2)],
+        block: None,
     });
     p
 }
@@ -811,6 +813,7 @@ fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
         name: "input".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(11)],
+        block: None,
     });
     p.functions[0].statements[0] = Stmt::Assign(
         Place::local(LocalId(0)),
@@ -865,6 +868,7 @@ fn relink_retains_only_bodies_with_stable_imports() {
         name: "data".into(),
         ty: TypeId(0),
         init: vec![Operand::U32(1)],
+        block: None,
     });
     let old = VerifiedProgram::new(p.clone(), 1).unwrap();
     let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 2);
@@ -927,5 +931,64 @@ fn accepts_a_case_arm_that_binds_none_of_its_payload() {
             }],
         );
         verify(&p, 1).unwrap();
+    }
+}
+
+/// A static block's storage, as `static.mut.block` lays it out: the bytes and
+/// the flag that says they are given out.
+fn block_program() -> Program {
+    let mut p = program();
+    p.types.extend([
+        Type::Integer {
+            bits: 8,
+            signed: false,
+        },
+        Type::Array(TypeId(6), 16),
+        Type::Struct(1),
+    ]);
+    p.structs.push(Struct {
+        name: "StaticBlock".into(),
+        linkage: Linkage::Internal,
+        copy: false,
+        discard: false,
+        has_erased_fields: true,
+        fields: vec![
+            Field {
+                name: "bytes".into(),
+                ty: TypeId(7),
+            },
+            Field {
+                name: "out".into(),
+                ty: TypeId(1),
+            },
+        ],
+    });
+    p.statics.push(Static {
+        name: "pool".into(),
+        ty: TypeId(8),
+        init: vec![],
+        block: Some(16),
+    });
+    p
+}
+#[test]
+fn a_static_block_is_bytes_and_a_flag_at_a_power_of_two() {
+    verify(&block_program(), 2).unwrap();
+    let malformed: [fn(&mut Program); 6] = [
+        |p| p.statics[0].block = Some(12),
+        |p| p.statics[0].block = Some(0),
+        |p| p.statics[0].init = vec![Operand::Bool(false)],
+        |p| p.types[7] = Type::Array(TypeId(6), 0),
+        |p| p.types[7] = Type::Array(TypeId(0), 16),
+        |p| p.statics[0].ty = TypeId(3),
+    ];
+    for (case, change) in malformed.into_iter().enumerate() {
+        let mut p = block_program();
+        change(&mut p);
+        let error = verify(&p, 2).expect_err(&format!("case {case} is accepted"));
+        assert!(
+            error.contains("not the storage of a static block"),
+            "case {case}: {error}"
+        );
     }
 }

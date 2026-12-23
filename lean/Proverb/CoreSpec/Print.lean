@@ -346,6 +346,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
       | .ptrCast => "ptr_cast"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
+      | .reserveStatic => "reserve_static" | .returnStatic => "return_static"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with
@@ -421,7 +422,8 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ const s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty
+    ++ (match s.init with | some init => " = " ++ const init | none => "") ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

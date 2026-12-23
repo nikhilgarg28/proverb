@@ -322,6 +322,21 @@ fn verify_program(
             }
             continue;
         }
+        if let Some(align) = s.block {
+            let storage = match &p.types[s.ty.0] {
+                Type::Struct(i) => match p.structs[*i].fields.as_slice() {
+                    [bytes, out] => Some((&p.types[bytes.ty.0], &p.types[out.ty.0])),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let block = matches!(storage, Some((Type::Array(t, n), Type::Bool))
+                if *n > 0 && matches!(p.types[t.0], Type::Integer { bits: 8, signed: false }));
+            if !block || !align.is_power_of_two() || !s.init.is_empty() {
+                return Err(format!("{}: not the storage of a static block", s.name));
+            }
+            continue;
+        }
         // A static holds closed constants: one scalar, the elements of an
         // array, or the fields of a struct, each a constant or a function
         // address (a member table of a shared generic body).

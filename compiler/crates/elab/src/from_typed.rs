@@ -190,6 +190,9 @@ pub struct Env {
     pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
+    /// Each static, by path.
+    #[serde(default)]
+    pub statics: LayeredMap<String, Static>,
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
@@ -459,6 +462,7 @@ impl Env {
         self.accessors.freeze();
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
+        self.statics.freeze();
         self.interfaces.freeze();
         self.simple_supers.freeze();
         self.logic_decls.freeze();
@@ -763,6 +767,18 @@ fn ty_names_index(d: &t::TypedDecl, ty: t::TyId, is: &dyn Fn(t::TermId) -> bool)
     }
 }
 
+/// What a static's declaration says of it to the bodies that name it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Static {
+    /// Its type, and the logical arguments written in it, which the typer
+    /// keeps for no other declaration.
+    pub ty: c::Ty,
+    pub indices: Vec<c::TmTree>,
+    /// What logic reads it as, where that is known
+    /// ([`Types::static_value`]).
+    pub value: Option<c::TmTree>,
+}
+
 /// What fixes the indices of a function's parameter's type, where it has
 /// any to fix.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -919,6 +935,7 @@ impl Env {
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
+            statics: LayeredMap::new(),
             pow_fn: None,
             list_get: None,
             funext_fn: None,
@@ -982,6 +999,7 @@ impl Env {
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
         let mut contracts = Vec::new();
+        let mut statics = Vec::new();
         for d in decls {
             let d = d.borrow();
             let path = d.path_of(d.path);
@@ -996,6 +1014,7 @@ impl Env {
                 }
             }
             match &d.kind {
+                t::DeclKind::Static { ty, init, .. } => statics.push((path, d, *ty, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
                         || !f.gives.is_empty()
@@ -1629,6 +1648,20 @@ impl Env {
                 env.result_tuples.insert(path.to_string(), r);
             }
         }
+        for (path, d, ty, init) in statics {
+            let tys = Types::new(&env, d);
+            let value = tys.static_value(path, d.node, ty, init.as_ref());
+            if let Ok(ty) = tys.ty(st, d.node, ty) {
+                let indices = match &ty {
+                    c::Ty::Named { indices, .. } => {
+                        indices.iter().map(|&i| c::tree::tree(st, i)).collect()
+                    }
+                    _ => vec![],
+                };
+                let of = Static { ty, indices, value };
+                env.statics.insert(path.to_string(), of);
+            }
+        }
         for &(path, d, f) in &dependent {
             let names = local_names(f);
             let (_, runtime) = proof_params(d, f);
@@ -2212,6 +2245,11 @@ fn elaborate_with_reads(
         t::DeclKind::Fn(_) if env.bound.contains_key(&name) => {
             unsupported(d.node, "a function bound to a prelude rule")
         }
+        // it is only written as the initializer of a static, which then has
+        // none (`static.mut.block`)
+        t::DeclKind::Fn(f) if f.attrs.lang.as_deref() == Some(STATIC_UNINIT) => {
+            Ok(Elaborated::Nothing)
+        }
         t::DeclKind::Fn(f) => {
             let Bindings {
                 names,
@@ -2370,7 +2408,7 @@ fn elaborate_with_reads(
         t::DeclKind::Static {
             ty,
             mutable: false,
-            init,
+            init: Some(init),
         } => {
             let t::ExprKind::Lit(lit) = &init.kind else {
                 return unsupported(init.node, "this static initializer");
@@ -2379,9 +2417,21 @@ fn elaborate_with_reads(
                 name,
                 ty: tys.ty(st, d.node, *ty)?,
                 mutable: false,
-                init: tys.literal(st, init, lit)?,
+                init: Some(tys.literal(st, init, lit)?),
             }))
         }
+        // A static block (`static.mut.block`). The static holds the address
+        // of its bytes, which never changes, so it is an immutable one.
+        t::DeclKind::Static {
+            ty,
+            mutable: true,
+            init: None,
+        } => Ok(Elaborated::Static(c::StaticDecl {
+            name,
+            ty: tys.ty(st, d.node, *ty)?,
+            mutable: false,
+            init: None,
+        })),
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -3568,7 +3618,7 @@ pub(crate) fn elaborate_program_over(
                         name,
                         ty: c::Ty::Str,
                         mutable: false,
-                        init: c::Const::Str { value },
+                        init: Some(c::Const::Str { value }),
                     });
                 }
                 let contract = adapter.map(|pair| {
@@ -3602,7 +3652,25 @@ pub(crate) fn elaborate_program_over(
                 }
                 p.fns.push((name, sig));
             }
-            Elaborated::Static(s) => p.statics.push(s),
+            Elaborated::Static(s) => {
+                // the size and the alignment of a static block are the
+                // checker's to refuse, at the declaration
+                if s.init.is_none() {
+                    origins.push(FnOrigins {
+                        identity: None,
+                        name: s.name.clone(),
+                        file: d.file,
+                        decl: d.node,
+                        origins: Origins::default(),
+                        proof_result: None,
+                        proof_sites: None,
+                        logical_bindings: vec![],
+                        contract: None,
+                        unwritten: vec![],
+                    });
+                }
+                p.statics.push(s)
+            }
             Elaborated::Struct(s) => {
                 if let Some(special) = env.semantic_record(&s) {
                     p.structs.push(special);
@@ -3658,7 +3726,8 @@ pub(crate) fn elaborate_program_over(
     logical_cycles(st, &p, &pending, &sites)?;
     let late = late_inductives(&p, &pending, base);
     let mut logic = None;
-    if !pending.is_empty() || !sigs.is_empty() {
+    let computed = p.statics.iter().any(|s| !indices_computed(st, s));
+    if !pending.is_empty() || !sigs.is_empty() || computed {
         let sources = Sources {
             sites: &sites,
             origins: &origins,
@@ -4036,6 +4105,33 @@ fn in_admission_order(
     (early, defs)
 }
 
+/// Whether the checker reads the size and the alignment of the static `s`,
+/// if it is a static block, as they stand (`static.mut.block`).
+fn indices_computed(st: &Store, s: &c::StaticDecl) -> bool {
+    s.init.is_some() || c::kernel::block_indices(st, &s.ty).is_some()
+}
+
+/// Write the size and the alignment of a static block as the numbers they
+/// compute to: `{1 << 20}` as `1048576`. One that computes to no number
+/// stays, and the checker refuses it.
+fn compute_indices(k: &c::kernel::Kernel<'_>, st: &mut Store, s: &mut c::StaticDecl) {
+    use proverb_core::proof_kernel::Term;
+    if indices_computed(st, s) {
+        return;
+    }
+    let c::Ty::Named { indices, .. } = &mut s.ty else {
+        return;
+    };
+    for i in indices {
+        let Ok(term) = c::tree::lower_closed(&c::tree::tree(st, *i)) else {
+            continue;
+        };
+        if let Ok(Term::Nat { value }) = k.whnf_in_context(st, &[], &term) {
+            *i = c::tree::id(st, &c::TmTree::Nat { n: value });
+        }
+    }
+}
+
 /// The logic fns whose bodies leave proofs to the search, as definitions
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
@@ -4296,6 +4392,9 @@ fn fill_definitions(
     // Then the contracts, with every definition admitted.
     let logic = k.logic();
     let mut k = k.finish();
+    for s in &mut p.statics {
+        compute_indices(&k, st, s);
+    }
     for PendingSig { slot, file, holes } in sigs {
         let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
@@ -4893,7 +4992,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false, false).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -5343,6 +5442,13 @@ impl Types<'_> {
         }
     }
 
+    /// Whether the local `l` of `f` is a term of the logic: every one of a
+    /// logic fn, and of a run-time function those of a logical type.
+    fn logical_local(&self, f: &t::FnDecl, l: t::LocalId) -> bool {
+        matches!(self.d.kind, t::DeclKind::LogicFn(_))
+            || self.env.logical(self.d, f.locals[l.0 as usize].ty)
+    }
+
     /// An index term of a type: a logical parameter of the declaration
     /// (`types.logical.opaque`), by its Core name.
     fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::TmTree> {
@@ -5379,12 +5485,18 @@ impl Types<'_> {
                 let mut s = logic::Scope::new(&logical, &[], &names);
                 return self.term(e, &mut s);
             }
+            // in the type of a static, which has no parameters
+            if let t::DeclKind::Static { .. } = &self.d.kind {
+                return self.term(e, &mut logic::Scope::new(&[], &[], &[]));
+            }
             let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.d.kind else {
                 return unsupported(node, "an index term that is not a parameter");
             };
             let names = local_names(f);
-            let logical: Vec<t::LocalId> = (0..f.locals.len() as u32).map(t::LocalId).collect();
-            let mut s = logic::Scope::new(&logical, &[], &names);
+            let (logical, modeled): (Vec<_>, Vec<_>) = (0..f.locals.len() as u32)
+                .map(t::LocalId)
+                .partition(|&l| self.logical_local(f, l));
+            let mut s = logic::Scope::new(&logical, &modeled, &names);
             if matches!(self.d.kind, t::DeclKind::Fn(_)) {
                 s.entry = f
                     .params
@@ -5396,6 +5508,13 @@ impl Types<'_> {
             return self.term(e, &mut s);
         };
         let name = match &self.d.kind {
+            // a run-time local is its snapshot, and the index is its model
+            t::DeclKind::Fn(f) if !self.logical_local(f, l) => {
+                let at = c::TmTree::Var {
+                    x: local_name(f, l.0 as usize),
+                };
+                return self.model_of(node, f.locals[l.0 as usize].ty, at);
+            }
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
             // a run-time sibling field is its snapshot; an index of a
             // logical type takes its model (`types.param.index`), as the
@@ -6417,6 +6536,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.fresh_empty" => c::MemOp::FreshEmpty,
         "mem.reserve_system" => c::MemOp::ReserveSystem,
         "mem.return_system" => c::MemOp::ReturnSystem,
+        "mem.reserve_static" => c::MemOp::ReserveStatic,
+        "mem.return_static" => c::MemOp::ReturnStatic,
         "mem.via" => c::MemOp::Via,
         "mem.via_mut" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
@@ -6745,6 +6866,8 @@ const POW: &str = "logic.pow";
 const ABORT: &str = "abort";
 const UNREACHABLE: &str = "unreachable";
 const START: &str = "start";
+/// The language item that is the initializer of a static block.
+const STATIC_UNINIT: &str = "mem.static_uninit";
 
 /// A form whose value comes from more than one arm.
 fn arms(e: &t::Expr) -> bool {
@@ -8687,10 +8810,10 @@ impl<'a> Body<'a> {
         }
         // a value whose type has an index the typer keeps no term for: a
         // local's type is the one it was declared at, from the call it was
-        // bound from ([`Self::binder_tys`]); a struct literal's has its
-        // fields' indices
+        // bound from ([`Self::binder_tys`]), and a static's the one it is
+        // written with; a struct literal's has its fields' indices
         if self.tys.has_open_index(e.ty) {
-            if let Some(ty) = self.declared_local_ty(e) {
+            if let Some(ty) = self.declared_ty(e) {
                 return Ok(ty);
             }
             if let Some(ty) = self.struct_literal_ty(e)? {
@@ -8767,18 +8890,16 @@ impl<'a> Body<'a> {
         }))
     }
 
-    /// The Core type the local `e` uses, or moves or copies, was declared
-    /// at.
-    fn declared_local_ty(&self, e: &t::Expr) -> Option<c::Ty> {
-        let x = match &e.kind {
-            t::ExprKind::Local(x) => x,
-            t::ExprKind::Use { place, .. } => match &place.kind {
-                t::ExprKind::Local(x) => x,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        self.owned.get(&self.names[x.0 as usize]).cloned()
+    /// The Core type that the local or the static `e` uses, moves, copies
+    /// or borrows was declared at.
+    fn declared_ty(&self, e: &t::Expr) -> Option<c::Ty> {
+        use t::ExprKind as K;
+        match &e.kind {
+            K::Use { place, .. } | K::Borrow { place, .. } => self.declared_ty(place),
+            K::Local(x) => self.owned.get(&self.names[x.0 as usize]).cloned(),
+            K::Static(p) => Some(self.tys.static_at(*p)?.ty.clone()),
+            _ => None,
+        }
     }
 
     /// The Core type of `id` in the body: a logical local the body
@@ -8967,6 +9088,7 @@ impl<'a> Body<'a> {
                     .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
                     .ok()
             }
+            c::Place::Stat { x } => self.tys.env.statics.get(x)?.value.clone(),
             _ => None,
         }
     }
@@ -9520,7 +9642,25 @@ impl<'a> Body<'a> {
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
         let mut fs = Vec::new();
         let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
-            return unsupported(node, "moving out of this place");
+            let mut whole = p;
+            while let c::Place::Field { p, .. } | c::Place::Elem { p, .. } = whole {
+                whole = p;
+            }
+            return match whole {
+                c::Place::Stat { .. } => Err(Unsupported {
+                    node,
+                    file: None,
+                    construct: "moving out of a static".into(),
+                    internal: false,
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::MOVED_FROM_SHARED.0,
+                        message: SourceMessage::Plain("a value cannot be moved out of a static"),
+                        help: "Every function that names the static reads it. Take it by `&`, or copy what is `Copy`.".into(),
+                    }),
+                }),
+                _ => unsupported(node, "moving out of this place"),
+            };
         };
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);

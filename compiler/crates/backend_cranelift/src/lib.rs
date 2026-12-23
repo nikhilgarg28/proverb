@@ -701,15 +701,16 @@ fn emit_input(
             statics.push(Some((id, false)));
             continue;
         }
+        let writable = s.block.is_some();
         let id = if part.is_some() {
             let linkage = if defines_statics {
                 NativeLinkage::Hidden
             } else {
                 NativeLinkage::Import
             };
-            module.declare_data(&format!("pv_static{index}"), linkage, false, false)
+            module.declare_data(&format!("pv_static{index}"), linkage, writable, false)
         } else {
-            module.declare_anonymous_data(false, false)
+            module.declare_anonymous_data(writable, false)
         }
         .map_err(|e| e.to_string())?;
         statics.push(Some((id, defines_statics)));
@@ -717,6 +718,12 @@ fn emit_input(
             continue;
         }
         let mut data = DataDescription::new();
+        if let Some(align) = s.block {
+            data.define_zeroinit(layout.size as usize);
+            data.set_align(align);
+            module.define_data(id, &data).map_err(|e| e.to_string())?;
+            continue;
+        }
         let bytes = static_bytes(
             p,
             s,

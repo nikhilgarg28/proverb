@@ -4,6 +4,7 @@ mod emit;
 mod foreign;
 pub use foreign::{header, header_prepared, namespace_types};
 use proverb_erase::*;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
@@ -384,8 +385,23 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         }
     }
     // After the prototypes: a member table holds function addresses.
+    // One that no function names is left out: C warns of an unused variable.
+    let mut named = BTreeSet::new();
+    for id in prepared.emitted_functions() {
+        proverb_codegen::references(&p.functions[id], |r| {
+            if let proverb_codegen::Reference::Static(i) = r {
+                named.insert(i);
+            }
+        });
+    }
     for (i, s) in p.statics.iter().enumerate() {
-        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
+        if !named.contains(&i) || p.zero_sized(s.ty) {
+            continue;
+        }
+        // A static block starts as zero bytes, as C starts every static.
+        if let Some(align) = s.block {
+            let ty = c_type(s.ty);
+            writeln!(out, "static _Alignas({align}) {ty} pv_static{i};").unwrap();
             continue;
         }
         let constant = |o: &Operand, ty: TypeId| -> Result<String> {

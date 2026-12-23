@@ -343,8 +343,10 @@ structure IProgram where
   word : Nat := 64
   /-- How the target aligns scalars. -/
   scalarAlign : Kernel.ScalarAlign := {}
-  /-- The runtime statics in declaration order: name, storage, initializer. -/
-  statics : List (String × IType × List IOperand)
+  /-- The runtime statics in declaration order: name, storage, initializer.
+  A static block (`static.mut.block`) has no initializer and an alignment:
+  storage of zero bytes that the program writes. -/
+  statics : List (String × IType × List IOperand × Option Nat)
   structs : List (String × List (String × IType))
   enums : List (String × List (String × List IType))
   /-- The enums that store no tag: the unions (`types.union`), by name. -/
@@ -1559,11 +1561,15 @@ def emit (s : IStmt) : LM Unit := modify (·.push s)
 
 def Path.ir (p : Path) : IPlace := { root := p.root, path := p.proj }
 
-/-- The storage of a static: for a `str`, its text's bytes as `[u8; n]`. -/
+/-- The storage of a static: for a `str`, its text's bytes as `[u8; n]`; for
+a static block its bytes and the flag that says they are given out. -/
 def staticStorage (P : Kernel.Program) (d : Kernel.StaticDecl) : Except String RTy :=
   match d.init with
-  | Const.str text => pure (.array (.int 8 false) text.utf8ByteSize)
-  | _ => rty P d.ty
+  | some (.str text) => pure (.array (.int 8 false) text.utf8ByteSize)
+  | some _ => rty P d.ty
+  | none => do
+    let some (size, _) := blockExtent P (normTy P d.ty) | .error (unsupported "a static block of no size")
+    rty P (.tuple [.array (.int 8 false false) (.lit size), .bool])
 
 def constant : Const → Except String IOperand
   | .int v 32 false _ => if v < 0 || v ≥ 2 ^ 32 then .error (unsupported "a u32 constant out of range")
@@ -1694,13 +1700,23 @@ partial def place : Place KTm KTy → LM PlaceL
       throwE (unsupported "a static with no runtime value")
     if d.mutable then throwE (unsupported "a mutable static")
     match d.init with
-    | .str text =>
+    | some (.str text) =>
       -- A `str` place is its bytes as a slice; the static stores them as
       -- an array.
       let tmp ← liftM (temp RTy.str)
       emit (.assign ⟨tmp, []⟩ (.range ⟨.static x, []⟩ (.literal 0) (.literal text.utf8ByteSize)))
       pure (.whole ⟨tmp, []⟩ .str)
-    | _ => pure (.whole ⟨.static x, []⟩ d.ty)
+    | some _ => pure (.whole ⟨.static x, []⟩ d.ty)
+    | none =>
+      -- A static block's value is the addresses of its bytes and its flag.
+      let bytes ← liftM (temp (.ptr (.int 8 false)))
+      emit (.assign ⟨bytes, []⟩ (.address ⟨.static x, [.field 0, .element (.literal 0)]⟩))
+      let flag ← liftM (temp (.ptr .bool))
+      emit (.assign ⟨flag, []⟩ (.address ⟨.static x, [.field 1]⟩))
+      let rt ← liftE (rty P d.ty)
+      let tmp ← liftM (temp rt)
+      emit (.assign ⟨tmp, []⟩ (.struct rt.show [.read ⟨bytes, []⟩, .read ⟨flag, []⟩]))
+      pure (.whole ⟨tmp, []⟩ d.ty)
   | .field p f => do
     match ← place p with
     | .whole path t => field path t f
@@ -2097,6 +2113,30 @@ def memOp (op : MemOp) (ins : List Kernel.Ty) (os : List IOperand) : LM IValue :
     pure (.use .unit)
   | _, _ => throwE (unsupported "a memory operation with the wrong operands")
 
+/-- The type of the pointer in the `Option` of a block an operation gives
+(`memOpOk`). -/
+def blockPointer (ret : Result KTm KTy) : LM Kernel.Ty := do
+  let .owned (.named _ [.tuple parts _] _) := ret | throwE (unsupported "an invalid block result")
+  let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
+  pure ptr
+
+/-- The `Option` of a block an operation gives: `None` where `absent`, else
+the pointer `p`, whose other parts have no run-time form. -/
+def optionalBlock (ret : Result KTm KTy) (absent p : IOperand) : LM IValue := do
+  let .owned (t@(.named _ [data] _)) := ret | throwE (unsupported "an invalid block result")
+  let vs ← liftE (enumVariants P t)
+  let some yes := vs.findIdx? (·.1 == "Some") | throwE (unsupported "missing Some")
+  let some no := vs.findIdx? (·.1 == "None") | throwE (unsupported "missing None")
+  let rt ← liftE (rty P data)
+  let payload ← liftM (temp rt)
+  emit (.assign ⟨payload, []⟩ (.struct rt.show [p]))
+  let opt ← liftE (rty P t)
+  let result ← liftM (temp opt)
+  emit (.ite absent
+    (.assign ⟨result, []⟩ (.enum opt.show no []))
+    (.assign ⟨result, []⟩ (.enum opt.show yes [.read ⟨payload, []⟩])))
+  return .use (.read ⟨result, []⟩)
+
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing
 operation gives the pair of its wrapped result and whether the exact one
@@ -2108,30 +2148,28 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   if i matches .abort then
     emit .abort
     return .use .unit
+  -- A static block's fields are the address of its bytes and of its flag.
+  if let (.mem op, .shared block :: _) := (i, as) then
+    let flag : IPlace := { block with path := block.path ++ [.field 1, .deref] }
+    if op == .reserveStatic then
+      let out ← liftM (temp .bool)
+      emit (.assign ⟨out, []⟩ (.use (.read flag)))
+      emit (.assign flag (.use (.bool true)))
+      return ← optionalBlock P ret (.read ⟨out, []⟩) (.read { block with path := block.path ++ [.field 0] })
+    if op == .returnStatic then
+      emit (.assign flag (.use (.bool false)))
+      return .use .unit
   let os ← as.mapM fun
     | .value o => pure o
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if let .mem op := i then
     if op == .reserveSystem then
-      let ([n, al], .owned (t@(.named _ [data@(.tuple parts _)] _))) := (os, ret)
-        | throwE (unsupported "invalid System allocation")
-      let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
-      let vs ← liftE (enumVariants P t)
-      let some yes := vs.findIdx? (·.1 == "Some") | throwE (unsupported "missing Some")
-      let some no := vs.findIdx? (·.1 == "None") | throwE (unsupported "missing None")
-      let p ← liftM (temp (← liftE (rty P ptr)))
+      let [n, al] := os | throwE (unsupported "invalid System allocation")
+      let p ← liftM (temp (← liftE (rty P (← blockPointer ret))))
       emit (.assign ⟨p, []⟩ (.tryAlloc n al))
       let failed ← liftM (temp .bool)
       emit (.assign ⟨failed, []⟩ (.isNull (.read ⟨p, []⟩)))
-      let rt ← liftE (rty P data)
-      let payload ← liftM (temp rt)
-      emit (.assign ⟨payload, []⟩ (.struct rt.show [.read ⟨p, []⟩]))
-      let opt ← liftE (rty P t)
-      let result ← liftM (temp opt)
-      emit (.ite (.read ⟨failed, []⟩)
-        (.assign ⟨result, []⟩ (.enum opt.show no []))
-        (.assign ⟨result, []⟩ (.enum opt.show yes [.read ⟨payload, []⟩])))
-      return .use (.read ⟨result, []⟩)
+      return ← optionalBlock P ret (.read ⟨failed, []⟩) (.read ⟨p, []⟩)
     if op == .returnSystem then
       let [p] := os | throwE (unsupported "invalid System deallocation")
       emit (.free p)
@@ -3822,9 +3860,11 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     let (ty, r) ← conv.run reg
     reg := r
     let init ← match d.init with
-      | .str text => pure (text.toUTF8.toList.map fun b => IOperand.integer 8 false b.toNat)
-      | c => do pure [← constant c]
-    statics := statics ++ [(d.name, ty, init)]
+      | some (.str text) => pure (text.toUTF8.toList.map fun b => IOperand.integer 8 false b.toNat)
+      | some c => do pure [← constant c]
+      | none => pure []
+    let block := if d.init.isNone then (blockExtent P (normTy P d.ty)).map (·.2) else none
+    statics := statics ++ [(d.name, ty, init, block)]
   for (name, k, t, entries) in tables do
     let conv : RM (IType × List IOperand) := do
       let .members b := k | do
@@ -3847,7 +3887,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       pure (ty, init)
     let ((ty, init), r) ← conv.run reg
     reg := r
-    statics := statics ++ [(name, ty, init)]
+    statics := statics ++ [(name, ty, init, none)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList
@@ -3956,8 +3996,8 @@ partial def IStmt.json : IStmt → Json
 
 def IProgram.json (p : IProgram) : Json :=
   Json.mkObj [
-    ("statics", arr (p.statics.map fun (n, t, os) =>
-      arr [toJson n, t.json, arr (os.map IOperand.json)])),
+    ("statics", arr (p.statics.map fun (n, t, os, block) =>
+      arr ([toJson n, t.json, arr (os.map IOperand.json)] ++ (block.map toJson).toList))),
     ("structs", arr (p.structs.map fun (n, fs) =>
       arr [toJson n, arr (fs.map fun (f, t) => arr [toJson f, t.json])])),
     ("enums", arr (p.enums.map fun (n, vs) =>

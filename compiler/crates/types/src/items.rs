@@ -540,6 +540,11 @@ pub struct Sigs {
     /// (`logic.unreachable.logic`)
     #[serde(skip)]
     pub unreachable: Option<ItemId>,
+    /// `StaticBlock::uninit` (of the lang item `mem.static_block`), which
+    /// is the initializer of a `static mut` and nothing else
+    /// (`static.mut.block`)
+    #[serde(skip)]
+    pub(crate) static_uninit: Option<FnId>,
     pub adts: crate::record::ItemTable<AdtSig>,
     pub fns: crate::record::Table<FnSig, crate::record::FnKey>,
     pub traits: crate::record::ItemTable<TraitSig>,
@@ -3370,6 +3375,11 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.list_adt = resolved.world.lang_item("list");
     sigs.drop_trait = resolved.world.lang_item("drop");
     sigs.unreachable = resolved.world.lang_item("unreachable");
+    sigs.static_uninit = resolved
+        .world
+        .lang_item("mem.static_block")
+        .and_then(|block| sigs.adt_methods.get(&block)?.get("uninit")?.first())
+        .map(|&(_, (uninit, _))| uninit);
     sigs
 }
 

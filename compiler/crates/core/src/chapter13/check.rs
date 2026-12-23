@@ -1389,7 +1389,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(d) => Ok((
                     RPlace::root(Root::Stat(x.clone())),
                     Cow::Owned(d.ty.clone()),
-                    Cow::Owned(Content::Whole(k.const_(self.st, &d.init))),
+                    Cow::Owned(Content::Whole(k.static_value(self.st, d))),
                 )),
                 None => fail!(Rule::CheckStatic, "no static {x}"),
             },
@@ -5503,7 +5503,12 @@ fn same_scalar(a: &Ty, b: &Ty) -> bool {
 /// (`Exec.intrinsicOk`, `core.check.prim`).
 /// The signature has the runtime shape of the memory operation
 /// (`Exec.memOpOk`, `mach.model`); its contract is its declaration's.
-fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool) -> bool {
+fn mem_op_ok(
+    op: super::MemOp,
+    sig: &FnSig,
+    phantom: &mut dyn FnMut(&Ty) -> bool,
+    static_block: bool,
+) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
     let ptr = |t: &Ty, n: &str| matches!(t, Ty::Ptr { target } if is_param(target, n));
@@ -5586,6 +5591,20 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                     if matches!(args.as_slice(), [data] if block(data, phantom)))
         }
         (M::ReturnSystem, [], [(Mode::Val, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::ReserveStatic, [], [(Mode::Shr, _)]) => {
+            static_block
+                && matches!(&sig.ret, FnResult::Owned { ty: Ty::Named { args, .. } }
+                    if matches!(args.as_slice(), [data] if block(data, phantom)))
+        }
+        (
+            M::ReturnStatic,
+            [],
+            [
+                (Mode::Shr, _),
+                (Mode::Val, Ty::Ptr { .. }),
+                (Mode::Val, fresh),
+            ],
+        ) => static_block && unit && phantom(fresh),
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -5631,11 +5650,12 @@ pub fn intrinsic_ok(
     i: super::Intrinsic,
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
+    static_block: bool,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom);
+        return mem_op_ok(op, sig, phantom, static_block);
     }
     let proofs = |m: OpMode| usize::from(m == OpMode::Proved);
     if i == I::Abort {
@@ -7604,7 +7624,12 @@ impl Snapshot {
                 !d.mutable
                     && matches!(
                         d.init,
-                        Const::Bool { .. } | Const::Int { .. } | Const::Char { .. } | Const::Unit
+                        Some(
+                            Const::Bool { .. }
+                                | Const::Int { .. }
+                                | Const::Char { .. }
+                                | Const::Unit
+                        )
                     )
             };
             if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
@@ -7777,7 +7802,9 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
                 continue;
             }
             let under = k.scoped(sig.type_params.clone());
-            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t)) {
+            let static_block =
+                (sig.params.first()).is_some_and(|q| under.is_static_block(st, &q.1.1));
+            if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_block) {
                 return Err(CoreError::new(
                     Rule::CheckPrim,
                     "the signature is not the primitive operation's",
@@ -7858,12 +7885,17 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         }
     }
     for d in &p.statics {
-        let t = const_ty(&d.init)?;
-        if k.norm_ty(st, &t) != k.norm_ty(st, &d.ty) {
-            return Err(
-                CoreError::new(Rule::CheckStatic, "the initializer has another type")
-                    .in_decl(&d.name),
-            );
+        let wrong = match &d.init {
+            Some(init) => {
+                let t = const_ty(init)?;
+                (k.norm_ty(st, &t) != k.norm_ty(st, &d.ty))
+                    .then_some("the initializer has another type")
+            }
+            None => (d.mutable || k.block_extent(st, &d.ty).is_none())
+                .then_some("a static without an initializer that is not a block"),
+        };
+        if let Some(detail) = wrong {
+            return Err(CoreError::new(Rule::CheckStatic, detail).in_decl(&d.name));
         }
     }
     Ok(())
