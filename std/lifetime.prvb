@@ -914,7 +914,6 @@ fn certify_death<asset: Asset<State>, e: State>(
     is_ended: @(e === State::Ended),
 ) -> @Dead(key);
 
-
 use std::option::Option;
 
 use std::logical::{
@@ -1505,8 +1504,6 @@ pub fn project_range<k: Lifetime, T: ?Discard>(parent: Ref<k, [T]>, start: usize
         },
     }
 }
-
-
 
 pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mid: usize) -> Option<
     (RefMut<k, [T]>, RefMut<k, [T]>),
