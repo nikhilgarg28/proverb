@@ -242,7 +242,7 @@ pub(crate) fn check_chapter13<'p>(
     timings.proof_plans(&search);
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
-    finish_chapter13_check(source, loaded, options, &checked)?;
+    finish_chapter13_check(source, loaded, options, &checked, &mut Default::default())?;
     Ok(checked)
 }
 
@@ -277,15 +277,15 @@ pub(crate) fn finish_chapter13_check(
     loaded: &Metadata,
     options: &Options,
     checked: &proverb_erase::chapter13::Checked13<'_>,
+    unused: &mut proverb_elab::from_typed::Unused,
 ) -> Result<()> {
-    // the `needs` entries and proof names that no proof, written or found,
-    // uses (RFC 0050 U2): the filled program shows every proof
-    let warnings = proverb_elab::from_typed::unused_entries(
+    unused.update(
         checked.store(),
         checked.program(),
+        checked.functions(),
         &source.origins,
-        &|file, node| loaded.files[file as usize].span_of(node),
     );
+    let warnings = unused.warnings(|file, node| loaded.files[file as usize].span_of(node));
     let warnings = warnings.iter().map(|(file, d)| (*file as usize, d));
     let warnings = pipeline::report(&loaded.files, warnings, options.json);
     if warnings > 0 && !options.json {

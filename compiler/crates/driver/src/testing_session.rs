@@ -309,6 +309,7 @@ pub(super) struct Target<'lib> {
 struct Admission<'lib> {
     search: ProofSearch,
     session: LiveSession<FillingSession<'lib, ProofSearch>>,
+    unused: proverb_elab::from_typed::Unused,
 }
 
 #[derive(Default)]
@@ -378,6 +379,7 @@ impl Target<'_> {
             Admission {
                 session: LiveSession::with_search(search.clone(), self.library.kernel.as_deref()),
                 search,
+                unused: Default::default(),
             }
         });
         let result = timings.measure("chapter13-check", || {
@@ -408,7 +410,13 @@ impl Target<'_> {
             admitted.retained_checks,
             bodies - admitted.retained_checks,
         );
-        crate::build::finish_chapter13_check(source, loaded, options, admitted.checked())?;
+        crate::build::finish_chapter13_check(
+            source,
+            loaded,
+            options,
+            admitted.checked(),
+            &mut live.unused,
+        )?;
         validate(admitted.checked().program())?;
         // Compare the complete linked program before publication. The
         // reference independently discovers, lowers and links every instance.

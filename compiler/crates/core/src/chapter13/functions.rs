@@ -125,6 +125,14 @@ impl Directory {
         }
     }
 
+    /// The position of an erased function.
+    pub fn erased(&self, name: &str) -> Option<usize> {
+        match self.names.get(name)? {
+            Row::Ordinary(_) => None,
+            Row::Erased(i) => Some(i),
+        }
+    }
+
     pub(super) fn defined(&self) -> Vec<bool> {
         self.slots.iter().map(Option::is_some).collect()
     }

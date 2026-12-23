@@ -162,6 +162,11 @@ impl<'p> Checked13<'p> {
         self.program
     }
 
+    /// Where each of the program's functions is.
+    pub fn functions(&self) -> &c::check::FunctionPositions {
+        &self.functions
+    }
+
     /// The store the program's terms are in.
     pub fn store(&self) -> &'p proverb_store::terms::Store {
         self.st

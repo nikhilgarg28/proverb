@@ -68,7 +68,7 @@ use conditions::Knows;
 pub use linear::PlanStore;
 use ranges::Values;
 pub use search::{ProofSearch, ProofSearch::FactSearch};
-pub use unused::{UNUSED_NEED, unused_entries};
+pub use unused::{UNUSED_NEED, Unused};
 #[cfg(test)]
 mod tests;
 
@@ -1759,7 +1759,7 @@ pub struct ElabFn {
 /// A `needs` entry or a named proof that no source names: its name in the
 /// core program and its declaring token. It is unused unless a proof that
 /// the search finds names it, which the checked body shows.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unwritten {
     pub core: String,
     /// its name in the source
@@ -2592,7 +2592,7 @@ fn trivial_interface(domains: Vec<c::TmTree>) -> c::TmTree {
 
 /// Where the statements of one elaborated function come from: its file,
 /// its declaration's node, and the source node of each statement.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FnOrigins {
     /// The originating source declaration, where an identity index exists.
     pub identity: Option<proverb_types::identity::Identity>,
@@ -2610,7 +2610,7 @@ pub struct FnOrigins {
 }
 
 /// Source guarantees for the generated trait forwarding body.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContractOrigins {
     pub name: String,
     pub gives: Vec<t::NodeId>,

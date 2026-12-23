@@ -7674,7 +7674,7 @@ impl Iterator for Countdown {
     logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<usize>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
-        -> @(unfold!(Self::within(o, a))) { _ }
+        -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
     fn next(&mut self) -> (item: Option<usize>)
         needs(&())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
@@ -8918,6 +8918,51 @@ fn chapter13_live_headers_reach_their_callers_alone() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+/// Only the checked body tells whether an entry of `needs` is used, and a
+/// revision checks the bodies that changed alone.
+#[test]
+fn chapter13_live_warns_of_unused_entries_in_functions_left_alone() {
+    let source = |lines: &str, one: &str, two: &str| {
+        format!(
+            "{lines}fn one(x: u32) -> u32 needs(h: @(x < 5u32)) {{ {one} }}
+             fn two(x: u32) -> u32 needs(h: @(x < 7u32)) {{ {two} }}
+             #[test] fn report() -> Result<(), u32> {{ Err(one(1u32).wrapping_add(two(2u32))) }}"
+        )
+    };
+    let used = "x + 1u32";
+    for verify in [false, true] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
+        let mut args = vec!["test", "--session", "--timings"];
+        if verify {
+            args.push("--verify-incremental");
+        }
+        let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+        for (text, unused) in [
+            (source("", "x", used), &[1][..]),
+            (source("", "x", "x + 2u32"), &[1]),
+            (source("", "x", "x"), &[1, 2]),
+            (source("\n\n", "x", "x"), &[3, 4]),
+            (source("", used, "x"), &[2]),
+            (source("fn new() -> u32 { 1u32 }\n", used, "x"), &[3]),
+            (source("", used, used), &[]),
+        ] {
+            w.write("src/lib.prvb", &text);
+            let (events, _) = request();
+            let warnings = events.iter().filter(|e| e["code"] == "W0004");
+            let mut lines: Vec<_> = warnings
+                .map(|e| e["primary"]["line"].as_u64().unwrap())
+                .collect();
+            lines.sort();
+            lines.dedup();
+            assert_eq!(lines, unused, "{text}: {events:?}");
+        }
+        drop(request);
+        child.wait().unwrap();
+    }
 }
 
 /// A test that takes roots is run through an entry that no source declares.
