@@ -1,6 +1,6 @@
 # RFC 0114: Core does not end a value whose `drop` was skipped
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/core-end-text-for-drop-types.md
 - **Supersedes:** none
 

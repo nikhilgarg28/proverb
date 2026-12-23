@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### Core does not end a value whose `drop` was skipped (RFC 0114, proposed)
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
 
 - An open place whose type implements `Drop` does not end, by `end` or at a
   `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
