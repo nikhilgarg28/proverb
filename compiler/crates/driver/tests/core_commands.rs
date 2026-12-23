@@ -293,3 +293,197 @@ fn main() -> u32 { field() }
         assert_eq!(order, ["replace", "drop", "drop"], "{name}");
     }
 }
+
+/// The writes of a value to `place`, and the types `$drop` is called at, in
+/// the order they run.
+fn writes_and_drops(body: &Value, place: &Value, out: &mut Vec<String>) {
+    match body {
+        Value::Object(map) => {
+            // `assign` holds its value in `r`, and `replace` in `o`.
+            if map.get("p") == Some(place) && (map.contains_key("r") || map.contains_key("o")) {
+                out.push("write".into());
+            }
+            if map
+                .get("f")
+                .is_some_and(|f| f["callee"]["fn"]["g"] == json!("$drop"))
+            {
+                let name = map["f"]["types"][0]["named"]["name"].as_str().unwrap();
+                out.push(format!("drop {name}"));
+            }
+            for (_, value) in map.iter().filter(|(k, _)| *k != "rest") {
+                writes_and_drops(value, place, out);
+            }
+            if let Some(rest) = map.get("rest") {
+                writes_and_drops(rest, place, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                writes_and_drops(v, place, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Assignment over a value that is missing a field: the new value is
+/// written first here too, and then the fields still in the old one are
+/// dropped (`mach.assign`, `values.open.owned`).
+#[test]
+fn assignment_over_an_open_place_drops_what_is_left_after_the_write() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Cord { n: u32 }
+impl Drop for Cord {
+    fn drop(&mut self) { }
+}
+struct Doc { cord: Cord, seal: Seal, n: u32 }
+struct Desk { doc: Doc, n: u32 }
+
+fn local(new: Doc) -> Cord {
+    let mut d = Doc { cord: Cord { n: 1 }, seal: Seal { n: 1 }, n: 1 };
+    let cord = d.cord;
+    d = new;
+    cord
+}
+
+fn field(k: &mut Desk, new: Doc) -> Cord {
+    let cord = k.doc.cord;
+    k.doc = new;
+    cord
+}
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let body = |name: &str| {
+        &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1]
+    };
+    let mut order = Vec::new();
+    writes_and_drops(body("main::local"), &json!({"loc": {"x": "d"}}), &mut order);
+    // The first value, the second and the seal the first still had, and the
+    // two fields of the second when `d` ends.
+    assert_eq!(
+        order,
+        [
+            "write",
+            "write",
+            "drop main::Seal",
+            "drop main::Cord",
+            "drop main::Seal"
+        ]
+    );
+    let mut order = Vec::new();
+    let place = json!({"field": {"p": {"loc": {"x": "k"}}, "f": "doc"}});
+    writes_and_drops(body("main::field"), &place, &mut order);
+    assert_eq!(order, ["write", "drop main::Seal"]);
+}
+
+/// A pattern that only copies fields leaves the value whole, at every
+/// depth, so its own `drop` still runs where it ends (`values.open.owned`).
+#[test]
+fn a_pattern_that_only_copies_keeps_the_drop() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Doc { seal: Seal, n: u32 }
+struct Desk { doc: Doc, n: u32 }
+impl Drop for Desk {
+    fn drop(&mut self) { }
+}
+
+fn flat(s: Seal) -> u32 { let Seal { n, .. } = s; n }
+
+fn deep(k: Desk) -> u32 {
+    let Desk { doc: Doc { seal: Seal { n, .. }, .. }, .. } = k;
+    n
+}
+
+fn overwritten(k: Desk, new: Desk) -> u32 {
+    let mut k = k;
+    let Desk { doc: Doc { seal: Seal { n, .. }, .. }, .. } = k;
+    k = new;
+    n
+}
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let drops = |name: &str| {
+        let body = &bodies.iter().find(|b| b[0] == json!(name)).unwrap()[1];
+        let mut order = Vec::new();
+        writes_and_drops(body, &Value::Null, &mut order);
+        order
+    };
+    assert_eq!(drops("main::flat"), ["drop main::Seal"]);
+    assert_eq!(drops("main::deep"), ["drop main::Desk"]);
+    assert_eq!(
+        drops("main::overwritten"),
+        ["drop main::Desk", "drop main::Desk"]
+    );
+}
+
+/// A field read straight off a call: what is left of the value is dropped
+/// before the statement goes on, so before an assignment installs the field
+/// and drops the value it replaces (`values.place.fresh.rest`,
+/// `mach.assign`).
+#[test]
+fn a_field_read_off_a_call_drops_the_rest_at_once() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Cord { n: u32 }
+impl Drop for Cord {
+    fn drop(&mut self) { }
+}
+struct Doc { cord: Cord, seal: Seal, n: u32 }
+
+fn make(k: u32) -> Doc { Doc { cord: Cord { n: k }, seal: Seal { n: k }, n: k } }
+
+fn assigned(d: &mut Doc) { d.cord = make(2).cord; }
+
+fn copied(d: &mut Doc) { d.n = make(2).n; }
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let order = |name: &str, field: &str| {
+        let body = &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1];
+        let place = json!({"field": {"p": {"loc": {"x": "d"}}, "f": field}});
+        let mut out = Vec::new();
+        writes_and_drops(body, &place, &mut out);
+        out
+    };
+    // The seal is left in the unnamed value; the cord `d` had is replaced.
+    assert_eq!(
+        order("main::assigned", "cord"),
+        ["drop main::Seal", "write", "drop main::Cord"]
+    );
+    // Nothing was moved out: the whole value is dropped, field by field.
+    assert_eq!(
+        order("main::copied", "n"),
+        ["drop main::Cord", "drop main::Seal", "write"]
+    );
+}

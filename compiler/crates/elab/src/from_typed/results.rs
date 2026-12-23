@@ -430,33 +430,49 @@ impl Body<'_> {
             return Ok(());
         }
         // Reserve the explicit output before matching any implicit gives.
-        let output = if t::is_evidence(&self.tys.d.tys, layout.output)
-            && matches!(checked.kind, t::ExprKind::Call { .. })
+        // A call's proof, or one read straight off a value, returned as the
+        // caller's is bound first.
+        let bound = if t::is_evidence(&self.tys.d.tys, layout.output)
             && checked.role == t::Role::Runtime
         {
-            // a call's proof returned as the caller's: bound by the call
-            let name = self.fresh("result");
-            let r = self.rval_with_result(checked, Some(Output::Fresh(name.clone())))?;
-            if self.ended() {
-                return Ok(());
+            match &checked.kind {
+                t::ExprKind::Call { .. } => {
+                    let name = self.fresh("result");
+                    let r = self.rval_with_result(checked, Some(Output::Fresh(name.clone())))?;
+                    if !self.ended() {
+                        let x = self.temp(c::Ty::unit());
+                        self.write_at(checked.node, c::Place::Loc { x }, r);
+                    }
+                    Some(name)
+                }
+                t::ExprKind::FreshField { value, path, .. } => {
+                    let name = self.fresh("result");
+                    self.fresh_proof(name.clone(), checked.node, value, path)?;
+                    Some(name)
+                }
+                _ => None,
             }
-            let x = self.temp(c::Ty::unit());
-            self.write_at(checked.node, c::Place::Loc { x }, r);
+        } else {
+            None
+        };
+        if self.ended() {
+            return Ok(());
+        }
+        let output = match bound {
             // compared with the declared result along the rewrites in force
             // (`logic.rewrite.compare`)
-            let t = if self.rewrites_in_force() {
-                self.returned_hole(&name)
-            } else {
-                self.id(&c::TmTree::Var { x: name })
-            };
-            c::LArg::Term { t }
-        } else {
-            match self.returned_along(checked)? {
+            Some(name) if self.rewrites_in_force() => c::LArg::Term {
+                t: self.returned_hole(&name),
+            },
+            Some(name) => c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x: name }),
+            },
+            None => match self.returned_along(checked)? {
                 Some(t) => c::LArg::Term { t },
                 None => c::LArg::Term {
                     t: self.logic_id(checked)?,
                 },
-            }
+            },
         };
         let ty = self.split_type(layout, e.node)?;
         let ty = self.at_given_results(ty);

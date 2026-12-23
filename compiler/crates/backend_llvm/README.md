@@ -1,9 +1,11 @@
 # LLVM backend
 
-This backend lowers verified runtime IR directly to LLVM 19 IR and emits PIC
-ELF objects for Linux x86-64. It does not translate through C. Install the
-LLVM 19 shared library (`libllvm19` on Debian/Ubuntu); compilation loads
-`libLLVM-19.so` lazily. `PROVERB_LLVM_LIBRARY` can select its absolute path.
+This backend lowers verified runtime IR directly to LLVM IR and emits PIC
+ELF objects for Linux x86-64. It does not translate through C. It works with
+the shared library of LLVM 23 or 19 and loads it lazily: `libLLVM-23.so` if it
+is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu).
+`PROVERB_LLVM_LIBRARY` can select an absolute path instead. A Rust toolchain
+for Linux x86-64 ships LLVM 23 as `lib/libLLVM.so.23.*` in its sysroot.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
@@ -19,9 +21,11 @@ binding. Publication eligibility remains shared backend policy.
 
 Development uses LLVM's `default<O0>` pass pipeline and no machine optimization;
 release uses `default<O3>` and aggressive machine optimization. There is no
-fast math, LTO, host-specific CPU tuning, source debug information, unwind
-information, incremental cache or cross compilation. The x86-64 baseline CPU
+fast math, LTO, source debug information, unwind information, incremental
+cache or cross compilation. The default CPU is the x86-64 baseline, which
 makes output independent of the build machine's optional instructions.
+`NativeOptions::cpu` (`--target-cpu`) selects a newer x86-64 level or the
+build machine's own features.
 Objects retain frame pointers. Core target assumptions must match the host.
 
 Signed/unsigned overflow intrinsics preserve checked addition, subtraction
@@ -31,11 +35,28 @@ or unsigned instructions; signed MIN / -1 is guarded. Shifts use `shl`,
 width. u32 counts are converted to the instruction width after core proves
 they are below the operand width. Core also proves nonzero divisors. Assertions, explicit aborts and allocation failures print a
 message and call libc `abort`, including at O3. Division retains a nonzero
-guard before LLVM `udiv`; checked core already requires that fact. No lowering
-adds `nsw`, `nuw`, `inbounds` or alias promises to object accesses. Aggregate
+guard before LLVM `udiv`; checked core already requires that fact. Aggregate
 copies use `memmove`, including overlapping storage. Temporaries are allocated
 in the function entry, so loops do not accumulate stack allocations.
 Zero-sized values consume no storage or ABI payload; effects still execute.
+
+Lowering passes what core proved on to LLVM, and never searches for a proof:
+
+- An operation or conversion proved in range carries `nuw`, `nsw` or `nneg`.
+- A borrowed parameter is `noalias` and `dereferenceable`, and `readonly` for
+  `&`. Core rejects a call where another argument overlaps a place borrowed by
+  `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
+  foreign function carries no such promise.
+- Every element of a borrowed slice parameter is `dereferenceable`, so that a
+  search may load several elements before it knows that it needs them all.
+  This needs LLVM 23: LLVM 19 accepts only a constant size there.
+  LLVM 23 uses it only where it cannot see how the slice was cut out of a
+  larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.
+- An `absurd` statement is `unreachable`. A match checks its tag apart from
+  choosing an arm, so that an impossible arm leaves no test behind. A tag that
+  names no variant still aborts.
+
+Object accesses do not use `inbounds`.
 
 Native layouts are shared with Cranelift in `proverb-codegen::native_layout`.
 Private aggregate calls use addresses with callee copies and an explicit result
@@ -47,6 +68,11 @@ Only named exports have external linkage; ordinary functions and private
 extern adapters are internal. The C backend renders the common public header.
 Internal representations make no public ABI stability promise.
 
+`[x; N]` is a loop that stores one element at a time. LLVM turns it into a
+memset or vector stores, and unrolls a short one.
+
+A release build lowers only the functions and statics that the executable's
+entry and the named exports reach. Development lowers every function.
 Text lowering runs in parallel per function with deterministic assembly order.
 A single LLVM module permits optimization across private functions. Each
 emission owns a separate context and target machine; only API pointers and
