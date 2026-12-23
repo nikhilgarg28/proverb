@@ -541,29 +541,9 @@ fn body_has_hole(t: &c::TmTree) -> bool {
 /// The constants `t` names.
 pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
     let mut out = std::collections::BTreeSet::new();
-    let mut todo = vec![t];
-    while let Some(t) = todo.pop() {
-        match t {
-            c::TmTree::Const { name, .. } => {
-                out.insert(name.as_str());
-            }
-            c::TmTree::App { f, a } => todo.extend([&**f, &**a]),
-            c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-                todo.extend([&**domain, &**body])
-            }
-            c::TmTree::LetE { ty, value, body } => todo.extend([&**ty, &**value, &**body]),
-            c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => todo.push(t),
-            c::TmTree::SetField { t, v, .. } => todo.extend([&**t, &**v]),
-            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
-                todo.extend(values)
-            }
-            c::TmTree::Cases { t, r, arms, .. } => {
-                todo.extend([&**t, &**r]);
-                todo.extend(arms);
-            }
-            c::TmTree::Model { t, r } => todo.extend([&**t, &**r]),
-            _ => {}
-        }
-    }
+    t.any_const(&mut |name| {
+        out.insert(name);
+        false
+    });
     out
 }
