@@ -159,8 +159,8 @@ The step comes last, because the goal may hold where the arguments differ:
 proof about an argument that differs is an argument too, since the two proofs then
 have different types; `rewrite` or `g.substitute()` handles it. Going the other way, from
 `a === b` to `f(a) === f(b)` as a new fact, is not a step, since any `f` would do.
-One such `f` is fixed by the language, the model of a value, and RFC 0110 proposes
-it.
+One such `f` is fixed by the language, the model of a value: RFC 0110 made that a
+step, from equal snapshots to equal models.
 
 With `sym` read off the facts too, most uses of `congr` and `sym` for a goal can be
 `_`. `subst` and `rewrite` stay with the programmer.
@@ -245,7 +245,7 @@ the same. Both stay as they are until this RFC is accepted.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | None. RFC 0110, in preparation, would let a fact `snap!(a) === snap!(b)` give `a === b`. That meets both conditions, and as a sentence of `logic.hole.fact` it needs no change here. |
+| Types and interfaces | None. RFC 0110, accepted since this was first written, lets a fact `snap!(a) === snap!(b)` give `a === b`. That meets both conditions, and as a sentence of `logic.hole.fact` it stays as it is. |
 | Contracts, logic and proofs | A lemma whose proof is `_` and needs two cases gets an `if`, a `match` or a strategy. Contracts mean the same. |
 | Holes left by operations | They take the same steps. A bounds proof in a `for` over a range still needs nothing written, by `logic.hole.ruled-out`. |
 | Loops and contracts | The facts of a loop are used as now: `while !done` gives `done === true` after it. |
