@@ -1,0 +1,62 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+trait Flag {
+    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    type Out;
+    fn get(x: &Self) -> (result: val bool);
+}
+
+impl Flag for Pair {
+    witness := Bool.true;
+    type Out = bool;
+    get = pair_get;
+}
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn pair_get(x: &Pair) -> (result: val bool) {
+    return (copy x.a)
+}
+
+fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final x) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+
+fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final p.0) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+
+fn main(n: u64, a: &mut [u32; n], s: &[u32]) -> (result: val (); pf: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) (fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) (PSigma.fst.{1, 0} Nat u64.fits n)) final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s)) {
+    var uh: ();
+    uh := take(&mut a[0u64..copy n; And.intro (Nat.le 0 (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.le (PSigma.fst.{1, 0} Nat u64.fits n) (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.zero_le' (PSigma.fst.{1, 0} Nat u64.fits n)) (Nat.le.refl (PSigma.fst.{1, 0} Nat u64.fits n))], &s) -> (h);
+    return ((); h)
+}
+
+@bfb142cf := fun _: List (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u32.fits) #0)
