@@ -3647,8 +3647,9 @@ fn reflect(
 }
 
 /// `D x y = true` from a proof of the comparison `D` decides, by the
-/// decider's `complete` lemma, and `d = v` for a connective `d` of `bool`s
-/// from a proof of what it decides, or of its negation.
+/// decider's `complete` lemma, and `d = v` for a decider at `false` and for
+/// a connective `d` of `bool`s, from a proof of what it decides or of its
+/// negation.
 fn complete(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3656,28 +3657,25 @@ fn complete(
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
     let (head, levels, args) = spine(goal)?;
-    let ("Eq", [ty, t, v]) = (head, args.as_slice()) else {
+    let ("Eq", [ty, t, _]) = (head, args.as_slice()) else {
         return None;
     };
     if levels != [1] || !matches!(spine(ty), Some(("Bool", _, a)) if a.is_empty()) {
         return None;
     }
-    if let Some((_, value)) = decided(goal)
-        && decisions::is_connective(t)
+    let (_, value) = decided(goal)?;
+    if let Some((d, _, ds)) = spine(t)
+        && let &[x, y] = ds.as_slice()
+        && let Some(comparison) = comparison(d, x, y)
+        && value
     {
-        return decisions::goal(t, value, |p| derive_t(k, st, l, p));
+        let p = derive_t(k, st, l, &comparison)?;
+        return Some(apps(
+            konst(&format!("{d}.complete")),
+            [x.clone(), y.clone(), p],
+        ));
     }
-    if **v != bool_const(true) {
-        return None;
-    }
-    let (d, _, ds) = spine(t)?;
-    let [x, y] = ds.as_slice() else {
-        return None;
-    };
-    let (x, y) = ((*x).clone(), (*y).clone());
-    let comparison = comparison(d, &x, &y)?;
-    let p = derive_t(k, st, l, &comparison)?;
-    Some(apps(konst(&format!("{d}.complete")), [x, y, p]))
+    decisions::goal(t, value, |p| derive_t(k, st, l, p))
 }
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`

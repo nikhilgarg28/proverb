@@ -304,10 +304,13 @@ pub(super) fn facts(d: &Tm, value: bool, h: &Tm) -> Vec<(Tm, Tm)> {
     first().into_iter().chain(second).collect()
 }
 
-/// The proposition that proves the goal `d === value` for a connective `d`,
-/// and the goal's proof from its proof.
+/// The goal `d === value` for a connective or a comparison `d`, from the
+/// proof of what that says, which `prove` is asked for.
 pub(super) fn goal(d: &Tm, value: bool, prove: impl FnOnce(&Tm) -> Option<Tm>) -> Option<Tm> {
-    let decision = read(d, Role::Goal.at(value))?;
+    if !is_connective(d) && !has_comparison(d) {
+        return None;
+    }
+    let decision = operand(d, Role::Goal.at(value))?;
     let p = prove(&decision.said(value))?;
     decision.goal(value, &p)
 }
@@ -625,6 +628,7 @@ mod tests {
         let k = c::kernel::Kernel::new(st, c::prelude());
         let (nat, bool) = (prop(st, &konst("Nat")), prop(st, &bool_ty()));
         let ble = |x: &str, y: &str| apps(konst("Nat.ble"), [var(x), var(y)]);
+        let le = apps(konst("Nat.le"), [var("x"), var("y")]);
         let op = |name: &str, a: &Tm, b: &Tm| apps(konst(name), [a.clone(), b.clone()]);
         let no = |a: Tm| app(konst("Bool.not"), a);
         let forms = |a: &Tm, b: &Tm| {
@@ -671,6 +675,23 @@ mod tests {
                 assert!(has_type(&k, st, &l, &proof, &ty), "{d:?} from {value}");
             }
         }
+        // a comparison alone, whose facts are the prelude's lemmas
+        let alone = ble("x", "y");
+        for value in [true, false] {
+            let says = |v: bool| if v { le.clone() } else { not(&le) };
+            let l = vec![
+                ("x".to_string(), nat.clone()),
+                ("y".to_string(), nat.clone()),
+                ("h".to_string(), prop(st, &says(value))),
+            ];
+            let proof = goal(&alone, value, |p| {
+                assert_eq!(*p, says(value));
+                Some(var("h"))
+            });
+            let ty = prop(st, &is(&alone, value));
+            assert!(has_type(&k, st, &l, &proof.expect("a proof"), &ty));
+        }
+        assert!(goal(&var("a"), false, |_| Some(var("h"))).is_none());
         assert!(!is_connective(&var("a")));
         assert!(!is_connective(&ble("x", "y")));
     }
