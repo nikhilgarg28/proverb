@@ -1,0 +1,158 @@
+// Proofs that strategies find, about members of traits and of types.
+use std::logical::{False, List};
+use std::perm::Charter;
+use std::proof::Goal;
+
+#[derive(Logical, Copy)]
+enum State {
+    Empty,
+    Live,
+    Ended,
+    Conflict,
+}
+
+impl State {
+    logic fn one_of(s: State) -> @(
+        (s === State::Empty || s === State::Live) || (s === State::Ended || s === State::Conflict)
+    ) {
+        match s {
+            h: State::Empty => _,
+            h: State::Live => _,
+            h: State::Ended => _,
+            h: State::Conflict => _,
+        }
+    }
+
+    // A fact about a variable that a case replaces.
+    logic fn end_with_frame(f: State, live: @(State::valid(State::join(State::Live, f)))) -> @(
+        State::valid(State::join(State::Ended, f))
+    ) {
+        let kf = State::one_of(f);
+        prove!(_) by |g: Goal| g.search(names!(State::join, State::valid))
+    }
+}
+
+impl Charter for State {
+    logic fn join(a: Self, b: Self) -> Self {
+        match a {
+            State::Empty => b,
+            State::Live => match b {
+                State::Empty => State::Live,
+                _ => State::Conflict,
+            },
+            State::Ended => match b {
+                State::Empty => State::Ended,
+                State::Ended => State::Ended,
+                _ => State::Conflict,
+            },
+            State::Conflict => State::Conflict,
+        }
+    }
+
+    logic fn valid(a: Self) -> Prop {
+        match a {
+            State::Conflict => False,
+            _ => (0 === 0),
+        }
+    }
+
+    logic fn empty() -> Self {
+        State::Empty
+    }
+
+    logic fn comm(a: Self, b: Self) -> @(Self::join(a, b) === Self::join(b, a)) {
+        let ka = State::one_of(a);
+        let kb = State::one_of(b);
+        prove!(_) by |g: Goal| g.search(names!(Self::join))
+    }
+
+    logic fn assoc(a: Self, b: Self, c: Self) -> @(
+        Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))
+    ) {
+        let ka = State::one_of(a);
+        let kb = State::one_of(b);
+        let kc = State::one_of(c);
+        prove!(_) by |g: Goal| g.search(names!(State::join))
+    }
+
+    // A lemma of the implementation, and a fn without parameters.
+    logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
+        prove!(_) by |g: Goal| g.open(names!(State::empty, State::comm, State::join)).check()
+    }
+
+    logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(
+        Self::valid(a)
+    ) {
+        let ka = State::one_of(a);
+        prove!(_) by |g: Goal| g.search(names!(State::join, State::valid))
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        prove!(_) by |g: Goal| g.open(names!(State::empty, State::valid)).check()
+    }
+}
+
+// A member of a primitive type's implementation.
+trait Small {
+    logic fn small(a: Nat) -> Prop;
+
+    logic fn none() -> @(Self::small(0));
+}
+
+impl Small for u32 {
+    logic fn small(a: Nat) -> Prop {
+        a < 10
+    }
+
+    logic fn none() -> @(Self::small(0)) {
+        prove!(_) by |g: Goal| g.open(names!(u32::small)).check()
+    }
+}
+
+impl Small for u8 {
+    logic fn small(a: Nat) -> Prop {
+        a < 5
+    }
+
+    logic fn none() -> @(Self::small(0)) {
+        prove!(_) by |g: Goal| g.open(names!(Self::small)).check()
+    }
+}
+
+// Proofs in a signature, one of them used by a lemma below that calls it.
+logic fn len(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(_x, rest) => len(rest) + 1,
+    }
+}
+
+logic fn at(_xs: List<Nat>, i: Nat, _h: @(i < len(_xs))) -> Nat {
+    i
+}
+
+logic fn at_is(xs: List<Nat>, i: Nat, h: @(i + 5 < len(xs))) -> @(
+    at(xs, i, prove!(_) by linear) === i
+) {
+    same_place(xs, i, prove!(_) by linear)
+}
+
+logic fn same_place(xs: List<Nat>, i: Nat, h: @(i + 1 < len(xs))) -> @(
+    at(xs, i, prove!(_) by linear) === unfold!(at(xs, i, _))
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(at)).check()
+}
+
+// `unfold!` of a call that has another in its arguments.
+logic fn append(xs: List<Nat>, ys: List<Nat>) -> List<Nat> {
+    match xs {
+        List::Nil => ys,
+        List::Cons(x, rest) => List::Cons(x, append(rest, ys)),
+    }
+}
+
+logic fn nested(b: List<Nat>, c: List<Nat>) -> @(append(List::Nil, append(b, c)) === append(b, c)) {
+    prove!(append(List::Nil, append(b, c)) === unfold!(append(List::Nil, append(b, c))))
+}
+
+fn main() {}

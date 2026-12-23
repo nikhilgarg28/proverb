@@ -116,6 +116,7 @@ review:
 | `by compute` and `by linear` that fail | They are strategies, so they have the error of one, which shows the goal |
 | Proofs in the signature of a logic fn | Each is held as a definition of its own beside the fn. A strategy can then prove one, and so can `_` |
 | Type arguments in a `Term` | They are part of the `Symbol`, so `Call` has arguments that are values only. Two uses of a fn at different types have different symbols |
+| A lemma that only a trait states | `names!` refuses it, both through a bound (`T::comm`) and where a type takes the trait's default. The rule allows it, as it allows any lemma that may be called, so this is still to build. Until then a call of it bound with `let` is a fact that a strategy has |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
 
 `mod.prelude` and `syntax.expr.builtin` change when the RFC is accepted. Until then

@@ -18,3 +18,10 @@ fn run_time(n: u32) -> u32 { n }
 logic fn a_run_time_fn(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(run_time)) }
 logic fn a_literal(n: Nat) -> @(n === n) { prove!(n === n) by 3 }
 logic fn a_local(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(n)) }
+trait Limit { logic fn low(n: Nat) -> Prop; logic fn at_zero() -> @(Self::low(0)); logic fn same(n: Nat) -> @(n === n) { prove!(n === n) } }
+impl Limit for u32 { logic fn low(n: Nat) -> Prop { n < 10 } logic fn at_zero() -> @(Self::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Self::low)) } }
+logic fn of_a_type() -> @(u32::low(1)) { prove!(_) by |g: Goal| opened(g, names!(u32::at_zero, u32::add_ok_eq)) }
+logic fn of_a_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(T::at_zero)) }
+logic fn of_a_trait() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Limit::low)) }
+logic fn missing(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::lowest)) }
+logic fn of_a_default(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::same)) }

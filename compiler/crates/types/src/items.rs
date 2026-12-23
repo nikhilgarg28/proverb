@@ -470,6 +470,14 @@ impl ImplSig {
             .map(|(_, t)| *t)
     }
 
+    /// Its own function `name`; none where the trait's default stands.
+    pub(crate) fn supplies(&self, sigs: &Sigs, name: &str) -> Option<FnId> {
+        self.methods
+            .iter()
+            .copied()
+            .find(|m| sigs.fns[m.0 as usize].name == name)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;

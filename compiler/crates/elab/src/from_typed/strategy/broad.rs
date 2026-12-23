@@ -13,9 +13,13 @@
 //! Each of these is bounded, and the whole by a count of work.
 
 use std::collections::{BTreeMap, HashSet};
+use std::hash::BuildHasherDefault;
+use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::{app, apps, eq, lam, not_prop, pi, var};
+
+use proverb_syntax::hash::{FastHasher, FastMap};
 
 use c::TmTree as Tm;
 
@@ -23,7 +27,7 @@ use super::super::holes::{instantiate, shift};
 use super::super::search::{abstract_term, beta_head, forward, occurs, prop, prop_of, spine};
 use super::super::{binding, linear};
 use super::run::{Machine, R};
-use super::term::{Context, closed, conditional, is, konst};
+use super::term::{Context, closed, conditional, head, is, konst};
 use super::{Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
@@ -74,6 +78,48 @@ impl Pending {
     }
 }
 
+/// What a branch does once.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Made {
+    /// Opening this call.
+    Open(Tm),
+    /// This rule at these values.
+    Instance(usize, Vec<(String, Tm)>),
+    /// In this call, replacing an argument by what it equals.
+    Rewrite(Tm, Tm, Tm),
+    /// Proving these premises in their own right.
+    Premises(Vec<Tm>),
+}
+
+/// Ground calls in the order they were met, each with an age: how many
+/// instances with open premises led to it. One in a fact has age 0.
+#[derive(Clone, Default)]
+struct Calls {
+    all: Vec<(Rc<Tm>, usize)>,
+    at: FastMap<Rc<Tm>, usize>,
+}
+
+impl Calls {
+    fn add(&mut self, t: &Tm, age: usize) {
+        calls(t, false, &mut |call| match self.at.get(call) {
+            Some(&i) => self.all[i].1 = self.all[i].1.min(age),
+            None => {
+                let call = Rc::new(call.clone());
+                self.at.insert(call.clone(), self.all.len());
+                self.all.push((call, age));
+            }
+        });
+    }
+}
+
+/// What a call is, for [`Broad::congruences`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Prop,
+    Number,
+    Other,
+}
+
 /// What one branch of the proof knows.
 #[derive(Clone, Default)]
 struct Branch {
@@ -82,8 +128,11 @@ struct Branch {
     pending: Vec<Pending>,
     /// Ground facts and their proofs, the newest last.
     facts: Vec<(Tm, Tm)>,
-    /// Instances made, by rule and values, and calls opened.
-    made: HashSet<String>,
+    /// The ground calls in the facts, and in the instances with open
+    /// premises.
+    calls: Calls,
+    /// What was tried and needs no second try.
+    made: HashSet<Made, BuildHasherDefault<FastHasher>>,
     /// The facts derived in this branch since its last split, for the
     /// `let`s around its proof.
     defs: Vec<(String, Tm, Tm)>,
@@ -94,7 +143,7 @@ struct Branch {
     /// The conditions that the program named, by what they decide.
     conditions: BTreeMap<String, Tm>,
     /// Pairs of terms found not equal from this many comparisons.
-    unequal: BTreeMap<String, usize>,
+    unequal: FastMap<(Tm, Tm), usize>,
     /// Comparisons among the facts.
     comparisons: usize,
     /// Whether this is the proof of a premise.
@@ -102,7 +151,7 @@ struct Branch {
     /// Whether the round of guessed instances was made.
     guessed: bool,
     /// Premises tried at this many facts.
-    tried: BTreeMap<String, usize>,
+    tried: FastMap<Vec<Tm>, usize>,
 }
 
 impl Branch {
@@ -113,12 +162,38 @@ impl Branch {
             ..self.clone()
         }
     }
+
+    fn know(&mut self, proof: Tm, p: Tm) {
+        self.calls.add(&p, 0);
+        self.facts.push((proof, p));
+    }
+
+    fn wait(&mut self, p: Pending) {
+        for (_, q) in &p.premises {
+            self.calls.add(q, p.age);
+        }
+        self.calls.add(&p.concl, p.age);
+        self.pending.push(p);
+    }
+
+    /// The ground calls in its goal, and then in what it knows.
+    fn ground(&self, goal: &Tm) -> Vec<(Rc<Tm>, usize)> {
+        let mut out = Calls::default();
+        out.add(goal, 0);
+        let known = self.calls.all.iter();
+        let known = known.filter(|(t, _)| !out.at.contains_key(t)).cloned();
+        let known: Vec<_> = known.collect();
+        out.all.extend(known);
+        out.all
+    }
 }
 
 struct Broad<'h, 'a, 'p> {
     host: &'h mut Host<'a, 'p>,
     /// The definitions it may open.
     opens: Vec<usize>,
+    /// What each call compared by [`Self::congruences`] is.
+    sorts: FastMap<Rc<Tm>, Sort>,
     steps: usize,
 }
 
@@ -133,9 +208,12 @@ impl Host<'_, '_> {
         let l = (*self.goals[goal.0].l).clone();
         let want = self.goals[goal.0].want.clone();
         let mut opens = vec![];
+        let mut values = vec![];
         let mut lemmas = vec![];
         for n in names {
             match &*self.gives(*n)? {
+                // a value, `fn empty() -> T`, is opened wherever it stands
+                Gives::Definition { path, arity: 0, .. } => values.push((*n, konst(path))),
                 Gives::Definition { .. } => opens.push(*n),
                 Gives::Lemma(rule) => lemmas.push((rule.says.clone(), konst(&rule.path))),
             }
@@ -143,11 +221,15 @@ impl Host<'_, '_> {
         let mut broad = Broad {
             host: self,
             opens,
+            sorts: FastMap::default(),
             steps: 0,
         };
         let mut b = broad.branch(l, goal);
         for (states, proof) in lemmas {
             broad.learn(&mut b, proof, states);
+        }
+        for (name, value) in values {
+            broad.open_call(&mut b, name, &value);
         }
         let proof = broad.prove(b, &want, DEPTH);
         let steps = broad.steps as u64;
@@ -265,7 +347,7 @@ impl Broad<'_, '_, '_> {
                 return self.learn(b, proof, p);
             }
             Tm::Pi { domain, body } => {
-                b.facts.push((proof.clone(), p.clone()));
+                b.know(proof.clone(), p.clone());
                 // a negated comparison is a fact for `linear`
                 if **body == konst("False") && arithmetic(domain) {
                     return;
@@ -274,7 +356,7 @@ impl Broad<'_, '_, '_> {
                     return self.quantified(b, proof, &p);
                 }
                 let x = self.name();
-                b.pending.push(Pending {
+                b.wait(Pending {
                     proof: app(proof, var(&x)),
                     concl: instantiate(body, &var(&x)),
                     premises: vec![(x, (**domain).clone())],
@@ -291,7 +373,7 @@ impl Broad<'_, '_, '_> {
                 let half = apps(konst(side), [x.clone(), y.clone(), proof.clone()]);
                 self.learn(b, half, q.clone());
             }
-            b.facts.push((proof, p));
+            b.know(proof, p);
             return;
         }
         // a decided comparison is the comparison
@@ -303,11 +385,11 @@ impl Broad<'_, '_, '_> {
                 konst(&format!("{name}.{lemma}")),
                 [x.clone(), y.clone(), proof.clone()],
             );
-            b.facts.push((proof, p.clone()));
+            b.know(proof, p.clone());
             let q = if value { q } else { not_prop(q) };
             return self.learn(b, h, q);
         }
-        b.facts.push((proof, p));
+        b.know(proof, p);
     }
 
     /// Bind `proof : p` to a name first, for a proof used many times.
@@ -351,9 +433,10 @@ impl Broad<'_, '_, '_> {
             triggers.push(vec![(*lhs).clone()]);
         } else {
             let mut all = vec![];
-            calls(&rest, &mut all);
+            let mut add = |t: &Tm| calls(t, false, &mut |call| all.push(call.clone()));
+            add(&rest);
             for (_, ty, _) in binders.iter().filter(|(_, _, premise)| *premise) {
-                calls(ty, &mut all);
+                add(ty);
             }
             let whole: Vec<&Tm> = all.iter().filter(|t| covers(t)).collect();
             for t in &whole {
@@ -377,66 +460,44 @@ impl Broad<'_, '_, '_> {
 
     // ---- saturation ----
 
-    /// The ground calls in what the branch knows and in its goal, and for
-    /// those only an instance with open premises has, its age.
-    fn ground(b: &Branch, goal: &Tm) -> Vec<(Tm, usize)> {
-        let mut out: Vec<(Tm, usize)> = vec![];
-        let mut add = |t: &Tm, age: usize| {
-            let mut all = vec![];
-            calls(t, &mut all);
-            for t in all {
-                if !out.iter().any(|(u, _)| *u == t) {
-                    out.push((t, age));
-                }
-            }
-        };
-        add(goal, 0);
-        for (_, p) in &b.facts {
-            add(p, 0);
-        }
-        let mut pending: Vec<&Pending> = b.pending.iter().collect();
-        pending.sort_by_key(|p| p.age);
-        for p in pending {
-            for (_, q) in &p.premises {
-                add(q, p.age);
-            }
-            add(&p.concl, p.age);
-        }
-        out
-    }
-
     /// Open each call of a definition that it may open: did one?
-    fn open_calls(&mut self, b: &mut Branch, ground: &[(Tm, usize)]) -> bool {
+    fn open_calls(&mut self, b: &mut Branch, ground: &[(Rc<Tm>, usize)]) -> bool {
         let mut any = false;
         for (call, age) in ground {
             if *age >= AGE || self.steps > STEPS {
                 continue;
             }
             for name in self.opens.clone() {
-                let Ok(gives) = self.host.gives(name) else {
-                    continue;
-                };
-                let Gives::Definition {
-                    path,
-                    arity,
-                    opens: Some(opens),
-                } = &*gives
-                else {
-                    continue;
-                };
-                let calls =
-                    spine(call).is_some_and(|(head, _, args)| head == path && args.len() == *arity);
-                if !calls || !b.made.insert(format!("open {call:?}")) {
-                    continue;
-                }
-                self.steps += 1;
-                if let Some(e) = self.host.opened(&b.l, path, *arity, opens, call) {
-                    any = true;
-                    self.fact_at_ifs(b, e.proof, eq(e.ty, e.left, e.right));
-                }
+                any |= self.open_call(b, name, call);
             }
         }
         any
+    }
+
+    /// Learn what `call` opens to by the definition `name`: is it a call of
+    /// that, and new?
+    fn open_call(&mut self, b: &mut Branch, name: usize, call: &Tm) -> bool {
+        let Ok(gives) = self.host.gives(name) else {
+            return false;
+        };
+        let Gives::Definition {
+            path,
+            arity,
+            opens: Some(opens),
+        } = &*gives
+        else {
+            return false;
+        };
+        let calls = spine(call).is_some_and(|(head, _, args)| head == path && args.len() == *arity);
+        if !calls || !b.made.insert(Made::Open(call.clone())) {
+            return false;
+        }
+        self.steps += 1;
+        let Some(e) = self.host.opened(&b.l, path, *arity, opens, call) else {
+            return false;
+        };
+        self.fact_at_ifs(b, e.proof, eq(e.ty, e.left, e.right));
+        true
     }
 
     /// One round of instances: did it find a new one? A `loose` round takes
@@ -444,7 +505,7 @@ impl Broad<'_, '_, '_> {
     /// argument the fact fixes: `below(q + 1, a, b)` from `below(q, x, y)`.
     /// Any instance is true; this one is a guess.
     fn instances(&mut self, b: &mut Branch, goal: &Tm, loose: bool) -> bool {
-        let ground = Self::ground(b, goal);
+        let ground = b.ground(goal);
         let mut any = !loose && self.open_calls(b, &ground);
         let mut found = vec![];
         for (i, rule) in b.rules.iter().enumerate() {
@@ -467,7 +528,7 @@ impl Broad<'_, '_, '_> {
                 }
                 for (mut set, age) in sets {
                     set.sort_by(|(x, _), (y, _)| x.cmp(y));
-                    if age < AGE && b.made.insert(format!("{i} {set:?}")) {
+                    if age < AGE && b.made.insert(Made::Instance(i, set.clone())) {
                         found.push((i, set, age + 1));
                     }
                 }
@@ -490,7 +551,7 @@ impl Broad<'_, '_, '_> {
             if premises.is_empty() {
                 self.fact_at_ifs(b, proof, concl);
             } else {
-                b.pending.push(Pending {
+                b.wait(Pending {
                     proof,
                     premises,
                     concl,
@@ -630,12 +691,11 @@ impl Broad<'_, '_, '_> {
     fn apply(&mut self, b: &mut Branch) -> bool {
         let mut any = false;
         for p in std::mem::take(&mut b.pending) {
-            let premises: Vec<&Tm> = p.premises.iter().map(|(_, q)| q).collect();
-            let key = format!("{premises:?}");
             if self.known(b, &p.concl).is_some() {
                 continue;
             }
-            if b.tried.get(&key) == Some(&b.facts.len()) {
+            let premises: Vec<Tm> = p.premises.iter().map(|(_, q)| q.clone()).collect();
+            if b.tried.get(&premises) == Some(&b.facts.len()) {
                 b.pending.push(p);
                 continue;
             }
@@ -645,7 +705,7 @@ impl Broad<'_, '_, '_> {
                     self.fact_at_ifs(b, h, q);
                 }
                 None => {
-                    b.tried.insert(key, b.facts.len());
+                    b.tried.insert(premises, b.facts.len());
                     b.pending.push(p);
                 }
             }
@@ -658,17 +718,20 @@ impl Broad<'_, '_, '_> {
     fn open_facts(&mut self, b: &mut Branch) -> bool {
         let n = b.facts.len();
         let equations = prop_equations(b);
-        for (h, p) in b.facts.clone() {
+        for i in 0..n {
             for (call, body, e) in &equations {
-                if p == *call {
-                    self.bind(b, along(&h, call, body, e), body.clone());
+                let (h, p) = &b.facts[i];
+                if p == call {
+                    let h = along(h, call, body, e);
+                    self.bind(b, h, body.clone());
                 }
             }
             let mut conditions = vec![];
-            ifs(&p, &mut conditions);
+            ifs(&b.facts[i].1, &mut conditions);
             if !conditions.is_empty() {
-                let (h, q) = self.decide_ifs(b, h, p.clone());
-                if q != p {
+                let (h, p) = b.facts[i].clone();
+                let (h, q) = self.decide_ifs(b, h, p);
+                if q != b.facts[i].1 {
                     self.bind(b, h, q);
                 }
             }
@@ -680,16 +743,22 @@ impl Broad<'_, '_, '_> {
     /// `f x = f y` for numbers, `P y` from `P x` for propositions.
     fn congruences(&mut self, b: &mut Branch, goal: &Tm) -> bool {
         let n = b.facts.len();
-        let ground: Vec<Tm> = Self::ground(b, goal).into_iter().map(|(t, _)| t).collect();
+        let mut ground = vec![];
+        for (call, _) in b.ground(goal) {
+            match self.sort(b, &call) {
+                Sort::Other => {}
+                sort => ground.push((call, sort)),
+            }
+        }
         for i in 0..ground.len() {
             for j in i + 1..ground.len() {
-                let (x, y) = (&ground[i], &ground[j]);
-                let (Some((f, _, xs)), Some((g, _, ys))) = (spine(x), spine(y)) else {
-                    continue;
-                };
-                if f != g || xs.len() != ys.len() {
+                let ((x, sort), (y, _)) = (&ground[i], &ground[j]);
+                if head(x) != head(y) {
                     continue;
                 }
+                let (Some((f, _, xs)), Some((_, _, ys))) = (spine(x), spine(y)) else {
+                    continue;
+                };
                 let logic = &mut self.host.logic;
                 let differ: Vec<usize> = (0..xs.len())
                     .filter(|&i| !logic.alike(xs[i], ys[i]))
@@ -705,7 +774,7 @@ impl Broad<'_, '_, '_> {
                     continue;
                 }
                 let same = |xs: &[&Tm]| -> Vec<Tm> { xs.iter().map(|x| (*x).clone()).collect() };
-                self.congruent(b, f, same(&xs), same(&ys), &differ, &proofs);
+                self.congruent(b, f, *sort, same(&xs), same(&ys), &differ, &proofs);
             }
         }
         b.facts.len() > n
@@ -720,15 +789,17 @@ impl Broad<'_, '_, '_> {
         if equations.is_empty() {
             return false;
         }
-        for (call, _) in Self::ground(b, goal) {
-            let Some((f, levels, args)) = spine(&call) else {
+        for (call, _) in b.ground(goal) {
+            let call = &*call;
+            let Some((f, levels, args)) = spine(call) else {
                 continue;
             };
             for (ty, x, y, h) in &equations {
-                if !args.contains(&x) {
+                let made = || Made::Rewrite(call.clone(), x.clone(), y.clone());
+                if !args.contains(&x) || !b.made.insert(made()) {
                     continue;
                 }
-                let Some((result, 1)) = self.host.logic.type_of(&b.l, &call) else {
+                let Some((result, 1)) = self.host.logic.type_of(&b.l, call) else {
                     continue;
                 };
                 let at = |v: Tm, by: u32| {
@@ -737,11 +808,7 @@ impl Broad<'_, '_, '_> {
                         .map(|a| if a == &x { v.clone() } else { shift(a, by) });
                     apps(c::tree::c(f, levels), args)
                 };
-                let body = eq(
-                    shift(&result, 2),
-                    shift(&call, 2),
-                    at(Tm::Bound { i: 1 }, 2),
-                );
+                let body = eq(shift(&result, 2), shift(call, 2), at(Tm::Bound { i: 1 }, 2));
                 let refl = apps(c::tree::c("Eq.refl", &[1]), [result.clone(), call.clone()]);
                 let p = eq(result, call.clone(), at(y.clone(), 0));
                 self.bind(b, forward(ty, x, y, h, body, refl), p);
@@ -781,7 +848,7 @@ impl Broad<'_, '_, '_> {
         if let Some(h) = self.known(b, &p) {
             return Some(h);
         }
-        let key = format!("{x:?} {y:?}");
+        let key = (x.clone(), y.clone());
         if b.unequal.get(&key) == Some(&b.comparisons) {
             return None;
         }
@@ -795,6 +862,21 @@ impl Broad<'_, '_, '_> {
         None
     }
 
+    fn sort(&mut self, b: &Branch, x: &Rc<Tm>) -> Sort {
+        if let Some(sort) = self.sorts.get(x) {
+            return *sort;
+        }
+        let sort = if self.is_prop(b, x) {
+            Sort::Prop
+        } else if self.number(b, x) {
+            Sort::Number
+        } else {
+            Sort::Other
+        };
+        self.sorts.insert(x.clone(), sort);
+        sort
+    }
+
     fn number(&mut self, b: &Branch, x: &Tm) -> bool {
         matches!(x, Tm::Nat { .. }) || self.host.logic.has_type(&b.l, x, &konst("Nat"))
     }
@@ -803,6 +885,7 @@ impl Broad<'_, '_, '_> {
         &mut self,
         b: &mut Branch,
         f: &str,
+        sort: Sort,
         mut xs: Vec<Tm>,
         ys: Vec<Tm>,
         differ: &[usize],
@@ -810,11 +893,7 @@ impl Broad<'_, '_, '_> {
     ) {
         let call = |xs: &[Tm]| apps(konst(f), xs.iter().cloned());
         let x = call(&xs);
-        let is_prop = self.is_prop(b, &x);
-        let is_nat = !is_prop && self.number(b, &x);
-        if !is_prop && !is_nat {
-            return;
-        }
+        let (is_prop, is_nat) = (sort == Sort::Prop, sort == Sort::Number);
         let y = call(&ys);
         let known = if is_prop { self.known(b, &x) } else { None };
         let back = if is_prop { self.known(b, &y) } else { None };
@@ -829,7 +908,7 @@ impl Broad<'_, '_, '_> {
                     .zip(proofs)
                     .map(|(&i, h)| symm(&konst("Nat"), &xs[i], &ys[i], h))
                     .collect();
-                return self.congruent(b, f, ys, xs, differ, &flipped);
+                return self.congruent(b, f, sort, ys, xs, differ, &flipped);
             }
             (None, None, true) => refl,
             _ => return,
@@ -876,9 +955,89 @@ impl Broad<'_, '_, '_> {
             return Some(apps(konst("And.intro"), [x.clone(), y.clone(), hx, hy]));
         }
         let outer = std::mem::take(&mut b.defs);
+        if let Some(e) = self.replaces(&b, goal) {
+            let back = self.substitute(&mut b, goal, &e)?;
+            let p = self.prove(b, &back.result, depth)?;
+            return binding::lets(e.backward(back, p), outer);
+        }
         let proof = self.atomic(&mut b, goal, depth)?;
         let proof = binding::lets(proof, std::mem::take(&mut b.defs))?;
         binding::lets(proof, outer)
+    }
+
+    /// An equation `x === t` of a variable that `goal` or another fact
+    /// still mentions.
+    fn replaces(&mut self, b: &Branch, goal: &Tm) -> Option<Variable> {
+        let st = &*self.host.logic.st;
+        b.facts.iter().find_map(|(h, p)| {
+            let e = Variable::of(h, p)?;
+            let mentions = |t: &Tm| t.any_var(&|y| y == e.x);
+            let others = b.facts.iter().any(|(_, q)| q != p && mentions(q));
+            if !others && !mentions(goal) {
+                return None;
+            }
+            // a proof about `x`, or a value of a type that names it, stays
+            // where it is used
+            let typed = |a: &c::LogicalTy| prop_of(st, a).is_some_and(|a| mentions(&a));
+            let bound: Vec<&str> =
+                b.l.iter()
+                    .filter(|(_, a)| typed(a))
+                    .map(|(y, _)| &**y)
+                    .collect();
+            let fixed = |t: &Tm| t.any_var(&|y| bound.contains(&y));
+            let fixed = fixed(goal) || b.facts.iter().any(|(_, q)| fixed(q));
+            (!fixed).then_some(e)
+        })
+    }
+
+    /// Replace the variable of `e` in every other fact of the branch and in
+    /// `goal`. What was found of it before is found again.
+    fn substitute(&mut self, b: &mut Branch, goal: &Tm, e: &Variable) -> Option<Replaced> {
+        let mentions = |t: &Tm| t.any_var(&|y| y == e.x);
+        let back = e.replace(goal)?;
+        let facts = std::mem::take(&mut b.facts);
+        b.calls = Calls::default();
+        b.made.clear();
+        b.tried.clear();
+        b.unequal.clear();
+        b.rules.retain(|rule| {
+            let parts = rule.binders.iter().map(|(_, ty, _)| ty);
+            !parts.chain([&rule.concl]).any(mentions)
+        });
+        let pending = std::mem::take(&mut b.pending);
+        for p in pending {
+            if !p
+                .premises
+                .iter()
+                .map(|(_, q)| q)
+                .chain([&p.concl])
+                .any(mentions)
+            {
+                b.wait(p);
+            }
+        }
+        for (h, p) in facts {
+            if p == e.states || !mentions(&p) {
+                b.know(h, p);
+                continue;
+            }
+            let q = e.replace(&p)?;
+            if !self.says_nothing(&q.result) {
+                self.bind(b, e.forward(&q, h), q.result);
+            }
+        }
+        Some(back)
+    }
+
+    /// `a === a`, or `p || q` where one side is.
+    fn says_nothing(&mut self, p: &Tm) -> bool {
+        match spine(p) {
+            Some(("Eq", _, args)) if let &[_, x, y] = args.as_slice() => {
+                self.host.logic.alike(x, y)
+            }
+            Some(("Or", _, args)) => args.iter().any(|q| self.says_nothing(q)),
+            _ => false,
+        }
     }
 
     fn atomic(&mut self, b: &mut Branch, goal: &Tm, depth: u32) -> Option<Tm> {
@@ -894,8 +1053,10 @@ impl Broad<'_, '_, '_> {
                 let p = self.prove(b.inner(), &r.result, depth)?;
                 return Some(r.back(&known, p));
             }
-            // a goal that opens is proved open, as far as is known
-            if let Some((_, body, e)) = prop_equations(b).into_iter().rfind(|(c, _, _)| c == goal) {
+            // a goal that opens is proved open, as far as is known; one that
+            // opens to a `match` on a value not known yet waits for it
+            let opens = |(c, body, _): &(Tm, Tm, Tm)| c == goal && !waits(body);
+            if let Some((_, body, e)) = prop_equations(b).into_iter().rfind(opens) {
                 let p = self.prove(b.inner(), &body, depth)?;
                 return Some(back_along(goal, &body, &e, p));
             }
@@ -983,8 +1144,8 @@ impl Broad<'_, '_, '_> {
             if !p.premises.iter().any(|(_, q)| opens(q)) {
                 continue;
             }
-            let premises: Vec<&Tm> = p.premises.iter().map(|(_, q)| q).collect();
-            if !b.made.insert(format!("nested {premises:?}")) {
+            let premises = p.premises.iter().map(|(_, q)| q.clone()).collect();
+            if !b.made.insert(Made::Premises(premises)) {
                 continue;
             }
             let proved = p.with(|q| match self.quick(b, q) {
@@ -1067,8 +1228,82 @@ impl Broad<'_, '_, '_> {
     }
 }
 
+/// `x === t` for a variable `x`, of a type other than numbers and `bool`.
+struct Variable {
+    x: String,
+    t: Tm,
+    ty: Tm,
+    /// Of `x === t`.
+    proof: Tm,
+    /// The fact that says so, which may be `t === x`.
+    states: Tm,
+}
+
+/// A proposition with the variable replaced.
+struct Replaced {
+    result: Tm,
+    /// The proposition as a function of the variable, for `forward`.
+    body: Tm,
+}
+
+impl Variable {
+    /// What `proof : p` says of a variable.
+    fn of(proof: &Tm, p: &Tm) -> Option<Self> {
+        let ("Eq", [1], args) = spine(p)? else {
+            return None;
+        };
+        let &[ty, a, b] = args.as_slice() else {
+            return None;
+        };
+        if [
+            konst("Nat"),
+            konst("Int"),
+            c::tree::bool_ty(),
+            Tm::Sort { u: 0 },
+        ]
+        .contains(ty)
+        {
+            return None;
+        }
+        let (x, t, proof) = match (a, b) {
+            (Tm::Var { x }, t) if !occurs(a, t) => (x, t, proof.clone()),
+            (t, Tm::Var { x }) if !occurs(b, t) => (x, t, symm(ty, a, b, proof)),
+            _ => return None,
+        };
+        Some(Self {
+            x: x.clone(),
+            t: t.clone(),
+            ty: ty.clone(),
+            proof,
+            states: p.clone(),
+        })
+    }
+
+    fn replace(&self, p: &Tm) -> Option<Replaced> {
+        let x = var(&self.x);
+        Some(Replaced {
+            result: instantiate(&abstract_term(p, &x, 0)?, &self.t),
+            body: abstract_term(p, &x, 1)?,
+        })
+    }
+
+    /// `result` from a proof of what it was made of.
+    fn forward(&self, to: &Replaced, proof: Tm) -> Tm {
+        let body = to.body.clone();
+        forward(&self.ty, &var(&self.x), &self.t, &self.proof, body, proof)
+    }
+
+    /// What `from` was made of, from a proof of its `result`.
+    fn backward(&self, from: Replaced, proof: Tm) -> Tm {
+        let x = var(&self.x);
+        let back = symm(&self.ty, &x, &self.t, &self.proof);
+        forward(&self.ty, &self.t, &x, &back, from.body, proof)
+    }
+}
+
 /// The equations between values that are not numbers in the facts, from a
-/// call or a variable to a term without it: type, sides and proof.
+/// call or a variable to a term without it: type, sides and proof. A call
+/// that opens to a `match` on a value not known yet stays as it is.
 fn data_equations(b: &Branch) -> Vec<(Tm, Tm, Tm, Tm)> {
     let mut out = vec![];
     for (h, p) in &b.facts {
@@ -1077,6 +1312,7 @@ fn data_equations(b: &Branch) -> Vec<(Tm, Tm, Tm, Tm)> {
             && ![konst("Nat"), c::tree::bool_ty(), Tm::Sort { u: 0 }].contains(ty)
             && (matches!(x, Tm::Var { .. }) || spine(x).is_some_and(|(f, _, _)| matchable(f)))
             && !occurs(x, y)
+            && !waits(y)
         {
             out.push((ty.clone(), x.clone(), y.clone(), h.clone()));
         }
@@ -1106,25 +1342,37 @@ fn matchable(head: &str) -> bool {
     head.contains("::") && !head.ends_with(".rec") && !head.starts_with('$')
 }
 
-/// The calls in `t` that name no binder of `t`, outermost first.
-fn calls(t: &Tm, out: &mut Vec<Tm>) {
-    if let Some((h, _, args)) = spine(t) {
-        if matchable(h) && !args.is_empty() && closed(t) {
-            out.push(t.clone());
-        }
-        return args.iter().for_each(|a| calls(a, out));
+/// The calls in `t` that name no binder of `t`, outermost first. `t` itself
+/// may be known to be `closed`.
+fn calls(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
+    let call = match head(t) {
+        (Tm::Const { name, .. }, 1..) => matchable(name),
+        _ => false,
+    };
+    let closed = closed || (call && super::term::closed(t));
+    if call && closed {
+        f(t);
     }
     match t {
-        Tm::App { f, a } => {
-            calls(f, out);
-            calls(a, out);
-        }
+        Tm::App { .. } => arguments_of(t, closed, f),
         Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            calls(domain, out);
-            calls(body, out);
+            calls(domain, closed, f);
+            calls(body, false, f);
         }
-        Tm::IsBool { t, .. } => calls(t, out),
+        Tm::IsBool { t, .. } => calls(t, closed, f),
         _ => {}
+    }
+}
+
+/// The calls in what is called in `t` and in its arguments, in order.
+fn arguments_of(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
+    match t {
+        Tm::App { f: g, a } => {
+            arguments_of(g, closed, f);
+            calls(a, closed, f);
+        }
+        Tm::Const { .. } => {}
+        _ => calls(t, closed, f),
     }
 }
 
@@ -1143,6 +1391,11 @@ fn together(vars: &[&str], all: &[Tm]) -> Option<Vec<Tm>> {
         missing.retain(|x| !best.any_var(&|y| y == *x));
     }
     Some(out)
+}
+
+/// Whether `t` is a `match` that no arm is taken of yet.
+fn waits(t: &Tm) -> bool {
+    spine(t).is_some_and(|(h, _, _)| h.ends_with(".rec")) && conditional(t).is_none()
 }
 
 /// The conditions of the `if`s of `t` that name no binder of it.

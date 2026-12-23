@@ -2896,12 +2896,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
     /// only where the implementation is known and supplies the member.
-    fn unfold_access(
-        &mut self,
-        fid: FnId,
-        evidence: Option<&CallImpl>,
-        span: Span,
-    ) -> Option<FnId> {
+    /// `selected` is the implementation where `fid` is a trait's own
+    /// declaration of the member.
+    fn unfold_access(&mut self, fid: FnId, selected: Option<ImplId>, span: Span) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
         let sigs = self.cx.sigs;
         // where the callee is declared is part of its identity, read
@@ -2958,7 +2955,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // The first bound is the trait receiver. Coherence permits
                 // multiple disjoint implementations for the same constructor.
                 // Use this call's selection, including ordinary arguments.
-                let Some(CallImpl::Impl { id, .. }) = evidence else {
+                let Some(id) = selected else {
                     deny(
                         self,
                         "the call is resolved through a bound, so no implementation's body is known here".into(),
@@ -2970,11 +2967,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr) {
                     return None;
                 }
-                let Some(&target) = imp
-                    .methods
-                    .iter()
-                    .find(|m| sigs.fns[m.0 as usize].name == callee.name)
-                else {
+                let Some(target) = imp.supplies(sigs, &callee.name) else {
                     deny(
                         self,
                         format!(
@@ -2985,7 +2978,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
-                (*id, target)
+                (id, target)
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
@@ -4051,8 +4044,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             else {
                 continue;
             };
-            let receiver = evidence.as_deref().and_then(|es| es.first());
-            if let Some(target) = self.unfold_access(*fid, receiver, span)
+            let selected = match evidence.as_deref().and_then(|es| es.first()) {
+                Some(CallImpl::Impl { id, .. }) => Some(*id),
+                _ => None,
+            };
+            if let Some(target) = self.unfold_access(*fid, selected, span)
                 && i < self.signature_unfolds
             {
                 self.exposure.push(Use::Opening(node, target));
@@ -7778,15 +7774,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
                 {
-                    let owner_type = callee
-                        .children()
-                        .filter(|n| n.kind() == K::PathSeg)
-                        .nth(names.len() - 2)
-                        .and_then(|path| path.child(K::GenericArgs))
-                        .map(|written| {
-                            self.type_lowerer()
-                                .applied_data(id, Some(written), written.span())
-                        });
+                    let owner_type = self.qualifier_type(callee, id);
                     match self.find_method(id, &name, last, true, owner_type) {
                         Method::Fn(fid, owner) => {
                             return self
@@ -7830,6 +7818,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => self.call_value(callee, last, &args),
         }
+    }
+
+    /// The type `Vec<u8>` of a path `Vec<u8>::f` through the item `id`,
+    /// where the path writes its arguments.
+    fn qualifier_type(&mut self, path: Node<'r>, id: ItemId) -> Option<Ty> {
+        let segments: Vec<_> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let [.., qualifier, _] = segments.as_slice() else {
+            return None;
+        };
+        let written = qualifier.child(K::GenericArgs)?;
+        Some(
+            self.type_lowerer()
+                .applied_data(id, Some(written), written.span()),
+        )
     }
 
     // Check the resolved trait, including aliases, before looking up the

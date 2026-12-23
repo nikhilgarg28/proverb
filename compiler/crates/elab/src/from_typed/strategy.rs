@@ -752,14 +752,17 @@ impl Host<'_, '_> {
                         recursive: recursive != "0",
                     })
                 } else {
-                    // a fn with a measure may be without its equation
+                    // a fn with a measure may be without its equation; one
+                    // that recurses has parameters
                     states(self, proof).map(|states| match spine(&states) {
-                        Some(("Eq", &[level], args)) if args.len() == 3 => Opening::Fn {
-                            proof: proof.clone(),
-                            ty: args[0].clone(),
-                            value: args[2].clone(),
-                            level,
-                        },
+                        Some(("Eq", &[level], args)) if arity > 0 && args.len() == 3 => {
+                            Opening::Fn {
+                                proof: proof.clone(),
+                                ty: args[0].clone(),
+                                value: args[2].clone(),
+                                level,
+                            }
+                        }
                         _ => Opening::Call {
                             proof: proof.clone(),
                             states,

@@ -76,3 +76,33 @@ error[P0249]: `n` is not a logic fn
    |
    = `names!` names lemmas, and logic fns whose bodies the strategy may open
 
+error[P0249]: nothing here says which implementation's `T::at_zero` this is
+  --> app/main.prvb:24:91
+   |
+24 | logic fn of_a_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(T::at_zero)) }
+   |                                                                                           ^^^^^^^^^^ a member of a trait
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+
+error[P0249]: nothing here says which implementation's `Limit::low` this is
+  --> app/main.prvb:25:83
+   |
+25 | logic fn of_a_trait() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Limit::low)) }
+   |                                                                                   ^^^^^^^^^^ a member of a trait
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+
+error[P0203]: `u32` has no method `lowest`
+  --> app/main.prvb:26:87
+   |
+26 | logic fn missing(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::lowest)) }
+   |                                                                                       ^^^^^^ no such integer method
+
+error[P0249]: the implementation takes the trait's default for `u32::same`
+  --> app/main.prvb:27:87
+   |
+27 | logic fn of_a_default(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::same)) }
+   |                                                                                       ^^^^^^^^^ supplied by the trait
+   |
+   = `names!` names lemmas, and logic fns whose bodies the strategy may open
+

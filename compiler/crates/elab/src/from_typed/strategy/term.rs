@@ -1,17 +1,17 @@
 //! Terms as a strategy sees them (`logic.strategy.term`), and the rewrites
 //! and comparisons that its steps are made of.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::{apps, eq, lam, pi, var};
 use proverb_store::terms::Store;
+use proverb_syntax::hash::FastMap;
 
 use c::TmTree as Tm;
 
 use super::super::binding;
-use super::super::holes::{instantiate, map_free, shift, unshift};
+use super::super::holes::{instantiate, map_free, shift};
 use super::super::opening::{self, Constructors};
 use super::super::search::{beta_head, forward, has_type, prop, spine, transport};
 use super::Equation;
@@ -51,7 +51,7 @@ struct Params {
 pub(super) struct Logic<'a, 'p> {
     pub k: &'a c::kernel::Kernel<'p>,
     pub st: &'a mut Store,
-    params: HashMap<String, Rc<Params>>,
+    params: FastMap<String, Rc<Params>>,
 }
 
 pub(super) fn konst(name: &str) -> Tm {
@@ -69,7 +69,12 @@ pub(super) fn is(t: &Tm, value: bool) -> Tm {
 
 /// No binder around `t` is mentioned in it.
 pub(super) fn closed(t: &Tm) -> bool {
-    unshift(t, u32::MAX).is_some()
+    let mut mentions = false;
+    let seen = binding::visit(t, 0, &mut |u, depth| {
+        mentions |= matches!(u, Tm::Bound { i } if *i >= depth);
+        mentions
+    });
+    seen.is_some() && !mentions
 }
 
 /// How many nodes `t` has.
@@ -82,12 +87,23 @@ pub(super) fn size(t: &Tm) -> u64 {
     n
 }
 
+/// What is called in `t`, and with how many arguments.
+pub(super) fn head(mut t: &Tm) -> (&Tm, usize) {
+    let mut n = 0;
+    while let Tm::App { f, .. } = t {
+        t = f;
+        n += 1;
+    }
+    (t, n)
+}
+
 /// `if c { yes } else { no }` as `logic.if` writes it, by its parts: the
 /// condition, and the branches under what the condition is there.
 pub(super) fn conditional(t: &Tm) -> Option<(&Tm, &Tm, &Tm)> {
-    let ("Bool.rec", _, args) = spine(t)? else {
+    if !matches!(head(t), (Tm::Const { name, .. }, 5) if name == "Bool.rec") {
         return None;
-    };
+    }
+    let (_, _, args) = spine(t)?;
     let &[_, no, yes, c, _] = args.as_slice() else {
         return None;
     };
@@ -102,7 +118,7 @@ impl<'a, 'p> Logic<'a, 'p> {
         Self {
             k,
             st,
-            params: HashMap::new(),
+            params: FastMap::default(),
         }
     }
 
@@ -150,7 +166,8 @@ impl<'a, 'p> Logic<'a, 'p> {
         let mut ty = self.type_of(&l, constant).map(|(ty, _)| ty);
         while let Some(Tm::Pi { domain, body }) = ty {
             let witness = spine(&domain).is_some_and(|(h, _, _)| h.ends_with(".interface"));
-            if params.hidden == l.len() && (witness || matches!(*domain, Tm::Sort { .. })) {
+            let of_types = matches!(*domain, Tm::Sort { u } if u > 0);
+            if params.hidden == l.len() && (witness || of_types) {
                 params.hidden += 1;
             }
             params.proofs.push(self.is_prop(&l, &domain));
@@ -239,21 +256,9 @@ impl<'a, 'p> Logic<'a, 'p> {
     /// Whether `t` and `u` are written alike. The proofs in them are not
     /// compared: any two of one proposition are the same (`logic.prop`).
     pub fn alike(&mut self, t: &Tm, u: &Tm) -> bool {
-        if let (Some((f, levels, xs)), Some((g, _, ys))) = (spine(t), spine(u)) {
-            if f != g || xs.len() != ys.len() {
-                return false;
-            }
-            if xs.is_empty() {
-                return true;
-            }
-            // the types that `===` and `if` are at follow from their parts
-            if let (Some((c, a, b)), Some((d, x, y))) = (conditional(t), conditional(u)) {
-                return self.alike(c, d) && self.alike(a, x) && self.alike(b, y);
-            }
-            let from = usize::from(f == "Eq");
-            let params = self.params(&c::tree::c(f, levels));
-            let written = |i: usize| i >= from && !params.proofs.get(i).is_some_and(|p| *p);
-            return (0..xs.len()).all(|i| !written(i) || self.alike(xs[i], ys[i]));
+        let ((f, n), (g, m)) = (head(t), head(u));
+        if let (Tm::Const { name, .. }, Tm::Const { name: other, .. }) = (f, g) {
+            return n == m && name == other && (t == u || self.arguments_alike(f, n, t, u));
         }
         match (t, u) {
             (Tm::App { f, a }, Tm::App { f: g, a: b }) => self.alike(f, g) && self.alike(a, b),
@@ -272,16 +277,32 @@ impl<'a, 'p> Logic<'a, 'p> {
         }
     }
 
+    /// Whether the calls `t` and `u` of the constant `f` have their `n`
+    /// arguments alike.
+    fn arguments_alike(&mut self, f: &Tm, n: usize, mut t: &Tm, mut u: &Tm) -> bool {
+        // the types that `===` and `if` are at follow from their parts
+        if let (Some((c, a, b)), Some((d, x, y))) = (conditional(t), conditional(u)) {
+            return self.alike(c, d) && self.alike(a, x) && self.alike(b, y);
+        }
+        let from = usize::from(matches!(f, Tm::Const { name, .. } if name == "Eq"));
+        for i in (from..n).rev() {
+            let (Tm::App { f: g, a }, Tm::App { f: h, a: b }) = (t, u) else {
+                unreachable!("calls with {n} arguments");
+            };
+            if !self.alike(a, b) && !self.params(f).proofs.get(i).is_some_and(|p| *p) {
+                return false;
+            }
+            (t, u) = (g, h);
+        }
+        true
+    }
+
     /// Whether the last argument of the call `t` is a proof.
     pub fn holds_proof(&mut self, t: &Tm) -> bool {
-        let Some((f, levels, args)) = spine(t) else {
-            return false;
-        };
-        let Some(last) = args.len().checked_sub(1) else {
-            return false;
-        };
-        let params = self.params(&c::tree::c(f, levels));
-        params.proofs.get(last).is_some_and(|p| *p)
+        match head(t) {
+            (f @ Tm::Const { .. }, n @ 1..) => self.params(f).proofs.get(n - 1).is_some_and(|p| *p),
+            _ => false,
+        }
     }
 
     /// Whether `t` is `pattern` at values for the variables among `binders`

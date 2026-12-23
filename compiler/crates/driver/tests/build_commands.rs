@@ -8689,6 +8689,38 @@ fn proof_strategy_packages_reach_their_verdicts() {
     );
 }
 
+/// Strategies over the members of traits and of types. With one arm of
+/// `join` wrong, what follows from it is no longer found, and the error
+/// says what was tried and what was known.
+#[test]
+fn strategies_prove_what_a_types_members_say() {
+    let source = include_str!("../../elab/tests/proof-strategies.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"states\"\n");
+    w.write("src/main.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let wrong = source.replace(
+        "State::Empty => State::Ended,",
+        "State::Empty => State::Conflict,",
+    );
+    assert_ne!(wrong, source);
+    w.write("src/main.prvb", wrong);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    for part in [
+        "P0312",
+        "`search` could not prove `valid(join(State::Ended, f))`",
+        "`f === State::Empty || f === State::Live || f === State::Ended || f === State::Conflict`",
+        "`valid(join(State::Live, f))`",
+    ] {
+        assert!(errors.contains(part), "{part}: {errors}");
+    }
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]

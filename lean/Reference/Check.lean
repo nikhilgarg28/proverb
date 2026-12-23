@@ -124,7 +124,7 @@ structure BSt where
   /-- each `unfold!` of the body, by its call and the function it calls,
   for the access rules once the call's types are known
   (`logic.unfold.lookup`) -/
-  unfolds : Array (Nat × FnSig) := #[]
+  unfolds : Array (Nat × FnSig × Option Nat) := #[]
   /-- each trait value built, its call, its type and its witnesses, for
   the checks of the witnesses once the body's types are known
   (`gen.any.construct`) -/
@@ -245,6 +245,24 @@ def implAssociatedValue (w : World) (i : TraitInstance) (member : String) : Opti
     (f.child m "Ident").map f.text == some member
   let v ← (f.nodes m).find? fun c => isType (f.kind c)
   return readTy w {file := i.file, generics := i.generics, selfTy := some i.application.receiver} v
+
+/-- Whether an implementation has its own function `name`, rather than its
+trait's default. -/
+def supplies (w : World) (inst : TraitInstance) (name : String) : Bool :=
+  let src := w.files[inst.file]!.src
+  match src.child inst.node "ItemList" with
+  | some l => (src.nodes l).any fun m => src.kind m == "FnItem" &&
+      ((src.child m "Ident").map src.text) == some name
+  | none => false
+
+/-- What a path of `names!` names: a function, with the implementation where
+the function is a trait's declaration; a member of a trait whose
+implementation is not known; no function; or nothing, the error reported. -/
+inductive NamedFn where
+  | fn (i : Nat) (selected : Option Nat)
+  | member
+  | other
+  | reported
 
 /-- The member `name` of `Model`, the trait every type meets
 (`types.logical.model`): `T::model(s)` reads `T`'s model. -/
@@ -2097,7 +2115,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         if !hasBody then
           report "P0249" c
           return .error
-        modify fun st => { st with unfolds := st.unfolds.push (c, sig) }
+        modify fun st => { st with unfolds := st.unfolds.push (c, sig, none) }
     return t
   | "DecideExpr" =>
     -- `decide!(p)` (`logic.decide`): the `bool` deciding a proposition
@@ -2496,29 +2514,19 @@ partial def strategyName (n : Nat) : B Unit := do
     return
   let toks := pathToks f n
   let some last := toks.back? | return
+  let known := fun (i : Option Nat) => match i with
+    | some i => NamedFn.fn i none
+    | none => .other
   let named ← match ← nameOf last with
-    | .loc d _ => pure w.localFns[keyOf w.files[cx.fi]! d]?
-    | .item key => pure w.fnOf[key]?
-    | .member =>
-      let owner ← match toks.toList.reverse with
-        | _ :: q :: _ => match ← nameOf q with
-          | .item key => pure (some key)
-          | .selfType => match (← scope).selfTy with
-            | some (.adt key _) => pure (some key)
-            | _ => pure none
-          | _ => pure none
-        | _ => pure none
-      let some owner := owner | report "P0249" n; return
-      if !w.adts.contains owner then
-        report "P0249" n
-        return
-      let own := (w.methods[owner]?.getD #[]) ++ (w.ifaceMethods[owner]?.getD #[])
-      match own.find? (fun i => w.fns[i]!.name == f.text last) with
-      | some i => pure (some i)
-      | none => unsupported "a member that `names!` names"; return
+    | .loc d _ => pure (known w.localFns[keyOf w.files[cx.fi]! d]?)
+    | .item key => pure (known w.fnOf[key]?)
+    | .member => namedMember toks
     | .unresolved => return
-    | _ => pure none
-  let some i := named | report "P0249" n; return
+    | _ => pure .other
+  let (i, selected) ← match named with
+    | .fn i selected => pure (i, selected)
+    | .member | .other => report "P0249" n; return
+    | .reported => return
   let s := w.fns[i]!
   if !s.logic then
     report "P0249" n
@@ -2535,12 +2543,59 @@ partial def strategyName (n : Nat) : B Unit := do
       | none => false
     let permission := (s.receiver.any (·.1 != .val)) ||
       s.params.any (fun p => p.mode != .val || isPerm p.ty) || entries
-    if permission || (s.traitOwner.isSome && s.owner.isNone) then report "P0249" n
+    let default := selected.any fun j => !supplies w w.instances[j]! s.name
+    if permission || default then report "P0249" n
     return
   if s.traitOwner.isNone && (df.child s.node "Block").isNone then
     report "P0249" n
     return
-  modify fun st => { st with unfolds := st.unfolds.push (n, s) }
+  modify fun st => { st with unfolds := st.unfolds.push (n, s, selected) }
+
+/-- The function a path of `names!` names through a type, found as a call of
+the path finds it. -/
+partial def namedMember (toks : Array Nat) : B NamedFn := do
+  let f ← file
+  let cx ← read
+  let w := cx.w
+  let some last := toks.back? | return .other
+  if toks.size < 2 then return .other
+  let name := f.text last
+  let base ← nameOf toks[toks.size - 2]!
+  let receiver ← match base with
+    | .item key => match w.adts[key]? with
+      | some a => pure (Ty.adt key (← a.generics.toList.mapM fun _ => fresh))
+      | none => return .member
+    | .selfType => match (← scope).selfTy with
+      | some t => pure t
+      | none => return .other
+    | .loc _ _ => return .member
+    | .builtin "prim" integer =>
+      if intNames.contains integer then pure (.int integer) else return .other
+    | _ => return .other
+  let (own, legacy) := match receiver with
+    | .adt key _ => ((w.methods[key]?).getD #[], #[])
+    | .int integer =>
+      ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
+    | _ => (#[], #[])
+  match receiver with
+  | .param _ | .assoc .. => return .member
+  | _ => pure ()
+  let candidates ← concreteMembers receiver name own legacy true
+  let candidates := match receiver with
+    | .adt .. => preferInherent w cx.fi true candidates
+    | _ => candidates
+  if (oneTraitMember w candidates).isSome then return .member
+  match candidates with
+  | #[(i, selected)] =>
+    checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+    return .fn i selected
+  | #[] =>
+    if (modelTraitMember w name).isSome then return .other
+    report "P0203" last
+    return .reported
+  | _ =>
+    report "P0219" last
+    return .reported
 
 /-- A path used as a value. -/
 partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
@@ -5046,7 +5101,8 @@ function from its module or a descendant; an implementation's member only
 from a member of an implementation for the same type constructor, in the
 implementation's module or a descendant, and only where the implementation
 is known and supplies the member. -/
-def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := do
+def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig)
+    (selected : Option Nat) : B Unit := do
   let here := (← read).fi
   let impl? : Option (Option String × Nat) ← match callee.traitOwner, callee.owner with
     | none, none =>
@@ -5054,22 +5110,21 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
       pure none
     | some tr, _ =>
       let args := ((← get).requirements.find? (·.1 == c)).map (·.2.2) |>.getD #[]
-      let receiver ← match callee.bounds[0]? with
-        | some b => some <$> zonk (b.receiver.subst args)
-        | none => pure none
+      let receiver ← match selected.map (w.instances[·]!), callee.bounds[0]? with
+        | some inst, _ => pure (some inst.application.receiver)
+        | none, some b => some <$> zonk (b.receiver.subst args)
+        | none, none => pure none
       match receiver.bind unfoldHead with
       | none => report "P0250" c; pure none
       | some head =>
-        match w.instances.find? (fun i => i.application.key == tr &&
-            unfoldHead i.application.receiver == some head) with
+        let found := match selected with
+          | some j => some w.instances[j]!
+          | none => w.instances.find? fun i => i.application.key == tr &&
+              unfoldHead i.application.receiver == some head
+        match found with
         | none => pure none
         | some inst =>
-          let src := w.files[inst.file]!.src
-          let supplied := match src.child inst.node "ItemList" with
-            | some l => (src.nodes l).any fun m => src.kind m == "FnItem" &&
-                ((src.child m "Ident").map src.text) == some callee.name
-            | none => false
-          if !supplied then report "P0250" c; pure none
+          if !supplies w inst callee.name then report "P0250" c; pure none
           else pure (some (some head, inst.file))
     | none, some t => pure (some (unfoldHead t, callee.file))
   let some (head, file) := impl? | return
@@ -5410,7 +5465,7 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
       -- The unsigned-minus error already explains this invalid operand.
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
-  for (c, callee) in (← get).unfolds do unfoldAccess w s c callee
+  for (c, callee, selected) in (← get).unfolds do unfoldAccess w s c callee selected
   anyWitnesses w
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue

@@ -4,12 +4,15 @@
 //! The type of the expression alone tells the two apart. Running a
 //! strategy, and what it may read, are elaboration's.
 
-use super::{Exp, Fcx, Method, OpenHole, Reason, VarKind, exprs, last_segment, segments, unparen};
+use super::{
+    Exp, Fcx, Method, OpenHole, Reason, VarKind, exprs, last_segment, segments, std_name, unparen,
+};
 use crate::FnId;
 use crate::Mode;
 use crate::codes;
-use crate::ty::{Kind, Ty};
-use proverb_resolve::{Def, ItemId, ItemKind};
+use crate::items::ImplId;
+use crate::ty::{IntTy, Kind, Ty};
+use proverb_resolve::{Def, ItemKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The most names one `names!` holds (`logic.strategy.names`).
@@ -277,9 +280,16 @@ impl<'r> Fcx<'_, 'r> {
                 "not a path to a logic fn",
             );
         }
-        let fid = match self.named_fn(n) {
-            Named::Fn(fid) => fid,
+        let (fid, selected) = match self.named_fn(n) {
+            Named::Fn(fid, selected) => (fid, selected),
             Named::Reported => return None,
+            Named::Member => {
+                return refuse(
+                    self,
+                    format!("nothing here says which implementation's `{shown}` this is"),
+                    "a member of a trait",
+                );
+            }
             Named::Other => {
                 return refuse(
                     self,
@@ -310,14 +320,18 @@ impl<'r> Fcx<'_, 'r> {
                     "a strategy has no permission to give it",
                 );
             }
-            if f.trait_owner.is_some() && f.owner.is_none() {
-                return refuse(
+            let Some(imp) = selected else {
+                return Some(fid);
+            };
+            let supplied = self.cx.sigs.impls[imp.0 as usize].supplies(self.cx.sigs, &f.name);
+            return match supplied {
+                Some(own) => Some(own),
+                None => refuse(
                     self,
-                    format!("nothing here says which implementation's `{shown}` this is"),
-                    "a member of a trait",
-                );
-            }
-            return Some(fid);
+                    format!("the implementation takes the trait's default for `{shown}`"),
+                    "supplied by the trait",
+                ),
+            };
         }
         let has_body = f.trait_owner.is_some()
             || self
@@ -333,7 +347,7 @@ impl<'r> Fcx<'_, 'r> {
                 "a logic fn with no body has nothing to open",
             );
         }
-        self.unfold_access(fid, None, n.span())
+        self.unfold_access(fid, selected, n.span())
     }
 
     fn permission(&mut self, t: Ty) -> bool {
@@ -344,49 +358,62 @@ impl<'r> Fcx<'_, 'r> {
         }
     }
 
-    /// The function a path names, whether free or a type's own.
+    /// The function a path names, as a call of the path would, whether free
+    /// or a type's own.
     fn named_fn(&mut self, path: Node<'r>) -> Named {
         let names = segments(path);
         let Some(&last) = names.last() else {
             return Named::Other;
         };
+        let known = |f: Option<&FnId>| f.map_or(Named::Other, |&f| Named::Fn(f, None));
         match self.cx.reader.def(self.file, last.index()) {
-            Some(Def::Local(l)) => match self.cx.sigs.local_fns.get(&(self.file, l.decl)) {
-                Some(&fid) => Named::Fn(fid),
-                None => Named::Other,
-            },
-            Some(Def::Item(id)) => match self.cx.sigs.fn_of_item.get(&id) {
-                Some(&fid) => Named::Fn(fid),
-                None => Named::Other,
-            },
-            Some(Def::Member) => {
-                let [.., qualifier, _] = names.as_slice() else {
-                    return Named::Other;
-                };
-                let owner: Option<ItemId> = match self.cx.reader.def(self.file, qualifier.index()) {
-                    Some(Def::Item(id)) => Some(id),
-                    Some(Def::SelfType) => match self.f.self_ty.map(|t| self.kind(t)) {
-                        Some(Kind::Adt(id, _)) => Some(id),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let Some(owner) = owner.filter(|id| self.cx.sigs.adts.contains_key(id)) else {
-                    return Named::Other;
-                };
-                match self.find_method(owner, last.text(self.text), last, true, None) {
-                    Method::Fn(fid, _) | Method::Member(fid) => Named::Fn(fid),
-                    Method::Unknown => Named::Other,
-                    Method::Missing => Named::Reported,
+            Some(Def::Local(l)) => return known(self.cx.sigs.local_fns.get(&(self.file, l.decl))),
+            Some(Def::Item(id)) => return known(self.cx.sigs.fn_of_item.get(&id)),
+            Some(Def::Member) => {}
+            _ => return Named::Other,
+        }
+        let [.., qualifier, _] = names.as_slice() else {
+            return Named::Other;
+        };
+        let base = self.cx.reader.def(self.file, qualifier.index());
+        let name = last.text(self.text);
+        let method = match base {
+            Some(Def::Item(id)) if self.cx.sigs.adts.contains_key(&id) => {
+                let receiver = self.qualifier_type(path, id);
+                self.find_method(id, name, last, true, receiver)
+            }
+            Some(Def::SelfType) if let Some(receiver) = self.f.self_ty => {
+                match self.kind(receiver) {
+                    Kind::Adt(id, _) => self.find_method(id, name, last, true, Some(receiver)),
+                    Kind::Param(_) => return Named::Member,
+                    kind => {
+                        let shown = self.show(receiver);
+                        self.find_primitive_method(kind, &shown, name, last)
+                    }
                 }
             }
-            _ => Named::Other,
+            // a trait, or a parameter with a bound
+            Some(Def::Item(_) | Def::Local(_)) => return Named::Member,
+            _ => match std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                Some(int) => self.find_primitive_method(Kind::Int(int), int.name(), name, last),
+                None => return Named::Other,
+            },
+        };
+        match method {
+            Method::Fn(fid, selected) => Named::Fn(fid, selected),
+            Method::Member(_) => Named::Member,
+            Method::Unknown => Named::Other,
+            Method::Missing => Named::Reported,
         }
     }
 }
 
 enum Named {
-    Fn(FnId),
+    /// With the implementation, where it is the trait's declaration that is
+    /// found.
+    Fn(FnId, Option<ImplId>),
+    /// a member of a trait, and which implementation's is not known
+    Member,
     /// no function
     Other,
     /// the error is reported
