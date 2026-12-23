@@ -3368,6 +3368,35 @@ def sizeCases : List TraitCase :=
    sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
    sizeCase "two type parameters have not one size" T (.param "U") rejected params]
 
+/-- Lengths and sizes in `fn main<; n: Nat>()`: a length that `main`'s type
+names is `main`'s, and one from a declaration or an implementation is that
+declaration's own, even where both are called `n`. `struct Hold<; n: Nat>
+{ x: F }` for a field `F` that is `[u8; n]` in the end. -/
+def lengthCases : List TraitCase :=
+  let bytes : Ty := .array u8 (.param "n")
+  let tag (n : KTm) : Ty := .named "Tag" [] [n]
+  let hold5 : Ty := .named "Hold" [] [.nat 5]
+  let has : TraitDecl := { name := "Has", interface := flagTrait.interface, assocs := ["Out"] }
+  -- `impl<; n: Nat> Has for Tag<; n> { type Out = [u8; n]; }`
+  let hasImpl : Impl :=
+    { indices := [("n", .ty (c "Nat"))], ty := tag (v "n"), trait := "Has"
+      witness := star, assocTys := [("Out", bytes)] }
+  let out (n : KTm) : Ty := .assoc "Has" "Out" [tag n] []
+  let case (name : String) (field A B : Ty) (expect : String) : TraitCase :=
+    let t := sizeCase name A B expect
+    { t with
+      traits := [has], impls := [flagImpl, hasImpl]
+      structs := t.structs ++ [{ name := "Hold", indices := ["n"], fields := [("x", field)] }]
+      sig := { t.sig with generic := [("n", .ty (c "Nat"))] } }
+  -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
+  let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
+  let rejected := "core.check.call"
+  [case "a struct at the caller's array has one size" bytes (wrapOf bytes) (wrapOf bytes) "ok",
+   case "a field's length is not the caller's" bytes hold5 (wrapOf bytes) rejected,
+   case "a field's length behind an associated type is not the caller's" (out (v "n")) hold5 (wrapOf bytes) rejected,
+   case "a field's length in a trait value is not the caller's" hidden hold5 (.named "Hold" [] [v "n"]) rejected,
+   case "an implementation's length is not the caller's" bytes (out (.nat 5)) (wrapOf bytes) rejected]
+
 def unionCases : List TraitCase :=
   let readSig (want : String) : Sig :=
     { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
@@ -3434,6 +3463,7 @@ def programs (base : Program) : List (String × Program) :=
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   layoutCases.map (fun t => (s!"layout, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
+  lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
   extCases.map (fun t => (s!"memory prelude, {t.name}", traitProgram P t)) ++
   orderCases.map (fun t => (s!"admission order, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
