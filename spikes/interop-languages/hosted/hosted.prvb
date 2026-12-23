@@ -1,0 +1,9 @@
+//! Functions that took over a part of a real C, Rust, Zig, Python, JavaScript or
+//! Lean package. Every host calls the same `extern fn`s.
+pub mod adler;
+
+pub mod escape;
+
+pub mod mask;
+
+pub mod repeat;

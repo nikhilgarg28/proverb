@@ -1,0 +1,38 @@
+//! Adler-32, for zlib (C) and adler2 (Rust).
+
+fn at_most(n: usize, limit: usize) -> (r: usize) gives(@(r <= n)) {
+    if n < limit {
+        n
+    } else {
+        limit
+    }
+}
+
+/// Continues `sum` over `data`. Both halves of `sum` may be any 16 bits.
+pub extern fn adler32_update(sum: u32, data: &[u8]) -> u32 {
+    let n = data.len();
+    let mut a = sum & 0xffff;
+    let mut b = sum >> 16;
+    let mut i = 0usize;
+    let mut inside: @(i <= n) = _;
+    while i < n {
+        // 5552 bytes are the most that cannot overflow `b`.
+        let left = n - i;
+        let step = at_most(left, 5552);
+        let total = prove!(i + left === n);
+        prove(i + step <= n);
+        let part = &data[i..i + step];
+        let mut j = 0usize;
+        while j < part.len() {
+            a = a.wrapping_add(part[j] as u32);
+            b = b.wrapping_add(a);
+            j = j + 1;
+        }
+        a = a % 65521;
+        b = b % 65521;
+        i = i + step;
+        inside = _;
+    }
+    // Only an empty `data` leaves the halves of `sum` as they came.
+    (b % 65521).wrapping_shl(16) | (a % 65521)
+}

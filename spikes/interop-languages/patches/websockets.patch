@@ -1,0 +1,108 @@
+--- a/src/websockets/speedups.c	2026-12-23 17:27:15.214255333 +0000
++++ b/src/websockets/speedups.c	2026-12-23 17:48:43.716146994 +0000
+@@ -4,11 +4,7 @@
+ #include <Python.h>
+ #include <stdint.h> /* uint8_t, uint32_t, uint64_t */
+ 
+-#if __ARM_NEON
+-#include <arm_neon.h>
+-#elif __SSE2__
+-#include <emmintrin.h>
+-#endif
++#include "hosted.h"
+ 
+ static const Py_ssize_t MASK_LEN = 4;
+ 
+@@ -84,10 +80,6 @@
+     PyObject *result = NULL;
+     char *output;
+ 
+-    // Other variables.
+-
+-    Py_ssize_t i = 0;
+-
+     // Parse inputs.
+ 
+     if (!PyArg_ParseTupleAndKeywords(
+@@ -123,67 +115,10 @@
+     // Since we just created result, we don't need error checks.
+     output = PyBytes_AS_STRING(result);
+ 
+-    // Perform the masking operation.
+-
+-    // Apparently GCC cannot figure out the following optimizations by itself.
+-
+-    // We need a new scope for MSVC 2010 (non C99 friendly)
+-    {
+-#if __ARM_NEON
+-
+-        // With NEON support, XOR by blocks of 16 bytes = 128 bits.
++    // Perform the masking operation. `result` is new, so it overlaps nothing.
+ 
+-        Py_ssize_t input_len_128 = input_len & ~15;
+-        uint8x16_t mask_128 = vreinterpretq_u8_u32(vdupq_n_u32(*(uint32_t *)mask));
+-
+-        for (; i < input_len_128; i += 16)
+-        {
+-            uint8x16_t in_128 = vld1q_u8((uint8_t *)(input + i));
+-            uint8x16_t out_128 = veorq_u8(in_128, mask_128);
+-            vst1q_u8((uint8_t *)(output + i), out_128);
+-        }
+-
+-#elif __SSE2__
+-
+-        // With SSE2 support, XOR by blocks of 16 bytes = 128 bits.
+-
+-        // Since we cannot control the 16-bytes alignment of input and output
+-        // buffers, we rely on loadu/storeu rather than load/store.
+-
+-        Py_ssize_t input_len_128 = input_len & ~15;
+-        __m128i mask_128 = _mm_set1_epi32(*(uint32_t *)mask);
+-
+-        for (; i < input_len_128; i += 16)
+-        {
+-            __m128i in_128 = _mm_loadu_si128((__m128i *)(input + i));
+-            __m128i out_128 = _mm_xor_si128(in_128, mask_128);
+-            _mm_storeu_si128((__m128i *)(output + i), out_128);
+-        }
+-
+-#else
+-
+-        // Without SSE2 support, XOR by blocks of 8 bytes = 64 bits.
+-
+-        // We assume the memory allocator aligns everything on 8 bytes boundaries.
+-
+-        Py_ssize_t input_len_64 = input_len & ~7;
+-        uint32_t mask_32 = *(uint32_t *)mask;
+-        uint64_t mask_64 = ((uint64_t)mask_32 << 32) | (uint64_t)mask_32;
+-
+-        for (; i < input_len_64; i += 8)
+-        {
+-            *(uint64_t *)(output + i) = *(uint64_t *)(input + i) ^ mask_64;
+-        }
+-
+-#endif
+-    }
+-
+-    // XOR the remainder of the input byte by byte.
+-
+-    for (; i < input_len; i++)
+-    {
+-        output[i] = input[i] ^ mask[i & (MASK_LEN - 1)];
+-    }
++    mask_copy((uint8_t *)output, input_len, (const uint8_t *)input, input_len,
++              (const uint8_t *)mask, mask_len);
+ 
+ exit:
+     Py_XDECREF(input_tmp);
+--- a/setup.py	2026-12-23 17:27:15.211840097 +0000
++++ b/setup.py	2026-12-23 17:48:43.716288415 +0000
+@@ -25,7 +25,7 @@
+     ext_modules = [
+         setuptools.Extension(
+             "websockets.speedups",
+-            sources=["src/websockets/speedups.c"],
++            sources=["src/websockets/speedups.c", "src/websockets/hosted.c"],
+             optional=os.environ.get("BUILD_EXTENSION") != "yes",
+         )
+     ]

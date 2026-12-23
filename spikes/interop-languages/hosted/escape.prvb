@@ -1,0 +1,167 @@
+//! HTML escaping, for MarkupSafe (Python). A Python string holds its
+//! characters in 1, 2 or 4 bytes each, so each size has its two functions.
+
+/// How many characters longer the escaped text of `c` is than `c`.
+fn extra(c: u32) -> (r: usize) gives(@(r <= 4)) {
+    if c == 34 || c == 38 || c == 39 {
+        return 4;
+    }
+    if c == 60 || c == 62 {
+        return 3;
+    }
+    0
+}
+
+/// The character at `k` of the text that `c` is escaped to: `&#34;`, `&amp;`,
+/// `&#39;`, `&lt;` or `&gt;`.
+fn text(c: u32, k: usize) -> u8 {
+    if k == 0 {
+        return 38;
+    }
+    if c == 60 || c == 62 {
+        if k == 1 {
+            return if c == 60 {
+                108
+            } else {
+                103
+            };
+        }
+        return if k == 2 {
+            116
+        } else {
+            59
+        };
+    }
+    if k == 4 {
+        return 59;
+    }
+    if c == 38 {
+        return if k == 1 {
+            97
+        } else {
+            if k == 2 {
+                109
+            } else {
+                112
+            }
+        };
+    }
+    if k == 1 {
+        return 35;
+    }
+    if k == 2 {
+        return 51;
+    }
+    if c == 34 {
+        52
+    } else {
+        57
+    }
+}
+
+/// A character as Python stores it.
+trait Unit {
+    fn code(self) -> u32;
+
+    fn ascii(c: u8) -> Self;
+}
+
+impl Unit for u8 {
+    fn code(self) -> u32 {
+        self as u32
+    }
+
+    fn ascii(c: u8) -> u8 {
+        c
+    }
+}
+
+impl Unit for u16 {
+    fn code(self) -> u32 {
+        self as u32
+    }
+
+    fn ascii(c: u8) -> u16 {
+        c as u16
+    }
+}
+
+impl Unit for u32 {
+    fn code(self) -> u32 {
+        self
+    }
+
+    fn ascii(c: u8) -> u32 {
+        c as u32
+    }
+}
+
+/// How many characters longer `src` gets, or `usize::MAX` if the count does
+/// not fit.
+fn count<T: Unit + Copy + Discard>(src: &[T]) -> usize {
+    let mut sum = 0usize;
+    let mut i = 0usize;
+    while i < src.len() {
+        let more = extra(src[i].code());
+        if sum > 0xfffffffffffffff0 {
+            return 0xffffffffffffffff;
+        }
+        sum = sum + more;
+        i = i + 1;
+    }
+    sum
+}
+
+/// Writes the escaped `src` to `out` and returns how much was written. It
+/// stops where `out` ends.
+fn write<T: Unit + Copy + Discard>(out: &mut [T], src: &[T]) -> usize {
+    let mut at = 0usize;
+    let mut i = 0usize;
+    while i < src.len() {
+        let c = src[i];
+        let more = extra(c.code());
+        if more == 0 {
+            if at >= out.len() {
+                return at;
+            }
+            out[at] = c;
+            at = at + 1;
+        } else {
+            let mut k = 0usize;
+            while k <= more {
+                if at >= out.len() {
+                    return at;
+                }
+                out[at] = T::ascii(text(c.code(), k));
+                at = at + 1;
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    at
+}
+
+pub extern fn escape_extra8(src: &[u8]) -> usize {
+    count(&src)
+}
+
+pub extern fn escape_extra16(src: &[u16]) -> usize {
+    count(&src)
+}
+
+pub extern fn escape_extra32(src: &[u32]) -> usize {
+    count(&src)
+}
+
+pub extern fn escape_into8(out: &mut [u8], src: &[u8]) -> usize {
+    write(&mut out, &src)
+}
+
+pub extern fn escape_into16(out: &mut [u16], src: &[u16]) -> usize {
+    write(&mut out, &src)
+}
+
+pub extern fn escape_into32(out: &mut [u32], src: &[u32]) -> usize {
+    write(&mut out, &src)
+}
