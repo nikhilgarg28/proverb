@@ -29,7 +29,7 @@ def main():
             core = root / "core.json"
             core.write_text(run.command(args.driver, "elab", src, "--core"))
             ir = root / "ir.json"
-            raw = run.command(args.driver, "erase", core)
+            raw = run.command(args.driver, "erase", "--plan", "facts", core)
             ir.write_text(json.dumps(json.loads(raw, object_hook=run.integers)))
             run.command(compiler, ir, root / "scan.o", "32", "1", "native", "4097",
                         f"prefix-{expected}")

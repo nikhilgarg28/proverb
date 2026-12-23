@@ -18,7 +18,7 @@ import json_match
 import orders
 from bench import HERE, command
 
-LEVELS = ("Reference", "Guards", "Semantic", "Compact", "Full")
+LEVELS = ("Reference", "Facts", "Guards", "Semantic", "Compact", "Full")
 STREAMS = ("map", "deflate", "inflate", "json")
 EXTERNAL = HERE.parent / "external"
 

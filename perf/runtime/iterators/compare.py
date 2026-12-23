@@ -138,7 +138,7 @@ def build(args):
                     start = time.monotonic_ns()
                     core.write_bytes(subprocess.check_output([args.driver, "elab", path, "--core"]))
                     mid = time.monotonic_ns()
-                    plan = "full" if policy == "full" else "reference"
+                    plan = "full" if policy == "full" else "facts"
                     raw = subprocess.check_output([args.driver, "erase", "--plan", plan, core])
                     stop = time.monotonic_ns()
                     ir.write_text(json.dumps(json.loads(raw, object_hook=study.integers)))

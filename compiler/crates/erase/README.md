@@ -343,6 +343,9 @@ projections, representable literals, natural order (including successor on
 the left), natural equality and bounded conjunctions. A fact becomes an
 `Order` statement at function entry, at the local proof binding, or on
 each arrival at a join, loop or loop exit. It has no executable effect.
+Reference erasure, which development builds use, omits every such fact, so
+editing a predicate does not relink the functions that only rely on it.
+All other planning policies retain them.
 A listed variable describes the arriving place. An ordinary input name
 describes its entry snapshot. For a later use of that snapshot we discard
 the annotation if the input could be overwritten or its address exposed
@@ -379,6 +382,7 @@ runtime fallback. No normalization, saturation or loop fixpoint is needed.
 
 The cumulative policies expose these boundaries for differential tests.
 
+* Facts emits `Order` statements and leaves the computation unchanged.
 * Guards uses projected needs and local copies to decide comparisons.
 * Semantic adds proof bindings, listed arrival facts, arm-local comparisons,
   exact unsigned arithmetic, bounded call results and branches where every

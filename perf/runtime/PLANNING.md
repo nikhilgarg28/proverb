@@ -113,4 +113,4 @@ as the scoped order experiment, checks probe outputs against Python,
 checks encoder bytes and exercises the existing differential stream and
 JSON oracles. The [measurement helper](../../compiler/crates/testkit/examples/planning.rs)
 checks each file once. Use `proverb erase --plan reference` or
-`--plan guards|semantic|compact|full` to inspect an individual projection.
+`--plan facts|guards|semantic|compact|full` to inspect an individual projection.

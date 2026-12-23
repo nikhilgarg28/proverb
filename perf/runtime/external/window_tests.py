@@ -39,7 +39,7 @@ def build(root, compiler, driver, text, n, key):
     src, core, ir = root / "test.prvb", root / "core.json", root / "ir.json"
     src.write_text(text)
     core.write_text(command(driver, "elab", src, "--core"))
-    ir.write_text(json.dumps(json.loads(command(driver, "erase", core), object_hook=integers)))
+    ir.write_text(json.dumps(json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=integers)))
     obj = root / "test.o"
     command(compiler, ir, obj, "8", "1", "native", str(n))
     code = (root / "test.o.ll").read_text()

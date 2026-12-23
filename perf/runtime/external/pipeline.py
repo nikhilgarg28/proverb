@@ -107,7 +107,7 @@ def build(root, compiler, args, name):
     n = portable.HOLDOUTS[name] if holdout else CASES[name][0]
     core, ir = root / "core.json", root / "ir.json"
     core.write_text(command(args.driver, "elab", HERE / f"{name}.prvb", "--core"))
-    ir.write_text(json.dumps(json.loads(command(args.driver, "erase", core), object_hook=run.integers)))
+    ir.write_text(json.dumps(json.loads(command(args.driver, "erase", "--plan", "facts", core), object_hook=run.integers)))
     bins = {}
     direct = HERE / "direct" / f"{name}.prvb"
     builds = ["before", "proverb", "hand"]
@@ -124,7 +124,7 @@ def build(root, compiler, args, name):
         if key == "single-pass":
             other = root / "direct.json"
             core.write_text(command(args.driver, "elab", direct, "--core"))
-            other.write_text(json.dumps(json.loads(command(args.driver, "erase", core),
+            other.write_text(json.dumps(json.loads(command(args.driver, "erase", "--plan", "facts", core),
                                                   object_hook=run.integers)))
             for cpu in ["native", "x86-64", "x86-64-v3"]:
                 candidate = obj if cpu == "native" else root / f"direct-{cpu}.o"

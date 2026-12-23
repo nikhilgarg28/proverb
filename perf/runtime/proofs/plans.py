@@ -39,7 +39,7 @@ def main():
             core, ir = root / "core.json", root / "ir.json"
             core.write_text(command(args.driver, "elab", source, "--core",
                                     env=dict(os.environ, RUST_MIN_STACK="16777216")))
-            program = json.loads(command(args.driver, "erase", core), object_hook=integers)
+            program = json.loads(command(args.driver, "erase", "--plan", "facts", core), object_hook=integers)
             ir.write_text(json.dumps(program))
             print(name, command(probe, ir, "private" if args.streams or name.startswith("external-") else "public").strip(),
                   sep=",", flush=True)

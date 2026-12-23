@@ -65,7 +65,7 @@ def build(root, probe, args, name):
     if name in HOLDOUTS:
         core = root / "core.json"
         core.write_text(command(args.driver, "elab", HERE / f"{name}.prvb", "--core"))
-        ir.write_text(json.dumps(json.loads(command(args.driver, "erase", core), object_hook=run.integers)))
+        ir.write_text(json.dumps(json.loads(command(args.driver, "erase", "--plan", "facts", core), object_hook=run.integers)))
         bins = {}
     else:
         flags = set(Path("/proc/cpuinfo").read_text().split())

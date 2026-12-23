@@ -50,7 +50,7 @@ usage: proverb <command>
 
   resolve, typecheck and elab read the standard library they were built with;
   --std <dir> reads the one in <dir> instead, and with no <path> checks it alone
-  erase [--threads N] [--json] [--plan reference|guards|semantic|compact|full] <file>  check core JSON and print erased runtime IR
+  erase [--threads N] [--json] [--plan reference|facts|guards|semantic|compact|full] <file>  check core JSON and print erased runtime IR
   emit-c [--threads N] [--json] <file> check core JSON and print C11 code
   emit-header [--json] <file>          print the public C interface
                                      --json renders errors as JSON
@@ -121,6 +121,7 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
             "--plan" if stage == "erase" => {
                 planning = match args.next().map(String::as_str) {
                     Some("reference") => Planning::Reference,
+                    Some("facts") => Planning::Facts,
                     Some("guards") => Planning::Guards,
                     Some("semantic") => Planning::Semantic,
                     Some("compact") => Planning::Compact,

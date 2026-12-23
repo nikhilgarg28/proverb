@@ -48,7 +48,7 @@ def prepare(root, driver):
         for name in cases:
             core = root / f"{name}.core"
             core.write_text(command(driver, "elab", core.with_suffix(".prvb"), "--core"))
-            p = json.loads(command(driver, "erase", core), object_hook=bench.integers)
+            p = json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=bench.integers)
             core.with_suffix(".json").write_text(json.dumps(p))
             count = strip_orders(p)
             print(name, count, flush=True)
@@ -92,7 +92,7 @@ def lookup(root, driver):
 }
 """)
     core.write_text(command(driver, "elab", core.with_suffix(".prvb"), "--core"))
-    p = json.loads(command(driver, "erase", core), object_hook=bench.integers)
+    p = json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=bench.integers)
     x, y = ct.create_string_buffer(bench.CAP), ct.create_string_buffer(bench.CAP)
     for name in ("lookup", "lookup_off"):
         ir = root / f"{name}.json"

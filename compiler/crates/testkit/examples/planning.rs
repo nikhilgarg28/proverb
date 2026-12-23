@@ -17,6 +17,7 @@ fn measure() {
     let target = Target::host();
     let policies = [
         Planning::Reference,
+        Planning::Facts,
         Planning::Guards,
         Planning::Semantic,
         Planning::Compact,

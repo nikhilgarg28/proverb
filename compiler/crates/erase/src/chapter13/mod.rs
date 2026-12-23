@@ -41,6 +41,8 @@ pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revi
 pub enum Planning {
     #[default]
     Reference,
+    /// Reference statements plus the checked order facts between them.
+    Facts,
     Guards,
     Semantic,
     Compact,

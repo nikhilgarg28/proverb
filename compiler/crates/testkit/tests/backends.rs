@@ -2,7 +2,7 @@
 //! Chapter 13 erased from source: the output does not depend on the thread
 //! count, malformed IR is refused before it is indexed, and zero-sized
 //! fields take no storage.
-use proverb_erase::chapter13::{Erasure, Specialization};
+use proverb_erase::chapter13::{Erasure, Planning, Specialization};
 use proverb_erase::{Program, StmtId};
 use proverb_target::Target;
 use proverb_testkit::{checked, run_c, test_options};
@@ -26,10 +26,15 @@ pub fn main() -> u32 {
 ";
 
 fn erase(source: &str) -> Program {
+    planned(source, Planning::Reference)
+}
+
+fn planned(source: &str, policy: Planning) -> Program {
     let target = Target::host();
     checked::with_program(source, target, |checked, _| {
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
+            .with_planning(policy)
             .collect(1)
             .unwrap()
     })
@@ -290,7 +295,7 @@ fn main() -> u32 {
 fn unsigned_snapshots_survive_only_in_their_checked_scope() {
     use proverb_codegen::{Interface, Prepared, packed::Policy};
     use proverb_erase::{Bound, Stmt};
-    let ir = erase(
+    let ir = planned(
         "
 fn entry(x:u32,y:u32) -> u32 needs(@(x < y), @(y <= 100)) {
     let z=x;
@@ -333,6 +338,7 @@ fn counted(n:u32) -> u32 {
 }
 fn main()->u32 { changed(3,42) }
 ",
+        Planning::Facts,
     );
     let opts = test_options();
     let find = |name: &str| {
@@ -501,7 +507,7 @@ fn main()->u32 { extract(Some(42)) }
     let target = Target::host();
     let inspect = |checked: proverb_erase::chapter13::Checked13<'_>, _: String| {
         let before = checked.program().clone();
-        for level in [Reference, Guards, Semantic, Compact, Full] {
+        for level in [Reference, Facts, Guards, Semantic, Compact, Full] {
             let plan = Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
                 .unwrap()
                 .with_planning(level);
@@ -522,7 +528,7 @@ fn main()->u32 { extract(Some(42)) }
                     .count()
             };
             assert_eq!(branches("changing"), 2);
-            assert_eq!(branches("guard"), usize::from(level == Reference));
+            assert_eq!(branches("guard"), usize::from(level < Guards));
             for name in ["called", "stale", "either"] {
                 assert_eq!(branches(name), 1, "{name} {level:?}");
             }
@@ -543,7 +549,7 @@ fn main()->u32 { extract(Some(42)) }
                 body("looped")
                     .iter()
                     .any(|s| matches!(s, Stmt::Order { .. })),
-                level < Compact
+                (Facts..Compact).contains(&level)
             );
             let divides = |name| {
                 body(name)

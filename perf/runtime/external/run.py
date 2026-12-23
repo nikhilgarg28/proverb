@@ -183,7 +183,7 @@ def build(root, driver, adapters, name, assembly, compile_only, flags, cpu="nati
         hand.append("vnni")
     core = root / "core.json"
     core.write_text(command(driver, "elab", HERE / f"{name}.prvb", "--core"))
-    program = json.loads(command(driver, "erase", core), object_hook=integers)
+    program = json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=integers)
     ir = root / "ir.json"
     ir.write_text(json.dumps(program))
     adapters = dict(adapters)

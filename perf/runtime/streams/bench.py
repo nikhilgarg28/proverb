@@ -111,7 +111,7 @@ def compile_one(root, driver, probe, name, source):
     core = root / "core.json"
     core.write_text(command(driver, "elab", path, "--core",
                             env=dict(os.environ, RUST_MIN_STACK="16777216")))
-    program = json.loads(command(driver, "erase", core), object_hook=integers)
+    program = json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=integers)
     ir = root / "ir.json"
     ir.write_text(json.dumps(program))
     obj = root / f"{name}.o"

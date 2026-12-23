@@ -220,7 +220,7 @@ impl Fx<'_, '_> {
 
     fn replacement(&mut self, p: &c::Place, r: &c::RVal) -> Option<Operand> {
         let level = self.planning();
-        if level == Planning::Reference {
+        if level < Planning::Guards {
             return None;
         }
         let Some((d, _)) = self.slot(p) else {
@@ -448,7 +448,7 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<bool> {
         let level = self.planning();
-        if level == Planning::Reference {
+        if level < Planning::Guards {
             return Ok(false);
         }
         let test = self.path.test.take();

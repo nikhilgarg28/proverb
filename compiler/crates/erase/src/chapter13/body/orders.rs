@@ -163,7 +163,9 @@ impl Fx<'_, '_> {
         let c::LogicalTy::Ty { r#type } = ty else {
             return;
         };
-        if self.orders.sig.is_none() {
+        // Development builds stop here. Nothing there reads a fact, and
+        // retaining one would relink its function after a proof-only edit.
+        if self.orders.sig.is_none() || self.planning() == super::super::Planning::Reference {
             return;
         }
         self.project(*r#type, listed, entry, out, 4);
@@ -231,9 +233,7 @@ impl Fx<'_, '_> {
             return;
         }
         let level = self.planning();
-        if level != super::super::Planning::Reference
-            && (entry || level >= super::super::Planning::Semantic)
-        {
+        if entry || level >= super::super::Planning::Semantic {
             if entry || self.path.entry_snapshot || (!x && !y) {
                 self.path.add(crate::relations::Order(left, strict, right));
             }

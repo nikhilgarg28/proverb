@@ -50,7 +50,7 @@ def build_controls(probe, driver, src, root, bins):
     core = exe.with_suffix(".core.json")
     core.write_text(command(driver, "elab", src, "--core"))
     ir = exe.with_suffix(".json")
-    ir.write_text(json.dumps(json.loads(command(driver, "erase", core), object_hook=integers)))
+    ir.write_text(json.dumps(json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=integers)))
     for name in ("words", "truncate"):
         bins[name] = root / name
         obj = bins[name].with_suffix(".o")
