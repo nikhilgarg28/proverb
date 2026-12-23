@@ -3097,3 +3097,36 @@ fn a_value_with_no_model_of_its_own_is_lent() {
         expect_accepted(&format!("{uses} {program}"));
     }
 }
+
+/// A proof argument left out of a recursive call is found, as one of any
+/// other call is: beside the proof the recursion is on, and beside a measure.
+#[test]
+fn a_recursive_call_finds_its_proof_arguments() {
+    for (positive, call) in [("@(0 < k)", "k"), ("@(1 < k)", "(k - 1)")] {
+        let on_a_proof = format!(
+            "prop Reachable(from: Nat, to: Nat) {{
+                 Same => {{ from === to }}
+                 Via(middle: Nat) => {{ middle === from + 1 && Reachable(middle, to) }}
+             }}
+             logic fn le(a: Nat, b: Nat, k: Nat, h: {positive}, ab: @Reachable(a, b)) -> @(a <= b) {{
+                 match ab {{
+                     Reachable::Same @ eq => _,
+                     Reachable::Via(m) @ (next, rest) => {{ let h = le(m, b, {call}, _, rest); _ }}
+                 }}
+             }}"
+        );
+        let on_a_measure = format!(
+            "#[decreases(n)]
+             logic fn sum(n: Nat, k: Nat, h: {positive}) -> Nat {{
+                 if decide!(n == 0) {{ 0 }} else {{ k + sum(n - 1, {call}, _) }}
+             }}"
+        );
+        for program in [on_a_proof, on_a_measure] {
+            if call == "k" {
+                expect_accepted(&program);
+            } else {
+                expect_source_error(&program, "P0312");
+            }
+        }
+    }
+}

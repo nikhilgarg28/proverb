@@ -6019,12 +6019,10 @@ impl Types<'_> {
         needs: &[t::Entry],
         s: &mut Scope,
     ) -> R<Vec<c::TmTree>> {
-        let (locals, domains, logical) = {
+        let (locals, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
-            (this.locals.clone(), this.domains.clone(), this.logical)
+            (this.locals.clone(), this.logical)
         };
-        // Each of the fn's binders at the call: the arguments, then the
-        // proofs, each due at its `needs` over those before it.
         let mut vals: Vec<c::TmTree> = vec![];
         for x in &locals[..logical] {
             match s.local_at(*x) {
@@ -6032,22 +6030,47 @@ impl Types<'_> {
                 None => return unsupported(e.node, "a logical parameter out of scope"),
             }
         }
+        self.at_binders(e, args, needs, vals, s)
+    }
+
+    /// Each of the fn's binders at a recursive call of it: the logical ones
+    /// `vals`, the arguments, then the proofs, each due at its binder's type
+    /// over those before it.
+    fn at_binders(
+        &self,
+        e: &t::Expr,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        mut vals: Vec<c::TmTree>,
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        let domains = {
+            let this = s.this.as_ref().expect("in a logic fn");
+            this.domains.clone()
+        };
         for a in args {
-            let mut t = self.term(a, s)?;
             let j = vals.len();
+            // a proof whose proposition the typer left open is one of what
+            // the parameter states
+            if matches!(self.d.ty(a.ty), t::Ty::Proof(p)
+                if matches!(self.d.term(*p).kind, t::ExprKind::Hole))
+            {
+                s.goal = Some(rebase(&domains[j], j, &vals));
+            }
+            let mut t = self.term(a, s)?;
             if domains[j] == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                 t = t_::int_of_nat(t);
             }
             vals.push(t);
         }
         let callee = this_name(&s.this);
-        for n in needs {
+        for need in needs {
             let j = vals.len();
-            if j >= locals.len() {
+            if j >= domains.len() {
                 return unsupported(e.node, "a recursive call with this many proofs");
             }
             let goal = rebase(&domains[j], j, &vals);
-            let proof = match n {
+            let proof = match need {
                 t::Entry::Given(p) => self.given_proof(p, goal, s)?,
                 t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } => {
@@ -6056,7 +6079,7 @@ impl Types<'_> {
             };
             vals.push(proof);
         }
-        if vals.len() != locals.len() {
+        if vals.len() != domains.len() {
             return unsupported(e.node, "a recursive call with this many proofs");
         }
         Ok(vals)
@@ -6073,9 +6096,9 @@ impl Types<'_> {
         measure: c::TmTree,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        let (locals, domains, logical) = {
+        let (locals, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
-            (this.locals.clone(), this.domains.clone(), this.logical)
+            (this.locals.clone(), this.logical)
         };
         let n = locals.len();
         // The recursion is the binder after the fn's own.
@@ -6089,35 +6112,9 @@ impl Types<'_> {
                 None => return unsupported(e.node, "a recursive call where a parameter is hidden"),
             }
         }
-        let mut vals: Vec<c::TmTree> = own[..logical].to_vec();
-        for a in args {
-            let mut t = self.term(a, s)?;
-            let j = vals.len();
-            if domains[j] == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
-                t = t_::int_of_nat(t);
-            }
-            vals.push(t);
-        }
-        let callee = this_name(&s.this);
-        for need in needs {
-            let j = vals.len();
-            if j >= n {
-                return unsupported(e.node, "a recursive call with this many proofs");
-            }
-            let goal = rebase(&domains[j], j, &vals);
-            let proof = match need {
-                t::Entry::Given(p) => self.given_proof(p, goal, s)?,
-                t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
-                t::Entry::Perm { .. } => {
-                    return unsupported(e.node, "a permission passed to a logic fn");
-                }
-            };
-            vals.push(proof);
-        }
-        if vals.len() != n {
-            return unsupported(e.node, "a recursive call with this many proofs");
-        }
+        let vals = self.at_binders(e, args, needs, own[..logical].to_vec(), s)?;
         let smaller = t_::nat_lt(rebase(&measure, n, &vals), rebase(&measure, n, &own));
+        let callee = this_name(&s.this);
         let proof = self.hole(e.node, smaller, &callee, s)?;
         Ok(t_::apps(rec, vals.into_iter().chain([proof])))
     }
