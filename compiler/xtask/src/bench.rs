@@ -1219,9 +1219,17 @@ pub fn launch_gate(root: &Path, args: &[String]) -> bool {
 }
 
 /// Compare the instructions the checker executes here with what it executes
-/// at `base`, both built and counted on this machine. Fails if any program
+/// at the commit of `base` that this tree contains, both built and counted
+/// on this machine. What `base` gained since then is not here, so counting
+/// it would lay its changes to the cost on this tree. Fails if any program
 /// costs more than `limit` percent more.
 pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
+    let start = sh(root, "git", &["merge-base", base, "HEAD"]);
+    if start.is_empty() {
+        eprintln!("error: {base} and this tree share no commit; fetch the history");
+        return false;
+    }
+    let base = start.as_str();
     let dir = root.join("compiler/target/bench");
     let _ = fs::create_dir_all(&dir);
     let exe = std::env::current_exe().expect("this program has a path");

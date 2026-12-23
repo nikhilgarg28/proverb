@@ -3012,6 +3012,7 @@ impl Types<'_> {
             params: params.len() as u32,
             r#type: over_params(sort1()),
             ctors,
+            after: None,
         })
     }
 }
