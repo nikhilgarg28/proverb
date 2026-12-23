@@ -1719,6 +1719,23 @@ def target (f : Target KTm KTy) :
   let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))
 
+/-- The parameters and result of a scope's `enter`. Where the scope is a
+type parameter a shared body keeps, no implementation is chosen yet: they
+are the ones the trait declares, as for any member called through a bound
+(`callShared`). -/
+def enterSig (f : Target KTm KTy) :
+    LM (Option (List (String × Mode × Kernel.Ty) × Result KTm KTy)) := do
+  if let .member I args m _ := f.callee then
+    let args ← args.mapM fun t => liftM (closeTy P t)
+    if let some (.param _) := args.head? then
+      let some (_, sig) := (← liftE (runtimeMembers P I)).find? (·.1 == m)
+        | throwE (unsupported "a member its trait does not declare")
+      let types ← f.types.mapM fun t => liftM (closeTy P t)
+      let s := (← liftE (traitSubst P I args)) ++ (← liftE (bindTypes sig.typeParams types))
+      return some (closeSig P sig s (← getThe Fx).scope)
+  let some (_, _, params, ret, _) ← target P f | pure none
+  pure (some (params, ret))
+
 /-- The instance a call target names, its parameters and result; none for
 an erased function. -/
 def resolve (f : Target KTm KTy) :
@@ -2811,7 +2828,7 @@ partial def step : Stmt KTm KTy → LM Unit
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ _ rest => do
-    let some (_, _, params, .owned t, _) ← target P f | throwE (unsupported "enter requires a runtime result")
+    let some (params, .owned t) ← enterSig P f | throwE (unsupported "enter requires a runtime result")
     let _ ← liftM (bindLocal P v t)
     assign P (.loc v) (.call f [if params.head?.any (fun p => p.2.1 == .mut) then .mut (.loc x) else .shr (.loc x)] [] [] [])
     next rest
