@@ -481,10 +481,14 @@ impl Target<'_> {
                 "identity_index_built": !ready && identities.get().is_some(), "identity_index_retained":ready
             }));
         }
-        if let Some(expected) = &reference
-            && result.as_ref().map(|rev| rev.ir().as_ref()) != expected.as_ref()
-        {
-            return Err(pipeline::Failure::mismatch("runtime program"));
+        if let Some(expected) = &reference {
+            let same = match (&result, expected) {
+                (Ok(live), Ok(clean)) => live.ir().matches(clean).is_ok(),
+                (live, clean) => live.as_ref().err() == clean.as_ref().err(),
+            };
+            if !same {
+                return Err(pipeline::Failure::mismatch("runtime program"));
+            }
         }
         let revision = result.map_err(|e| backend_error(e.to_string()))?;
         timings.reuse(
@@ -547,7 +551,7 @@ impl Target<'_> {
         if let Some(Ok(mut fresh)) = reference {
             timings.measure("verify-publication", || {
                 publish_reports(&mut fresh, &loaded.tests)?;
-                if verified.interface().program() != &fresh
+                if verified.interface().program().matches(&fresh).is_err()
                     || proverb_codegen::Interface::new(&fresh, 1).is_err()
                 {
                     return Err(pipeline::Failure::mismatch("published test program"));
@@ -617,7 +621,7 @@ fn publish(
         revision.patch_since(&old.source).is_some_and(|patch| {
             patch
                 .replaced()
-                .all(|(i, prior)| prior.name == ir.functions[i].name)
+                .all(|(i, prior)| prior.is_some_and(|f| f.name == ir.functions[i].name))
         })
     });
     let indices = match retained {

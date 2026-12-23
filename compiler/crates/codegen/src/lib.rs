@@ -100,6 +100,20 @@ impl Exports {
         }
         Ok(())
     }
+
+    /// Give what these published the linkage that it has in `ir`.
+    fn withdraw(&self, program: &mut Program, ir: &Program) {
+        for &(slot, _) in &self.functions {
+            program.functions[slot]
+                .linkage
+                .clone_from(&ir.functions[slot].linkage);
+        }
+        for &(slot, _) in &self.structs {
+            program.structs[slot]
+                .linkage
+                .clone_from(&ir.structs[slot].linkage);
+        }
+    }
 }
 
 /// A type table validated against the linker's original image. Publication
@@ -162,9 +176,8 @@ impl DirectPublication {
             (old.clone(), ir.functions.len(), true, true)
         } else {
             let patch = prior.and_then(|old| old.patch(revision));
-            let previous = prior.and_then(|old| revision.relinked_since(&old.source));
-            let (retained, index) = verify::verify_after(ir, previous, patch, threads)?;
-            let stable = patch.is_some_and(|(delta, _)| verify::stable_imports(delta, ir));
+            let (retained, index) = verify::verify_after(ir, patch, threads)?;
+            let stable = patch.is_some_and(|(delta, _)| verify::stable_interface(delta, ir, None));
             if !stable {
                 foreign::validate_interface(ir)?;
             }
@@ -226,35 +239,27 @@ impl VerifiedProgram {
         // signatures until the new bodies pass, then release cached plans
         // before testing whether any outstanding request pins the image.
         let patch = previous.as_ref().and_then(|old| old.types.patch(revision));
-        let (retained_checks, index) = verify::verify_after(
-            ir,
-            previous.as_ref().map(|v| v.program.as_ref()),
-            patch,
-            threads,
-        )?;
+        let (retained_checks, index) = verify::verify_after(ir, patch, threads)?;
         let patch = patch.map(|(delta, _)| delta);
-        let (reuse, plans, reused_foreign) = match (previous, patch) {
-            (Some(old), Some(delta)) if old.exports.as_deref() == Some(&exports) => {
-                let stable = verify::stable_imports(delta, ir);
-                let plans = if stable {
-                    old.plans.after_patch(delta, ir)
-                } else {
-                    drop(old.plans);
-                    unit::Plans::default()
-                };
-                let reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
-                    for &i in &delta.functions {
-                        program.functions[i].clone_from(&ir.functions[i]);
-                    }
-                    for &i in &delta.statics {
-                        program.statics[i].clone_from(&ir.statics[i]);
-                    }
-                    (program, delta.functions.len())
-                });
-                (reuse, plans, stable)
+        let (mut reuse, mut plans, mut reused_foreign) = Default::default();
+        if let (Some(old), Some(delta)) = (previous, patch) {
+            let renamed = old.exports.as_deref() != Some(&exports);
+            reused_foreign = !renamed && verify::stable_interface(delta, ir, Some(&exports));
+            // An importer sees the names that a declaration is published
+            // under. A cached plan has none of the new ones.
+            if renamed {
+                drop(old.plans);
+            } else {
+                plans = old.plans.after_patch(delta, ir);
             }
-            _ => (None, unit::Plans::default(), false),
-        };
+            reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
+                if let Some(old) = old.exports.filter(|_| renamed) {
+                    old.withdraw(&mut program, ir);
+                }
+                delta.apply(&mut program, ir);
+                (program, delta.functions.len())
+            });
+        }
         let (mut program, copied_functions) =
             reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
         // A changed bridge body may have restored internal linkage.
@@ -299,19 +304,13 @@ impl VerifiedProgram {
         }
         let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
         let patch = previous.and_then(|old| old.types.patch(revision?));
-        let (retained, index) = verify::verify_after(
-            &program,
-            previous.map(|v| v.program.as_ref()),
-            patch,
-            threads,
-        )?;
+        let (retained, index) = verify::verify_after(&program, patch, threads)?;
         let patch = patch.map(|(delta, _)| delta);
         let (plans, reused_foreign) = match (previous, patch) {
-            (Some(old), Some(delta))
-                if old.exports.is_none() && verify::stable_imports(delta, &program) =>
-            {
-                (old.plans.clone().after_patch(delta, &program), true)
-            }
+            (Some(old), Some(delta)) if old.exports.is_none() => (
+                old.plans.clone().after_patch(delta, &program),
+                verify::stable_interface(delta, &program, None),
+            ),
             _ => (unit::Plans::default(), false),
         };
         if !reused_foreign {
@@ -395,8 +394,8 @@ struct SelectionIndex {
 }
 
 impl SelectionIndex {
-    // Called only after checking the publication overrides and all edited
-    // import signatures. A patch leaves dense function and data IDs fixed.
+    // Called only after checking the publication overrides. A patch leaves
+    // the numbers of functions and data fixed.
     fn after_patch(&self, patch: &chapter13::LinkedPatch, ir: &Program) -> Self {
         if patch.replaced().count() != patch.functions.len() {
             return Self::default();
@@ -417,11 +416,23 @@ impl SelectionIndex {
                 // The previous closure remains exact by induction on its paths
                 // if each reachable edited body still has the same outgoing edges.
                 patch.replaced().all(|(i, old)| {
-                    !selected.contains(&i) || same_references(old, &ir.functions[i])
+                    let new = &ir.functions[i];
+                    !selected.contains(&i)
+                        || old.is_some_and(|old| {
+                            old.body.is_some() == new.body.is_some() && same_references(old, new)
+                        })
                 })
             });
+        let internal = |f: Option<&Function>| f.is_none_or(|f| f.linkage.is_internal());
+        let published = patch
+            .replaced()
+            .any(|(i, old)| internal(old) != internal(Some(&ir.functions[i])));
         Self {
-            exports: self.exports.clone(),
+            exports: if published {
+                OnceLock::new()
+            } else {
+                self.exports.clone()
+            },
             last: Mutex::new(last),
         }
     }
@@ -439,7 +450,6 @@ fn same_references(old: &Function, new: &Function) -> bool {
 struct Selection {
     roots: Option<Box<[usize]>>,
     called: BTreeSet<usize>,
-    // same_import preserves whether each function has a body.
     declarations: Box<[usize]>,
     selected: Option<BTreeSet<usize>>,
     statics: Option<BTreeSet<usize>>,

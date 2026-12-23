@@ -6827,7 +6827,7 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
 }
 
 #[test]
-fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
+fn chapter13_live_signature_adds_a_type_without_relocating_an_unchanged_body() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"shifted\"\n");
@@ -6855,16 +6855,16 @@ fn chapter13_live_signature_relocates_a_shifted_type_in_an_unchanged_body() {
         assert_eq!(report["code"], 42);
         if i > 0 {
             let stages = done["stages"].as_array().unwrap();
-            let erased = revision_counts(stages, "erased-instance");
-            let linked = revision_counts(stages, "linked-instance");
             assert_eq!(
                 revision_counts(stages, "verified-type-table"),
-                [(0, 1), (0, 1)]
+                [(1, 0), (1, 0)]
             );
-            // Only first changes. Later keeps the local body but must
-            // use the new dense type slot on both edit and revert.
-            assert_eq!(erased[0].1, 1);
-            assert!(linked[0].0 > 0 && linked[0].1 >= 2, "{linked:?}");
+            // Only first changes. The new type comes before the one that
+            // later uses in a clean build, but it does not move that one.
+            for kind in ["erased-instance", "linked-instance"] {
+                let counts = revision_counts(stages, kind)[0];
+                assert!(counts.0 > 0 && counts.1 == 1, "{kind}: {counts:?}");
+            }
         }
     }
     drop(request);
@@ -6915,7 +6915,7 @@ fn chapter13_live_signature_patch_keeps_unrelated_runtime_checks() {
             );
             assert_eq!(
                 revision_counts(stages, "verified-foreign"),
-                [(0, 1), (0, 1)]
+                [(1, 0), (1, 0)]
             );
             assert_eq!(revision_counts(stages, "runtime-bridge-index"), [(1, 0)]);
             // The production target publishes directly. The test target

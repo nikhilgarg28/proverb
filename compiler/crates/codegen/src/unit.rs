@@ -77,10 +77,10 @@ struct Resolution {
 }
 
 impl Plans {
-    /// Called only for a verified local patch with identical publication
-    /// overrides. Types, generated symbols and data declarations are fixed.
-    /// Scalar initializers never enter plans. Changed functions must still
-    /// expose the same declarations to every unchanged caller.
+    /// Called only for a verified patch with identical publication overrides.
+    /// Every number keeps its meaning, and a function that refers to another
+    /// declaration than before is in the patch. Initializers never enter
+    /// plans.
     pub(super) fn after_patch(
         mut self: Arc<Self>,
         patch: &chapter13::LinkedPatch,
@@ -1825,13 +1825,12 @@ mod tests {
     fn changed_static_is_checked_even_when_all_functions_are_retained() {
         let (request, _) = data_plan(true, 22);
         let mut p = (*request.source).clone();
-        let mut patch = chapter13::LinkedPatch::default();
+        let mut patch = chapter13::LinkedPatch::of(&p);
         patch.statics.push(2);
         p.statics[2].init = vec![Operand::Bool(true)];
         let verified = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
         let incremental =
-            crate::verify::verify_after(&p, None, Some((&patch, &verified.types.index)), 1)
-                .unwrap_err();
+            crate::verify::verify_after(&p, Some((&patch, &verified.types.index)), 1).unwrap_err();
         assert!(incremental.contains("type mismatch"));
         assert_eq!(incremental, crate::verify(&p, 2).unwrap_err());
     }

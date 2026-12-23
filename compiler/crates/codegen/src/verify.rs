@@ -9,20 +9,18 @@ type Patch<'a> = (&'a chapter13::LinkedPatch, &'a Arc<TypeIndex>);
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_after(p, None, None, threads).map(|_| ())
+    verify_after(p, None, threads).map(|_| ())
 }
 
 pub(super) fn verify_after(
     p: &Program,
-    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
     threads: usize,
 ) -> Result<(usize, Arc<TypeIndex>)> {
-    verify_program(p, threads, false, previous, patch)
-        .map_err(|e| format!("invalid runtime IR: {e}"))
+    verify_program(p, threads, false, patch).map_err(|e| format!("invalid runtime IR: {e}"))
 }
 pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
-    verify_program(unit.program(), threads, true, None, None)
+    verify_program(unit.program(), threads, true, None)
         .map(|_| ())
         .map_err(|e| format!("invalid native unit: {e}"))
 }
@@ -44,79 +42,65 @@ pub(super) fn same_import(a: &Function, b: &Function) -> bool {
         && super::verify::same_signature(a, b)
 }
 
+/// Whether everything the program publishes is as it was before the patch.
 /// Compare only after verification has validated every parameter slot.
-/// A local link fixes aggregate fields and generated names. This projection
-/// covers both foreign publication and all imports of unchanged native units.
-pub(super) fn stable_imports(patch: &chapter13::LinkedPatch, ir: &Program) -> bool {
-    patch
-        .replaced()
-        .all(|(id, old)| same_import(old, &ir.functions[id]))
-}
-
-// Successful type lookups stay valid on extension because check_types
-// rejects duplicate keys. Body checking reads field types, never a
-// struct's publication linkage. Foreign validation runs independently.
-fn stable_types(old: &Program, p: &Program) -> bool {
-    old.target == p.target
-        && p.types.starts_with(&old.types)
-        && p.enums.starts_with(&old.enums)
-        && p.structs.len() >= old.structs.len()
-        && old
-            .structs
-            .iter()
-            .zip(&p.structs)
-            .all(|(a, b)| a.fields == b.fields)
-}
-
-// Both arenas have validated parameter slots. A body reads only the
-// signatures and static types at its own direct references. In particular
-// a function address reads the same signature as a direct call.
-fn changed_bodies(old: &Program, p: &Program) -> Vec<usize> {
-    let functions: Vec<_> = old
-        .functions
-        .iter()
-        .enumerate()
-        .map(|(i, a)| p.functions.get(i).is_none_or(|b| !same_signature(a, b)))
+pub(super) fn stable_interface(
+    patch: &chapter13::LinkedPatch,
+    ir: &Program,
+    exports: Option<&Exports>,
+) -> bool {
+    let exported = exports.iter().flat_map(|e| &e.functions);
+    let exported: HashSet<_> = exported
+        .map(|(i, _)| *i)
+        .filter(|i| patch.functions.binary_search(i).is_ok())
         .collect();
-    let statics: Vec<_> = old
-        .statics
+    patch.replaced().all(|(i, old)| {
+        let new = &ir.functions[i];
+        old.is_some_and(|old| same_import(old, new))
+            || !exported.contains(&i)
+                && new.linkage.is_internal()
+                && old.is_none_or(|old| old.linkage.is_internal())
+    }) && ir.structs[patch.before.structs..]
         .iter()
-        .enumerate()
-        .map(|(i, a)| p.statics.get(i).is_none_or(|b| a.ty != b.ty))
-        .collect();
-    dependent_bodies(p, &functions, &statics, |i, f| {
-        old.functions.get(i) != Some(f)
-    })
+        .all(|d| d.linkage.is_internal())
 }
 
-fn dependent_bodies(
-    p: &Program,
-    functions: &[bool],
-    statics: &[bool],
-    edited: impl Fn(usize, &Function) -> bool,
-) -> Vec<usize> {
-    let changed = functions.contains(&true) || statics.contains(&true);
-    let mut dirty = Vec::new();
+/// The linker promises that whatever refers to a function with another
+/// signature is in the patch. Ask every other function and table.
+fn covers(patch: &chapter13::LinkedPatch, p: &Program) -> bool {
+    let mut moved = vec![false; p.functions.len()];
+    for (i, old) in patch.replaced() {
+        moved[i] = !old.is_some_and(|old| same_signature(old, &p.functions[i]));
+    }
+    let mut stale = false;
     for (i, f) in p.functions.iter().enumerate() {
-        let mut check = edited(i, f);
-        if changed && !check {
+        if patch.functions.binary_search(&i).is_err() {
             references(f, |r| {
-                check |= match r {
-                    Reference::Function(id) => functions[id],
-                    Reference::Static(id) => statics[id],
-                };
+                stale |= matches!(r, Reference::Function(id) if moved[id]);
             });
         }
-        if check {
-            dirty.push(i);
+    }
+    for (i, item) in p.statics.iter().enumerate() {
+        if patch.statics.binary_search(&i).is_err() {
+            stale |= item
+                .init
+                .iter()
+                .any(|o| matches!(o, Operand::Function(id) if moved[*id]));
         }
     }
-    dirty
+    !stale
 }
 
-fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<TypeIndex> {
-    let mut types = TypeIndex::with_capacity_and_hasher(p.types.len(), Default::default());
-    for (i, t) in p.types.iter().enumerate() {
+/// Check the types from `start` on. `types` has the ones before, which refer
+/// to none of these.
+fn check_types(
+    p: &Program,
+    start: chapter13::Extent,
+    types: &mut TypeIndex,
+    valid_ty: impl Fn(TypeId) -> Result<()>,
+) -> Result<()> {
+    types.reserve(p.types.len() - start.types);
+    for (i, t) in p.types.iter().enumerate().skip(start.types) {
         if types.insert(t.clone(), TypeId(i)).is_some() {
             return Err(format!("type {i}: duplicate interned type"));
         }
@@ -157,7 +141,7 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             return Err(format!("missing primitive type {t:?}"));
         }
     }
-    for (s, d) in p.structs.iter().enumerate() {
+    for (s, d) in p.structs.iter().enumerate().skip(start.structs) {
         if !types.contains_key(&Type::Struct(s)) {
             return Err(format!("{}: missing struct type", d.name));
         }
@@ -165,7 +149,7 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             valid_ty(f.ty)?;
         }
     }
-    for (e, d) in p.enums.iter().enumerate() {
+    for (e, d) in p.enums.iter().enumerate().skip(start.enums) {
         if !types.contains_key(&Type::Enum(e)) {
             return Err(format!("{}: missing enum type", d.name));
         }
@@ -186,8 +170,9 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
     // By-value dependencies must be acyclic; pointers break layout recursion.
     // Use an explicit stack so malformed input cannot overflow the verifier's stack.
     let mut state = vec![0; p.types.len()];
+    state[..start.types].fill(2);
     let mut work = Vec::new();
-    for root in 0..p.types.len() {
+    for root in start.types..p.types.len() {
         if state[root] == 2 {
             continue;
         }
@@ -223,14 +208,13 @@ fn check_types(p: &Program, valid_ty: impl Fn(TypeId) -> Result<()>) -> Result<T
             }
         }
     }
-    Ok(types)
+    Ok(())
 }
 
 fn verify_program(
     p: &Program,
     threads: usize,
     imports: bool,
-    previous: Option<&Program>,
     patch: Option<Patch<'_>>,
 ) -> Result<(usize, Arc<TypeIndex>)> {
     if p.generated_symbols
@@ -252,15 +236,18 @@ fn verify_program(
             Ok(())
         }
     };
-    // Linker patches can update functions and scalar initializers only.
-    // A full link must check the complete table even if its length matches.
-    let (patch, types) = match patch {
-        Some((delta, prior)) => (Some(delta), prior.clone()),
-        None => (None, Arc::new(check_types(p, valid_ty)?)),
+    // A linker patch only adds types. A full link must check the complete
+    // table even if its length matches.
+    let start = patch.map_or_else(Default::default, |(change, _)| change.before);
+    let (patch, mut types) = match patch {
+        Some((change, prior)) => (Some(change), prior.clone()),
+        None => Default::default(),
     };
-    // Static method tables and calls both refer to parameter slots.
-    // A local patch retains all other declarations against the same
-    // type table. Check every new signature before looking up addresses.
+    if patch.is_none() || start != chapter13::Extent::of(p) {
+        check_types(p, start, Arc::make_mut(&mut types), valid_ty)?;
+    }
+    // Static method tables and calls both refer to parameter slots. Check
+    // every new signature before looking up addresses.
     let slots = patch.map(|change| change.functions.as_slice());
     for job in 0..slots.map_or(p.functions.len(), <[usize]>::len) {
         let f = &p.functions[slots.map_or(job, |ids| ids[job])];
@@ -288,14 +275,9 @@ fn verify_program(
             ));
         }
     }
-    // A table can take the address of any function. Only an exact
-    // linker patch with unchanged signatures preserves both the table
-    // checks and the body checks. Validate new parameter slots first.
-    let local = patch.filter(|change| {
-        change
-            .replaced()
-            .all(|(i, old)| same_signature(old, &p.functions[i]))
-    });
+    // Whatever refers to a function with another signature is in the patch,
+    // so the rest of the program needs no second look.
+    debug_assert!(patch.is_none_or(|change| covers(change, p)));
     // Static initializers are closed constants in the represented fragment.
     let empty = Function {
         name: String::new(),
@@ -311,7 +293,7 @@ fn verify_program(
         f: &empty,
         types: &types,
     };
-    let data = local.map(|change| change.statics.as_slice());
+    let data = patch.map(|change| change.statics.as_slice());
     for job in 0..data.map_or(p.statics.len(), <[usize]>::len) {
         let s = &p.statics[data.map_or(job, |ids| ids[job])];
         valid_ty(s.ty)?;
@@ -339,31 +321,10 @@ fn verify_program(
             _ => constants.initializer(s, std::iter::once(s.ty))?,
         }
     }
-    // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = if let Some(change) = local {
-        Some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
-    } else if let Some(change) = patch {
-        // Same type and data slots. A changed signature still invalidates
-        // unchanged callers and every body taking its address.
-        let mut functions = vec![false; p.functions.len()];
-        for (id, old) in change.replaced() {
-            functions[id] = !same_signature(old, &p.functions[id]);
-        }
-        let statics = vec![false; p.statics.len()];
-        Some(std::borrow::Cow::Owned(dependent_bodies(
-            p,
-            &functions,
-            &statics,
-            |i, _| change.functions.binary_search(&i).is_ok(),
-        )))
-    } else {
-        previous
-            .filter(|old| stable_types(old, p))
-            .map(|old| std::borrow::Cow::Owned(changed_bodies(old, p)))
-    };
-    let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
+    // Keep the original diagnostic order.
+    let jobs = slots.map_or(p.functions.len(), <[usize]>::len);
     proverb_work::try_for_each_index(jobs, threads, |job| {
-        let id = dirty.as_ref().map_or(job, |d| d[job]);
+        let id = slots.map_or(job, |ids| ids[job]);
         let f = &p.functions[id];
         Verify {
             p,

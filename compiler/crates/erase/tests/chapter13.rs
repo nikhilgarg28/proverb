@@ -395,10 +395,10 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
             .patch_since(&Arc::downgrade(&identical_copy))
             .is_none()
     );
-    assert_eq!(
-        **updated.ir(),
-        erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    updated
+        .ir()
+        .matches(&erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .unwrap();
     let current = VerifiedProgram::for_revision(&updated, Some(&first), 2).unwrap();
     assert_ne!(current.interface().program(), first.interface().program());
     assert!(
@@ -479,20 +479,20 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
 
     let shared = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(shared.retained_instances, 0);
-    assert_eq!(
-        **shared.ir(),
-        erase_with(shared.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    shared
+        .ir()
+        .matches(&erase_with(shared.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
     let original_shared = shared.ir().clone();
     rename_fact(&mut p.bodies[generic].1, "another_fact");
     let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(renamed.lowered_instances, 2);
     assert_eq!(renamed.linked_instances, 0);
     assert!(Arc::ptr_eq(renamed.ir(), &original_shared));
-    assert_eq!(
-        **renamed.ir(),
-        erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    renamed
+        .ir()
+        .matches(&erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
 
     let before = VerifiedProgram::for_revision(&renamed, None, 2).unwrap();
     let roots = [root(renamed.ir(), "main")];
@@ -512,10 +512,10 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(redirected.lowered_instances, 1);
     assert_eq!(redirected.linked_instances, 1);
     assert_ne!(redirected.ir(), &original_shared);
-    assert_eq!(
-        **redirected.ir(),
-        erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    redirected
+        .ir()
+        .matches(&erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
 
     let after = VerifiedProgram::for_revision(&redirected, Some(&before), 2).unwrap();
     let new = proverb_codegen::Prepared::for_roots(after.interface(), &opts, &roots).unwrap();
@@ -533,30 +533,26 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
             assert_eq!(abi.lowered_instances, work, "{name} c_abi={c_abi}");
             assert!(abi.retained_instances >= 2);
             assert_eq!(abi.linked_instances, work);
-            assert_eq!(
-                **abi.ir(),
-                erase_with(abi.checked(), target, AlwaysShare, 1).unwrap()
-            );
+            abi.ir()
+                .matches(&erase_with(abi.checked(), target, AlwaysShare, 1).unwrap())
+                .unwrap();
         }
     }
     let restored = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(restored.ir(), &redirected_ir);
     let redirected_base = Arc::downgrade(restored.ir());
-    // Replacing the root call by a generic import changes discovery.
-    // Restore the full collector even if the old graph had another caller.
+    // Replacing the root call by a generic import changes the order a clean
+    // build discovers instances in. The numbers stay.
     let alternate = p.bodies.iter().position(|(n, _)| n == "alternate").unwrap();
     p.bodies[main].1 = p.bodies[alternate].1.clone();
     let generic_call = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(generic_call.lowered_instances, 1);
-    assert!(generic_call.patch_since(&redirected_base).is_none());
-    assert_eq!(
-        generic_call.linked_instances,
-        generic_call.ir().functions.len()
-    );
-    assert_eq!(
-        **generic_call.ir(),
-        erase_with(generic_call.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    assert!(generic_call.patch_since(&redirected_base).is_some());
+    assert_eq!(generic_call.linked_instances, 1);
+    generic_call
+        .ir()
+        .matches(&erase_with(generic_call.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
 
     // An unchanged signature list and body count need not mean that
     // the same functions are defined. Swap which function is bodyless.
@@ -566,10 +562,9 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         let live = session
             .update(&mut st, &partial, target, AlwaysShare, 3)
             .unwrap();
-        assert_eq!(
-            **live.ir(),
-            erase_with(live.checked(), target, AlwaysShare, 1).unwrap()
-        );
+        live.ir()
+            .matches(&erase_with(live.checked(), target, AlwaysShare, 1).unwrap())
+            .unwrap();
         assert!(live.ir().functions[root(live.ir(), absent)].body.is_none());
     }
 
@@ -585,10 +580,10 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(reordered.retained_checks, 0);
     assert_eq!(reordered.retained_instances, 1);
     assert!(!Arc::ptr_eq(reordered.ir(), &original_shared));
-    assert_eq!(
-        **reordered.ir(),
-        erase_with(reordered.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    reordered
+        .ir()
+        .matches(&erase_with(reordered.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
 }
 
 struct NoFacts;
@@ -624,11 +619,9 @@ fn live_callers_of_abort_depend_on_its_signature() {
         let live = session
             .update(&mut st, &p, target, AlwaysSpecialize, 1)
             .unwrap();
-        assert_eq!(
-            **live.ir(),
-            erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap(),
-            "{intrinsic:?}"
-        );
+        live.ir()
+            .matches(&erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .unwrap_or_else(|e| panic!("{intrinsic:?}: {e}"));
     }
 }
 
@@ -637,6 +630,7 @@ fn live_callers_of_abort_depend_on_its_signature() {
 /// function and all that it calls stand where they stood.
 #[test]
 fn live_function_lists_match_clean_erasure() {
+    use proverb_codegen::VerifiedProgram;
     use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
     use proverb_target::Target;
     let mut st = c::new_store();
@@ -713,6 +707,23 @@ fn live_function_lists_match_clean_erasure() {
             Some(4),
         ),
     ];
+    // The native code each function is made from, by way of the plans kept
+    // from the revision before.
+    let digests = |v: &VerifiedProgram, list: List| {
+        let ir = v.interface().program();
+        let root = |name: &str| ir.functions.iter().position(|f| f.name == name).unwrap();
+        let roots: Vec<_> = list.iter().map(|(name, _)| root(name)).collect();
+        let options = proverb_codegen::Options::default();
+        let input = proverb_codegen::Prepared::for_roots(v.interface(), &options, &roots).unwrap();
+        let catalog = proverb_codegen::UnitCatalog::select(v, &input, |_, _| Some(())).unwrap();
+        let digest = |i: &usize| {
+            let symbol = blake3::Hash::from(ir.function_symbol(*i)).to_hex();
+            let unit = catalog.request(&symbol).unwrap();
+            unit.plan().unwrap().fingerprint()
+        };
+        roots.iter().map(digest).collect::<Vec<_>>()
+    };
+    let mut verified: Option<VerifiedProgram> = None;
     for (step, (list, expected)) in lists.into_iter().enumerate() {
         let mut p = base.clone();
         for (name, callee) in list {
@@ -737,11 +748,20 @@ fn live_function_lists_match_clean_erasure() {
             continue;
         };
         let live = live.unwrap();
-        assert_eq!(**live.ir(), clean, "{step}");
+        live.ir()
+            .matches(&clean)
+            .unwrap_or_else(|e| panic!("{step}: {e}"));
+        let next = VerifiedProgram::for_revision(&live, verified.as_ref(), 1).unwrap();
+        let reference = VerifiedProgram::new(clean, 1).unwrap();
+        assert_eq!(digests(&next, list), digests(&reference, list), "{step}");
+        verified = Some(next);
         if let Some(expected) = expected {
             let all = p.bodies.len() + p.erased_fns.len();
             assert_eq!(all - live.retained_checks, expected, "{step}");
             assert_eq!(live.lowered_instances, expected, "{step}");
+            // One slot more for each function that is gone.
+            let gone = live.linked_instances - expected;
+            assert!(gone <= 3, "{step}: {gone}");
         }
     }
 }
@@ -781,7 +801,7 @@ fn live_threshold_crossings_match_clean_erasure() {
             clean.functions.iter().any(|f| f.name == "get_or<shared>"),
             shared
         );
-        assert_eq!(**live.ir(), clean);
+        live.ir().matches(&clean).unwrap();
     }
 }
 
@@ -828,10 +848,12 @@ fn prioritize_discovered_adapter_and_shared_body_without_reordering_ir() {
                 .erase(Target::LITTLE_64, AlwaysShare, plan)
                 .unwrap();
             assert_eq!(queue.dispatched(), expected);
-            assert_eq!(
-                **revision.ir(),
-                erase_with(revision.checked(), Target::LITTLE_64, AlwaysShare, 1).unwrap()
-            );
+            revision
+                .ir()
+                .matches(
+                    &erase_with(revision.checked(), Target::LITTLE_64, AlwaysShare, 1).unwrap(),
+                )
+                .unwrap();
         }
     }
 }
@@ -888,20 +910,15 @@ fn proof_edits_preserve_ir_but_row_and_abi_changes_relink() {
             .unwrap();
         assert_eq!(live.retained_checks, 0);
         assert_eq!(live.checked().program(), &clean);
-        assert_eq!(**live.ir(), reference);
+        live.ir().matches(&reference).unwrap();
         let current = Arc::downgrade(live.ir());
         if let Some(ir) = &previous {
             assert_eq!(current.ptr_eq(ir), prop.is_some());
             assert_eq!(live.lowered_instances == 0, prop.is_some());
             assert_eq!(live.linked_instances == 0, prop.is_some());
-            assert!(live.relinked_since(&current).is_none());
-            if prop.is_none() {
-                assert!(live.relinked_since(ir).is_some());
-                assert!(live.patch_since(ir).is_none());
-                assert!(ir.upgrade().is_some());
-                drop(live);
-                assert!(ir.upgrade().is_none());
-            }
+            // The changed function is written over the old one.
+            let patch = live.patch_since(ir).unwrap();
+            assert_eq!(patch.functions.len(), usize::from(prop.is_none()));
         }
         previous = Some(current);
     }
@@ -964,7 +981,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
             .unwrap();
         assert_eq!(live.retained_checks, retained);
         assert_eq!(live.checked().program(), &clean);
-        assert_eq!(**live.ir(), reference);
+        live.ir().matches(&reference).unwrap();
         if let Some(ir) = &previous {
             assert!(Arc::ptr_eq(ir, live.ir()));
             assert_eq!((live.lowered_instances, live.linked_instances), (0, 0));
@@ -1020,7 +1037,7 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
             .unwrap();
         assert_eq!(live.retained_checks, expected_reuse);
         assert_eq!(live.checked().program(), &control);
-        assert_eq!(**live.ir(), reference);
+        live.ir().matches(&reference).unwrap();
         if expected_reuse == 2 {
             assert!(Arc::ptr_eq(previous.as_ref().unwrap(), live.ir()));
         }
@@ -1062,14 +1079,16 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
     assert_eq!(live.retained_checks, 2);
     assert_eq!(live.retained_instances, 0);
     assert_ne!(live.ir(), previous.as_ref().unwrap());
-    assert_eq!(
-        **live.ir(),
-        proverb_erase::chapter13::erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    live.ir()
+        .matches(
+            &proverb_erase::chapter13::erase_with(live.checked(), target, AlwaysSpecialize, 1)
+                .unwrap(),
+        )
+        .unwrap();
 }
 
 #[test]
-fn later_generic_callers_patch_without_changing_first_discovery() {
+fn an_instance_keeps_its_number_when_its_first_caller_changes() {
     use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
     use proverb_target::Target;
     use std::sync::Arc;
@@ -1110,28 +1129,24 @@ fn later_generic_callers_patch_without_changing_first_discovery() {
         let cold = session.update(&mut st, &p, target, policy, 1).unwrap();
         let pinned = cold.ir().clone();
         let mut previous = pinned.clone();
-        for (pos, body, local) in [
-            (later, &call, true),
-            (later, &constant, true),
-            (later, &call, true),
-            // The other caller still needs the same instance. Its first
-            // discovery has moved, so all following prefixes need rebuilding.
-            (main, &constant, false),
-            (main, &call, false),
-            (later, &constant, true),
+        for (pos, body) in [
+            (later, &call),
+            (later, &constant),
+            (later, &call),
+            // The other caller still needs the same instance. A clean build
+            // meets it later now, but here it keeps its number.
+            (main, &constant),
+            (main, &call),
+            (later, &constant),
         ] {
             p.bodies[pos].1 = body.clone();
             let rev = session.update(&mut st, &p, target, policy, 3).unwrap();
             assert_eq!(rev.lowered_instances, 1);
-            assert_eq!(rev.patch_since(&Arc::downgrade(&previous)).is_some(), local);
-            assert_eq!(
-                rev.linked_instances,
-                if local { 1 } else { rev.ir().functions.len() }
-            );
-            assert_eq!(
-                **rev.ir(),
-                erase_with(rev.checked(), target, policy, 1).unwrap()
-            );
+            assert!(rev.patch_since(&Arc::downgrade(&previous)).is_some());
+            assert_eq!(rev.linked_instances, 1);
+            rev.ir()
+                .matches(&erase_with(rev.checked(), target, policy, 1).unwrap())
+                .unwrap();
             previous = rev.ir().clone();
         }
         assert_eq!(pinned, previous);
@@ -1185,10 +1200,9 @@ fn static_redirects_relocate_even_when_local_operands_match() {
         assert_eq!(patch.functions.len(), 1);
         assert!(patch.statics.is_empty());
         assert_ne!(rev.ir(), &previous);
-        assert_eq!(
-            **rev.ir(),
-            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
-        );
+        rev.ir()
+            .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .unwrap();
         previous = rev.ir().clone();
     }
     assert_eq!(pinned, previous);
@@ -1239,10 +1253,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     assert!(patch.functions.is_empty());
     assert_eq!(patch.statics.len(), 1);
     assert_eq!(unused.ir().statics[patch.statics[0]].name, "OTHER");
-    assert_eq!(
-        **unused.ir(),
-        erase_with(unused.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    unused
+        .ir()
+        .matches(&erase_with(unused.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .unwrap();
     let accepted = unused.ir().clone();
 
     // main promises the value 5. A stale judgment here would admit 6.
@@ -1266,10 +1280,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     let reordered = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
-    assert_eq!(
-        **reordered.ir(),
-        erase_with(reordered.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    reordered
+        .ir()
+        .matches(&erase_with(reordered.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .unwrap();
     let (limit, extra) = (extra, limit);
     set(&mut p, limit, "6");
     let clean = Checked13::new(&mut st, &p).err().expect("invalid proof");
@@ -1316,10 +1330,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     proverb_codegen::verify(changed.ir(), 1).unwrap();
     assert_eq!(changed.retained_checks, checks - 1);
     assert_eq!(changed.lowered_instances, 0);
-    assert_eq!(
-        **changed.ir(),
-        erase_with(changed.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    changed
+        .ir()
+        .matches(&erase_with(changed.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .unwrap();
 }
 
 #[test]
@@ -1489,7 +1503,7 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
         p.bodies[inner].1 = body.clone();
         let rev = session.update(&mut st, &p, target, AlwaysShare, 3).unwrap();
         let clean = erase_with(rev.checked(), target, AlwaysShare, 1).unwrap();
-        assert_eq!(**rev.ir(), clean);
+        rev.ir().matches(&clean).unwrap();
         for name in ["inner<shared>", "pair_sum<shared>"] {
             assert_eq!(
                 clean.functions.iter().any(|f| f.name == name),
@@ -1518,14 +1532,13 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     let rev = session.update(&mut st, &p, target, AlwaysShare, 4).unwrap();
     assert_eq!((rev.lowered_instances, rev.linked_instances), (0, 0));
     assert!(std::sync::Arc::ptr_eq(&pinned, rev.ir()));
-    assert_eq!(
-        **rev.ir(),
-        erase_with(rev.checked(), target, AlwaysShare, 1).unwrap()
-    );
+    rev.ir()
+        .matches(&erase_with(rev.checked(), target, AlwaysShare, 1).unwrap())
+        .unwrap();
 }
 
 #[test]
-fn publication_recycles_only_unpinned_images_with_identical_exports() {
+fn publication_recycles_only_unpinned_images() {
     use proverb_codegen::{Exports, VerifiedProgram};
     use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize};
     use proverb_target::Target;
@@ -1604,7 +1617,7 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     assert!(bad.contains("available C identifier"), "{bad}");
     let changed = publish(renamed.verified, "replacement");
     assert!(changed.reused_types && !changed.reused_foreign);
-    assert_eq!(changed.copied_functions, n);
+    assert_eq!(changed.copied_functions, 1);
     assert!(
         changed
             .verified
@@ -1832,10 +1845,9 @@ fn share_only_frozen_roots_between_sibling_targets() {
             .unwrap()
             .erase_with_library(target, policy, 2, Some(&cache))
             .unwrap();
-        assert_eq!(
-            **rev.ir(),
-            erase_with(rev.checked(), target, policy, 1).unwrap()
-        );
+        rev.ir()
+            .matches(&erase_with(rev.checked(), target, policy, 1).unwrap())
+            .unwrap();
         (rev.retained_instances, rev.lowered_instances)
     };
     let (hits, roots) = run(&sealed, base.clone(), target, AlwaysSpecialize);
@@ -1953,10 +1965,9 @@ fn share_only_frozen_roots_between_sibling_targets() {
             .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
             .unwrap();
         assert_eq!(rev.lowered_instances, roots + 1);
-        assert_eq!(
-            **rev.ir(),
-            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
-        );
+        rev.ir()
+            .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .unwrap();
     }
     assert_eq!(run(&sealed, client, target, AlwaysSpecialize).0, 0);
     let (other, independent) = fixture();
@@ -1988,10 +1999,10 @@ fn share_only_frozen_roots_between_sibling_targets() {
         .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
         .unwrap();
     assert_ne!(*original, **edited.ir());
-    assert_eq!(
-        **edited.ir(),
-        erase_with(edited.checked(), target, AlwaysSpecialize, 1).unwrap()
-    );
+    edited
+        .ir()
+        .matches(&erase_with(edited.checked(), target, AlwaysSpecialize, 1).unwrap())
+        .unwrap();
     assert_eq!(run(&sealed, p, target, AlwaysSpecialize).0, 0);
     assert_eq!(run(&sealed, base, target, AlwaysSpecialize), (roots, 0));
 }
@@ -2030,10 +2041,9 @@ fn a_client_supplied_string_length_never_enters_shared_library_ir() {
             .unwrap()
             .erase_with_library(target, AlwaysSpecialize, 2, Some(&cache))
             .unwrap();
-        assert_eq!(
-            **rev.ir(),
-            erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap()
-        );
+        rev.ir()
+            .matches(&erase_with(rev.checked(), target, AlwaysSpecialize, 1).unwrap())
+            .unwrap();
         assert!(!rev.closed_library);
         if i == 1 {
             assert!(rev.retained_instances > 0);
@@ -2198,7 +2208,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap()
             .erase_with_library(target, policy, 2, Some(&cache))
             .unwrap();
-        assert_eq!(**rev.ir(), cold);
+        rev.ir().matches(&cold).unwrap();
         assert!(
             rev.retained_instances >= roots + extra,
             "{policy:?} retained {} for {roots} roots",
@@ -2244,7 +2254,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap()
             .collect_roots(&["client"], 1)
             .unwrap();
-        assert_eq!(**projected.ir(), expected);
+        projected.ir().matches(&expected).unwrap();
         assert!(!projected.closed_library);
         assert_eq!(projected.lowered_instances, 1 + extra);
         proverb_codegen::VerifiedProgram::new(expected, 1).unwrap();
@@ -2255,10 +2265,9 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap()
             .erase_with_library(target, policy, 2, Some(&fresh))
             .unwrap();
-        assert_eq!(
-            **full.ir(),
-            erase_with(full.checked(), target, policy, 1).unwrap()
-        );
+        full.ir()
+            .matches(&erase_with(full.checked(), target, policy, 1).unwrap())
+            .unwrap();
         assert_eq!(full.ir().functions.len(), cold.functions.len() + 1);
     }
 }

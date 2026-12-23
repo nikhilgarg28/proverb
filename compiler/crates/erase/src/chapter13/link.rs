@@ -5,9 +5,11 @@
 
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
+use proverb_work::Pending;
+use std::sync::Arc;
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
-use super::data::{self, Recipe};
+use super::data;
 use super::ty::RTy;
 use super::{
     Compile, Cx, Entries, Instance, InstanceKey, Policy, Table, runtime_members, trait_decl,
@@ -51,14 +53,24 @@ pub(crate) fn link(
     threads: usize,
     foreign: Option<&super::Foreign>,
 ) -> Result<Program> {
+    link_roots(cx, Roots::All(foreign), policy, threads.into())
+}
+
+/// A program linked once. Nothing extends it later.
+pub(super) fn link_roots(
+    cx: &Cx<'_>,
+    roots: Roots<'_>,
+    policy: Policy,
+    plan: c::check::BodySchedule<'_>,
+) -> Result<Program> {
     link_with(
         cx,
-        (Roots::All(foreign), policy.entries),
-        threads.into(),
+        (roots, policy.entries),
+        plan,
         |_| None,
         |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
-        |_, _, _| {},
+        |_, _| {},
     )
     .map(|(program, _)| program)
 }
@@ -70,26 +82,73 @@ pub(super) enum Roots<'a> {
     Selected(&'a [Instance]),
 }
 
-enum DataSlot {
-    Source(usize),
-    Table(Recipe),
+/// A function to lower, and the slot that calls of it already use.
+pub(super) type Job = (usize, Instance);
+
+/// Every table made for one receiver and trait, with its data slot.
+type Tables = Vec<(Table, usize)>;
+
+/// What the numbers of a linked program stand for. A session keeps it with
+/// the program, and a later revision extends both: a number keeps its
+/// meaning for as long as something can refer to it.
+#[derive(Default)]
+pub(super) struct Index {
+    types: FxMap<RTy, TypeId>,
+    nodes: FxMap<Type, TypeId>,
+    functions: FxMap<InstanceKey, usize>,
+    /// The function slots given out so far, vacant ones included.
+    slots: usize,
+    vacant: Vec<usize>,
+    /// The slot of each runtime static, once it has one.
+    sources: Vec<Option<usize>>,
+    // Compare complete bounds within a receiver/trait bucket. Printed names
+    // omit logical indices and are not evidence of equal declarations.
+    tables: FxMap<(RTy, Option<String>), Tables>,
+    families: FxMap<String, Family>,
 }
 
-/// Workers copy the likely result. A changed mapping falls back to the
-/// retained local instructions before publishing anything to the new image.
-pub(super) enum Candidate<'a> {
-    Local(Function),
-    Linked {
-        function: Function,
-        local: &'a Function,
-        slots: &'a Relocations,
-        globals: &'a [Type],
-    },
-}
+impl Index {
+    pub fn function(&self, key: &InstanceKey) -> Option<usize> {
+        self.functions.get(key).copied()
+    }
 
-impl From<Function> for Candidate<'_> {
-    fn from(function: Function) -> Self {
-        Self::Local(function)
+    /// What stands in a vacant slot: a declaration nothing refers to.
+    pub fn empty(&self) -> Function {
+        Function {
+            name: String::new(),
+            linkage: crate::Linkage::Internal,
+            params: vec![],
+            result: self.nodes[&Type::Unit],
+            locals: vec![],
+            body: None,
+            statements: vec![],
+        }
+    }
+
+    /// Forget a function that nothing refers to any more. Its slot stays
+    /// empty until [`Index::reuse`] hands it on.
+    pub fn remove(&mut self, key: &InstanceKey) {
+        self.functions.remove(key);
+    }
+
+    /// Let later functions have these slots. A caller is linked again only
+    /// if its own instructions change, so a slot must not pass from one
+    /// function to another within one revision.
+    pub fn reuse(&mut self, slots: impl IntoIterator<Item = usize>) {
+        self.vacant.extend(slots);
+    }
+
+    /// The slot of the function `key`, and whether it is a new one.
+    fn slot(&mut self, key: &InstanceKey) -> (usize, bool) {
+        if let Some(slot) = self.function(key) {
+            return (slot, false);
+        }
+        let slot = self.vacant.pop().unwrap_or_else(|| {
+            self.slots += 1;
+            self.slots - 1
+        });
+        self.functions.insert(key.clone(), slot);
+        (slot, true)
     }
 }
 
@@ -99,8 +158,8 @@ impl From<Function> for Candidate<'_> {
 struct Family {
     members: Vec<String>,
     called: Vec<bool>,
-    /// The data slots of its tables.
-    tables: Vec<usize>,
+    /// The data slot of each of its tables, and how to name its entries.
+    tables: Vec<(usize, data::Members)>,
 }
 
 impl Family {
@@ -120,24 +179,30 @@ impl Family {
 /// The collector determines discovery, relocation and diagnostic order.
 /// One-shot producers move their function and slots here. Live producers
 /// replay hits in place and lend the slots from the retained entry.
-pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
+pub(super) fn link_with<M: Send>(
     cx: &Cx<'_>,
     (roots, entries): (Roots<'_>, Entries),
     plan: c::check::BodySchedule<'_>,
-    replay: impl FnMut(&Instance) -> Option<Result<(F, M)>>,
-    produce: impl Fn(Instance) -> Result<(F, M)> + Sync,
+    mut replay: impl FnMut(&Instance) -> Option<Result<(Function, M)>>,
+    produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
     slots_of: impl Fn(&M) -> &LocalSlots,
-    mut retain: impl FnMut(M, Relocations, bool),
-) -> Result<(Program, Discovery)> {
-    let mut instances: Vec<Instance> = vec![];
-    let mut ids: FxMap<InstanceKey, usize> = FxMap::default();
+    mut retain: impl FnMut(usize, M),
+) -> Result<(Program, Index)> {
+    let mut index = Index::default();
+    let mut program = Arc::new(Program {
+        target: Some(cx.target),
+        ..Program::default()
+    });
+    let mut linker = Linker::new(cx, entries, &mut index, &mut program);
+    linker.scalars();
+    let mut jobs = vec![];
     if let Roots::Selected(selected) = roots {
         for root in selected {
-            if let std::collections::hash_map::Entry::Vacant(slot) = ids.entry(root.key.clone()) {
-                slot.insert(instances.len());
-                instances.push(root.clone());
-            }
+            jobs.extend(linker.job(root));
         }
+        // A rooted request shares one dense space for reachable definitions,
+        // including tables, without gaps for unreferenced source statics.
+        linker.index.sources = vec![None; cx.statics.len()];
     } else {
         let start = match roots {
             Roots::Client(n) => n,
@@ -146,143 +211,37 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
         for i in start..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
-            let Some(instance) = Instance::root(name, sig) else {
+            let Some(root) = Instance::root(name, sig) else {
                 continue;
             };
-            if ids.insert(instance.key.clone(), instances.len()).is_some() {
+            let Some(job) = linker.job(&root) else {
                 return Err(unsupported("two functions of one name"));
-            }
-            instances.push(instance);
+            };
+            jobs.push(job);
+        }
+        // Batch linking reserves all source statics in declaration order.
+        for i in 0..cx.statics.len() {
+            let slot = linker.reserve_data(Data::Source(i));
+            linker.index.sources.push(Some(slot));
         }
     }
-    let mut types = Types::new(cx);
     // Preserve diagnostic precedence. Discovery failures precede any
     // relocation failure, even as we overlap the two.
     let mut link_error = None;
-    // Batch linking reserves all source statics in declaration order.
-    // A rooted request shares one dense space for reachable definitions,
-    // including tables, without gaps for unreferenced source statics.
-    let mut data = match roots {
-        Roots::All(_) | Roots::Client(_) => (0..cx.statics.len()).map(DataSlot::Source).collect(),
-        Roots::Selected(_) => Vec::new(),
-    };
-    let mut sources = FxMap::default();
-    // Compare complete bounds within a receiver/trait bucket. Printed names
-    // omit logical indices and are not evidence of equal declarations.
-    type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
-    let mut tables = TableSlots::default();
-    let mut families: FxMap<String, Family> = FxMap::default();
     plan.schedule.discover_with_replay(
-        instances.into_iter(),
-        shard,
-        |inst| inst.key.scheduling_key(plan),
-        replay,
-        produce,
-        |_, result, instances| {
+        jobs.into_iter(),
+        |(_, inst)| shard(inst),
+        |(_, inst)| inst.key.scheduling_key(plan),
+        |(_, inst)| replay(inst),
+        |(_, inst)| produce(inst),
+        |slot, result, pending| {
             let (function, metadata) = result?;
-            let l = slots_of(&metadata);
-            // Only earlier publications can own fixed slots for this body.
-            // Count before registering calls and witness-table methods.
-            let function_prefix = ids.len();
-            let mut register = |inst: &Instance| {
-                *ids.entry(inst.key.clone())
-                    .or_insert_with(|| instances.push(inst.clone()))
-            };
-            let map: Vec<_> = l.callees.iter().map(&mut register).collect();
-            for (name, member) in &l.members {
-                let family = match families.entry(name.clone()) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert(Family::new(cx, name, entries)?)
-                    }
-                };
-                if std::mem::replace(&mut family.called[*member], true) {
-                    continue;
-                }
-                for slot in &family.tables {
-                    let DataSlot::Table(recipe) = &mut data[*slot] else {
-                        unreachable!("a family lists member tables")
-                    };
-                    let table = recipe.members.as_ref().expect("a table with members");
-                    let entry = register(&table.entry(&family.members[*member]));
-                    recipe.item.init[*member] = Operand::Function(entry);
-                }
-            }
-            let mut table_map = Vec::with_capacity(l.tables.len());
-            for (table, t) in &l.tables {
-                let rt = cx.rty(t)?;
-                let family = match table {
-                    Table::Record => None,
-                    Table::Members(b) => Some(b.r#trait.clone()),
-                };
-                let bucket = tables.entry((rt.clone(), family.clone())).or_default();
-                let slot = if let Some((_, slot)) = bucket.iter().find(|(b, _)| b == table) {
-                    *slot
-                } else {
-                    let key = match table {
-                        Table::Record => super::DataKey::Record(rt.clone()),
-                        Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
-                    };
-                    types
-                        .program
-                        .generated_data
-                        .insert(data.len(), key.symbol());
-                    let family = match family {
-                        None => None,
-                        Some(name) => Some(match families.entry(name) {
-                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                            std::collections::hash_map::Entry::Vacant(e) => {
-                                let new = Family::new(cx, e.key(), entries)?;
-                                e.insert(new)
-                            }
-                        }),
-                    };
-                    let called = |i: usize| family.as_ref().is_some_and(|f| f.called[i]);
-                    let mut recipe = data::table(cx, table, t, rt, called)?;
-                    if recipe.members.is_some()
-                        && let Some(family) = family
-                    {
-                        family.tables.push(data.len());
-                    }
-                    for word in &mut recipe.item.init {
-                        if let Operand::Function(i) = word {
-                            *i = register(&recipe.imports[*i]);
-                        }
-                    }
-                    recipe.imports = Vec::new();
-                    let slot = data.len();
-                    bucket.push((table.clone(), slot));
-                    data.push(DataSlot::Table(recipe));
-                    slot
-                };
-                table_map.push(slot);
-            }
+            let imports = linker.discover(slots_of(&metadata), pending)?;
             if link_error.is_none() {
-                if let Some(symbol) = l.generated_symbol {
-                    types
-                        .program
-                        .generated_symbols
-                        .insert(types.program.functions.len(), symbol);
-                }
-                let source_slot = |id| match roots {
-                    Roots::All(_) | Roots::Client(_) => id,
-                    Roots::Selected(_) => *sources.entry(id).or_insert_with(|| {
-                        let slot = data.len();
-                        data.push(DataSlot::Source(id));
-                        slot
-                    }),
-                };
-                match types.function(
-                    function.into(),
-                    l,
-                    function_prefix,
-                    map,
-                    &table_map,
-                    source_slot,
-                ) {
-                    Ok((f, slots, reused)) => {
-                        retain(metadata, slots, reused);
-                        types.program.functions.push(f);
+                match linker.relocate(slot, function, slots_of(&metadata), &imports) {
+                    Ok(f) => {
+                        retain(slot, metadata);
+                        linker.image().functions.push(f);
                     }
                     Err(e) => link_error = Some(e),
                 }
@@ -293,38 +252,275 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
     if let Some(e) = link_error {
         return Err(e);
     }
-    for slot in data {
-        let recipe = match slot {
-            DataSlot::Table(recipe) => recipe,
-            DataSlot::Source(i) => data::source(&cx.statics[i])?,
-        };
-        let mut item = recipe.item;
-        item.ty = types.runtime(&recipe.types[item.ty.0])?;
-        for word in &mut item.init {
-            if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
-                *t = types.runtime(&recipe.types[t.0])?;
-            }
-        }
-        types.program.statics.push(item);
-    }
+    linker.define_data()?;
     if let Roots::All(Some(foreign)) = roots {
-        types.publish(foreign)?;
+        linker.publish(foreign)?;
     }
-    Ok((
-        types.program,
-        Discovery {
-            types: types.ids,
-            functions: ids,
-        },
-    ))
+    let program = Arc::try_unwrap(program).expect("the linker owns the program");
+    Ok((program, index))
 }
 
-/// The program's types, interned in the order they are first met.
-struct Types<'a, 'p> {
+/// Data with a slot whose value or types are still to be written.
+enum Data {
+    Source(usize),
+    Table(Vec<RTy>),
+}
+
+/// The slots of what one body refers to, in the order of its own tables.
+pub(super) struct Imports {
+    callees: Vec<usize>,
+    tables: Vec<usize>,
+}
+
+/// Writes lowered functions into a program. The program is new, or one a
+/// session linked before and nobody else reads by now.
+pub(super) struct Linker<'a, 'p> {
     cx: &'a Cx<'p>,
-    program: Program,
-    ids: FxMap<RTy, TypeId>,
-    nodes: FxMap<Type, TypeId>,
+    entries: Entries,
+    index: &'a mut Index,
+    program: &'a mut Arc<Program>,
+    /// The types of data get their numbers after those of every function.
+    data: Vec<(usize, Data)>,
+    /// The data of the program as it was that got another value.
+    changed: std::collections::BTreeSet<usize>,
+    statics: usize,
+}
+
+impl<'a, 'p> Linker<'a, 'p> {
+    pub fn new(
+        cx: &'a Cx<'p>,
+        entries: Entries,
+        index: &'a mut Index,
+        program: &'a mut Arc<Program>,
+    ) -> Self {
+        let statics = program.statics.len();
+        Self {
+            cx,
+            entries,
+            index,
+            program,
+            data: vec![],
+            changed: Default::default(),
+            statics,
+        }
+    }
+
+    /// The program, for writing. A revision that changes nothing keeps the
+    /// allocation, and one that a reader still holds is copied first.
+    pub fn image(&mut self) -> &mut Program {
+        Arc::make_mut(self.program)
+    }
+
+    pub fn program(&self) -> &Program {
+        self.program
+    }
+
+    /// The job for an instance that has no slot yet.
+    pub fn job(&mut self, inst: &Instance) -> Option<Job> {
+        let (slot, new) = self.index.slot(&inst.key);
+        new.then(|| (slot, inst.clone()))
+    }
+
+    fn import(&mut self, inst: &Instance, pending: &mut Pending<Job>) -> usize {
+        let (slot, new) = self.index.slot(&inst.key);
+        if new {
+            pending.push((slot, inst.clone()));
+        }
+        slot
+    }
+
+    fn reserve_data(&mut self, data: Data) -> usize {
+        let slot = self.program.statics.len();
+        self.image().statics.push(Static {
+            name: String::new(),
+            ty: TypeId(0),
+            init: vec![],
+        });
+        self.data.push((slot, data));
+        slot
+    }
+
+    fn family(&mut self, name: &str) -> Result<&mut Family> {
+        if !self.index.families.contains_key(name) {
+            let family = Family::new(self.cx, name, self.entries)?;
+            self.index.families.insert(name.into(), family);
+        }
+        Ok(self.index.families.get_mut(name).expect("a family"))
+    }
+
+    /// Ask for what a body refers to.
+    pub fn discover(&mut self, l: &LocalSlots, pending: &mut Pending<Job>) -> Result<Imports> {
+        let callees = l.callees.iter().map(|i| self.import(i, pending)).collect();
+        for (name, member) in &l.members {
+            let family = self.family(name)?;
+            if std::mem::replace(&mut family.called[*member], true) {
+                continue;
+            }
+            let called = &family.members[*member];
+            let tables: Vec<_> = family
+                .tables
+                .iter()
+                .map(|(slot, table)| (*slot, table.entry(called)))
+                .collect();
+            for (slot, entry) in tables {
+                let entry = self.import(&entry, pending);
+                self.image().statics[slot].init[*member] = Operand::Function(entry);
+                if slot < self.statics {
+                    self.changed.insert(slot);
+                }
+            }
+        }
+        let tables = l
+            .tables
+            .iter()
+            .map(|(table, t)| self.table(table, t, pending))
+            .collect::<Result<_>>()?;
+        Ok(Imports { callees, tables })
+    }
+
+    fn table(&mut self, table: &Table, t: &Ty, pending: &mut Pending<Job>) -> Result<usize> {
+        let cx = self.cx;
+        let rt = cx.rty(t)?;
+        let family = match table {
+            Table::Record => None,
+            Table::Members(b) => Some(&b.r#trait),
+        };
+        let bucket = (rt, family.cloned());
+        if let Some(found) = self.index.tables.get(&bucket)
+            && let Some((_, slot)) = found.iter().find(|(b, _)| b == table)
+        {
+            return Ok(*slot);
+        }
+        let rt = bucket.0.clone();
+        let key = match table {
+            Table::Record => super::DataKey::Record(rt.clone()),
+            Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+        };
+        let recipe = match family {
+            None => data::table(cx, table, t, rt, |_| false)?,
+            Some(name) => {
+                let called = &self.family(name)?.called;
+                data::table(cx, table, t, rt, |i| called[i])?
+            }
+        };
+        let mut item = recipe.item;
+        for word in &mut item.init {
+            if let Operand::Function(i) = word {
+                *i = self.import(&recipe.imports[*i], pending);
+            }
+        }
+        let slot = self.reserve_data(Data::Table(recipe.types));
+        let program = self.image();
+        program.statics[slot] = item;
+        program.generated_data.insert(slot, key.symbol());
+        if let (Some(name), Some(members)) = (family, recipe.members) {
+            self.family(name)?.tables.push((slot, members));
+        }
+        let bucket = self.index.tables.entry(bucket).or_default();
+        bucket.push((table.clone(), slot));
+        Ok(slot)
+    }
+
+    fn source(&mut self, id: usize) -> usize {
+        if let Some(slot) = self.index.sources[id] {
+            return slot;
+        }
+        let slot = self.reserve_data(Data::Source(id));
+        self.index.sources[id] = Some(slot);
+        slot
+    }
+
+    /// The function of `slot` with the program's numbers for its own ones.
+    pub fn relocate(
+        &mut self,
+        slot: usize,
+        mut f: Function,
+        l: &LocalSlots,
+        imports: &Imports,
+    ) -> Result<Function> {
+        if let Some(symbol) = l.generated_symbol
+            && self.program.generated_symbols.get(&slot) != Some(&symbol)
+        {
+            self.image().generated_symbols.insert(slot, symbol);
+        }
+        let data: Vec<_> = l
+            .data
+            .iter()
+            .map(|item| match item {
+                super::body::Data::Static(name) => self.source(self.cx.static_ids[name.as_str()]),
+                super::body::Data::Table(k) => imports.tables[*k],
+            })
+            .collect();
+        let types = l
+            .types
+            .iter()
+            .map(|t| self.id(t))
+            .collect::<Result<Vec<_>>>()?;
+        let globals = &self.program.types;
+        let ty = |id: TypeId| -> Result<TypeId> {
+            types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
+        };
+        f.result = ty(f.result)?;
+        for local in &mut f.locals {
+            local.ty = ty(local.ty)?;
+        }
+        for stmt in &mut f.statements {
+            stmt.try_for_each_global_mut(|reference| -> Result<()> {
+                match reference {
+                    GlobalRef::Function(i) => *i = imports.callees[*i],
+                    GlobalRef::Static(i) => *i = data[*i],
+                    GlobalRef::Type(t) => *t = ty(*t)?,
+                    GlobalRef::Struct(i) => {
+                        let Type::Struct(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported(
+                                "a struct value of a type that is not a struct",
+                            ));
+                        };
+                        *i = index;
+                    }
+                    GlobalRef::Enum(i) => {
+                        let Type::Enum(index) = globals[ty(TypeId(*i))?.0] else {
+                            return Err(unsupported("a variant of a type that is not an enum"));
+                        };
+                        *i = index;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(f)
+    }
+
+    /// Complete the new data. The slots of older data that got another
+    /// value and those of new data follow, in order.
+    pub fn define_data(&mut self) -> Result<Vec<usize>> {
+        for (slot, data) in std::mem::take(&mut self.data) {
+            let types = match data {
+                Data::Table(types) => types,
+                Data::Source(i) => {
+                    let recipe = data::source(&self.cx.statics[i])?;
+                    self.image().statics[slot] = recipe.item;
+                    recipe.types
+                }
+            };
+            let types = types
+                .iter()
+                .map(|t| self.runtime(t))
+                .collect::<Result<Vec<_>>>()?;
+            let item = &mut self.image().statics[slot];
+            item.ty = types[item.ty.0];
+            for word in &mut item.init {
+                if let Operand::SizeOf(t) | Operand::AlignOf(t) = word {
+                    *t = types[t.0];
+                }
+            }
+        }
+        let new = self.statics..self.program.statics.len();
+        Ok(std::mem::take(&mut self.changed)
+            .into_iter()
+            .chain(new)
+            .collect())
+    }
 }
 
 /// A core type for a runtime type: what is needed to lay it out.
@@ -391,45 +587,35 @@ fn to_ty(t: &RTy) -> Ty {
     }
 }
 
-impl<'a, 'p> Types<'a, 'p> {
-    fn new(cx: &'a Cx<'p>) -> Self {
-        let mut t = Types {
-            cx,
-            program: Program {
-                target: Some(cx.target),
-                ..Program::default()
-            },
-            ids: FxMap::default(),
-            nodes: FxMap::default(),
-        };
-        // The scalar types every backend may name, in a fixed order.
-        t.node(Type::U32);
-        t.node(Type::Bool);
-        t.node(Type::Unit);
-        t.node(Type::Char);
+impl Linker<'_, '_> {
+    /// The scalar types every backend may name, in a fixed order.
+    fn scalars(&mut self) {
+        self.node(Type::U32);
+        self.node(Type::Bool);
+        self.node(Type::Unit);
+        self.node(Type::Char);
         for bits in [8, 16, 32, 64] {
             for signed in [false, true] {
                 if bits != 32 || signed {
-                    t.node(Type::Integer { bits, signed });
+                    self.node(Type::Integer { bits, signed });
                 }
             }
         }
-        t
     }
 
     fn node(&mut self, ty: Type) -> TypeId {
-        if let Some(id) = self.nodes.get(&ty) {
+        if let Some(id) = self.index.nodes.get(&ty) {
             return *id;
         }
         let id = TypeId(self.program.types.len());
-        self.program.types.push(ty.clone());
-        self.nodes.insert(ty, id);
+        self.image().types.push(ty.clone());
+        self.index.nodes.insert(ty, id);
         id
     }
 
     fn publish(&mut self, foreign: &super::Foreign) -> Result<()> {
         let mut found = 0;
-        for f in &mut self.program.functions {
+        for f in &mut self.image().functions {
             if let Some(name) = foreign.functions.get(&f.name) {
                 if f.linkage != crate::Linkage::C {
                     return Err(unsupported(
@@ -465,13 +651,13 @@ impl<'a, 'p> Types<'a, 'p> {
             let Type::Struct(s) = self.program.types[id.0] else {
                 return Err(unsupported("an extern layout without a runtime struct"));
             };
-            self.program.structs[s].linkage = export
+            self.image().structs[s].linkage = export
                 .clone()
                 .map_or(crate::Linkage::C, crate::Linkage::Export);
         }
         for (name, ty) in &foreign.aliases {
             let id = self.runtime(&self.cx.rty(ty)?)?;
-            self.program.type_exports.push((name.clone(), Some(id)));
+            self.image().type_exports.push((name.clone(), Some(id)));
         }
         Ok(())
     }
@@ -485,7 +671,7 @@ impl<'a, 'p> Types<'a, 'p> {
     fn aggregate(&mut self, t: &RTy, parts: &[RTy]) -> Result<Option<TypeId>> {
         let s = self.program.structs.len();
         let id = self.reserve(t, Type::Struct(s));
-        self.program.structs.push(Struct {
+        self.image().structs.push(Struct {
             name: t.to_string(),
             linkage: crate::Linkage::Internal,
             copy: false,
@@ -502,7 +688,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 });
             }
         }
-        let d = &mut self.program.structs[s];
+        let d = &mut self.image().structs[s];
         d.has_erased_fields = fields.len() != parts.len();
         d.fields = fields;
         Ok(Some(id))
@@ -510,7 +696,7 @@ impl<'a, 'p> Types<'a, 'p> {
 
     /// The IR type of a runtime type; none for a logical one.
     fn id(&mut self, t: &RTy) -> Result<Option<TypeId>> {
-        if let Some(id) = self.ids.get(t) {
+        if let Some(id) = self.index.types.get(t) {
             return Ok(Some(*id));
         }
         let node = match t {
@@ -596,7 +782,7 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Record(n) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
-                self.program.structs.push(Struct {
+                self.image().structs.push(Struct {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     copy: true,
@@ -633,13 +819,13 @@ impl<'a, 'p> Types<'a, 'p> {
                         ty: self.runtime(&RTy::Array(Box::new(bp), *n as u64))?,
                     });
                 }
-                self.program.structs[s].fields = fields;
+                self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
             RTy::Table(r#trait) => {
                 let s = self.program.structs.len();
                 let id = self.reserve(t, Type::Struct(s));
-                self.program.structs.push(Struct {
+                self.image().structs.push(Struct {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     copy: true,
@@ -669,7 +855,7 @@ impl<'a, 'p> Types<'a, 'p> {
                         });
                     }
                 }
-                self.program.structs[s].fields = fields;
+                self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
             RTy::Named { name, .. } => {
@@ -677,7 +863,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 if let Some(decl) = self.cx.structs.get(name.as_str()) {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
-                    self.program.structs.push(Struct {
+                    self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.
                         // Publication may additionally give it an export name.
@@ -702,7 +888,7 @@ impl<'a, 'p> Types<'a, 'p> {
                             });
                         }
                     }
-                    let d = &mut self.program.structs[s];
+                    let d = &mut self.image().structs[s];
                     d.has_erased_fields = fields.len() != decl_fields.len();
                     d.fields = fields;
                     return Ok(Some(id));
@@ -710,7 +896,7 @@ impl<'a, 'p> Types<'a, 'p> {
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
                 let untagged = self.cx.enums.get(name.as_str()).is_some_and(|d| d.union);
-                self.program.enums.push(Enum {
+                self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
@@ -725,12 +911,12 @@ impl<'a, 'p> Types<'a, 'p> {
                     }
                     variants.push(Variant { name: v, fields });
                 }
-                self.program.enums[e].variants = variants;
+                self.image().enums[e].variants = variants;
                 return Ok(Some(id));
             }
         };
         let id = self.node(node);
-        self.ids.insert(t.clone(), id);
+        self.index.types.insert(t.clone(), id);
         Ok(Some(id))
     }
 
@@ -738,210 +924,8 @@ impl<'a, 'p> Types<'a, 'p> {
     /// back to it.
     fn reserve(&mut self, t: &RTy, node: Type) -> TypeId {
         let id = self.node(node);
-        self.ids.insert(t.clone(), id);
+        self.index.types.insert(t.clone(), id);
         id
-    }
-
-    fn function(
-        &mut self,
-        function: Candidate<'_>,
-        l: &LocalSlots,
-        function_prefix: usize,
-        callees: Vec<usize>,
-        tables: &[usize],
-        mut source_slot: impl FnMut(usize) -> usize,
-    ) -> Result<(Function, Relocations, bool)> {
-        use super::body::Data;
-        let data: Vec<_> = l
-            .data
-            .iter()
-            .map(|item| match item {
-                Data::Static(name) => source_slot(self.cx.static_ids[name.as_str()]),
-                Data::Table(k) => tables[*k],
-            })
-            .collect();
-        let type_prefix = self.program.types.len();
-        let mut types = vec![];
-        for t in &l.types {
-            types.push(self.id(t)?);
-        }
-        let slots = Relocations {
-            function_prefix,
-            type_prefix,
-            types,
-            callees,
-            data,
-        };
-        let local = match function {
-            Candidate::Local(f) => f,
-            Candidate::Linked {
-                function,
-                local,
-                slots: old,
-                globals,
-            } => {
-                if slots.same_mapping(old, &self.program.types, globals) {
-                    return Ok((function, slots, true));
-                }
-                local.clone()
-            }
-        };
-        Ok((slots.apply(&self.program.types, local)?, slots, false))
-    }
-}
-
-/// Reuse the collector's own indices. A key in the final image can
-/// still be new at an earlier point in discovery.
-#[derive(Default)]
-pub(super) struct Discovery {
-    types: FxMap<RTy, TypeId>,
-    pub(super) functions: FxMap<InstanceKey, usize>,
-}
-
-impl Discovery {
-    fn prior(&self, ty: &RTy, prefix: usize) -> Option<TypeId> {
-        self.types.get(ty).copied().filter(|id| id.0 < prefix)
-    }
-}
-
-/// Dense indices assigned to a local body's ordered imports. Valid only
-/// while the entire discovery order and type environment are unchanged.
-#[derive(Clone)]
-pub(super) struct Relocations {
-    function_prefix: usize,
-    type_prefix: usize,
-    types: Vec<Option<TypeId>>,
-    callees: Vec<usize>,
-    data: Vec<usize>,
-}
-
-/// A local import can change freely when its global slot was fixed
-/// before visiting this function. Preserve the order and multiplicity of
-/// every other import so batch discovery would produce identical slots.
-fn remap<T: Eq, I: Copy>(
-    slots: &mut Vec<I>,
-    old: &[T],
-    new: &[T],
-    fixed: impl Fn(&T) -> Option<I>,
-) -> bool {
-    if old == new {
-        return true;
-    }
-    let mut discovered = old
-        .iter()
-        .zip(slots.iter())
-        .filter(|(t, _)| fixed(t).is_none());
-    let mut ids = Vec::with_capacity(new.len());
-    for t in new {
-        if let Some(id) = fixed(t) {
-            ids.push(id);
-        } else if let Some((prev, &id)) = discovered.next()
-            && prev == t
-        {
-            ids.push(id);
-        } else {
-            return false;
-        }
-    }
-    if discovered.next().is_some() {
-        return false;
-    }
-    *slots = ids;
-    true
-}
-
-impl Relocations {
-    // These are all inputs to apply besides the local instructions.
-    // Aggregate constructors read a second index through the type table.
-    // The discovery prefixes belong to the new link and are never reused.
-    fn same_mapping(&self, old: &Self, globals: &[Type], previous: &[Type]) -> bool {
-        self.callees == old.callees
-            && self.data == old.data
-            && self.types == old.types
-            && self
-                .types
-                .iter()
-                .flatten()
-                .all(|id| globals[id.0] == previous[id.0])
-    }
-
-    /// Batch discovery reserves every source static and root. Previously
-    /// discovered callees are fixed too. A key suffices for those references
-    /// because register ignores subsequent requests for the same key.
-    /// First discoveries must still match the entire instance input.
-    pub(super) fn retarget(
-        &mut self,
-        old: &LocalSlots,
-        new: &LocalSlots,
-        index: &Discovery,
-        cx: &Cx<'_>,
-    ) -> bool {
-        let LocalSlots {
-            generated_symbol,
-            types,
-            tables,
-            data,
-            callees,
-            members,
-        } = old;
-        if *generated_symbol != new.generated_symbol
-            || *tables != new.tables
-            || *members != new.members
-        {
-            return false;
-        }
-        let functions = self.function_prefix;
-        let fixed = |instance: &Instance| {
-            index
-                .functions
-                .get(&instance.key)
-                .copied()
-                .filter(|&id| id < functions)
-        };
-        let static_slot = |item: &super::body::Data| match item {
-            super::body::Data::Static(name) => cx.static_ids.get(name.as_str()).copied(),
-            super::body::Data::Table(_) => None,
-        };
-        let prefix = self.type_prefix;
-        remap(&mut self.types, types, &new.types, |ty| {
-            index.prior(ty, prefix).map(Some)
-        }) && remap(&mut self.callees, callees, &new.callees, fixed)
-            && remap(&mut self.data, data, &new.data, static_slot)
-    }
-
-    pub(super) fn apply(&self, globals: &[Type], mut f: Function) -> Result<Function> {
-        let ty = |id: TypeId| -> Result<TypeId> {
-            self.types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))
-        };
-        f.result = ty(f.result)?;
-        for local in &mut f.locals {
-            local.ty = ty(local.ty)?;
-        }
-        for stmt in &mut f.statements {
-            stmt.try_for_each_global_mut(|reference| -> Result<()> {
-                match reference {
-                    GlobalRef::Function(i) => *i = self.callees[*i],
-                    GlobalRef::Static(i) => *i = self.data[*i],
-                    GlobalRef::Type(t) => *t = ty(*t)?,
-                    GlobalRef::Struct(i) => {
-                        let Type::Struct(index) = globals[ty(TypeId(*i))?.0] else {
-                            return Err(unsupported(
-                                "a struct value of a type that is not a struct",
-                            ));
-                        };
-                        *i = index;
-                    }
-                    GlobalRef::Enum(i) => {
-                        let Type::Enum(index) = globals[ty(TypeId(*i))?.0] else {
-                            return Err(unsupported("a variant of a type that is not an enum"));
-                        };
-                        *i = index;
-                    }
-                }
-                Ok(())
-            })?;
-        }
-        Ok(f)
     }
 }
 
@@ -989,58 +973,4 @@ fn unbounded(f: &str) -> crate::Error {
         ),
         path: vec![],
     }
-}
-
-#[test]
-fn type_imports_cannot_move_a_later_discovery_into_an_earlier_body() {
-    let ty = |n| RTy::Array(Box::new(RTy::Bool), n);
-    let index = Discovery {
-        types: (0..5).map(|i| (ty(i), TypeId(i as usize))).collect(),
-        ..Default::default()
-    };
-    let fixed = |t: &RTy| index.prior(t, 2).map(Some);
-    let mut slots = vec![Some(TypeId(0)), Some(TypeId(2)), Some(TypeId(3))];
-    let old = [ty(0), ty(2), ty(3)];
-    // Type 4 is present in the finished image, but not yet at this point.
-    for changed in [
-        vec![ty(4), ty(2), ty(3)],
-        vec![ty(3), ty(2)],
-        vec![ty(2)],
-        vec![ty(2), ty(3), ty(5)],
-    ] {
-        assert!(!remap(&mut slots, &old, &changed, fixed));
-    }
-    assert!(remap(&mut slots, &old, &[ty(2), ty(1), ty(3)], fixed));
-    assert_eq!(slots, [Some(TypeId(2)), Some(TypeId(1)), Some(TypeId(3))]);
-}
-
-#[test]
-fn relocated_instructions_depend_on_imports_and_aggregate_indices() {
-    let slots = || Relocations {
-        function_prefix: 2,
-        type_prefix: 2,
-        types: vec![Some(TypeId(0)), None, Some(TypeId(1))],
-        callees: vec![1],
-        data: vec![0],
-    };
-    let old = slots();
-    let globals = [Type::Struct(4), Type::Enum(1)];
-    let mut new = slots();
-    new.type_prefix += 1;
-    new.function_prefix += 1;
-    assert!(new.same_mapping(&old, &globals, &globals));
-    for changed in [
-        [Type::Struct(3), Type::Enum(1)],
-        [Type::Struct(4), Type::Enum(0)],
-    ] {
-        assert!(!new.same_mapping(&old, &changed, &globals));
-    }
-    new.callees[0] = 0;
-    assert!(!new.same_mapping(&old, &globals, &globals));
-    new = slots();
-    new.data[0] = 1;
-    assert!(!new.same_mapping(&old, &globals, &globals));
-    new = slots();
-    new.types.swap(0, 2);
-    assert!(!new.same_mapping(&old, &globals, &globals));
 }

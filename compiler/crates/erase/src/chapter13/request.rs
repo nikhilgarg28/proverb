@@ -153,16 +153,12 @@ impl<'p> Erasure<'p> {
     }
 
     fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
-        link::link_with(
+        link::link_roots(
             &self.cx,
-            (link::Roots::Selected(roots), self.policy.entries),
+            link::Roots::Selected(roots),
+            self.policy,
             schedule,
-            |_| None,
-            |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
-            |slots| slots,
-            |_, _, _| {},
         )
-        .map(|(program, _)| program)
     }
 
     /// The batch consumer. This is also the full erasure validation path.
