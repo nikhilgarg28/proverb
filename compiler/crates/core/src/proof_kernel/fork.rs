@@ -29,6 +29,7 @@ impl<K, V> Default for ForkMap<K, V> {
 }
 
 impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
+    #[inline]
     pub fn get<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
@@ -36,6 +37,7 @@ impl<K: Eq + Hash + Clone, V: Clone> ForkMap<K, V> {
         self.own.get(key).or_else(|| self.shared.get(key))
     }
 
+    #[inline]
     pub fn contains_key<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -125,6 +127,7 @@ impl<T: Clone> ForkTable<T> {
         self.shared.len() + self.own.len()
     }
 
+    #[inline]
     pub fn get(&self, i: usize) -> Option<&T> {
         match i.checked_sub(self.shared.len()) {
             Some(i) => self.own.get(i),
@@ -137,6 +140,7 @@ impl<T: Clone> ForkTable<T> {
     }
 
     /// Write a row. Those before it that were never written have the default.
+    #[inline]
     pub fn set(&mut self, i: usize, row: T)
     where
         T: Default,
@@ -186,6 +190,7 @@ impl<T: Clone> ForkTable<T> {
 
 impl<T: Clone> std::ops::Index<usize> for ForkTable<T> {
     type Output = T;
+    #[inline]
     fn index(&self, i: usize) -> &T {
         self.get(i).expect("a row of the table")
     }

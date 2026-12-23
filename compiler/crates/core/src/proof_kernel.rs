@@ -1815,9 +1815,7 @@ impl Kernel {
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
-            && prelude::quotient_definitions()
-                .iter()
-                .any(|q| q.name == d.name && q.r#type == d.r#type && q.value == d.value)
+            && prelude::defines_quotient(d)
             && match d.name.as_str() {
                 "Nat.mod" => self.definitions.get("Nat.modGo").is_some_and(|g| g.native),
                 "Nat.div" => self.definitions.get("Nat.divGo").is_some_and(|g| g.native),

@@ -167,6 +167,18 @@ pub struct Node {
 }
 
 impl Node {
+    /// Whether a store with these counts of nodes, names and lists has all
+    /// that this node names.
+    fn within(&self, (nodes, names, lists): (u32, u32, u32)) -> bool {
+        let kinds = ops(self.tag).into_iter().flatten();
+        kinds.zip(self.ops).all(|(kind, o)| match kind {
+            Op::Id(_) => o < nodes,
+            Op::Sym => o < names,
+            Op::List | Op::Ids(_) => o < lists,
+            Op::Unused | Op::Num | Op::Bool => true,
+        })
+    }
+
     fn bytes(&self) -> [u8; 16] {
         let mut b = [0; 16];
         b[0..4].copy_from_slice(&self.tag.to_le_bytes());
@@ -1038,7 +1050,9 @@ impl Store {
     }
 
     fn find_node(&self, n: &Node) -> Option<u32> {
-        let below = self.base.as_ref().and_then(|b| b.find_node(n));
+        // What stands on something of this layer is not below it.
+        let base = self.base.as_ref().filter(|_| n.within(self.base_counts));
+        let below = base.and_then(|b| b.find_node(n));
         below.or_else(|| self.index.get(n).copied())
     }
 
