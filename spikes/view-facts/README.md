@@ -79,3 +79,9 @@ about the array each time. A program like it (16 searches), limited to 9 GB:
 So the two-way rule for arrays is not usable as it is. The commit before it,
 which restates only when a mutable loan ends, passes all 41. It takes 1.9 s
 and 14.0 MB for five sorts.
+
+## `whole-array`
+
+Stand-ins for the conversion that RFC 0106 now proposes. Their functions take
+the array itself, so each call leaves it one fresh value. They run on the
+stack with PR 504 and need nothing from this branch.

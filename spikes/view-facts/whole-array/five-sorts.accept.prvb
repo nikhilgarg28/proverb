@@ -1,0 +1,19 @@
+fn sort3(a: &mut [u32; 3])
+    gives(@(forall |j: Nat| j < final!(a).len() ==> forall |k: Nat| k < j ==> k < final!(a).len() ==> final!(a)[k] <= final!(a)[j]))
+{ loop {} }
+fn search3(a: &[u32; 3], key: &u32) -> bool
+    needs(@(forall |j: Nat| j < a.len() ==> forall |k: Nat| k < j ==> k < a.len() ==> a[k] <= a[j]))
+{ loop {} }
+fn set7(a: &mut [u32; 3]) gives(@(final!(a)[0] == 7)) { loop {} }
+fn wants7(a: &[u32; 3]) needs(@(a[0] == 7)) {}
+fn main() {}
+fn go() -> u32 {
+    let mut a = [3u32, 1u32, 2u32];
+    let key = 2u32;
+    sort3(&mut a);
+    sort3(&mut a);
+    sort3(&mut a);
+    sort3(&mut a);
+    sort3(&mut a);
+    a[0]
+}
