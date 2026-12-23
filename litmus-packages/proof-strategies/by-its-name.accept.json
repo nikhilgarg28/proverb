@@ -1,6 +1,8 @@
 {
   "question": "May a logic fn be the strategy without a closure around it?",
   "spec": [
+    "mod.std.trusted",
+    "core.syntax.functions",
     "logic.prove.strategy"
   ],
   "rfc": "0101",

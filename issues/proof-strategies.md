@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0101; a library of proof strategies in std; shorter proofs about code, such as the proved compiler stages of pull request 438
-- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `logic.prove.procedure`
+- **Rules:** `logic.prove.strategy`, `logic.prove.due`, `logic.strategy.goal`, `logic.strategy.term`, `logic.strategy.names`, `logic.strategy.equation`, `logic.strategy.steps`, `logic.strategy.search`, `logic.strategy.run`, `logic.strategy.crate`, `logic.strategy.erase`, `logic.prove`, `logic.rewrite.by`, `logic.hole`, `logic.hole.narrow`, `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.dependencies`, `ops.by`, `ops.by.operands`, `ops.by.prop`, `ops.match.exhaustive`, `mod.check`, `mod.prelude`, `mod.std.trusted`, `core.syntax.functions`, `logic.prove.procedure`
 
 ## Question
 
@@ -86,3 +86,11 @@ alternatives. The answers:
   permission over memory (RFC 0107). It is `check`, to which the owner agreed.
 - S12 (a), when the same walk reached RFC 0104: "And _ is just check right", and "we
   have to define semantics of _ and ideally it should correspond to some operator".
+
+A second fresh review read the text with these answers, together with RFC 0104. It
+found no way to have a false proposition accepted. What it led to here: the type of
+what follows `by` is found without regard to its place; parameters and locals hide
+the names `check`, `compute` and `linear`; a declaration that depends on itself
+through a run is an error too; the error of a run that finds nothing is a rule; four
+decided examples would change and not one; and `ops.by.prop`, `mod.std.trusted` and
+`core.syntax.functions` are amended. Nine examples were added.

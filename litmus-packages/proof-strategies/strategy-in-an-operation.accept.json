@@ -1,6 +1,7 @@
 {
   "question": "May a strategy follow the `by` of an operation, as a name or as a closure?",
   "spec": [
+    "ops.by.prop",
     "logic.prove.strategy",
     "ops.by"
   ],

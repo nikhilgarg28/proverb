@@ -1,6 +1,7 @@
 {
   "question": "Is a fn that is neither a proof nor a strategy rejected after `by`?",
   "spec": [
+    "ops.by.prop",
     "logic.prove.strategy",
     "mod.prelude"
   ],
