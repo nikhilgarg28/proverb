@@ -5676,8 +5676,7 @@ impl Types<'_> {
             }
             Some(_) => "a recursive call that changes a parameter of an outer `match`",
         };
-        let Some(Hypothesis { at, general, .. }) = at_fields.find(means_the_call)
-        else {
+        let Some(Hypothesis { at, general, .. }) = at_fields.find(means_the_call) else {
             return unsupported(e.node, otherwise);
         };
         let (at, general) = (*at, general.clone());
