@@ -609,6 +609,25 @@ pub(super) fn quotient_gives_positive(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTr
     quotient_facts(a, m, true)
 }
 
+/// What the run-time `a / m` or `a % m` gives, `nonzero` a proof of `m !=
+/// 0`: `a / m <= a` or `a % m < m`.
+pub(super) fn quotient_result(
+    op: c::ArithOp,
+    a: &c::TmTree,
+    m: &c::TmTree,
+    nonzero: c::TmTree,
+) -> (c::TmTree, c::TmTree) {
+    let of = |name: &str| t_::apps(t_::c(name, &[]), [a.clone(), m.clone()]);
+    if op == c::ArithOp::Div {
+        return (t_::nat_le(of("Nat.div"), a.clone()), of("Nat.div_le"));
+    }
+    let positive = t_::apps(t_::c("Nat.pos_of_ne_zero'", &[]), [m.clone(), nonzero]);
+    (
+        t_::nat_lt(of("Nat.mod"), m.clone()),
+        t_::app(of("Nat.mod_lt"), positive),
+    )
+}
+
 fn quotient_facts(a: &c::TmTree, m: &c::TmTree, positive: bool) -> [(c::TmTree, c::TmTree); 2] {
     let r = t_::nat_op("Nat.mod", a.clone(), m.clone());
     let q = t_::nat_op("Nat.div", a.clone(), m.clone());
