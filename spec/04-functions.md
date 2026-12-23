@@ -55,9 +55,20 @@ m.mint();`, and `r` and `alive` then have types that name `k`. A part it
 does not name is still a value of its own: two calls give two keys, and a
 part of one call never has the type of a part of the other.
 
+What `gives` states is about the parts of the call's result, so a caller
+that uses it takes the tuple apart at the call. The tuple may be kept whole
+or returned, and its type then says only that there is such a key. So a key
+of a `using` block may leave the block as a part of a tuple, where a value
+whose type names the key may not ([ops.using.key](06-operations.md)). The
+permission held at the key stays behind.
+
 An implementation's method has the parts its trait's declaration has, in
 the same order, each at the type the implementation gives the trait's
-associated types.
+associated types. Its names for them, and for its logical parameters, are
+its own, and stand for the trait's by position.
+
+A function with a logical result has no function pointer, and an accessor
+has no logical result ([fn.accessor.one](#declarations)).
 
 ## Contracts
 

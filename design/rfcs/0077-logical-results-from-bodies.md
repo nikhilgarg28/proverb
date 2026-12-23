@@ -1,6 +1,6 @@
 # RFC 0077: A function's named results are one dependent tuple
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/logical-results-from-bodies.md
 - **Supersedes:** none
 
@@ -21,7 +21,9 @@ function, in `std` or not, trusted or with a body:
 - `core.check.call` and `core.check.return`: any function, not only a
   trusted one, may have logical results in Core;
 - `core.check.trait`: an implementation's function has as many logical
-  results as the trait's member, and names them and its parameters itself.
+  results as the trait's member, and names them and its parameters itself;
+- `core.check.enter.pinned`: what a scope holds may be of a `Copy` type,
+  such as `()`, and is then copied to `exit`.
 
 The owner chose "any function may have logical results" on 2026-12-13
 (issue L1), and on 2026-12-23 left the remaining choices to the agent,
@@ -100,7 +102,8 @@ fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
   returns one got it from a parameter or a call.
 - **Implementations.** An implementation's method has the parts its trait
   declares, in the same order. It may give them, and its logical
-  parameters, names of its own: `-> (v: Nat, x: View<v>)` for the trait's
+  parameters, names of its own, which stand for the trait's by position and
+  all at once, so an implementation may also swap two of them: `-> (v: Nat, x: View<v>)` for the trait's
   `-> (k: Self::Key, x: Self::Inside<k>)`. With `type Key = Nat`, `enter` is written
   `-> (k: Nat, x: u32)` and returns `(0, self.n)`:
 
@@ -118,6 +121,22 @@ fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
   exact type with the named results replaced by the values returned
   (`fn.contract.return`). In `(k, r)` above, `gives(Alive<j>)` would look
   for `Alive<k>`, and reject the return (P0224) when none is held.
+- **Leaving a block.** A value whose type names the key of a `using` block
+  stays in the block (`ops.using.key`). The dependent tuple `(k, r)` does not
+  name it: its type says that there is some key, and `r` is at that one. So
+  it may leave, directly or through a function such as `rename`. What the
+  block holds at the key, `Alive<k>` or a scope's `Held<k>`, does not leave
+  with it, since only `exit` takes it. A reference that left is then one
+  that nothing can read.
+- **What `gives` names.** A permission or a fact names the parts of the
+  call's result. A caller that uses them takes the tuple apart at the call,
+  `let (k, r) = m.mint();`. Taking apart a tuple kept whole,
+  `let t = m.mint(); let (k, r) = t;`, gives new names, which the
+  permission does not mention.
+- **Function pointers.** A function with a logical result has no pointer
+  (P0226), as one with a `gives` block has none.
+- **Accessors.** A function returns values or places, never both
+  (`fn.accessor.one`), so an accessor has no logical result (P0211).
 - **Scopes.** Nothing is added for them. `enter` returns the pair of the key
   and what is inside, and RFC 0087 says how a `using` block takes it. A
   program's own scope may have a key of any logical type, `()`, `Nat`, a
@@ -127,8 +146,9 @@ fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
   end it. Nested blocks, or a tuple of scopes, do that work.
 - **Core.** Core keeps logical results apart from the run-time result: a
   call binds them, and `return (o; t..)` gives a term for each. The first
-  parts of a result list become Core's logical results, as many as are of a
-  logical type or named by a later part's type, but never the last part. An
+  parts of a result list become Core's logical results: the longest run of
+  parts whose type is logical and is neither a permission nor a proof, the
+  last part always excepted. An
   implementation's method has as many as its trait's declaration, so a
   caller that knows only `S: Scope` and one that knows the implementation
   see one Core signature. Core requires logical results to come before the
@@ -142,15 +162,18 @@ function pointer types, whose results are not named.
 
 | Rule | Examples |
 |---|---|
-| `fn.result.logical` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-bound-by-tuple.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-per-arm.accept.prvb`, `litmus/fn-result/key-not-in-type.accept.prvb`, `litmus/fn-result/key-of-own-type.accept.prvb`, `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/scope-own-key.accept.prvb`, `litmus/fn-result/key-left-out.reject.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb`, `litmus/fn-result/key-of-other-call.reject.prvb` |
-| `fn.contract.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-per-arm.accept.prvb`, `litmus/fn-result/key-gives-not-held.reject.prvb` |
+| `fn.result.logical` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-bound-by-tuple.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-per-arm.accept.prvb`, `litmus/fn-result/key-not-in-type.accept.prvb`, `litmus/fn-result/key-of-own-type.accept.prvb`, `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/key-swapped-names.accept.prvb`, `litmus/fn-result/key-leaves-block.accept.prvb`, `litmus/fn-result/scope-own-key.accept.prvb`, `litmus/fn-result/scope-mut-own-key.accept.prvb`, `litmus/fn-result/key-swapped-names.reject.prvb`, `litmus/fn-result/key-function-pointer.reject.prvb`, `litmus/fn-result/key-beside-place.reject.prvb`, `litmus/fn-result/key-left-out.reject.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb`, `litmus/fn-result/key-of-other-call.reject.prvb` |
+| `fn.contract.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-per-arm.accept.prvb`, `litmus/fn-result/key-gives-not-held.reject.prvb`, `litmus/fn-result/key-leaves-block.reject.prvb`, `litmus/fn-result/scope-own-false-fact.reject.prvb` |
 | `core.check.call` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-bound-by-tuple.accept.prvb` |
+| `core.check.enter.pinned` | `litmus/fn-result/scope-own-key.accept.prvb` |
 | `core.check.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-not-in-type.accept.prvb`, `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-of-other-call.reject.prvb` |
-| `core.check.trait` | `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb` |
+| `core.check.trait` | `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/key-swapped-names.accept.prvb`, `litmus/fn-result/key-swapped-names.reject.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb` |
 
 The Core conditions (logical results first, none a permission, none for an
 accessor) have no source example: they describe programs that elaboration
-does not produce. The Lean kernel cases test them on Core programs.
+does not produce. The same holds of passing a value other than the pinned one
+to `exit` (`core.check.enter.pinned`). The Lean kernel cases test them on Core
+programs.
 
 ## Interactions
 
@@ -188,7 +211,15 @@ instead of returning it.
 
 ## Unresolved questions
 
-None. The issue records the choices L2 to L5.
+None. The issue records the choices L2 to L6.
+
+A fresh reviewer read the draft on 2026-12-23 and tried about 75 programs
+against the build. None that is unsound was accepted. Its findings are
+answered above: what may leave a block, the Core split of a result list,
+pointers, accessors, and the names an implementation chooses. Two forms the
+rules accept are not built yet and stop with "not supported": a run-time
+result part that a later part's type names, and a named logical part after a
+run-time one that no later part names. Neither occurs in a scope.
 
 Implementation sequence: one build PR on RFC 0087's build. The type checker
 and the Lean reference drop the exception, elaboration names a call's own

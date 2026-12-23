@@ -1,5 +1,5 @@
 //~ question: May a program implement `Scope` with a key type of its choice?
-//~ spec: fn.result.logical, ops.using
+//~ spec: fn.result.logical, ops.using, core.check.enter.pinned
 //~ rfc: 0077
 
 use std::lifetime::Scope;

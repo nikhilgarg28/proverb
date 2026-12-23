@@ -564,9 +564,9 @@ trusted or with a body ([fn.result.logical](04-functions.md)). They come
 before every other `gives` entry, none is a permission, and an accessor
 has none.
 
-Elaboration makes the first parts of a result list the logical results: as
-many as are of a logical type or named by a later part's type, and never
-the last part. An implementation's method has as many as its trait's
+Elaboration makes the first parts of a result list the logical results: the
+longest run of parts whose type is logical and is neither a permission nor
+a proof, the last part always excepted. An implementation's method has as many as its trait's
 declaration, whatever types it chooses.
 
 r[core.check.call.part]
@@ -722,8 +722,8 @@ key is new on every entry is a promise of the implementation's contract
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
-by `&` or `&mut`. It is passed by value only to the function the same
-implementation names for `exit`, called with `&x`, and that is the only way
+by `&` or `&mut`. It is passed by value, moved or, where its type is `Copy`, copied, only
+to the function the same implementation names for `exit`, called with `&x`, and that is the only way
 a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
@@ -1027,8 +1027,8 @@ with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
 then the member's own parameters. The names of its parameters, logical ones
 included, and of its results are its own: its signature is compared with the
-member's with the member's names replaced by them, in types, `needs` and
-`gives` alike. It has as many logical results as the member. A trait may take logical indices
+member's with the member's names replaced by them, all at once, in types, `needs`
+and `gives` alike. It has as many logical results as the member. A trait may take logical indices
 (`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
 names the trait's indices with the trait (`I<T, U..; t..>::m`). An
 implementation is selected by types alone: its head's indices take no part

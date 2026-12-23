@@ -21,6 +21,7 @@ result of an opaque type (`Lifetime`) or of a trait's associated type
 | L3 | Which named results are special? | (a) none: every named result is a part of one dependent tuple; (b) results of some key types are binders apart from it | (a), agent |
 | L4 | `begin_shared` and `begin_mutable` give `Alive<k>` without saying that it must be consumed while the place is held. How is their key kept from leaving a body? | (a) both are private to `std::lifetime`, where only `enter` of `Lending` and `LendingMut` may return it: a review rule for that module; (b) state the condition in their signatures (lending redesign) | (a), agent |
 | L5 | How does an implementation that chooses its own key type match its trait? | (a) its method has the trait's parts in order, at the types it chose; (b) only opaque key types can be chosen | (a), agent |
+| L6 | May the key of a `using` block leave the block? | (a) as a part of a dependent tuple, whose type does not name it; (b) never, which needs a rule against functions that repack it | (a), agent |
 
 ## Log
 
@@ -28,3 +29,4 @@ result of an opaque type (`Lifetime`) or of a trait's associated type
 - 2026-12-13: RFC 0077 drafted with a notion of "keys" inferred from the returned value, and reviewed (4 high, 6 medium, 2 low).
 - 2026-12-23 02:22Z: owner left the open choices to the agent: "I'd defer to you but I do want this solved well and systematically", asking for `Scope` and `ScopeMut` usable by any user type (thread "Build using blocks and Lend end to end").
 - 2026-12-23: L2 to L5 decided as above. RFC 0081, accepted since the first draft, already makes named results a dependent tuple, so the "key" notion was dropped.
+- 2026-12-23: a fresh reviewer tried about 75 programs on the build and found no unsound one accepted. L6 states what the review found unsaid.
