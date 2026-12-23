@@ -3,6 +3,7 @@ Contiguous typed allocations at layer 1. A uniform run can be initialized
 without clearing a neighbouring record, even when all offsets coincide.
 -/
 import Proverb.Machine.HeapOps
+import Proverb.Machine.StoreGuard
 
 namespace Proverb.Machine.RunCells
 variable {V : Values} {t : V.Ty} {base n i j : Nat} {b : Block V}
@@ -26,17 +27,41 @@ private theorem apart (w : Nat) (e : i ≠ j) :
   · exact .inl (Nat.mul_le_mul_right _ h)
   · exact .inr (Nat.mul_le_mul_right _ h)
 
+/-- Cells of the same width need not have the same type. A retagged
+neighbour keeps its own type, ghost data and permission. -/
+theorem untouched_of_width {w : Nat} (empty : b.find (i * w) i = none)
+    {r : Rec V} (hr : r ∈ b.recs) (width : V.size r.ty = w) (off : r.off = r.cell * w) :
+    Block.hit (atIndex base w i) w 1 r = false := by
+  have ne : r.cell ≠ i := by
+    intro e
+    exact Block.find_none_key empty (List.mem_map.mpr ⟨r,hr,by simp [Rec.key,off,e]⟩)
+  have dis := apart w ne
+  simp [Block.hit, Block.over, Block.atRun, atIndex, off, width, ne, List.range_succ]
+  omega
+
+/-- The facts a single empty cell needs from a carve. The record map
+only supplies widths and offsets. No block token or decoder is needed. -/
+theorem storeGuard_of_carve
+    (widths : ∀ r ∈ b.recs, V.size r.ty = V.size t ∧ r.off = r.cell * V.size t)
+    (empty : b.find (i * V.size t) i = none)
+    (bound : i * V.size t + V.size t ≤ b.size) (aligned : V.align t ∣ b.align) :
+    storeGuard b t (atIndex base (V.size t) i) := by
+  refine ⟨⟨bound, Nat.mod_eq_zero_of_dvd
+    (Nat.dvd_trans (V.align_dvd_size t) (Nat.dvd_mul_left _ i)), aligned⟩, ?_⟩
+  intro off cell r found hit
+  have hr := List.mem_of_find?_eq_some found
+  obtain ⟨width, pos⟩ := widths r hr
+  have miss := untouched_of_width (base := base) empty hr width pos
+  have yes := (storeHits_iff _ _).mp hit
+  rw [miss] at yes
+  contradiction
+
 /-- A store at an empty cell cannot hit any record in this carve. -/
 theorem untouched (h : Layout b t n) (empty : b.find (i * V.size t) i = none)
     {r : Rec V} (hr : r ∈ b.recs) :
     Block.hit (atIndex base (V.size t) i) (V.size t) 1 r = false := by
   obtain ⟨ty, off, _⟩ := h.records r hr
-  have ne : r.cell ≠ i := by
-    intro e
-    exact Block.find_none_key empty (List.mem_map.mpr ⟨r,hr,by simp [Rec.key,off,e]⟩)
-  have dis := apart (V.size t) ne
-  simp [Block.hit, Block.over, Block.atRun, atIndex, off, ty, ne, List.range_succ]
-  omega
+  exact untouched_of_width empty hr (congrArg V.size ty) off
 
 def put (b : Block V) (t : V.Ty) (i : Nat) (x : V.V) : Block V :=
   { b with bytes := b.write (i * V.size t) (V.encode x),
