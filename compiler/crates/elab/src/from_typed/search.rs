@@ -748,21 +748,21 @@ fn comparison(d: &str, x: &c::TmTree, y: &c::TmTree) -> Option<c::TmTree> {
 
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
-/// `And.right` of it, a few levels deep.
-fn split_fact(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
+/// `And.right` of it, at every depth (`logic.hole.fact`): `a && b && ..`
+/// nests one level per conjunct.
+fn split_fact(p: c::TmTree, t: c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
     // A fact under a `let` is its body at the value.
     let t = match t {
         c::TmTree::LetE { value, body, .. } => super::holes::instantiate(&body, &value),
         t => t,
     };
-    if depth > 0
-        && let Some(("And", _, args)) = spine(&t)
+    if let Some(("And", _, args)) = spine(&t)
         && let &[a, b] = args.as_slice()
     {
         let (a, b) = (a.clone(), b.clone());
         let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
-        split_fact(part("And.left"), a.clone(), depth - 1, out);
-        split_fact(part("And.right"), b.clone(), depth - 1, out);
+        split_fact(part("And.left"), a.clone(), out);
+        split_fact(part("And.right"), b.clone(), out);
     }
     // `b` known `true` (or `false`) is also the equation `b === true`,
     // which it is in the kernel: so the halves of a `<==>` about `b`
@@ -799,7 +799,7 @@ fn split_fact(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, 
                 domain: Box::new(prop),
                 body: Box::new(konst("False")),
             };
-            split_fact(ne, not, depth, out);
+            split_fact(ne, not, out);
         }
     }
     // `!(b < a)`, the fact `!a` of `a || b`, is also `a <= b`.
@@ -824,7 +824,6 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             split_fact(
                 c::TmTree::Var { x: h.clone() },
                 read_through(&defs, r#type),
-                3,
                 &mut out,
             );
         } else if let Some(shape) = b.shape()
@@ -840,7 +839,6 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             split_fact(
                 proof,
                 c::tree::scalar_prop(c::tree::char_model(x)),
-                3,
                 &mut out,
             );
         }
@@ -6419,7 +6417,7 @@ fn direct_match(
             continue;
         };
         let mut parts = Vec::new();
-        split_fact(proof, arm, 3, &mut parts);
+        split_fact(proof, arm, &mut parts);
         let ids: Vec<_> = parts.iter().map(|(_, t)| c::tree::id(st, t)).collect();
         if let Some(i) = k.first_same(st, l, &goal, &ids.iter().collect::<Vec<_>>()) {
             return Some(parts.swap_remove(i).0);

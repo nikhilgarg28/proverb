@@ -24,7 +24,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
     pub logic fn elems(self: Snap<Self>) -> List<Snap<T>>;
 
     // An empty vector, which holds no memory.
-    pub fn new() -> (v: Self) gives(@(Self::elems(snap!(v)) === List::Nil));
+    pub fn new() -> (v: Self)
+        gives(@(Self::elems(snap!(v)) === List::Nil), @(len(Self::elems(snap!(v))) === 0));
 
     // The number of elements.
     pub fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self)))));
@@ -39,7 +40,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(
                 match snap!(r) {
                     Ok(_) => Self::elems(snap!(final!(self)))
-                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil)),
+                        === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
+                        && len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1,
                     Err(y) => y === snap!(x)
                         && Self::elems(snap!(final!(self))) === Self::elems(snap!(self)),
                 }
@@ -52,7 +54,8 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
             @(
                 match snap!(r) {
                     Some(x) => Self::elems(snap!(self))
-                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil)),
+                        === append(Self::elems(snap!(final!(self))), List::Cons(x, List::Nil))
+                        && len(Self::elems(snap!(self))) === len(Self::elems(snap!(final!(self)))) + 1,
                     None => Self::elems(snap!(self)) === List::Nil
                         && Self::elems(snap!(final!(self))) === List::Nil,
                 }
@@ -70,6 +73,7 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         gives(
             @(snap!(e) === get(Self::elems(snap!(self)), i)),
             @(Self::elems(snap!(final!(self))) === set(Self::elems(snap!(self)), i, snap!(final!(e)))),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
         );
 
     // Reuse an empty buffer without touching the allocator. Equal widths
@@ -97,6 +101,7 @@ impl<T: ?Discard> Vec<T, Global> {
                 Self::elems(snap!(final!(self)))
                     === append(Self::elems(snap!(self)), List::Cons(snap!(x), List::Nil))
             ),
+            @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self))) + 1),
         );
 }
 

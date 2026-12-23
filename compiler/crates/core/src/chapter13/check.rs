@@ -7673,7 +7673,12 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
 /// Checks decided by the declaration environment, initializers and
 /// body-presence bits. Ordinary body contents must never be consulted
 /// here: their judgments and the erased call graph have separate inputs.
-fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
+///
+/// `base` is the checked library the program extends, whose functions
+/// come first. The laws its primitives rest on were proved when it was
+/// built and are not proved again here: a stored library may hide the
+/// definitions those proofs read.
+fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
@@ -7681,8 +7686,18 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     bound_ok(p)?;
     copy_decls_ok(p, k.functions())?;
     phantom_decls_ok(k, st)?;
-    for (name, sig, defined) in k.functions().ordinary() {
+    let library = base.map_or(0, |b| b.fns.len());
+    for (index, (name, sig, defined)) in k.functions().ordinary().enumerate() {
         if let Some(i) = sig.intrinsic {
+            if defined {
+                return Err(
+                    CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
+                        .in_decl(name),
+                );
+            }
+            if index < library {
+                continue;
+            }
             let under = k.scoped(sig.type_params.clone());
             if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t)) {
                 return Err(CoreError::new(
@@ -7690,12 +7705,6 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
                     "the signature is not the primitive operation's",
                 )
                 .in_decl(name));
-            }
-            if defined {
-                return Err(
-                    CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
-                        .in_decl(name),
-                );
             }
             if i.proved() {
                 prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
@@ -7853,7 +7862,7 @@ fn check_program_bodies(
     });
     let declarations_reused = changes.as_ref().is_some_and(|(_, reuse, _)| *reuse);
     if !declarations_reused {
-        declaration_checks(&k, st)?;
+        declaration_checks(&k, st, base)?;
     }
     let erased_graph_reused = changes.as_ref().is_some_and(|(_, _, graph)| *graph);
     if !erased_graph_reused {
