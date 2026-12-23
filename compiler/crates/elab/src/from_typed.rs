@@ -2279,8 +2279,17 @@ fn elaborate_with_reads(
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
                 let (result, arity) = if def.recursive {
                     (def.level, 0)
+                } else if def.level == 0 {
+                    (0, def.arity)
                 } else {
-                    (u32::from(def.level != 0), def.arity)
+                    let mut result = &ty;
+                    for _ in 0..def.arity {
+                        let c::TmTree::Pi { body, .. } = result else {
+                            break;
+                        };
+                        result = body;
+                    }
+                    (env.level_of(result), def.arity)
                 };
                 let ds = proverb_core::proof_kernel::unfold::definition(
                     &definition,
@@ -4071,7 +4080,7 @@ fn fill_definitions(
         }?;
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed_at(&env.model_inductives, t)
-                .or_else(|_| {  unsupported(node, "a logic fn the proof checker does not represent") })
+                .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
         };
         if let Some(shape) = &def.fuel {
             // `f.body`, `f.fuel`, `f`, then the equation `f.unfold`

@@ -90,6 +90,10 @@ def dupBody : S :=
     (call "write_bytes" [T] [.val (.copy (loc "p")), .val (.const (.int 0 8 false false)), .val (.const (.int 1 64 false true))]) <|
   .ret (.const .unit) []
 
+/-- Drops the permission `c` a borrow was given. -/
+def endPermission (rest : S) : S :=
+  .var "dropped" unit <| .assign (loc "dropped") (call "drop" [permission] [.val (.move (loc "c"))]) rest
+
 /-- `fn peek<T: Copy>(p: Ptr<T>) -> T { let c = Permission {}; let h = via(p, &c); *h }` -/
 def peekSig : Sg :=
   { typeParams := [{ name := "T", copy := true }], params := [("p", .val, .ptr T)], ret := .owned T }
@@ -97,7 +101,7 @@ def peekBody : S :=
   .var "c" permission <| .assign (loc "c") (.struct permission [] []) <|
   .holdCall "h" { callee := .fn "via", types := [T] } [.val (.copy (loc "p")), .shr (loc "c")] [] [] [] <|
   .var "r" T <| .assign (loc "r") (.use (.copy (loc "h"))) <|
-  .release "h" [] <| .clear (loc "c") <| .ret (.copy (loc "r")) []
+  .release "h" [] <| endPermission <| .ret (.copy (loc "r")) []
 
 /-- `fn layout<T>() -> usize { size_of::<T>() + 100 * align_of::<T>() }`:
 the layout queries at a type parameter. -/
@@ -201,7 +205,7 @@ def cases : List (String × Ty × Ty × S) := [
     .holdCall "h" { callee := .fn "via", types := [pairU64] } [p_ "p", .shr (loc "c")] [] [] [] <|
     let_ "b" u64 (.use (.copy (.field (loc "h") "b"))) <|
     .release "h" [] <|
-    .clear (loc "c") <|
+    endPermission <|
     let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
     freeP "p" <| .ret (.copy (loc "b")) []),
   ("a value written through via_mut", pairU64, u64,
@@ -213,7 +217,7 @@ def cases : List (String × Ty × Ty × S) := [
     .clear (loc "h") <|
     .assign (loc "h") (call "mk" [u64] [.val (int 9 64 false), .val (int 4 64 false)]) <|
     .release "h" [] <|
-    .clear (loc "c") <|
+    endPermission <|
     let_ "q" pairU64 (call "take" [pairU64] [p_ "p"]) <|
     freeP "p" <| .ret (.copy (.field (loc "q") "a")) []),
   ("two values copied to another block", u32, u32,

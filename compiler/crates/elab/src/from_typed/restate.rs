@@ -272,6 +272,7 @@ pub(super) fn written(
         call,
         body,
         ty: Some(Term::Sort { u: 0 }),
+        level: 1,
         proof,
     }))
 }
@@ -298,6 +299,7 @@ pub(super) fn logical(
                 call: up(&step.call),
                 body: up(&step.body),
                 ty: step.ty.as_ref().map(up),
+                level: step.level,
                 proof: up(&step.proof),
             };
             step.open(&arg)

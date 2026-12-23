@@ -1141,6 +1141,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     self.through(t, path),
                     Rule::CheckCallPart,
+                    Cause::DependentPart,
                     "the path leaves the value or goes through a field a sibling's type mentions"
                 );
                 Ok(Content::Whole(self.with_path(t, whole, path, v)))
@@ -3774,7 +3775,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckUnpack, "not a struct")
                 };
-                self.unsealed(&t, OPENED_SEALED)?;
+                self.unsealed(&t, OPENED_SEALED)
+                    .map_err(|e| e.because(Cause::SealedOpen))?;
                 if !self.can_write(&s, &rp) {
                     let error =
                         CoreError::new(Rule::CheckHold, "the place is held, or is not exclusive");

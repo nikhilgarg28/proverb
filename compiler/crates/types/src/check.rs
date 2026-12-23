@@ -3938,8 +3938,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            let keep_evidence =
-                self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
+            let keep_evidence = self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
             if let [goal] = required.as_slice()
                 && callee.trait_owner == Some(goal.interface)
                 && self

@@ -255,6 +255,10 @@ pub enum Cause {
     NoDrop,
     LocalRoot,
     DependentField,
+    /// A field lent for exclusive access that a sibling's type mentions.
+    DependentPart,
+    /// A struct opened outside the module that may see all its fields.
+    SealedOpen,
     OverlappingResults,
     BindingType,
     LogicalBinding(usize),

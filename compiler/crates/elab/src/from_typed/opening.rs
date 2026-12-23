@@ -236,13 +236,16 @@ pub(super) fn recursive_equation(
     equation: c::TmTree,
     f: &c::TmTree,
     args: Vec<c::TmTree>,
-    result: c::TmTree,
+    (result, level): (c::TmTree, u32),
     body: &c::TmTree,
 ) -> Option<c::TmTree> {
     use super::holes::shift;
     use c::TmTree::Bound;
-    use c::tree::{app, c, eq, lam, pi};
-    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
+    use c::tree::{app, c, lam, pi};
+    let goal = apps(
+        c("Eq", &[level]),
+        [result.clone(), apps(f.clone(), args.clone()), body.clone()],
+    );
     let at_g = super::trees::abstract_term(&shift(&goal, 2), f, 1)?;
     let identity = lam(goal.clone(), Bound { i: 0 });
     let motive = lam(
@@ -266,7 +269,10 @@ pub(super) fn recursive_equation(
             equation,
         ],
     );
-    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
+    let refl = apps(
+        c("Eq.refl", &[level]),
+        [result, apps(def.value.clone(), args)],
+    );
     Some(app(back, refl))
 }
 
@@ -279,6 +285,8 @@ pub(super) struct Opening {
     pub body: c::TmTree,
     /// The type of both, where it is known.
     pub ty: Option<c::TmTree>,
+    /// The sort of that type, which its equations are stated at.
+    pub level: u32,
     pub proof: c::TmTree,
 }
 
@@ -327,13 +335,14 @@ impl Opening {
     }
 
     pub fn equation(&self, goal: &c::TmTree) -> Option<c::TmTree> {
-        let ("Eq", [1], args) = spine(goal)? else {
+        let ("Eq", [level], args) = spine(goal)? else {
             return None;
         };
         let [_, a, b] = args.as_slice() else {
             return None;
         };
-        (same_site(a, &self.call) && same_site(b, &self.body)).then(|| self.proof.clone())
+        (*level == self.level && same_site(a, &self.call) && same_site(b, &self.body))
+            .then(|| self.proof.clone())
     }
 
     /// This opening at a proposition that contains the body: `P[call]`
@@ -358,13 +367,16 @@ impl Opening {
         let motive = lam(
             ty.clone(),
             lam(
-                eq(shift(ty, 1), shift(&self.call, 1), Bound { i: 0 }),
+                apps(
+                    c("Eq", &[self.level]),
+                    [shift(ty, 1), shift(&self.call, 1), Bound { i: 0 }],
+                ),
                 eq(prop.clone(), shift(&call, 2), at(2)?),
             ),
         );
         let refl = apps(c("Eq.refl", &[1]), [prop.clone(), call.clone()]);
         let proof = apps(
-            c("Eq.rec", &[0, 1]),
+            c("Eq.rec", &[0, self.level]),
             [
                 ty.clone(),
                 self.call.clone(),
@@ -378,6 +390,7 @@ impl Opening {
             call,
             body: goal.clone(),
             ty: Some(prop),
+            level: 1,
             proof,
         })
     }
