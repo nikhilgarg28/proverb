@@ -18,17 +18,23 @@ fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
+fn-contract/let-names-no-operation.reject.prvb: P0201 P0201 P0201 P0201 P0201 P0201
+fn-contract/let-names-too-many.reject.prvb: P0201 P0201
 fn-contract/logical-context-own-candidates.reject.prvb: P0230
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb: P0219
 fn-contract/logical-requirements-kept.reject.prvb: P0225
 fn-contract/mutable-primitive-requirements-variant-4.reject.prvb: P0210
 fn-contract/return-entries-count.reject.prvb: P0201
+fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
+gen-assoc/index-arguments-are-identity.accept.prvb: P0201 P0201
+gen-assoc/index-arguments-are-identity.reject.prvb: P0201 P0201
 gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
@@ -78,9 +84,15 @@ life-alive/lifetime-opaque-type-variant-3.reject.prvb: P0200 P0204
 life-alive/lifetime-opaque-type-variant-5.reject.prvb: P0204 P0200
 life-alive/lifetime-opaque-type-variant-6.reject.prvb: P0200
 life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
+life-lend/mut-model-after-write.reject.prvb: P0200
+life-lend/mut-starting-model.accept.prvb: P0200
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
+logic-call-infer/bound-variable.reject.prvb: P0281
+logic-call-infer/expected-type-unused.reject.prvb: P0281
+logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
+logic-call-infer/written-form-only.reject.prvb: P0281
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
 logic-eq/equivalence-builtin-scalars-variant-3.reject.prvb: P0206
@@ -130,9 +142,6 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
-machine/place-own-wrapper.accept.prvb: P0203 P0203 P0203
-machine/place-set-frame.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203
-machine/place-snapshot-stake.reject.prvb: P0203 P0203 P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -147,9 +156,22 @@ ops-deref/deref-argument.reject.prvb: P0201
 ops-int/shift-by-signed.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 ops-reachable/after-return.reject.prvb: P0255
+ops-try/block-not-a-carrier.reject.prvb: P0225
+ops-try/continuing-fact-one.reject.prvb: P0201
+ops-try/different-error.reject.prvb: P0200
+ops-try/double-wrap.reject.prvb: P0200
+ops-try/missing-carrier.reject.prvb: P0287
+ops-try/option-into-result.reject.prvb: P0200
+ops-try/plain-operand.reject.prvb: P0225
+ops-try/result-not-a-carrier.reject.prvb: P0225
+ops-using/borrowed-heads.accept.prvb: P0211 P0211
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
 ops-using/deed-hidden-in-struct.reject.prvb: P0201
 ops-using/deed-to-helper.reject.prvb: P0201 P0201
+ops-using/entered-of-generic-scope.accept.prvb: P0203
+ops-using/exclusive-names-entered-place.reject.prvb: P0203
+ops-using/exclusive-of-shared-borrow.reject.prvb: P0211
+ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
@@ -341,6 +363,10 @@ values-drop/drop-extra-bound.reject.prvb: P0259
 values-drop/drop-missing-bound.reject.prvb: P0259
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
+values-fresh-field/assigned.reject.prvb: P0220
+values-fresh-field/lent-mut.reject.prvb: P0220
+values-fresh-field/lent.reject.prvb: P0220
+values-fresh-field/permission-named.reject.prvb: P0201
 values-hold/shared-field-hold-projection-variant-3.reject.prvb: P0243
 values-match/borrowed-enum-guards-variant-4.reject.prvb: P0210
 values-match/borrowed-scalar-matches-variant-3.reject.prvb: P0210
@@ -350,6 +376,7 @@ values-match/guard-changes-scrutinee-variant-4.reject.prvb: P0243
 values-match/guard-changes-scrutinee-variant-5.reject.prvb: P0243
 values-match/guard-changes-scrutinee.reject.prvb: P0243
 values-match/guarded-payload-identity.reject.prvb: P0243
+values-match/ignored-linear-payload-of-fresh-value.reject.prvb: P0245
 values-match/mut-arm-binding-guard-borrow.reject.prvb: P0243
 values-match/mutable-field-arms-access.reject.prvb: P0243 P0243
 values-match/named-arm-proofs-variant-2.reject.prvb: P0200 P0200 P0200 P0200

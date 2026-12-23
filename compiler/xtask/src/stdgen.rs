@@ -1,7 +1,7 @@
 //! `cargo xtask std`: the files of the standard library made from a
-//! template, one for each integer type.
+//! template with an instance for each integer type.
 //!
-//! `std/prim/int.template` is Proverb with placeholders. Each placeholder
+//! `std/prim.template` is Proverb with placeholders. Each placeholder
 //! is a name in braces:
 //!
 //! | | |
@@ -19,11 +19,11 @@
 //! the widths of both. A line that starts with `//#` is a note in the
 //! template and is not copied.
 //!
-//! `std/ops/range.template` makes the one file `std/ops/range.prvb`: its
+//! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
 //! integer type, with the same placeholders.
 //!
-//! `std/tuple/tuple.prvb` holds the comparison traits for `()` and for tuples
+//! `std/tuple.prvb` holds the comparison traits for `()` and for tuples
 //! of 1 to [`TUPLE_ARITY`] components (`gen.std.tuple-impl`, RFC 0064). Its
 //! text is written by [`tuples`] below, since each arity differs only in
 //! how many components it lists.
@@ -49,36 +49,14 @@ const INTS: &[(&str, u32, bool)] = &[
     ("isize", 64, true),
 ];
 
-fn dir(root: &Path) -> PathBuf {
-    root.join("std/prim")
-}
-
 /// Every generated file, by its path, with what it should hold.
 pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
-    let path = dir(root).join("int.template");
+    let path = root.join("std/prim.template");
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut generated: Vec<_> = INTS
-        .iter()
-        .map(|&(name, width, signed)| {
-            (
-                dir(root).join(format!("{name}.prvb")),
-                proverb_std::integer_instance(&template, name, width, signed),
-            )
-        })
-        .collect();
-    let names: Vec<_> = INTS
-        .iter()
-        .map(|(name, _, _)| format!("prim/{name}.prvb"))
-        .collect();
-    let combined = proverb_std::combined_primitives(
-        names
-            .iter()
-            .zip(&generated)
-            .map(|(path, (_, text))| (path.as_str(), text.as_str())),
-    );
-    generated.push((root.join("std/prim.prvb"), combined));
-    generated.push(each_integer(root, "std/ops/range")?);
-    generated.push((root.join("std/tuple/tuple.prvb"), tuples()));
+    let combined = proverb_std::combined_primitives(&template, true, 64);
+    let mut generated = vec![(root.join("std/prim.prvb"), combined)];
+    generated.push(each_integer(root, "std/range")?);
+    generated.push((root.join("std/tuple.prvb"), tuples()));
     // Format only finished files, after all template substitutions. The
     // compiler's target-specific expansion stays independent of the printer.
     for (path, source) in &mut generated {
@@ -92,7 +70,7 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
 /// type checker gives no comparisons past it either.
 const TUPLE_ARITY: usize = 12;
 
-/// `std/tuple/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
+/// `std/tuple.prvb`: `PartialEq`, `Eq`, `PartialOrd` and `Ord` for `()`
 /// and for each tuple of 1 to [`TUPLE_ARITY`] components. Equality compares
 /// the components in order; the orders are lexicographic, stopping at the
 /// first component that is not equal.
@@ -281,7 +259,7 @@ pub fn write(root: &Path) -> bool {
                 }
             }
             println!(
-                "std: {} files from int.template, ops/range.template and the tuple arities",
+                "std: {} files from integer and range templates, iterator specs and tuple arities",
                 files.len()
             );
             true
@@ -377,5 +355,64 @@ fn formatted_integer_modules_mix_with_target_specializations() {
         let (_, combined) = files.iter().find(|(p, _)| p == "prim.prvb").unwrap();
         assert!(combined.contains("4294967295usize"));
         assert!(proverb_syntax::parse_module(combined).diags.is_empty());
+    }
+}
+
+#[test]
+fn stable_iterator_methods_have_declarations_and_proverb_calls() {
+    use proverb_syntax::{Kind as K, parse_direct_captures};
+    use std::collections::BTreeSet;
+    // Rust 1.100.1 std::iter::Iterator, including next. Exclude nightly APIs.
+    // This is a surface check. The integration tests exercise semantics.
+    let stable = "next size_hint count last nth step_by chain zip map for_each filter
+        filter_map enumerate peekable skip_while take_while map_while skip take scan
+        flat_map flatten fuse inspect by_ref collect partition try_fold try_for_each
+        fold reduce all any find find_map position rposition max min max_by_key max_by
+        min_by_key min_by rev unzip copied cloned cycle sum product cmp partial_cmp
+        eq ne lt le gt ge is_sorted is_sorted_by is_sorted_by_key";
+    let names = |source: &'static str, kind| {
+        let parsed = parse_direct_captures(source);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == kind)
+            .filter_map(|n| n.child(K::Ident).map(|t| t.text(source).to_owned()))
+            .collect::<BTreeSet<_>>()
+    };
+    // A wrapper-only declaration must not satisfy this inventory.
+    let api = include_str!("../../../std/iter/api.prvb");
+    let tree = parse_direct_captures(api);
+    let members = tree
+        .tree
+        .all()
+        .find(|n| {
+            n.kind() == K::TraitItem
+                && n.child(K::Ident)
+                    .is_some_and(|id| id.text(api) == "Iterator")
+        })
+        .unwrap()
+        .child(K::ItemList)
+        .unwrap();
+    let declarations = members
+        .children()
+        .filter(|n| n.kind() == K::FnItem)
+        .filter_map(|n| n.child(K::Ident).map(|id| id.text(api)))
+        .collect::<BTreeSet<_>>();
+    let mut calls = BTreeSet::new();
+    for source in [
+        include_str!("../../../examples/iterators/tests/defaults.prvb"),
+        include_str!("../../../examples/iterators/tests/std_chain.prvb"),
+        include_str!("../../../examples/iterators/tests/combinators.prvb"),
+        include_str!("../../../examples/iterators/tests/sources.prvb"),
+    ] {
+        calls.extend(names(source, K::MethodCall));
+    }
+    for name in stable.split_whitespace() {
+        assert!(
+            declarations.contains(name),
+            "missing declaration for {name}"
+        );
+        assert!(calls.contains(name), "missing Proverb call for {name}");
     }
 }

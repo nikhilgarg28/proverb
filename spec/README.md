@@ -43,7 +43,7 @@ predate numbered RFCs without changing their status.
 | [44-proposed-impl-termination](44-proposed-impl-termination.md) | Termination of implementations by their form, no size-change analysis (RFC 0044, accepted, not built) |
 | [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, accepted, not built) |
 | [60-proposed-floats](60-proposed-floats.md) | Proposed floats: literals, IEEE model, operations, conversions, core primitives (RFC 0060, accepted, not built) |
-| [18-try-blocks](18-try-blocks.md) | Local propagation and the lawful Try protocol (RFC 0002) |
+| [18-try-blocks](18-try-blocks.md) | Local propagation and the lawful Try protocol (RFC 0002, its laws from RFC 0098) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |
@@ -58,10 +58,14 @@ predate numbered RFCs without changing their status.
 | [90-proposed-allocators](90-proposed-allocators.md) | Allocators feed the Heap: `Fresh` blocks, `adopt`, the Heap's `Bytes` (RFC 0090, draft) |
 | [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [88-proposed-proof-argument-inference](88-proposed-proof-argument-inference.md) | Logic-call parameters found from proof arguments' propositions (RFC 0088, proposed) |
-| [32-proposed-using-blocks](32-proposed-using-blocks.md) | `using` blocks and tuples of scopes (RFC 0030, accepted, not built) |
 | [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 | [35-proposed-consuming-arms](35-proposed-consuming-arms.md) | Consuming arms of a by-value `case` (RFC 0034, accepted, not built) |
 | [37-proposed-proof-slots](37-proposed-proof-slots.md) | Accepted by RFC 0036, not yet implemented: proof slots on proved operations, `e by p` |
+| [91-proposed-direct-captures](91-proposed-direct-captures.md) | Explicit runtime capture lists and environments (RFC 0091, draft revision of RFC 0024) |
+| [92-proposed-receiver-lending](92-proposed-receiver-lending.md) | Explicit lending and iterator loop heads (RFC 0092) |
+| [93-proposed-iterator-combinators](93-proposed-iterator-combinators.md) | Adapters and consumers in std::iter (RFC 0093, draft) |
+| [99-proposed-projected-bounds](99-proposed-projected-bounds.md) | Bounds on associated types in implementations (RFC 0099, proposed) |
+| [101-proposed-proof-strategies](101-proposed-proof-strategies.md) | Proof strategies as logic fns, and `names!` (RFC 0101, proposed) |
 
 ## Conventions
 

@@ -18,11 +18,12 @@ Over it, the least recently used results are removed.
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
+  --target-cpu <cpu>          processors an LLVM build may run on: x86-64 (default),
+                              x86-64-v2, x86-64-v3, x86-64-v4, or native (this one)
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
   --core                      read core JSON instead of source (explicit file required)
-  --loose                     read explicitly selected legacy source directories
   --manifest-path <path>      select an exact Proverb.toml or .prvb file
   --locked                    require an existing, sufficient Proverb.lock
   --offline                   resolve and build from available local sources
@@ -115,7 +116,6 @@ pub struct Options {
     pub target_given: bool,
     pub paths: Vec<PathBuf>,
     pub default_source_path: bool,
-    pub loose: bool,
     pub manifest: Option<PathBuf>,
     pub locked: bool,
     pub offline: bool,
@@ -132,6 +132,8 @@ pub struct Options {
     pub test_build: bool,
     pub release: bool,
     pub backend: Backend,
+    /// Only an LLVM build takes one; the default is every x86-64 processor.
+    pub target_cpu: Option<proverb_backend_llvm::TargetCpu>,
     pub emit: Emit,
     pub emit_given: bool,
     pub output: Option<PathBuf>,
@@ -170,7 +172,6 @@ impl Options {
             target_given: false,
             paths: vec![],
             default_source_path: false,
-            loose: false,
             manifest: None,
             locked: false,
             offline: false,
@@ -187,6 +188,7 @@ impl Options {
             test_build: false,
             release: false,
             backend: Backend::C,
+            target_cpu: None,
             emit: Emit::Exe,
             emit_given: false,
             output: None,
@@ -250,6 +252,7 @@ impl Options {
                         s => return Err(format!("unknown profile {s:?}; use dev or release")),
                     }
                 }
+                "--target-cpu" => result.target_cpu = Some(value()?.parse()?),
                 "--backend" => {
                     backend = Some(match value()? {
                         "c" => Backend::C,
@@ -307,7 +310,6 @@ impl Options {
                 "--timings-json" => result.timings_json = Some(value()?.into()),
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
-                "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
                 "--timings" => result.timings = true,
@@ -332,11 +334,11 @@ impl Options {
         if result.workspace && !result.packages.is_empty() {
             return Err("select packages with --workspace or --package".into());
         }
-        if result.manifest.is_some() && (!result.paths.is_empty() || result.loose) {
-            return Err("--manifest-path cannot be combined with loose source paths".into());
+        if result.manifest.is_some() && !result.paths.is_empty() {
+            return Err("--manifest-path cannot be combined with source paths".into());
         }
         if result.toolchain.is_some() {
-            if mode == Mode::Check || result.core || result.loose || result.standard.is_some() {
+            if mode == Mode::Check || result.core || result.standard.is_some() {
                 return Err("--toolchain requires a manifest build or run with the built-in standard library".into());
             }
             if backend.is_some_and(|backend| backend != Backend::C)
@@ -347,8 +349,7 @@ impl Options {
             backend = Some(Backend::C);
         }
         if result.core
-            && (result.loose
-                || result.manifest.is_some()
+            && (result.manifest.is_some()
                 || result.locked
                 || result.offline
                 || result.workspace
@@ -396,6 +397,10 @@ impl Options {
             }
             _ => Backend::C,
         });
+        let generates = mode != Mode::Check && result.emit != Emit::Header;
+        if result.target_cpu.is_some() && !(generates && result.backend == Backend::Llvm) {
+            return Err("--target-cpu applies only when LLVM generates code; use it with --profile release or --backend llvm".into());
+        }
         if result.emit == Emit::C && result.backend != Backend::C {
             return Err("--emit c requires --backend c".into());
         }

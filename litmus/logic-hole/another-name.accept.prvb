@@ -1,0 +1,22 @@
+//~ question: Is a value known by another name read as that value?
+//~ spec: logic.hole.fact
+
+fn excluded(input: Option<u32>) -> () {
+    let before = model!(input);
+    if let Some(x) = input {
+        prove!(before === Some(x));
+        prove!(!(before === None));
+    }
+}
+
+fn read(input: Option<u32>) -> () {
+    let before = model!(input);
+    if let Some(x) = input {
+        prove!(
+            match before {
+                Some(y) => y === x,
+                None => false,
+            }
+        );
+    }
+}

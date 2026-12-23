@@ -59,6 +59,10 @@ inductive PartsOk (excl : Bool) : State Tm LT → List (Place Tm LT) → List (R
       PartsOk excl S qs rps Ts ts →
       PartsOk excl S (q :: qs) (rp :: rps) (T :: Ts) (t :: ts)
 
+def groupTerm (xs : List (CTy Tm LT × Tm)) : CTy Tm LT × Tm :=
+  let T := CTy.tuple (xs.map Prod.fst)
+  (T, K.tuple T (xs.map Prod.snd))
+
 /-- The runtime arguments of a call against its parameters
 (`core.check.call`). Each parameter is bound to its argument's value. A
 place passed by `&mut` gets a fresh variable for its content after the
@@ -95,6 +99,13 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
       K.convTy S.logic [] (.tuple Ts) (K.substTy σ P) →
       ArgsOk S as ps (σ.bind x (K.tuple (.tuple Ts) ts)) S2 σ2 ws used held →
       ArgsOk S (.shrs qs :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
+        (rps.map (·, .shr) ++ held)
+  | group {S S2 qs shape rps Ts ts x P as ps σ σ2 ws used held T t} :
+      PartsOk K D false S qs rps Ts ts →
+      groupPlaces (groupTerm K) shape (Ts.zip ts) = some (T, t) →
+      K.convTy S.logic [] T (K.substTy σ P) →
+      ArgsOk S as ps (σ.bind x t) S2 σ2 ws used held →
+      ArgsOk S (.group qs shape :: as) ((x, .shr, P) :: ps) σ S2 σ2 ws (rps.map (·, .shr) ++ used)
         (rps.map (·, .shr) ++ held)
   /-- Each part is written as a `&mut` argument; after the call part `i`
   holds component `i` of the tuple's fresh content. -/
@@ -388,6 +399,23 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
       RValOk S (.call f [.shr (.loc x), .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
+  /-- Exclusive exit writes back a fresh final value for the held place. -/
+  | exitCallMut {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used} :
+      D.sig f.callee = some fs → fs.scopeExit = true →
+      h ∈ S.holds → h.name = x → h.entered = true →
+      PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
+      Passes K D
+        { S with holds := S.holds.map fun h' =>
+            if h'.name = x then { h' with pinned := none, exited := true } else h' }
+        f [.mut (.loc x), .val (.move q)] [] us fs σ S2 ws used →
+      fs.scopeEnter = none → fs.ret = .owned R →
+      WritesAll K D S2 ws S3 →
+      GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
+      S3'.fresh r →
+      GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
+        (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      RValOk S (.call f [.mut (.loc x), .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
+        (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
   | callPtr {S S1 S2 S3 o args ms Ts R c σ ws used held r} :
@@ -550,7 +578,7 @@ end
 def Arg.noStatic : Arg Tm LT → Bool
   | .val o => o.noStatic
   | .shr p | .mut p => p.noStatic
-  | .shrs ps | .muts ps => ps.all (·.noStatic)
+  | .group ps _ | .shrs ps | .muts ps => ps.all (·.noStatic)
 
 def LArg.noStatic : LArg Tm LT → Bool
   | .term _ => true
@@ -685,7 +713,10 @@ end
 is whole, of the declared type, and rooted for its mode. A place in the
 payload of an open trait value has a type that mentions no opened name, and
 is yielded by `&mut` only when the open has `&mut` access
-(`core.any.exit`). -/
+(`core.any.exit`). Yielding a place by `&mut` is a use of it, and by `&` a
+read, so neither is against a hold in force (`core.check.hold`): a place an
+alias holds is yielded only through the alias. Two yielded places of which
+one is exclusive are apart (`core.check.accessor-def`). -/
 inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm LT) → List Tm →
     List (RPlace Tm × Bool) → List String → Prop
   | nil {S} : Yields S [] [] [] [] []
@@ -694,21 +725,26 @@ inductive Yields : State Tm LT → List (Place Tm LT) → List (Bool × CTy Tm L
       (∀ a ∈ S.opened, ¬ tyMentions K T a.1) →
       (ex = true → ∀ x l, rp.root = .loc x → S.lookup x = some l →
         l.content.sharedOpenOn rp.path = false) →
+      (if ex then S.canWrite K rp else S.canRead K rp) →
       Yields S ps cs ts rps hs →
+      (∀ q ∈ rps, ex = true ∨ q.2 = true → ¬ Overlaps K rp q.1) →
       Yields S (p :: ps) ((ex, U) :: cs) (t :: ts) ((rp, ex) :: rps) (hs1 ++ hs)
 
 /-! ## Statements -/
 
 /-- `core.check.end`, `core.check.return`, `core.check.drop-def`: the
 content may be discarded with no action. It is moved-out, or of a plain
-type, or open with its enclosing obligation consumed and every field so. -/
+type, or open with its enclosing obligation consumed and every field so. A
+place whose type implements `Drop` does not end open: its `drop` takes the
+whole value (`values.open.owned`). -/
 inductive Discardable : CTy Tm LT → Content Tm LT → Prop
   | plain {T c} : D.plain T → Discardable T c
   | moved {T} : Discardable T .moved
   /-- `core.any.exit`: with owned access, an open trait value whose payload
   is moved out is moved-out. -/
   | anyGone {T t U} : Discardable T (.anyOpen .val t U .moved)
-  | opened {T fs} : (∀ e ∈ fs, Discardable e.2.1 e.2.2) → Discardable T (.opened fs false)
+  | opened {T fs} : D.dropImpl T = false → (∀ e ∈ fs, Discardable e.2.1 e.2.2) →
+      Discardable T (.opened fs false)
 
 /-- The parameters that must be whole at a return, each with the name of
 its final content. The `self` of a `Drop` implementation's `drop` is not
@@ -1060,13 +1096,13 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   a call, and the place `pin` of the result, `v` or one of its fields, is
   pinned to the hold: held by `&` until the exit call moves it. A pinned
   field leaves `v` open one level. -/
-  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
+  | enter {exclusive : Bool} {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
       D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
-      S.lookup x = some l → l.access = .lent false → l.content = .whole t →
-      fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
+      S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
+      fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
       fs.needs = [] → fs.ret = .owned R →
       GivesOk K S (σ0.bind self t) [key] (fs.gives.take 1) S0 σ1 →
       S0.fresh v →

@@ -1,12 +1,18 @@
 //! Source acceptance and selected diagnostic locations, independent of
 //! any other compiler. The gap list also records deferred language features.
+#[path = "common/workspace.rs"]
+#[allow(dead_code)]
+mod workspace;
+
 use proverb_testkit::litmus;
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn check(path: &Path, flags: &[&str]) -> Output {
+    let cache = workspace::Workspace::new();
     Command::new(env!("CARGO_BIN_EXE_proverb"))
-        .args(["check", "--loose", "--threads", "1"])
+        .env("PROVERB_CACHE_DIR", &cache.0)
+        .args(["check", "--threads", "1"])
         .args(flags)
         .arg(path)
         .output()
@@ -21,7 +27,14 @@ fn marked(name: &str) -> bool {
         "core-case-consume/linear-payload-not-dropped.reject.prvb"
             | "core-semantics/linear-double-move.reject.prvb"
             | "core-semantics/plain-join-read.reject.prvb"
+            | "fn-accessor/accessor-result-and-its-argument.reject.prvb"
+            | "fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb"
             | "fn-accessor/alias-of-local-returned.reject.prvb"
+            | "fn-accessor/alias-part-and-held-part.reject.prvb"
+            | "fn-accessor/dependent-field-through-alias.reject.prvb"
+            | "fn-accessor/exclusive-alias-and-held-place.reject.prvb"
+            | "fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb"
+            | "fn-accessor/shared-alias-and-exclusive-place.reject.prvb"
             | "gen-impl/member-contract-matching.reject.prvb"
             | "gen-impl/member-contract-matching-variant-3.reject.prvb"
             | "life-lend/captured-model.reject.prvb"
@@ -108,7 +121,7 @@ fn chapter13_rejects_negative_inputs() {
             ));
         }
         // In process a program keeps its file and visibility boundaries,
-        // which --loose would collapse, and its package name `example`;
+        // which a single-file package would collapse, and its package name `example`;
         // litmus_marks records where each mark stands.
         litmus::erased(&text)
             .all()
@@ -192,11 +205,7 @@ fn chapter13_accepts_explicit_unfolding() {
         if litmus::file_starts(&text).len() > 1 || gap(&litmus::name(&path)) {
             continue;
         }
-        let result = Command::new(env!("CARGO_BIN_EXE_proverb"))
-            .args(["check", "--loose", "--threads", "1"])
-            .arg(&path)
-            .output()
-            .unwrap();
+        let result = check(&path, &[]);
         assert!(
             result.status.success(),
             "{}: {}",
@@ -235,7 +244,6 @@ fn chapter13_single_file_acceptances() {
     );
 }
 
-/// Loose mode flattens the file boundaries these examples exercise.
 /// Preserve every module and run the full source checker in process.
 /// Every multi-file positive must check or match its tracked gap, removed
 /// once it checks.

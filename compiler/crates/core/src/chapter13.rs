@@ -440,6 +440,34 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
+    /// Nested shared places. The shape records leaf markers and tuple
+    /// arities in postfix order, preserving the type of a whole subtree.
+    Group {
+        ps: Vec<Place>,
+        shape: Vec<usize>,
+    },
+}
+
+/// Interpret a shared tuple shape. No leaf can be skipped or used twice
+/// by the encoding. Repeated loans are separate checked places.
+fn group_places<T>(
+    shape: &[usize],
+    mut leaves: impl Iterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -1564,14 +1592,15 @@ impl Program {
     /// their terms ([`Program::without_body_terms`]) and each proof among
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
-    /// as checked (`check::check_program_over`).
-    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
-        let mut env = match kernel::admitted(st, &self) {
-            Ok(env) => env,
-            Err(e) => return Err(e.why),
-        };
+    /// as checked (`check::check_program_over`). `logic` is what this
+    /// program was admitted to (`check::check_and_fill_library`).
+    pub fn stored_library(
+        self,
+        st: &mut proverb_store::terms::Store,
+        mut logic: crate::proof_kernel::CheckedLogicEnv,
+    ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
-        env.with_store(st, |env| {
+        logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 };

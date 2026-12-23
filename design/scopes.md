@@ -52,10 +52,10 @@ literal directly before the `{` is parenthesized, as in the head of an `if`.
 trait Scope {
     type Key: Logical;                 // what names one entry
     type Inside<k: Key>;               // what the name is bound to
-    type Deed<k: Key>;                // the permission held while inside
+    type Held<k: Key>;                // the permission held while inside
 
-    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Deed<k>);
-    fn exit<k: Key>(&self) needs(Deed<k>);
+    fn enter(&self) -> (k: Key, x: Inside<k>) gives(Held<k>);
+    fn exit<k: Key>(&self) needs(Held<k>);
 }
 ```
 
@@ -74,7 +74,7 @@ trait Lend { fn lend(&self) -> &Lending<Self>; }       // with its one implement
 impl<T> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Deed<k> = Alive(k);
+    type Held<k> = Alive(k);
 
     fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k)) { .. }
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }

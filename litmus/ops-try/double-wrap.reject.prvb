@@ -1,0 +1,7 @@
+//~ question: Is a try block's tail the output, not the carrier?
+//~ spec: ops.try.block
+
+fn f() -> Option<u32> {
+    let r: Option<u32> = try { Some(7u32) }; //~ error[P0200]: expected `u32`, found `Option<u32>`
+    r
+}

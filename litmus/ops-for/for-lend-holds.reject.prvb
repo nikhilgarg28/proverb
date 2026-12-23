@@ -2,7 +2,9 @@
 //~ spec: ops.for.lend
 
 fn bad(xs: &mut Vec<u32>) {
-    for x in &xs {
-        xs.push(*x); //~ error[P0307]: xs is held for the loop
+    using xs.lend() as r {
+        for x in r.iter() {
+            xs.push(*x); //~ error[P0307]: xs is held for the block
+        }
     }
 }

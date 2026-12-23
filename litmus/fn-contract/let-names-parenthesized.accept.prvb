@@ -1,0 +1,14 @@
+//~ question: Do parentheses around a call change what a `let` names?
+//~ spec: fn.contract.explicit
+
+fn same(n: u32) -> (r: u32) gives(same: @(r === n)) {
+    n
+}
+
+fn f(n: u32) -> u32 {
+    let r # h = (same(n));
+    prove!(r === n) by h;
+    let s # {same: g} = ((same(r)));
+    prove!(s === r) by g;
+    s
+}

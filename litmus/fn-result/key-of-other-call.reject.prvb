@@ -1,0 +1,17 @@
+//~ question: May a body return one call's key with another call's value?
+//~ spec: fn.result.logical, core.check.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
+}
+
+fn mixed<M: Mint>(m: &M, n: &M) -> (k: Lifetime, r: Ref<k, u32>) {
+    let (a, _ra) = m.mint();
+    let (_b, rb) = n.mint();
+    (a, rb) //~ error[P0200]: `rb` is a reference at the other call's key
+}
+
+fn main() {}

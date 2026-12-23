@@ -567,6 +567,23 @@ pub struct Callee {
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.
     pub impls: Vec<ImplRef>,
+    /// Where a proof argument found a logical parameter as another term
+    /// than the one that stands (`logic.call.infer.agree`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agree: Vec<Agreement>,
+}
+
+/// A proof argument's own finding of a logical parameter: the argument is
+/// moved to its parameter along `term === ` the standing value, a proof
+/// the search finds (`logic.call.infer.agree`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agreement {
+    /// The argument, by its parameter's position among the callee's
+    /// parameters (`self` not counted).
+    pub param: u32,
+    /// The parameter, by its position in `Callee::logical`.
+    pub logical: u32,
+    pub term: Expr,
 }
 
 /// The `Iterator` members a `for` loop proves its facts with, at the loop's
@@ -691,6 +708,14 @@ pub enum ExprKind {
     Use {
         mode: UseMode,
         place: Box<Expr>,
+    },
+    /// The field at `path` read straight off `value`, which is not a place:
+    /// it is moved or copied out and the value ends at once
+    /// (`values.place.fresh`).
+    FreshField {
+        mode: UseMode,
+        value: Box<Expr>,
+        path: Vec<String>,
     },
     /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
@@ -892,15 +917,30 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// Compiler-selected shared lending. The key and its capability
+    /// Compiler-selected lending. The key and its capability
     /// are distinct locals even when the key has no source name.
     Lend {
+        #[serde(default)]
+        exclusive: bool,
         place: Box<Expr>,
         key: LocalId,
         pin: LocalId,
         reference: LocalId,
         body: Block,
     },
+    /// `try { body }` (`ops.try.block`): the body runs once; its tail is
+    /// already the carrier's `Try::from_output` of the written tail, and
+    /// each `?` that fails inside leaves to it as a `break` with `label`,
+    /// which no source label can be. An unlabeled `break` or `continue`
+    /// in the body is of the loop around the block, not of it.
+    TryBlock {
+        label: String,
+        body: Block,
+    },
+    /// The proof `let x # known = e?;` binds (`ops.try.fact`): the local's,
+    /// which the `gives` of `Try::branch` proves of the branch it returned,
+    /// read where that branch is known to be `Continue(x)`.
+    Continued(LocalId),
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
     Using {
         key: Option<Pat>,
@@ -928,11 +968,6 @@ pub enum ExprKind {
     Giving {
         value: Box<Expr>,
         entries: Vec<Entry>,
-    },
-    /// `e?` with the `Try` protocol's members.
-    Try {
-        value: Box<Expr>,
-        protocol: Callee,
     },
     Abort,
 

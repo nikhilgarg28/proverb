@@ -1,0 +1,7 @@
+//~ question: Is a guarantee refused that the failure `?` returns does not meet?
+//~ spec: ops.try.fact, ops.try.standard
+
+fn wrong(input: Result<u32, u32>) -> (r: Result<u32, u32>) gives(@(r === Ok(0))) {
+    let _x = input?; //~ error[P0312]: an `Err` is returned here
+    Ok(0u32)
+}

@@ -1,6 +1,8 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
+gen-assoc/index-arguments-are-identity.accept.prvb: k
+gen-assoc/index-arguments-are-identity.reject.prvb: k j
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
@@ -35,6 +37,11 @@ gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0103 Read Ra
 life-alive/contract-checks-lifetime-index-variant-2.reject.prvb: std::lifetime
 life-alive/lifetime-charter-same-asset.reject.prvb: std::lifetime
 life-alive/lifetime-contract-live-stake.reject.prvb: std::lifetime
+logic-call-infer/helper-type-from-proof.accept.prvb: std::logical
+logic-call-infer/nested-call.accept.prvb: std::logical std
+logic-call-infer/partly-written.accept.prvb: std::logical
+logic-call-infer/written-and-found-differ.reject.prvb: std::logical x y
+logic-call-infer/written-argument-wins.accept.prvb: std::logical x y
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
@@ -42,22 +49,35 @@ machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundat
 machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant a
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
+machine/borrow-mut-without-proof.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim borrow_mut
+machine/borrow-without-proof.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim borrow
+machine/claim-assign-state.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-dropped.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-duplicate.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-forge.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-from-snapshot.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-given-back-wrong.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim Holding a holding
+machine/claim-invariant.accept.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim valid
+machine/claim-other-index.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim
+machine/claim-own-wrapper.accept.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim Grant FULL a claim unclaim borrow borrow_mut Slot filled_is init take
+machine/claim-stale-after-write.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim a borrow_mut
+machine/claim-swap-states.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Claim std
+machine/claim-without-invariant.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
+machine/claim-write-other-field.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim a borrow_mut
+machine/claim-wrong-stake.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
 machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
 machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
 machine/free-while-init.reject.prvb: P0103 New alloc init free
+machine/grant-read-write.accept.prvb: P0103 New alloc init take free
+machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
 machine/halves-read.accept.prvb: P0103 New alloc init halves take whole free
 machine/heap-cycle.accept.prvb: P0103 New alloc init take free
 machine/nested-grant-halves.accept.prvb: P0103 New alloc init Grant b halves take whole free
-machine/place-direct-share-frame.reject.prvb: foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation foundation Addr Loc Asset a c s
-machine/place-own-wrapper.accept.prvb: foundation foundation foundation P0103 Loc Grant a New alloc init take free
-machine/place-set-frame.reject.prvb: foundation foundation foundation foundation foundation foundation P0103 Loc Grant a
-machine/place-snapshot-stake.reject.prvb: foundation foundation foundation foundation foundation P0103 Loc Grant a
-machine/place-without-proof.reject.prvb: foundation foundation foundation P0103 Loc a
+machine/offset-in-run.accept.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of within layout_size run_within Claim a valid offset
+machine/offset-past-run.reject.prvb: P0103 P0103 P0103 P0103 P0103 List Slot State HeapStake Loc len run_of Claim a offset
 machine/read-after-take.reject.prvb: P0103 New alloc init take free
 machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
 machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
-machine/via-mut-half.reject.prvb: P0103 New alloc init halves take whole free
-machine/via-read-write.accept.prvb: P0103 New alloc init take free
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
@@ -102,8 +122,8 @@ name-binding/whole-list-alias.reject.prvb: P0103
 name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
-ops-try/try-past-linear.reject.prvb: Error step redeem
 ops-union/union-unknown-variant.reject.prvb: Full
+ops-using/exclusive-names-entered-place.reject.prvb: std::lifetime
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017

@@ -22,7 +22,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
 use proverb_typed as t;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The logical sorts a term of the logic has (chapter 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,11 +68,8 @@ pub(super) struct Scope<'s> {
     /// (`logic.fn.total.nested`).
     this: Option<This>,
     recursive: bool,
-    /// The induction hypotheses in scope: for a field bound by a `match` on
-    /// parameter `p`, the binder (its position in `binders`) whose type is
-    /// the fn at that field, and whether the hypothesis takes the other
-    /// parameters and the `needs` proofs (see [`This::generalized`]).
-    ih: Vec<(t::LocalId, usize, usize, bool)>,
+    /// The induction hypotheses in scope, the innermost last.
+    ih: Vec<Hypothesis>,
     /// In a body, the next id for a current value (`now i x`): the model
     /// of a local is its content where the term stands, which the
     /// checker's fill pass writes in.
@@ -196,6 +193,60 @@ fn this_name(this: &Option<This>) -> String {
     path.rsplit("::").next().unwrap_or(path).to_string()
 }
 
+/// The induction hypothesis for one field in an arm of a `match` on a
+/// parameter of the logic fn being lowered.
+struct Hypothesis {
+    field: t::LocalId,
+    /// Its position in `binders`.
+    at: usize,
+    /// The parameter, by its place in [`This::params`].
+    param: usize,
+    /// Whether it takes the other parameters and the `needs` proofs (see
+    /// [`This::generalized`]).
+    general: bool,
+    /// The parameters that a call must pass on as they are: the `match`es
+    /// around this one took a constructor of each. None where the `match` is
+    /// only part of the fn's value, which the hypothesis then is not.
+    kept: Option<Vec<usize>>,
+}
+
+/// The `match`es on a parameter whose value is the fn's value, each with the
+/// parameters the `match`es around it are on. The recursor of such a `match`
+/// recurses on the whole fn. Any other recurses on the `match` alone: in
+/// `1 + match xs { .. }` its hypothesis for `rest` lacks the `1 +` that
+/// `f(rest)` has.
+fn whole_matches(body: &t::Block, params: &[t::LocalId]) -> Vec<(t::NodeId, Vec<usize>)> {
+    fn block(b: &t::Block, params: &[t::LocalId], on: &[usize], out: &mut Whole) {
+        if b.stmts.is_empty()
+            && let Some(tail) = &b.tail
+        {
+            expr(tail, params, on, out);
+        }
+    }
+    fn expr(e: &t::Expr, params: &[t::LocalId], on: &[usize], out: &mut Whole) {
+        match &e.kind {
+            t::ExprKind::Block(b) => block(b, params, on, out),
+            t::ExprKind::Match { scrutinee, arms } => {
+                let Some(p) =
+                    named_local(scrutinee).and_then(|x| params.iter().position(|q| *q == x))
+                else {
+                    return;
+                };
+                out.push((e.node, on.to_vec()));
+                let on: Vec<usize> = on.iter().copied().chain([p]).collect();
+                for a in arms {
+                    expr(&a.body, params, &on, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    type Whole = Vec<(t::NodeId, Vec<usize>)>;
+    let mut out = vec![];
+    block(body, params, &[], &mut out);
+    out
+}
+
 /// The logic fn whose body is being lowered.
 struct This {
     path: String,
@@ -213,9 +264,24 @@ struct This {
     /// `locals`: a recursive call is a call of the recursion, the binder
     /// after `locals` (`logic.fn.total`).
     fuel: Option<c::TmTree>,
+    /// Its [`whole_matches`]. None for a lemma: a hypothesis there is a
+    /// proof, which Core checks against what it is used for.
+    whole: Option<Vec<(t::NodeId, Vec<usize>)>>,
 }
 
 impl This {
+    /// The parameters a recursive call by a hypothesis of the `match` at
+    /// `node` must pass on, or None where it has no such hypothesis.
+    fn kept(&self, node: t::NodeId) -> Option<Vec<usize>> {
+        match &self.whole {
+            None => Some(vec![]),
+            Some(whole) => whole
+                .iter()
+                .find(|(n, _)| *n == node)
+                .map(|(_, on)| on.clone()),
+        }
+    }
+
     /// The binders a `match` on parameter `p` takes into its motive
     /// (`logic.fn.total.nested`): the other parameters and the `needs`
     /// proofs, whose types may mention `p`, so a recursive call may pass
@@ -1164,14 +1230,21 @@ impl Types<'_> {
             let base = s.binders.len();
             s.binders.extend(all.iter().copied());
             let ihs = s.ih.len();
-            if let Some(p) = on_param {
+            let kept = s.this.as_ref().and_then(|this| this.kept(e.node));
+            if let Some(param) = on_param {
                 let mut r = 0;
                 for (j, (_, ty)) in fields.iter().enumerate() {
                     if *ty != whole_decl {
                         continue;
                     }
                     if let Some(field) = binders[j] {
-                        s.ih.push((field, base + nf + r, p, general.is_some()));
+                        s.ih.push(Hypothesis {
+                            field,
+                            at: base + nf + r,
+                            param,
+                            general: general.is_some(),
+                            kept: kept.clone(),
+                        });
                     }
                     r += 1;
                 }
@@ -1794,9 +1867,137 @@ impl Types<'_> {
         Ok(self.member_at(node, m, iface, callee, interface)?.0)
     }
 
-    /// The model of the value `at`, of `ty` (`logic.model`).
-    pub(super) fn model_at(&self, node: t::NodeId, ty: t::TyId, at: c::TmTree) -> R<c::TmTree> {
-        self.model_of(node, ty, at)
+    /// A structural conversion can usually be left to Core's model term.
+    /// A type parameter can later be instantiated with a type whose own
+    /// model is not recoverable from its snapshot. Preserve its conversion
+    /// function in the contract before substituting the argument.
+    fn needs_conversion(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Param(_) | t::Ty::Assoc { .. } => true,
+            t::Ty::Adt { path, args, .. } => {
+                self.env.own_models.contains_key(self.d.path_of(*path))
+                    || args.iter().any(|&a| self.needs_conversion(a))
+            }
+            _ => false,
+        }
+    }
+
+    fn structural_model(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        args: &[t::TyId],
+        at: c::TmTree,
+    ) -> R<c::TmTree> {
+        let model = self.model_type(node, ty)?;
+        if !args.iter().any(|&a| self.needs_conversion(a)) {
+            return Ok(c::TmTree::Model {
+                t: Box::new(at),
+                r: Box::new(model),
+            });
+        }
+        let shape = self.snapshot_shape(node, ty, &mut vec![])?;
+        let Some((name, _, models)) = super::search::spine(&model) else {
+            return unsupported(node, "a structural model without a constructor");
+        };
+        // Keep the formal positions distinct even when two parameters
+        // have identical snapshots and model types.
+        let vars: Vec<_> = args
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("$arg{i}"))
+            .collect();
+        let formal = t_::apps(t_::c(name, &[]), vars.iter().map(|x| t_::var(x)));
+        let sub: Vec<_> = vars.into_iter().zip(models.into_iter().cloned()).collect();
+        self.aggregate_model(node, &shape, &formal, at, (args, &sub))
+    }
+
+    fn aggregate_model(
+        &self,
+        node: t::NodeId,
+        shape: &c::ShapeTree,
+        formal: &c::TmTree,
+        at: c::TmTree,
+        bindings: (&[t::TyId], &[(String, c::TmTree)]),
+    ) -> R<c::TmTree> {
+        use c::{ShapeTree as S, TmTree as T};
+        let (actual, replacements) = bindings;
+        if let T::Var { x } = formal
+            && let Some(i) = replacements.iter().position(|(a, _)| a == x)
+        {
+            return self.model_of(node, actual[i], at);
+        }
+        let model = formal.subst(replacements);
+        let structural = || T::Model {
+            t: Box::new(at.clone()),
+            r: Box::new(model.clone()),
+        };
+        let name = match shape {
+            S::Record { name, .. } | S::Enum { name, .. } => name,
+            _ => return Ok(structural()),
+        };
+        let Some(adt) = self.env.models.get(name) else {
+            return Ok(structural());
+        };
+        let Some((target, _, args)) = super::search::spine(formal) else {
+            return Ok(structural());
+        };
+        if target != adt.name || args.len() != adt.params.len() {
+            return Ok(structural());
+        }
+        let sub: Vec<_> = adt
+            .params
+            .iter()
+            .cloned()
+            .zip(args.iter().copied().cloned())
+            .collect();
+        let construct = |i: usize, fields: &[(String, S)], variant: bool| {
+            let Some((ctor, types)) = adt.ctors.get(i).filter(|(_, ts)| ts.len() == fields.len())
+            else {
+                return unsupported(node, "a model whose fields differ from the snapshot");
+            };
+            let mut values: Vec<_> = args.iter().map(|t| t.subst(replacements)).collect();
+            for (j, ((field, s), (_, ty))) in fields.iter().zip(types).enumerate() {
+                let value = if variant {
+                    T::Bound {
+                        i: (fields.len() - j - 1) as u32,
+                    }
+                } else {
+                    T::Field {
+                        t: Box::new(at.clone()),
+                        f: field.clone(),
+                    }
+                };
+                values.push(self.aggregate_model(node, s, &ty.subst(&sub), value, bindings)?);
+            }
+            Ok(t_::apps(t_::c(&format!("{target}.{ctor}"), &[]), values))
+        };
+        match shape {
+            S::Record { fields, .. } => construct(0, fields, false),
+            S::Enum { variants, .. } => {
+                let mut arms = vec![];
+                for (i, (_, payload)) in variants.iter().enumerate() {
+                    let S::Record { fields, .. } = payload else {
+                        return unsupported(node, "a non-record variant payload");
+                    };
+                    let mut arm = construct(i, fields, true)?;
+                    // The model of a payload reads its shape at its binder,
+                    // a scalar's as well.
+                    for (_, s) in fields.iter().rev() {
+                        arm = c::tree::lam(T::ShapeTy { s: s.clone() }, arm);
+                    }
+                    arms.push(arm);
+                }
+                Ok(T::Cases {
+                    s: shape.clone(),
+                    t: Box::new(at),
+                    r: Box::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
+                    u: 1,
+                    arms,
+                })
+            }
+            _ => unreachable!(),
+        }
     }
 
     /// The function a call of the logical member `m` names
@@ -1858,6 +2059,7 @@ impl Types<'_> {
                     types: args.clone(),
                     logical: vec![],
                     impls: impls.clone(),
+                    agree: Vec::new(),
                 };
                 let at = self.generic_args(node, f, &callee, interface)?;
                 Ok((t_::apps(t_::c(f, &[]), at), None))
@@ -2406,6 +2608,7 @@ impl Types<'_> {
             types: args.to_vec(),
             logical: vec![],
             impls: impls.to_vec(),
+            agree: Vec::new(),
         };
         let vals = self.generic_args(node, path, &callee, interface)?;
         let vars = self.own_generic_vars(path);
@@ -3091,6 +3294,10 @@ impl Types<'_> {
                 },
                 None => self.model(e, s),
             },
+            K::FreshField { .. } => unsupported(
+                e.node,
+                "a proof read straight off a value, except in a `let` or as the result; bind it with a `let` first",
+            ),
             _ => unsupported(e.node, "this logical form"),
         }
     }
@@ -3556,6 +3763,21 @@ impl Types<'_> {
             t::Ty::Char => Ok(t_::char_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
+            // A projected runtime type has the same three variables as
+            // a type parameter. Here we need its snapshot, not its model.
+            t::Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if self.d.path_of(*r#trait) != super::MODEL => {
+                let Some(t::Ty::Param(a)) = args.first().map(|a| self.d.ty(*a)) else {
+                    return unsupported(node, "the snapshot of this associated type");
+                };
+                let tr = self.d.path_of(*r#trait);
+                let slot = k::slot_trait(tr, self.bound_index(node, a, tr, &args[1..])?);
+                Ok(t_::var(&k::assoc_name(a, &slot, name)))
+            }
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
@@ -3889,11 +4111,10 @@ impl Types<'_> {
                 xs.push(at);
                 t_::apps(t_::c(&own.r#fn, &[]), xs)
             }
-            t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
-                c::TmTree::Model {
-                    t: Box::new(at),
-                    r: Box::new(self.model_type(node, ty)?),
-                }
+            t::Ty::Adt { path, args, .. }
+                if self.env.models.contains_key(self.d.path_of(*path)) =>
+            {
+                self.structural_model(node, ty, args, at)?
             }
             // `<a as I>::N`: like a type parameter, the model function Core
             // gives the bound `a: I` for it (`Kernel.modelFn`)
@@ -4068,6 +4289,7 @@ impl Types<'_> {
                 t_::apps(equation, spine)
             };
             s.openings.push(super::opening::Opening {
+                ty: self.call_result(path, &lhs),
                 call: lhs,
                 body: body.clone(),
                 proof,
@@ -4349,6 +4571,8 @@ impl Types<'_> {
         for g in lowered.clone() {
             ty = next(ty, &g);
         }
+        // the callee's type before its logical arguments
+        let before_logical = ty.clone();
         // A logical argument written is taken; one left out is found from
         // the types of the arguments after it, by matching (`logic.fn`).
         let mut solved: Vec<(String, Option<c::TmTree>)> = generic
@@ -4370,7 +4594,7 @@ impl Types<'_> {
             ty = next(ty, &v);
             lowered.push(v);
         }
-        for a in args {
+        for (j, a) in args.iter().enumerate() {
             // A proof left to find is due at the callee's parameter.
             let mut t = match (&a.kind, &ty) {
                 (t::ExprKind::Hole, Some(c::TmTree::Pi { domain, .. })) => {
@@ -4396,6 +4620,28 @@ impl Types<'_> {
                 }
                 _ => self.term(a, s)?,
             };
+            // a proof argument that found a logical parameter as another
+            // term proves its parameter at that term: it is moved to the
+            // value that stands along a proof the search finds
+            // (`logic.call.infer.agree`)
+            let mine: Vec<&t::Agreement> = callee
+                .agree
+                .iter()
+                .filter(|g| g.param as usize == j)
+                .collect();
+            if !mine.is_empty() {
+                let logicals = &lowered[generic.len()..generic.len() + callee.logical.len()];
+                let before = &lowered[generic.len() + callee.logical.len()..];
+                t = self.agreed(
+                    a.node,
+                    t,
+                    &mine,
+                    before_logical.clone(),
+                    logicals,
+                    before,
+                    s,
+                )?;
+            }
             if let Some(c::TmTree::Pi { domain, .. }) = &ty {
                 // a written proof meets its parameter as compared along
                 // the rewrites in force (`logic.rewrite.compare`)
@@ -4455,6 +4701,90 @@ impl Types<'_> {
         let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
         let result = ty.filter(|_| open).map(&at);
         Ok((lowered.into_iter().map(at).collect(), result))
+    }
+
+    /// `value`, a proof of a call's parameter at the logical arguments
+    /// `mine` found, moved to the parameter at the ones that stand
+    /// (`logic.call.infer.agree`): for each, `Eq.rec` along a proof of
+    /// `found === standing` that the search finds.
+    #[allow(clippy::too_many_arguments)]
+    fn agreed(
+        &self,
+        node: t::NodeId,
+        mut value: c::TmTree,
+        mine: &[&t::Agreement],
+        callee_ty: Option<c::TmTree>,
+        logicals: &[c::TmTree],
+        before: &[c::TmTree],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        const AT: &str = "?agree";
+        let next = |ty: Option<c::TmTree>, v: &c::TmTree| match ty {
+            Some(c::TmTree::Pi { body, .. }) => Some(super::holes::instantiate(&body, v)),
+            _ => None,
+        };
+        // the domain after the logical arguments `at` and the arguments
+        // before this one; with it the domain of logical `i`
+        let walk = |at: &[c::TmTree]| -> (Option<c::TmTree>, Vec<Option<c::TmTree>>) {
+            let mut ty = callee_ty.clone();
+            let mut domains = vec![];
+            for v in at.iter().chain(before) {
+                domains.push(match &ty {
+                    Some(c::TmTree::Pi { domain, .. }) => Some((**domain).clone()),
+                    _ => None,
+                });
+                ty = next(ty, v);
+            }
+            let domain = match ty {
+                Some(c::TmTree::Pi { domain, .. }) => Some(super::search::beta_head(*domain)),
+                _ => None,
+            };
+            (domain, domains)
+        };
+        let mut found = Vec::with_capacity(mine.len());
+        for g in mine {
+            found.push(self.term(&g.term, s)?);
+        }
+        let unsupported_form =
+            || unsupported(node, "a proof argument that finds a parameter in this form");
+        let n = s.binders.len() as u32;
+        for (k, g) in mine.iter().enumerate() {
+            let i = g.logical as usize;
+            // the ones before stand already, this one moves, the rest
+            // are still the argument's own
+            let mut at = logicals.to_vec();
+            for (m, h) in mine.iter().enumerate() {
+                if m > k {
+                    at[h.logical as usize] = found[m].clone();
+                }
+            }
+            at[i] = c::TmTree::Var { x: AT.into() };
+            let (Some(motive), domains) = walk(&at) else {
+                return unsupported_form();
+            };
+            let Some(Some(ty)) = domains.get(i).cloned() else {
+                return unsupported_form();
+            };
+            let standing = &logicals[i];
+            let goal = c::tree::eq(ty.clone(), found[k].clone(), standing.clone());
+            let h = self.hole(node, goal, "", s)?;
+            let close = |t: &c::TmTree| close_binders(t, n);
+            let Some(body) =
+                super::search::abstract_term(&close(&motive), &c::TmTree::Var { x: AT.into() }, 1)
+            else {
+                return unsupported_form();
+            };
+            let moved = super::search::forward(
+                &close(&ty),
+                &close(&found[k]),
+                &close(standing),
+                &close(&h),
+                body,
+                close(&value),
+            );
+            value = open_binders(&moved, n, 0).map_or_else(unsupported_form, Ok)?;
+        }
+        Ok(value)
     }
 
     /// A call of `f` at `args`; one with logical arguments left open is
@@ -5006,16 +5336,32 @@ impl Types<'_> {
         if let Some(measure) = this.fuel.clone() {
             return self.fuel_call(e, args, needs, measure, s);
         }
-        let found = s.ih.iter().rev().find(|(field, _, p, general)| {
-            named_local(&args[*p]) == Some(*field)
-                && (*general
-                    || args
-                        .iter()
-                        .enumerate()
-                        .all(|(j, a)| j == *p || named_local(a) == Some(params[j])))
-        });
-        let Some(&(_, at, p, general)) = found else {
-            return unsupported(e.node, "a recursive call that is not structural");
+        let same = |j: usize| named_local(&args[j]) == Some(params[j]);
+        let at_field = |h: &&Hypothesis| {
+            named_local(&args[h.param]) == Some(h.field)
+                && (h.general || (0..args.len()).all(|j| j == h.param || same(j)))
+        };
+        let means_the_call = |h: &&Hypothesis| {
+            h.kept
+                .as_ref()
+                .is_some_and(|kept| kept.iter().all(|&j| same(j)))
+        };
+        let mut at_fields = s.ih.iter().rev().filter(at_field).peekable();
+        let otherwise = match at_fields.peek() {
+            None => "a recursive call that is not structural",
+            Some(h) if h.kept.is_none() => {
+                "a recursive call in a `match` that is only part of the body"
+            }
+            Some(_) => "a recursive call that changes a parameter of an outer `match`",
+        };
+        let Some(&Hypothesis {
+            at,
+            param: p,
+            general,
+            ..
+        }) = at_fields.find(means_the_call)
+        else {
+            return unsupported(e.node, otherwise);
         };
         let ih = c::TmTree::Bound {
             i: (s.binders.len() - 1 - at) as u32,
@@ -5884,6 +6230,8 @@ impl Types<'_> {
                     }
                     _ => None,
                 };
+                let lemma = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
+                let whole = (!lemma).then(|| whole_matches(b, &params));
                 scope.this = Some(This {
                     path: self.d.path_of(self.d.path).to_string(),
                     params,
@@ -5892,6 +6240,7 @@ impl Types<'_> {
                     domains: domains.clone(),
                     logical: f.generic.len(),
                     fuel: measure.clone(),
+                    whole,
                 });
                 scope.holes = Some(vec![]);
                 // A lemma's proof is due at its proposition.
@@ -6354,10 +6703,12 @@ impl super::LogicalAdt {
     }
 }
 
-/// Remove leaves first. Only a cycle and the models depending on a
-/// cycle can have unresolved fields when the worklist empties. Repeated
-/// references contribute one edge and one decrement per occurrence.
-fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
+/// Which of `models` can be declared, where the ones named in `omitted`
+/// are not. Remove leaves first. Only a cycle, an omitted model and the
+/// models depending on either can have unresolved fields when the worklist
+/// empties. Repeated references contribute one edge and one decrement per
+/// occurrence.
+fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) -> Vec<bool> {
     let index: BTreeMap<_, _> = models
         .iter()
         .enumerate()
@@ -6367,11 +6718,15 @@ fn finite_models(models: &[&super::LogicalAdt]) -> Vec<bool> {
     let mut pending = vec![0usize; models.len()];
     let mut ready = Vec::new();
     for (i, model) in models.iter().enumerate() {
+        // An omitted model waits for a field no model resolves.
+        pending[i] += usize::from(omitted.contains(&model.name));
         for (_, fields) in &model.ctors {
             for (_, ty) in fields {
                 any_const(ty, &mut |name| {
                     if let Some(&j) = index.get(name) {
                         users[j].push(i);
+                        pending[i] += 1;
+                    } else if omitted.contains(name) {
                         pending[i] += 1;
                     }
                     false
@@ -6397,14 +6752,18 @@ impl super::Env {
     /// The models of runtime structs and enums (`logic.model`): each
     /// declaration's constructors over its fields' models, and an
     /// inductive type for each. A declaration keeps none when a field's
-    /// model does not lower, when its model is recursive (through any
-    /// other models), or when the kernel type does not lower.
+    /// type has none or its model does not lower, when its model is
+    /// recursive (through any other models), or when the kernel type does
+    /// not lower.
     pub(super) fn declare_models(&mut self, aggregates: &[&t::TypedDecl]) {
         // Collect before mutating the environment so that every field
         // sees the same set of model declarations. Only the aggregate
         // owns its model, even when a function has the same name.
         let mut owners = vec![];
-        let mut omitted = vec![];
+        // The models no declaration keeps, by name. The constructors below
+        // are lowered while all are still listed, so they may name one.
+        let mut omitted = BTreeSet::new();
+        let mut unlisted = vec![];
         for &d in aggregates {
             let tys = Types {
                 model_binders: true,
@@ -6417,46 +6776,46 @@ impl super::Env {
             if self.models.contains_key(path) {
                 match ctors {
                     Ok(cs) => owners.push((path, d, cs)),
-                    Err(_) => omitted.push(path),
+                    Err(_) => unlisted.push(path),
                 }
             }
         }
-        for path in omitted {
-            self.models.remove(path);
-        }
-        if owners.is_empty() {
-            return;
+        for path in unlisted {
+            omitted.extend(self.models.remove(path).map(|a| a.name));
         }
         for (path, _, cs) in &mut owners {
             self.models.get_mut(*path).unwrap().ctors = std::mem::take(cs);
         }
-        // A checked prefix cannot name this client's models. Its nodes
-        // therefore cannot participate in any new cycle.
-        let models: Vec<_> = owners
-            .iter()
-            .map(|(path, _, _)| &self.models[*path])
-            .collect();
-        let finite = finite_models(&models);
-        for ((path, _, _), keep) in owners.iter().zip(finite) {
-            if !keep {
-                self.models.remove(*path);
+        let inductives = loop {
+            // A checked prefix cannot name this client's models. Its nodes
+            // therefore cannot participate in any new cycle.
+            let models: Vec<_> = owners
+                .iter()
+                .map(|(path, _, _)| &self.models[*path])
+                .collect();
+            let mut keep = declarable_models(&models, &omitted).into_iter();
+            owners.retain(|(path, _, _)| {
+                let kept = keep.next().expect("one answer for each model");
+                if !kept {
+                    omitted.extend(self.models.remove(*path).map(|a| a.name));
+                }
+                kept
+            });
+            let mut inductives = vec![];
+            let mut unlowered = vec![];
+            for (path, d, _) in &owners {
+                let a = &self.models[*path];
+                match Types::new(self, d).inductive_from(&a.name, &a.params, a.ctors.clone()) {
+                    Ok(i) => inductives.push(i),
+                    Err(_) => unlowered.push(a.name.clone()),
+                }
             }
-        }
-        let mut inductives = vec![];
-        let mut omitted = vec![];
-        for (path, d, _) in owners {
-            let Some(a) = self.models.get(path) else {
-                continue;
-            };
-            let tys = Types::new(self, d);
-            match tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
-                Ok(i) => inductives.push(i),
-                Err(_) => omitted.push(path),
+            // The models that name one of these go with it.
+            if unlowered.is_empty() {
+                break inductives;
             }
-        }
-        for path in omitted {
-            self.models.remove(path);
-        }
+            omitted.extend(unlowered);
+        };
         self.model_inductives.extend(inductives);
     }
 }
@@ -6651,11 +7010,14 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
 
 #[cfg(test)]
 mod model_tests {
-    use super::{finite_models, t_};
+    use super::{declarable_models, t_};
     use crate::from_typed::LogicalAdt;
+    use std::collections::BTreeSet;
 
+    /// A model is declared unless it reaches a cycle or an omitted model,
+    /// whether the omitted one is among the models or not.
     #[test]
-    fn finite_models_agree_with_reachability_for_every_three_node_graph() {
+    fn declarable_models_agree_with_reachability_for_every_three_node_graph() {
         let names = ["A.model", "B.model", "C.model"];
         for mask in 0..512 {
             let mut reaches = [[false; 3]; 3];
@@ -6682,9 +7044,28 @@ mod model_tests {
                     }
                 }
             }
-            let expected = reaches.map(|row| !(0..3).any(|j| row[j] && reaches[j][j]));
-            let actual = finite_models(&models.iter().collect::<Vec<_>>());
-            assert_eq!(actual, expected, "edges: {mask:09b}");
+            for omitted in 0..8 {
+                let gone = |j: usize| omitted & (1 << j) != 0;
+                let named = (0..3).filter(|j| gone(*j)).map(|j| names[j].to_owned());
+                let named: BTreeSet<String> = named.collect();
+                let bad = |j: usize| reaches[j][j] || gone(j);
+                let expected: Vec<bool> = (0..3)
+                    .map(|i| !bad(i) && !(0..3).any(|j| reaches[i][j] && bad(j)))
+                    .collect();
+                let listed = declarable_models(&models.iter().collect::<Vec<_>>(), &named);
+                assert_eq!(
+                    listed, expected,
+                    "edges: {mask:09b}, omitted: {omitted:03b}"
+                );
+                let kept: Vec<usize> = (0..3).filter(|j| !gone(*j)).collect();
+                let rest: Vec<_> = kept.iter().map(|&j| &models[j]).collect();
+                let expected: Vec<bool> = kept.iter().map(|&j| expected[j]).collect();
+                let actual = declarable_models(&rest, &named);
+                assert_eq!(
+                    actual, expected,
+                    "edges: {mask:09b}, removed: {omitted:03b}"
+                );
+            }
         }
     }
 }

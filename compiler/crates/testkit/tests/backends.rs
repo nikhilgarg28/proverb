@@ -3,7 +3,7 @@
 //! count, malformed IR is refused before it is indexed, and zero-sized
 //! fields take no storage.
 use proverb_erase::chapter13::{Erasure, Specialization};
-use proverb_erase::{Program, StmtId};
+use proverb_erase::{Linkage, Program, StmtId};
 use proverb_target::Target;
 use proverb_testkit::{checked, run_c, test_options};
 
@@ -71,6 +71,7 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
     let native = proverb_backend_llvm::NativeOptions {
         optimize: true,
         retain_ir: true,
+        ..Default::default()
     };
     let one = proverb_backend_llvm::emit(&ir, &options, &native).unwrap();
     options.threads = 8;
@@ -83,6 +84,174 @@ fn llvm_output_is_deterministic_and_malformed_ir_is_rejected() {
         .err()
         .unwrap();
     assert!(error.starts_with("invalid runtime IR:"), "{error}");
+}
+
+/// LLVM's text for `source` in a build of the given kind, with `kernel` kept
+/// as an export, whose arguments LLVM knows nothing about.
+fn llvm_kernel(source: &str, optimize: bool) -> String {
+    let mut ir = erase(source);
+    let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
+    kernel.unwrap().linkage = Linkage::Export("kernel".into());
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize,
+        retain_ir: true,
+        ..Default::default()
+    };
+    let out = proverb_backend_llvm::emit(&ir, &test_options(), &native).unwrap();
+    out.ir.unwrap()
+}
+
+/// The backend tells LLVM that a borrowed place is exclusive for the call.
+/// Core is what makes it so: no other argument may overlap the place.
+#[test]
+fn llvm_borrows_are_exclusive_as_core_checks() {
+    let source = |call: &str| {
+        format!(
+            "#[derive(Copy)]
+struct Six {{ a: u32, b: u32, c: u32, d: u32, e: u32, f: u32 }}
+fn set(old: Six, from: &Six, to: &mut Six) -> u32 {{ to.a = old.b; from.a }}
+pub fn kernel(n: u32) -> u32 {{
+    let p = Six {{ a: n, b: 1, c: 2, d: 3, e: 4, f: 5 }};
+    let mut q = p;
+    {call}
+}}
+pub fn main() -> u32 {{ kernel(7) }}"
+        )
+    };
+    let text = llvm_kernel(&source("set(p, &p, &mut q)"), false);
+    let set = text
+        .lines()
+        .find(|l| l.starts_with("define internal i32") && l.contains("readonly"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = set.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 3, "{set}");
+    assert!(!params[0].contains("noalias"), "{set}");
+    assert!(
+        params[1].contains("noalias readonly dereferenceable(24)"),
+        "{set}"
+    );
+    assert!(params[2].contains("noalias dereferenceable(24)"), "{set}");
+
+    for call in ["set(q, &p, &mut q)", "set(p, &q, &mut q)"] {
+        let target = Target::host();
+        let rejected = checked::with_program(&source(call), target, |_, _| ());
+        let error = format!("{:?}", rejected.unwrap_err());
+        assert!(error.contains("two places overlap"), "{call}: {error}");
+    }
+}
+
+/// A borrowed slice can be read in full, so a search may load elements after
+/// the one it stops at. LLVM 19 has no way to say so for a length that is not
+/// a constant.
+#[test]
+fn llvm_knows_a_borrowed_slice_can_be_read_in_full() {
+    let text = llvm_kernel(
+        "fn find(xs: &[u32], x: u32) -> usize {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if xs[i] == x { return i; }
+        i = i + 1;
+    }
+    xs.len()
+}
+pub fn kernel(n: u32) -> u32 {
+    let xs = [n; 9];
+    u32::truncate(find(&xs[..], 7))
+}
+pub fn main() -> u32 { kernel(7) }",
+        false,
+    );
+    let facts = text.matches("[ \"dereferenceable\"(ptr ").count();
+    let known = proverb_backend_llvm::llvm_major().unwrap() >= 23;
+    assert_eq!(facts, usize::from(known), "{text}");
+    if known {
+        let fact = text
+            .lines()
+            .position(|l| l.contains("[ \"dereferenceable\""));
+        let before = text.lines().nth(fact.unwrap() - 1).unwrap();
+        assert!(
+            before.contains("mul nuw nsw i64") && before.ends_with(", 4"),
+            "{before}"
+        );
+    }
+}
+
+/// A match arm with a proof that it cannot run costs nothing: neither the
+/// arm nor a test for it is left. LLVM cannot see here that `slot <= i`.
+#[test]
+fn llvm_leaves_no_code_for_an_impossible_arm() {
+    let text = llvm_kernel(
+        "fn encode(slot: usize) -> (r: Option<u32>)
+    gives(@(slot < 256 ==> matches!(r, Some(_))))
+{
+    if slot < 256 { Some(slot as u32) } else { None }
+}
+pub fn kernel(n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut slot = 0usize;
+    let mut total = n;
+    let mut bound: @(slot <= i) = _;
+    while i < 256 {
+        total = total.wrapping_mul(encode(slot).unwrap());
+        if total < 2147483648 { slot = slot + 1; i = i + 1; bound = _; }
+        else { i = i + 1; bound = _; }
+    }
+    total
+}
+pub fn main() -> u32 { kernel(7) }",
+        true,
+    );
+    assert!(text.contains("@kernel"), "{text}");
+    assert!(!text.contains("abort"), "{text}");
+}
+
+/// A conversion that Core proved exact says so to LLVM; one that drops bits
+/// does not.
+#[test]
+fn llvm_proved_conversions_keep_the_value() {
+    let text = llvm_kernel(
+        "fn narrow(n: i64) -> u32 {
+    if 0 <= n && n < 1000 { (n as u32) ^ u32::truncate(n as u64) } else { 0 }
+}
+pub fn kernel(n: u32) -> u32 { narrow(n as i64) }
+pub fn main() -> u32 { kernel(7) }",
+        false,
+    );
+    assert_eq!(text.matches("trunc nuw i64").count(), 1, "{text}");
+    assert!(text.contains("trunc i64"), "{text}");
+}
+
+/// The release code for `[x; N]` must not grow with `N`: compile time would
+/// grow with it.
+#[test]
+fn llvm_array_fills_have_the_same_code_size_at_every_length() {
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize: true,
+        retain_ir: true,
+        ..Default::default()
+    };
+    let lines = |fill: &str, count: u32| {
+        let mut ir = erase(&format!(
+            "pub fn kernel(n: u32) -> u32 {{
+    let xs = [{fill}; {count}];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < {count} {{ sum = sum.wrapping_add(xs[i]); i = i + 1; }}
+    sum
+}}
+pub fn main() -> u32 {{ kernel(7) }}"
+        ));
+        // LLVM keeps the body of an export, whose argument it does not know.
+        let kernel = ir.functions.iter_mut().find(|f| f.name.ends_with("kernel"));
+        kernel.unwrap().linkage = Linkage::Export("kernel".into());
+        let out = proverb_backend_llvm::emit(&ir, &test_options(), &native).unwrap();
+        let text = out.ir.unwrap();
+        assert!(text.contains("@kernel"), "{text}");
+        text.lines().count()
+    };
+    for fill in ["0u32", "1u32", "n"] {
+        assert_eq!(lines(fill, 1 << 12), lines(fill, 1 << 14), "{fill}");
+    }
 }
 
 #[test]

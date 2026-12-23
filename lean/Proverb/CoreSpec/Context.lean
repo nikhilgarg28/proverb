@@ -493,6 +493,7 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  memberBounds : Target Tm LT → Prop := fun _ => True
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
@@ -518,6 +519,9 @@ structure Decls (Tm LT : Type) where
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
   until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
   linear : CTy Tm LT → Bool := fun _ => false
+  /-- Implements `Drop` by itself: its `drop` takes the whole value, so an
+  open place of it does not end (`values.open.owned`). -/
+  dropImpl : CTy Tm LT → Bool := fun _ => false
   /-- The variants of an enum type with their payloads; `true` and `false`
   for `bool`. -/
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
@@ -1068,6 +1072,7 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  D.memberBounds f ∧
   f.types.length = typeParams.length ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
     f.indices generic σ ∧

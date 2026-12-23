@@ -1,9 +1,7 @@
 //! Packages, modules, files and the declarations in them.
 //!
-//! A package is a directory tree: each directory is a module, and the
-//! files of a directory share the module's names (`mod.module`,
-//! `mod.package`). This is built once from the parsed files and then only
-//! read, so files can be resolved against it on any number of threads.
+//! The loader supplies each module identity. Fixture paths are diagnostic
+//! names, independent of the host filesystem.
 
 use crate::names;
 use crate::resolve::Def;
@@ -115,94 +113,7 @@ impl<'de> serde::Deserialize<'de> for ItemId {
     }
 }
 
-/// Where a declaration can be used from (`mod.vis`), narrowest first.
-#[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize,
-)]
-pub enum Vis {
-    File,
-    Module,
-    Ancestor(usize),
-    Package,
-    Public,
-}
-
-impl Vis {
-    /// How it is written.
-    pub fn written(self) -> &'static str {
-        match self {
-            Vis::File => "no keyword",
-            Vis::Module => "`pub(mod)`",
-            Vis::Ancestor(_) => "`pub(in ...)`",
-            Vis::Package => "`pub(pkg)`",
-            Vis::Public => "`pub`",
-        }
-    }
-
-    /// Where it reaches.
-    pub fn reach(self) -> &'static str {
-        match self {
-            Vis::File => "its file",
-            Vis::Module => "its module",
-            Vis::Ancestor(_) => "its specified ancestor module",
-            Vis::Package => "its package",
-            Vis::Public => "every package",
-        }
-    }
-
-    /// The visibility written on a declaration or a field.
-    pub fn of(item: Node<'_>, text: &str) -> Vis {
-        match item.child(Kind::Vis) {
-            None => Vis::File,
-            Some(v) => match v.child(Kind::Ident).map(|i| i.text(text)) {
-                Some("mod") => Vis::Module,
-                Some("pkg" | "crate") => Vis::Package,
-                _ if v.child(Kind::SelfLower).is_some() => Vis::File,
-                _ => Vis::Public,
-            },
-        }
-    }
-
-    /// Resolve a modifier in an explicit crate. The path excludes the crate name.
-    pub(crate) fn in_module(modifier: Node<'_>, text: &str, path: &[String]) -> Option<Self> {
-        if modifier.child(Kind::LParen).is_none() {
-            return Some(Self::Public);
-        }
-
-        let mut names = modifier
-            .children()
-            .filter(|n| matches!(n.kind(), Kind::Ident | Kind::SelfLower))
-            .map(|n| n.text(text))
-            .peekable();
-        let base = match names.next()? {
-            "crate" => 0,
-            "self" => path.len(),
-            "super" => {
-                let mut levels = 1;
-                while names.next_if_eq(&"super").is_some() {
-                    levels += 1;
-                }
-                path.len().checked_sub(levels)?
-            }
-            _ => return None,
-        };
-        let mut depth = base;
-        for name in names {
-            if path.get(depth).is_none_or(|segment| segment != name) {
-                return None;
-            }
-            depth += 1;
-        }
-
-        Some(if depth == 0 {
-            Self::Package
-        } else if depth == path.len() {
-            Self::File
-        } else {
-            Self::Ancestor(path.len() - depth)
-        })
-    }
-}
+pub use crate::source::{Layout, PackageSource, Vis};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ItemKind {
@@ -317,20 +228,6 @@ pub struct Package {
     pub root: ModuleId,
 }
 
-/// The source of one package: its name and its files, each with a path
-/// from the package's root, `/` between directories.
-#[derive(Clone)]
-pub struct PackageSource {
-    pub name: String,
-    /// whether this is the standard library, which only the compiler
-    /// loads (`mod.std`)
-    pub standard: bool,
-    /// what to put before a file's path in a message, so that it is a
-    /// path the reader can open; empty for none
-    pub shown_under: String,
-    pub files: Vec<(String, String)>,
-}
-
 impl PackageSource {
     /// The packages of an example written as one text. A line
     /// `// file: pkg/dir/name.prvb` starts a file of the package `pkg`; a
@@ -378,6 +275,7 @@ impl PackageSource {
                 Some(i) => i,
                 None => {
                     packages.push(PackageSource {
+                        layout: Layout::Fixture(HashMap::new()),
                         name: package.to_string(),
                         standard: false,
                         shown_under: package.to_string(),
@@ -386,15 +284,24 @@ impl PackageSource {
                     packages.len() - 1
                 }
             };
+            // Virtual litmus headers explicitly name a package and module path.
+            if let Some((module, _)) = rest.rsplit_once('/') {
+                let Layout::Fixture(paths) = &mut packages[at].layout else {
+                    unreachable!()
+                };
+                paths.insert(rest.into(), module.split('/').map(String::from).collect());
+            }
             packages[at].files.push((rest.to_string(), body));
         }
         packages
     }
 
-    /// Read source with a caller-supplied package name. A manifest reader
-    /// must use this boundary; physical directory names are not identity.
-    /// The manifest encoding itself is tracked by the package-formats issue.
-    pub fn read_named(path: &std::path::Path, name: &str) -> std::io::Result<PackageSource> {
+    /// Read only the files explicitly selected by a resolver fixture.
+    pub fn read_files(
+        path: &std::path::Path,
+        name: &str,
+        names: &[&str],
+    ) -> std::io::Result<PackageSource> {
         let spelling = format!("use {name};");
         let parsed = proverb_syntax::parse(&spelling);
         let valid = parsed.diags.is_empty()
@@ -412,66 +319,41 @@ impl PackageSource {
                 "package naming metadata must provide one valid source identifier",
             ));
         }
-        let mut source = Self::read(path)?;
-        source.name = name.to_string();
-        Ok(source)
+        let files = names
+            .iter()
+            .map(|file| Ok((file.to_string(), std::fs::read_to_string(path.join(file))?)))
+            .collect::<std::io::Result<_>>()?;
+        Ok(PackageSource {
+            layout: Layout::Root,
+            name: name.into(),
+            standard: false,
+            shown_under: path.display().to_string(),
+            files,
+        })
     }
 
-    /// Read loose source for the prototype CLI and legacy test fixtures.
-    /// A directory is a package named after it,
-    /// with every `.prvb` file beneath it; a file is a package of one
-    /// module with that one file, named after the file.
-    ///
-    /// This compatibility entry does not implement normal package builds.
-    /// Those require explicit manifest metadata and `read_named`; the exact
-    /// manifest schema is still an owner decision in package-management PR #36.
-    pub fn read(path: &std::path::Path) -> std::io::Result<PackageSource> {
-        let stem = |p: &std::path::Path| {
-            p.file_stem().map_or_else(
-                || "package".to_string(),
-                |s| s.to_string_lossy().to_string(),
-            )
-        };
-        if path.is_file() {
-            let name = path
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-            let dir = path
-                .parent()
-                .map_or_else(String::new, |d| d.to_string_lossy().to_string());
-            return Ok(PackageSource {
-                name: stem(path),
-                standard: false,
-                shown_under: dir,
-                files: vec![(name, std::fs::read_to_string(path)?)],
-            });
-        }
-        let mut files = Vec::new();
-        fn visit(
-            dir: &std::path::Path,
-            prefix: &str,
-            files: &mut Vec<(String, String)>,
-        ) -> std::io::Result<()> {
-            let mut entries: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<_, _>>()?;
-            entries.sort_by_key(|e| e.file_name());
-            for entry in entries {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-                if path.is_dir() {
-                    visit(&path, &format!("{prefix}{name}/"), files)?;
-                } else if path.extension().is_some_and(|e| e == "prvb") {
-                    files.push((format!("{prefix}{name}"), std::fs::read_to_string(&path)?));
-                }
-            }
-            Ok(())
-        }
-        visit(path, "", &mut files)?;
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    /// One raw compiler test or benchmark input, with no sibling discovery.
+    pub fn read_file(path: &std::path::Path) -> std::io::Result<PackageSource> {
+        let file = path
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("expected a file"))?;
         Ok(PackageSource {
-            name: stem(&canonical),
+            layout: Layout::Root,
+            name: path
+                .file_stem()
+                .unwrap_or(file)
+                .to_string_lossy()
+                .into_owned(),
             standard: false,
-            shown_under: path.to_string_lossy().trim_end_matches('/').to_string(),
-            files,
+            shown_under: path
+                .parent()
+                .unwrap_or(std::path::Path::new(""))
+                .display()
+                .to_string(),
+            files: vec![(
+                file.to_string_lossy().into_owned(),
+                std::fs::read_to_string(path)?,
+            )],
         })
     }
 }
@@ -727,7 +609,19 @@ impl World {
     /// Build the world from parsed files. `parsed` has one entry per file,
     /// in the order of the sources.
     pub fn new(sources: Vec<PackageSource>, parsed: Vec<Parsed>) -> World {
-        Self::with_organizations(sources, parsed, Vec::new())
+        let modules = sources
+            .iter()
+            .flat_map(|source| {
+                let mut inputs = vec![None; source.files.len()];
+                if let Layout::Embedded(input) = &source.layout {
+                    for (slot, module) in inputs.iter_mut().zip(&input.modules) {
+                        *slot = Some(module.clone());
+                    }
+                }
+                inputs
+            })
+            .collect();
+        Self::with_organizations(sources, parsed, modules)
     }
 
     pub(crate) fn with_organizations(
@@ -767,7 +661,28 @@ impl World {
             });
             let under = source.shown_under;
             let first = world.files.len() as u32;
-            for (path, text) in source.files {
+            for (path, mut text) in source.files {
+                let mut syntax = parsed.pop().expect("one parse per file");
+                // The library prefix is frozen before client expansion.
+                if source.standard {
+                    use proverb_syntax::{Kind as K, expansion};
+                    while syntax.tree.all().any(|n| n.kind() == K::ClosureType) {
+                        let edits = syntax
+                            .tree
+                            .all()
+                            .filter(|n| n.kind() == K::FnItem && n.child(K::Logic).is_none())
+                            .filter_map(|n| {
+                                expansion::closure_parameter(&syntax.tree, n, &text, |a, b| {
+                                    a.text(&text) == b.text(&text)
+                                })
+                            })
+                            .collect();
+                        if !expansion::expand_expressions(&mut syntax, &mut text, edits, |_, _| {})
+                        {
+                            break;
+                        }
+                    }
+                }
                 let module = if let Some(Some(input)) = organization.next() {
                     let module =
                         world.module_at(package, input.logical_path.iter().map(String::as_str));
@@ -800,11 +715,12 @@ impl World {
                     }
                     module
                 } else {
-                    let dirs = path
-                        .rsplit_once('/')
-                        .into_iter()
-                        .flat_map(|(parent, _)| parent.split('/'));
-                    world.module_at(package, dirs)
+                    match &source.layout {
+                        Layout::Fixture(paths) if paths.contains_key(&path) => {
+                            world.module_at(package, paths[&path].iter().map(String::as_str))
+                        }
+                        _ => root,
+                    }
                 };
                 let id = FileId(world.files.len() as u32);
                 world.modules[module.0 as usize].files.push(id);
@@ -817,7 +733,7 @@ impl World {
                     module,
                     path: shown,
                     text,
-                    parsed: parsed.pop().expect("one parse per file"),
+                    parsed: syntax,
                     expansion: None,
                     expanded_derives: Box::default(),
                 });

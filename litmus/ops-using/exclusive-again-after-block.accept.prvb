@@ -1,0 +1,17 @@
+//~ question: May a stored exclusive loan be entered again once its block has ended?
+//~ spec: ops.using.exclusive
+//~ rfc: 0087
+
+use std::lifetime::LendMut;
+
+fn twice(x: &mut u32) {
+    let v = &mut x.lend_mut();
+    using v as mut a {
+        a.deref_mut() = 1u32;
+    }
+    using v as mut b {
+        b.deref_mut() = 2u32;
+    }
+}
+
+fn main() {}

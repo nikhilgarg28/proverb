@@ -62,6 +62,7 @@ pub(crate) struct P<'a> {
     /// `by` gave (`ops.by.where`)
     pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
+    pub(crate) direct_captures: bool,
     /// whether the path type about to be read is the trait of a bound,
     /// whose type arguments may fix its associated types (`N = U`)
     pub(crate) bound_args: bool,
@@ -158,6 +159,7 @@ impl<'a> P<'a> {
             no_cast: false,
             outer_by: false,
             explicit_modules: false,
+            direct_captures: false,
             bound_args: false,
             link: false,
             had_let: false,
@@ -341,6 +343,15 @@ impl<'a> P<'a> {
             self.diags.push(d);
         }
         self.last_error = self.pos;
+    }
+
+    /// [`Self::report`] about the token at `at`, which has been passed: an
+    /// error reported since, further on, does not hide this one.
+    pub(crate) fn report_at(&mut self, at: usize, d: impl FnOnce(&Self) -> Diagnostic) {
+        let here = std::mem::replace(&mut self.pos, at);
+        self.report(d);
+        self.pos = here;
+        self.last_error = here;
     }
 
     /// Pass over tokens, silently, until `stop` holds outside any bracket

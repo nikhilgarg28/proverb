@@ -57,6 +57,7 @@ pub struct AssociatedDefinition {
     pub value: Ty,
 }
 pub struct TraitDecl {
+    pub fungible: bool,
     pub name: String,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<String>,
@@ -77,6 +78,9 @@ pub struct StructDecl {
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub linear: bool,
+    /// Implements `Drop`: `Discard` whatever its fields are
+    /// (`values.drop.discharges`).
+    pub drops: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,

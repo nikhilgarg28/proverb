@@ -1,0 +1,12 @@
+{
+  "question": "May map store [k]?",
+  "spec": [
+    "std.iter.callback"
+  ],
+  "rfc": "0093",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::iter::Iterator;\nfn test(k: u32) -> Option<u32> { (0u32..3u32).map([k] |x| x.wrapping_add(k)).checked_sum() }\n"
+  }
+}

@@ -1,0 +1,79 @@
+use std::cmp::{Ord, Ordering};
+use std::iter::{Flatten, Iter, once};
+
+fn greatest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: Ord needs(&I::Needs) {
+    it.max()
+}
+
+#[test]
+fn ordered_items() needs(Abort) {
+    assert(greatest(1u32..5u32) == Some(4u32));
+    assert(greatest(3u32..3u32).is_none());
+    assert((1u32..4u32).min() == Some(1u32));
+    assert((1u32..4u32).is_sorted());
+    assert((1u32..4u32).eq(1u32..4u32));
+    assert((1u32..4u32).ne(1u32..5u32));
+    assert((1u32..4u32).lt(1u32..5u32));
+    assert((1u32..4u32).le(1u32..4u32));
+    assert((2u32..4u32).gt(1u32..5u32));
+    assert((2u32..4u32).ge(2u32..4u32));
+    match (1u32..4u32).cmp(1u32..5u32) {
+        Ordering::Less => {},
+        _ => assert(false),
+    }
+    match (2u32..4u32).partial_cmp(1u32..4u32) {
+        Some(Ordering::Greater) => {},
+        _ => assert(false),
+    }
+}
+
+#[test]
+fn item_callbacks() needs(Abort) {
+    assert((1u32..5u32).min_by(|a, b| a > b) == Some(4u32));
+    assert((1u32..5u32).max_by(|a, b| a > b) == Some(1u32));
+    assert((1u32..5u32).min_by_key(|v| 5u32.wrapping_sub(v)) == Some(4u32));
+    assert((1u32..5u32).max_by_key(|v| 5u32.wrapping_sub(v)) == Some(1u32));
+    assert((1u32..5u32).is_sorted_by(|x, y| x <= y));
+    assert(!(1u32..5u32).is_sorted_by_key(|v| 5u32.wrapping_sub(v)));
+    assert((1u32..5u32).inspect(|_| {}).count() == 4);
+    let mut p = (1u32..4u32).peekable();
+    assert(p.peek() == Some(1u32));
+    assert(p.next() == Some(1u32));
+}
+
+fn nested<I: Iterator>(it: I) -> Iter<
+    Flatten<I, I::Item, <I::Item as Iterator>::Item>,
+    <I::Item as Iterator>::Item,
+>
+where I::Item: Iterator
+{
+    it.flatten()
+}
+
+fn nested_count<I: Iterator>(it: I) -> usize
+where I::Item: Iterator
+    needs(&I::Needs, &<I::Item as Iterator>::Needs, &Abort)
+{
+    it.flatten().count()
+}
+
+#[test]
+fn source_capabilities() needs(Abort) {
+    assert((1u32..5u32).rev().take(2).sum() == 7u32);
+    assert((1u32..4u32).cycle().take(5).sum() == 9u32);
+    let mut it = 1usize..7usize;
+    assert(it.rposition(|v| v == 5) == Some(4));
+    assert(it.next() == Some(1usize));
+    assert(nested(once(2u32..5u32)).count() == 3);
+    assert(nested_count(once(2u32..5u32)) == 3);
+    let offset = 1u32;
+    using offset.lend() as r {
+        let inner = (2u32..5u32).map([r] |x| x.wrapping_add(r.get()));
+        assert(nested_count(once(inner)) == 3);
+    }
+    {
+        let other = &mut it.by_ref();
+        assert(other.next() == Some(2usize));
+    }
+    assert(it.next() == Some(3usize));
+}

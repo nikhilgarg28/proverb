@@ -6,11 +6,13 @@ use workspace::Workspace;
 fn diagnose(source: &str) -> Option<String> {
     let w = Workspace::new();
     w.write("main.prvb", source);
-    let out = w.run(&["check", "--loose", "--pointer-width", "64", "main.prvb"]);
+    let out = w.run(&["check", "--pointer-width", "64", "main.prvb"]);
     if out.status.success() {
         return None;
     }
-    let message = String::from_utf8(out.stderr).unwrap();
+    let message = String::from_utf8(out.stderr)
+        .unwrap()
+        .replace(&format!("{}/", w.0.display()), "");
     assert!(message.starts_with("error[P0312]"), "{source}\n{message}");
     assert!(!message.contains("compiler"), "{message}");
     Some(message)

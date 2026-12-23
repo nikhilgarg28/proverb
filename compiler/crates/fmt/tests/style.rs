@@ -1,4 +1,4 @@
-use proverb_fmt::{SourceKind, format_source};
+use proverb_fmt::{FormatError, SourceKind, format_source};
 
 fn golden(input: &str, expected: &str) {
     let format = |s: &str| format_source(s, SourceKind::Module).unwrap();
@@ -79,6 +79,26 @@ fn f() {
 ");
 }
 
+/// `try` breaks as any block, and an empty one closes on its line.
+#[test]
+fn try_blocks() {
+    golden(
+        "fn f(a:Option<u32>)->Option<u32>{let r:Option<u32>=try{let x#(h)=a  ?;x};let s:Option<()>=try{};r?;try{1u32}}",
+        r"fn f(a: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try {
+        let x # (h) = a?;
+        x
+    };
+    let s: Option<()> = try {};
+    r?;
+    try {
+        1u32
+    }
+}
+",
+    );
+}
+
 /// A rewrite that fits stays on one line; one that does not breaks before
 /// `=>` and before the `by` of its proof (`logic.rewrite.by`).
 #[test]
@@ -96,6 +116,22 @@ fn rewrite_proof_after_by() {
 }
 ",
     );
+}
+
+/// The formatter does not touch a rewrite still written with `using`, and
+/// says so first, whether or not a proof follows it.
+#[test]
+fn rewrite_proof_after_using_is_reported() {
+    for proof in ["h", ""] {
+        let input = format!("fn f(){{rewrite a=>b using {proof};}}");
+        let Err(FormatError::Syntax(diags)) = format_source(&input, SourceKind::Module) else {
+            panic!("formatted {input}");
+        };
+        assert_eq!(
+            diags[0].message, "a rewrite takes its proof after `by`",
+            "{input}"
+        );
+    }
 }
 
 #[test]
@@ -266,6 +302,18 @@ fn signature_reserves_the_return_type() {
         item: ModelOf<Option<Self::Item>>,
         after: ModelOf<Self>,
     ) -> Prop;
+}
+",
+    );
+}
+
+#[test]
+fn capture_headers_and_parenthesized_array_pipe_expressions() {
+    golden(
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;}",
+        "fn test() {
+    let a = [x] |y| z;
+    let b = ([x]) | y | z;
 }
 ",
     );

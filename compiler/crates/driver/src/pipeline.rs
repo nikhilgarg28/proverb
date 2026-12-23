@@ -1,3 +1,4 @@
+mod callbacks;
 use crate::{build_options::Options, timings::Timings};
 use proverb_syntax::{Code, Diagnostic, Source, Span};
 use std::path::{Path, PathBuf};
@@ -343,7 +344,7 @@ fn read_manifest_sources(
     let mut organization = Vec::new();
     let mut parsed = Vec::new();
     let mut sources = Vec::new();
-    let mut report_wrappers = Vec::new();
+    let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
     protected.extend(inputs.iter().cloned());
     let mut parse_reused = 0;
@@ -432,6 +433,16 @@ fn add_manifest_std(
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
+    prepend_libraries(standard, sources, parsed, organization);
+    Ok(())
+}
+
+fn prepend_libraries(
+    standard: proverb_resolve::organization::OrganizedCrate,
+    sources: &mut Vec<proverb_resolve::PackageSource>,
+    parsed: &mut Vec<proverb_syntax::Parsed>,
+    organization: &mut Vec<Option<proverb_resolve::organization::ModuleInput>>,
+) {
     organization.splice(0..0, standard.modules.into_iter().map(Some));
     parsed.splice(0..0, standard.parsed);
     sources.insert(0, standard.source);
@@ -440,7 +451,57 @@ fn add_manifest_std(
     organization.splice(0..0, foundation.modules.into_iter().map(Some));
     parsed.splice(0..0, foundation.parsed);
     sources.insert(0, foundation.source);
-    Ok(())
+}
+
+/// Inspect a replacement library without a client crate.
+pub(crate) fn standard_only(
+    options: &Options,
+) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+    load_standard(options, &mut Default::default())
+}
+
+fn load_standard(
+    options: &Options,
+    wrappers: &mut crate::testing::ReportWrappers,
+) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+    if !options.default_source_path || options.standard.is_none() {
+        return Err(Failure::new(
+            1,
+            "missing package",
+            "select a package or single .prvb file",
+        ));
+    }
+    let (mut sources, mut parsed, mut modules) = (Vec::new(), Vec::new(), Vec::new());
+    let directory = options.standard.as_ref().unwrap();
+    let mut library =
+        proverb_resolve::configured_standard_at(directory, options.target, options.test_build)
+            .map_err(|e| Failure::io(directory, e))?;
+    if options.test_build {
+        *wrappers = crate::testing::add_report_wrappers(&mut library)?;
+        // The process harness has no Proverb files. Keep std in its normal
+        // library role for declaration admission and Core elaboration.
+        sources.push(proverb_resolve::PackageSource {
+            layout: Default::default(),
+            name: "proverb_test_harness".into(),
+            standard: false,
+            shown_under: String::new(),
+            files: Vec::new(),
+        });
+    }
+    prepend_libraries(library, &mut sources, &mut parsed, &mut modules);
+    let inputs = sources
+        .iter()
+        .filter(|p| p.name == "std")
+        .flat_map(|p| {
+            p.files
+                .iter()
+                .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
+        })
+        .collect();
+    Ok((
+        proverb_resolve::resolve_organized(sources, parsed, modules, Vec::new(), options.threads),
+        inputs,
+    ))
 }
 
 /// The shipped library's prefix for packages with manifests, unless
@@ -464,8 +525,22 @@ fn resolve_manifest_sources(
     mut parsed: Vec<proverb_syntax::Parsed>,
     mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
     edges: Vec<proverb_resolve::CrateEdges>,
+    wrappers: &mut [Vec<crate::testing::ReportWrapper>],
 ) -> Result<proverb_resolve::Resolved> {
-    Ok(match prefix {
+    let requires_expansion = |parsed: &[proverb_syntax::Parsed]| {
+        use proverb_syntax::Kind as K;
+        parsed.iter().any(|p| {
+            p.tree
+                .all()
+                .any(|n| matches!(n.kind(), K::ClosureExpr | K::ClosureType))
+        })
+    };
+    let clients = parsed.len();
+    let packages = sources.len();
+    if prefix.is_none() {
+        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+    }
+    let resolve = |sources, parsed, organization, edges| match prefix {
         Some(prefix) => proverb_resolve::resolve_organized_beside(
             &prefix.resolved,
             sources,
@@ -474,17 +549,61 @@ fn resolve_manifest_sources(
             edges,
             options.threads,
         ),
-        None => {
-            add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
-            proverb_resolve::resolve_organized(
-                sources,
-                parsed,
-                organization,
-                edges,
-                options.threads,
-            )
+        None => proverb_resolve::resolve_organized(
+            sources,
+            parsed,
+            organization,
+            edges,
+            options.threads,
+        ),
+    };
+    // Infer contextual callback signatures from ordinary calls. This pass
+    // never admits code. Resolve and check the expanded package as usual.
+    // An earlier callback may determine the input of a later one through
+    // an associated output. Bindings and closure-typed parameters acquire
+    // their call signatures before the literals become concrete records.
+    let first = parsed.len() - clients;
+    let first_package = sources.len() - packages;
+    while requires_expansion(&parsed[first..]) {
+        let mut provisional = resolve(
+            sources.clone(),
+            parsed.clone(),
+            organization.clone(),
+            edges.clone(),
+        );
+        if provisional.errors() != 0 {
+            break;
         }
-    })
+        let checked = match prefix {
+            Some(prefix) => proverb_types::check_beside_prefix(
+                &prefix.types,
+                &provisional,
+                options.threads,
+                true,
+                options.target,
+            ),
+            None => {
+                proverb_types::check_for_target(&provisional, options.threads, true, options.target)
+            }
+        };
+
+        let start = provisional.world.files.len() - clients;
+        let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, start);
+        if provisional.errors() != 0 {
+            return Ok(provisional);
+        }
+        if !callbacks::lower(
+            &provisional,
+            &checked,
+            &mut sources[first_package..],
+            &mut parsed[first..],
+            wrappers,
+            immediate,
+        ) {
+            break;
+        }
+    }
+    Ok(resolve(sources, parsed, organization, edges))
 }
 
 pub fn resolve_manifest(
@@ -507,6 +626,7 @@ pub fn resolve_manifest(
         parsed,
         organization,
         graph.edges,
+        &mut [],
     )
 }
 
@@ -560,7 +680,7 @@ pub fn load_in(
             },
         });
     }
-    let mut report_wrappers = Vec::new();
+    let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut cache = None;
     let mut frontend_key = None;
     // the shipped library resolved and its signatures, once per process,
@@ -603,59 +723,14 @@ pub fn load_in(
                 parsed,
                 organization,
                 graph.edges,
+                &mut report_wrappers.files,
             )
         })?;
         (resolved, inputs)
     } else {
-        let sources = timings.measure("read-input", || -> Result<_> {
-            let mut sources = Vec::new();
-            let mut read = |path: &Path| -> Result<proverb_resolve::PackageSource> {
-                let p =
-                    proverb_resolve::PackageSource::read(path).map_err(|e| Failure::io(path, e))?;
-                protected.extend(
-                    p.files
-                        .iter()
-                        .map(|(f, _)| PathBuf::from(&p.shown_under).join(f)),
-                );
-                Ok(p)
-            };
-            for path in &options.paths {
-                sources.push(read(path)?);
-            }
-            if let Some(path) = &options.standard {
-                let mut standard = read(path)?;
-                standard.name = "std".into();
-                standard.standard = true;
-                sources.push(standard);
-                return Ok(proverb_resolve::with_std_for_target(
-                    sources,
-                    options.target,
-                ));
-            }
-            Ok(sources)
-        })?;
-        if options.standard.is_none() {
-            prefix =
-                Some(timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)));
-        }
-        let inputs = sources
-            .iter()
-            .filter(|p| !p.standard || (options.standard.is_some() && p.name == "std"))
-            .flat_map(|p| {
-                p.files
-                    .iter()
-                    .map(|(f, _)| PathBuf::from(&p.shown_under).join(f))
-            })
-            .collect();
-        let parsed = timings.measure("parse", || {
-            proverb_resolve::parse_all(&sources, options.threads)
-        });
-        let resolved = timings.measure("resolve", || match &prefix {
-            Some(prefix) => {
-                proverb_resolve::resolve_beside(&prefix.resolved, sources, parsed, options.threads)
-            }
-            None => proverb_resolve::resolve_parsed(sources, parsed, options.threads),
-        });
+        let (resolved, inputs) =
+            timings.measure("resolve", || load_standard(options, &mut report_wrappers))?;
+        protected.extend(inputs.iter().cloned());
         (resolved, inputs)
     };
     for (i, f) in resolved.files.iter().enumerate() {

@@ -4,8 +4,9 @@ This describes the implementation in `proverb-syntax`. The specification
 and accepted design records define the language. A clean parse alone does
 not imply that a program resolves, type checks or verifies.
 
-`parse_module` reads a manifest crate with explicit modules. `parse` reads
-loose source. Unless marked otherwise the productions apply to both.
+The CLI uses `parse_direct_captures` for scripts and package sources.
+Historical syntax tests also exercise `parse_module` and `parse`.
+The loose grammar below documents those fixture inputs only.
 The [checked examples](#checked-examples) also serve as formatter tests.
 
 Notation: `a?` is optional, `a*` zero or more, `a+` one or more, `a | b`
@@ -24,8 +25,8 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   `_`. `_` alone is not a name.
 - Keywords: `as break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted type unfold union use using
-  where while`.
+  rewrite self Self static struct trait true trusted try type unfold union use
+  using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
   `import`, `interface`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
@@ -167,7 +168,7 @@ rewrite's, even when the right side ends in a `prove!`, a quantifier or a
 closure; a proof with a `by` of its own is parenthesized.
 
 An expression that ends with its own block (`if`, `match`, `while`,
-`loop`, `for`, `using .. { }`, a block) needs no `;` as a statement.
+`loop`, `for`, `using .. { }`, `try`, a block) needs no `;` as a statement.
 
 ## Expressions
 
@@ -195,7 +196,7 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | `move`? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
+            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)? expr     -- a closure
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
             | postfix
@@ -221,11 +222,13 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `loop` gives? block
             | `for` pattern bindings? `in` expr gives? block (`else` block)?
             | `using` (`<` alternative `>`)? expr (`as` alternative)? block
+            | `try` block                    -- where the `?`s in it go
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
+captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
@@ -305,12 +308,14 @@ The formatter test parses every example in its indicated mode and checks
 the exact layout. Together they exercise every kind in a clean syntax tree.
 Run `cargo test -p proverb-fmt --test grammar` from `compiler/`.
 
-### Loose imports and visibility
+### Historical fixtures with loose imports and visibility
 
 ```proverb-loose
 use data::{Key as Id, Value};
 
-pub(pkg) fn lookup() {}
+pub(pkg) fn lookup() {
+    let f = move |x: u32| x + 1;
+}
 ```
 
 ### Scripts
@@ -334,6 +339,10 @@ mod data;
 
 pub(crate) mod store {
     pub use crate::data::{self, Key as Id, values::*};
+}
+
+fn capture(n: u32) {
+    apply([n] |x| x.wrapping_add(n));
 }
 
 spec mod api {
@@ -453,6 +462,10 @@ fn walk(xs: Items) {
     loop gives(@(true)) {
         break # (proof);
     }
+    let sum: Option<u32> = try {
+        let x # known = first(xs)?;
+        x + second(xs)?
+    };
     if ok: (h: valid(x)) && ready {
         return x;
     } else {
@@ -486,7 +499,7 @@ fn values() {
     let a = [1, 2, 3];
     let b = [0; 4];
     let p = Point { x: a[0], y: 2 };
-    let f = move |x: u32| x + 1;
+    let f = |x: u32| x + 1;
     let c = (f(p.x)?, -3.5, 'a');
     let d = <T as Read>::read(&p);
     let r = 0..n;

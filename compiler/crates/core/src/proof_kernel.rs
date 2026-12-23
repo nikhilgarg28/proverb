@@ -275,6 +275,12 @@ struct Kernel {
     contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
     inferred: HashMap<(ContextId, Id, bool), Id>,
     normalized: HashMap<(ContextId, Id), Id>,
+    /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
+    /// order asked; an error is not kept. Comparing two applications asks
+    /// about their arguments several times over (before unfolding, after,
+    /// and along the spine), so without this the work doubles or worse with
+    /// each level of nesting.
+    compared: HashMap<(ContextId, Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
@@ -330,6 +336,7 @@ impl Kernel {
         self.normalized.retain(|(_, t), u| ok(t) && ok(u));
         self.comparison_normalized
             .retain(|(_, t), u| ok(t) && ok(u));
+        self.compared.retain(|(_, a, b, _), _| ok(a) && ok(b));
         self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
         self.substituted
             .retain(|(t, v, _), u| ok(t) && ok(v) && ok(u));
@@ -1125,6 +1132,33 @@ impl Kernel {
                 };
                 return Ok(Some(self.mk_nat(v)));
             }
+            // Subtraction recurses on its second argument. For an open
+            // suffix t + n, expose the n predecessors as one subtraction
+            // by a numeral. This is the defining reduction on both sides:
+            // a - (t + n) and (a - t) - n both reduce to pred^n (a - t).
+            if name == "Nat.sub" && !matches!(self.node(b), Node::Nat(_)) {
+                let (base, offset) = self.offset(b);
+                if offset > BigUint::one() {
+                    let inner = self.apps(head, &[args[0], base]);
+                    return Ok(Some(self.sub_numeral(inner, offset)));
+                }
+            }
+            // Nat.sub (succ a) (succ b) reduces to Nat.sub a b.
+            // Cancel a numeral suffix in one step. Otherwise subtracting
+            // a machine-width bound from an open sum can create one
+            // pending Nat.pred per unit before reaching the open base.
+            if name == "Nat.sub"
+                && let Node::Nat(n) = self.node(b)
+            {
+                let (base, offset) = self.offset(a);
+                if !offset.is_zero() {
+                    return Ok(Some(if offset >= *n {
+                        self.add_numeral(base, offset - &*n)
+                    } else {
+                        self.sub_numeral(base, &*n - offset)
+                    }));
+                }
+            }
             if let Some(Some(pred)) = self.natural_constructor(context, b)? {
                 let recursive = self.apps(head, &[args[0], pred]);
                 let value = if name == "Nat.add" {
@@ -1453,6 +1487,15 @@ impl Kernel {
         if a == b {
             return Ok(true);
         }
+        let key = (context.id(), a, b, self.preserve_definitions);
+        if let Some(&same) = self.compared.get(&key) {
+            return Ok(same);
+        }
+        let same = self.equal_uncached(context, a, b)?;
+        self.compared.insert(key, same);
+        Ok(same)
+    }
+    fn equal_uncached(&mut self, context: &mut Context, a: Id, b: Id) -> Result<bool> {
         // `t + j` and `u + k`, as numerals of `Nat.succ` over `t` and `u`,
         // are equal exactly when their difference over the smaller offset
         // is: compared so, not one unit at a time.
@@ -1927,6 +1970,34 @@ impl CheckedLogicEnv {
         }
     }
 
+    /// Whether this environment was made in `st` or a store it extends,
+    /// after exactly these inductive types and reserved names. A checker
+    /// can then start from its definitions ([`Self::revise`]).
+    pub(crate) fn declared_after<'a>(
+        &self,
+        st: &Store,
+        inductives: impl Iterator<Item = &'a Inductive>,
+        reserved: impl Iterator<Item = &'a String>,
+    ) -> bool {
+        let made_in = self.kernel.lineage.iter().map(|l| l.serial);
+        let here = st.lineage();
+        here.iter()
+            .map(|l| l.serial)
+            .take(self.kernel.lineage.len())
+            .eq(made_in)
+            && self.inductives.iter().eq(inductives)
+            && self.reserved.iter().eq(reserved)
+    }
+
+    /// How many leading definitions include every one that was taken as
+    /// checked ([`Self::admit_checked`]), not checked here.
+    pub(crate) fn assumed(&self) -> usize {
+        self.definitions
+            .iter()
+            .rposition(|d| self.kernel.checked_defs.contains_key(&d.name))
+            .map_or(0, |last| last + 1)
+    }
+
     /// Recheck the suffix in declaration order. The caller has established
     /// the exact prefix and store lineage. Through opaque value edits the
     /// visible prefix remains equal, so an unchanged row keeps its checked
@@ -2015,6 +2086,7 @@ impl CheckedLogicEnv {
             kernel.inferred = k.inferred.clone();
             kernel.normalized = k.normalized.clone();
             kernel.comparison_normalized = k.comparison_normalized.clone();
+            kernel.compared = k.compared.clone();
             kernel.shifted = k.shifted.clone();
             kernel.substituted = k.substituted.clone();
             kernel.next_context = k.next_context;
@@ -2083,8 +2155,7 @@ impl CheckedLogicEnv {
         Ok(self.kernel.output(sort) == Term::Sort { level: 0 })
     }
     /// Infer a closed term's type while checking every subterm. Elaborators
-    /// may use this to construct candidates; later core admission remains
-    /// independent of any judgement retained by the elaborator.
+    /// may use this to construct candidates.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
         self.own();
         let input = self.kernel.input(&term)?;
@@ -2858,6 +2929,36 @@ mod quotient_tests {
         assert!(k.equal(&mut context, one, other).unwrap());
     }
 
+    #[test]
+    fn subtracting_a_wide_offset_from_an_open_sum_stays_shallow() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let width = BigUint::one() << 64usize;
+        let sum = k.add_numeral(x, width.clone());
+        // In the other direction, a - (x + 2^64) stays stuck on
+        // x, with the outer predecessors represented compactly.
+        let sub = k.constant("Nat.sub");
+        let open = k.apps(sub, &[sum, sum]);
+        let inner = k.apps(sub, &[sum, x]);
+        let compact = k.sub_numeral(inner, width.clone());
+        assert!(k.equal(&mut context, open, compact).unwrap());
+        assert!(!k.equal(&mut context, open, x).unwrap());
+        for delta in [0u32, 1, 7] {
+            let less = k.sub_numeral(sum, &width - delta);
+            let expected = k.add_numeral(x, delta.into());
+            assert!(k.equal(&mut context, less, expected).unwrap());
+            let more = k.sub_numeral(sum, &width + delta);
+            let expected = k.sub_numeral(x, delta.into());
+            assert!(k.equal(&mut context, more, expected).unwrap());
+            if delta != 0 {
+                assert!(!k.equal(&mut context, more, less).unwrap());
+            }
+        }
+    }
+
     /// A bit operation of an open value and a wide mask, compared with a
     /// different term, stays within an ordinary thread's stack.
     #[test]
@@ -3052,6 +3153,61 @@ mod let_tests {
             let lhs = k.app(f, n);
             let rhs = k.app(g, n);
             assert_eq!(k.equal(&mut context, lhs, rhs).unwrap(), expected);
+        }
+    }
+
+    /// `x_n` and `y_n`, with `t_(i+1) = t_i + t_i` over two variables, share
+    /// their halves: each pair of them is compared once, not once for each
+    /// of the paths to it, of which there are more than `2^n`.
+    #[test]
+    fn comparing_shared_terms_asks_each_question_once() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let add = k.constant("Nat.add");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let mut x = k.intern(Node::Bound(1));
+        let mut y = k.intern(Node::Bound(0));
+        for _ in 0..60 {
+            x = k.apps(add, &[x, x]);
+            y = k.apps(add, &[y, y]);
+        }
+        assert!(!k.equal(&mut context, x, y).unwrap());
+    }
+
+    /// An answer kept for one context is not given in another, where a
+    /// variable stands for something else, nor when definitions are kept
+    /// folded.
+    #[test]
+    fn a_kept_comparison_is_of_its_context_and_mode() {
+        let mut k = Kernel::default();
+        k.admit(&Definition {
+            name: "five".into(),
+            r#type: c("Nat"),
+            value: Term::Nat { value: "5".into() },
+            opaque_body: false,
+        })
+        .unwrap();
+        let nat = k.constant("Nat");
+        let x = k.intern(Node::Bound(0));
+        let [four, five] = [4u32, 5].map(|n| k.mk_nat(n.into()));
+        for (value, expected) in [
+            (None, false),
+            (Some(five), true),
+            (Some(four), false),
+            (None, false),
+            (Some(five), true),
+        ] {
+            let mut context = Context::default();
+            k.bind_entry(&mut context, nat, value);
+            assert_eq!(k.equal(&mut context, x, five).unwrap(), expected);
+        }
+        let named = k.constant("five");
+        for (folded, expected) in [(false, true), (true, false), (false, true)] {
+            k.preserve_definitions = folded;
+            let same = k.equal(&mut Context::default(), named, five).unwrap();
+            assert_eq!(same, expected);
         }
     }
 

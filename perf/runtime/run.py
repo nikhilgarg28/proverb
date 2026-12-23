@@ -66,6 +66,16 @@ def prepare_reference():
         assert ack(3, n) == reference("ackermann", n)
 
 
+def load_llvm():
+    """The LLVM library that `proverb` loads in this environment."""
+    if path := os.environ.get("PROVERB_LLVM_LIBRARY"):
+        return ctypes.CDLL(path)
+    try:
+        return ctypes.CDLL("libLLVM-23.so")
+    except OSError:
+        return ctypes.CDLL("libLLVM-19.so")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--proverb", type=Path, required=True)
@@ -113,7 +123,7 @@ def main():
         parser.error("CPU is outside this process's allowed affinity")
     cc = os.environ.get("CC", "cc")
     rustc = os.environ.get("RUSTC", "rustc")
-    llvm=ctypes.CDLL(os.environ.get("PROVERB_LLVM_LIBRARY","libLLVM-19.so"))
+    llvm=load_llvm()
     llvm.LLVMGetVersion.argtypes=[ctypes.POINTER(ctypes.c_uint)]*3
     llvm.LLVMGetVersion.restype=None
     version=[ctypes.c_uint() for _ in range(3)]
@@ -150,7 +160,7 @@ def main():
     # that work to setup, independently of the first kernel and its limit.
     setup = BUILD / "prepare_std.prvb"
     setup.write_text("fn main() -> u32 { 42 }\n")
-    build([proverb, "check", "--loose", setup], "prepare-std", timeout=900)
+    build([proverb, "check", setup], "prepare-std", timeout=900)
 
     harness = BUILD / "harness.o"
     build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")

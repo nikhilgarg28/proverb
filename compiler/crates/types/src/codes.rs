@@ -33,10 +33,15 @@ pub const USING_KEY_ESCAPE: Code = Code(234);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
+/// a contract entry named that the called function does not have, or named
+/// twice (`fn.contract.explicit`)
+pub const NO_ENTRY: Code = Code(224);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -90,9 +95,14 @@ pub const TUPLE_NAMES_CHANGEABLE: Code = Code(268);
 /// RFC 0081 `types.tuple.dependent`: `_` where inference does not make the
 /// type a proof (nothing is inferred at a join)
 pub const HOLE_NOT_PROOF: Code = Code(270);
+/// RFC 0088 `logic.call.infer`: a logic call's parameter that nothing
+/// determines, in a logic body
+pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// A try block whose carrier type nothing says (`ops.try.target`).
+pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -134,8 +144,10 @@ pub const ALL: &[Code] = &[
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
+    NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    DIRECT_SCOPE_CALL,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
@@ -166,5 +178,7 @@ pub const ALL: &[Code] = &[
     LOGIC_REFERENCE,
     TUPLE_NAMES_CHANGEABLE,
     HOLE_NOT_PROOF,
+    UNDETERMINED_PARAMETER,
     DROP_HEAD,
+    TRY_CARRIER,
 ];

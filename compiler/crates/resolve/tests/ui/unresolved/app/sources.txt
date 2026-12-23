@@ -1,0 +1,2 @@
+main.prvb
+parts parts/widget.prvb

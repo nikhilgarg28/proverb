@@ -1,0 +1,26 @@
+//~ question: Is the equation of the models known like any other fact, to a premise, a contradiction and a constructor?
+//~ spec: logic.hole.fact, types.logical.model
+//~ rfc: 0110
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+fn premise(a: &Point, b: &Point, n: u32)
+    needs(@(snap!(a) === snap!(b)), @(a === b ==> n < 5))
+{
+    prove!(n < 7);
+}
+
+fn contradiction(a: &Point, b: &Point)
+    needs(@(snap!(a) === snap!(b)), @(!(a === b)))
+{
+    prove!(1 === 2);
+}
+
+fn constructor<T>(a: &Option<T>, b: &Option<T>)
+    needs(@(snap!(a) === snap!(b)), @(a === None))
+{
+    prove!(b === None);
+}

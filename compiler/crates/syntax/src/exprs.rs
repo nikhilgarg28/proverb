@@ -122,6 +122,7 @@ impl P<'_> {
             Prove,
             Unfold,
             Using,
+            Try,
             SelfLower,
             SelfUpper,
             Lt,
@@ -132,7 +133,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -392,6 +393,7 @@ impl P<'_> {
             return;
         }
         let using = self.tok(0).span();
+        let at = self.pos;
         self.bump();
         let start = self.tok(0).start;
         // a proof that `by` takes as written, or one that needs parentheses
@@ -404,7 +406,7 @@ impl P<'_> {
         }
         let end = self.prev_end();
         let text = self.text;
-        self.report(|_| {
+        self.report_at(at, |_| {
             let d = Diagnostic::new(
                 codes::OLD_SPELLING,
                 "a rewrite takes its proof after `by`",
@@ -542,6 +544,11 @@ impl P<'_> {
                     self.expr_bp(5);
                 }
                 RangeExpr
+            }
+            Move if self.direct_captures => {
+                self.expected("a closure without a `move` prefix");
+                self.closure();
+                ClosureExpr
             }
             Move | Pipe => {
                 self.closure();
@@ -794,6 +801,27 @@ impl P<'_> {
                 self.leave_brackets(no_struct);
                 kind
             }
+            LBracket if self.direct_captures && self.capture_header() => {
+                self.list(
+                    RBracket,
+                    CaptureList,
+                    "the list of capture names",
+                    |p| p.at_any(&[Amp, Mut, Ident, SelfLower]),
+                    |p| {
+                        let entry = p.open();
+                        p.eat(Amp);
+                        p.eat(Mut);
+                        if p.at_any(&[Ident, SelfLower]) {
+                            p.bump();
+                        } else {
+                            p.expected("the name of a captured binding");
+                        }
+                        p.close(entry, Capture);
+                    },
+                );
+                self.closure();
+                ClosureExpr
+            }
             LBracket => {
                 // `[a, b]` or `[a; n]`
                 let open = self.tok(0);
@@ -884,6 +912,13 @@ impl P<'_> {
                 self.body("the body of the loop");
                 self.loop_else();
                 ForExpr
+            }
+            // `try { body }`: the local destination of the `?`s in it
+            // (`ops.try.block`)
+            Try => {
+                self.bump();
+                self.body("the body of the try block");
+                TryBlockExpr
             }
             Using => {
                 self.using_head();
@@ -1182,6 +1217,25 @@ impl P<'_> {
             }
         }
         self.leave_brackets(no_struct);
+    }
+
+    // Commit only after a complete parameter header. Checking the entries
+    // afterwards lets us diagnose invalid captures rather than parse them
+    // as array elements. Skip nested bracket groups with the parser's table.
+    fn capture_header(&mut self) -> bool {
+        use crate::parser::{GenericTables, NO_PAIR};
+        let toks = self.toks;
+        let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+        let close = tables.pairs[self.pos];
+        if close == NO_PAIR || toks[close as usize + 1].kind != Pipe {
+            return false;
+        }
+        let before = self.save();
+        self.pos = close as usize + 1;
+        self.closure_params();
+        let complete = !self.errors_since(&before);
+        self.restore(before);
+        complete
     }
 
     /// `move |x, y: T| -> R body`
