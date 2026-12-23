@@ -2,17 +2,20 @@
 //~ spec: core.check.impl.founded
 //~ rfc: 0099
 
-trait Source { type Item; }
+trait Source { type Item; fn first(&self) -> Self::Item; }
 trait Show { fn show(&self) -> u32; }
 
 struct Wrap<I> { source: I }
 impl<X: Show, I: Source<Item = X>> Show for Wrap<I> {
-    fn show(&self) -> u32 { 1 }
+    fn show(&self) -> u32 { self.source.first().show() }
 }
 
 struct Digit {}
 impl Show for Digit { fn show(&self) -> u32 { 7 } }
 struct Digits {}
-impl Source for Digits { type Item = Digit; }
+impl Source for Digits {
+    type Item = Digit;
+    fn first(&self) -> Digit { Digit {} }
+}
 
 fn f(w: &Wrap<Digits>) -> u32 { w.show() }

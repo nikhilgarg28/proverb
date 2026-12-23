@@ -1,0 +1,23 @@
+//~ question: Do bounds that name no associated type count once the search has gone through one that does?
+//~ spec: core.check.impl.founded.limit
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Reads<D> {}
+trait Show {}
+
+// each Wrap doubles the goals, all of them different
+struct Leaf {}
+impl<D> Reads<D> for Leaf {}
+struct Wrap<T> { value: T }
+impl<D, T: Reads<(D, u8)> + Reads<(u8, D)>> Reads<D> for Wrap<T> {}
+
+// each step adds a Wrap
+struct Grow<T> { value: T }
+impl<T> Source for Grow<T> { type Item = Grow<Wrap<T>>; }
+impl<T: Reads<u8>> Show for Grow<T> where <Grow<T> as Source>::Item: Show {}
+
+fn need<T: Show>(t: &T) {}
+fn f(g: &Grow<Leaf>) {
+    need(g); //~ error[P0288]: Show
+}

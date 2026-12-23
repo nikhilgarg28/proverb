@@ -1,0 +1,19 @@
+//~ question: May two implementations each meet the other's supertrait?
+//~ spec: core.check.trait.acyclic
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Bad { logic fn bad() -> @(0 === 1); }
+trait Sub: Bad {}
+
+struct Wrap<I> { source: I }
+impl<I: Source> Bad for Wrap<I> where I::Item: Sub {
+    logic fn bad() -> @(0 === 1) { <I::Item as Bad>::bad() }
+}
+
+struct Left {}
+struct Right {}
+impl Source for Left { type Item = Wrap<Right>; }
+impl Source for Right { type Item = Wrap<Left>; }
+impl Sub for Wrap<Left> {} //~ error[P0236]: Sub for Wrap<Left>
+impl Sub for Wrap<Right> {}

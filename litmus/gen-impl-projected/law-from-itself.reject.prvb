@@ -1,0 +1,16 @@
+//~ question: May an implementation's supertrait be met by an implementation that needs the first one?
+//~ spec: core.check.trait.acyclic
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Bad { logic fn bad() -> @(0 === 1); }
+trait Sub: Bad {}
+
+struct Wrap<I> { source: I }
+impl<I: Source> Bad for Wrap<I> where I::Item: Sub {
+    logic fn bad() -> @(0 === 1) { <I::Item as Bad>::bad() }
+}
+
+struct Loop {}
+impl Source for Loop { type Item = Wrap<Loop>; }
+impl Sub for Wrap<Loop> {} //~ error[P0236]: Sub for Wrap<Loop>

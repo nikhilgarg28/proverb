@@ -6,5 +6,5 @@ trait Source { type Item; }
 
 struct Flat<I> { source: I }
 impl<X: Source, I: Source<Item = X>> Source for Flat<I> {
-    type Item = X::Item; //~ error[P0236]: not smaller
+    type Item = X::Item; //~ error[P0236]: associated type of an associated type
 }

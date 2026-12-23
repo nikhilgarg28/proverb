@@ -1,0 +1,13 @@
+//~ question: May an implementation define an associated type as a parameter that a binding fixes?
+//~ spec: core.check.impl.founded.assoc
+//~ rfc: 0099
+
+trait Source { type Item; }
+
+struct Wrap<I> { source: I }
+impl<X, I: Source<Item = X>> Source for Wrap<I> { type Item = X; }
+
+struct Bytes {}
+impl Source for Bytes { type Item = u8; }
+
+fn f(x: <Wrap<Bytes> as Source>::Item) -> u8 { x }

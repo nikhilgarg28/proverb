@@ -3,9 +3,9 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0099; `ExactEquiv` for `Option` and `Result`
-- **Rules:** `core.check.impl.founded`, `core.check.impl.founded.assoc`, `core.check.impl.founded.limit`
+- **Rules:** `core.check.impl.founded`, `core.check.impl.founded.assoc`, `core.check.impl.founded.limit`, `core.check.trait.acyclic`
 
-RFC 0044 (T7 in its issue) rejects `where I::Item: Show` on an
+RFC 0044 (T1 and T2 in issues/impl-termination.md) rejects `where I::Item: Show` on an
 implementation, so that finding implementations always ends without a limit.
 The owner agreed on 2026-12-23 to relax the rule: "Yep let's relax the rule.
 Most important thing for me is that compile time shouldn't suffer". The
@@ -13,13 +13,17 @@ direction is decided. The questions below are its details.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| Q1 | What the limit counts | depth, as Rust; every projected bound met, in total | **Total.** It bounds the work, not only the longest chain: a depth limit of 128 with two bounds at each step allows 2^128 steps. |
-| Q2 | The numbers | 1024 bounds and a goal of size 4096; others | **1024 and 4096.** Both are far above any type written by hand. They are part of the language, so that a package checks the same everywhere. |
+| Q1 | What the limit counts | depth, as Rust; every bound followed after the first projected one, in total; the different goals reached | **Total.** It bounds the work, not only the longest chain: with two bounds at each step, a depth limit of 128 allows 2^128 steps. One integer per remembered result is enough. Its cost: traits that each need the other's bounds on the same item double the count at each nested level, so about 15 levels of such a type reach the limit. Counting different goals avoids that and needs a set per result. |
+| Q2 | The numbers | 65536 bounds and a goal of size 4096; others | **65536 and 4096.** They are part of the language, so that a package checks the same everywhere. |
 | Q3 | May a package raise the limit | no; an attribute, as Rust's `recursion_limit` | **No.** Add it when a real program needs it. |
-| Q4 | Associated types defined through `I::Item::Item` | keep RFC 0044's rule; relax with the same limit | **Keep.** Working out a type happens far more often than finding an implementation, and it stays free of any count. |
+| Q4 | Associated types defined through `I::Item::Item` | keep RFC 0044's rule; relax with the same limit | **Keep.** Working out a type then always ends by itself, matching heads only, and needs no count. An `Iterator` for a flattening adapter still names its inner iterator as a parameter. |
+| Q5 | How to exclude a law proved from itself | reject an implementation built from itself, as declared; allow it where the types differ | **Reject as declared.** It is a check for a cycle in a graph, and exact types would need another termination argument. |
 
 ## Log
 
 ### 2026-12-23
 
 RFC 0099 drafted.
+A fresh adversarial review found that a law could be proved from itself through a
+supertrait, and that the limit first drafted missed some endless or very
+large searches. The draft now covers both, and Q5 was added.

@@ -9,11 +9,13 @@
 An implementation may require a trait of an associated type:
 `impl<I: Source> Show for Wrap<I> where I::Item: Show`. RFC 0044 rejects
 this today. The bounds RFC 0044 allows keep its guarantee that the search
-ends, and are checked as today. Only the new bounds are counted while the
-compiler searches, and a search that meets too many is an error.
+ends, and are checked as today. Once a search follows one of the new bounds
+it is counted, and a search that goes on too long is an error.
 
-This amends rule `core.check.impl.founded` of accepted RFC 0044 and its
-decision that no limit on depth is a rule of the language. The owner agreed
+This amends rule `core.check.impl.founded` of accepted RFC 0044 and reverses
+two of its decisions: that a bound may not fix an associated type to a new
+parameter (T2 in issues/impl-termination.md), and that no limit on depth is a
+rule of the language. The owner agreed
 to the direction on 2026-12-23, asking first that compile time not suffer.
 Accepting this RFC authorizes the build. Nothing here is built, and the
 examples have not been run against these rules.
@@ -31,10 +33,9 @@ impl<I: Iterator + Clone> Clone for Peekable<I> where I::Item: Clone { .. }
 RFC 0044's answer is to name the item as a parameter, `Peekable<I, A>`. The
 parameter then spreads to every type and function that holds one.
 
-The same rule has needed an exception each time the standard library reached
-for a model, because `ModelOf<T>` is itself an associated type,
-`<T as Model>::M`: for the heads of model relations (RFC 0072), for the size
-of a logical head (RFC 0089), and now for this, which RFC 0084 asks for:
+The rule also stops the standard library, because `ModelOf<T>` is itself an
+associated type, `<T as Model>::M`. RFC 0072 already treats the head
+`ModelOf<Option<T>>` specially. RFC 0084 asks for this next:
 
 ```
 impl<T: ?Discard + Eq> ExactEquiv for ModelOf<Option<T>>
@@ -47,8 +48,8 @@ Functions already accept `where I::Item: Show`, and traits accept
 ## Design
 
 A bound of an implementation is *plain* when it names no associated type.
-Plain bounds obey RFC 0044 unchanged: each leads to a smaller goal. A bound
-that names an associated type is *projected*, and may lead to any goal.
+Plain bounds obey RFC 0044 unchanged. A bound that names an associated type,
+or a parameter that stands for one, is *projected* and may lead to any goal.
 
 ```
 impl<I: Source> Show for Wrap<I> where I::Item: Show {}         // projected
@@ -59,9 +60,11 @@ impl<T> P for Wrap<T> where Wrap<Wrap<T>>: P {}                 // error: plain,
 impl<I, X: Show> Show for Wrap<I> {}                            // error: nothing fixes X
 ```
 
-The second form shows how the first is compiled. Functions already turn
-`I::Item` in a bound into a hidden parameter that `I: Source<Item = X>`
-fixes, and implementations do the same.
+The second form shows how the first is compiled. Functions already turn a
+bound on `I::Item` into a hidden parameter that `I: Source<Item = X>` fixes.
+Implementations will do the same, and the build extends it to associated
+types in a trait's arguments, inside other types, and of types that are not
+parameters.
 
 A projected bound can make the search endless:
 
@@ -71,54 +74,72 @@ impl Source for Loop { type Item = Wrap<Loop>; }
 // Wrap<Loop>: Show needs <Loop as Source>::Item: Show, which is Wrap<Loop>: Show
 ```
 
-These implementations are accepted, and asking for `Wrap<Loop>: Show` is an
-error (P0288) at the place that asks. The compiler counts the projected
-bounds a search meets and stops above 1024, or at a goal larger than 4096
-names.
+These implementations are accepted, and needing `Wrap<Loop>: Show` is an
+error (P0288) where the program needs it. After the first projected bound,
+the compiler counts every bound it follows and stops above 65536, or at a
+goal of size above 4096.
+
+Plain bounds count too from there on. With two plain bounds on `Wrap<T>`, a
+projected bound that adds one `Wrap` at each step reaches 2^k goals after k
+steps, so counting only projected bounds would not stop it in time.
 
 ### Why the search ends
 
-Between two projected bounds the search follows plain bounds only. By RFC
-0044 those strictly decrease a measure, so there are finitely many. The
-projected bounds are at most 1024. Each step has finitely many bounds, so
-the whole search is finite. Working out `I::Item` itself ends by
-`core.check.impl.founded.assoc`, which this RFC does not relax.
+Before the first projected bound a search follows plain bounds only, and ends
+by RFC 0044's measure. After it, every bound counts. Working out an
+associated type matches implementation heads only and never searches for
+bounds, so it ends by `core.check.impl.founded.assoc` alone.
+
+### Laws can't be proved from themselves
+
+A search that ends is not enough for soundness. If `Sub: Bad`, and
+`Bad for Wrap<I>` is implemented from `I::Item: Sub`, then at `Loop` the
+implementation of `Sub` gets its `Bad` from an implementation that takes its
+law from that same `Sub`. RFC 0044 excluded this only because bounds had to
+get smaller. `core.check.trait.acyclic` now excludes it directly: no
+implementation is built from itself. This is a check for a cycle among the
+implementations named in evidence that is found anyway.
 
 ### Compile time
 
-- Checking an implementation's form stays one pass over its bounds.
-- A search that meets no projected bound does the work it does today. The
-  count is one integer kept with each remembered result.
-- A remembered result carries its count, so meeting it again adds the count
-  and does not repeat the search. The total therefore bounds the new
-  goals reached through projected bounds as well as the length of a chain.
+- Checking an implementation's form stays a few passes over its bounds.
+- A search that follows no projected bound does the work it does today.
+- After a projected bound, the cost is one integer kept with each remembered
+  result, including failures. Meeting a result again adds its count without
+  repeating the search, so the limit bounds the new work.
 - The size limit stops types that double at each step, which would exhaust
-  memory long before 1024 steps.
+  memory after a few dozen steps. It is checked while a type is worked out.
 - No size-change analysis returns. RFC 0044 removed it for costing about 12%
   of type checking.
 
-None of this is measured yet. The build must pass the compile-time gate on
-the existing benchmarks without the `compile-time-change` label, and reports
-a benchmark of nested adapters with projected bounds. If it can't, it
-comes back to the owner.
+None of this is measured yet. Two parts of today's type checker need work for
+it to hold: the search in `founded.rs` remembers nothing between bounds, and
+the memory of the one in `queries/environment.rs` is a list searched in
+order. The build must pass the compile-time gate on the existing benchmarks
+without the `compile-time-change` label. It also adds benchmarks for nested
+adapters, a type reached by two paths, a search that fails and one that is
+endless. If it can't meet the gate, it comes back to the owner.
 
 ### No built-in exceptions
 
 `where ModelOf<T>: ExactEquiv` is a projected bound like any other. No
 trait or associated type is named in the rule. The rule for heads that are
-structural models (RFC 0072) is separate and stays.
+structural models (RFC 0072, built in part and not merged as a document) is separate and
+stays.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `core.check.impl.founded` | `litmus/gen-impl-projected/bound-on-item.accept.prvb`, `litmus/gen-impl-projected/fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/nested-item.accept.prvb`, `litmus/gen-impl-projected/exact-structural-model.accept.prvb`, `litmus/gen-impl-projected/unfixed-parameter.reject.prvb`, `litmus/gen-impl-projected/unmet-at-item.reject.prvb` |
-| `core.check.impl.founded.assoc` | `litmus/gen-impl-projected/item-of-fixed-parameter.reject.prvb` |
-| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb`, `litmus/gen-impl-projected/endless-growing.reject.prvb`, `litmus/gen-impl-projected/endless-doubling.reject.prvb` |
+| `core.check.impl.founded` | `litmus/gen-impl-projected/bound-on-item.accept.prvb`, `litmus/gen-impl-projected/fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/named-by-head.accept.prvb`, `litmus/gen-impl-projected/nested-item.accept.prvb`, `litmus/gen-impl-projected/item-in-argument.accept.prvb`, `litmus/gen-impl-projected/exact-structural-model.accept.prvb`, `litmus/gen-impl-projected/unfixed-parameter.reject.prvb`, `litmus/gen-impl-projected/circular-fixing.reject.prvb`, `litmus/gen-impl-projected/two-bindings.reject.prvb`, `litmus/gen-impl-projected/unmet-at-item.reject.prvb` |
+| `core.check.impl.founded.assoc` | `litmus/gen-impl-projected/item-is-fixed-parameter.accept.prvb`, `litmus/gen-impl-projected/item-of-fixed-parameter.reject.prvb` |
+| `core.check.impl.founded.limit` | `litmus/gen-impl-projected/endless-unused.accept.prvb`, `litmus/gen-impl-projected/same-goal-twice.accept.prvb`, `litmus/gen-impl-projected/endless.reject.prvb`, `litmus/gen-impl-projected/endless-growing.reject.prvb`, `litmus/gen-impl-projected/endless-doubling.reject.prvb`, `litmus/gen-impl-projected/endless-plain-fan-out.reject.prvb` |
+| `core.check.trait.acyclic` | `litmus/gen-impl-projected/law-from-item.accept.prvb`, `litmus/gen-impl-projected/law-from-itself.reject.prvb`, `litmus/gen-impl-projected/law-from-each-other.reject.prvb` |
 
-`core.check.impl.founded.assoc` keeps its accepted examples under RFC 0044;
-only its new sentence has one here, a rejection. `fixed-parameter` and
-`bound-on-item` show that a fixed parameter is the associated type.
+Two other rules get matching wording when this is built. `core.check.trait`
+says every parameter of an implementation occurs in its head, and
+`core.check.impl` says associated types are not used to find parameters.
+Both become: occurs in the head or is fixed by a binding.
 
 Two decided examples of RFC 0044 change from rejected to accepted when this
 is built: `litmus-packages/impl-termination/bound-projection.reject.json`
@@ -134,21 +155,21 @@ and `litmus-packages/impl-termination/bound-fresh-parameter.reject.json`.
 | Erasure and runtime behavior | None: the instance is chosen from the same evidence. |
 | Modules, compilation and caching | The limits are fixed numbers of the language and the count belongs to the goal, so separate compilation and caches can't change a verdict. A package can define an implementation that is an error only at some type in another package. |
 | C interoperability | None. |
-| Diagnostics | P0288, a new planned code, for the limit, naming the goals that led to it. P0236 keeps the plain and unfixed cases, and its page drops the advice to name the item. |
+| Diagnostics | P0288, a new planned code, for the limit, naming the goals that led to it. P0236 keeps the plain and unfixed cases and covers an implementation built from itself. The last paragraph of its page changes, since it says a bound names no associated type. |
 | Trust model and Lean model | See below. |
 
 ### Trust
 
 Under RFC 0089 the compiler names the evidence for each requirement and Core
-only checks it, without a search. Evidence is a finite term, and every bound
-in it is checked, so an endless search can't produce any. The limit then
-protects the compiler from running forever, and no proof depends on it. That
-is why the build comes after RFC 0089: without it Core searches for itself,
-and its search would need the same limit in Lean and in Rust.
+only checks it, without a search. Core needs no limit: evidence is a finite
+term. That is why the build comes after RFC 0089. Without it Core searches
+for itself, and would need the same limit in Lean and in Rust.
 
-RFC 0089 must hold for one more thing: that evidence can't refer to itself.
-An implementation's own evidence is available in its members as today, and
-its supertraits are met without it (`core.check.trait.acyclic`).
+Core does need the check that no implementation is built from itself, because
+soundness depends on it. In Core an implementation's laws are one definition
+that names the definitions it is built from, so the check is that definitions
+have an order in which each uses only earlier ones. The build states and
+checks this in the Lean model first, with the programs above.
 
 ## Alternatives
 
@@ -161,6 +182,8 @@ its supertraits are met without it (`core.check.trait.acyclic`).
   trait to implement.
 - **Limit the depth, as Rust does.** A chain of 128 steps with two bounds at
   each can take 2^128 steps. The total bounds the work.
+- **Count different goals only.** It never charges twice for a goal, but each
+  remembered result needs the set of its goals instead of one integer.
 - **Bring back the size-change analysis for these bounds only.** It costs
   compile time and still rejects `I::Item: Clone`, whose size is unknown.
 
@@ -179,12 +202,20 @@ its supertraits are met without it (`core.check.trait.acyclic`).
 ## Unresolved questions
 
 The issue lists the details to confirm: what the limit counts (Q1), its
-numbers (Q2), whether a package may raise it (Q3), and leaving associated
-type definitions alone (Q4). Each has a recommendation that this text
-follows.
+numbers (Q2), whether a package may raise it (Q3), leaving associated type
+definitions alone (Q4), and how implementations built from themselves are
+excluded (Q5). Each has a recommendation that this text follows.
 
-Build order, after RFC 0089 is merged: the Lean reference checker's form
-rule and count; the type checker; elaboration of projected bounds on
-implementations as hidden parameters, `ModelOf<T>` included; then
-`ExactEquiv` for the models of `Option` and `Result`. Each step is checked
-by the differential tests and the last by the compile-time gate.
+Build order, after RFC 0089 is merged:
+
+1. The Lean reference checker: the form rule, the count, and the cycle check,
+   in Core as well.
+2. The type checker: one search with a memory, replacing the fixed depths at
+   which `founded.rs` (256) and `projection.rs` (64) stop today, which would
+   report a missing implementation instead of P0288.
+3. Elaboration of projected bounds on implementations as hidden parameters,
+   `ModelOf<T>` included.
+4. `ExactEquiv` for the models of `Option` and `Result`.
+
+The differential tests check each step, and the compile-time gate runs on
+the steps that change the compiler.

@@ -1,0 +1,20 @@
+//~ question: Must two bindings of one parameter agree?
+//~ spec: core.check.impl.founded
+//~ rfc: 0099
+
+trait Source { type Item; }
+trait Show {}
+
+struct Pair<I, J> { left: I, right: J }
+impl<X, I: Source<Item = X>, J: Source<Item = X>> Show for Pair<I, J> {}
+
+struct Bytes {}
+impl Source for Bytes { type Item = u8; }
+struct Words {}
+impl Source for Words { type Item = u32; }
+
+fn need<T: Show>(t: &T) {}
+fn same(p: &Pair<Bytes, Bytes>) { need(p); }
+fn differ(p: &Pair<Bytes, Words>) {
+    need(p); //~ error[P0225]: Words
+}
