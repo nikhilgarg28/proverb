@@ -49,7 +49,7 @@ pub struct Inductive {
     pub ctors: Vec<Ctor>,
     /// The definition it is admitted right after, so that its constructors
     /// may use that definition; `None`: before every definition.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub after: Option<String>,
 }
 
