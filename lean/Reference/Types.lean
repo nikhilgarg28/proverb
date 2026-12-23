@@ -672,17 +672,9 @@ def isType (k : String) : Bool :=
   ["PathType", "NeverType", "RefType", "ProofType", "ArrayType", "SliceType", "TupleType", "FnType",
    "ClosureType", "ArrowType", "QualifiedType"].contains k
 
-/-- Parentheses do not add a component. A trailing comma or a
-named component makes the type a tuple. -/
-partial def ungroupType (f : SFile) (n : Nat) : Nat :=
-  if f.kind n != "TupleType" || f.has n "Comma" then n else
-    match (f.nodes n).toList with
-    | [c] => if f.kind c == "Param" then n else ungroupType f c
-    | _ => n
-
 def proofAnnotation (f : SFile) (n : Nat) : Option Nat := do
   let t ← (f.nodes n).find? (fun c => isType (f.kind c))
-  let inner := ungroupType f t
+  let inner := f.unparenthesized t
   if f.kind inner == "ProofType" then some inner else none
 
 /-- Class markers and logical bounds follow resolved declaration identity. -/
@@ -982,8 +974,12 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let members := ((source.child decl "ItemList").map source.nodes).getD #[]
     let some own := members.find? (fun m => source.kind m == "TypeItem" &&
       ((source.child m "Ident").map source.text) == some member) | return .unknown
-    if (f.child n "GenericArgs").isSome || (f.child n "ValueArgs").isSome then return .unknown
-    if (source.child own "Generics").isSome || (source.child own "Params").isSome then return .unknown
+    -- the member's own logical arguments are part of the type
+    -- (`gen.assoc`); they are not compared, as the reference reads no terms
+    let ownParameters := genericsOf w fi own
+    let given := ((f.child n "GenericArgs").map f.nodes).getD #[]
+    if (f.child n "ValueArgs").isSome || (source.child own "Params").isSome then return .unknown
+    if ownParameters.any (·.kind == .type) || given.size != ownParameters.size then return .unknown
     let parameters := genericsIn source decl
     if parameters.any (fun p => p.kind != .type) then return .unknown
     let arguments := (argNodes f (segments f traitPath).2).toList
@@ -997,7 +993,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if f.kind c == "Param" then
         (((f.nodes c).find? (fun t => isType (f.kind t))).map (readTy w sc · busy)).getD .unknown
       else readTy w sc c busy
-    let inner := ungroupType f n
+    let inner := f.unparenthesized n
     if inner != n then readTy w sc inner busy else .tuple ((f.nodes n).toList.map part)
   | "ArrayType" =>
     let parts := f.nodes n
@@ -1417,7 +1413,7 @@ def unitNeed (f : SFile) (entry : Nat) : Option Mode := do
   if f.has entry "If" then none
   let reference := f.child entry "RefType"
   let tuple ← f.child (reference.getD entry) "TupleType"
-  let tuple := ungroupType f tuple
+  let tuple := f.unparenthesized tuple
   if f.kind tuple != "TupleType" || !(f.nodes tuple).isEmpty then none
   return match reference with
     | some r => if f.has r "Mut" then .mut else .shr
@@ -1435,7 +1431,7 @@ type of `std`, or a type of the program declared `Logical`. -/
 partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
   let tf := w.files[fi]!
   let f := tf.src
-  let n := ungroupType f n
+  let n := f.unparenthesized n
   match f.kind n with
   | "ProofType" => true
   | "PathType" =>
@@ -1695,16 +1691,8 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | none => (Mode.val, unit, [])
     | some r => match f.child r "NamedRet" with
       | some nr =>
-        -- a named result of a logical associated type of the enclosing
-        -- trait (`k: Self::Key`) is a logical result of a run-time
-        -- function (`fn.result.logical`): it is no part of the value
-        let memberResult (t : Nat) : Bool :=
-          !f.has n "Logic" && f.kind t == "PathType" &&
-          (let last := (segments f t).1.back?
-           (last.bind (tf.names[·]?)) == some .member &&
-             last.any fun tok => logicalMember w fi n (f.text tok))
         let parts := (f.nodes nr).filterMap fun p =>
-          ((f.nodes p).find? (fun c => isType (f.kind c))).filter (!memberResult ·)
+          (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
           (mode, ty)

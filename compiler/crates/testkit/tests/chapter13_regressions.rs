@@ -2871,3 +2871,41 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
         ));
     }
 }
+
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}

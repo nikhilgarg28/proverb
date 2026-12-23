@@ -388,6 +388,9 @@ pub struct AssocDecl {
     pub indices: Vec<(String, TyId)>,
     /// Declared `Copy`.
     pub copy: bool,
+    /// Declared `Logical`: its values have no run-time representation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
     /// Its trait bounds; `Self::Name` is the receiver of each.
@@ -395,7 +398,8 @@ pub struct AssocDecl {
 }
 
 /// An implementation's value of an associated type with indices,
-/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value, after
+/// the implementation's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssocValue {
     pub name: String,
@@ -1008,6 +1012,10 @@ pub enum ExprKind {
     /// `_` where a proof is expected: the proof is found later (the
     /// kernel fills it). Its type is the proof type expected.
     Hole,
+    /// In the type of a call or of a permission it gives: the call's own
+    /// logical result at this position (`fn.result.logical`), which has a
+    /// name only where a binding takes the result.
+    CallResult(u32),
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {
@@ -1160,6 +1168,9 @@ pub enum Stmt {
 pub struct UsingHead {
     /// The place: a written `&p` or `&mut p` stands for `p`.
     pub place: Expr,
+    /// What makes the place's type a scope: `Scope`, or `ScopeMut` where
+    /// it is entered by `&mut`.
+    pub scope: ImplRef,
     /// The scope is entered by `&mut`, as `std::lifetime::ScopeMut`, not
     /// by `&`, as `Scope` (`ops.using.exclusive`).
     #[serde(default)]
@@ -1176,6 +1187,12 @@ pub struct UsingHead {
     /// The local that is what is held while inside, which calls in the body
     /// that need it are passed (`ops.using.deed`).
     pub pin: LocalId,
+    /// A tuple of scopes is entered as its components, left to right
+    /// (`gen.scope.tuple`): each one's head, with its own key and held
+    /// value, `key` being the tuple of their keys. Empty for any other
+    /// scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<UsingHead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

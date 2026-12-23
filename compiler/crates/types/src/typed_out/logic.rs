@@ -734,6 +734,16 @@ impl<'a> Emit<'a> {
                     .map(|c| self.term(c))
                     .collect::<R<Vec<_>>>()?,
             ),
+            // `()` written as a logical argument reads as the unit type,
+            // and is its value (`types.param.index`)
+            K::TupleType if n.children().all(Node::is_token) => {
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: self.intern(t::Ty::Tuple(Vec::new())),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Tuple(Vec::new()),
+                });
+            }
             // a form whose value is a proof, as the block after `by`, is
             // that proof: a term of logical code
             K::MatchExpr | K::IfExpr | K::Block => {
@@ -1401,8 +1411,6 @@ impl<'a> Emit<'a> {
             .is_some_and(|base| self.place_expr(base))
     }
 
-    /// A field of a logical value that is not a place, as of `final!(x)`:
-    /// the field of the term, at its model type.
     /// Field `field` of the value at `base`, of type `ty` there, as a
     /// term (`types.param.index`): another field of a value whose field
     /// type writes it.
@@ -1425,6 +1433,7 @@ impl<'a> Emit<'a> {
                 .get(&item)
                 .and_then(|a| a.fields.get(field as usize))
                 .map(|f| f.name.clone()),
+            Some(Kind::Tuple(_)) => Some(field.to_string()),
             _ => None,
         };
         let Some(name) = name else {
@@ -1445,6 +1454,8 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A field of a logical value that is not a place, as of `final!(x)`:
+    /// the field of the term, at its model type.
     fn logic_field(&mut self, n: Node<'a>) -> R<t::Expr> {
         let Some(base) = n.children().find(|c| !c.is_token()) else {
             return unsupported(n, "a field with no value");

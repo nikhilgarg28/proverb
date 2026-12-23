@@ -832,7 +832,9 @@ impl Fx<'_, '_> {
                     ));
                 }
                 let layout = self.layout(t)?;
-                for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
+                // the operands are the run-time components' (`core.syntax.rvalues`)
+                let runtime = (variants[vi].1.iter().enumerate()).filter(|(_, t)| !t.is_logical());
+                for ((j, ft), o) in runtime.zip(fields) {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
@@ -843,7 +845,8 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a tuple value of another type"));
                 };
                 let layout = self.layout(t)?;
-                for (i, (et, o)) in ts.iter().zip(elems).enumerate() {
+                let runtime = ts.iter().enumerate().filter(|(_, t)| !t.is_logical());
+                for ((i, et), o) in runtime.zip(elems) {
                     if let Some(at) = layout.fields[i].clone() {
                         self.write_part(l, at, et, o)?;
                     }

@@ -121,16 +121,16 @@ fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:58 P0224: not yet:
 fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:87 P0224: not yet: an index that is not a parameter in scope
-fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: a permission the compiler could not type
-fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: a permission the compiler could not type
-fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: not yet: a permission the compiler could not type
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: reported
 fn-contract/two-mutable-outputs-order-variant-2.reject.prvb:14 P0312: reported
 fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: not yet: `final!` outside the signature that borrows the place
 fn-contract/unit-empty-contracts-variant-2.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-5.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-6.reject.prvb:4 P0312: reported
 fn-contract/unit-empty-contracts-variant-7.reject.prvb:4 P0312: reported
-fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: not yet: a permission the compiler could not type
+fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: not yet: a permission argument other than a local
 fn-contract/unprovable-postcondition.reject.prvb:5 P0312: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
@@ -278,7 +278,7 @@ logic-call-infer/bound-variable.reject.prvb:7 P0281: reported
 logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: reported
 logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
-logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: wrong: reports P0100
+logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: stopped: P0100 on line 5
 logic-call-infer/written-form-only.reject.prvb:9 P0281: reported
 logic-decide/proposition-condition.reject.prvb:5 P0200: reported
 logic-eq/equivalence-builtin-scalars-variant-10.reject.prvb:6 P0312: reported
@@ -685,7 +685,7 @@ perm-deed/deed-call-returns-named-evidence-variant-2.reject.prvb:88 P0200: repor
 perm-deed/deed-call-shares-logical-value-variant-2.reject.prvb:88 P0200: not yet: a result part a later one names, after a part it does not
 perm-deed/deed-call-with-data-variant-2.reject.prvb:55 P0224: wrong: reports P0310
 perm-deed/deed-calls-data-effects-variant-2.reject.prvb:62 P0312: reported
-perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:50 P0200: core rejects
+perm-deed/deed-calls-dependent-results-variant-2.reject.prvb:50 P0200: reported
 perm-deed/deed-calls-logical-results-variant-2.reject.prvb:50 P0300: reported
 perm-deed/deed-calls-logical-results-variant-3.reject.prvb:54 P0200: reported
 perm-deed/deed-calls-logical-results-variant-4.reject.prvb:47 P0200: not yet: returning a standalone logical value from a runtime function is not supported yet
@@ -749,9 +749,9 @@ perm-deed/wrapper-keeps-declared-index-variant-8.reject.prvb:65 P0312: wrong: re
 perm-deed/wrapper-keeps-declared-index-variant-9.reject.prvb:73 P0312: wrong: reports P0200
 perm-fungible/concrete-fungible-law-records-variant-2.reject.prvb:54 P0200: reported
 perm-fungible/concrete-fungible-law-records.reject.prvb:71 P0200: wrong: reported on line 79
-perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reported on line 75
-perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: wrong: reported on line 77
-perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: stopped: P0200 on line 77
+perm-fungible/opaque-permission-contract-variant-2.reject.prvb:65 P0200: wrong: reports P0266
+perm-fungible/opaque-permission-contract-variant-4.reject.prvb:75 P0200: not yet: a result part a later one names, after a part it does not
+perm-fungible/opaque-permission-contract-variant-5.reject.prvb:78 P0224: not yet: a result part a later one names, after a part it does not
 perm-fungible/pure-fungible-snapshot-equality-variant-2.reject.prvb:12 P0312: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-3.reject.prvb:11 P0202: reported
 perm-fungible/pure-fungible-snapshot-equality-variant-4.reject.prvb:23 P0202: reported
@@ -770,7 +770,7 @@ perm-record/constructed-nominal-permission.reject.prvb:59 P0312: not yet: a logi
 perm-record/contract-output-rebinds-record-variant-2.reject.prvb:102 P0224: not yet: a logical member at a type without a model
 perm-record/contract-projects-indexed-field-variant-2.reject.prvb:21 P0312: reported
 perm-record/contract-projects-indexed-field-variant-3.reject.prvb:17 P0312: reported
-perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: an index that is not a parameter in scope
+perm-record/contract-record-output-key-variant-3.reject.prvb:79 P0224: not yet: a logical member at a type without a model
 perm-record/declared.reject.prvb:10 P0017: reported
 perm-record/erased-record-snapshot-fields-variant-2.reject.prvb:59 P0312: not yet: the snapshot type of an indexed type
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb:59 P0312: stopped: P0200 on line 57
@@ -797,8 +797,8 @@ perm-record/owned-wrapper-identity-variant-2.reject.prvb:65 P0311: not yet: a lo
 perm-record/owned-wrapper-identity-variant-3.reject.prvb:66 P0311: not yet: a logical value of this type
 perm-record/owned-wrapper-identity-variant-4.reject.prvb:72 P0200: reported
 perm-record/owned-wrapper-identity-variant-5.reject.prvb:66 P0310: not yet: a logical value of this type
-perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: stopped: P0200 on line 56
-perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:68 P0224: stopped: P0200 on line 56
+perm-record/packed-permissions-opaque-index-variant-2.reject.prvb:60 P0312: not yet: a logical member at a type without a model
+perm-record/packed-permissions-opaque-index-variant-3.reject.prvb:68 P0224: wrong: reports P0200
 perm-record/requirements-shared-permission-values-variant-3.reject.prvb:79 P0200: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-4.reject.prvb:79 P0312: not yet: a logical member at a type without a model
 perm-record/requirements-shared-permission-values-variant-5.reject.prvb:80 P0312: not yet: a logical member at a type without a model

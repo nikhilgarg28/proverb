@@ -293,21 +293,14 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
             .map(|a| Ty::Param { name: a.clone() })
             .collect(),
     );
-    let enter = m == "enter";
-    // the component of `Inside` at each part, its index erased
-    let part_ty = |j: usize| {
-        if enter {
-            Ty::Assoc {
-                r#trait: i.to_string(),
-                name: "Inside".to_string(),
-                args: vec![Ty::Param {
-                    name: names[j].clone(),
-                }],
-                indices: vec![],
-            }
-        } else {
-            Ty::tuple(vec![])
-        }
+    // a component's associated type, its index erased
+    let of = |n: &str, j: usize| Ty::Assoc {
+        r#trait: i.to_string(),
+        name: n.to_string(),
+        args: vec![Ty::Param {
+            name: names[j].clone(),
+        }],
+        indices: vec![],
     };
     let me = [("Self".to_string(), tuple)];
     let mut sig = msig.clone();
@@ -326,81 +319,91 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
         .iter()
         .map(|(x, (md, u))| (x.clone(), (*md, u.subst_types(&me))))
         .collect();
-    let r = Ty::tuple((0..n).map(part_ty).collect());
-    sig.ret = c::FnResult::Owned {
-        ty: if enter { r.clone() } else { Ty::tuple(vec![]) },
-    };
     let this = sig.params.first()?.0.clone();
-    let out = |j: usize| format!("part{j}");
-    let done = if enter {
-        Stmt::Var {
-            x: "result".to_string(),
-            ty: r,
-            rest: Box::new(Stmt::Assign {
-                p: Place::Loc {
-                    x: "result".to_string(),
-                },
-                r: RVal::Tuple {
-                    elems: (0..n)
-                        .map(|j| Operand::Move {
-                            p: Place::Loc { x: out(j) },
-                        })
-                        .collect(),
-                    ty: None,
-                    logical: vec![],
-                },
-                rest: Box::new(Stmt::Ret {
-                    o: Operand::Move {
-                        p: Place::Loc {
-                            x: "result".to_string(),
-                        },
-                    },
-                    gives: vec![],
-                }),
-            }),
-        }
-    } else {
-        Stmt::Ret {
-            o: Operand::Const { c: c::Const::Unit },
-            gives: vec![],
-        }
+    let loc = |x: &str| Place::Loc { x: x.to_string() };
+    let field = |p: Place, f: &str| Place::Field {
+        p: Box::new(p),
+        f: f.to_string(),
     };
-    let order: Vec<usize> = if enter {
-        (0..n).collect()
-    } else {
-        (0..n).rev().collect()
-    };
-    let body = order.into_iter().rev().fold(done, |rest, j| Stmt::Var {
-        x: out(j),
-        ty: part_ty(j),
+    // `x: ty := r; rest`
+    let bind = |x: &str, ty: Ty, r: RVal, rest: Stmt| Stmt::Var {
+        x: x.to_string(),
+        ty,
         rest: Box::new(Stmt::Assign {
-            p: Place::Loc { x: out(j) },
-            r: RVal::Call {
-                f: Target {
-                    callee: Callee::Member {
-                        r#trait: i.to_string(),
-                        args: vec![Ty::Param {
-                            name: names[j].clone(),
-                        }],
-                        m: m.to_string(),
-                        indices: vec![],
-                    },
-                    types: vec![],
-                    indices: vec![],
-                },
-                args: vec![Arg::Shr {
-                    p: Place::Field {
-                        p: Box::new(Place::Loc { x: this.clone() }),
-                        f: j.to_string(),
-                    },
-                }],
-                largs: vec![],
-                binds: vec![],
-                apart: vec![],
-            },
+            p: loc(x),
+            r,
             rest: Box::new(rest),
         }),
-    });
+    };
+    let tuple_of = |parts: Vec<Place>| RVal::Tuple {
+        elems: (parts.into_iter()).map(|p| Operand::Move { p }).collect(),
+        ty: None,
+        logical: vec![],
+    };
+    // the member of component `j`, on its place
+    let call = |j: usize, held: Option<Place>| RVal::Call {
+        f: Target {
+            callee: Callee::Member {
+                r#trait: i.to_string(),
+                args: vec![Ty::Param {
+                    name: names[j].clone(),
+                }],
+                m: m.to_string(),
+                indices: vec![],
+            },
+            types: vec![],
+            indices: vec![],
+        },
+        args: std::iter::once(Arg::Shr {
+            p: field(loc(&this), &j.to_string()),
+        })
+        .chain(held.map(|p| Arg::Val {
+            o: Operand::Move { p },
+        }))
+        .collect(),
+        largs: vec![],
+        binds: vec![],
+        apart: vec![],
+    };
+    let out = |j: usize| format!("part{j}");
+    let body = if m == "enter" {
+        // each component yields what is inside it and what is held; the
+        // tuple yields the tuple of the first and that of the second
+        let all = |n: &str| Ty::tuple((0..names.len()).map(|j| of(n, j)).collect());
+        let each = |f: &str| tuple_of((0..n).map(|j| field(loc(&out(j)), f)).collect());
+        let r = Ty::tuple(vec![all("Inside"), all("Held")]);
+        sig.ret = c::FnResult::Owned { ty: r.clone() };
+        let done = Stmt::Ret {
+            o: Operand::Move { p: loc("result") },
+            gives: vec![],
+        };
+        let done = bind(
+            "result",
+            r,
+            tuple_of(vec![loc("inside"), loc("held")]),
+            done,
+        );
+        let done = bind("held", all("Held"), each("1"), done);
+        let done = bind("inside", all("Inside"), each("0"), done);
+        (0..n).rev().fold(done, |rest, j| {
+            let ty = Ty::tuple(vec![of("Inside", j), of("Held", j)]);
+            bind(&out(j), ty, call(j, None), rest)
+        })
+    } else {
+        // each component is passed its own part of what is held, the last
+        // one first
+        let [_, (held, _)] = sig.params.as_slice() else {
+            return None;
+        };
+        let done = Stmt::Ret {
+            o: Operand::Const { c: c::Const::Unit },
+            gives: vec![],
+        };
+        (0..n).fold(done, |rest, j| {
+            let held = field(loc(held), &j.to_string());
+            bind(&out(j), Ty::tuple(vec![]), call(j, Some(held)), rest)
+        })
+    };
     Some((sig, body))
 }
 
