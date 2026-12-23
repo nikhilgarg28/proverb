@@ -553,3 +553,10 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
 }
+
+/// The size and alignment a proof computes for a type are the ones every
+/// backend gives it (`mach.value.size`).
+#[test]
+fn proofs_know_the_sizes_the_backends_use() {
+    assert_source_returns_42(include_str!("source-runs/layout-sizes.prvb"));
+}

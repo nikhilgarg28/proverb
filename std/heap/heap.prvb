@@ -356,11 +356,11 @@ pub logic fn cell_of<T: ?Discard>(a: Loc, s: Snap<Slot<T>>) -> HeapStake;
 
 // A whole cell that holds `v` may be read, and written with any other value.
 pub logic fn cell_reads<T: ?Discard>(a: Loc, v: Snap<T>) -> @(
-    corp::reads<Heap, Snap<T>>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>())
+    corp::reads<Heap, T>(cell_of<T>(a, filled<T>(v)), a, v, copyable<T>())
 );
 
 pub logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
-    corp::writes<Heap, Snap<T>>(
+    corp::writes<Heap, T>(
         cell_of<T>(a, filled<T>(old)),
         a,
         old,
@@ -780,7 +780,7 @@ pub logic fn run_writes<T: ?Discard>(
     bound: @(i < len(slots)),
     at: @(get(slots, i) # (bound) === filled<T>(old)),
 ) -> @(
-    corp::writes<Heap, Snap<T>>(
+    corp::writes<Heap, T>(
         run_of<T>(a, slots),
         a.elem<T>(i),
         old,
@@ -797,7 +797,7 @@ pub logic fn run_reads<T: ?Discard>(
     v: Snap<T>,
     bound: @(i < len(slots)),
     at: @(get(slots, i) # (bound) === filled<T>(v)),
-) -> @(corp::reads<Heap, Snap<T>>(run_of<T>(a, slots), a.elem<T>(i), v, copyable<T>()));
+) -> @(corp::reads<Heap, T>(run_of<T>(a, slots), a.elem<T>(i), v, copyable<T>()));
 
 pub logic fn run_within<T: ?Discard>(
     a: Loc,

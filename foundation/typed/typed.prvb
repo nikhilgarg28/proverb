@@ -230,11 +230,11 @@ logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec
     ..
 }
 
-pub logic fn rec_of<T: Logical + Copy>(v: T, copyable: bool) -> Rec {
-    pack_record(v, copyable, layout_size<T>())
+pub logic fn rec_of<T: ?Discard>(v: Snap<T>, copyable: bool) -> Rec {
+    pack_record<Snap<T>>(v, copyable, layout_size<T>())
 }
 
-pub logic fn record_width<T: Logical + Copy>(v: T, cp: bool) -> @(
+pub logic fn record_width<T: ?Discard>(v: Snap<T>, cp: bool) -> @(
     rec_of(v, cp).width === layout_size<T>()
 ) {
     rewrite rec_of(v, cp) => unfold!(rec_of(v, cp));
@@ -361,13 +361,13 @@ pub logic fn fits_in(blocks: Nat -> Option<Block>, a: Loc, sz: Nat, al: Nat) -> 
     }
 }
 
-pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
+pub logic fn fits<T: ?Discard>(m: Mem, a: Loc) -> Prop {
     fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
 }
 
 // A Corp establishes the guard from the selected block. Its local
 // cell size and alignment have to be those of the snapshot being read.
-pub logic fn fits_of<T: Logical + Copy>(
+pub logic fn fits_of<T: ?Discard>(
     m: Mem,
     a: Loc,
     h: @(
@@ -565,24 +565,24 @@ pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.wi
 
 // Exact observation is a relation. The proposed result must match the
 // stored record, including the type and copy flag.
-pub logic fn observe<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool) -> Prop {
+pub logic fn observe<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Prop {
     (m.recs)(a) === Option::Some(rec_of(v, cp))
 }
 
 // As with take, the result is deterministic. Callers must prove that
 // storing the record at this location is a permitted step.
-pub logic fn stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool) -> Mem {
+pub logic fn stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool) -> Mem {
     after_store(m, a, rec_of(v, cp))
 }
 
-pub logic fn store<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem) -> Prop {
+pub logic fn store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
     fits<T>(m, a) && clearable(m, a, layout_size<T>()) && after === stored(m, a, v, cp)
 }
 
-pub logic fn store_clearable<T: Logical + Copy>(
+pub logic fn store_clearable<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     after: Mem,
     h: @(store(m, a, v, cp, after)),
@@ -591,10 +591,10 @@ pub logic fn store_clearable<T: Logical + Copy>(
     _
 }
 
-pub logic fn store_fits<T: Logical + Copy>(
+pub logic fn store_fits<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     after: Mem,
     h: @(store(m, a, v, cp, after)),
@@ -605,14 +605,14 @@ pub logic fn store_fits<T: Logical + Copy>(
 
 // A take additionally clears the record. The caller must establish
 // the observation, never supply a default value on a mismatched read.
-pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem) -> Prop {
+pub logic fn take<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, after: Mem) -> Prop {
     fits<T>(m, a) && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
 }
 
-pub logic fn take_fits<T: Logical + Copy>(
+pub logic fn take_fits<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     after: Mem,
     h: @(take(m, a, v, cp, after)),
@@ -621,11 +621,11 @@ pub logic fn take_fits<T: Logical + Copy>(
     _
 }
 
-pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
+pub logic fn load<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>) -> Prop {
     fits<T>(m, a) && observe(m, a, v, true)
 }
 
-pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, v))) -> @(
+pub logic fn load_fits<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v))) -> @(
     fits<T>(m, a)
 ) {
     let ok: @(unfold!(load(m, a, v))) = h;
@@ -919,10 +919,10 @@ pub logic fn alive_of(
 }
 
 // A store may overwrite copies, but no part of a linear record.
-pub logic fn store_of<T: Logical + Copy>(
+pub logic fn store_of<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     fit: @(fits<T>(m, a)),
     safe: @(clearable(m, a, layout_size<T>())),
@@ -932,10 +932,10 @@ pub logic fn store_of<T: Logical + Copy>(
     _
 }
 
-pub logic fn stored_record<T: Logical + Copy>(
+pub logic fn stored_record<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     miss: @(misses(m, a, layout_size<T>())),
 ) -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) {
@@ -949,10 +949,10 @@ pub logic fn stored_record<T: Logical + Copy>(
 }
 
 // A take is justified by a fitting location and its exact typed record.
-pub logic fn take_stored<T: Logical + Copy>(
+pub logic fn take_stored<T: ?Discard>(
     m: Mem,
     a: Loc,
-    v: T,
+    v: Snap<T>,
     cp: bool,
     fit: @(fits<T>(m, a)),
     e: @((m.recs)(a) === Option::Some(rec_of(v, cp))),
@@ -1003,7 +1003,7 @@ pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, 
 }
 
 // A freshly stored record witnesses its own observation.
-pub logic fn observe_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, c: bool) -> @(
+pub logic fn observe_stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, c: bool) -> @(
     observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c)
 ) {
     let r = Option::Some(rec_of(v, c));
