@@ -1,0 +1,117 @@
+//~ question: Does a kept binding whose proposition itself needs a proof, as `xs[at]` needs `at < xs.len()`, prove its template wherever paths meet?
+//~ spec: logic.kept, logic.kept.loop, elab.kept, elab.join
+
+fn after_if(xs: &[u32]) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut same: @(top === xs[at]) = _;
+    if xs[1] > top { at = 1; top = xs[1]; same = _; }
+    let now: @(top === xs[at]) = same;
+    top
+}
+
+fn after_match(xs: &[u32], to: Option<usize>) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut same: @(top === xs[at]) = _;
+    match to {
+        Option::Some(i) if i < 3 => { at = i; top = xs[i]; same = _; },
+        Option::Some(_) => { at = 2; top = xs[2]; same = _; },
+        Option::None => {},
+    }
+    let now: @(top === xs[at]) = same;
+    top
+}
+
+fn largest(xs: &[u32]) -> u32 needs(@(xs.len() > 0)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut inside: @(at < xs.len()) = _;
+    let mut same: @(top === xs[at]) = _;
+    let mut i = 1usize;
+    while i < xs.len() {
+        if xs[i] > top { at = i; top = xs[i]; inside = _; same = _; }
+        if top == 42 { break; }
+        i += 1;
+    }
+    let now: @(top === xs[at]) = same;
+    xs[at]
+}
+
+// the index leaves the range after its proof, which is then about the earlier one
+fn proved_again(xs: &[u32], c: bool) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut top = xs[0];
+    let mut same: @(top === xs[at]) = _;
+    at = 9;
+    if c { at = 1; top = xs[1]; same = _; at = 9; } else { at = 0; same = _; }
+    at = 1;
+    top = xs[at];
+    same = _;
+    let now: @(top === xs[at]) = same;
+    top
+}
+
+// an index that is an element, whose own index is in range too
+fn through(xs: &[usize], ys: &[u32], c: bool) -> u32
+    needs(@(xs.len() > 1), @(xs[0] < ys.len()), @(xs[1] < ys.len()))
+{
+    let mut at = 0usize;
+    let mut top = ys[xs[0]];
+    let mut same: @(top === ys[xs[at]]) = _;
+    if c { at = 1; top = ys[xs[1]]; same = _; }
+    let now: @(top === ys[xs[at]]) = same;
+    top
+}
+
+// a binding declared in a loop's body, and carried by a loop inside it
+fn nested(xs: &[u32], n: u32, c: bool) -> u32 needs(@(xs.len() > 1)) {
+    let mut last = 0u32;
+    let mut i = 0u32;
+    while i < n {
+        let mut at = 0usize;
+        let mut top = xs[0];
+        let mut same: @(top === xs[at]) = _;
+        if c { at = 1; top = xs[1]; same = _; }
+        let mut j = 0u32;
+        while j < 5 {
+            if j == 3 { at = 0; top = xs[0]; same = _; at = 7; break; }
+            j += 1;
+        }
+        at = 1;
+        top = xs[1];
+        same = _;
+        let now: @(top === xs[at]) = same;
+        last = top;
+        i += 1;
+    }
+    last
+}
+
+logic fn itself(n: Nat) -> @(n === n) { _ }
+
+// a binding with no annotation, whose first assignment gives the template
+fn unannotated(xs: &[u32], c: bool) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut same = itself(xs[at]);
+    if c { at = 1; same = prove!(xs[at] === xs[at]); }
+    let now: @(xs[at] === xs[at]) = same;
+    1
+}
+
+fn main() -> u32 {
+    let xs = [7u32, 42, 9];
+    let by_match = after_match(&xs[..], Option::Some(1)) == 42
+        && after_match(&xs[..], Option::Some(8)) == 9
+        && after_match(&xs[..], Option::None) == 7;
+    let again = proved_again(&xs[..], true) == 42 && proved_again(&xs[..], false) == 42;
+    let at = [2usize, 0];
+    let by_index = through(&at[..], &xs[..], false) == 9 && through(&at[..], &xs[..], true) == 7;
+    let loops = nested(&xs[..], 2, true) == 42 && unannotated(&xs[..], true) == 1;
+    if by_match && again && by_index && loops && after_if(&xs[..]) == 42 {
+        largest(&xs[..])
+    } else {
+        0
+    }
+}
+//~ run: main() => 42
