@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a match on a proof produces only a proof"
+    "contains": "a match on a proof must produce a proof"
   }
 }

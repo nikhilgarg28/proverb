@@ -6,7 +6,7 @@
   "rfc": "0070",
   "entry": "app",
   "files": {
-    "app/main.prvb": "logic fn half(n: Nat) -> Nat needs(even: @(n % 2 === 0)) { n / 2 }\n\nprop Halves(n: Nat, k: Nat) {\n    Late => { half(n) #(e) === k && (e: n % 2 === 0) }\n}\n\nfn main() {}\n"
+    "app/main.prvb": "logic fn half(n: Nat) -> Nat needs(even: @(n % 2 === 0)) { n / 2 }\n\nprop Halves(n: Nat, k: Nat) {\n    Late => { half(n) #(e) === k && (e: n % 2 === 0) && k <= n }\n}\n\nfn main() {}\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -59,3 +59,10 @@ since taken, to P0288; lists the decided examples whose text or code
 changes, which the first draft missed; and raises D6. The program corpus
 of `litmus/logic-prop/` landed after the first draft, so its examples of
 recursive propositions had not been checked against D3.
+
+A fresh review of this revision found 10 problems, all fixed: `@ h` on an
+arm with one part names that part, so induction on it is allowed; the
+recursor's goal takes the proof too; `Or` is stated as the exception to
+"holes treat a declared proposition as opaque" and to `core.decl.prop`;
+`||` chains nest to the left; the list of changed examples gained three
+entries; and four examples were corrected.
