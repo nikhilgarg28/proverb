@@ -1,0 +1,21 @@
+//~ question: Is the right side of a decided `&&`, `||` or `==>` checked with what the left side says?
+//~ spec: logic.decide, logic.facts.flow
+
+use std::logical::{List, len};
+
+// `l[i]` needs `i < len(l)`, which only the left side says.
+logic fn zero_at(l: List<Nat>, i: Nat) -> bool { decide!(i < len(l) && l[i] === 0) }
+logic fn out_or_zero(l: List<Nat>, i: Nat) -> bool { decide!(i >= len(l) || l[i] === 0) }
+logic fn zero_if_in(l: List<Nat>, i: Nat) -> bool { decide!(i < len(l) ==> l[i] === 0) }
+
+// Under the left side of an outer `&&`, too.
+logic fn points_to_zero(l: List<Nat>, i: Nat) -> bool {
+    decide!(i < len(l) && (l[i] < len(l) && l[l[i]] === 0))
+}
+
+// The condition of an `if` decides it.
+logic fn count_zero(l: List<Nat>, i: Nat) -> Nat {
+    if decide!(i < len(l) && l[i] === 0) { 1 } else { 0 }
+}
+
+fn main() {}
