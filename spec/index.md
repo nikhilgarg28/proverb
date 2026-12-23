@@ -194,6 +194,8 @@ pub logic fn take_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T>;
 
 pub logic fn drop_list<T: Logical + Copy>(n: Nat, xs: List<T>) -> List<T>;
 
+pub logic fn splice_list<T: Logical + Copy>(xs: List<T>, lo: Nat, hi: Nat, ys: List<T>) -> List<T>;
+
 pub logic fn take_length<T: Logical + Copy>(xs: List<T>, n: Nat) -> @(
     n <= length(xs) ==> length(take_list(n, xs)) === n
 );

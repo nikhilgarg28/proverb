@@ -18,6 +18,14 @@ only the current rules; the history lives here.
 - A shared part may be a static; an exclusive part always comes from the
   whole. Writing to a `static` is reported as P0228.
 
+### Slice chapter for methods
+
+- `spec/slice.md` states what holds for every slice method and where they
+  differ from Rust. It no longer repeats about 100 signatures, which std's own
+  source states and the compiler checks. `spec/array.md` drops the cursor
+  functions that are gone.
+- `spec/index.md` lists `splice_list`, the snapshots a released range leaves.
+
 ### Named results are one dependent tuple (RFC 0077, accepted, being built)
 
 - A function's named results are the parts of one dependent tuple in every
