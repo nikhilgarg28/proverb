@@ -23,6 +23,7 @@ fn program(bytes: u64) -> Program {
             params: vec![Param {
                 local: LocalId(0),
                 mode: Mode::Value,
+                limits: None,
             }],
             result: unit,
             locals: locals
