@@ -464,7 +464,8 @@ r[mod.std.trusted.checked]
 Three functions of `std::lifetime` are trusted and have a body:
 `project_ref`, `project_mut` and `split_mut`
 ([life.project, life.split](10-lifetimes.md#selecting-a-part)). The body is
-checked as any body is, so no proof in their contracts is assumed. The mark
-allows them one thing, to build a `Ref` or a `RefMut` from its fields. No
-other function builds one or changes a field of one, whether or not it is
-marked `trusted`, within `std::lifetime` or outside it.
+checked as any body is. They assume no proof ([trust.assume.local](11-trust-and-c.md))
+and call no C function, so their contracts are proved. The mark allows them
+one thing, to build a `Ref` or a `RefMut` from its fields. No other function
+that runs builds one or changes a field of one, whether or not it is marked
+`trusted`, within `std::lifetime` or outside it.

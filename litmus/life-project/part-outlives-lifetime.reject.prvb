@@ -1,8 +1,8 @@
-//~ question: Is a part used after the lifetime of the whole has ended rejected?
-//~ spec: life.project, life.alive-explicit, life.project.exclusive
+//~ question: Can a reference to an exclusive part leave the scope of its lifetime?
+//~ spec: life.project.exclusive, life.scope
 //~ rfc: 0105
 
-use std::lifetime::{Part, find_ref};
+use std::lifetime::{Part, PartMut, project_mut};
 use std::logical::{ModelOf, subst, sym};
 
 pub struct Pair {
@@ -48,15 +48,17 @@ impl Part<Pair> for Second {
     }
 }
 
-fn late() -> u32 {
-    let p = Pair { a: 1, b: 42 };
-    let mut o = None;
-    using p.lend() as r {
-        o = find_ref(r, Second {}); //~ error[P0234]: the key would leave the block that made it
-    }
-    match o {
-        Some(second) => second.get(),
-        None => 7,
+impl PartMut<Pair> for Second {
+    fn get_mut(self, whole: &mut Pair) -> &mut u32 needs(@(<Self as Part<Pair>>::ok(self, whole))) {
+        &mut whole.b
     }
 }
-//~ if-run: reads `p.b` through a reference whose loan has ended
+
+fn late() {
+    let mut p = Pair { a: 1, b: 42 };
+    let mut o = None;
+    using p.lend_mut() as r {
+        o = Some(project_mut(r, Second {})); //~ error[P0234]: the key would leave the block that made it
+    }
+}
+//~ if-run: keeps a reference to `p.b` after the loan it came from has ended

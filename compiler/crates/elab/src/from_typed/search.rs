@@ -2931,8 +2931,10 @@ fn derive_reporting(
         .or_else(|| reflect(k, st, l, goal, known))
         .or_else(|| bool_branch(k, st, l, goal))
         .or_else(|| double_negation(k, st, l, goal))
-        .or_else(|| not_both(k, st, l, goal))
+        // before `not_both`, which searches for a refutation of each side
+        // in full, even when a fact in scope concludes the goal
         .or_else(|| modus_ponens(k, st, l, goal, known))
+        .or_else(|| not_both(k, st, l, goal))
         .or_else(|| rewrite(k, st, l, goal, known))
         .or_else(|| nat_difference(k, st, l, goal))
         .or_else(|| congruence(k, st, l, goal))
@@ -6047,6 +6049,36 @@ mod comparison_tests {
             assert!(or_cases(&k, st, &scope, &goal).is_none(), "{side}");
             scope.pop();
         }
+    }
+
+    /// `!(p && q)` from a fact that concludes it, not by refuting a side,
+    /// though `!p` is known too.
+    #[test]
+    fn a_fact_that_concludes_a_goal_is_used_before_its_parts_are_refuted() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = prop(st, &konst("Nat"));
+        let le = |a, b| apps(konst("Nat.le"), [var(a), var(b)]);
+        let (p, q, r) = (le("x", "y"), le("y", "z"), le("z", "x"));
+        let goal = not_prop(and_prop(p.clone(), q));
+        let rule = T::Pi {
+            domain: Box::new(r.clone()),
+            body: Box::new(goal.clone()),
+        };
+        let mut l = vec![
+            ("x".into(), nat.clone()),
+            ("y".into(), nat.clone()),
+            ("z".into(), nat),
+            ("not_p".into(), prop(st, &not_prop(p))),
+            ("rule".into(), prop(st, &rule)),
+        ];
+        let ty = prop(st, &goal);
+        let refuted = derive(&k, st, &l, &ty).expect("from `!p`");
+        assert!(has_type(&k, st, &l, &refuted, &ty));
+        l.push(("holds".into(), prop(st, &r)));
+        let direct = derive(&k, st, &l, &ty).expect("from the rule");
+        assert_eq!(direct, apps(var("rule"), [var("holds")]));
+        assert!(has_type(&k, st, &l, &direct, &ty));
     }
 
     /// Check the direct candidate itself. A failed candidate otherwise

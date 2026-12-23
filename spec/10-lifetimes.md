@@ -86,6 +86,8 @@ The rules are stated over any permission, not only memory.
 
 ### Selecting a part
 
+*Proposed by [RFC 0105](../design/rfcs/0105-references-to-parts.md).*
+
 A program says which part it wants with a *selector*, a small copyable
 value whose type implements one of three traits of `std::lifetime`. An
 accessor of the selector yields the place, so the core checks where the
@@ -127,14 +129,19 @@ which outlives every lifetime. `find_ref` checks `ok` first and returns
 r[life.project.exclusive]
 `project_mut(r, part)` consumes a `RefMut<k, T>` and returns `Ok` of a
 `RefMut<k, Part::Out>` to the place `part.get_mut` yields when `part.check`
-holds, and `Err` of the `RefMut` it was given when it does not. This part
-does lie within the whole, the only place `get_mut` is given by `&mut`.
+holds, and `Err` of a `RefMut` to the whole when it does not. This part lies
+within the whole, or in storage reached through a permission the whole
+holds. Consuming the whole does not settle its final value: the part can
+still be written, so nothing is known of `final!(r)` until the lifetime ends
+(`life.final`).
 
 r[life.split]
 `split_mut(r, part)` consumes a `RefMut<k, T>` and returns `Ok` of a
-`RefMut` to each of the two places `part.split` yields, or `Err` of the
-`RefMut` it was given. The two places are apart, as the components of any
-accessor's result are ([fn.accessor.one](04-functions.md)).
+`RefMut` to each of the two places `part.split` yields, or `Err` of a
+`RefMut` to the whole. The two places are apart, as the components of any
+accessor's result are ([fn.accessor.one](04-functions.md)). As for
+[life.project.exclusive], the final value of the whole stays unknown until
+the lifetime ends.
 
 The parts are not joined back into the whole. The owner has its place
 again when the lifetime ends; to have the whole again sooner, lend the

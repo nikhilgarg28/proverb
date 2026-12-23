@@ -1092,10 +1092,10 @@ pub fn binary_search_by_key<T: Copy, K: Ord + PartialEq, F: Mapper<T, Output = K
 ## In-place sorting
 
 The stable operations insert each element by exchanging adjacent inverted
-pairs. Equal keys stay in their original order. The unstable variants
-currently reuse the same algorithm and make no stability promise.
-All use constant auxiliary storage, linear comparisons on sorted input
-and quadratic work in the worst case. No allocator is required.
+pairs. Equal keys stay in their original order, and the worst case is
+quadratic. The unstable variants use heapsort, with O(n log n) work in the
+worst case, and make no stability promise. All use constant auxiliary
+storage and linear comparisons on sorted input. No allocator is required.
 
 The natural and comparator sorts move elements without copying them.
 The comparator takes two borrowed elements. A key extractor implements
@@ -1284,7 +1284,7 @@ pub logic fn selection_write<X: Logical + Copy>(
 ```
 
 The implementation currently sorts in place before splitting. It uses
-constant auxiliary storage and takes quadratic time in the worst case.
+constant auxiliary storage and takes O(n log n) time in the worst case.
 Rust's linear selection bound remains a performance gap. The Rust oracle
 checks all 90 valid ranks across prefixes of six arrays for each of the
 three variants. It compares keys for tied payloads, normalizes the order

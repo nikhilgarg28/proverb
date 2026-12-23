@@ -2534,7 +2534,7 @@ pub(crate) fn after_with_workers(
     Ok((p.linked_after(library), origins))
 }
 
-fn elaborate_program_over(
+pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
