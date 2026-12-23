@@ -7380,10 +7380,9 @@ impl<'a> Body<'a> {
     /// `Drop` (`values.open.owned`): its `drop` takes the whole value, and
     /// dropping the fields one by one would leave it out. A pattern that
     /// moved nothing out leaves the value whole; a missing field is an
-    /// error. The `self` of a `drop` is the exception
-    /// (`values.drop.fields-out`). Whether `p` was closed.
+    /// error. Whether `p` was closed.
     fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
-        if self.is_drop_self(p) || self.drop_impl(ty).is_none() {
+        if self.drop_impl(ty).is_none() {
             return Ok(false);
         }
         if all_there(open) {
@@ -7427,9 +7426,10 @@ impl<'a> Body<'a> {
     }
 
     /// The drops of the fields of the open place `p` that are still
-    /// initialized (`values.open.owned`), in declaration order.
+    /// initialized (`values.open.owned`), in declaration order. The `self`
+    /// of a `drop` need not be whole at the end (`values.drop.fields-out`).
     fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
-        if self.close_to_end(&p, ty, open)? {
+        if !self.is_drop_self(&p) && self.close_to_end(&p, ty, open)? {
             return self.drop_call(p, ty);
         }
         for (f, u) in self.fields_of(ty)? {
