@@ -1039,6 +1039,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         self.pending.extend(self.seen.drain(..).rev());
                         visited.clear();
                     }
+                    // what is declared here already did not see the base
+                    for i in 0..self.seen.len() {
+                        let impls = self.tuple_impls(&self.seen[i], &[], Some(&base));
+                        self.declare_tuple_impls(impls);
+                    }
                     self.program.base = Some(base);
                     self.seen.push(d);
                     continue;
@@ -1061,35 +1066,62 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
-    fn declaration(&mut self, d: Dependency) -> Result<()> {
-        // a tuple of scopes is a scope, by the compiler's own
-        // implementation (`gen.scope.tuple`), and a tuple of `Fungible`
-        // types is `Fungible` (`perm.fungible.builtin`), wherever the trait
-        // and the tuple are both present
+    /// The compiler's own implementations that `d` makes with the
+    /// declarations of `local` and `base`: a tuple of scopes is a scope
+    /// (`gen.scope.tuple`), and a tuple of `Fungible` types is `Fungible`
+    /// (`perm.fungible.builtin`), wherever the trait and the tuple are both
+    /// present. Each is the trait, whether it is `Scope`, and the size.
+    fn tuple_impls(
+        &self,
+        d: &Dependency,
+        local: &[Dependency],
+        base: Option<&Shared>,
+    ) -> Vec<(ItemId, bool, usize)> {
+        let mut out = Vec::new();
+        if !matches!(d, Dependency::Trait(_) | Dependency::Tuple(2..)) {
+            return out;
+        }
         for item in ["scope", "fungible"] {
             let Some(id) = self.reader.unrecorded().world.lang_item(item) else {
                 continue;
             };
-            let tuples: Vec<usize> = match &d {
-                Dependency::Trait(t) if *t == id => self
-                    .seen
+            let known = Dependency::Trait(id);
+            let mut sizes: Vec<usize> = match d {
+                Dependency::Trait(t) if *t == id => local
                     .iter()
-                    .filter_map(|s| match s {
-                        Dependency::Tuple(n) => Some(*n),
+                    .chain(base.iter().flat_map(|b| &b.closure))
+                    .filter_map(|o| match o {
+                        Dependency::Tuple(n) if *n >= 2 => Some(*n),
                         _ => None,
                     })
                     .collect(),
-                Dependency::Tuple(n) if self.seen.contains(&Dependency::Trait(id)) => vec![*n],
-                _ => vec![],
-            };
-            for n in tuples.into_iter().filter(|n| *n >= 2) {
-                if item == "scope" {
-                    self.tuple_scope(id, n);
-                } else {
-                    self.tuple_fungible(id, n);
+                Dependency::Tuple(n)
+                    if local.contains(&known)
+                        || base.is_some_and(|b| b.closure.contains(&known)) =>
+                {
+                    vec![*n]
                 }
+                _ => continue,
+            };
+            // the base's set has no order of its own
+            sizes.sort_unstable();
+            sizes.dedup();
+            out.extend(sizes.into_iter().map(|n| (id, item == "scope", n)));
+        }
+        out
+    }
+    fn declare_tuple_impls(&mut self, impls: Vec<(ItemId, bool, usize)>) {
+        for (id, scope, n) in impls {
+            if scope {
+                self.tuple_scope(id, n);
+            } else {
+                self.tuple_fungible(id, n);
             }
         }
+    }
+    fn declaration(&mut self, d: Dependency) -> Result<()> {
+        let impls = self.tuple_impls(&d, &self.seen, self.program.base.as_deref());
+        self.declare_tuple_impls(impls);
         match d {
             Dependency::Trait(id) => self.trait_decl(id)?,
             Dependency::Data(id) => self.data_decl(id)?,
@@ -2422,6 +2454,48 @@ mod tests {
         assert_eq!(crate::record::scoped(ask), crate::record::scoped(ask));
     }
 
+    #[test]
+    fn a_tuple_meets_a_provided_trait_that_a_shared_base_declares() {
+        let mut text = String::from(
+            "use foundation::perm::Fungible; \
+             #[attr(Lang { item: \"scope\" })] pub trait Scope { \
+                 type Key; type Inside<k: Self::Key>; type Held<k: Self::Key>: Fungible; \
+             } ",
+        );
+        for i in 0..SHARE_AT {
+            text.push_str(&format!("struct R{i} {{}} impl Fungible for R{i} {{}} "));
+        }
+        let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
+            name: "std".into(),
+            standard: true,
+            shown_under: "std".into(),
+            files: vec![("lib.prvb".into(), text)],
+        }]);
+        let sigs = crate::items::collect(&resolved, 1);
+        let reader = Reader::new(&resolved);
+        let types = Types::new(&sigs.interner);
+        let lang = |name: &str| Dependency::Trait(resolved.world.lang_item(name).unwrap());
+        // the tuple is declared before the base and after it, and a second
+        // query extends the first
+        for order in [
+            vec![vec![Dependency::Tuple(2), lang("scope")]],
+            vec![vec![lang("scope"), Dependency::Tuple(2)]],
+            vec![vec![lang("scope")], vec![Dependency::Tuple(2)]],
+        ] {
+            let mut b = Builder::new(&reader, &sigs, &types);
+            for step in order {
+                for d in step {
+                    b.require(d);
+                }
+                b.finish().unwrap();
+            }
+            assert!(b.program.base.is_some());
+            let mut names: Vec<&str> = b.program.impls.iter().map(|i| i.name.as_str()).collect();
+            names.sort_unstable();
+            assert_eq!(names, ["source tuple fungible 2", "source tuple scope 2"]);
+        }
+    }
     #[test]
     fn indirect_trait_validation_preserves_mixed_receiver_heads() {
         let mut source = String::from("trait Family { type Out; } ");
