@@ -40,6 +40,8 @@ pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
+/// a `static` assigned or borrowed by `&mut` (`static.read`)
+pub const STATIC_WRITTEN: Code = Code(228);
 /// Scope entry and exit must be paired by using (ops.using.only).
 pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).

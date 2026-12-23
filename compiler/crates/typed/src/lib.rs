@@ -219,6 +219,15 @@ pub struct FnAttrs {
     pub lang: Option<String>,
 }
 
+/// The language items of the only functions that build a `Ref` or a `RefMut`
+/// from its fields (`mod.std.trusted.checked`). Type checking holds every
+/// other function to that.
+pub const PROJECTIONS: [&str; 3] = [
+    "lifetime.project_ref",
+    "lifetime.project_mut",
+    "lifetime.split_mut",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalDecl {
     pub name: String,

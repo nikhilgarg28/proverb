@@ -4460,6 +4460,14 @@ impl Types<'_> {
             // std's `abort(&Abort) -> !` ends the run (RFC 0080 D7)
             Some(item) if item == ABORT && f.body.is_none() => Some(c::Intrinsic::Abort),
             Some(item) if item == UNREACHABLE => None,
+            // an ordinary Core function, whose mark type checking read
+            Some(item)
+                if t::PROJECTIONS.contains(&item.as_str())
+                    && f.attrs.trusted
+                    && f.body.is_some() =>
+            {
+                None
+            }
             // std's grant of the roots to the entry is a trusted erased fn
             Some(item) if item == START && f.attrs.trusted && f.body.is_none() => None,
             Some(item)
@@ -11749,17 +11757,6 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
-                if matches!(
-                    name.as_str(),
-                    "std::lifetime::Ref" | "std::lifetime::RefMut"
-                ) && projection::reference(self.tys.env, self.tys.d, e, name.ends_with("RefMut"))
-                    .is_none()
-                {
-                    return unsupported(
-                        e.node,
-                        "a reference constructor without a checked projection",
-                    );
-                }
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
                 // Logical fields emit no statements. In particular, reading

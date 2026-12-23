@@ -641,6 +641,9 @@ struct Fcx<'c, 'r> {
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
     mutable_place: Option<u32>,
+    /// Each selection of a field of a `Ref` or `RefMut`, with that struct:
+    /// the place it names cannot change ([`Self::written_reference`]).
+    reference_fields: Vec<(u32, ItemId)>,
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
     /// with the loop's `gives` (`ops.loop.gives`)
     exit_tails: Vec<(u32, Option<Node<'r>>)>,
@@ -983,6 +986,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             named_call: None,
             for_iterator: None,
             mutable_place: None,
+            reference_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
@@ -5685,6 +5689,106 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `static.read`: a `static` is never written, so no place in one is
+    /// assigned or borrowed by `&mut`. A `static mut` is not a place at all:
+    /// its storage is reached through its permission (`static.mut`).
+    fn written_static(&mut self, base: Node<'r>, doing: &str) -> bool {
+        if base.kind() != K::PathExpr {
+            return false;
+        }
+        let names = segments(base);
+        let Some(last) = names.last() else {
+            return false;
+        };
+        let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index()) else {
+            return false;
+        };
+        let item = self.cx.reader.resolved().world.item(id);
+        if item.kind != ItemKind::Static {
+            return false;
+        }
+        let decl = self.cx.reader.node(item.file, item.node);
+        if decl.child(K::Mut).is_some() {
+            return false;
+        }
+        let name = last.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::STATIC_WRITTEN,
+                format!("`{name}` is a static, so it cannot be {doing}"),
+                base.span(),
+                "a static is never written",
+            )
+            .help("borrow it by `&`, or declare it `static mut` and write it through the permission `acquire` gives"),
+        );
+        true
+    }
+
+    /// A field of a `Ref` or `RefMut` on the way to a place that is
+    /// changed: a new address in it would be a reference no rule made.
+    fn written_reference(&mut self, place: Node<'r>, doing: &str) -> bool {
+        if self.reference_fields.is_empty() {
+            return false;
+        }
+        let mut e = place;
+        loop {
+            let selected = self.reference_fields.iter().find(|(n, _)| *n == e.index());
+            if let Some((_, id)) = selected.copied() {
+                return self.require_projection(id, place.span(), Some(doing));
+            }
+            match first_expr(e) {
+                Some(inner) => e = inner,
+                None => return false,
+            }
+        }
+    }
+
+    fn is_reference(&self, id: ItemId) -> bool {
+        let reader = self.cx.reader;
+        reader.is_lang(id, "ref") || reader.is_lang(id, "ref_mut")
+    }
+
+    /// `mod.std.trusted.checked`: what makes a reference valid is its lifetime, and
+    /// only the lifetime rules vouch for that. So outside the lending rules,
+    /// which have no body, three trusted functions with checked bodies build
+    /// a `Ref` or a `RefMut`, and no other function builds or changes one.
+    /// Privacy keeps the fields inside `std::lifetime`; this holds within
+    /// it. Reports and returns true when `id` is a reference here.
+    fn require_projection(&mut self, id: ItemId, at: Span, changed: Option<&str>) -> bool {
+        let reader = self.cx.reader;
+        // elsewhere the fields are not visible, which is the error to report
+        if self.cx.sigs.adts[&id].file != self.file || !self.is_reference(id) {
+            return false;
+        }
+        let decl = reader.node(self.sig.file, self.sig.node);
+        let world = &reader.resolved().world;
+        if decl.child(K::TrustedNote).is_some()
+            && proverb_typed::PROJECTIONS.iter().any(|name| {
+                world.lang_item(name).is_some_and(|f| {
+                    let f = world.item(f);
+                    (f.file, f.node) == (self.sig.file, self.sig.node)
+                })
+            })
+        {
+            return false;
+        }
+        let name = self.cx.sigs.adts[&id].name.clone();
+        self.report(
+            Diagnostic::new(
+                proverb_resolve::codes::TRUSTED_DECLARATION,
+                match changed {
+                    Some(doing) => format!("a field of a `{name}` cannot be {doing}"),
+                    None => format!("this function cannot build a `{name}`"),
+                },
+                at,
+                "nothing here shows how long this reference is valid",
+            )
+            .note("only the trusted functions `project_ref`, `project_mut` and `split_mut` make a reference from its fields")
+            .help("select the part with a `Part`, `PartMut` or `Split`, and call one of them"),
+        );
+        true
+    }
+
     /// `values.local`: a place that is assigned or borrowed by `&mut` is
     /// rooted in a local declared `mut`, or in a parameter or alias held
     /// by `&mut`.
@@ -5705,6 +5809,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let base = self.place_base(place);
+        if self.written_static(base, doing) || self.written_reference(place, doing) {
+            return;
+        }
         if self.selected_mode(base) == Some(Mode::Shr) {
             self.report(Diagnostic::new(
                 codes::NOT_MUTABLE,
@@ -8707,7 +8814,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             } else {
                 self.unify(formal, rty);
             }
-            if let Some((Mode::Mut, _)) = f.receiver {
+            // whatever makes an indexed place exclusive, an assignment or a
+            // loan, holds the whole place to that
+            if let Some((Mode::Mut, _)) = f.receiver
+                && n.kind() != K::IndexExpr
+            {
                 self.require_mutable(rnode, "borrowed by `&mut`");
             }
         }
@@ -10302,6 +10413,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         if !self.field_visible(adt, i) {
                             self.field_not_visible(name_tok, adt, i);
                         }
+                        // the fields are private to the file that declares
+                        // them, so no other file has a selection to keep
+                        if adt.file == self.file && self.is_reference(id) {
+                            self.reference_fields.push((n.index(), id));
+                        }
                         // `mod.spec.closed`: a field the spec does not list
                         // is declared in the implementation
                         let reader = &self.cx.reader;
@@ -11482,6 +11598,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.field_init(*i, None);
             }
             return self.error_ty();
+        }
+        if !self.logic {
+            self.require_projection(id, last.span(), None);
         }
         let (args, model) = self.adt_arguments(id, expected);
         let adt = &self.cx.sigs.adts[&id];
@@ -13640,6 +13759,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         };
+        if mode == Mode::Mut {
+            self.require_projection(adt.item, p.span(), Some("borrowed by `&mut`"));
+        }
         let (args, model) = self.adt_arguments(adt.item, Some(ty));
         let made = if model.is_some() {
             ty
