@@ -2620,6 +2620,14 @@ fn pow2_equations(
         {
             continue;
         }
+        // Only a fn with a body can stand for a power: a constructor, such
+        // as `Nat.succ`, cannot, and comparing its application with
+        // `pow(2, n)` computes both sides before it fails.
+        let id = c::tree::id(st, &call);
+        let Some(body) = k.unfold_head(st, l, &id, &g) else {
+            skipped.push(g);
+            continue;
+        };
         // one argument converting to `pow(2, n)`
         if let c::TmTree::App { f, a: n } = &call
             && matches!(&**f, c::TmTree::Const { .. })
@@ -2633,11 +2641,6 @@ fn pow2_equations(
             continue;
         }
         // a body naming `pow` or an alias, one layer
-        let id = c::tree::id(st, &call);
-        let Some(body) = k.unfold_head(st, l, &id, &g) else {
-            skipped.push(g);
-            continue;
-        };
         let body = c::tree::tree(st, body);
         let mut inner = vec![];
         pow_apps(&body, &mut inner);
@@ -2652,10 +2655,14 @@ fn pow2_equations(
                 && let c::TmTree::Const { name: h, .. } = &**f
                 && h != "pow2"
                 && !skipped.contains(h)
-                && pows.iter().any(|pow| equation(st, t, n, pow).is_some())
             {
-                aliases.push(h.clone());
-                names_pow = true;
+                let id = c::tree::id(st, t);
+                if k.unfold_head(st, l, &id, h).is_none() {
+                    skipped.push(h.clone());
+                } else if pows.iter().any(|pow| equation(st, t, n, pow).is_some()) {
+                    aliases.push(h.clone());
+                    names_pow = true;
+                }
             }
         }
         if !names_pow {
