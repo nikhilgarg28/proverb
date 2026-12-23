@@ -128,9 +128,12 @@ the first already says the second.
 
 **`Option<Ptr<T>>`** is promised to be a nullable C pointer (`types.ptr`,
 `trust.layout`): the size and alignment of a pointer, with `None` as null.
-The compiler does not do this yet. It stores a tag beside the pointer, 16
-bytes on a 64-bit target. This RFC changes nothing in the promise, but its
-build must keep it, since proofs will compute the size.
+PR 521 builds this for every enum of two variants where one has no bytes
+and the other is a single `Ptr<T>`, and RFC 0112 states its size. It is
+part of the layout of an enum with no `repr`. An enum that names its tag
+with a `repr` always stores the tag, whatever its variants hold. The size of
+`Option<T>` for a type parameter `T` is not known, since it depends on
+whether `T` is a pointer.
 
 **`offset_of!(S, f)`** is the offset of field `f`, a `usize` at run time
 and its number in a proof, for a struct with a fixed layout. On any other
@@ -415,11 +418,11 @@ a proof where the caller has one, and states which value results.
 T1 to T7 are in [the issue](../../issues/repr-and-transmute.md), with their
 recommendations. The build, once they are decided, in order:
 
-1. Two corrections to today's layout rule, in Lean first and then in the
-   backends and the proof rule: scalar alignments from the target, and
-   `Option<Ptr<T>>` as a nullable pointer. Today a scalar is aligned to its
-   width, which C does not do for `u64` on i686 (4) or `u128` on s390x
-   (8). The nullable pointer is being built in PR 521.
+1. A correction to today's layout rule, in Lean first and then in the
+   backends and the proof rule: scalar alignments from the target. Today a
+   scalar is aligned to its width, which C does not do for `u64` on i686
+   (4) or `u128` on s390x (8), so the C backend refuses such a program
+   there.
 2. `repr`, tag values and `offset_of!`, in the same order, with the front
    end.
 3. The C backend's portable `u128` in the target's byte order, then the
