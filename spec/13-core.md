@@ -875,9 +875,10 @@ obligation at each caller, justifies that restoration.
 r[core.check.return]
 `return (o; t..)` checks the owned result against its declared type and
 requires every `&mut` parameter place to be whole, every local, including
-each parameter taken by value, to be moved-out or plain, every linear
-variable in `L` to be used, and no hold to be in force. Its `t..` check
-against `gives` with each `final x` replaced by the current content of `x`.
+each parameter taken by value, to be in a state that `end` accepts
+([core.check.end](#checking-statements)), every linear variable in `L` to
+be used, and no hold to be in force. Its `t..` check against `gives` with
+each `final x` replaced by the current content of `x`.
 `return places (p..; t..)` is only for an accessor. It checks the declared
 component modes, origins and complete restoration by
 [core.check.accessor-def](#checking-statements) and
@@ -917,6 +918,10 @@ r[core.check.end]
 force on `x` or a part of it. It also accepts an open place whose enclosing
 obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
+So does an open place, `x` or one inside it, whose type implements `Drop`:
+its `drop` takes the whole value (`values.open.owned`), so the place must
+be made whole again and then dropped or moved out. The `self` of a `drop`
+is the exception ([core.check.drop-def](#checking-statements)).
 
 r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. No

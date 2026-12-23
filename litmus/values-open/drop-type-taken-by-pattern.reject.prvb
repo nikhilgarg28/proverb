@@ -1,5 +1,5 @@
 //~ question: Can a pattern move a field out of a value whose type implements `Drop`?
-//~ spec: values.open.owned
+//~ spec: values.open.owned, core.check.end
 
 struct Name { len: u32 }
 struct File { name: Name, fd: u32 }

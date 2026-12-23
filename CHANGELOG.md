@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### Core does not end a value whose `drop` was skipped (RFC 0114, proposed)
+
+- An open place whose type implements `Drop` cannot end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`). `values.open.owned`
+  already said so for source programs, and Core's rules left it out.
+
 ### Equal snapshots give equal models (RFC 0110, accepted, being built)
 
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
