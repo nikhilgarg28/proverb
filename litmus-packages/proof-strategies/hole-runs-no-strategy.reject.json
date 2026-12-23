@@ -1,0 +1,17 @@
+{
+  "question": "Does `_` leave alone a goal that only a strategy proves?",
+  "spec": [
+    "logic.hole",
+    "logic.hole.narrow"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn max(a: Nat, b: Nat) -> Nat {\n    if decide!(a <= b) { b } else { a }\n}\n\nlogic fn max_is_above(a: Nat, b: Nat) -> @(a <= max(a, b)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

@@ -1946,6 +1946,13 @@ def functionAddress (n : Nat) : B Unit := do
       report "P0254" a
       return
 
+/-- The forms that are no operation, so a `let` with `#` has nothing to name
+there, whatever a call inside them gives (`fn.contract.explicit`,
+`values.place.fresh.known`). -/
+def noOperation : List String :=
+  ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
+   "StructExpr", "Block", "IfExpr", "MatchExpr"]
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -2962,12 +2969,21 @@ partial def entryLabels (code : String) (list : Nat) (s : FnSig) : B (Array (Opt
     slots := slots.set! i (some e)
   return slots
 
+/-- `e` without the entries passed to it or parentheses around it, which make
+no difference to what a `let` names (`fn.contract.explicit`). -/
+partial def outermost (e : Nat) : B Nat := do
+  let f ← file
+  if ["WithPerms", "ParenExpr"].contains (f.kind e) then
+    if let some inner := (f.nodes e)[0]? then return ← outermost inner
+  return e
+
 /-- `let y # (a, b) = f(x);`: a name for each entry the outermost operation
 on the right gives, and no more (`fn.contract.explicit`), one for a `?`
 (`ops.try.fact`). The name of a permission is left with no type. -/
 partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   let f ← file
-  let call := if f.kind init == "WithPerms" then (f.nodes init)[0]! else init
+  let call ← outermost init
+  if noOperation.contains (f.kind call) then report "P0201" list; return
   let some (m, s) := (← get).lastCall | return
   if m != call then return
   let df := (← read).w.files[s.file]!.src
@@ -3645,8 +3661,10 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
   | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
   | "ParenExpr" | "WithPerms" | "ByExpr" => placeRoot (f.nodes n)[0]!
   | "PrefixExpr" => return some none
-  | "MethodCall" => return some none
+  -- what a method call selects is known once it is checked
+  | "MethodCall" => return (if (← get).resultModes[n]? == some .val then none else some none)
   | "CallExpr" =>
+    if (← get).resultModes[n]? == some .val then return none
     let callee := (f.nodes n)[0]!
     if f.kind callee == "PathExpr" then
       if let some last := (pathToks f callee).back? then
@@ -3705,13 +3723,14 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
   match f.kind e with
   | "Lit" => return (f.child e "Str").any fun t =>
       (f.text t).startsWith "\"" || (f.text t).startsWith "r\""
-  | "PathExpr" | "FieldExpr" | "IndexExpr" | "MethodCall" => return true
-  | "ParenExpr" | "WithPerms" | "ByExpr" =>
+  | "PathExpr" => return true
+  -- a part of a value is a value (`values.place.fresh`)
+  | "FieldExpr" | "IndexExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
     match (f.nodes e)[0]? with
     | some i => isPlaceExpr i
     | none => return false
   | "PrefixExpr" => return f.has e "Star"
-  | "CallExpr" => return (← placeRoot e).isSome
+  | "CallExpr" | "MethodCall" => return (← placeRoot e).isSome
   | _ => return false
 
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
@@ -3753,6 +3772,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   let parts := f.nodes n
   let op := operator f n
   let place := parts[0]!
+  let a ← expr place none
   -- only a place is assigned (`P0220`)
   if (← placeRoot place).isNone then
     report "P0220" n
@@ -3760,7 +3780,6 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     expect n unit exp
     return unit
   changeable place n
-  let a ← expr place none
   -- on a value of a generic type, its `OpAssign` trait's member
   -- (`ops.trait.assign`)
   if op != "=" then
@@ -3787,6 +3806,8 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
   let _ ← expr inner (some t)
+  -- only a place is borrowed (`P0220`)
+  if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/

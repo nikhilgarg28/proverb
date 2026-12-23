@@ -1,0 +1,17 @@
+{
+  "question": "Is a value of type `Proof` rejected where a proof is due?",
+  "spec": [
+    "logic.strategy.goal",
+    "logic.strategy.erase"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Proof;\n\nlogic fn small(a: Nat, p: Proof) -> @(a <= 3) {\n    p\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Proof` describes a proof and is none"
+  }
+}

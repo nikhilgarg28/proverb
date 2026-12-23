@@ -1,0 +1,47 @@
+//~ question: Can a field be read straight off a call or a `?`?
+//~ spec: values.place.fresh
+//~ rfc: 0100
+
+struct Own { n: u32 }
+struct Pair { own: Own, count: u32, at: (u32, u32) }
+
+impl Own {
+    fn get(&self) -> u32 { self.n }
+
+    fn raise(&mut self) -> u32 {
+        self.n = 6;
+        self.n
+    }
+}
+
+fn make(k: u32) -> Pair { Pair { own: Own { n: k }, count: 7, at: (8, k) } }
+fn get(k: u32) -> Option<Pair> { if k == 0 { None } else { Some(make(k)) } }
+fn take(o: Own) -> u32 { o.n }
+
+fn copied(k: u32) -> u32 { make(k).count }
+fn nested(k: u32) -> bool { make(k).own.n == make(k).at.1 }
+fn moved(k: u32) -> u32 {
+    let o = make(k).own;
+    take(o)
+}
+fn passed(k: u32) -> u32 { take(make(k).own) }
+fn method(k: u32) -> u32 { make(k).own.get() }
+fn method_mut(k: u32) -> u32 { make(k).own.raise() }
+fn grouped(k: u32) -> u32 { (make(k).at).1 }
+fn asked(k: u32) -> Option<u32> { Some(get(k)?.count) }
+fn asked_own(k: u32) -> Option<Own> { Some(get(k)?.own) }
+
+fn or(o: Option<u32>) -> u32 { match o { Some(x) => x, None => 0 } }
+fn or_own(o: Option<Own>) -> u32 { match o { Some(x) => x.n, None => 0 } }
+
+//~ run: copied(3) => 7
+//~ run: nested(3) => true
+//~ run: moved(4) => 4
+//~ run: passed(5) => 5
+//~ run: method(5) => 5
+//~ run: method_mut(5) => 6
+//~ run: grouped(5) => 5
+//~ run: or(asked(1)) => 7
+//~ run: or(asked(0)) => 0
+//~ run: or_own(asked_own(9)) => 9
+//~ run: or_own(asked_own(0)) => 0

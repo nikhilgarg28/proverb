@@ -52,13 +52,13 @@ In `Name::Arm(witnesses) @ (p1, .., pn)` with two or more proofs, each `pi`
 proves the arm's `i`th part for the witnesses and the proofs before it, and
 `n` is the number of parts. `@ h` or `@ (h)`, with one proof, proves the
 whole condition as `logic.prop.build` says. Two or more proofs for an arm
-with another number of parts is P0288, which gives the arm's number of
+with another number of parts is P0293, which gives the arm's number of
 parts and suggests `@ (..)` with that many proofs or `@ h`.
 
 ```
 let r = Reachable::Via(m) @ (step, rest);     // two parts, two proofs
 let s = Reachable::Via(m) @ (both);           // one proof: of the whole condition
-let t = Reachable::Via(m) @ (step, rest, x);  // P0288: `Via` has 2 parts
+let t = Reachable::Via(m) @ (step, rest, x);  // P0293: `Via` has 2 parts
 ```
 
 r[logic.prop.match.parts]
@@ -67,7 +67,7 @@ In a match or a `let` on a proof, the proof pattern `Name::Arm(w..) @ (h1,
 `i`th part, where `n` is the number of parts and each `hi` is a name or
 `_`. `@ h` binds the whole condition, as `logic.prop.match` says; for an arm
 with one part that is the part. Two or
-more names for an arm with another number of parts is P0288.
+more names for an arm with another number of parts is P0293.
 
 ```
 match r {

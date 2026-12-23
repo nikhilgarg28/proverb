@@ -640,6 +640,7 @@ fn emit(
                     let native = proverb_backend_llvm::NativeOptions {
                         optimize: options.release,
                         retain_ir: options.emit == Emit::LlvmIr,
+                        cpu: options.target_cpu.unwrap_or_default(),
                     };
                     let started = std::time::Instant::now();
                     let result = match entry {
