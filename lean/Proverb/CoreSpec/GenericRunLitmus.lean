@@ -484,7 +484,37 @@ def cases : List (String × Ty × S) := [
       (.var "r" i64 (.assign (loc "r") (call "get_or" [i64] [.val (.move (loc "o")), .val (int 1 64 true)])
         (.ret (.copy (loc "r")) [])))))]
 
+/-- `fn relay<; N: Nat>(o: GOpt<[u32; N]>) -> GOpt<[u32; N]> { o }`: the
+length is in the layout of a type that only holds the array. -/
+def relaySig : Sg :=
+  let t := gopt (.array u32 (.param "N"))
+  { generic := [("N", .ty (c "Nat"))], params := [("o", .val, t)], ret := .owned t }
+
+/-- `last(relay::<2>(Some([5, 6]))) + last(relay::<3>(Some([7, 8, 9])))`,
+`last` the last element of the payload. -/
+def lengthsProgram (base : Program) : Program :=
+  let last (r : String) (xs : List Int) (rest : S) : S :=
+    let n := xs.length
+    let A : Ty := .array u32 (.lit n)
+    let elems := .array u32 (xs.map (int · 32 false))
+    .var (r ++ "a") A <| .assign (loc (r ++ "a")) elems <|
+    .var (r ++ "o") (gopt A) <|
+    .assign (loc (r ++ "o")) (.variant (gopt A) "Some" [.copy (loc (r ++ "a"))] []) <|
+    .var (r ++ "p") (gopt A) <|
+    .assign (loc (r ++ "p"))
+      (.call { callee := .fn "relay", indices := [.nat n] } [.val (.move (loc (r ++ "o")))] [] [] []) <|
+    .var (r ++ "b") A <|
+    .assign (loc (r ++ "b")) (call "get_or" [A] [.val (.move (loc (r ++ "p"))), .val (.copy (loc (r ++ "a")))]) <|
+    .var r u32 <|
+    .assign (loc r) (.use (.copy (.elem (loc (r ++ "b")) (ixc (n - 1)) (embed (numeralLe n n))))) rest
+  let P := program base u32 <|
+    last "x" [5, 6] <| last "y" [7, 8, 9] <|
+    .var "r" u32 <| .assign (loc "r") (call "add" [] [.val (.copy (loc "x")), .val (.copy (loc "y"))]) <|
+    .ret (.copy (loc "r")) []
+  { P with fns := ("relay", relaySig) :: P.fns, bodies := ("relay", .ret (.move (loc "o")) []) :: P.bodies }
+
 def programs (base : Program) : List (String × Program) :=
-  cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body)
+  cases.map (fun (name, R, body) => (s!"generic runs, {name}", program base R body)) ++
+    [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base)]
 
 end Proverb.CoreSpec.Kernel.GenericRunLitmus

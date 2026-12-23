@@ -39,6 +39,11 @@ inductive Len where
   | param (name : String)
   deriving Repr, DecidableEq, Inhabited
 
+/-- The parameter a length is, if it is one. -/
+def Len.name? : Len → Option String
+  | .word x _ | .param x => some x
+  | .lit _ => none
+
 /-- Runtime types (`core.syntax.types`). A struct, enum or union is applied
 to types and to logical indices, which are terms. `logical` is a logical
 type in a field or parameter position. -/
