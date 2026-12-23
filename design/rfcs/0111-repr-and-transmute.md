@@ -112,6 +112,10 @@ scalar's alignment is therefore part of the target's description, checked
 against its C compiler where there is one, and never computed from the
 scalar's size.
 
+The compiler does compute it from the size today, in the rule its backends
+share and in the Lean model, so its rule gives that struct 16 bytes on both
+targets. The build corrects this for every type, with a `repr` or without.
+
 A field of a `repr(C)` struct may be of a type with no `repr`. Its size and
 alignment are known, so the fields after it have known offsets, and nothing
 is promised about its inside.
@@ -121,6 +125,12 @@ means today: its values may cross to C, so it must satisfy
 `trust.abi.values`, and a public one is published in the package's header.
 `#[repr(C)]` alone asks for none of that. Writing both is an error, since
 the first already says the second.
+
+**`Option<Ptr<T>>`** is promised to be a nullable C pointer (`types.ptr`,
+`trust.layout`): the size and alignment of a pointer, with `None` as null.
+The compiler does not do this yet. It stores a tag beside the pointer, 16
+bytes on a 64-bit target. This RFC changes nothing in the promise, but its
+build must keep it, since proofs will compute the size.
 
 **`offset_of!(S, f)`** is the offset of field `f`, a `usize` at run time
 and its number in a proof, for a struct with a fixed layout. On any other
@@ -388,15 +398,22 @@ a proof where the caller has one, and states which value results.
 T1 to T7 are in [the issue](../../issues/repr-and-transmute.md), with their
 recommendations. The build, once they are decided, in order:
 
-1. `repr`, tag values, target alignments and `offset_of!`, in the Lean
-   layout rule first, then the front end and the backends.
-2. The three traits, their derives and their logical members, with the
+1. Two corrections to today's layout rule, in Lean first and then in the
+   backends and the proof rule: scalar alignments from the target, and
+   `Option<Ptr<T>>` as a nullable pointer.
+2. `repr`, tag values and `offset_of!`, in the same order, with the front
+   end.
+3. The three traits, their derives and their logical members, with the
    round-trip laws proved in Lean.
-3. `transmute_valid` in Core and the backends, `transmute` and
+4. `transmute_valid` in Core and the backends, `transmute` and
    `try_transmute` on top.
-4. The views.
+5. The views.
 
-It needs the computed sizes of PR 463. Verification: random types laid out
-by the Lean rule, the C compiler, Cranelift and LLVM must agree, on 32-bit
-x86 and a big-endian target too; every accepted example runs on each
-backend and on the Lean interpreter.
+It needs the computed sizes of PR 463. That branch also has
+`std::mem::representation` (`Encode`, `Decode`, `convert`) and the Heap's
+`convert_at`, which build the new value through a representation the caller
+chooses. They are removed if `transmute` covers their uses.
+
+Verification: random types laid out by the Lean rule, the C compiler,
+Cranelift and LLVM must agree, on 32-bit x86 and a big-endian target too;
+every accepted example runs on each backend and on the Lean interpreter.
