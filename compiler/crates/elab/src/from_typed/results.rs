@@ -950,7 +950,7 @@ impl Body<'_> {
                 p: part(i),
             });
             let t = self.id(&c::TmTree::Var { x: x.clone() });
-            at.push((i.to_string(), t));
+            at.push((c::kernel::field_name(&i.to_string()), t));
             bound.push((x, c::tree::tree(self.st, r#type)));
             terms.push(c::LArg::Term { t });
         }
