@@ -519,8 +519,8 @@ impl<T: Clone> LayeredVec<T> {
     }
 
     /// Every position at which the lists differ, in order, with those that
-    /// only the longer one has. Return None unless both suffixes are shared
-    /// tables with the same frozen prefix.
+    /// only the longer one has. Return None unless they have the same frozen
+    /// prefix, and suffixes that are shared or of which one is empty.
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>>
     where
         T: Eq,
@@ -528,12 +528,17 @@ impl<T: Clone> LayeredVec<T> {
         if !Arc::ptr_eq(&self.base, &other.base) {
             return None;
         }
-        let (Tail::Shared(a), Tail::Shared(b)) = (&*self.own, &*other.own) else {
-            return None;
-        };
-        let mut result = vec![];
-        a.differences(b, self.base.len(), &mut result);
-        Some(result)
+        match (&*self.own, &*other.own) {
+            (Tail::Shared(a), Tail::Shared(b)) => {
+                let mut result = vec![];
+                a.differences(b, self.base.len(), &mut result);
+                Some(result)
+            }
+            (a, b) if a.is_empty() || b.is_empty() => {
+                Some((self.base.len()..self.len().max(other.len())).collect())
+            }
+            _ => None,
+        }
     }
 
     /// Every position at which the lists differ, in order, with those that
@@ -934,6 +939,7 @@ mod tests {
             own.share_clients();
             other.share_clients();
             assert_eq!(own.changed_positions(&other), expected);
+            assert_eq!(own.client_changes(&other), Some(expected));
         }
     }
 
