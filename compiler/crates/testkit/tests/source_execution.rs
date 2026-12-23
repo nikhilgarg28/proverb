@@ -353,3 +353,8 @@ fn a_copy_projection_used_twice_in_a_generic_body_runs() {
          fn main() -> u32 { let b = Booth { next: 42 }; let (x, _) = twice(&b); x }",
     );
 }
+
+#[test]
+fn a_write_through_a_borrow_shows_only_in_the_place_it_borrows() {
+    assert_source_returns_42(include_str!("source-runs/borrow-exclusive.prvb"));
+}

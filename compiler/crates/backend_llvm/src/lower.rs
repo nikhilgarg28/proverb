@@ -649,9 +649,21 @@ impl Lower<'_> {
                 let v = if tb == fb {
                     x.v.clone()
                 } else if tb < fb {
-                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                    // A proved conversion keeps the value, so the bits it
+                    // drops are zeros or copies of the sign.
+                    let fits = match (*mode == Overflow::Proved, fs, ts) {
+                        (false, ..) => "",
+                        (true, true, true) => " nsw",
+                        (true, false, true) => " nuw nsw",
+                        (true, _, false) => " nuw",
+                    };
+                    self.expr(format!("trunc{fits} {from} {} to {target}", x.v))
                 } else {
-                    let ext = if fs { "sext" } else { "zext" };
+                    let ext = match (*mode == Overflow::Proved, fs, ts) {
+                        (true, true, false) => "zext nneg",
+                        (_, true, _) => "sext",
+                        (_, false, _) => "zext",
+                    };
                     self.expr(format!("{ext} {from} {} to {target}", x.v))
                 };
                 let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
@@ -852,9 +864,19 @@ impl Lower<'_> {
                     .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
                     .collect::<Vec<_>>()
                     .join(" ");
-                self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                // The tag is checked apart from the choice of an arm, so an
+                // arm proved impossible leaves no test behind.
+                let (dispatch, never) = (self.id(), self.id());
+                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
+                self.ins(format!(
+                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                ));
                 self.label(&invalid);
                 self.abort(6);
+                self.label(&dispatch);
+                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                self.label(&never);
+                self.ins("unreachable");
                 let mut falls = false;
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);
