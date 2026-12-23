@@ -366,11 +366,12 @@ def check(row, workload, full):
             if (s["bulk_headers"] or s["packed_copy"] or
                     max(s["translated_headers"], s["translated_names"]) > 8):
                 raise RuntimeError(f"unexpected position work {s}")
-            if row.get("ranges"):
+            # A file read again from disk must find its edit as a range does.
+            if workload != "unchanged":
                 work = s["source_splice"]
                 if (not work or not 0 < work["copied_bytes"] <= 512 or
                         not 1 <= work["pieces"] <= 3 or work["flattened"]):
-                    raise RuntimeError(f"unexpected range edit work {work}")
+                    raise RuntimeError(f"unexpected source edit work {work}")
             if workload in ("edit-method", "edit-body", "edit-width") and s["function_regions"] != 1:
                 raise RuntimeError(f"expected one shared replacement region, got {s}")
 

@@ -606,7 +606,11 @@ impl ModuleParses {
         {
             return Ok(raw.text.clone());
         }
-        std::fs::read_to_string(file).map(Into::into)
+        let now = std::fs::read_to_string(file)?;
+        Ok(match state.modules.get(file) {
+            Some(old) if !old.partial => old.text.reread(&old.parsed.tree, now),
+            _ => now.into(),
+        })
     }
 
     pub(super) fn finish(&self, discard: bool) {

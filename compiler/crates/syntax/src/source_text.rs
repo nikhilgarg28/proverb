@@ -154,17 +154,69 @@ impl SourceText {
         }
         self.deref().get(r)
     }
+    /// The file of this text as it reads now. Its difference from this text
+    /// is kept when it is inside one function, so that later stages look at
+    /// that function only, as for an edit that arrives as a range.
+    pub fn reread(&self, tree: &crate::Tree, now: String) -> Self {
+        let (old, new) = (self.len(), now.len());
+        let mut first = 0;
+        for piece in self.pieces() {
+            let n = common_start(piece, &now.as_bytes()[first..]);
+            first += n;
+            if n < piece.len() {
+                break;
+            }
+        }
+        if first == old && old == new {
+            return self.clone();
+        }
+        // The two ends may not claim the same bytes, as in `aa` to `aaa`.
+        let mut last = 0;
+        let limit = old.min(new) - first;
+        for piece in self.pieces().rev() {
+            let n = common_end(piece, &now.as_bytes()[..new - last]);
+            last += n;
+            if n < piece.len() || last >= limit {
+                break;
+            }
+        }
+        last = last.min(limit);
+        // Both texts agree outside the edit, so they share its boundaries.
+        while !now.is_char_boundary(first) {
+            first -= 1;
+        }
+        while !now.is_char_boundary(new - last) {
+            last -= 1;
+        }
+        let edit = first..old - last;
+        if self.function(tree, &edit).is_some()
+            && let Some(text) = self.splice(tree, edit, &now[first..new - last])
+        {
+            return text;
+        }
+        now.into()
+    }
+    /// The physical source in order.
+    fn pieces(&self) -> impl DoubleEndedIterator<Item = &[u8]> {
+        let starts = std::iter::once(0).chain(self.raw.pieces.iter().map(|p| p.end));
+        let starts: Vec<_> = starts.collect();
+        (0..self.raw.pieces.len()).map(move |i| {
+            let p = &self.raw.pieces[i];
+            &p.text.as_bytes()[p.offset..p.offset + (p.end - starts[i])]
+        })
+    }
+    /// The extent of the function that has the whole edit inside it.
+    fn function(&self, tree: &crate::Tree, edit: &Range<usize>) -> Option<Range<usize>> {
+        let (function, _) = tree.function_at(u32::try_from(edit.start).ok()?)?;
+        let span = function.span();
+        let span = span.start as usize..span.end as usize;
+        (span.start <= edit.start && edit.end <= span.end).then_some(span)
+    }
     pub fn splice(&self, tree: &crate::Tree, r: Range<usize>, replacement: &str) -> Option<Self> {
         if !self.suffix().is_empty() || r.start > r.end || r.end > self.len() {
             return None;
         }
-        let span = tree
-            .function_at(u32::try_from(r.start).ok()?)
-            .map(|(f, _)| f.span());
-        let scope = span
-            .map(|s| s.start as usize..s.end as usize)
-            .filter(|s| s.start <= r.start && r.end <= s.end)
-            .unwrap_or(0..self.len());
+        let scope = self.function(tree, &r).unwrap_or(0..self.len());
         let text = [
             self.slice(scope.start..r.start)?,
             replacement,
@@ -212,6 +264,30 @@ impl SourceText {
         })
     }
 }
+
+/// How many leading bytes agree. Whole blocks compare at memory speed.
+fn common_start(a: &[u8], b: &[u8]) -> usize {
+    let equal = |(a, b): &(&[u8], &[u8])| a == b;
+    let blocks = a.chunks(4096).zip(b.chunks(4096));
+    let start = 4096 * blocks.take_while(equal).count();
+    let start = start.min(a.len()).min(b.len());
+    let rest = a[start..].iter().zip(&b[start..]);
+    start + rest.take_while(|(a, b)| a == b).count()
+}
+
+/// How many trailing bytes agree.
+fn common_end(a: &[u8], b: &[u8]) -> usize {
+    let equal = |(a, b): &(&[u8], &[u8])| a == b;
+    let blocks = a.rchunks(4096).zip(b.rchunks(4096));
+    let end = 4096 * blocks.take_while(equal).count();
+    let end = end.min(a.len()).min(b.len());
+    let rest = a[..a.len() - end]
+        .iter()
+        .rev()
+        .zip(b[..b.len() - end].iter().rev());
+    end + rest.take_while(|(a, b)| a == b).count()
+}
+
 impl From<String> for SourceText {
     fn from(s: String) -> Self {
         let text = Arc::new(s);
@@ -322,6 +398,56 @@ impl SourceText {
 mod tests {
     use super::*;
     use crate::{parse_module, reparse_revision};
+
+    #[test]
+    fn a_reread_file_keeps_an_edit_inside_one_function() {
+        let filler = |n: usize| {
+            (0..n)
+                .map(|i| format!("fn x{i}() {{}}\n"))
+                .collect::<String>()
+        };
+        let (before, after) = (filler(700), filler(900));
+        let whole = |body: &str| format!("{before}fn a() {{ {body} }}\n{after}");
+        let mut text = whole("aa");
+        let mut parsed = parse_module(&text);
+        let mut source = SourceText::from(text.clone());
+        assert!(source.reread(&parsed.tree, text.clone()).same(&source));
+        // Repeated letters, characters that share a byte, both ends of the
+        // body, and nothing left of it.
+        for body in [
+            "aaa", "aa", "\"β\"", "\"γ\"", "\"xγ\"", "", "a", "aba", "aa",
+        ] {
+            let next = whole(body);
+            let now = source.reread(&parsed.tree, next.clone());
+            let edit = now.change_since(&source).expect(body);
+            assert!(edit.len() <= 6, "{body} {edit:?}");
+            assert_eq!(now.len(), next.len());
+            assert!(!source.flattened() && !now.flattened());
+            let after = parse_module(&next);
+            if let Some(patch) = reparse_revision(&source, &parsed, &now) {
+                assert_eq!(patch.encode_clean(), after.encode_clean(), "{body}");
+                parsed = patch;
+            } else {
+                parsed = after;
+            }
+            let mut contents = String::new();
+            now.visit(0..now.len(), |s| contents.push_str(s));
+            assert_eq!(contents, next);
+            (source, text) = (now, next);
+        }
+        // Items that change around the functions need a whole parse.
+        for next in [
+            text.replace("fn a", "fn b"),
+            format!("{text}fn last() {{}}"),
+            format!("fn first() {{}}{text}"),
+            text.replace("x3()", "y3()").replace("aa", "bb"),
+            String::new(),
+        ] {
+            let now = source.reread(&parsed.tree, next.clone());
+            assert_eq!(now.as_str(), next);
+            assert!(reparse_revision(&source, &parsed, &now).is_none(), "{next}");
+        }
+    }
 
     #[test]
     fn distant_edits_share_text_and_only_certify_the_direct_parent() {
