@@ -266,7 +266,10 @@ pub(super) fn recursive_equation(
             equation,
         ],
     );
-    let refl = apps(c("Eq.refl", &[1]), [result, apps((*def.value).clone(), args)]);
+    let refl = apps(
+        c("Eq.refl", &[1]),
+        [result, apps((*def.value).clone(), args)],
+    );
     Some(app(back, refl))
 }
 
