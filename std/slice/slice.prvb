@@ -107,8 +107,9 @@ impl<T: ?Discard> [T] {
         let end: Nat = length(take_list(i, xs));
         let whole: @(take_list(i, xs) === take_list(end, xs)) =
             congr(sym(size), |m: Nat| take_list(m, xs));
+        let same: @(i <= self.len() ==> self[..i] === self[..i]) = |_b| _;
         let part: @(end <= self.len() ==> self[..i] === self[..end]) =
-            transfer_index(|m: Nat| m <= self.len() ==> self[..i] === self[..m], model!(i), end, size, |_b| _);
+            transfer_index(|m: Nat| m <= self.len() ==> self[..i] === self[..m], model!(i), end, size, same);
         let here: @(i < self.len()) = _;
         let cell: @(forall |b: @(end < length(xs))| read_at(xs, i, here) === read_at(xs, end, b)) =
             transfer_index(
@@ -763,6 +764,7 @@ fn match_len_at<T: PartialEq>(s: &[T], p: &[T], start: usize) -> (i: usize)
 impl<T: PartialEq> [T] {
     pub fn starts_with(&self, p: &[T]) -> (ok: bool)
         gives(
+            @(ok ==> p.len() <= self.len()),
             @(
                 ok
                     <==> (
@@ -816,6 +818,7 @@ impl<T: PartialEq> [T] {
     // when both are equally far from their ends.
     pub fn ends_with(&self, p: &[T]) -> (ok: bool)
         gives(
+            @(ok ==> p.len() <= self.len()),
             @(
                 ok
                     <==> (
@@ -906,22 +909,28 @@ impl<T: PartialEq> [T] {
         let last: Nat = length(take_list(end, xs));
         let whole: @(take_list(end, xs) === take_list(last, xs)) =
             congr(sym(size), |m: Nat| take_list(m, xs));
+        let same: @(end <= self.len() ==> self[..end] === self[..end]) = |_b| _;
         let part: @(last <= self.len() ==> self[..end] === self[..last]) =
-            transfer_index(|m: Nat| m <= self.len() ==> self[..end] === self[..m], model!(end), last, size, |_b| _);
+            transfer_index(|m: Nat| m <= self.len() ==> self[..end] === self[..m], model!(end), last, size, same);
         self[..end]
     }
 
     pub fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
-                p.len() <= self.len()
-                    ==> (forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])
-                        ==> snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))
+                (
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> snapshots<T>(snap!(rest)) === drop_list(p.len(), snapshots<T>(snap!(self)))
             ),
             @(
                 p.len() <= self.len()
-                    ==> (forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j])
-                        ==> rest === self[p.len()..]
+                    ==> (
+                    p.len() <= self.len()
+                        && forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]
+                )
+                    ==> rest === self[p.len()..]
             ),
             @(
                 !(
@@ -948,12 +957,14 @@ impl<T: PartialEq> [T] {
     pub fn trim_suffix(&self, p: &[T]) -> (rest: &[T])
         gives(
             @(
-                p.len() <= self.len()
-                    ==> (forall |j: Nat|
+                (
+                    p.len() <= self.len()
+                        && forall |j: Nat|
                     j < p.len()
                         ==> forall |k: Nat|
-                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j])
-                        ==> rest.len() + p.len() === self.len()
+                            k < self.len() ==> k + p.len() === j + self.len() ==> self[k] == p[j]
+                )
+                    ==> rest.len() + p.len() === self.len()
             ),
             @(
                 !(
