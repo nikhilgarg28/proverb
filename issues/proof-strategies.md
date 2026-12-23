@@ -94,3 +94,32 @@ the names `check`, `compute` and `linear`; a declaration that depends on itself
 through a run is an error too; the error of a run that finds nothing is a rule; four
 decided examples would change and not one; and `ops.by.prop`, `mod.std.trusted` and
 `core.syntax.functions` are amended. Nine examples were added.
+
+### 2026-12-23, project thread "Build proof strategies"
+
+RFC 0101 is built on branch `claude/project-thread-uwy26i`, not to be merged before
+S11. 67 of the 69 examples give the verdict they state. The other two,
+`builds-a-goal.reject` and `symbol-as-a-name.reject`, are refused as they should be
+and expect another text than the compiler's. Their new texts are on branch
+`claude/rfc-0101-example-texts` and need the owner's agreement, together with S11.
+
+The RFC leaves these to the build. Each was chosen as follows, for the owner to
+review:
+
+| Open point | Chosen |
+|---|---|
+| The forms of a `Term` that have no name | A last variant `Unlisted`, which only `std::proof` may name. A `match` elsewhere that has an arm for every named form is told that it lacks one for the rest |
+| What a built-in step is to the kernel | An opaque definition with a fixed value (`None`, `false`, or its argument), so there is no new axiom, and nothing can be proved from what a step returns |
+| The limit of a run | 4,000,000 units of work. An evaluation step is one, and a search for a hole is 1,000 and 10 for each node of the terms it reads. A run that only evaluates gets there in 0.3 s in a release build |
+| The bounds of `search` | 12 rounds between two case splits, 6 splits deep, 400 facts in one branch and 4,000 steps in all |
+| Error codes | P0327 for a `names!` that is misplaced or too long, and P0328 for a run that cannot go on: an unknown value, the limit, a body it may not read, or a proof of another goal. A run that finds nothing is P0312, as a hole is |
+| `by compute` and `by linear` that fail | They are strategies, so they have the error of one, which shows the goal |
+| Proofs in the signature of a logic fn | Each is held as a definition of its own beside the fn. A strategy can then prove one, and so can `_` |
+| Type arguments in a `Term` | They are part of the `Symbol`, so `Call` has arguments that are values only. Two uses of a fn at different types have different symbols |
+| Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |
+
+`mod.prelude` and `syntax.expr.builtin` change when the RFC is accepted. Until then
+`cargo xtask check` has three errors on the branch, one for each of `check`,
+`compute` and `linear`, which the prelude of std has and the rule does not list. The
+four variants of `litmus/unfold-term/computation-opened-definitions.accept` are
+refused on the branch, as the RFC says they would be.
