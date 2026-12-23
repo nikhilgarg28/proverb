@@ -235,19 +235,34 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it: the hole's id, and the context it stands in.
-    Unproved(u32, Vec<(String, c::LogicalTy)>),
+    /// No fact proves it.
+    Unproved {
+        /// The hole's.
+        id: u32,
+        /// The context it stands in.
+        l: Vec<(String, c::LogicalTy)>,
+        /// Why, where the program can do something about it.
+        why: Option<String>,
+    },
     /// The walk meets a form it does not look under.
     Form,
 }
 
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
-pub(super) fn fill(k: &c::kernel::Kernel<'_>, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
-    fill_in(k, st, &[], t)
+/// `parameters` names the outermost binders, for messages.
+pub(super) fn fill(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: c::Tm,
+    parameters: &[String],
+) -> Result<c::Tm, Unfilled> {
+    let mut walk = Walk::new(&super::FactSearch, k, st, &[], t);
+    walk.parameters = parameters;
+    walk.term(st, t)
 }
 
-/// [`fill`] in the logical context `l`.
+/// The term `t` with its holes filled in the logical context `l`.
 pub(super) fn fill_in(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -264,14 +279,7 @@ pub(super) fn fill_with(
     l: &[(String, c::LogicalTy)],
     t: c::Tm,
 ) -> Result<c::Tm, Unfilled> {
-    Walk {
-        search,
-        k,
-        l: l.to_vec(),
-        fresh: 0,
-        written: vec![quotient::quotients(st, t)],
-    }
-    .term(st, t)
+    Walk::new(search, k, st, l, t).term(st, t)
 }
 
 struct Walk<'a, 'p> {
@@ -284,9 +292,32 @@ struct Walk<'a, 'p> {
     /// variables named locals: they give their facts to a hole
     /// ([`Walk::solve`]).
     written: Vec<Vec<(c::Tm, c::Tm)>>,
+    /// The program's names of the binders the walk opens next, while it
+    /// is among the parameters of a definition.
+    parameters: &'a [String],
+    /// Each opened parameter's local and the program's name of it.
+    names: Vec<(String, String)>,
 }
 
-impl Walk<'_, '_> {
+impl<'a, 'p> Walk<'a, 'p> {
+    fn new(
+        search: &'a search::ProofSearch,
+        k: &'a c::kernel::Kernel<'p>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        t: c::Tm,
+    ) -> Self {
+        Self {
+            search,
+            k,
+            l: l.to_vec(),
+            fresh: 0,
+            written: vec![quotient::quotients(st, t)],
+            parameters: &[],
+            names: vec![],
+        }
+    }
+
     fn term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
         if !st.info(t.0).has_hole() {
             return Ok(t);
@@ -299,9 +330,7 @@ impl Walk<'_, '_> {
                 };
                 let ty = self.term(st, ty)?;
                 if let Some(id) = hole {
-                    return self
-                        .solve(st, id, ty)
-                        .ok_or_else(|| Unfilled::Unproved(id, std::mem::take(&mut self.l)));
+                    return self.solve(st, id, ty);
                 }
                 let value = self.term(st, value)?;
                 // the variable keeps its value (`core.ctx`), as where Core
@@ -314,7 +343,13 @@ impl Walk<'_, '_> {
                 Ok(mk::let_e(st, ty, value, body))
             }
             View::Lam { domain, body } => {
+                // a binder inside the domain is not a parameter
+                let parameters = std::mem::take(&mut self.parameters);
                 let domain = self.term(st, domain)?;
+                if let Some((name, rest)) = parameters.split_first() {
+                    self.names.push((self.local(), name.clone()));
+                    self.parameters = rest;
+                }
                 let body = self.under(st, search::prop(domain), body)?;
                 Ok(mk::lam(st, domain, body))
             }
@@ -333,7 +368,7 @@ impl Walk<'_, '_> {
     /// `m`, and `a = q * m + r`) as it does in a body: they join the
     /// context the search reads, each bound by a `let` around the proof
     /// found.
-    fn solve(&mut self, st: &mut Store, id: u32, goal: c::Tm) -> Option<c::Tm> {
+    fn solve(&mut self, st: &mut Store, id: u32, goal: c::Tm) -> Result<c::Tm, Unfilled> {
         let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
         for q in self.written.iter().flatten() {
             if !pairs.contains(q) {
@@ -352,10 +387,18 @@ impl Walk<'_, '_> {
         facts.extend(super::laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
-        let proof = self
-            .search
-            .solution(id, self.k, st, &l, &search::prop(goal))?;
-        term::lets(st, proof, &facts)
+        let goal = search::prop(goal);
+        self.search
+            .solution(id, self.k, st, &l, &goal)
+            .and_then(|proof| term::lets(st, proof, &facts))
+            .ok_or_else(|| {
+                let split = self.search.split_needed(id, self.k, st, &l, &goal);
+                Unfilled::Unproved {
+                    id,
+                    l: std::mem::take(&mut self.l),
+                    why: split.map(|h| search::split_advice(st, h, &self.names)),
+                }
+            })
     }
 
     /// The body of a binder of type `domain`, its variable a named local
@@ -370,7 +413,8 @@ impl Walk<'_, '_> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
-        let x = self.name("$b");
+        let x = self.local();
+        self.fresh += 1;
         let at = mk::var(st, &x);
         let open = c::terms::instantiate(st, body, at);
         self.l.push((x.clone(), domain));
@@ -379,6 +423,11 @@ impl Walk<'_, '_> {
         self.written.pop();
         self.l.pop();
         term::bind_var(st, filled?, &x).ok_or(Unfilled::Form)
+    }
+
+    /// The name the next binder's variable gets.
+    fn local(&self) -> String {
+        format!("$b{}", self.fresh)
     }
 
     fn name(&mut self, kind: &str) -> String {

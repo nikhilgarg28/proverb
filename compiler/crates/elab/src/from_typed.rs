@@ -33,6 +33,8 @@ mod arrays;
 mod binding;
 mod common;
 mod conditions;
+mod decisions;
+mod equations;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -2024,8 +2026,9 @@ pub struct LogicDef {
     /// which logical code sees through as a constant's (`const.use`).
     #[serde(default)]
     pub constant: bool,
-    /// Parameter telescope, including generic binders and proof arguments.
-    arity: usize,
+    /// The names of its parameters, including generic binders and proof
+    /// arguments.
+    parameters: Vec<String>,
     /// For structural recursion the one-step equation refolds the
     /// recursive calls. Its evidence needs the equality of functions.
     recursive: bool,
@@ -2169,6 +2172,8 @@ pub struct Unproved {
     /// The fn whose `needs` it is; empty for a proof written as `_` or
     /// asked for by `prove!`.
     pub callee: String,
+    /// What the search says of its failure, if anything.
+    pub why: Option<String>,
 }
 
 impl Unproved {
@@ -2176,6 +2181,10 @@ impl Unproved {
 
     /// How the user can give the proof themselves.
     pub fn help(&self) -> String {
+        if let Some(why) = &self.why {
+            let (first, rest) = why.split_at(why.chars().next().map_or(0, char::len_utf8));
+            return format!("{}{rest}.", first.to_uppercase());
+        }
         if self.callee.is_empty() {
             return "Establish the fact with `needs` or an `if` around it, or write its proof."
                 .to_string();
@@ -2566,16 +2575,16 @@ fn elaborate_with_reads(
                 let (result, arity) = if def.recursive {
                     (def.level, 0)
                 } else if def.level == 0 {
-                    (0, def.arity)
+                    (0, def.parameters.len())
                 } else {
                     let mut result = &ty;
-                    for _ in 0..def.arity {
+                    for _ in 0..def.parameters.len() {
                         let c::TmTree::Pi { body, .. } = result else {
                             break;
                         };
                         result = body;
                     }
-                    (env.level_of(result), def.arity)
+                    (env.level_of(result), def.parameters.len())
                 };
                 let ds = proverb_core::proof_kernel::unfold::definition(
                     &definition,
@@ -4544,9 +4553,9 @@ fn fill_definitions(
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
         let value = c::tree::id(st, &def.value);
-        let value = match holes::fill(k.view(), st, value) {
+        let value = match holes::fill(k.view(), st, value, &def.parameters) {
             Ok(v) => Ok(c::tree::tree(st, v)),
-            Err(holes::Unfilled::Unproved(id, l)) => {
+            Err(holes::Unfilled::Unproved { id, l, why }) => {
                 if let Some(failed) = holes::misstated(k.view(), st, &l)
                     && let Some(error) = sources.failed_annotation(&name, &failed)
                 {
@@ -4562,6 +4571,7 @@ fn fill_definitions(
                         Unproved {
                             file,
                             callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            why,
                         }
                         .into(),
                     ),
@@ -4680,7 +4690,7 @@ fn fill_definitions(
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = sig.type_params.clone();
         fill_sig(&k, st, sig).map_err(|e| match e {
-            holes::Unfilled::Unproved(id, _) => {
+            holes::Unfilled::Unproved { id, why, .. } => {
                 let h = holes.iter().find(|h| h.id == id);
                 Unsupported {
                     node: h.map(|h| h.node).unwrap_or(node),
@@ -4691,6 +4701,7 @@ fn fill_definitions(
                         Unproved {
                             file,
                             callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            why,
                         }
                         .into(),
                     ),
