@@ -73,8 +73,10 @@ about a type's bytes is available.
 r[mach.value.size]
 A type with no run-time representation, that is a logical type or a
 `Phantom` one, takes no bytes and is aligned to 1. An integer or a float
-of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4, and
-each is aligned to its size. `Ptr<T>`, a function pointer, `usize` and
+of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4. Each
+has the alignment the target's C gives it, a power of two that is at most
+its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
+`u128` on s390x. `Ptr<T>`, a function pointer, `usize` and
 `isize` have the target's pointer width, whatever `T` is. A reference to a
 slice or to a `str` is a pointer and a `usize`. An array of `n` elements
 takes `n` times the element's size and has its alignment, or 1 where the
@@ -84,8 +86,8 @@ as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
 its variants placed as a union's at the next multiple of their alignment;
 where no variant has bytes it is the tag alone. A struct, tuple, union or
 enum is aligned to the largest alignment in it, and its size is rounded up
-to a multiple of that. One kind of enum has no tag: one of exactly two
-variants, where one has no bytes and the other holds one `Ptr<T>` and
+to a multiple of that. One kind of enum has no tag: one without a `repr`
+and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
 nothing else with bytes, has the size and alignment of that pointer, and
 null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
 pointer may be inside structs and tuples whose other fields have no bytes.

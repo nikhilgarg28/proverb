@@ -119,12 +119,12 @@ place values without overlap. It is now also trusted to be the one the
 proofs use. The compiler and the Lean model compute it separately, and
 tests compare the size a proof gives with the one `size_of` returns.
 
-*C must agree.* The C compiler lays out types itself, and on some 32-bit
-targets it aligns a `u64` to 4 where this rule says 8. The C backend
-therefore asserts, in the C it writes, the size and alignment of every type
-of the program, since a proof that used one leaves no trace there. On such
-a target a program with a type that differs is not built. Taking each
-scalar's alignment from the target is left to RFC 0111.
+*C must agree.* The C compiler lays out types itself, and it does not align
+every scalar to its size: a `u64` is aligned to 4 on i686, and a `u128` to 8
+on s390x. The rule therefore takes each scalar's alignment from the target.
+The C backend also asserts, in the C it writes, the size and alignment of
+every type of the program, since a proof that used one leaves no trace
+there. If the target's description is wrong, the program is not built.
 
 ## Rules
 
