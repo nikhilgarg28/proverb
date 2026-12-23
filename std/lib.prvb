@@ -8,6 +8,12 @@ pub mod alloc;
 
 pub mod any;
 
+#[path = "ascii/api.prvb"]
+pub spec mod ascii;
+
+#[path = "ascii/body.prvb"]
+impl mod ascii;
+
 pub mod boxed;
 
 pub mod marker;
@@ -40,6 +46,12 @@ pub spec mod lifetime;
 impl mod lifetime;
 
 pub mod mem;
+
+#[path = "num/api.prvb"]
+pub spec mod num;
+
+#[path = "num/body.prvb"]
+impl mod num;
 
 pub mod ops;
 

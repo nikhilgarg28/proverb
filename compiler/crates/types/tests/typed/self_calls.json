@@ -3,7 +3,7 @@
   "paths": [
     "self_calls::P"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 76,
   "tys": [
@@ -39,7 +39,7 @@
   "paths": [
     "self_calls::E"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 490,
   "tys": [],
@@ -72,7 +72,7 @@
     "self_calls::Same::same",
     "self_calls::Same::differs"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 1,
   "tys": [],
@@ -102,7 +102,7 @@
     "self_calls::Sum::ok",
     "self_calls::Sum::sum"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 143,
   "tys": [],
@@ -132,7 +132,7 @@
     "self_calls::Join::join",
     "self_calls::Join::comm"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 386,
   "tys": [],
@@ -162,7 +162,7 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus::plus"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 761,
   "tys": [
@@ -205,7 +205,7 @@
     "self_calls::P",
     "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2::same"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 90,
   "tys": [
@@ -245,7 +245,7 @@
     "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::ok",
     "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::sum"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 223,
   "tys": [
@@ -286,7 +286,7 @@
     "self_calls::P",
     "self_calls::P::twice"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 347,
   "tys": [
@@ -323,7 +323,7 @@
     "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::join",
     "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::comm"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 514,
   "tys": [
@@ -364,7 +364,7 @@
     "self_calls::E",
     "self_calls::E::left"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 667,
   "tys": [
@@ -398,7 +398,7 @@
     "self_calls::Same::same",
     "self_calls::Same"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 8,
   "tys": [
@@ -472,7 +472,7 @@
     "self_calls::Same",
     "self_calls::Same::same"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 32,
   "tys": [
@@ -626,7 +626,7 @@
     "self_calls::Sum::ok",
     "self_calls::Sum"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 150,
   "tys": [
@@ -698,7 +698,7 @@
     "self_calls::Sum",
     "self_calls::Sum::ok"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 176,
   "tys": [
@@ -839,7 +839,7 @@
     "self_calls::Join::join",
     "self_calls::Join"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 399,
   "tys": [
@@ -913,7 +913,7 @@
     "self_calls::Join",
     "self_calls::Join::join"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 425,
   "tys": [
@@ -1133,7 +1133,7 @@
     "self_calls::Plus::plus_ok",
     "self_calls::Plus"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 777,
   "tys": [
@@ -1220,7 +1220,7 @@
     "self_calls::Plus",
     "self_calls::Plus::plus_ok"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 803,
   "tys": [
@@ -1376,7 +1376,7 @@
     "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2::same",
     "self_calls::P"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 101,
   "tys": [
@@ -1514,7 +1514,7 @@
   "paths": [
     "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf::ok"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 234,
   "tys": [
@@ -1606,7 +1606,7 @@
     "self_calls::Sum::ok",
     "self_calls::impl#6dcdd9208c0585d637e406ec79d4f076d268dc2371172c6ef25effe6fb5ccfcf"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 271,
   "tys": [
@@ -1867,7 +1867,7 @@
     "self_calls::Same::same",
     "self_calls::impl#4145599c1e09e066708da503d475280bc5a0962e3772fa12d173d3d4e971f4d2"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 354,
   "tys": [
@@ -1987,7 +1987,7 @@
     "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a::join",
     "self_calls::E"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 525,
   "tys": [
@@ -2074,7 +2074,7 @@
     "self_calls::Join::join",
     "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 557,
   "tys": [
@@ -2572,7 +2572,7 @@
     "self_calls::Join::join",
     "self_calls::impl#8ff7c2843515d34b86223885e5bc9ae9e5537cc64bae15a7bb89b48eb89bc58a"
   ],
-  "file": 32,
+  "file": 33,
   "module": "self_calls",
   "node": 674,
   "tys": [

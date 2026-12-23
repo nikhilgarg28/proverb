@@ -419,12 +419,14 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
       while i < es.size do
         let t := es[i]!
         i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut dest := f.text t
+        -- `self` is the module before the list, under that module's name
+        let own := f.kind t == "SelfLower"
+        if f.kind t != "Ident" && !own then continue
+        let mut dest := if own then source.getLast?.getD "" else f.text t
         if i + 1 < es.size && f.kind es[i]! == "As" then
           dest := f.text es[i+1]!
           i := i + 2
-        if dest == name then return target (source ++ [f.text t])
+        if dest == name then return target (if own then source else source ++ [f.text t])
       return none
     else if alias.getD (source.getLast?.getD "") == name then return target source
     else return none
@@ -1825,12 +1827,15 @@ def imports : M Unit := do
       while i < ts.size do
         let t := ts[i]!
         i := i + 1
-        if f.kind t != "Ident" then continue
-        let mut target := t
+        -- `self` is the module before the list, under that module's name
+        let own := f.kind t == "SelfLower"
+        if f.kind t != "Ident" && !own then continue
+        let mut target := if own then segs.back! else t
         if i + 1 < ts.size && f.kind ts[i]! == "As" then
           target := ts[i+1]!
           i := i + 2
-        for d in (← importTargets mod t) do bring target d
+        if own then bring target (.module mod)
+        else for d in (← importTargets mod t) do bring target d
 
 /-! ## The rules about packages and modules -/
 

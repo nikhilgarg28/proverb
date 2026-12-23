@@ -101,7 +101,11 @@ impl Lower<'_> {
         Val {
             ty: t,
             v: if let Some(s) = scalar(self.p, t) {
-                self.expr(format!("load {s}, ptr {p}, align 1"))
+                let values = match self.p.types[t.0] {
+                    Type::Bool => ", !range !0",
+                    _ => "",
+                };
+                self.expr(format!("load {s}, ptr {p}, align 1{values}"))
             } else {
                 p.into()
             },
