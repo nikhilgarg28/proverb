@@ -5,3 +5,4 @@ error[P0326]: this logical definition depends on itself through the definitions 
 4 | impl Bad for S { logic fn bad() -> @(0 === 1) { helper<S>() } }
   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
 help: A call in it is given an implementation that needs this definition. Prove it without that call.
+
