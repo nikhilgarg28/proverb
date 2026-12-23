@@ -1,6 +1,6 @@
 //~ question: Is writing through half of a Grant rejected?
-//~ spec: ptr.via
-//~ rfc: 0082
+//~ spec: ptr.borrow
+//~ rfc: 0107
 
 use std::heap::{alloc, free, init, take, halves, whole, Grant, New, Heap};
 use std::perm::Abort;
@@ -11,8 +11,8 @@ fn main() -> u32 needs(Heap, Abort) {
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
     let g = init(p, g, Point { x: 1, y: 2 });
     let (mut l, r) = halves(g);
-    p.via_mut(&mut l).x = 9; //~ error[P0225]: `PlaceMut`
-    let n = p.via(&r).x;
+    l.get_mut(p).x = 9; //~ error[P0200]: expected
+    let n = r.get(p).x;
     let (_v, g) = take(p, whole(l, r));
     free(p, g, b);
     n
