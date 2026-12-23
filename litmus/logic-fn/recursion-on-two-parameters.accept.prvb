@@ -1,0 +1,23 @@
+//~ question: Does a recursive call on parts of two parameters mean the call as written?
+//~ spec: logic.fn.total.nested
+
+use std::logical::List;
+
+logic fn dot(xs: List<Nat>, ys: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, more) => match ys {
+            List::Nil => 0,
+            List::Cons(y, rest) => x * y + dot(more, rest),
+        },
+    }
+}
+
+logic fn dot_cons(x: Nat, more: List<Nat>, y: Nat, rest: List<Nat>)
+    -> @(dot(List::Cons(x, more), List::Cons(y, rest)) === x * y + dot(more, rest))
+{
+    prove!(dot(List::Cons(x, more), List::Cons(y, rest))
+        === unfold!(dot(List::Cons(x, more), List::Cons(y, rest))))
+}
+
+fn main() {}

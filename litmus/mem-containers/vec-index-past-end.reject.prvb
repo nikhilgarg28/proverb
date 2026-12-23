@@ -1,0 +1,17 @@
+//~ question: Is reading element 1 of a `Vec` that holds one element rejected?
+//~ spec: mem.containers
+//~ rfc: 0090
+
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut v: Vec<u32> = Vec::new();
+    v.push(1);
+    let x: u32 = v.at(1); //~ error[P0312]: cannot prove the condition required by this call
+    v.clear();
+    v.deinit();
+    x
+}
+
+//~ if-run: the read is of a cell that holds no value

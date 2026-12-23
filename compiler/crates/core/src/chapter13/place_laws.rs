@@ -1065,14 +1065,12 @@ impl Rules<'_> {
         }
         let generic = observation(st, self, k.program, "$cell", "$ptr")?;
         let (observe, _) = mk::spine(st, generic);
-        // The result proof is under tuple binders. Use the source
-        // integer projection here, without installing free locals for
-        // those binders or relying on reduction in an empty context.
-        let byte = super::kernel::int_ty(st, 8, false);
-        let b = mk::bound(st, 0);
-        let value = super::kernel::int_model_of(st, 8, false, b);
-        let model = mk::lam(st, byte, value);
-        let args = [byte, mk::c(st, "Nat", &[]), model, ptr];
+        let args = [
+            super::kernel::int_ty(st, 8, false),
+            mk::c(st, "Nat", &[]),
+            k.model_fn(st, target),
+            ptr,
+        ];
         Some(mk::apps(st, observe, args))
     }
 

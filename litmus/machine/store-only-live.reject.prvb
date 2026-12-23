@@ -1,0 +1,18 @@
+//~ question: Is a store rejected when all that is known of the cell is that its block is live?
+//~ spec: mach.model, corp.trait
+//~ rfc: 0082
+
+use foundation::marker::Copy;
+use foundation::mem::layout_size;
+use foundation::typed::{Loc, Mem, alive, clearable, store, store_of, stored};
+
+logic fn only_live<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
+    live: @(alive(m, a) === true), clear: @(clearable(m, a, layout_size<T>())))
+    -> @(store(m, a, v, cp, stored(m, a, v, cp)))
+{
+    store_of(m, a, v, cp, _, clear) //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}
+
+//~ if-run: a Corp whose books record only live blocks could write past the end of one

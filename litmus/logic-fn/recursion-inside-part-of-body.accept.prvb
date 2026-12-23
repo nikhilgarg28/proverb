@@ -1,0 +1,19 @@
+//~ question: May a structural recursive call stand in a `match` that is only part of the body?
+//~ spec: logic.fn.total.nested
+
+use std::logical::List;
+
+logic fn total(xs: List<Nat>) -> Nat {
+    1 + match xs {
+        List::Nil => 0,
+        List::Cons(_x, rest) => total(rest),
+    }
+}
+
+logic fn total_cons(x: Nat, rest: List<Nat>)
+    -> @(total(List::Cons(x, rest)) === 1 + total(rest))
+{
+    prove!(total(List::Cons(x, rest)) === unfold!(total(List::Cons(x, rest))))
+}
+
+fn main() {}
