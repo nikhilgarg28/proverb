@@ -13,6 +13,7 @@ use crate::queries::ScopeEntry;
 mod by;
 pub(crate) mod chain;
 mod patterns;
+pub(crate) mod props;
 mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
@@ -347,6 +348,9 @@ pub struct Body {
     /// left to search (`types.logical`; issues/narrowing-conversions.md),
     /// sorted.
     pub to_nat: Vec<u32>,
+    /// The type arguments of each declared proposition applied in logical
+    /// code, by the application's node.
+    pub prop_types: FastMap<u32, Vec<Ty>>,
     /// The `needs` entries and the names of proofs that nothing in the
     /// source names, by declaring token, sorted: whether a proof found by
     /// search uses each is elaboration's to say (RFC 0050 U2).
@@ -648,12 +652,21 @@ struct Fcx<'c, 'r> {
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    /// `Body::prop_types`
+    prop_types: Vec<(u32, Vec<Ty>)>,
+    /// the declared proposition whose arms are being checked
+    declaring: Option<props::Declaring<'r>>,
+    /// what the pattern being checked takes apart, where it is written
+    matched: Option<Node<'r>>,
     lending_blocks: FastMap<u32, Span>,
     named_scope_keys: FastMap<u32, (u32, ItemId)>,
     lexical_block: Option<Span>,
     normalizations: FastMap<Ty, Ty>,
     /// checking logical code: a proposition, a quantifier, a proof
     logic: bool,
+    /// the types of the parameters written without one of each proof closure
+    /// being checked (`logic.prop.forall`)
+    hypotheses: Vec<Ty>,
     /// integer literals of logical code, which are `Nat`s unless something
     /// fixes another type (`types.logical`)
     logic_literals: Vec<(Ty, bool)>,
@@ -984,6 +997,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             builtins: FastMap::default(),
             props: Vec::new(),
             to_nat: Vec::new(),
+            prop_types: Vec::new(),
+            declaring: None,
+            matched: None,
             lending_blocks: FastMap::default(),
             named_scope_keys: FastMap::default(),
             lexical_block: None,
@@ -992,6 +1008,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_defaults: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
+            hypotheses: Vec::new(),
             logic_literals: Vec::new(),
             open_holes: Vec::new(),
             by_operands: false,
@@ -2840,14 +2857,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn value_indices(&mut self, path: Node<'r>) {
         // `@Dead(k)`: a declared proposition's arguments are logical code,
         // each of its parameter's type (`logic.prop.decl`)
-        if let Some(prop) = last_segment(path)
-            .and_then(|name| self.cx.reader.def(self.file, name.index()))
-            .and_then(|d| match d {
-                Def::Item(id) if self.cx.reader.item(id).kind == ItemKind::Prop => Some(id),
-                _ => None,
-            })
-        {
-            self.prop_arguments(path, prop);
+        let def = last_segment(path).and_then(|name| self.cx.reader.def(self.file, name.index()));
+        if let Some((prop, _)) = self.prop_of(def) {
+            let args: Vec<Node<'r>> = path
+                .child(K::ValueArgs)
+                .into_iter()
+                .flat_map(|a| a.children())
+                .filter(|c| !c.is_token())
+                .collect();
+            self.apply_prop(path, path, prop, &args);
             return;
         }
         // the type's own errors are reported where it is lowered
@@ -2877,45 +2895,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 self.logical(|s| s.check(term, Some(&exp)));
             }
-        }
-    }
-
-    /// `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
-    /// parameter's type.
-    fn prop_arguments(&mut self, path: Node<'r>, prop: ItemId) {
-        let item = self.cx.reader.item(prop);
-        let file = item.file;
-        let decl = self.cx.reader.tree(file).node(item.node);
-        let params: Vec<(Span, Ty)> = match (
-            crate::items::prop_parameters(decl),
-            self.cx.sigs.props.get(&prop),
-        ) {
-            (Some(names), Some(tys)) => names
-                .iter()
-                .zip(tys)
-                .map(|(&(name, _), &ty)| (name.span(), ty))
-                .collect(),
-            _ => Vec::new(),
-        };
-        let Some(args) = path.child(K::ValueArgs) else {
-            return;
-        };
-        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
-        for (i, &term) in terms.iter().enumerate() {
-            let exp = params
-                .get(i)
-                .filter(|_| params.len() == terms.len())
-                .map(|&(span, ty)| Exp {
-                    ty,
-                    why: Some(Why {
-                        file,
-                        span,
-                        reason: Reason::Param(
-                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
-                        ),
-                    }),
-                });
-            self.logical(|s| s.check(term, exp.as_ref()));
         }
     }
 
@@ -4345,6 +4324,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
             .collect();
         opened.sort_by_key(|o| o.index);
+        let prop_types: FastMap<u32, Vec<Ty>> = std::mem::take(&mut self.prop_types)
+            .into_iter()
+            .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
+            .collect();
         FnResult {
             diags: self.diags,
             locals,
@@ -4372,6 +4355,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_nat.dedup();
                     to_nat
                 },
+                prop_types,
                 unwritten: {
                     let mut unwritten = self.unwritten;
                     unwritten.sort_unstable();
@@ -4844,6 +4828,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.lexical_block = parent;
         let end = n.children().last().map_or(n.span(), |c| c.span());
         self.end_opened(n.span(), t, end);
+        // `let P::Arm(w) @ h = e;` is a match whose arm is the rest
+        // (`logic.prop.match.proof`)
+        if n.children().any(|c| {
+            c.kind() == K::LetStmt
+                && c.children()
+                    .any(|p| is_pattern(p.kind()) && self.takes_proof(p))
+        }) {
+            let tail = n.children().filter(|c| !c.is_token()).last();
+            self.proof_gives_value(tail.map_or(n.span(), |c| c.span()), t);
+        }
         if self.reject_escaping_index(t, n.span().start, body, n.span()) {
             t = self.error_ty();
         }
@@ -5065,6 +5059,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the logical checker's to find, from where the proof stands; a
     /// parameter not written with its type takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
             .into_iter()
@@ -5073,7 +5068,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => self.lower(t),
-                None => self.fresh(VarKind::Any),
+                None => {
+                    let ty = self.fresh(VarKind::Any);
+                    self.hypotheses.push(ty);
+                    ty
+                }
             };
             if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
                 self.pattern(pat, ty, Mode::Val);
@@ -5090,6 +5089,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             self.check(body, Some(&exp));
         }
+        self.hypotheses.truncate(outer);
         proof
     }
 
@@ -5477,7 +5477,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         if let Some(p) = pat {
+            let of = std::mem::replace(&mut self.matched, init);
             self.pattern(p, ty, mode);
+            self.matched = of;
             if mode != Mode::Val
                 && let Some(name) = p.child(K::Ident)
                 && let Some(local) = self.locals.get_mut(&name.index())
@@ -6662,12 +6664,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `abort!()` calls std's `abort`, whose `needs` is the
             // caller's `&Abort` (`ops.abort`)
             K::AbortExpr => {
-                if let Some(id) = self.cx.reader.std().lang_item("abort")
-                    && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
-                {
-                    self.calls.push((n.index(), fid, Vec::new()));
-                }
+                self.calls_abort(n);
                 self.never()
+            }
+            // `assert!(c)` is `if c {} else { abort!() }`, so what follows
+            // knows what the condition came to (`builtin.assert`)
+            K::AssertExpr if !self.logic && exprs(n).len() == 1 => {
+                let why = Reason::Said("the condition of `assert!` is a `bool`");
+                let cexp = Exp {
+                    ty: self.bool(),
+                    why: self.why(n.span(), why),
+                };
+                self.check(exprs(n)[0], Some(&cexp));
+                self.calls_abort(n);
+                self.unit()
             }
             K::ReturnExpr => {
                 let f = self.sig;
@@ -6739,18 +6749,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::TryExpr => self.try_expr(n, None),
             K::TryBlockExpr => self.try_block(n, None),
-            K::WithPerms | K::WitnessExpr => {
+            K::WitnessExpr => self.build_proof(n),
+            K::WithPerms => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
-                    let was = std::mem::replace(
-                        &mut self.contract_call,
-                        (n.kind() == K::WithPerms).then_some((e.index(), n)),
-                    );
+                    let was = self.contract_call.replace((e.index(), n));
                     let t = self.check(e, None);
                     self.contract_call = was;
-                    if n.kind() == K::WithPerms
-                        && let Some((_, target, types)) =
-                            self.calls.last().filter(|c| c.0 == e.index())
+                    if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
                         if !signature.needs.is_empty() {
@@ -7419,6 +7425,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.function_address(n);
                         self.unknown()
                     }
+                    // a declared proposition with no arguments
+                    ItemKind::Prop if self.cx.sigs.props.contains_key(&id) => {
+                        self.apply_prop(n, n, id, &[]);
+                        self.mk(Kind::Prop)
+                    }
                     // a logical item
                     ItemKind::Perm | ItemKind::Prop => self.unknown(),
                     // a tuple struct's constructor as a function
@@ -7858,6 +7869,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    // `P(e, ..)`: a declared proposition at its arguments
+                    (ItemKind::Prop, _) if self.cx.sigs.props.contains_key(&id) => {
+                        self.apply_prop(n, callee, id, &args);
+                        self.mk(Kind::Prop)
+                    }
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {
@@ -8525,15 +8541,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
         let t = self.check(callee, None);
+        // a parameter of a proof closure, written without its type, is a
+        // hypothesis where it is applied: a function would need its type
+        if self.logic
+            && matches!(self.kind(t), Kind::Var(_))
+            && self
+                .hypotheses
+                .iter()
+                .any(|&h| self.shallow(h) == self.shallow(t))
+        {
+            let proof = self.mk(Kind::Proof);
+            self.unify(t, proof);
+        }
         // a proof of a `forall` applied to values: a proof of its body at
         // them, whose proposition the kernel finds (`logic.prop.forall`)
-        if self.tys.kind(t) == Kind::Proof {
+        if self.kind(t) == Kind::Proof {
             // each argument is a term, its type as found: a number nothing
             // fixes is a `Nat` (`types.logical`)
-            // `_` is a proof, of a premise (`logic.hole`)
+            // `_` is a proof, of a premise (`logic.hole`), and so is a
+            // closure that is no function of the logic
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                if a.kind() == K::Hole {
+                if a.kind() == K::Hole || proves(*a) {
                     let proof = self.mk(Kind::Proof);
                     let exp = Exp {
                         ty: proof,
@@ -12364,6 +12393,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Record that `n` calls std's `abort`.
+    fn calls_abort(&mut self, n: Node<'r>) {
+        if let Some(id) = self.cx.reader.std().lang_item("abort")
+            && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
+        {
+            self.calls.push((n.index(), fid, Vec::new()));
+        }
+    }
+
     fn if_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
         let Some((cond, then, els)) = n.conditional_parts() else {
             return self.unknown();
@@ -12516,7 +12554,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let pat = arm.children().find(|c| is_pattern(c.kind()));
             if let Some(p) = pat {
                 let outer = self.arm_scope.replace(arm.span());
+                let of = std::mem::replace(&mut self.matched, scrut);
                 self.pattern(p, sty, mode);
+                self.matched = of;
                 self.arm_scope = outer;
             }
             // `h: p =>` (`ops.match.named`)
@@ -12565,6 +12605,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 result = Some((t, self.why(body.span(), Reason::FirstArm)));
             }
             self.end_opened(arm.span(), t, body.span());
+            if pat.is_some_and(|p| self.takes_proof(p)) {
+                self.proof_gives_value(body.span(), t);
+            }
             out = Some(match out {
                 None => t,
                 Some(o) => self.join(o, t),
@@ -12618,6 +12661,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // what the pattern takes apart, for the stages after this one
         if self.cx.locals {
             self.pats.push((p.index(), ty));
+        }
+        if matches!(
+            p.kind(),
+            K::WitnessPat | K::BindPat | K::TupleStructPat | K::PathPat
+        ) && self.proof_pattern(p, ty)
+        {
+            return;
         }
         let shown = |s: &mut Self, t: Ty| s.show(t);
         match p.kind() {
@@ -12781,12 +12831,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return;
         }
-        // a constructor of a proposition, then the proof's name
+        // a pattern of an arm of a proposition is taken apart by
+        // `proof_pattern`; anything else is not a name to bind
         self.pattern(first, ty, mode);
-        if let Some(h) = subs.get(1).and_then(|s| s.child(K::Ident)) {
-            let proof = self.mk(Kind::Proof);
-            self.bind(h, proof, false, Mode::Val);
-        }
     }
 
     /// `a..=b` and the other ranges (`ops.pat.range`): integers or
@@ -13588,8 +13635,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return;
             }
         };
-        let exp = Exp { ty, why: None };
-        self.expect(p, made, Some(&exp));
+        // a pattern takes the value apart as it is: unlike an expression, no
+        // value here is read as its model
+        if !self.unify(made, ty) {
+            self.mismatch(p, &Exp { ty, why: None }, made);
+        }
         let rest = subs.iter().any(|s| s.kind() == K::RestPat);
         let named = subs.len() - usize::from(rest);
         let tuple_struct = matches!(def, Some(Def::Item(_)));
@@ -13889,4 +13939,20 @@ fn unparen(mut e: Node<'_>) -> Node<'_> {
         e = inner;
     }
     e
+}
+
+/// Whether the closure `n`, where nothing says what is expected, is a proof
+/// of a `forall` or an implication: a function of the logic there has each
+/// parameter written with its type, and takes no proof.
+fn proves(n: Node<'_>) -> bool {
+    n.kind() == K::ClosureExpr
+        && n.child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+            .any(|p| {
+                p.children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .is_none_or(|t| t.kind() == K::ProofType)
+            })
 }

@@ -182,6 +182,7 @@ fn library_definitions_are_rebound_after_client_inductives() {
         params: 0,
         r#type: Term::Sort { level: 1 },
         ctors: vec![],
+        after: None,
     });
     let p = client.clone().after(c::prelude());
     c::check::check_program_over(&mut st, &p, None, &library).unwrap();
@@ -1142,6 +1143,7 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
                     body: Box::new(constant(name)),
                 },
             }],
+            after: None,
         });
         let clean = c::check::check_program(&mut st, &p);
         let cached = c::check::check_program_over(&mut st, &p, None, &library).map(|_| ());
@@ -1172,6 +1174,7 @@ fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
         params: 0,
         r#type: Term::Sort { level: 1 },
         ctors: vec![],
+        after: None,
     });
     let mut other = client.clone();
     other.inductives.make_mut()[0].name = "Different".into();

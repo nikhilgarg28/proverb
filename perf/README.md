@@ -41,10 +41,11 @@ is why the gate below uses counts.
 
 ## The gate
 
-`cargo xtask bench-gate --base <ref>` checks out the base beside the working
-tree, builds both, and counts the instructions the core checker executes on
-`small` and `long`, the parser on `source`, and name resolution, type
-checking on a package of 20 copies. Elaboration uses 1,000 valid functions.
+`cargo xtask bench-gate --base <ref>` checks out the last commit of `<ref>`
+that the branch contains beside the working tree, builds both, and counts
+the instructions the core checker executes on `small` and `long`, the
+parser on `source`, and name resolution, type checking on a package of 20
+copies. Elaboration uses 1,000 valid functions.
 The gate counts filling on one rotation of the seven function templates.
 The timing log uses all 1,000. The `fill` stage starts with the unfilled
 program, checks it with proof search and writes validated solutions.

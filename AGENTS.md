@@ -179,10 +179,10 @@ A change to a measured stage is measured: run `cargo xtask bench --record`
 before it and after it on the same machine, and say in the pull request
 what the two lines show ([perf/README.md](perf/README.md)). Continuous
 integration runs `cargo xtask bench-gate` on every pull request and fails
-if a measured stage executes over 5% more instructions than the base
-does, or if an average line of the standard library costs over 5% more
-to check; a pull request that is meant to cost more carries the label
-`compile-time-change` and says why.
+if a measured stage executes over 5% more instructions than at the
+commit of the base that the branch contains, or if an average line of
+the standard library costs over 5% more to check; a pull request that is
+meant to cost more carries the label `compile-time-change` and says why.
 
 ### Incremental compilation
 

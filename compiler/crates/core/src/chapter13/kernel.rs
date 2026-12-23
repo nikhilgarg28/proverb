@@ -1035,17 +1035,37 @@ pub struct Unadmitted {
     pub binding: Option<crate::proof_kernel::FailedBinding>,
 }
 
+impl Unadmitted {
+    fn definition(
+        name: &str,
+        why: String,
+        binding: Option<crate::proof_kernel::FailedBinding>,
+    ) -> Self {
+        Self {
+            decl: name.into(),
+            why: format!("`{name}` is not admitted: {why}"),
+            binding,
+        }
+    }
+
+    /// An inductive declaration: a logical type or a declared proposition.
+    fn inductive(why: String) -> Self {
+        Self {
+            decl: String::new(),
+            why: format!("the logical types are not admitted: {why}"),
+            binding: None,
+        }
+    }
+}
+
 fn admit_definition(
     env: &mut CheckedLogicEnv,
     d: &crate::proof_kernel::Definition,
 ) -> Result<(), Unadmitted> {
     let mut binding = None;
     let result = env.admit_located(d.clone(), &mut binding);
-    result.map_err(|e| Unadmitted {
-        decl: d.name.clone(),
-        why: format!("`{}` is not admitted: {e}", d.name),
-        binding,
-    })
+    result.map_err(|e| Unadmitted::definition(&d.name, e, binding))?;
+    env.admit_following().map_err(Unadmitted::inductive)
 }
 
 /// The kernel environment of a program's inductive types and definitions,
@@ -1071,14 +1091,8 @@ pub(super) fn admit_prefix(
 
 /// The environment of a program's inductive types, with no definitions.
 fn declared_types(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env =
-        CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
-            Unadmitted {
-                decl: String::new(),
-                why: format!("the logical types are not admitted: {e}"),
-                binding: None,
-            }
-        })?;
+    let mut env = CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![])
+        .map_err(Unadmitted::inductive)?;
     env.reserve(program.reserved.iter());
     Ok(env)
 }
@@ -1094,17 +1108,16 @@ fn admit_after(
         for (index, d) in program.definitions.0.iter().enumerate() {
             if index < prefix_len {
                 env.admit_checked_shared(d.clone())
-                    .map_err(|e| Unadmitted {
-                        decl: d.name().to_owned(),
-                        why: format!("`{}` is not admitted: {e}", d.name()),
-                        binding: None,
-                    })?;
+                    .map_err(|e| Unadmitted::definition(d.name(), e, None))?;
+                env.admit_following().map_err(Unadmitted::inductive)?;
             } else {
                 admit_definition(env, d)?;
             }
         }
         Ok::<(), Unadmitted>(())
     })?;
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
     Ok(env)
 }
 
@@ -1203,13 +1216,9 @@ impl LibraryKernel {
                     program.inductives.iter().skip(self.prefix.inductives.len()),
                     program.reserved.iter(),
                 )
-                .map_err(|(decl, why)| Unadmitted {
-                    why: match &decl {
-                        Some(name) => format!("`{name}` is not admitted: {why}"),
-                        None => format!("the logical types are not admitted: {why}"),
-                    },
-                    decl: decl.unwrap_or_default(),
-                    binding: None,
+                .map_err(|(decl, why)| match decl {
+                    Some(name) => Unadmitted::definition(&name, why, None),
+                    None => Unadmitted::inductive(why),
                 })?;
             return extend_definitions(st, program, env, nd);
         }
@@ -1223,16 +1232,15 @@ fn extend_definitions(
     mut env: CheckedLogicEnv,
     nd: usize,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    if nd == program.definitions.len() {
-        return Ok(env);
+    if nd < program.definitions.len() {
+        env.with_store(st, |env| {
+            let mut rows = program.definitions.iter_after(nd);
+            rows.try_for_each(|d| admit_definition(env, d))
+        })?;
     }
-    let admitted = env.with_store(st, |env| {
-        for d in program.definitions.iter_after(nd) {
-            admit_definition(env, d)?;
-        }
-        Ok::<(), Unadmitted>(())
-    });
-    admitted.map(|()| env)
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
+    Ok(env)
 }
 
 use super::functions::{Functions, is_scope_trait};
@@ -2448,15 +2456,23 @@ impl<'p> Admission<'p> {
         st: &mut Store,
         d: Definition,
     ) -> Result<(), Unadmitted> {
-        let name = d.name.clone();
-        let mut binding = None;
-        self.0
-            .with_env(st, |env| env.admit_located(d, &mut binding))
-            .map_err(|e| Unadmitted {
-                why: format!("`{name}` is not admitted: {e}"),
-                decl: name,
-                binding,
-            })
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| admit_definition(env, &d)),
+            Err(e) => Err(Unadmitted::definition(&d.name, e.why.clone(), None)),
+        }
+    }
+
+    /// Admit one more inductive declaration after what is admitted, for the
+    /// search of the definitions after it.
+    pub fn admit_inductive(
+        &mut self,
+        st: &mut Store,
+        i: crate::proof_kernel::Inductive,
+    ) -> Result<(), String> {
+        match &mut *self.0.env.borrow_mut() {
+            Ok(env) => env.with_store(st, |env| env.admit_inductive(i)),
+            Err(e) => Err(e.why.clone()),
+        }
     }
 
     pub fn view(&self) -> &Kernel<'p> {
@@ -2499,10 +2515,9 @@ impl<'p> Kernel<'p> {
                     reused = result;
                     env
                 })
-                .map_err(|(name, why, binding)| Unadmitted {
-                    decl: name.into(),
-                    why: format!("`{name}` is not admitted: {why}"),
-                    binding,
+                .map_err(|e| match e.definition {
+                    Some(name) => Unadmitted::definition(name, e.why, e.binding),
+                    None => Unadmitted::inductive(e.why),
                 }),
             (None, Some(l)) => l.extended(st, program),
             (None, None) => admit(st, program),

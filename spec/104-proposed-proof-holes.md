@@ -1,0 +1,150 @@
+# 104. Proposed: what a proof hole may do (RFC 0104)
+
+**Every rule in this chapter is from
+[RFC 0104](../design/rfcs/0104-proof-holes.md), which the owner accepted on
+2026-12-23. None is implemented yet.** When they are, these rules join chapter 5
+after `logic.hole`, and the amendments at the end are made. The choices behind them are on
+[proof-holes](../issues/proof-holes.md). A hole `_` asks for the strategy `check`
+(`logic.prove.strategy`, [chapter 101](101-proposed-proof-strategies.md)), so what
+this chapter says of a hole it says of `check`.
+
+r[logic.hole.principle]
+A step of a hole proves its goal from the facts, or leaves other goals to prove.
+`_` has only steps for which both of these hold:
+
+- **There is nothing to tell it.** The form of the goal and of the facts in scope
+  gives the step. No definition, lemma, value or case is left for the programmer
+  to name. Where several facts, or both sides of a `||` goal, fit, each is
+  tried, and it does not matter which one succeeds.
+- **It proves nothing twice.** The goals it leaves are made of parts of the goal,
+  are the goal with a known value put in, or are the premise of a fact. It never
+  leaves one goal to be proved more than once, each time under other facts. The
+  only goal proved more than once is `False`, where `logic.hole.ruled-out` asks
+  once for each side of a fact whether it is impossible.
+
+A solver counts as one step, whatever cases it makes inside. It is in `_` only if
+it needs nothing from the programmer, its work has fixed limits, and operations of
+the language ask for what it proves where no proof is written, as `a + b`, `v[i]`
+and a call's `needs` do for `linear`.
+
+These are its steps, and any other is asked for by name, as a strategy
+(`logic.prove.strategy`):
+
+1. Known facts and the form of the goal, in no order that matters:
+   `logic.hole.fact`, `logic.hole.goal`, `logic.hole.ruled-out`,
+   `logic.hole.length` and `logic.hole.laws`; the first arm of a `match` that no
+   fact excludes (`logic.match.rest`); a numeral against a bounded integer
+   (`types.logical.snapshot.int`); and two terms that are equal up to written
+   unfolding (`logic.unfold.scope`).
+2. `compute`, which proves what evaluation alone decides.
+3. `linear` (`logic.hole.linear`).
+4. Equal arguments (`logic.hole.goal`).
+
+r[logic.hole.goal]
+By the form of the goal alone, `_` proves:
+
+| Goal | By proving |
+|---|---|
+| `p && q` | `p`, and `q` |
+| `p \|\| q` | `p`, or else `q` |
+| `a ==> p` | `p`, where `a` is a fact |
+| `p <==> q` | `p ==> q`, and `q ==> p` |
+| `forall \|x: A\| p` | `p` for a new `x` of which nothing is known |
+| `!p` | `False`, where `p` is a fact |
+| `if c { p } else { q }`, for propositions `p` and `q` | `p` where `c` is a fact, and `q` where `!c` is |
+| a `match` on a value whose constructor is known | its arm for that constructor |
+| `C(a, ..) === C(b, ..)`, for one constructor or struct `C` | the equation of each field |
+| `decide!(p) === true`, or `decide!(p) === false` | `p`, or `!p` |
+| `f(a, ..) === f(b, ..)`, for one logic fn, function value or operator `f` | the equation of each argument that differs |
+
+The two goals of an `if` are its parts, so this proves nothing twice. A goal
+that only has an `if` inside a value, such as `max(a, b) >= a` opened, is not of
+this form, and a `match` on a value whose constructor is not known is left to the
+programmer. `f(a) === f(b)` may hold where `a === b` does not, so the last row is
+tried after everything else, `linear` included. It opens no definition. It is not
+tried where the type of an argument depends on one that differs, as that of a
+proof about it does: `low(i, a) === low(j, b)`, with `a` a proof about `i`, needs a
+`rewrite` or `g.substitute()`.
+
+A **known value** is a fact `x === v` where `x` is a variable or a place's model,
+and `v` has no variable or is a constructor applied to terms, as RFC 0039 says. The
+goal and the facts are also read with `v` in place of `x`. No other equation
+rewrites a goal or a fact: `x === y` does not, and `rewrite` and the steps of
+`logic.strategy.steps` do.
+
+```
+logic fn wider(n: Nat, h: @(n <= 5)) -> @(forall |i: Nat| i < n ==> i < 9) { _ }     // accept
+logic fn at(x: Nat, z: Nat, h: @(x === 3)) -> @(x * z <= 3 * z) { _ }                // accept
+logic fn same(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z === y * z) { _ }     // accept
+logic fn along(x: Nat, y: Nat, z: Nat, h: @(x === y)) -> @(x * z <= y * z) { _ }     // reject
+```
+
+r[logic.hole.ruled-out]
+Where one side of a fact `p || q` contradicts the other facts, the other side is a
+fact. Where a fact is `if c { p } else { q }`, and one branch with its condition
+contradicts the other facts, the other branch and its condition are facts. This
+is repeated with the facts it gives until there is nothing new. A side
+contradicts the facts when `_` proves `False` from it and them without this rule.
+A fact with neither side ruled out is not taken apart: `_` never proves a goal
+in one case and then in the other.
+
+A `bool` value `b` that is in the goal and in a fact, and that no fact decides,
+counts as the fact `b === true || b === false`.
+
+The programmer takes a fact apart with an `if` on its condition, or with a `match`
+on its proof (`logic.prop.match`), for which RFC 0070 makes `p || q` a declared
+proposition.
+
+```
+logic fn other(p: bool, q: bool, h: @(p || q), n: @(!p)) -> @(q) { _ }          // accept
+logic fn either(p: Prop, q: Prop, r: Prop,
+                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }     // reject: two cases
+logic fn small(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }             // reject: two cases
+logic fn by_hand(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) {               // accept
+    if decide!(x === 1) { _ } else { _ }
+}
+```
+
+A `for` over `0..n` depends on this rule. `Range`'s `step` is an `if` whose
+`else` says that the item is `None`. In the body the item is `Some(i)`, so that
+branch is ruled out, and `i < n` is a fact.
+
+## Amended rules
+
+These start from the text that RFC 0101 leaves.
+
+The revision of `logic.hole` in chapter 39 goes: `logic.hole.goal` says what a
+known value is. "Before the three things of `logic.hole`" in `logic.hole.length`
+becomes "Before the steps of `logic.hole`", and "by the three steps of" in
+`elab.hole` becomes "by the steps of". "(in the sense of `logic.hole.fact`, in each
+case of a split)" in `logic.hole.laws` becomes "(in the sense of
+`logic.hole.fact`)".
+
+`logic.hole`: "It tries exactly three things, in order, and nothing else: a fact
+already known at that point, up to evaluation; the strategy `compute`; the
+strategy `linear`" becomes "It takes the steps of `logic.hole.principle` and no
+others".
+
+`logic.hole.fact`: "A fact is known when it follows from the facts in scope by
+their logical form" gains ", up to evaluation". "and a goal that holds in each case
+of a `||` fact, or in each value of a `bool` atom that a fact mentions, each case
+with the facts it decides (a `bool` equation and a `||` goal included)" becomes "and
+a side that `logic.hole.ruled-out` leaves". It gains: "A fact on `bool` is read through `!`:
+`!b === false` is `b === true`. What a `bool` decides is a fact as well:
+`decide!(p) === true` is also the fact `p`, and `decide!(p) === false` the fact `!p`.
+A `bool` that an operation on `bool`s gives, such as `a == b`, is read the same way.
+A fact `a === b` is also the fact `b === a`. A
+goal `a === c` holds when `a === b` and `b === c` are facts for some `b`; this takes
+one step and does not chain. A proposition and its negation, both facts, prove any
+goal." "Each case is searched
+like the hole itself" is removed, and so are the examples `either` and `range`,
+which need two cases.
+
+`logic.eq.use`: after "A hole does not perform general equality rewriting", the
+exceptions gain "putting in a known value, proving `f(a) === f(b)` from `a === b`
+(`logic.hole.goal`), and proving `a === c` from two facts `a === b` and `b === c`
+(`logic.hole.fact`)".
+
+`logic.hole.narrow`: after "A hole runs the strategy `check` and no other" it gains
+"The list of its steps is closed: a step is added only by a rule, and only if it
+meets `logic.hole.principle`".

@@ -9739,14 +9739,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(both.iter().all(|&(_, n)| n == work), "{i} {stage} {both:?}");
         }
         let checked = counts(stages, "checked-body");
-        assert_eq!(checked.len(), 2);
-        for (hits, work) in checked {
-            assert!(if i == 3 {
-                hits > 0 && work == 0
-            } else {
-                hits == 0 && work > 0
-            });
-        }
+        // The library has three bodies, and its tests add two.
+        let expected = [3, 5].map(|bodies| (bodies - recomputed, recomputed));
+        assert_eq!(checked, expected, "revision {i}");
         if jitter {
             let recipes = counts(stages, "jitter-data");
             let changed = u64::from(i == 2);
