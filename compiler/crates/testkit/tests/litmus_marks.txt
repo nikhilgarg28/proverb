@@ -387,6 +387,7 @@ logic-fn/pure-logic-shared-inputs-variant-2.reject.prvb:26 P0312: reported
 logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
+logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0907 on line 11
