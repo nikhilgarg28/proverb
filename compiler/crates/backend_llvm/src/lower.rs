@@ -8,6 +8,11 @@ use proverb_codegen::{
 };
 use proverb_erase::*;
 use std::collections::HashMap;
+/// On every function. `probe-stack` makes a function with a frame of a page or
+/// more touch each page of it in order, so that a stack overflow always faults
+/// on the guard page and never lands beyond it.
+const ATTRIBUTES: &str = "\"frame-pointer\"=\"all\" \"probe-stack\"=\"inline-asm\"";
+
 #[derive(Clone)]
 struct Val {
     ty: TypeId,
@@ -18,6 +23,7 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    llvm: u32,
     abi: Abi,
     allocas: String,
     body: String,
@@ -669,9 +675,21 @@ impl Lower<'_> {
                 let v = if tb == fb {
                     x.v.clone()
                 } else if tb < fb {
-                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                    // A proved conversion keeps the value, so the bits it
+                    // drops are zeros or copies of the sign.
+                    let fits = match (*mode == Overflow::Proved, fs, ts) {
+                        (false, ..) => "",
+                        (true, true, true) => " nsw",
+                        (true, false, true) => " nuw nsw",
+                        (true, _, false) => " nuw",
+                    };
+                    self.expr(format!("trunc{fits} {from} {} to {target}", x.v))
                 } else {
-                    let ext = if fs { "sext" } else { "zext" };
+                    let ext = match (*mode == Overflow::Proved, fs, ts) {
+                        (true, true, false) => "zext nneg",
+                        (_, true, _) => "sext",
+                        (_, false, _) => "zext",
+                    };
                     self.expr(format!("{ext} {from} {} to {target}", x.v))
                 };
                 let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
@@ -862,9 +880,19 @@ impl Lower<'_> {
                     .map(|(a, b)| format!("i32 {}, label %{b}", a.variant))
                     .collect::<Vec<_>>()
                     .join(" ");
-                self.ins(format!("switch i32 {tag}, label %{invalid} [ {cases} ]"));
+                // The tag is checked apart from the choice of an arm, so an
+                // arm proved impossible leaves no test behind.
+                let (dispatch, never) = (self.id(), self.id());
+                let valid = self.expr(format!("icmp ult i32 {tag}, {}", arms.len()));
+                self.ins(format!(
+                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                ));
                 self.label(&invalid);
                 self.abort(6);
+                self.label(&dispatch);
+                self.ins(format!("switch i32 {tag}, label %{never} [ {cases} ]"));
+                self.label(&never);
+                self.ins("unreachable");
                 let mut falls = false;
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);
@@ -983,7 +1011,11 @@ impl Lower<'_> {
             let ptr = self.locals[a.local.0].clone();
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
-                self.locals[a.local.0] = format!("%a{next}");
+                let place = format!("%a{next}");
+                if let Type::Slice(element) = self.p.types[ty.0] {
+                    self.readable(&place, element);
+                }
+                self.locals[a.local.0] = place;
                 next += 1;
                 continue;
             }
@@ -1009,6 +1041,23 @@ impl Lower<'_> {
             }
         }
     }
+    /// Tells LLVM that every element of a borrowed slice can be read, so that
+    /// it may load several elements before a loop knows it needs them all.
+    fn readable(&mut self, slice: &str, element: TypeId) {
+        let size = self.layouts[element.0].size;
+        // LLVM 19 accepts only a constant number of bytes here.
+        if size == 0 || self.llvm < 23 {
+            return;
+        }
+        let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
+        let len = self.offset(slice, 8);
+        let len = self.expr(format!("load i32, ptr {len}, align 4"));
+        let len = self.expr(format!("zext i32 {len} to i64"));
+        let bytes = self.expr(format!("mul nuw nsw i64 {len}, {size}"));
+        self.ins(format!(
+            "call void @llvm.assume(i1 true) [ \"dereferenceable\"(ptr {elements}, i64 {bytes}) ]"
+        ));
+    }
     fn finish(self, name: &str, linkage: &str) -> String {
         let params = self
             .abi
@@ -1019,7 +1068,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "define {linkage} {} {name}({params}) \"frame-pointer\"=\"all\" {{\nentry:\n{}{}\n}}\n",
+            "define {linkage} {} {name}({params}) {ATTRIBUTES} {{\nentry:\n{}{}\n}}\n",
             self.abi.ret(),
             self.allocas,
             self.body
@@ -1030,6 +1079,7 @@ pub(crate) fn function(
     prepared: &Prepared<'_>,
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
+    llvm: u32,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1042,6 +1092,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
+        llvm,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

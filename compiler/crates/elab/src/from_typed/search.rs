@@ -3384,6 +3384,7 @@ fn derive_reporting(
             .or_else(|| singleton(k, st, l, goal))
             .or_else(|| opening(k, st, l, goal))
             .or_else(|| linear(st))
+            .or_else(|| decider_false(k, st, l, goal))
             .or_else(|| equations::reversed(k, st, l, goal, known))
             .or_else(|| equations::through(k, st, l, goal, known))
             .or_else(|| equations::arguments(k, st, l, goal)),
@@ -3658,9 +3659,9 @@ fn reflect(
 }
 
 /// `D xs = true` from a proof of the proposition `D` decides, by the
-/// decider's `complete` lemma, and `d = v` for a decider at `false` and for
-/// a connective `d` of `bool`s, from a proof of what it decides or of its
-/// negation.
+/// decider's `complete` lemma, and `d = v` for a connective `d` of `bool`s,
+/// from a proof of what it decides or of its negation. For a decider at
+/// `false` see [`decider_false`].
 fn complete(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3679,7 +3680,39 @@ fn complete(
         let p = derive_t(k, st, l, &prop)?;
         return Some(decider.complete(p));
     }
-    let decision = decisions::to_prove(k, st, t, value)?;
+    if !decisions::is_connective(t) {
+        return None;
+    }
+    from_decision(k, st, l, t, value)
+}
+
+/// `D xs = false` from a proof that the proposition `D` decides does not
+/// hold. It searches for that proof, so it comes after the steps that only
+/// compute: a rewrite often leaves such a goal between two numerals.
+fn decider_false(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let (t, false) = decided(goal)? else {
+        return None;
+    };
+    if decisions::is_connective(t) {
+        return None;
+    }
+    from_decision(k, st, l, t, false)
+}
+
+/// `d = value` from a proof of what that says.
+fn from_decision(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    d: &c::TmTree,
+    value: bool,
+) -> Option<c::TmTree> {
+    let decision = decisions::to_prove(k, st, d, value)?;
     let p = derive_t(k, st, l, &decision.said(value))?;
     decision.goal(value, &p)
 }
