@@ -47,6 +47,41 @@ fn an_implementation_keeps_the_promises_of_its_trait() {
     }
 }
 
+/// The name of a block's key is that key where an argument names it too.
+#[test]
+fn a_call_may_name_the_key_of_its_block() {
+    accepted(&with(
+        KEYS,
+        "fn f(l: &Lock) -> u32 { using<t> l as x { read<t>(&x) } }",
+    ));
+    accepted(
+        "use std::lifetime::{Alive, Lend, Lifetime, Ref};
+         fn read<k: Lifetime>(r: &Ref<k, u32>) -> u32 needs(_a: &Alive<k>) { r.get() }
+         fn f(n: &u32) -> u32 { using<k> n.lend() as r { read<k>(&r) } }",
+    );
+}
+
+/// A key may be any term, not only a name or a numeral.
+#[test]
+fn a_computed_key_is_itself() {
+    let view = "pub struct View<k: Nat> { v: u32 }
+        pub struct Pair<k: (Nat, Nat)> { v: u32 }
+        logic fn next(n: Nat) -> Nat { n + 1 }\n";
+    for f in [
+        "fn f() -> (k: Nat, x: View<k>) { (0 + 1, View { v: 1u32 }) }",
+        "fn f() -> (k: Nat, x: View<k>) { (next(0), View { v: 1u32 }) }",
+        "fn f() -> (k: (Nat, Nat), x: Pair<k>) { ((0, 1), Pair { v: 1u32 }) }",
+    ] {
+        accepted(&format!("{view}{f}"));
+    }
+    rejected(
+        &format!(
+            "{view}fn f() -> (k: Nat, x: View<k>) {{ let x: View<0> = View {{ v: 1u32 }}; (0 + 1, x) }}"
+        ),
+        "P0200",
+    );
+}
+
 /// What entering gives stays with its block and its key.
 #[test]
 fn a_block_keeps_its_key_and_its_permission() {
