@@ -4678,6 +4678,28 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
 
+/// A body that depends on the whole program is checked again after every
+/// edit of it. The examples use closures, scopes, loops and trait values.
+#[test]
+fn no_body_of_the_examples_depends_on_the_whole_program() {
+    let w = Workspace::new();
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let examples = examples.join("../../../examples/iterators");
+    for part in ["src", "tests"] {
+        copy_sources(&examples.join(part), &w.0.join(part));
+    }
+    fs::copy(examples.join("Proverb.toml"), w.0.join("Proverb.toml")).unwrap();
+    let mut build = w.command(&["test", "--no-run"]);
+    let output = build.env("PROVERB_WIDE_READS", "1").output().unwrap();
+    let log = text(&output);
+    let wide = "bodies whose check read the whole program: ";
+    let counts: Vec<_> = log.lines().filter_map(|l| l.strip_prefix(wide)).collect();
+    assert!(
+        counts.len() > 10 && counts.iter().all(|n| *n == "0"),
+        "{log}"
+    );
+}
+
 fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {

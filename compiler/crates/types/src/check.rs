@@ -5409,7 +5409,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn scope_evidence(&mut self, receiver: Ty, exclusive: bool) -> Option<CallImpl> {
         let item = if exclusive { "scope_mut" } else { "scope" };
         let goal = TraitApplication {
-            interface: self.cx.reader.resolved().world.lang_item(item)?,
+            interface: self.cx.reader.std().lang_item(item)?,
             receiver,
             arguments: Vec::new(),
         };
