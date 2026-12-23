@@ -277,8 +277,14 @@ impl Env {
 
     /// The same view, all of it shared by its clones: a build extends a
     /// clone of the library's view with its own declarations, copying
-    /// none of the library's ([`proverb_core::layered`]).
+    /// none of the library's ([`proverb_core::layered`]). It keeps nothing
+    /// that only elaborating the library's own bodies needs, like the
+    /// stored library.
     pub fn freeze(&mut self) {
+        for def in self.logic_fns.values_mut() {
+            def.proof_sites = None;
+            def.adapter = None;
+        }
         self.adts.0.freeze();
         self.adts.1.freeze();
         self.model_inductives.freeze();
