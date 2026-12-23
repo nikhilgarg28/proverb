@@ -324,7 +324,7 @@ fn warm_indices_rebase_when_an_earlier_body_grows() {
     let w = Workspace::new();
     for seed in ["41u32", "40u32.wrapping_add(2u32)"] {
         let source = r#"
-use foundation::logical::Nat;
+use std::logical::Nat;
 
 fn seed() -> u32 { SEED }
 
