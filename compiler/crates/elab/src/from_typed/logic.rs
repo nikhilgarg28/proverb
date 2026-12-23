@@ -4006,6 +4006,31 @@ impl Types<'_> {
         }
     }
 
+    /// Whether the kernel types the model of a whole value of type `ty`. It
+    /// does not yet where a struct or an enum holds a tuple other than `()`,
+    /// so nothing can be stated of such a value's model.
+    pub(super) fn has_whole_model(&self, node: t::NodeId, ty: t::TyId) -> bool {
+        fn holds_tuple(s: &c::ShapeTree, inside: bool) -> bool {
+            match s {
+                c::ShapeTree::Scalar { .. } | c::ShapeTree::Proof { .. } => false,
+                c::ShapeTree::Record { name, fields } => {
+                    let tuple = name == "()";
+                    (tuple && inside)
+                        || fields.iter().any(|(_, f)| holds_tuple(f, inside || !tuple))
+                }
+                c::ShapeTree::Enum { variants, .. } => {
+                    variants.iter().any(|(_, v)| holds_tuple(v, true))
+                }
+            }
+        }
+        match self.d.ty(ty) {
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => self.has_whole_model(node, *elem),
+            _ => self
+                .snapshot_shape(node, ty, &mut vec![])
+                .is_ok_and(|s| !holds_tuple(&s, false)),
+        }
+    }
+
     /// The shape of the run-time struct or enum `name` at the shapes of its
     /// type arguments.
     fn named_shape(

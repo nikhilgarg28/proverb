@@ -1845,6 +1845,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     expect_source_error(&stronger, "P0312");
 }
 
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
 /// A trait's proof member called through a generic bound states its
 /// declared law at the bound's witness; the law is checked, not assumed
 /// (M1-603).
@@ -2984,6 +3045,14 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
                  prove!(model!(s) === model!(y));
              }
          }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
     }
@@ -2992,5 +3061,26 @@ fn what_a_loan_reads_is_one_fact_at_any_type() {
         "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
     ] {
         expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
     }
 }
