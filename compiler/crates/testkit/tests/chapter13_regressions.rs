@@ -775,33 +775,46 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
+/// `a === c` through one middle value (`logic.hole.fact`), each equation
+/// read either way. The step does not chain: through two, only `linear`
+/// proves it, and only for numbers.
 #[test]
-fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+fn equality_goes_through_one_middle_value() {
+    let abstract_type = |source: &str| {
+        source
+            .replace("fn chain", "fn chain<A: Logical + Copy>")
+            .replace(": Nat", ": A")
+    };
     for second in ["b === c", "c === b"] {
-        let source = format!(
-            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        let one = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
         );
-        let report = litmus::report(&source);
-        let error = report.all().next().expect("inferred abstract transitivity");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        let arithmetic = source
-            .replace("<A: Logical + Copy>", "")
-            .replace(": A", ": Nat");
-        if let Some(error) = litmus::report(&arithmetic).all().next() {
-            panic!("{}", error.rendered);
+        let two = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
+        );
+        for source in [&one, &abstract_type(&one), &two] {
+            if let Some(error) = litmus::report(source).all().next() {
+                panic!("{}", error.rendered);
+            }
         }
+        let report = litmus::report(&abstract_type(&two));
+        let error = report.all().next().expect("a chain of three equations");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
+/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
+/// put in its place: each goal would then need one middle value and not two.
 #[test]
 fn an_opaque_application_is_not_a_match_pattern() {
-    for (left, right, goal) in [
-        ("a === opaque(b)", "opaque(b) === c", "a === c"),
-        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    for (facts, goal) in [
+        (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
+        (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
+        let [first, second, third] = facts;
         let source = format!(
             "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
         );
         let report = litmus::report(&source);
         let error = report

@@ -8944,6 +8944,13 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-slots", &[]), 42);
 }
 
+/// RFC 0104's examples: what a hole proves by itself, and what it leaves to
+/// an `if`, a `match` or a strategy.
+#[test]
+fn proof_hole_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]
