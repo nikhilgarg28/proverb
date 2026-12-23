@@ -3283,8 +3283,29 @@ impl<'p> Kernel<'p> {
                 s.push((final_name(x), mk::var(st, &final_name(y))));
             }
         }
+        let mut out = self.replace_sig(st, types, &s, sig);
+        if !captured.is_empty() {
+            for x in binders_mut(&mut out) {
+                if let Some((_, y)) = captured.iter().find(|(c, _)| c == x) {
+                    x.clone_from(y);
+                }
+            }
+        }
+        out
+    }
+
+    /// `sig` with the types `types` and the terms `s` in place of the names
+    /// they are listed under, as they are: a name of `sig`'s in them is that
+    /// binder. For what belongs to another place, [`Kernel::subst_sig`].
+    pub fn replace_sig(
+        &self,
+        st: &mut Store,
+        types: &[(String, Ty)],
+        s: &[(String, Tm)],
+        sig: &super::FnSig,
+    ) -> super::FnSig {
         let ty = |st: &mut Store, t: &Ty| {
-            let u = t.subst(st, types, &s);
+            let u = t.subst(st, types, s);
             self.norm_ty(st, &u)
         };
         let mut out = sig.clone();
@@ -3297,7 +3318,7 @@ impl<'p> Kernel<'p> {
                     *arg = ty(st, arg);
                 }
                 for index in &mut bound.indices {
-                    *index = index.subst(st, &s);
+                    *index = index.subst(st, s);
                 }
                 for (_, value) in &mut bound.bindings {
                     *value = ty(st, value);
@@ -3307,7 +3328,7 @@ impl<'p> Kernel<'p> {
         out.generic = sig
             .generic
             .iter()
-            .map(|(x, a)| (x.clone(), a.subst(st, &s)))
+            .map(|(x, a)| (x.clone(), a.subst(st, s)))
             .collect();
         out.params = sig
             .params
@@ -3315,7 +3336,7 @@ impl<'p> Kernel<'p> {
             .map(|(x, (m, t))| (x.clone(), (*m, ty(st, t))))
             .collect();
         for n in &mut out.needs {
-            n.ty = n.ty.subst(st, &s);
+            n.ty = n.ty.subst(st, s);
         }
         out.ret = match &sig.ret {
             super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(st, t) },
@@ -3326,15 +3347,8 @@ impl<'p> Kernel<'p> {
         out.gives = sig
             .gives
             .iter()
-            .map(|(x, a)| (x.clone(), a.subst(st, &s)))
+            .map(|(x, a)| (x.clone(), a.subst(st, s)))
             .collect();
-        if !captured.is_empty() {
-            for x in binders_mut(&mut out) {
-                if let Some((_, y)) = captured.iter().find(|(c, _)| c == x) {
-                    x.clone_from(y);
-                }
-            }
-        }
         out
     }
 

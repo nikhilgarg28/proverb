@@ -5825,17 +5825,23 @@ impl Types<'_> {
     }
 
     /// `e` is a field path from a run-time local, whose value logic reads
-    /// through its snapshot.
+    /// through its snapshot. A field of a logical struct the place holds is
+    /// not: it is projected from that logical value.
     fn runtime_place(&self, e: &t::Expr, s: &Scope) -> bool {
+        let declared_logical = |ty| {
+            matches!(self.d.ty(ty), t::Ty::Adt { path, .. }
+                if self.env.logical_adts.contains_key(self.d.path_of(*path)))
+        };
         match &e.kind {
-            t::ExprKind::Field { base, .. } => self.runtime_place(base, s),
+            t::ExprKind::Field { base, .. } => {
+                !declared_logical(base.ty) && self.runtime_place(base, s)
+            }
             t::ExprKind::Local(x) => {
                 s.local_at(*x).is_none()
                     && !s.logical.contains(x)
                     && !s.is_component(*x)
                     && !self.logical_value(e.ty)
-                    && !matches!(self.d.ty(e.ty), t::Ty::Adt { path, .. }
-                        if self.env.logical_adts.contains_key(self.d.path_of(*path)))
+                    && !declared_logical(e.ty)
             }
             _ => false,
         }

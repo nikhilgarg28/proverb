@@ -4170,7 +4170,7 @@ fn semantic_memory(
                 (s.name.clone(), stake.clone()),
                 (corp.name.clone(), issuer.ty.clone()),
             ];
-            let mut locals = vec![
+            let locals = [
                 (c::kernel::dict_name(&s.name, "Charter"), charter.witness),
                 (c::kernel::dict_name(&corp.name, owner), issuer.witness),
             ];
@@ -4182,10 +4182,11 @@ fn semantic_memory(
                         .iter()
                         .any(|a| matches!(a, c::Ty::Param { name } if *name == s.name))
             };
+            let mut evidence = vec![];
             for p in &sig.type_params {
                 for b in p.bounds.iter().filter(|b| over(b)) {
                     let large = format!("$semantic.{}", b.r#trait);
-                    locals.push((
+                    evidence.push((
                         c::kernel::dict_name(&p.name, &b.r#trait),
                         c::terms::mk::var(st, &c::kernel::dict_name(&p.name, &large)),
                     ));
@@ -4196,7 +4197,8 @@ fn semantic_memory(
             // has been moved to the higher universe.
             let mut params = sig.type_params.clone();
             params[at + 1].bounds.push(c::Bound::new(c::typeid::TYPED));
-            let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
+            let closed = k.subst_sig(st, &types, &params, sig, &locals);
+            let mut closed = k.replace_sig(st, &[], &evidence, &closed);
             for (p, q) in closed.type_params.iter_mut().zip(&sig.type_params) {
                 for (b, _) in p.bounds.iter_mut().zip(&q.bounds).filter(|(_, b)| over(b)) {
                     b.r#trait = format!("$semantic.{}", b.r#trait);
