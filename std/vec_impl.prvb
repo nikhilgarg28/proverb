@@ -272,6 +272,21 @@ logic fn empty_slots<X: Logical + Copy>(xs: List<X>, n: Nat, hole: X,
     all_empty(xs, skip(xs, n), hole, whole, empty)
 }
 
+#[derive(!Discard)]
+struct MovedRun<T: ?Discard, a: Loc, capacity: Nat> {
+    len: usize,
+    l: Nat,
+    counted: @(l === len),
+    spare: Nat,
+    split: @(capacity === l + spare),
+    room: @(l < capacity),
+    run: LiveRun<T, a, capacity, l>,
+}
+
+impl<T: ?Discard, a: Loc, capacity: Nat> MovedRun<T, a, capacity> {
+    logic fn elems(self: Snap<Self>) -> List<Snap<T>> { LiveRun::elems(self.run) }
+}
+
 // The first `len` of `cap` cells hold the elements, the rest are empty.
 // A zero-sized `T` has the largest capacity and a block of no bytes.
 struct Vec<T: ?Discard, A: Allocator = Global> {
@@ -781,23 +796,39 @@ impl<T: ?Discard, A: Allocator> Vec<T, A> {
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
         let aligned: @(layout_align<T>() <= rest.align()) = _;
-        let owned = self;
-        let Vec { ptr: src, a: _old_addr, at: prior_at, len, cap: old_cap, fits: old_fits,
-            l, counted, c, capped: old_capped, run: prior, n: _old_n, sized: old_size,
-            rest: old_rest, carved: old_carved, ticket: old_ticket, from: old_from, .. } = owned;
-        let (len, spare) = room_after_growth(l, len, c, old_cap, capacity, cap,
-            counted, old_fits, old_capped, _, capped);
-        let counted: @(l === len) = _;
-        let (old, run) = move_run(src, ptr, len, prior, fresh, prior_at, at, counted, _, _, _);
-        Self::give_back(src, prior_at, old_cap, old, old_rest, old_ticket, old_capped, old_size, old_from, old_carved, _);
+        let carved: @(rest.size() === layout_size<T>() && rest.count() === capacity) = _;
+        let from: @(ticket.issuer() === A::id() && ticket.align() === rest.align()) = _;
+        let MovedRun { len, l, counted, spare, split, room, run } = self.move_and_release(ptr, fresh, cap, at, capped, _);
         let sized = logical::sym(bytes_fit);
         self = Vec {
             ptr, a, at, len, cap, fits: _,
             l, counted, c: capacity, capped,
-            spare, split: _,
+            spare, split,
             run, n, sized,
-            rest, carved: _, aligned, ticket, from: _,
+            rest, carved, aligned, ticket, from,
         };
+    }
+
+    // Consume the old buffer here so that rebuilding the Vec only needs
+    // the new block's receipt and the facts about the moved prefix.
+    fn move_and_release<a: Loc, capacity: Nat>(self, ptr: Ptr<T>,
+        fresh: Grants<T, a, capacity, FULL>, cap: usize,
+        at: @(ptr.loc() === a), capped: @(capacity === cap),
+        free: @(every_is(fresh.slots, snap!(Slot::Uninit))))
+        -> (moved: MovedRun<T, a, capacity>)
+        needs(alloc: &mut A, grown: @(self.cap < cap))
+        gives(@(moved.len <= cap),
+            @(MovedRun::elems(snap!(moved)) === Self::elems(snap!(self))))
+    {
+        let Vec { ptr: src, a: _old_addr, at: prior_at, len, cap: old_cap, fits: old_fits,
+            l, counted, c, capped: old_capped, run: prior, n: _old_n, sized: old_size,
+            rest: old_rest, carved: old_carved, ticket: old_ticket, from: old_from, .. } = self;
+        let (len, spare) = room_after_growth(l, len, c, old_cap, capacity, cap,
+            counted, old_fits, old_capped, grown, capped);
+        let counted: @(l === len) = _;
+        let (old, run) = move_run(src, ptr, len, prior, fresh, prior_at, at, counted, _, _, free);
+        Self::give_back(src, prior_at, old_cap, old, old_rest, old_ticket, old_capped, old_size, old_from, old_carved, _);
+        MovedRun { len, l, counted, spare, split: _, room: _, run }
     }
 
     // Gives back a block whose `cap` cells are all empty: to the allocator,
