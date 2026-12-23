@@ -36,6 +36,19 @@ only the current rules; the history lives here.
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
 
+### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
+
+- A `prop` with arms, recursive ones included, is a declaration of the logic
+  that proofs are built for and matched on (`core.decl.prop`). A lemma may
+  recurse on a smaller proof (`logic.fn.total.prop`).
+- `Arm @ (h1, .., hn)` proves or names each part of an arm's condition
+  (`logic.prop.build.parts`, `logic.prop.match.parts`).
+- `p || q` is the library proposition `Or(p, q)`, split by a match on
+  `Or::Left @ a` and `Or::Right @ b` (`logic.prop.or`). `Or` and `Exists`
+  join the names of `mod.prelude`.
+- A proposition refers to itself only as a whole part of a condition,
+  possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
+
 ### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
 
 - An open place whose type implements `Drop` does not end, by `end` or at a

@@ -71,7 +71,8 @@ Every recursive call of a logic fn is on a structurally smaller part of a
 parameter, exposed by a `match`, or it decreases a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
-obligations. There is no mutual recursion for now.
+obligations. There is no mutual recursion for now. Recursion on a proof of a
+declared proposition is [logic.fn.total.prop](70-proposed-inductive-propositions.md).
 
 r[logic.fn.opaque]
 A source logic fn is opaque at calls, including in its declaring module.
@@ -106,7 +107,8 @@ other, and they may be duplicated freely.
 r[logic.prop.forms]
 Propositions are built from `===`, `!==`, the comparisons, `&&`, `||`, `!`,
 `==>`, `<==>`, `forall |x: T| P`, `exists |x: T| P`, calls of logic fns
-returning `Prop`, and inductively declared `prop`s.
+returning `Prop`, and inductively declared `prop`s. `||` is the proposition
+`Or` ([logic.prop.or](70-proposed-inductive-propositions.md)).
 
 r[logic.prop.forall]
 A proof of `forall |x: T| P ==> Q` is a closure `|x, h| ..`, and it is used
@@ -141,7 +143,8 @@ r[logic.prop.build]
 `Name::Arm(witnesses) @ proof` proves `Name(arguments)`: it takes the
 witnesses, and after `@` a proof of the arm's condition for them. The `@`
 part is always written. The parameters are inferred from the proposition
-expected.
+expected. With two or more proofs after `@`, they prove the arm's parts
+([logic.prop.build.parts](70-proposed-inductive-propositions.md)).
 
 ```
 let p: @Among(5, s) = Among::At(0) @ _;
@@ -150,8 +153,9 @@ let r = Reachable::Via(m) @ (step, rest);
 
 r[logic.prop.match]
 A `match` on a proof of a declared proposition covers every arm. Each arm
-binds its witnesses and a proof of its condition. A declaration with one
-arm may be taken apart with `let`.
+binds its witnesses and a proof of its condition or, with a pattern with
+parts, a proof of each part ([logic.prop.match.parts](70-proposed-inductive-propositions.md)).
+A declaration with one arm may be taken apart with `let`.
 
 ```
 logic fn nonempty(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {
@@ -164,8 +168,10 @@ r[logic.prop.match.proof]
 A match on a proof produces a proof. A witness is available inside the
 match and does not leave it as a value: it cannot be the result of a logic
 fn that is not a proof, be bound for use after the match, or appear in a
-type outside it. The one exception is the empty match on a proof of
-`False`, which is `unreachable` ([logic.unreachable](#holes)).
+type outside it. A match on a proof that produces a value, whether or not
+it is a witness, is P0232. The one exception is the empty match on a proof
+of `False`, or of a declared proposition with no arms, which is
+`unreachable` ([logic.unreachable](#holes)).
 
 Any two proofs of one proposition are the same proof, so a proof does not
 record which witness it was built with. `Among::At(0) @ _` and
@@ -183,8 +189,9 @@ fn find(xs: &[u32], key: u32) -> (found: bool, i: Nat)
 ```
 
 r[logic.prop.exists]
-`exists |x: T| P` is the library proposition `Exists` with one arm,
-`Witness(x: T) => { P }`. It is built and matched like any other.
+`exists |x: T| P` is `Exists<T>(|x: T| P)`, for the library proposition
+`prop Exists<T: Logical>(p: T -> Prop) { Witness(x: T) => { p(x) } }`. It is
+built and matched like any other.
 
 r[logic.choice]
 The logic admits the choice principle. It is exposed as a library function
