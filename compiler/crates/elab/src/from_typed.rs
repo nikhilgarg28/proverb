@@ -5512,6 +5512,12 @@ enum Part {
     Open(Opened),
 }
 
+/// Whether nothing was moved out of an open place, at any depth.
+fn all_there(open: &Opened) -> bool {
+    open.values()
+        .all(|part| matches!(part, Part::Open(inner) if all_there(inner)))
+}
+
 /// The statements of one path through a body, from its start or from an
 /// arm's.
 struct Seg {
@@ -7243,9 +7249,62 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Close the open place `p`, which ends here, if its type implements
+    /// `Drop` (`values.open.owned`): its `drop` takes the whole value, and
+    /// dropping the fields one by one would leave it out. A pattern that
+    /// moved nothing out leaves the value whole; a missing field is an
+    /// error. The `self` of a `drop` is the exception
+    /// (`values.drop.fields-out`). Whether `p` was closed.
+    fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
+        if self.is_drop_self(p) || self.drop_impl(ty).is_none() {
+            return Ok(false);
+        }
+        if all_there(open) {
+            self.close(p, open);
+            return Ok(true);
+        }
+        Err(Unsupported {
+            node: self.at,
+            construct: "a value with a `Drop` implementation that is not whole".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_OPEN.0,
+                message: SourceMessage::Plain(
+                    "a value whose type implements `Drop` ends here with a field moved out",
+                ),
+                help: "Its `drop` takes the whole value. Put the field back first, or borrow or copy the field where it is moved out.".into(),
+            }),
+            internal: false,
+            file: None,
+        })
+    }
+
+    /// Pack the open place `p`, none of whose fields is moved out, after the
+    /// fields that are open themselves.
+    fn close(&mut self, p: &c::Place, open: &Opened) {
+        for (f, part) in open {
+            if let Part::Open(inner) = part {
+                let fp = c::Place::Field {
+                    p: Box::new(p.clone()),
+                    f: f.clone(),
+                };
+                self.close(&fp, inner);
+            }
+        }
+        self.push(Frame::Pack { p: p.clone() });
+    }
+
+    /// Whether `p` is the `self` of the `drop` being elaborated.
+    fn is_drop_self(&self, p: &c::Place) -> bool {
+        matches!(p, c::Place::Loc { x } if self.drop_self.as_ref() == Some(x))
+    }
+
     /// The drops of the fields of the open place `p` that are still
     /// initialized (`values.open.owned`), in declaration order.
     fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
+        if self.close_to_end(&p, ty, open)? {
+            return self.drop_call(p, ty);
+        }
         for (f, u) in self.fields_of(ty)? {
             let fp = c::Place::Field {
                 p: Box::new(p.clone()),
@@ -7257,7 +7316,20 @@ impl<'a> Body<'a> {
                 Some(Part::Open(inner)) => self.drop_open(fp, &u, inner)?,
             }
         }
+        // A drop's `self` ends open one level deep (`core.check.drop-def`),
+        // so a field that was taken apart is given up as a whole.
+        if matches!(&p, c::Place::Field { p, .. } if self.is_drop_self(p)) {
+            self.push(Frame::Clear { p });
+        }
         Ok(())
+    }
+
+    /// The value in `p`, moved to a temporary.
+    fn taken(&mut self, p: c::Place, ty: c::Ty) -> String {
+        let t = self.temp(ty);
+        let o = c::Operand::Move { p };
+        self.write(c::Place::Loc { x: t.clone() }, c::RVal::Use { o });
+        t
     }
 
     /// The parts of an open place's old value that are still in it and have
@@ -7272,6 +7344,10 @@ impl<'a> Body<'a> {
         open: &Opened,
         out: &mut Vec<String>,
     ) -> R<()> {
+        if self.close_to_end(&p, ty, open)? {
+            out.push(self.taken(p, ty.clone()));
+            return Ok(());
+        }
         for (f, u) in self.fields_of(ty)? {
             let fp = c::Place::Field {
                 p: Box::new(p.clone()),
@@ -7279,16 +7355,7 @@ impl<'a> Body<'a> {
             };
             match open.get(&f) {
                 None if self.plain(&u) => self.drop_value(fp, &u)?,
-                None => {
-                    let t = self.temp(u);
-                    self.write(
-                        c::Place::Loc { x: t.clone() },
-                        c::RVal::Use {
-                            o: c::Operand::Move { p: fp },
-                        },
-                    );
-                    out.push(t);
-                }
+                None => out.push(self.taken(fp, u)),
                 Some(Part::Moved) => {}
                 Some(Part::Open(inner)) => self.take_open(fp, &u, inner, out)?,
             }
@@ -7402,6 +7469,7 @@ impl<'a> Body<'a> {
             Some(Part::Moved) => self.write_at(e.node, p, c::RVal::Use { o }),
             Some(Part::Open(fields)) => {
                 self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                self.push(Frame::Clear { p: p.clone() });
                 self.write_at(e.node, p, c::RVal::Use { o });
             }
         }
@@ -9031,7 +9099,7 @@ impl<'a> Body<'a> {
                             }
                             *written = true;
                         }
-                        self.seg.flow.whole.contains(x)
+                        self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x)
                     }
                     _ => return self.assign_field(e, place, p, value, dest),
                 };
@@ -9071,7 +9139,19 @@ impl<'a> Body<'a> {
                     if whole {
                         self.push(Frame::Clear { p: p.clone() });
                     }
+                    // Of a value some fields were moved out of, those still
+                    // in it end after the write.
+                    let mut olds = Vec::new();
+                    if let c::Place::Loc { x } = &p
+                        && let Some(fields) = self.seg.flow.open.remove(x)
+                    {
+                        self.take_open(p.clone(), &ty, &fields, &mut olds)?;
+                        self.push(Frame::Clear { p: p.clone() });
+                    }
                     self.write_at(e.node, p, c::RVal::Use { o });
+                    for old in olds {
+                        self.drop_local(&old)?;
+                    }
                 }
                 self.unit_into(dest);
                 Ok(())
