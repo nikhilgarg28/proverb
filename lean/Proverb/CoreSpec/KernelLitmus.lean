@@ -963,22 +963,31 @@ argument. -/
 def nestDecl : StructDecl :=
   { name := "Nest", typeParams := [{ name := "T" }], fields := [("v", u8), ("inner", .param "T")] }
 
+/-- A function that reads a value of `T`, and with `fact` one that also
+proves something about it. -/
+def recursiveCase (structs : List StructDecl) (T : Ty) (fact : Bool) (expect name : String) : TraitCase :=
+  let field := KTm.field (v "x") "v"
+  { name, structs, expect
+    body := .ret (.const (.bool true)) (if fact then [.term (refl (intTy 8 false) field)] else [])
+    sig := { params := [("x", .shr, T)], ret := .owned .bool
+             gives := if fact then [("pf", .ty (eq (intTy 8 false) field field))] else [] } }
+
 /-- A recursive struct has no snapshot type (`Kernel.shapeWithin`): its
 values are passed around, and no proof speaks of one. -/
 def recursiveCases : List TraitCase :=
-  let case (structs : List StructDecl) (T : Ty) (fact : Bool) (expect name : String) : TraitCase :=
-    let field := KTm.field (v "x") "v"
-    { name, structs, expect
-      body := .ret (.const (.bool true)) (if fact then [.term (refl (intTy 8 false) field)] else [])
-      sig := { params := [("x", .shr, T)], ret := .owned .bool
-               gives := if fact then [("pf", .ty (eq (intTy 8 false) field field))] else [] } }
-  let tree := case [heldDecl, treeDecl] treeTy
-  let grow := case [heldDecl, growDecl] (.named "Grow" [u8] [])
+  let tree := recursiveCase [heldDecl, treeDecl] treeTy
   [tree false "ok" "a value of a struct that holds itself through a pointer",
    tree true "core.check.join" "a fact about a value of a struct that holds itself",
-   grow false "ok" "a value of a struct that holds itself at larger arguments",
-   grow true "core.check.join" "a fact about a value of a struct that holds itself at larger arguments",
-   case [nestDecl] (.named "Nest" [.named "Nest" [u8] []] []) true "ok" "a fact about a struct whose argument is the same struct"]
+   recursiveCase [heldDecl, growDecl] (.named "Grow" [u8] []) true "core.check.join"
+     "a fact about a value of a struct that holds itself at larger arguments",
+   recursiveCase [nestDecl] (.named "Nest" [.named "Nest" [u8] []] []) true "ok" "a fact about a struct whose argument is the same struct"]
+
+/-- Core accepts a value of a struct that holds itself at larger arguments
+and erasure does not (`Erase.tooLarge`), so it is no program of the corpus,
+whose accepted programs all erase. -/
+def growingValue : TraitCase :=
+  recursiveCase [heldDecl, growDecl] (.named "Grow" [u8] []) false "ok"
+    "a value of a struct that holds itself at larger arguments"
 
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
