@@ -4941,13 +4941,10 @@ fn projected_param(default: &FnSig, param: &str, types: &[(String, Ty)]) -> Opti
     value
 }
 
-/// Each implementation is the unique one for its type and trait arguments,
-/// gives every associated type, and names for each runtime member a function
-/// whose signature is the member's (`Kernel.Program.implsOk`).
-/// The trait and implementation rules (`core.check.trait`), except for
-/// the actual defaults and implementations of the checked prefix.
-/// Each new implementation is checked for overlap against all others.
-fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
+/// The rules for trait declarations and their defaults (`core.check.trait`),
+/// except for the defaults of the checked prefix. [`impl_ok`] has those for
+/// implementations.
+fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
@@ -5056,13 +5053,53 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
     }
-    for i in p.impls.iter().skip(base.map_or(0, |b| b.impls.len())) {
-        let owner = i
-            .members
-            .first()
-            .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
-        (|st: &mut Store| -> Chk<()> {
-        let Some(t) = p.traits.iter().find(|t| t.name == i.r#trait) else {
+    Ok(())
+}
+
+/// The implementations of a program, by trait, and those that are still
+/// to be checked. Each check reads the others only to compare heads, so
+/// they are as independent as function bodies.
+struct Impls<'p> {
+    traits: crate::intern::FxMap<&'p str, &'p super::TraitDecl>,
+    of_trait: crate::intern::FxMap<&'p str, Vec<&'p super::Impl>>,
+    unchecked: Vec<&'p super::Impl>,
+}
+
+impl<'p> Impls<'p> {
+    fn new(p: &'p Program, unchecked: Vec<&'p super::Impl>) -> Self {
+        let mut impls = Impls {
+            traits: Default::default(),
+            of_trait: Default::default(),
+            unchecked,
+        };
+        if impls.unchecked.is_empty() {
+            return impls;
+        }
+        for t in &p.traits {
+            impls.traits.entry(t.name.as_str()).or_insert(t);
+        }
+        for i in &p.impls {
+            let same = impls.of_trait.entry(i.r#trait.as_str()).or_default();
+            same.push(i);
+        }
+        impls
+    }
+}
+
+/// The name an error in an implementation is reported under.
+fn impl_owner(i: &super::Impl) -> &str {
+    i.members
+        .first()
+        .map_or(i.r#trait.as_str(), |(_, f)| f.as_str())
+}
+
+/// One implementation is the unique one for its type and trait arguments,
+/// gives every associated type, and names for each runtime member a function
+/// whose signature is the member's (`Kernel.Program.implsOk`,
+/// `core.check.trait`).
+fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -> Chk<()> {
+    (|st: &mut Store| -> Chk<()> {
+        let Some(&t) = impls.traits.get(i.r#trait.as_str()) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
@@ -5109,8 +5146,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 i.r#trait
             )
         }
-        let same = p
-            .impls
+        let same = impls.of_trait[i.r#trait.as_str()]
             .iter()
             .filter(|j| super::kernel::impls_overlap(j, i))
             .count();
@@ -5293,9 +5329,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         }
         Ok(())
         })(st)
-        .map_err(|e| e.or_decl(owner))?;
-    }
-    Ok(())
+        .map_err(|e| e.or_decl(impl_owner(i)))
 }
 
 /// A signature's logical entries match another's (`core.check.trait`,
@@ -7705,9 +7739,16 @@ fn check_program_bodies(
     }
     // Implementation checking reads signatures, witnesses and the
     // pinned library prefix. Preserve its position after cycle diagnostics.
+    let mut unchecked = vec![];
     if !declarations_reused {
-        impls_ok(&k, st, base)?;
+        traits_ok(&k, st, base)?;
+        unchecked = p
+            .impls
+            .iter()
+            .skip(base.map_or(0, |b| b.impls.len()))
+            .collect();
     }
+    let impls = Impls::new(p, unchecked);
     if let Some(session) = session {
         // A partial, diagnostic-only pass must never publish judgments.
         let prefix = base.map_or(0, |b| b.bodies.len());
@@ -7745,7 +7786,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, bodies, search, plan, Some(&mut reads))?;
+        let mut fills = check_local(st, k, &impls, bodies, search, plan, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -7844,7 +7885,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok(fills);
     }
-    check_local(st, k, bodies, search, plan, None)
+    check_local(st, k, &impls, bodies, search, plan, None)
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -7863,9 +7904,13 @@ fn check_job(
     Ok(result)
 }
 
+/// Check the implementations, then the bodies. All of them are
+/// independent jobs of one pass, so that no worker waits between the two.
+/// The first error is that of the earliest job.
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
+    impls: &Impls<'_>,
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
     plan: BodySchedule<'_>,
@@ -7882,7 +7927,8 @@ fn check_local(
     let mut out = vec![];
     let schedule = plan.schedule;
     let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
-    if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
+    let first = impls.unchecked.len();
+    if reorder && first + bodies.iter().filter(|b| !b.checked).take(2).count() > 1 {
         use super::ids::{Ids, Moved};
         use std::sync::Arc;
         let parent = Arc::new(std::mem::take(st));
@@ -7899,7 +7945,7 @@ fn check_local(
             }
             if schedule.requests.is_some() {
                 let key = plan.key(b.name);
-                positions.insert(key, keys.len());
+                positions.insert(key, first + keys.len());
                 keys.push(key);
             }
             true
@@ -7908,11 +7954,13 @@ fn check_local(
         let jobs = &jobs;
         let shared = &parent;
         let result = schedule.ordered_with_index(
-            jobs.len(),
-            |i| {
-                keys.get(i)
+            first + jobs.len(),
+            |i| match i.checked_sub(first) {
+                None => plan.key(impl_owner(impls.unchecked[i])),
+                Some(i) => keys
+                    .get(i)
                     .copied()
-                    .unwrap_or_else(|| plan.key(jobs[i].name))
+                    .unwrap_or_else(|| plan.key(jobs[i].name)),
             },
             Some(&locate),
             || {
@@ -7926,12 +7974,19 @@ fn check_local(
                     }
                     let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
+                        let Some(i) = i.checked_sub(first) else {
+                            kernel.scope.clear();
+                            impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
+                            // Only bodies record what they read.
+                            kernel.take_signatures();
+                            return Ok(None);
+                        };
                         let job = &jobs[i];
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.sig, job.body, search)?;
                         if fills.is_empty() {
-                            return Ok((reads, None));
+                            return Ok(Some((reads, None)));
                         }
                         // Only escaping terms need to leave the worker.
                         // Keep checking other bodies while the reducer
@@ -7941,13 +7996,16 @@ fn check_local(
                         for term in fills.terms_mut() {
                             *term = moved.tm(*term);
                         }
-                        Ok((reads, Some((terms, fills))))
+                        Ok(Some((reads, Some((terms, fills)))))
                     }
                 }
             },
             |i, result: Chk<_>| {
+                let Some(i) = i.checked_sub(first) else {
+                    return result.map(|_| ());
+                };
                 let job = &jobs[i];
-                match result {
+                match result.map(|done| done.expect("a body has a result")) {
                     Ok((reads, Some((terms, mut fills)))) => {
                         record(job.name, reads);
                         let mut moved = Moved::new(&terms, st);
@@ -7968,6 +8026,9 @@ fn check_local(
         }
         result?;
         return Ok(out);
+    }
+    for i in &impls.unchecked {
+        impl_ok(&k, st, impls, i)?;
     }
     if tracking {
         k.record_signatures();
