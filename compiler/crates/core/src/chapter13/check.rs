@@ -3561,6 +3561,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::AnyExit,
                         "a place of a trait value opened with read access is returned by &mut"
                     );
+                    // returning a place is a use of it, so not one against
+                    // a hold in force
+                    need!(
+                        if *ex {
+                            self.can_write(s, &rp)
+                        } else {
+                            self.can_read(s, &rp)
+                        },
+                        Rule::CheckHold,
+                        Cause::HeldResult,
+                        "a yielded place is held"
+                    );
                     // coexisting yielded places, one of them exclusive,
                     // are apart
                     for (q, qex) in rps.clone() {
