@@ -1,0 +1,31 @@
+//~ exit 9
+use std::lifetime::Scope;
+
+// a tuple of scopes, taken apart and whole (`gen.scope.tuple`)
+fn pair(a: u32, b: u32) -> bool {
+    using (a.lend(), b.lend()) as (x, y) { x.get() == y.get() }
+}
+fn whole(a: u32, b: u32) -> u32 {
+    using (a.lend(), b.lend()) as p { p.1.get() }
+}
+
+// `break` out of a loop exits the scope entered in its body
+fn looped(a: u32) -> u32 {
+    let mut n = 0u32;
+    while n < 3u32 {
+        using a.lend() as r {
+            if r.get() == 5u32 { break; }
+            n = 4u32;
+        }
+    }
+    n
+}
+
+// scopes nest: the inner is exited first
+fn nested(a: u32, b: u32) -> u32 {
+    using a.lend() as x {
+        using b.lend() as y { if x.get() == 1u32 { y.get() } else { 0u32 } }
+    }
+}
+
+fn main() -> u32 { if looped(5u32) == 0u32 && nested(1u32, 2u32) == 2u32 && looped(6u32) == 4u32 { 9u32 } else { 1u32 } }

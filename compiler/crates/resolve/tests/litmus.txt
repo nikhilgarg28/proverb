@@ -3,12 +3,6 @@ core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105
 fn-closure/closure-needs-kept.reject.prvb: Io
 fn-result/key-bound-by-tuple.accept.prvb: k
 fn-result/key-of-later-call.accept.prvb: b
-fn-result/key-own-names.accept.prvb: k
-fn-result/scope-mut-own-key.accept.prvb: std::lifetime
-fn-result/scope-own-false-fact.reject.prvb: P0112 P0112 P0112 P0112
-fn-result/scope-own-key.accept.prvb: P0112 P0112 P0112 P0112
-gen-assoc/index-arguments-are-identity.accept.prvb: k
-gen-assoc/index-arguments-are-identity.reject.prvb: k j
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
@@ -129,7 +123,6 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
-ops-using/exclusive-names-entered-place.reject.prvb: std::lifetime
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017

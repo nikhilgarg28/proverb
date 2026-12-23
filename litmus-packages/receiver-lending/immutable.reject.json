@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "mutable"
+    "contains": "cannot be borrowed by `&mut`"
   }
 }

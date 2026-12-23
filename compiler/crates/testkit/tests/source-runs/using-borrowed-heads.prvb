@@ -1,0 +1,26 @@
+//~ exit 9
+// `using &p` and `using &mut p` enter the place `p` (`ops.using`), alone
+// and as parts of one head.
+fn read(n: u32) -> u32 {
+    let v = &n.lend();
+    using &v as r { r.get() }
+}
+
+fn write(n: &mut u32) {
+    let v = &mut n.lend_mut();
+    using &mut v as mut r { r.deref_mut() = 7u32; }
+}
+
+fn copy(to: &mut u32, from: &u32) {
+    let a = &mut to.lend_mut();
+    let b = &from.lend();
+    using (&mut a, &b) as (mut x, y) { x.deref_mut() = y.get(); }
+}
+
+fn main() -> u32 {
+    let mut n = 1u32;
+    write(&mut n);
+    let mut m = 0u32;
+    copy(&mut m, &n);
+    if read(m) == 7u32 { 9u32 } else { m }
+}

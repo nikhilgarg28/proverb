@@ -21,8 +21,6 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: None,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,

@@ -128,6 +128,7 @@ def decls : Decls String LTy where
     | _ => none
   union _ := none
   statics _ := none
+  exitOf _ _ := none
   usize := 64
   complete _ := True
 

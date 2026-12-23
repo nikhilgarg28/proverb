@@ -1,0 +1,14 @@
+//~ exit 7
+// `using p.lend() as r`: the place lent shared for the block, the scope
+// exited after the body's value is read (`ops.using`, `ops.using.order`).
+fn scoped(n: u32) -> u32 {
+    using n.lend() as r { r.get() }
+}
+
+// an early return exits the scope first
+fn early(n: u32) -> u32 {
+    using<_key> n.lend() as r { if r.get() == 42 { return r.get(); } }
+    0
+}
+
+fn main() -> u32 { if scoped(42) == 42 && early(42) == 42 { 7 } else { 0 } }

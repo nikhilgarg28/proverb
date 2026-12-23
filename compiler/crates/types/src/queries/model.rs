@@ -7,6 +7,9 @@ use proverb_resolve::ItemId;
 pub enum Term {
     Var(String),
     Scope(u32, ItemId),
+    /// Part `j` of a tuple key, as the compiler's tuple scope reads its
+    /// components' keys (`gen.scope.tuple`).
+    Part(usize, Box<Term>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -65,7 +68,9 @@ pub struct TraitDecl {
     pub associated: Vec<AssociatedDecl>,
 }
 pub struct ImplDecl {
-    pub source: crate::ImplId,
+    /// The source implementation it encodes; none for one the compiler
+    /// provides (`gen.scope.tuple`, `perm.fungible.builtin`).
+    pub source: Option<crate::ImplId>,
     pub name: String,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<String>,
