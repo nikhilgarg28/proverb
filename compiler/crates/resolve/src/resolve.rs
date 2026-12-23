@@ -3380,7 +3380,7 @@ impl<'w> R<'w> {
                                 Some(spaces) => self.arguments_in(part, &spaces),
                                 None => self.arguments(part, target),
                             }
-                        } else {
+                        } else if !part.is_token() {
                             self.walk(part);
                         }
                     }

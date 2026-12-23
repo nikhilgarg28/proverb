@@ -1243,6 +1243,7 @@ impl<'t> Node<'t> {
     }
 
     /// Whether nothing of `outer` stands after this node.
+    #[inline]
     pub(crate) fn ends(self, outer: Self) -> bool {
         self.next() == outer.next()
     }
@@ -1464,17 +1465,31 @@ impl<'t> Node<'t> {
     /// The one node or token directly inside this node, if there is just one.
     #[inline]
     pub fn only_child(self) -> Option<Node<'t>> {
-        let first = self.index + 1;
-        if first == self.next() {
+        let (first, end) = (self.index + 1, self.next());
+        if first == end {
             return None;
         }
         let child = self.cursor().at(first);
-        child.ends(self).then_some(child)
+        (child.next() == end).then_some(child)
     }
 
     /// The first child of a kind.
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
-        self.children().find(|c| c.kind() == kind)
+        let rows = &self.tree.elems.rows;
+        if self.tree.slots.is_some() || rows.is_empty() {
+            return self.children().find(|c| c.kind() == kind);
+        }
+        // In one array, a row tells both what it is and where the next is.
+        let end = rows[self.index as usize].next;
+        let mut index = self.index + 1;
+        while index < end {
+            let row = &rows[index as usize];
+            if row.kind == kind {
+                return Some(Self { index, ..self });
+            }
+            index = row.next;
+        }
+        None
     }
 
     /// The condition, body, and optional else arm of an if or while.
