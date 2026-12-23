@@ -154,6 +154,23 @@ impl ResolutionSession {
                     if file.text.len() == text.len()
                         && tree.tree.body_since(&file.parsed.tree).is_none()
                     {
+                        if tree.tree.shares_layout(&file.parsed.tree) {
+                            if text.same(&file.text) {
+                                return true;
+                            }
+                            if let Some(r) = text.change_since(&file.text)
+                                && let Some((item, _)) = tree.tree.function_at(r.start as u32)
+                                && let Some(block) = item.child(Kind::Block)
+                                && block.subtree().any(|n| {
+                                    n.kind() == Kind::Int
+                                        && n.span().start as usize <= r.start
+                                        && n.span().end as usize >= r.end
+                                })
+                            {
+                                edits.push((id, item.index()));
+                                return true;
+                            }
+                        }
                         let mark = edits.len();
                         if compatible(&file.parsed, &file.text, tree, text, |node| {
                             edits.push((id, node))
@@ -387,12 +404,24 @@ fn movable(resolved: &Resolved, file: super::FileId) -> bool {
 
 /// Compare selected syntax as well as source. Selection can hide nodes
 /// even when their original bytes have not changed.
+fn unchanged_tail(
+    old: &proverb_syntax::SourceText,
+    new: &proverb_syntax::SourceText,
+    a: u32,
+    b: u32,
+) -> Option<bool> {
+    if new.change_since(old).is_some_and(|r| r.end <= a as usize) {
+        return Some(old.len().checked_sub(a as usize)? == new.len().checked_sub(b as usize)?);
+    }
+    Some(old.get(a as usize..)? == new.get(b as usize..)?)
+}
+
 fn changed_body(
     id: super::FileId,
     old: &Parsed,
-    before: &str,
+    before: &proverb_syntax::SourceText,
     new: &Parsed,
-    after: &str,
+    after: &proverb_syntax::SourceText,
 ) -> Option<(u32, u32, Displacement)> {
     if !old.tree.addressed()
         || !new.tree.addressed()
@@ -402,10 +431,15 @@ fn changed_body(
     {
         return None;
     }
-    let first = before
-        .bytes()
-        .zip(after.bytes())
-        .position(|(a, b)| a != b)?;
+    let range = after.change_since(before);
+    let first = if let Some(r) = &range {
+        r.start
+    } else {
+        before
+            .bytes()
+            .zip(after.bytes())
+            .position(|(a, b)| a != b)?
+    };
     let (a, parents) = old.tree.function_at(first as u32)?;
     let (b, new_parents) = new.tree.function_at(first as u32)?;
     if parents != new_parents {
@@ -418,7 +452,7 @@ fn changed_body(
         || x.span().start != y.span().start
         || first < x.span().start as usize
         || first >= x.span().end as usize
-        || before.get(x.span().end as usize..)? != after.get(y.span().end as usize..)?
+        || !unchanged_tail(before, after, x.span().end, y.span().end)?
         || x.end_index() != a.end_index()
         || y.end_index() != b.end_index()
         || x.declarations().next().is_some()
@@ -443,9 +477,9 @@ fn changed_body(
 
 fn shifted_integer(
     old: &Parsed,
-    before: &str,
+    before: &proverb_syntax::SourceText,
     new: &Parsed,
-    after: &str,
+    after: &proverb_syntax::SourceText,
 ) -> Option<(u32, Span, u32)> {
     if old.ordinals != new.ordinals || !old.diags.is_empty() || !new.diags.is_empty() {
         return None;
@@ -453,10 +487,15 @@ fn shifted_integer(
     if before.len() == after.len() || old.tree.len() != new.tree.len() {
         return None;
     }
-    let first = before
-        .bytes()
-        .zip(after.bytes())
-        .position(|(a, b)| a != b)?;
+    let range = after.change_since(before);
+    let first = if let Some(r) = &range {
+        r.start
+    } else {
+        before
+            .bytes()
+            .zip(after.bytes())
+            .position(|(a, b)| a != b)?
+    };
     let (item, _) = old.tree.function_at(first as u32)?;
     let body = item.child(Kind::Block)?;
     let int = (body.index()..body.end_index()).find_map(|i| {
@@ -479,7 +518,7 @@ fn shifted_integer(
         }
     }
     let b = new.tree.node(int.index()).span();
-    if a.start != b.start || before.get(a.end as usize..)? != after.get(b.end as usize..)? {
+    if a.start != b.start || !unchanged_tail(before, after, a.end, b.end)? {
         return None;
     }
     let shift = |pos: u32| {
@@ -597,9 +636,9 @@ mod tests {
         let accepted = |after: &str| {
             super::shifted_integer(
                 &proverb_syntax::parse_module(before),
-                before,
+                &before.into(),
                 &proverb_syntax::parse_module(after),
-                after,
+                &after.into(),
             )
             .is_some()
         };

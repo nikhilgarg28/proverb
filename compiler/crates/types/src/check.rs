@@ -572,7 +572,7 @@ struct Fcx<'c, 'r> {
     /// diagnostic about it
     default_notes: FastMap<u32, String>,
     file: FileId,
-    text: &'r str,
+    text: &'r proverb_syntax::SourceText,
     /// the scope: the function's signature, extended in a body by the
     /// types each destructure of a trait value introduces
     f: std::borrow::Cow<'r, FnSig>,

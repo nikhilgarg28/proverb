@@ -1290,7 +1290,7 @@ fn run(
                             memo.bytes += entry.wire.len();
                             memo.entries[i] = Some(entry.clone());
                             if let Some((tree, reused)) = output {
-                                memo.retain_export(resolved, prior, i, tree);
+                                memo.retain_export(resolved, i, tree);
                                 reused_exports += usize::from(reused);
                             }
                         }

@@ -224,12 +224,10 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 what,
             })
             .collect();
-        if output
-            .append_in_mode(
-                &mut file.parsed.tree,
-                &mut file.text,
-                world.organized_modules.contains_key(&file.module),
-            )
+        let organized = world.organized_modules.contains_key(&file.module);
+        if file
+            .text
+            .edit_string(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))
             .is_err()
         {
             file.parsed.diags.push(proverb_syntax::Diagnostic::new(

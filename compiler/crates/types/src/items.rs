@@ -861,7 +861,7 @@ impl<'r> Reader<'r> {
 
     /// A file's text, for the text of its nodes: reading a node records
     /// the declaration that holds it ([`Reader::node`]).
-    pub fn text(&self, file: FileId) -> &'r str {
+    pub fn text(&self, file: FileId) -> &'r proverb_syntax::SourceText {
         &self.resolved.world.file(file).text
     }
 

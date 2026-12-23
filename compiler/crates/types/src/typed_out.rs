@@ -552,7 +552,7 @@ struct Emit<'a> {
     /// ([`Self::expected_parts_ty`]).
     proofs_at: Option<Node<'a>>,
     file: FileId,
-    text: &'a str,
+    text: &'a proverb_syntax::SourceText,
     view: View<'a>,
     paths: Vec<String>,
     path_index: FastMap<String, u32>,

@@ -784,7 +784,10 @@ impl<'t> Node<'t> {
         (parts.next().is_none() && only.kind() != Kind::Param).then_some(only)
     }
 
-    pub fn text(self, source: &'t str) -> &'t str {
+    pub fn text(
+        self,
+        source: &'t (impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+    ) -> &'t str {
         let span = self.span();
         &source[span.start as usize..span.end as usize]
     }

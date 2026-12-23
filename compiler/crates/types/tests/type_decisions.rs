@@ -357,7 +357,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
         standard: true,
         shown_under: String::new(),
         files: vec![
-            ("marker/mod.prvb".into(), String::new()),
+            ("marker/mod.prvb".into(), Default::default()),
             (
                 "cmp/cmp.prvb".into(),
                 r#"

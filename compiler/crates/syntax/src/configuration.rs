@@ -732,10 +732,12 @@ impl Selector<'_> {
 /// Attribute validation, conditional removal and cfg! evaluation are
 /// local to their enclosing declaration. Scan a flat slice before
 /// descending through a file or one of its top-level items.
-pub(crate) fn needs_selection(node: Node<'_>) -> bool {
-    node.elements()
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr))
+fn needs_selection(node: Node<'_>) -> bool {
+    node.elements().iter().any(|e| selection_kind(e.kind))
+}
+
+pub(crate) fn selection_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Attr | Kind::AttributedForm | Kind::CfgExpr)
 }
 
 /// Produce a selected CST with source spans referring to the original text.

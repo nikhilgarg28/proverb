@@ -443,7 +443,7 @@ pub(super) struct ModuleParses(std::rc::Rc<std::cell::RefCell<ModuleInputs>>);
 struct ModuleInputs {
     modules: std::collections::BTreeMap<PathBuf, RawModule>,
     // Set only for the current request. The next plain run reloads disk.
-    edit: Option<(PathBuf, String, usize)>,
+    edit: Option<(PathBuf, proverb_syntax::SourceText)>,
 }
 
 #[derive(serde::Deserialize)]
@@ -457,7 +457,7 @@ pub(super) struct SourceEdit {
 }
 
 struct RawModule {
-    text: String,
+    text: proverb_syntax::SourceText,
     parsed: proverb_syntax::Parsed,
     used: bool,
 }
@@ -465,19 +465,17 @@ impl ModuleParses {
     pub(super) fn replace(&self, edit: SourceEdit) -> Option<()> {
         let path = edit.path.canonicalize().ok()?;
         let mut state = self.0.borrow_mut();
-        let old = &state.modules.get(&path)?.text;
-        let before = old.get(..edit.start)?;
-        let after = old.get(edit.end..)?;
-        if edit.start > edit.end {
-            return None;
-        }
-        state.edit = Some((path, [before, &edit.text, after].concat(), edit.start));
+        let old = state.modules.get(&path)?;
+        let next = old
+            .text
+            .splice(&old.parsed.tree, edit.start..edit.end, &edit.text)?;
+        state.edit = Some((path, next));
         Some(())
     }
 
-    fn source(&self, file: &Path) -> std::io::Result<String> {
+    fn source(&self, file: &Path) -> std::io::Result<proverb_syntax::SourceText> {
         let state = self.0.borrow();
-        if let Some((path, text, _)) = &state.edit
+        if let Some((path, text)) = &state.edit
             && file == path
         {
             return Ok(text.clone());
@@ -487,7 +485,7 @@ impl ModuleParses {
         {
             return Ok(raw.text.clone());
         }
-        std::fs::read_to_string(file)
+        std::fs::read_to_string(file).map(Into::into)
     }
 
     pub(super) fn finish(&self, discard: bool) {
@@ -501,26 +499,25 @@ impl ModuleParses {
         &self,
         root: &Path,
         file: &Path,
-        text: &str,
+        text: &proverb_syntax::SourceText,
         splices: &mut usize,
     ) -> (proverb_syntax::Parsed, bool) {
         let mut state = self.0.borrow_mut();
-        let start = state
-            .edit
-            .as_ref()
-            .filter(|(path, source, _)| file == path && text == source)
-            .map(|(_, _, start)| *start);
         let modules = &mut state.modules;
         let mut old = modules.get_mut(file);
         if let Some(previous) = &mut old
-            && previous.text == text
+            && (previous.text.same(text)
+                || (text.change_since(&previous.text).is_none() && previous.text == *text))
         {
             previous.used = true;
             return (previous.parsed.clone(), true);
         }
-        let (parsed, hit) = match old.and_then(|m| match start {
-            Some(start) => proverb_syntax::reparse_module_at(&m.text, &m.parsed, text, start),
-            None => proverb_syntax::reparse_module(&m.text, &m.parsed, text),
+        let (parsed, hit) = match old.and_then(|m| {
+            if text.change_since(&m.text).is_some() {
+                proverb_syntax::reparse_revision(&m.text, &m.parsed, text)
+            } else {
+                proverb_syntax::reparse_module(&m.text, &m.parsed, text)
+            }
         }) {
             Some(parsed) => {
                 *splices += 1;
@@ -563,7 +560,11 @@ struct Reports {
 }
 
 impl RootMetadata {
-    fn advance(&mut self, layout: &proverb_syntax::Tree, text: &str) -> bool {
+    fn advance(
+        &mut self,
+        layout: &proverb_syntax::Tree,
+        text: &proverb_syntax::SourceText,
+    ) -> bool {
         if self.layout.shares_layout(layout) {
             return true;
         }
@@ -576,7 +577,11 @@ impl RootMetadata {
         };
         if let Some(reports) = &mut self.reports {
             let projected = if body.is_some() {
-                if reports.reserved || text.contains(crate::testing::BRIDGE_PREFIX) {
+                if reports.reserved
+                    || text
+                        .slice(edit.old().start as usize..edit.end() as usize)
+                        .is_none_or(|s| s.contains(crate::testing::BRIDGE_PREFIX))
+                {
                     return false;
                 }
                 layout.project_body(&self.layout, &reports.tree)
@@ -610,7 +615,7 @@ impl RootSource {
             && meta.advance(&input.parsed[0].tree, &input.source.files[0].1)
         {
             if let Some(reports) = &meta.reports {
-                input.source.files[0].1.push_str(&reports.suffix);
+                input.source.files[0].1.append_generated(&reports.suffix);
                 input.parsed[0].tree = reports.tree.clone();
                 wrappers.clone_from(&reports.wrappers);
             }
@@ -629,9 +634,9 @@ impl RootSource {
                 name: input.source.name.clone(),
                 trusted: trusted.clone(),
                 reports: tests.then(|| Reports {
-                    reserved: input.source.files[0].1[..len]
+                    reserved: input.source.files[0].1.as_str()[..len]
                         .contains(crate::testing::BRIDGE_PREFIX),
-                    suffix: input.source.files[0].1[len..].to_owned(),
+                    suffix: input.source.files[0].1.as_str()[len..].to_owned(),
                     tree: input.parsed[0].tree.clone(),
                     wrappers: wrappers.clone(),
                 }),
@@ -678,7 +683,7 @@ fn read_manifest_sources(
             .map(|s| &mut s.roots[index]);
         let mut crate_input = timings
             .measure("load-modules", || {
-                let parse = |file: &Path, text: &str| {
+                let parse = |file: &Path, text: &proverb_syntax::SourceText| {
                     let root = &package.resolution.cache_root;
                     let (parsed, hit) = if let Some(raw) = &raw {
                         let pair = raw.read(root, file, text, &mut splices);
@@ -1557,19 +1562,7 @@ pub fn load_in(
             }
         }
     }
-    if replay.is_some() {
-        let (translated, bulk) = checked.sigs.fns.position_work();
-        let (regions, packed) = resolved
-            .world
-            .files
-            .iter()
-            .map(|f| f.parsed.tree.region_work())
-            .fold((0, false), |(a, b), (n, p)| (a + n, b || p));
-        timings.stages.push(serde_json::json!({
-            "stage":"position-work","ms":0.0,"translated_headers":translated,"translated_names":resolved.world.items.translated(),
-            "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed
-        }));
-    }
+    let report_positions = replay.as_ref().map(|_| checked.sigs.fns.position_work());
     let version = checked.export_version();
     let previous = location_cache
         .as_deref()
@@ -1724,6 +1717,19 @@ pub fn load_in(
     };
     if let Some(slot) = location_cache {
         *slot = Some((version, declarations.clone()));
+    }
+    if let Some((translated, bulk)) = report_positions {
+        let (regions, packed) = resolved
+            .world
+            .files
+            .iter()
+            .map(|f| f.parsed.tree.region_work())
+            .fold((0, false), |(a, b), (n, p)| (a + n, b || p));
+        let source=resolved.world.files.iter().find_map(|file|file.text.splice_work()).map(|(copied,pieces,flattened)|serde_json::json!({"copied_bytes":copied,"pieces":pieces,"flattened":flattened}));
+        timings.stages.push(serde_json::json!({
+            "stage":"position-work","ms":0.0,"translated_headers":translated,"translated_names":resolved.world.items.translated(),
+            "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed,"source_splice":source
+        }));
     }
     Ok(Loaded {
         core: Chapter13 {

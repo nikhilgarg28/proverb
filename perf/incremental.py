@@ -67,6 +67,11 @@ def check(row, workload):
             if (s["bulk_headers"] or s["packed_copy"] or
                     max(s["translated_headers"], s["translated_names"]) > 8):
                 raise RuntimeError(f"unexpected position work {s}")
+            if row.get("ranges"):
+                work = s["source_splice"]
+                if (not work or not 0 < work["copied_bytes"] <= 512 or
+                        not 1 <= work["pieces"] <= 3 or work["flattened"]):
+                    raise RuntimeError(f"unexpected range edit work {work}")
             if workload in ("edit-method", "edit-body", "edit-width") and s["function_regions"] != 1:
                 raise RuntimeError(f"expected one shared replacement region, got {s}")
 
@@ -105,6 +110,7 @@ def main():
     # A distinct pass uses the slower independent compiler comparison.
     run(args.compiler, "edit-mixed", 16, 14, "--verify-incremental")
     run(args.compiler, "edit-method", 16, 2, "--verify-incremental")
+    run(args.compiler, "edit-method", 127, 4, "--ranges", "--verify-incremental")
 
 
 if __name__ == "__main__":

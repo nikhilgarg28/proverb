@@ -828,12 +828,18 @@ pub(super) fn lower(
             next = e.0;
             true
         });
-        changed |= expand_expressions(p, text, changes, |indices, translate| {
-            if let Some(tests) = wrappers.get_mut(slot) {
-                for test in tests {
-                    test.remap(indices, translate);
+        // Files without callbacks keep their source revision.
+        if changes.is_empty() {
+            continue;
+        }
+        changed |= text.edit_string(|text| {
+            expand_expressions(p, text, changes, |indices, translate| {
+                if let Some(tests) = wrappers.get_mut(slot) {
+                    for test in tests {
+                        test.remap(indices, translate);
+                    }
                 }
-            }
+            })
         });
     }
     changed

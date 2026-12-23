@@ -473,6 +473,22 @@ derives its own changed rows from the program, compares admission inputs
 and checks replacement bodies before advancing. Any failed guard falls
 back to the ordinary path. No parent chain is needed to find edits.
 
+For an in-memory range replacement, `SourceText` shares the bytes before
+and after the edited function. It stores a contiguous copy of that
+function and records the original byte range against a weak reference to
+the previous physical revision. Module loading, resolution and resident
+typed exports share this storage. A test target appends its generated
+suffix separately. Both suffixes must agree to reuse the physical change.
+The parser still requires a clean function with the same opening and
+closing delimiters. Without an exact parent the compiler compares bytes
+or reparses. Disk input still reads the physical file.
+
+Node reads borrow a slice within a piece. The selected source key streams
+spans that cross pieces, including enclosing impls. A consumer requesting
+a contiguous string can materialize one on demand. The piece index grows
+with distinct edited functions. A piece can retain the original allocation
+until its last range disappears.
+
 A clean live syntax tree shares its original packed array and function
 directory. A validated replacement stores elements relative to the start
 of the function. The directory maps a source byte to a function by binary
@@ -536,11 +552,13 @@ or fresh checking. After fresh
 resolution, exports can still be validated individually. In both cases
 `relocated_exports` counts retained exports across the displacement.
 The `resident-signature-positions` timing covers advancing the private
-session table. The `position-work` record before elaboration reports
-translated names and function headers, bulk signature reads, retained
-function regions and packed copies of resolved trees. These counters
-cover the frontend up to this point. They exclude text I/O and runtime
-preparation.
+session table. The `position-work` record reports the translated headers
+and bulk signature reads observed before elaboration, then the translated
+names, retained function regions and packed copies observed at frontend
+completion. For a range edit, `source_splice` reports the replacement
+allocation in bytes, the number of pieces and whether a contiguous view
+was materialized. These measurements exclude runtime preparation.
+
 Core maps retained proofs to unchanged body slots only after checking
 the directory and the environment. It replaces or drops the edited
 body’s solutions after a successful check. A rejected revision leaves
@@ -555,7 +573,7 @@ flag indicates a page update, which can also require a validation scan.
 `module-revisions` reports file hits and successful single-function
 reparses. `parse-files` also counts full file parses among misses.
 
-Each request reads the manifests and sources again. Separate sessions
+Each request reads the manifests and checks the requested source snapshot. Separate sessions
 check production and test feature unions before filtering. The driver
 keeps the term store, raw elaborated declarations, checked solutions,
 lowered instances and verified interface per target. Dropping a target

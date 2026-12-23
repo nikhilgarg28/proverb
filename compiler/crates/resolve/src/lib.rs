@@ -465,12 +465,12 @@ pub fn configured_standard_at(
             .to_string_lossy()
             .replace('\\', "/");
         if matches!(relative.as_str(), "prim.prvb" | "ffi.prvb") {
-            let mut selected = [(relative, text.clone())];
+            let mut selected = [(relative, text.to_string())];
             proverb_std::specialize(&mut selected, target);
             let [(_, replacement)] = selected;
-            if replacement != *text {
+            if replacement != text.as_str() {
                 *parsed = proverb_syntax::parse_module(&replacement);
-                *text = replacement;
+                *text = replacement.into();
             }
         }
     }

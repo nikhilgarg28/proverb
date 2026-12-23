@@ -123,15 +123,15 @@ impl RootProjection {
         root: &Path,
         name: &str,
         cfg: &Configuration,
-        parse: impl FnMut(&Path, &str) -> Parsed,
+        mut parse: impl FnMut(&Path, &str) -> Parsed,
     ) -> io::Result<OrganizedCrate> {
         self.read_with(
             package,
             root,
             name,
             cfg,
-            |path| fs::read_to_string(path),
-            parse,
+            |path| fs::read_to_string(path).map(Into::into),
+            |path, text| parse(path, text),
         )
     }
 
@@ -142,8 +142,8 @@ impl RootProjection {
         root: &Path,
         name: &str,
         cfg: &Configuration,
-        mut read: impl FnMut(&Path) -> io::Result<String>,
-        mut parse: impl FnMut(&Path, &str) -> Parsed,
+        mut read: impl FnMut(&Path) -> io::Result<proverb_syntax::SourceText>,
+        mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
     ) -> io::Result<OrganizedCrate> {
         self.reused = false;
         load(
@@ -160,7 +160,7 @@ impl RootProjection {
     }
 }
 
-type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<String>;
+type SourceReader<'a> = &'a mut dyn FnMut(&Path) -> io::Result<proverb_syntax::SourceText>;
 
 struct Loader<'a> {
     read: Option<SourceReader<'a>>,
@@ -174,8 +174,8 @@ struct Loader<'a> {
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
-    texts: BTreeMap<PathBuf, String>,
-    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
+    texts: BTreeMap<PathBuf, proverb_syntax::SourceText>,
+    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
     /// the entry declaring the module whose items are loaded next, and the
     /// module's name there
     declaring: Option<(usize, Span)>,
@@ -255,10 +255,10 @@ impl Loader<'_> {
             Some(text) => text.clone(),
             None => {
                 let text = match &self.embedded {
-                    Some(files) => files[&canonical].clone(),
+                    Some(files) => files[&canonical].clone().into(),
                     None => match &mut self.read {
                         Some(read) => read(&canonical)?,
-                        None => fs::read_to_string(&canonical)?,
+                        None => fs::read_to_string(&canonical)?.into(),
                     },
                 };
                 self.texts.insert(canonical.clone(), text.clone());
@@ -333,7 +333,7 @@ impl Loader<'_> {
     #[allow(clippy::too_many_arguments)]
     fn items(
         &mut self,
-        text: &str,
+        text: &proverb_syntax::SourceText,
         parsed: &Parsed,
         items: Node<'_>,
         file: &Path,
@@ -357,7 +357,7 @@ impl Loader<'_> {
         self.out
             .source
             .files
-            .push((file.display().to_string(), text.into()));
+            .push((file.display().to_string(), text.clone()));
         let tree = parsed.tree.module_items(items);
         if parsed.diags.is_empty() {
             for modifier in tree.all().filter(|n| n.kind() == Kind::Vis) {
@@ -646,7 +646,7 @@ pub fn read_crate_with_parser(
     root: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &str) -> Parsed,
+    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     load(
         package.canonicalize()?,
@@ -667,7 +667,7 @@ pub fn read_script_with_parser(
     file: &Path,
     name: &str,
     cfg: &Configuration,
-    mut parse: impl FnMut(&Path, &str) -> Parsed,
+    mut parse: impl FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
 ) -> io::Result<OrganizedCrate> {
     let file = file.canonicalize()?;
     let (Some(package), Some(root)) = (file.parent(), file.file_name()) else {
@@ -746,7 +746,7 @@ fn load<'a>(
     name: &str,
     embedded: Option<BTreeMap<PathBuf, String>>,
     cfg: &'a Configuration,
-    parse: &'a mut dyn FnMut(&Path, &str) -> Parsed,
+    parse: &'a mut dyn FnMut(&Path, &proverb_syntax::SourceText) -> Parsed,
     single_file: bool,
     projection: Option<&'a mut RootProjection>,
     read: Option<SourceReader<'a>>,

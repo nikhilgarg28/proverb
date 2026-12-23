@@ -323,7 +323,7 @@ fn damaged_programs_are_checked() {
     for case in sorted(&here().join("tests/ui")) {
         for dir in sorted(&case).into_iter().filter(|p| p.is_dir()) {
             let source = fixture::read(&dir).unwrap();
-            texts.extend(source.files.into_iter().map(|(_, t)| t));
+            texts.extend(source.files.into_iter().map(|(_, t)| t.to_string()));
         }
     }
     let mut damaged = Vec::new();
@@ -356,7 +356,7 @@ fn packages_of(texts: &[String]) -> Vec<PackageSource> {
             name: format!("p{i}"),
             standard: false,
             shown_under: String::new(),
-            files: vec![("f.prvb".to_string(), text.clone())],
+            files: vec![("f.prvb".to_string(), text.clone().into())],
         })
         .collect()
 }
@@ -1310,7 +1310,7 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             standard: false,
             shown_under: String::new(),
             files: vec![
-                ("a.prvb".into(), first),
+                ("a.prvb".into(), first.into()),
                 (
                     "b.prvb".into(),
                     "struct R {} fn keep(x: R) -> R { x } fn width(x: Word) -> Word { x }".into(),
@@ -1971,7 +1971,7 @@ fn associated_permission_bounds_follow_a_renamed_fungible_trait() {
         .find(|p| p.standard && p.name == "std")
         .unwrap();
     for (_, text) in &mut std.files {
-        *text = text.replace("Fungible", "Shareable");
+        *text = text.replace("Fungible", "Shareable").into();
     }
     let resolved = resolve(packages);
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());

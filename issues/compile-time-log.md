@@ -2220,3 +2220,53 @@ on package size. The region index depends on distinct edited declarations.
 The small pre-generated Core control recorded 98.55 → 90.75 ms with
 one worker and 98.48 → 75.72 ms with the default worker count. This
 control bypasses the changed frontend. Disk space limited it to small.
+
+### M18 — source revisions and module loading
+
+Compared M17 `969386ab1` with M18 `712d2fec8` on the same machine.
+Release builds with Jitter, separate stores and sysroots, ten alternating
+warm pairs per mode and size after builds and tests. Run
+`python3 perf/session.py CANDIDATE --edit-method --ranges --baseline BASE --baseline-sysroot BASE_ROOT --functions N --samples 10 --jobs 2`.
+Repeat with `--edit-body` and `--edit-width`. Load is the median of the sum
+of both targets' load-modules times per request. Result is median wall
+time to first report. Times are in ms. Faster counts paired wall-time
+wins. Bytes is the largest replacement source allocation, excluding
+metadata. Every request checked guest results and every warm candidate
+passed the incremental work budgets.
+
+| Edit | Functions | Mode | M17 load | M18 load | M17 result | M18 result | M18 faster | Bytes |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| method | 100 | aot | 0.091 | 0.070 | 32.32 | 32.45 | 5/10 | 84 |
+| method | 100 | jitter | 0.093 | 0.066 | 16.76 | 16.53 | 5/10 | 84 |
+| method | 1,000 | aot | 0.262 | 0.075 | 32.84 | 32.72 | 6/10 | 84 |
+| method | 1,000 | jitter | 0.302 | 0.076 | 17.41 | 17.60 | 4/10 | 84 |
+| method | 10,000 | aot | 1.989 | 0.093 | 41.06 | 40.13 | 7/10 | 84 |
+| method | 10,000 | jitter | 2.012 | 0.080 | 21.14 | 19.23 | 6/10 | 84 |
+| body | 100 | aot | 0.089 | 0.081 | 34.53 | 32.91 | 5/10 | 79 |
+| body | 100 | jitter | 0.093 | 0.067 | 16.03 | 16.62 | 3/10 | 79 |
+| body | 10,000 | aot | 2.164 | 0.098 | 47.82 | 38.99 | 8/10 | 79 |
+| body | 10,000 | jitter | 1.966 | 0.124 | 19.96 | 17.77 | 7/10 | 79 |
+| width | 100 | aot | 0.067 | 0.062 | 33.15 | 30.90 | 7/10 | 31 |
+| width | 100 | jitter | 0.066 | 0.062 | 16.32 | 17.30 | 3/10 | 31 |
+| width | 10,000 | aot | 0.275 | 0.076 | 41.22 | 40.45 | 5/10 | 31 |
+| width | 10,000 | jitter | 0.246 | 0.072 | 16.24 | 15.86 | 6/10 | 31 |
+
+The initial M18 Jitter run still took 1.67 ms to load the 10,000-function
+method case. Selection inspected a flat slice of the previous function
+body and packed its entire tree. A regression test failed on the second
+edit. Walking that block directly brought the median to 0.080 ms.
+Neither target materialized a contiguous source string in these runs.
+The small time differences and ten pairs give limited evidence for
+end-to-end speedups. At 100 functions some Jitter medians were slower.
+
+Remaining costs include discovery across modules, comments, duplicate
+declaration ordinals, selected group digests and the number of different
+functions edited. Plain disk requests still read source. From 100 to
+10,000 functions in the Jitter method case, type checking rose from 0.28
+to 0.42 ms and Jitter preparation from 3.51 to 4.30 ms. These measurements
+leave part of the wall time unattributed. AOT still has a larger slope.
+
+Disk space limited the pre-generated Core control to small. The one-worker
+and default times were 111.69 and 93.50 ms before, 105.59 and 87.78 ms
+at the intermediate measurement and 92.96 and 79.78 ms after. This control
+bypasses the changed frontend.

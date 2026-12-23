@@ -194,7 +194,7 @@ pub fn add_report_wrappers(
                 )));
             }
             parsed.tree.append_items(&generated.tree, text.len() as u32);
-            text.push_str(&suffix);
+            text.append_generated(&suffix);
         }
         wrappers.push(module_wrappers);
     }
@@ -242,7 +242,7 @@ pub fn wrapper_failure(
 }
 
 /// `#[test(ignore)]` or `#[test(ignore = "reason")]` (`test.selection`).
-fn ignored_test(item: Node<'_>, text: &str) -> bool {
+fn ignored_test(item: Node<'_>, text: &proverb_syntax::SourceText) -> bool {
     item.children()
         .filter(|child| child.kind() == Kind::Attr)
         .filter(|attr| {
@@ -256,7 +256,7 @@ fn ignored_test(item: Node<'_>, text: &str) -> bool {
         })
 }
 
-fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
+fn has_attr(item: Node<'_>, text: &proverb_syntax::SourceText, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
             && child

@@ -45,7 +45,7 @@ pub(super) fn paths(
         }
         let Def::Item(id) = u.def else { continue };
         let name = file.parsed.tree.node(u.at);
-        if file.text[..name.span().start as usize]
+        if file.text.as_str()[..name.span().start as usize]
             .trim_end()
             .ends_with("::")
         {

@@ -204,7 +204,7 @@ pub struct File {
     pub module: ModuleId,
     /// the path as given, for messages
     pub path: String,
-    pub text: String,
+    pub text: proverb_syntax::SourceText,
     pub parsed: Parsed,
     /// What derives generated after the written text, and where each
     /// generated item comes from.
@@ -291,7 +291,7 @@ impl PackageSource {
                 };
                 paths.insert(rest.into(), module.split('/').map(String::from).collect());
             }
-            packages[at].files.push((rest.to_string(), body));
+            packages[at].files.push((rest.to_string(), body.into()));
         }
         packages
     }
@@ -321,7 +321,10 @@ impl PackageSource {
         }
         let files = names
             .iter()
-            .map(|file| Ok((file.to_string(), std::fs::read_to_string(path.join(file))?)))
+            .map(|file| {
+                let text = std::fs::read_to_string(path.join(file))?;
+                Ok((file.to_string(), text.into()))
+            })
             .collect::<std::io::Result<_>>()?;
         Ok(PackageSource {
             layout: Layout::Root,
@@ -352,7 +355,7 @@ impl PackageSource {
                 .to_string(),
             files: vec![(
                 file.to_string_lossy().into_owned(),
-                std::fs::read_to_string(path)?,
+                std::fs::read_to_string(path)?.into(),
             )],
         })
     }
@@ -677,8 +680,10 @@ impl World {
                                 })
                             })
                             .collect();
-                        if !expansion::expand_expressions(&mut syntax, &mut text, edits, |_, _| {})
-                        {
+                        let expanded = text.edit_string(|text| {
+                            expansion::expand_expressions(&mut syntax, text, edits, |_, _| {})
+                        });
+                        if !expanded {
                             break;
                         }
                     }
@@ -1324,7 +1329,10 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
     })
 }
 
-pub fn lang_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+pub fn lang_attr(
+    decl: proverb_syntax::Node<'_>,
+    text: &(impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+) -> Option<String> {
     use proverb_syntax::Kind as K;
     decl.children()
         .filter(|c| c.kind() == K::Attr)
