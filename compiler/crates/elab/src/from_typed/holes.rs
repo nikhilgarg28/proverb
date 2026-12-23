@@ -57,6 +57,141 @@ pub(super) fn as_written(t: &c::TmTree) -> Option<(u32, &c::TmTree, &c::TmTree)>
     }
 }
 
+/// The proofs that the signature of a logic fn leaves to find
+/// (`logic.prove.strategy`). Each becomes a definition of its own over
+/// what is in scope where it stands, and the signature names that. So a
+/// caller reads a signature with its proofs, and they are found once.
+pub(super) struct SignatureProofs<'a> {
+    pub path: &'a str,
+    /// The generic binders, which are variables in a signature.
+    pub generic: &'a [(String, c::TmTree)],
+    pub found: Vec<SignatureProof>,
+}
+
+/// `name : ty := value`, the generic binders still variables in both.
+pub(super) struct SignatureProof {
+    pub name: String,
+    pub ty: c::TmTree,
+    pub value: c::TmTree,
+    pub hole: Hole,
+    /// How many binders it is over besides the generic ones.
+    pub arity: usize,
+}
+
+const SIGNATURE_PROOF: &str = ".proof";
+
+/// The logic fn whose signature the definition `name` is a proof of, or
+/// itself.
+pub(super) fn signature_of(name: &str) -> &str {
+    match name.rsplit_once(SIGNATURE_PROOF) {
+        Some((path, n)) if n.bytes().all(|b| b.is_ascii_digit()) => path,
+        _ => name,
+    }
+}
+
+impl SignatureProofs<'_> {
+    /// `t`, a type in the signature under binders of the types `scope`,
+    /// with each of its `holes` named, there and in `openings`.
+    pub fn name(
+        &mut self,
+        t: c::TmTree,
+        scope: &[c::TmTree],
+        holes: &[Hole],
+        openings: &mut [super::opening::Opening],
+    ) -> c::TmTree {
+        if holes.is_empty() {
+            return t;
+        }
+        let mut named = std::collections::BTreeMap::new();
+        let mut scope = scope.to_vec();
+        let t = self.named(&t, &mut scope, holes, &mut named);
+        for o in openings {
+            let terms = [&mut o.call, &mut o.body, &mut o.proof].into_iter();
+            for t in terms.chain(&mut o.ty) {
+                *t = map_written(t, &mut vec![], &mut |id, _, _, _| named.get(&id).cloned());
+            }
+        }
+        t
+    }
+
+    fn named(
+        &mut self,
+        t: &c::TmTree,
+        scope: &mut Vec<c::TmTree>,
+        holes: &[Hole],
+        named: &mut std::collections::BTreeMap<u32, c::TmTree>,
+    ) -> c::TmTree {
+        map_written(t, scope, &mut |id, goal, hole, scope| {
+            if let Some(t) = named.get(&id) {
+                return Some(t.clone());
+            }
+            let of = holes.iter().find(|h| h.id == id)?.clone();
+            let goal = self.named(goal, scope, holes, named);
+            let name = format!("{}{SIGNATURE_PROOF}{}", self.path, self.found.len());
+            let binders = || scope.iter().rev().cloned();
+            self.found.push(SignatureProof {
+                ty: binders().fold(goal.clone(), |t, d| c::tree::pi(d, t)),
+                value: binders().fold(written(goal, hole.clone()), |t, d| c::tree::lam(d, t)),
+                name: name.clone(),
+                hole: of,
+                arity: scope.len(),
+            });
+            let generic = self.generic.iter().map(|(x, _)| c::tree::var(x));
+            let scope = (0..scope.len() as u32).rev();
+            let args = generic.chain(scope.map(|i| c::TmTree::Bound { i }));
+            let t = c::tree::apps(c::tree::c(&name, &[]), args);
+            named.insert(id, t.clone());
+            Some(t)
+        })
+    }
+}
+
+/// What [`map_written`] puts for a hole: its id, its goal and the hole with
+/// its request, under binders of these types.
+type PutFor<'f> =
+    dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<c::TmTree>) -> Option<c::TmTree> + 'f;
+
+/// `t`, under binders of the types `scope`, with what `f` puts for each
+/// hole [`written`] there.
+fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) -> c::TmTree {
+    if let Some((id, goal, hole)) = as_written(t)
+        && let Some(t) = f(id, goal, hole, scope)
+    {
+        return t;
+    }
+    let mut under = |ty: &c::TmTree, body: &c::TmTree, scope: &mut Vec<c::TmTree>| {
+        let ty = map_written(ty, scope, f);
+        scope.push(ty.clone());
+        let body = map_written(body, scope, f);
+        scope.pop();
+        (Box::new(ty), Box::new(body))
+    };
+    match t {
+        c::TmTree::App { f: g, a } => c::TmTree::App {
+            f: Box::new(map_written(g, scope, f)),
+            a: Box::new(map_written(a, scope, f)),
+        },
+        c::TmTree::Lam { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Lam { domain, body }
+        }
+        c::TmTree::Pi { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Pi { domain, body }
+        }
+        c::TmTree::LetE { ty, value, body } => {
+            let (ty, body) = under(ty, body, scope);
+            let value = Box::new(map_written(value, scope, f));
+            c::TmTree::LetE { ty, value, body }
+        }
+        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
+            t: Box::new(map_written(t, scope, f)),
+            value: *value,
+        },
+        _ => t.clone(),
+    }
+}
+
 /// The names of the constants in the requests of `t`'s holes: what their
 /// strategies name and run.
 pub(super) fn requested(t: &c::TmTree) -> std::collections::BTreeSet<&str> {

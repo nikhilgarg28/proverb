@@ -1239,6 +1239,9 @@ pub struct LogicDef {
     pub ty: c::TmTree,
     pub value: c::TmTree,
     pub holes: Vec<holes::Hole>,
+    /// The proofs that its signature leaves to the search, definitions that
+    /// `ty` and `value` name.
+    pub signature: Vec<(String, LogicDef)>,
     #[serde(skip)]
     proof_sites: ProofSites,
     #[serde(skip)]
@@ -1453,11 +1456,10 @@ pub enum Elaborated {
     Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
     /// An implementation of a trait.
     Impl(c::Impl),
-    /// A logical definition with its checked equation when requested.
-    Definitions(Vec<proverb_core::proof_kernel::Definition>),
-    /// A `logic fn` whose body leaves proofs to the search: a definition
-    /// once they are found, after the definitions it uses.
-    Pending(Box<Pending>),
+    /// A logical definition with its checked equation when requested, and
+    /// what of it leaves proofs to the search: definitions once they are
+    /// found, after the definitions they use.
+    Definitions(Vec<proverb_core::proof_kernel::Definition>, Vec<Pending>),
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
@@ -1499,8 +1501,7 @@ impl Elaborated {
                     }
                 }
             }
-            Elaborated::Definitions(_)
-            | Elaborated::Pending(_)
+            Elaborated::Definitions(..)
             | Elaborated::Inductive(_)
             | Elaborated::Nothing => {}
         }
@@ -1725,17 +1726,21 @@ fn elaborate_with_reads(
             Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
-            let def = match tys.definition(&name) {
+            let mut def = match tys.definition(&name) {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
+            let later = |(name, def)| Pending {
+                name,
+                file: d.file,
+                node: d.node,
+                def,
+            };
+            let signature = mem::take(&mut def.signature);
+            let mut pending: Vec<_> = signature.into_iter().map(later).collect();
             if !def.holes.is_empty() || def.fuel.is_some() {
-                return Ok(Elaborated::Pending(Box::new(Pending {
-                    name,
-                    file: d.file,
-                    node: d.node,
-                    def,
-                })));
+                pending.push(later((name, def)));
+                return Ok(Elaborated::Definitions(vec![], pending));
             }
             let LogicDef {
                 ty, value, opaque, ..
@@ -1768,9 +1773,9 @@ fn elaborate_with_reads(
                     arity,
                 )
                 .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
-                return Ok(Elaborated::Definitions(ds));
+                return Ok(Elaborated::Definitions(ds, pending));
             }
-            Ok(Elaborated::Definitions(vec![definition]))
+            Ok(Elaborated::Definitions(vec![definition], pending))
         }
         t::DeclKind::Static {
             ty,
@@ -2104,14 +2109,13 @@ fn elaborate_with_reads(
                     unsupported(d.node, "a proposition the proof checker does not represent")
                 })
             };
-            Ok(Elaborated::Definitions(vec![
-                proverb_core::proof_kernel::Definition {
-                    name,
-                    r#type: lower(&ty)?,
-                    value: lower(&value)?,
-                    opaque_body: true,
-                },
-            ]))
+            let definition = proverb_core::proof_kernel::Definition {
+                name,
+                r#type: lower(&ty)?,
+                value: lower(&value)?,
+                opaque_body: true,
+            };
+            Ok(Elaborated::Definitions(vec![definition], vec![]))
         }
         _ => unsupported(d.node, "this kind of declaration"),
     }
@@ -2578,13 +2582,13 @@ pub(crate) fn elaborate_program_over(
                 p.inductives.extend(interface);
             }
             Elaborated::Impl(i) => p.impls.push(i),
-            Elaborated::Definitions(ds) => {
+            Elaborated::Definitions(ds, later) => {
+                pending.extend(later);
                 for def in &ds {
                     sites.insert(def.name.clone(), (d.file, d.node));
                 }
                 p.definitions.extend(ds);
             }
-            Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Nothing => {}
@@ -3238,7 +3242,16 @@ fn logical_cycles(
     let Some((file, node, path)) = on_cycle.into_iter().min_by_key(|(f, n, _)| (*f, n.0)) else {
         return Ok(());
     };
-    let names: Vec<String> = path.iter().map(|&i| readable(st, p, defs[i].0)).collect();
+    // a proof in a signature is part of what the signature is of
+    let mut path: Vec<&str> = path
+        .iter()
+        .map(|&i| holes::signature_of(defs[i].0))
+        .collect();
+    path.dedup();
+    if path.len() > 1 && path.first() == path.last() {
+        path.pop();
+    }
+    let names: Vec<String> = path.iter().map(|name| readable(st, p, name)).collect();
     let chain = names
         .iter()
         .skip(2)

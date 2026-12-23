@@ -3233,6 +3233,14 @@ impl Types<'_> {
                 self.hole_at(id, e.node, s)
             }
             K::Names(names) => self.strategy_names(e, names, s),
+            // An argument of a call whose signature is not lowered yet: a
+            // later round has it.
+            K::Hole
+                if matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                    if matches!(self.d.term(*p).kind, K::Hole)) =>
+            {
+                unsupported(e.node, "a proof of what is not known here")
+            }
             K::Hole => {
                 let goal = self.entry_type(e.node, e.ty, s)?;
                 self.hole(e.node, goal, "", s)
@@ -5993,9 +6001,10 @@ impl Types<'_> {
         };
         let t = self.term(from, s)?;
         let u = self.term(to, s)?;
+        let due = t_::eq(ty.clone(), t.clone(), u.clone());
         let h = match proof {
-            Some(p) => self.term(p, s)?,
-            None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
+            Some(p) => self.given_proof(p, due, s)?,
+            None => self.hole(from.node, due, "", s)?,
         };
         s.openings.truncate(outer);
         // each side read as the compared ones are (`logic.rewrite.compare`):
@@ -6228,6 +6237,18 @@ impl Types<'_> {
         if !f.gives.is_empty() {
             return unsupported(node, "a logic fn with `gives`");
         }
+        // the signature's proofs to find: a trait's member has none, its
+        // type being over the trait's variables
+        let mut proofs = super::holes::SignatureProofs {
+            path: self.d.path_of(self.d.path),
+            generic: &binders,
+            found: vec![],
+        };
+        let signature_scope = || {
+            let mut s = new_scope();
+            s.holes = member.is_none().then(Vec::new);
+            s
+        };
         // The logical parameters first, then the parameters, each a binder
         // over those before it (`logic.fn`).
         let mut domains = vec![];
@@ -6249,7 +6270,7 @@ impl Types<'_> {
             .chain(f.params.iter().map(|q| q.local))
         {
             let l = self.d_fn_local(node, x)?;
-            let mut scope = new_scope();
+            let mut scope = signature_scope();
             // a proof parameter's type is its proposition
             let d = self.under_all(&locals, &mut scope, |s| {
                 let result = match self.d.ty(l.ty) {
@@ -6263,19 +6284,23 @@ impl Types<'_> {
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            domains.push(d);
+            let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
+            let openings = openings.expect("those of this binder");
+            domains.push(proofs.name(d, &domains, &holes, openings));
             locals.push(x);
         }
         // Each `needs` a proof binder after the parameters, its
         // proposition over them and the proofs before it (`fn.contract`).
         for n in &f.needs {
-            let mut scope = new_scope();
+            let mut scope = signature_scope();
             let r#type = self.under_all(&locals, &mut scope, |s| {
                 let result = self.entry_type(node, n.ty, s);
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            domains.push(r#type);
+            let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
+            let openings = openings.expect("those of this binder");
+            domains.push(proofs.name(r#type, &domains, &holes, openings));
             locals.push(n.local);
         }
         // The result's type, over the parameters and proofs: a proof's
@@ -6283,16 +6308,18 @@ impl Types<'_> {
         let mut return_openings = vec![];
         let ret = match self.d.ty(f.ret) {
             t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
-                let mut scope = new_scope();
+                let mut scope = signature_scope();
                 if !with_body && member.is_none() {
                     scope.width_predecessor = Some(t_::var(super::PRED));
                 }
 
-                self.under_all(&locals, &mut scope, |s| {
+                let ty = self.under_all(&locals, &mut scope, |s| {
                     let ty = self.entry_type(node, f.ret, s)?;
                     return_openings = std::mem::take(&mut s.openings);
                     Ok(ty)
-                })?
+                })?;
+                let holes = scope.holes.unwrap_or_default();
+                proofs.name(ty, &domains, &holes, &mut return_openings)
             }
             _ => self.logical_type(node, f.ret)?,
         };
@@ -6426,6 +6453,7 @@ impl Types<'_> {
         // Over the generic binders, each named variable abstracted.
         let mut ty = ty;
         let mut value = value;
+        let mut found = proofs.found;
         for (x, domain) in binders.iter().rev() {
             let (Some(t), Some(v)) = (
                 super::search::abstract_var(&ty, x, 0),
@@ -6450,6 +6478,16 @@ impl Types<'_> {
                 domain: Box::new(domain.clone()),
                 body: Box::new(v),
             };
+            for p in &mut found {
+                let (Some(t), Some(v)) = (
+                    super::search::abstract_var(&p.ty, x, 0),
+                    super::search::abstract_var(&p.value, x, 0),
+                ) else {
+                    return unsupported(node, "a generic logic fn with this signature");
+                };
+                p.ty = pi(domain.clone(), t);
+                p.value = t_::lam(domain.clone(), v);
+            }
         }
         // All usable fields are bound by this point. A remaining
         // reference to a field of Self would require the very witness
@@ -6478,20 +6516,39 @@ impl Types<'_> {
                 internal: false,
             });
         }
+        let opaque = step
+            || !own
+                && self
+                    .env
+                    .source_logic
+                    .contains_key(self.d.path_of(self.d.path));
+        let proof = |p: super::holes::SignatureProof| {
+            let def = super::LogicDef {
+                proof_sites: None,
+                adapter: None,
+                ty: p.ty,
+                value: p.value,
+                holes: vec![p.hole],
+                signature: vec![],
+                fuel: None,
+                elided: false,
+                opaque,
+                arity: binders.len() + p.arity,
+                recursive: false,
+                level: 0,
+            };
+            (p.name, def)
+        };
         Ok(super::LogicDef {
             proof_sites,
             adapter,
             ty,
             value,
             holes,
+            signature: found.into_iter().map(proof).collect(),
             fuel,
             elided: with_body && f.body.is_none() && !step,
-            opaque: step
-                || !own
-                    && self
-                        .env
-                        .source_logic
-                        .contains_key(self.d.path_of(self.d.path)),
+            opaque,
             arity: binders.len() + domains.len(),
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
