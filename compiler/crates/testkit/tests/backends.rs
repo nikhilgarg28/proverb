@@ -93,6 +93,7 @@ fn llvm_array_fills_have_the_same_code_size_at_every_length() {
     let native = proverb_backend_llvm::NativeOptions {
         optimize: true,
         retain_ir: true,
+        ..Default::default()
     };
     let lines = |fill: &str, count: u32| {
         let mut ir = erase(&format!(
