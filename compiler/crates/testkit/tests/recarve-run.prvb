@@ -10,12 +10,12 @@ fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
 ) -> (out: Grants<U, a, total, FULL>, next: Spent<a, n>)
     needs(
         @(rest.size() === layout_size<T>() && rest.count() === count),
-        @(every_is(g.slots, snap!(Slot::Uninit))),
+        @(every_is(g.slots(), snap!(Slot::Uninit))),
         @(total * layout_size<U>() === n && layout_align<U>() <= rest.align()),
     )
     gives(
         @(next.size() === layout_size<U>() && next.count() === total),
-        @(every_is(out.slots, snap!(Slot::Uninit))),
+        @(every_is(out.slots(), snap!(Slot::Uninit))),
         @(next.origin() === rest.origin() && next.align() === rest.align()),
     )
 {

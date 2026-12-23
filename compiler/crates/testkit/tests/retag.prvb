@@ -7,12 +7,12 @@ fn retag<R: ?Discard, T: ?Discard + Encode<R>, U: ?Discard + Decode<R>, a: Loc>(
 ) -> (q: Ptr<U>, new: Snap<U>, out: Grant<U, a, FULL>)
     needs(
         @(p.loc() === a),
-        @(g.slot === Slot::Init(old)),
+        @(g.slot() === Slot::Init(old)),
         @(U::accepts(T::encoded(old))),
         @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()),
     )
-    gives(@(q.loc() === a), @(out.slot === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)))
+    gives(@(q.loc() === a), @(out.slot() === Slot::Init(new)), @(U::encoded(new) === T::encoded(old)))
 {
     convert_at<R, T, U>(a, g, p, old)
 }

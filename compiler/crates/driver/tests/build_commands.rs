@@ -8828,8 +8828,8 @@ use std::heap::{Grant, Slot, init, take};
 
 fn roundtrip<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T)
     -> (out: T, empty: Grant<T, a, FULL>)
-    needs(@(p.loc() === a), @(g.slot === Slot::Uninit))
-    gives(@(snap!(out) === snap!(x)), @(empty.slot === Slot::Uninit))
+    needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
+    gives(@(snap!(out) === snap!(x)), @(empty.slot() === Slot::Uninit))
 {
     let g = init(p, g, x);
     take(p, g)
@@ -8966,7 +8966,7 @@ fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
     empty: Grant<Box<Vec<T>>, a, FULL>, block: Spent<a, n>,
 ) -> (out: Grant<Box<Vec<U>>, a, FULL>, next: Spent<a, n>)
     needs(
-        @(empty.slot === Slot::Uninit),
+        @(empty.slot() === Slot::Uninit),
         @(block.size() === layout_size<Box<Vec<T>>>() && block.count() === 1),
         @(layout_size<Box<Vec<T>>>() === n && layout_size<Box<Vec<U>>>() === n),
         @(layout_align<Box<Vec<U>>>() <= block.align()),
@@ -9313,12 +9313,14 @@ fn main() {}
 #[test]
 fn allocator_tokens_cannot_be_forged_or_reindexed() {
     let w = Workspace::new();
-    let source = r#"use foundation::corp::{Born, SystemFresh};
+    let source = r#"use foundation::corp::{AllocId, Born, Fresh};
 use foundation::mem::Loc;
-fn untagged<a: Loc, n: Nat, al: Nat>(f: SystemFresh<a, n, al>) -> SystemFresh<a, n, al> { f }
-fn tagged<K: ?Discard, L: ?Discard, i: Nat, j: Nat, n: Nat, al: Nat>(
-    t: Born<K, i, n, al>
-) -> Born<K, i, n, al> { t }
+fn untagged<a: Loc, n: Nat, al: Nat, i: AllocId, j: AllocId>(
+    f: Fresh<a, n, al, i>
+) -> Fresh<a, n, al, i> { f }
+fn tagged<K: ?Discard, L: ?Discard, a: Loc, b: Loc, n: Nat, al: Nat, i: AllocId>(
+    t: Born<K, a, n, al, i>
+) -> Born<K, a, n, al, i> { t }
 fn main() {}
 "#;
     w.write("main.prvb", source);
@@ -9326,20 +9328,25 @@ fn main() {}
     for (from, to, reason) in [
         (
             "{ f }",
-            "{ SystemFresh { _seal: () } }",
-            "the field `_seal` of `SystemFresh` is visible only",
+            "{ Fresh { _seal: () } }",
+            "the field `_seal` of `Fresh` is visible only",
         ),
         (
             "{ t }",
             "{ Born { _seal: () } }",
             "the field `_seal` of `Born` is visible only",
         ),
-        ("-> Born<K, i", "-> Born<L, i", "found `Born<K, i, n, al>`"),
-        ("-> Born<K, i", "-> Born<K, j", "found `Born<K, i, n, al>`"),
+        ("-> Born<K, a", "-> Born<L, a", "found `Born<K, a, n, al, i>`"),
+        ("-> Born<K, a", "-> Born<K, b", "found `Born<K, a, n, al, i>`"),
         (
-            "-> SystemFresh<a, n, al>",
-            "-> SystemFresh<a, al, n>",
-            "found `SystemFresh<a, n, al>`",
+            "-> Fresh<a, n, al, i>",
+            "-> Fresh<a, n, al, j>",
+            "found `Fresh<a, n, al, i>`",
+        ),
+        (
+            "-> Fresh<a, n, al, i>",
+            "-> Fresh<a, al, n, i>",
+            "found `Fresh<a, n, al, i>`",
         ),
     ] {
         w.write("main.prvb", source.replace(from, to));
@@ -10218,9 +10225,9 @@ use foundation::mem::{Loc, Frac, FULL, layout_size, layout_align};
 
 fn retype<T: ?Discard, U: ?Discard, a: Loc>(empty: Grant<T, a, FULL>)
     -> (out: Grant<U, a, FULL>)
-    needs(@(empty.slot === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+    needs(@(empty.slot() === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()))
-    gives(@(out.slot === Slot::Uninit))
+    gives(@(out.slot() === Slot::Uninit))
 {
     empty.retype_empty<U>()
 }
