@@ -1251,9 +1251,9 @@ struct Telescope {
     /// of the telescope they were lowered under ([`Kernel::same`],
     /// [`Kernel::first_same`]): a search compares one term many times,
     /// and comes back to a shorter telescope after each step it tries. A
-    /// table goes when its telescope does; what the store's lineage no
-    /// longer keeps goes from all of them.
+    /// table goes when its telescope does.
     ids: Vec<Ids>,
+    /// The store all of these name terms of: they go when it does.
     lineage: Vec<proverb_store::terms::Layer>,
 }
 
@@ -3991,6 +3991,11 @@ impl<'p> Kernel<'p> {
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
+        let lineage = st.lineage();
+        // an entry made in a store that is gone names other terms now
+        if !proverb_store::terms::keeps_all(&tele.lineage, &lineage) {
+            *tele = Telescope::default();
+        }
         let p = tele
             .full
             .iter()
@@ -3998,16 +4003,8 @@ impl<'p> Kernel<'p> {
             .take_while(|(a, b)| a == b)
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
-        let lineage = st.lineage();
         // the tables of the telescopes `wanted` shares
         tele.ids.truncate(p + 1);
-        if tele.lineage != lineage {
-            // what the store's new lineage keeps of the old keeps its id
-            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
-            for ids in &mut tele.ids {
-                ids.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
-            }
-        }
         tele.lineage = lineage;
         tele.full.truncate(p);
         tele.before.truncate(p);
@@ -5467,6 +5464,44 @@ mod graph_tests {
         ] {
             compare(&mut env, st, &[], bad);
         }
+    }
+
+    /// Two bodies each have a store over the library's, so an id one gave a
+    /// term can be another term's in the other.
+    #[test]
+    fn a_context_goes_with_the_store_its_terms_were_made_in() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        let nat = mk::c(&mut lib, "Nat", &[]);
+        let n = mk::var(&mut lib, "n");
+        let lib = std::sync::Arc::new(lib);
+        let mut ids = vec![];
+        for value in ["17", "23"] {
+            let st = &mut Store::over_sealed(lib.clone());
+            let value = mk::nat(st, value);
+            let l = [(
+                "n".to_string(),
+                LogicalTy::Defined {
+                    r#type: LogicalTy::Ty { r#type: nat }.into(),
+                    value,
+                },
+            )];
+            assert!(k.same(st, &l, &n, &value));
+            ids.push(value);
+        }
+        assert_eq!(ids[0], ids[1], "the test needs one id for both values");
+        // under the first body's `n` the second's value is another number
+        let st = &mut Store::over_sealed(lib);
+        let first = mk::nat(st, "17");
+        let second = mk::nat(st, "23");
+        let l = [(
+            "n".to_string(),
+            LogicalTy::Defined {
+                r#type: LogicalTy::Ty { r#type: nat }.into(),
+                value: first,
+            },
+        )];
+        assert!(k.same(st, &l, &n, &first) && !k.same(st, &l, &n, &second));
     }
 
     #[test]

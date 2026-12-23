@@ -2083,8 +2083,8 @@ impl CheckedLogicEnv {
         }
     }
 
-    /// A copy of this environment to extend on its own: its declarations,
-    /// tables and caches, with no store of its own. An environment
+    /// A copy of this environment to extend on its own: its declarations
+    /// and tables, with no store and no results of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
     /// own declarations after it; nothing a fork admits reaches another.
     /// The environment must not be in [`Self::with_store`].
@@ -2186,15 +2186,6 @@ impl CheckedLogicEnv {
             kernel.definitions = k.definitions.clone();
             kernel.checked_defs = k.checked_defs.clone();
             kernel.primitive_types = k.primitive_types.clone();
-            kernel.contexts = k.contexts.clone();
-            kernel.inferred = k.inferred.clone();
-            kernel.types = k.types.clone();
-            kernel.normalized = k.normalized.clone();
-            kernel.comparison_normalized = k.comparison_normalized.clone();
-            kernel.compared = k.compared.clone();
-            kernel.shifted = k.shifted.clone();
-            kernel.substituted = k.substituted.clone();
-            kernel.next_context = k.next_context;
             self.definitions.clone()
         } else {
             let prefix = &self.definitions[..count];
