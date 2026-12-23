@@ -3793,17 +3793,17 @@ impl Heap {
         (b, ticket)
     }
 
-    fn release<a: Loc, n: Nat, from: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
-        al: Nat,
-        f: Fresh<a, n, al, from>,
-    )
+    fn release<a: Loc, n: Nat, al: Nat, from: AllocId>(
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    ) -> Fresh<a, n, al, from>
         needs(
             @(n > 0 && ticket.issuer() === Issuer::Direct(from)),
             @(ticket.align() === b.block_align()),
+            aligned: @(al === ticket.align()),
         )
-        gives(@(al === ticket.align()))
     {
-        let (al, f) =
+        let (found, f) =
             give_back<
                 {
                     a
@@ -3815,7 +3815,8 @@ impl Heap {
                     from
                 },
             >(b, ticket);
-        (al, f)
+        let same: @(found === al) = _;
+        f by (same)
     }
 }
 

@@ -87,14 +87,15 @@ pub struct Unsupported {
     pub problem: Option<SourceProblem>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceProblem {
     /// A runtime function called from logical code (`logic.fn`).
     RuntimeCallInLogic,
     UnrestrictedLogicalCarrier,
-    /// A call whose `needs` entry names an opaque key (a lifetime) the call
-    /// does not fix (`fn.contract.determined`).
-    UndeterminedNeed,
+    /// A call whose `needs` entry names an opaque key (a lifetime, a
+    /// location) the call does not fix (`fn.contract.determined`): the
+    /// callee's parameter.
+    UndeterminedNeed(String),
     MissingRecordIndices,
 }
 
@@ -2445,27 +2446,23 @@ impl<'a> Emit<'a> {
         ))
     }
 
-    /// Whether `ty`, a type of `sig`'s contract, names an opaque logical
-    /// parameter of `sig` that the call at `n` leaves unfixed.
-    fn undetermined_key(&self, n: Node<'_>, sig: &FnSig, ty: Ty) -> bool {
-        let fixed = self.body.call_input_indices.get(&n.index());
-        let written = crate::check::written_call_args(n).is_some();
+    /// The opaque logical parameters of `sig` that `ty`, a type of its
+    /// contract, names outside any associated type.
+    fn opaque_keys(&self, sig: &FnSig, ty: Ty, out: &mut Vec<usize>) {
         match self.view.kind(ty) {
             Kind::Param(i) => {
-                !written
-                    && sig
-                        .generics
-                        .get(i as usize)
-                        .is_some_and(|g| g.opaque_index.is_some())
-                    && !fixed.is_some_and(|f| f.contains(&(i as usize)))
+                let i = i as usize;
+                if sig.generics.get(i).is_some_and(|g| g.opaque_index.is_some()) {
+                    out.push(i);
+                }
             }
-            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => self
-                .view
-                .list(l)
-                .iter()
-                .any(|&t| self.undetermined_key(n, sig, t)),
-            Kind::Lent(t, _) => self.undetermined_key(n, sig, t),
-            _ => false,
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+                for &t in self.view.list(l) {
+                    self.opaque_keys(sig, t, out);
+                }
+            }
+            Kind::Lent(t, _) => self.opaque_keys(sig, t, out),
+            _ => {}
         }
     }
 
@@ -2481,12 +2478,31 @@ impl<'a> Emit<'a> {
                 Vec::new()
             }
         };
-        for (i, entry) in sig.needs.iter().enumerate() {
-            let written = givens
+        let given = |i: usize| {
+            givens
                 .get(i)
                 .copied()
                 .flatten()
-                .filter(|a| a.kind() != K::Hole);
+                .filter(|a: &Node<'a>| a.kind() != K::Hole)
+        };
+        // the opaque keys the call fixes: by the types of its arguments and
+        // of the permissions it passes. Written generic arguments fix all.
+        let all_fixed = crate::check::written_call_args(n).is_some();
+        let mut fixed = self
+            .body
+            .call_input_indices
+            .get(&n.index())
+            .cloned()
+            .unwrap_or_default();
+        for (i, entry) in sig.needs.iter().enumerate() {
+            if let Some(slot) = entry.permission
+                && given(i).is_some()
+            {
+                self.opaque_keys(sig, sig.contract_tys[slot].ty, &mut fixed);
+            }
+        }
+        for (i, entry) in sig.needs.iter().enumerate() {
+            let written = given(i);
             if let Some(given) = written
                 && entry.proof
             {
@@ -2504,13 +2520,19 @@ impl<'a> Emit<'a> {
                     return unsupported(n, "a permission the compiler could not type");
                 }
                 // the entry's type must be known before it is looked
-                // for: an opaque key of the callee in it is fixed by the
-                // call's arguments or written (`fn.contract.determined`)
-                if self.undetermined_key(n, sig, e.ty) {
+                // for: an opaque key of the callee in it is fixed by what
+                // the call passes or written (`fn.contract.determined`)
+                let mut keys = Vec::new();
+                self.opaque_keys(sig, e.ty, &mut keys);
+                if !all_fixed
+                    && let Some(&key) = keys.iter().find(|key| !fixed.contains(key))
+                {
                     return Err(Unsupported {
                         node: n.index(),
                         what: "an undetermined key in a `needs` entry".into(),
-                        problem: Some(SourceProblem::UndeterminedNeed),
+                        problem: Some(SourceProblem::UndeterminedNeed(
+                            sig.generics[key].name.to_string(),
+                        )),
                     });
                 }
                 // Projected types are resolved in the caller's context.

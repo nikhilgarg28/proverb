@@ -56,9 +56,12 @@ impl<a: Loc, n: Nat> Raw<a, n> {
 
     // The block back out of the Heap, for the allocator that its receipt
     // names (`Heap::release`).
-    pub fn release<from: AllocId>(self) -> (al: Nat, p: Ptr<u8>, f: Fresh<a, n, al, from>)
-        needs(@(n > 0 && self.ticket.issuer() === Issuer::Direct(from)))
-        gives(@(p.loc() === a && al === self.bytes.block_align()));
+    pub fn release<al: Nat, from: AllocId>(self) -> (p: Ptr<u8>, f: Fresh<a, n, al, from>)
+        needs(
+            @(n > 0 && self.ticket.issuer() === Issuer::Direct(from)),
+            aligned: @(al === self.bytes.block_align()),
+        )
+        gives(@(p.loc() === a));
 }
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one

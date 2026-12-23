@@ -1927,6 +1927,9 @@ pub enum SourceMessage {
     /// A binding lent by `&mut` to an entry that is not declared `mut`
     /// (M1-137).
     NotMut(Box<str>),
+    /// The callee's logical parameter a call leaves open, which an entry of
+    /// its `needs` names (`fn.contract.determined`).
+    Undetermined(Box<str>),
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -1973,6 +1976,9 @@ impl SourceMessage {
             Self::CannotCompute => format!("cannot prove {source} by compute"),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
+            }
+            Self::Undetermined(key) => {
+                format!("the call does not determine `{key}`, which an entry of its `needs` names")
             }
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")

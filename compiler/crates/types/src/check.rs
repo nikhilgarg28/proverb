@@ -7416,7 +7416,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.mk(Kind::LocalIndex(decl, expected))
                 } else {
                     self.type_lowerer()
-                        .index_argument_with_binding(given, expected, binding)
+                        .index_argument_with_binding(name, expected, binding)
                 };
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {

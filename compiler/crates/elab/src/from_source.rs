@@ -195,12 +195,10 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
             use crate::from_typed::{SourceError, SourceMessage};
             use typed_out::SourceProblem;
             let (code, message, help) = match why.problem {
-                Some(SourceProblem::UndeterminedNeed) => (
+                Some(SourceProblem::UndeterminedNeed(key)) => (
                     crate::codes::UNDETERMINED_NEED.0,
-                    SourceMessage::Plain(
-                        "the call does not determine the lifetime its `needs` entry names",
-                    ),
-                    "Write the lifetime as a generic argument to the call.",
+                    SourceMessage::Undetermined(key.as_str().into()),
+                    "Write it as a generic argument to the call, or pass the permission with `#`.",
                 ),
                 Some(SourceProblem::RuntimeCallInLogic) => (
                     proverb_types::codes::RUNTIME_CALL_IN_LOGIC.0,

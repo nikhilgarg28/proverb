@@ -798,15 +798,15 @@ impl Heap {
 
     // Gives a block back, with all of its bytes, to the allocator that the
     // receipt names.
-    pub fn release<a: Loc, n: Nat, from: AllocId>(b: Bytes<a, n>, ticket: Receipt<a, n>) -> (
-        al: Nat,
-        f: Fresh<a, n, al, from>,
-    )
+    pub fn release<a: Loc, n: Nat, al: Nat, from: AllocId>(
+        b: Bytes<a, n>,
+        ticket: Receipt<a, n>,
+    ) -> Fresh<a, n, al, from>
         needs(
             @(n > 0 && ticket.issuer() === Issuer::Direct(from)),
             @(ticket.align() === b.block_align()),
-        )
-        gives(@(al === ticket.align()));
+            aligned: @(al === ticket.align()),
+        );
 }
 
 // ---------------------------------------------------------------------

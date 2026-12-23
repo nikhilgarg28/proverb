@@ -54,6 +54,29 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn a_page_comes_back_from_an_arena_as_the_block_it_was() {
+    let text = include_str!("source-runs/block-returns.prvb");
+    assert_source_returns_42(text);
+    let instead = |old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        proverb_testkit::checked::with_program(
+            &text.replace(old, new),
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+    };
+    // the call that starts the arena names the block's alignment and source,
+    // or passes the block
+    let adopt = "Raw<a, 64>::adopt<16, {POOL}>(p)";
+    instead(adopt, "Raw::adopt(p) # {f: f}").unwrap();
+    let error = instead(adopt, "Raw::adopt(p)").unwrap_err();
+    assert!(error.contains("the call does not determine"), "{error}");
+    // the block is aligned to 16, not to 32
+    let error = instead("page.release<16, {POOL}>()", "page.release<32, {POOL}>()").unwrap_err();
+    assert!(error.contains("no fact in scope proves"), "{error}");
+}
+
+#[test]
 fn an_arena_ends_only_after_it_said_that_nothing_is_lent() {
     let text = include_str!("source-runs/arena-loans.prvb");
     let asks = "            if !arena.is_unused() {\n                abort()\n            }\n";
