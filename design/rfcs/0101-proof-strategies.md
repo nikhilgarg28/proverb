@@ -397,8 +397,7 @@ have another message. The other thirteen are:
   strategy for an operation or a rewrite. In `compute-of-ones-own.accept.json`,
   `neither-proof-nor-strategy.reject.json`, `due-by-linear.accept.json` and
   `by-check.accept.json` it is `check`, `compute` or `linear` as an ordinary
-  strategy. The last is
-  `about-goals.accept.json`;
+  strategy. The last is `about-goals.accept.json`;
 - `opens-a-measured-fn.accept.json`: it takes no fn with `#[decreases]` as a
   name;
 - `names-a-closed-body.reject.json`: it does not check that a name may be opened
@@ -416,6 +415,6 @@ typing a recursive call.
 
 The steps of the spike are written in Proverb, except those it calls `known`,
 `linear` and `auto`: `check`, `linear` and `search` here. Its `known` does less
-than `check`. It looks for a known fact or two equal sides, and does no
-arithmetic. The version of
-`simplify` in Rust was a trial that is not in the pull request.
+than `check`: it looks for a known fact or two equal sides, and does no
+arithmetic. The version of `simplify` in Rust was a trial that is not in the pull
+request.

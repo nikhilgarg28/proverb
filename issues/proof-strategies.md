@@ -8,10 +8,9 @@
 ## Question
 
 [RFC 0101](../design/rfcs/0101-proof-strategies.md) proposes that a proof
-strategy is a `logic fn` from a goal to a proof or nothing. The owner has
-chosen S1 to S10 and S12, the recommended option each time, and S11 is open. The first
-four and S10 shape the public interface, so changing them later breaks people's
-strategies.
+strategy is a `logic fn` from a goal to a proof or nothing. The owner has chosen
+S1 to S10 and S12, the recommended option each time, and S11 is open. S1 to S4 and
+S10 shape the public interface, so changing them later breaks people's strategies.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
