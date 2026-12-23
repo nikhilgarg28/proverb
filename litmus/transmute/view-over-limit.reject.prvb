@@ -1,0 +1,12 @@
+//~ question: May an empty value be viewed as an array over the size limit, whose size in a proof is 0?
+//~ spec: transmute.view, mach.value.size
+//~ rfc: 0111
+
+use foundation::mem::view;
+
+fn read(u: &()) -> u8 {
+    view<(), [u8; 0x8000_0000_0000_0000]>(&u)[5] //~ error[P0901]: too large
+}
+
+fn main() {}
+//~ if-run: reads a byte that is not there

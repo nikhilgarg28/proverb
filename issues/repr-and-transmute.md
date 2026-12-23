@@ -103,7 +103,22 @@ closed list of steps in RFC 0104, accepted the same day.
 - `offset_of!` could exceed `usize` in a proof. It is 0 for a struct over the limit.
 - `fn.contract.determined` (RFC 0003) refuses a call that leaves out the target
   type. This is T9. The examples write both types.
-- `mach.model` faulted on a load through a view, for want of a record of its type. It
-  is amended for types with a class, which have no logical part.
+- `mach.model` faults on a load through a view, for want of a record of its type. A
+  view is therefore a part of the viewed place, read and written at that
+  place's type.
 - The condition of a hole's second step was `n === 0 || n === 1 || n === 2` for three tags in a
   row, which `n < 3` does not prove. It is now stated by runs of tags.
+
+### 2026-12-23, a second review, of the changed rules
+12 findings, all answered in the text. The ones that changed a rule:
+- `Option<Line>`, for a struct `Line` of one pointer with `align(64)`, had the size of
+  the pointer. An enum has no tag now only if the struct is no larger than the
+  pointer.
+- `()` could be viewed as an array over the size limit, since a borrow is not a value of
+  its type. A program with such a type behind a borrow is now not built.
+- An enum's payload counts where a derive looks at the fields, so a proof in one
+  is refused.
+- `layout_fits` counts a variant's payload. The build of RFC 0112 gives an enum with a
+  payload over the limit the size of its tag, and `mach.value.size` gives it 0. The
+  thread that owns RFC 0112 was told.
+- The conditions of a hole's second step leave out a bound that the integer type gives.

@@ -1,5 +1,5 @@
 //~ question: Does a write through a view change the place that was viewed?
-//~ spec: transmute.view.mut, mach.model
+//~ spec: transmute.view.mut
 //~ rfc: 0111
 
 use foundation::mem::{view_mut, FromBytes, IntoBytes};

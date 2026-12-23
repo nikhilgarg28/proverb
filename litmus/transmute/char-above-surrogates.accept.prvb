@@ -1,0 +1,13 @@
+//~ question: Is a number between the surrogates and the largest `char` accepted as a `char`?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::transmute;
+
+fn letter(n: u32) -> char
+    needs(@(0xE000 <= n && n < 0x110000))
+{
+    transmute<u32, char>(n)
+}
+
+fn main() {}

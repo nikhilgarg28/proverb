@@ -25,7 +25,7 @@ Any other form, and one that does not fit the declaration, is an error (P0294).
 So is an integer type on an enum with no variant. So are `#[repr(C)]` on an enum with no integer type, whose size C leaves to its
 compiler, and an integer type alone on an enum with a payload, which Rust lays
 out in another way than `C` with the integer type. `#[repr(..)]` on a logical type is an
-error, and so is one on an `extern` type, which has C's layout already.
+error, and so is one on an `extern struct`, which has C's layout already.
 
 A type has a **fixed layout** if it has a `repr` other than `align(N)` alone, or is
 an `extern struct`. The order and the offsets of its fields are known to the
@@ -102,8 +102,8 @@ struct can be borrowed, since each is aligned.
 r[layout.offset]
 `offset_of!(S, f)` is the offset in bytes of the field `f` of the struct `S`, a `usize`, which
 evaluates to its number in a proof. It is an error (P0296) unless `S` has a fixed
-layout and `f` is a visible field with bytes. Where the offset depends on the
-size of a type parameter, proofs know only that it is one value for the type.
+layout and `f` is a visible field with bytes. Where it depends on the
+layout of a type parameter, it is computed from that layout, as the size is.
 For an `S` whose size is over the limit of `mach.value.size` it is 0 in a proof, and a
 program that asks for it is not built. So it is always a value of `usize`.
 
@@ -132,6 +132,7 @@ no implementation is written, and the derive is an error (P0297) unless
 - every field has the class, also one with no bytes. For a field whose type
   mentions a type parameter, this follows from the parameter's bounds, as it
   must for `Copy`;
+- the fields of every variant's payload count as an enum's fields here;
 - there is no logical field, permission or proof, and no `Phantom` one but `()`; the
   type is not `!Discard`, and it does not implement `Drop`;
 - for `FromBytes`, it is a struct;
@@ -200,11 +201,18 @@ trait FromBytes: TryFromBytes {
 | a struct | the bytes of each field, at its offset, are valid | each field of `x` is read from its bytes |
 | an enum | its first bytes are a variant's tag, and the bytes of that variant's payload are valid | `x` is that variant, and its payload is read from its bytes |
 
-Bytes that belong to no field may be anything. `bytes(x)` is the one list from
-which `x` is read. For a type whose own size is over the limit of
-`mach.value.size`, whose layout in a proof has no bytes, `bytes(x)` is the empty
-list, and `valid(b)` and `reads(b, x)` say only that `b` is empty. No program has a
-value of such a type.
+Bytes that belong to no field may be anything. A variant's payload is read as a
+struct of its fields.
+
+`bytes(x)` is, for an integer, the list of the bytes that `to_ne_bytes` gives; for a float, that of
+its bits; for a `bool`, the byte 0 or 1; for a `char`, that of its number as a `u32`; for an
+enum, that of its tag as the integer type of its `repr`; and for an array or a
+struct, those of its elements or fields, one after another. With `TryFromBytes` it is the one list from
+which `x` is read.
+
+A type whose own size is over the limit of `mach.value.size` has a layout with
+no bytes in a proof. For it `bytes(x)` is the empty list, and `valid(b)` and `reads(b, x)`
+say only that `b` is empty. No program has a place of such a type.
 
 `part(b, i, n)` of `foundation::mem` is the `n` entries of `b` from entry `i`. The table
 is written with it: the bytes of a field at offset `o` are `part(b, o, layout_size<T>())`, those
@@ -227,8 +235,8 @@ logic fn array_part<T: IntoBytes, const N: usize>(x: Snap<[T; N]>, i: Nat, h: @(
     -> @(part(<[T; N] as IntoBytes>::bytes(x), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i]));
 ```
 
-`layout_fits<T>()` is the proposition that the size of `T`, and of every type that is a
-part of it, is within the limit of `mach.value.size`. It is computed as the size is, so
+`layout_fits<T>()` is the proposition that the size of `T`, of every type that is a
+part of it, and of every variant's payload in it, taken as a struct, is within the limit of `mach.value.size`. It is computed as the size is, so
 it is known for a type without parameters, and generic code that needs it asks
 for it. Without it two values of a type over the limit, which both have no
 bytes, would be equal.
@@ -312,8 +320,9 @@ r[transmute.proof]
    goal about `snap!(m)` it is `m`. The condition is `n < 2` for `bool` and `n < 0xD800 ||
    0xE000 <= n && n < 0x110000` for `char`. For an enum it is one part for each run of
    tags without a gap, joined by `||`: `n === t` for a run of one, and `lo <= n && n <= hi`
-   for a longer one, written `n < k` where the integer type is unsigned and the run
-   is `0` to `k - 1`.
+   for a longer one, without a bound that every value of the integer type meets.
+   From 0 to `k - 1` of an unsigned type it is written `n < k`. Where every value
+   of the type is a tag, the goal holds with no condition.
 
 Evidence is an implementation or a bound in scope, as for the other steps of
 `logic.hole.laws`. The goal has `A::bytes(x)` as written, so neither step
@@ -343,7 +352,11 @@ pub fn view<A: IntoBytes, B: TryFromBytes>(a: &A) -> (b: &B)
     gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
 ```
 
-It is an accessor (`fn.accessor`): `a` stays borrowed while `b` is in use. The
+It is an accessor (`fn.accessor`): `a` stays borrowed while `b` is in use. In the
+machine model `b` is a part of `a`, as a field is. A read through it reads
+`a` at the type `A` and gives the value of the bytes read, and a write through a `view_mut`
+writes to `a` the `A` that has the new bytes. So memory keeps its record of an `A`
+(`mach.model`), and nothing about the permission to `a` changes. The
 alignment is compared between the types, since no proof speaks of the address
 of a borrow (`mem.no-local-ptr`). A buffer that is viewed as aligned data says so in
 its type, with `align(N)`.
@@ -387,13 +400,15 @@ at run time:
 
 ```
 pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
-    needs(&Alive<k>);
+    needs(&Alive<k>)
+    gives(@(match r { Some(b) => reads_model<B>(a, b), None => 0 === 0 }));
 ```
 
-It takes and gives a `Ref`, since an `Option` holds no borrow (`values.second-class`). When
-it gives `Some(b)`, the model of `b` is the model of the value that the bytes of `a`
-are. A `Ref` keeps the model of its place and not the snapshot, so which bits a
-NaN has is not known. A `None` proves nothing, since a proof does not know the address.
+It takes and gives a `Ref`, since an `Option` holds no borrow (`values.second-class`). A `Ref`
+keeps the model of its place and not the snapshot. So `reads_model<B>(a, b)` is the
+proposition that some `x: Snap<B>` with the model `b` is read from bytes whose numbers
+are the list `a`, and which bits a NaN has is not known. A `None` proves nothing,
+since a proof does not know the address.
 
 ## Amended rules
 
@@ -414,13 +429,14 @@ element, and nothing else about its layout is promised".
 becomes "`size_of`, `align_of` and `offset_of!`".
 
 `ops.no-reinterpret` gains "except through the functions of `transmute.value`,
-`transmute.try` and `transmute.view`, for types that derive it (`bytes.class`)", and
-`mem.retype`'s "initialized memory cannot be retyped" gains "except as
-`transmute.view` views it".
+`transmute.try`, `transmute.view`, `transmute.view.mut` and `transmute.view.try`, for types that
+derive it (`bytes.class`)", and `mem.retype`'s "initialized memory cannot be retyped"
+gains "though it may be viewed at another type (`transmute.view`, `transmute.view.mut`,
+`transmute.view.try`)".
 
 `trust.base` and `mod.std.trusted`: the lists of what is trusted gain "the functions of
-`transmute.value`, `transmute.try` and `transmute.view`, and the bytes of the
-scalars (`bytes.value`)".
+`transmute.value`, `transmute.try`, `transmute.view`, `transmute.view.mut` and `transmute.view.try`, and
+the bytes of the scalars (`bytes.value`)".
 
 `trust.layout`: "Ordinary user-defined types have implementation-defined layout
 and no promised C ABI" gains "except as their `repr` says (`layout.repr`). A `repr`
@@ -429,12 +445,6 @@ promises a layout and not that a value may cross to C".
 `mem.layout`: "They follow C's layout rules for admitted extern types" gains "and
 for types with `#[repr(C)]`".
 
-`mach.model` gains: "A type with a class of `bytes.class` has an empty ghost part, and no
-operation needs a record of it. A load, a take or an observation at such a type
-faults only when the bytes are not a value of it (`bytes.value`). So one run of
-bytes can be read at each type it is a value of, and after a write at one type
-be read at another."
-
 `mach.value`: "No proof sees the order or the offsets of a type's fields" gains
 "unless the type has a fixed layout (`layout.repr`)", and "No other fact about a
 type's bytes is available" becomes "The other facts about a type's bytes are those
@@ -442,7 +452,12 @@ of `bytes.value`".
 
 `mach.value.size`: a struct, a union or an enum with a `repr` has the size and
 alignment that its form gives (`layout.repr.c`, `layout.repr.transparent`,
-`layout.repr.tag`, `layout.repr.align`).
+`layout.repr.tag`, `layout.repr.align`). An enum of nothing and one pointer has no tag
+only if the structs and tuples around the pointer have its size and alignment,
+so `Option<Line>` has a tag for `#[repr(align(64))] struct Line { p: Ptr<u32> }`. And "a program that has a
+value of the type or asks for its size is not built" becomes "a program is not
+built if a run-time type in it, also one behind a borrow or a pointer, is
+over the limit or has a part that is".
 
 `types.class.derive.compiler`: `IntoBytes`, `TryFromBytes` and `FromBytes` join the
 classes that the compiler derives, with what `bytes.class.derive` requires.

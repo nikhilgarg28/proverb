@@ -1,0 +1,15 @@
+{
+  "question": "Is a lower bound enough where the tags go on to the end of the integer type?",
+  "spec": [
+    "transmute.proof",
+    "layout.repr.tag"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use foundation::mem::{transmute, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Top {\n    Low = 254,\n    High,\n}\n\nfn top(n: u8) -> Top\n    needs(@(254 <= n))\n{\n    transmute<u8, Top>(n)\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a variant's `= value` awaits implementation"
+  }
+}
