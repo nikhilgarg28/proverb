@@ -5114,11 +5114,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         if entry.exclusive {
             if shared || written == Some(false) {
-                let shown = self.show(receiver);
                 self.report(
                     Diagnostic::new(
                         codes::NOT_MUTABLE,
-                        format!("`{shown}` is entered by `&mut`, and this place is held by `&`"),
+                        "this scope is entered by `&mut`, and its place is held by `&`",
                         c.span(),
                         "entered by `using` here",
                     )
