@@ -168,7 +168,7 @@ match r {
 
 `@ h` and `@ (h)` keep meaning the whole condition, which for an arm with
 one part is that part. Two or more proofs or
-names for an arm with another number of parts is P0288 (a new code). Parts are exactly
+names for an arm with another number of parts is P0293 (a new code). Parts are exactly
 the constructor's proof arguments, so build and match need nothing in
 between.
 
@@ -407,7 +407,7 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 | Erasure and runtime behavior | None: proofs and propositions erase. |
 | Modules, compilation and caching | A proposition is admitted once per declaration, after the logic fns its arms use (`Reachable` after `transition`). Std's are admitted when std is checked at compiler build. `Or` and `Exists` join the standard names of `mod.prelude`. Each match adds one equality per index to its motive; the build records the cost with `cargo xtask bench`. |
 | C interoperability | None. |
-| Diagnostics | P0239 extended to propositions (title and page). New P0288: wrong number of parts, with a help line naming both forms. P0312 for a non-structural recursive call on a proof, as for logical types; its page gains a section on termination, which RFC 0031 also uses. P0232 covers every value taken out of a match on a proof. |
+| Diagnostics | P0239 extended to propositions (title and page). New P0293: wrong number of parts, with a help line naming both forms. P0312 for a non-structural recursive call on a proof, as for logical types; its page gains a section on termination, which RFC 0031 also uses. P0232 covers every value taken out of a match on a proof. |
 | Trust model and Lean model | No new trust: admission and recursors are kernel-checked; Lean's kernel is the reference. `choose` stays unbuilt. The Rust kernel gains indices, `Prop` as a target, and a recursor that only proves. `Or` adds nothing to it. |
 
 ## Alternatives
@@ -473,7 +473,7 @@ Implementation sequence, model first; it lands after acceptance:
    and random families.
 3. The parser and grammar chapter: the `@ (..)` proof pattern; the
    `unparsed` markers come off.
-4. Types and the typed tree: `prop` with arms, parts, P0239/P0288.
+4. Types and the typed tree: `prop` with arms, parts, P0239/P0293.
 5. Elaboration: build, match with index equalities, structural induction,
    `Or` and `Exists`; `bench` records before and after.
 6. The chapter 5 programs of `litmus/logic-prop/` that wait on declared
