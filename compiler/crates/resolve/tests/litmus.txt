@@ -1,6 +1,12 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
+fn-result/key-bound-by-tuple.accept.prvb: k
+fn-result/key-of-later-call.accept.prvb: b
+fn-result/key-own-names.accept.prvb: k
+fn-result/scope-mut-own-key.accept.prvb: std::lifetime
+fn-result/scope-own-false-fact.reject.prvb: P0112 P0112 P0112 P0112
+fn-result/scope-own-key.accept.prvb: P0112 P0112 P0112 P0112
 gen-assoc/index-arguments-are-identity.accept.prvb: k
 gen-assoc/index-arguments-are-identity.reject.prvb: k j
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
