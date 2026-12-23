@@ -1,0 +1,12 @@
+{
+  "question": "Is a proof of `p || q` split by a match with one arm for each side?",
+  "spec": [
+    "logic.prop.or",
+    "logic.prop.match"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn either(p: Prop, q: Prop, r: Prop,\n                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @r {\n    match h {\n        Or::Left @ a => hp(a),\n        Or::Right @ b => hq(b),\n    }\n}\n\nfn main() {}\n"
+  }
+}

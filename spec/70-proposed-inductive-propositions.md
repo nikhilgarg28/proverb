@@ -5,8 +5,33 @@ and are not in force until the owner accepts it. On acceptance the
 `logic.*` rules move to chapter 5 beside `logic.prop.decl`, and
 `core.decl.prop` to chapter 13 beside `core.decl.inductive`
 ([chapter 33](33-proposed-recursive-logical-types.md)). Decisions D1 to D5
-of [inductive-propositions](../issues/inductive-propositions.md) are
-written here with the options the owner chose. The revisions to existing rules are listed at the end.
+of [inductive-propositions](../issues/inductive-propositions.md), and the
+arms of `Or`, are written here with the options the owner chose. The revisions to existing rules are listed at the end.
+
+## `p || q`
+
+r[logic.prop.or]
+`p || q` between propositions is the library proposition `Or(p, q)`, with
+arms `Left => { p }` and `Right => { q }`. The two spellings are one
+proposition, built and matched like any other. A `bool` operand `b` is the
+proposition `b === true`; a `||` used as a `bool` value is the operation
+on `bool` and has no arms. Where the right side is well formed only knowing
+that the left is false (`logic.facts.flow`), the condition of `Right` is
+`!p ==> q`. `_` reads the proposition as `logic.hole.fact` says for `||`,
+in either spelling, and never matches a proof of any declared proposition
+by its arms.
+
+```
+logic fn either(p: Prop, q: Prop, r: Prop,
+                h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @r {
+    match h {
+        Or::Left @ a => hp(a),     // a: @p
+        Or::Right @ b => hq(b),    // b: @q
+    }
+}
+
+logic fn weaken(p: Prop, q: Prop, a: @p) -> @(p || q) { Or::Left @ a }
+```
 
 ## The parts of an arm's condition
 
@@ -26,13 +51,13 @@ In `Name::Arm(witnesses) @ (p1, .., pn)` with two or more proofs, each `pi`
 proves the arm's `i`th part for the witnesses and the proofs before it, and
 `n` is the number of parts. `@ h` or `@ (h)`, with one proof, proves the
 whole condition as `logic.prop.build` says. Two or more proofs for an arm
-with another number of parts is P0264, which gives the arm's number of
+with another number of parts is P0288, which gives the arm's number of
 parts and suggests `@ (..)` with that many proofs or `@ h`.
 
 ```
 let r = Reachable::Via(m) @ (step, rest);     // two parts, two proofs
 let s = Reachable::Via(m) @ (both);           // one proof: of the whole condition
-let t = Reachable::Via(m) @ (step, rest, x);  // P0264: `Via` has 2 parts
+let t = Reachable::Via(m) @ (step, rest, x);  // P0288: `Via` has 2 parts
 ```
 
 r[logic.prop.match.parts]
@@ -40,7 +65,7 @@ In a match or a `let` on a proof, the proof pattern `Name::Arm(w..) @ (h1,
 .., hn)` with two or more names binds each `hi` to a proof of the arm's
 `i`th part, where `n` is the number of parts and each `hi` is a name or
 `_`. `@ h` binds the whole condition, as `logic.prop.match` says. Two or
-more names for an arm with another number of parts is P0264.
+more names for an arm with another number of parts is P0288.
 
 ```
 match r {
@@ -132,22 +157,43 @@ the proofs of the parts before it; its type is the proposition at those
 parameters and indices:
 
 ```
-inductive Reachable : State -> State -> Prop
-  | Same : (from to : State) -> from = to -> Reachable from to
-  | Via  : (from to : State) -> (middle : State) ->
-           transition from middle -> Reachable middle to -> Reachable from to
+// `Reachable`, as the kernel holds it, written as Rust
+Inductive {
+    name: "Reachable",
+    params: [],                          // passed unchanged by every self-reference
+    indices: [from: State, to: State],   // new: may change in a self-reference
+    sort: Prop,                          // new: until now always `Type`
+    ctors: [
+        Same { from, to, eq: @(from === to) },
+        Via  { from, to, middle: State, step: @transition(from, middle), rest: @Reachable(middle, to) },
+    ],                                   // each proves `Reachable(from, to)`
+}
 ```
 
 The kernel admits it by Lean 4's rules for an inductive family with no
 nested or mutual occurrences: uniform parameters, strict positivity, and
 index arguments of self-references that do not mention the family. A
 self-reference in a negative position or a changed parameter is not
-admitted. Its recursor `R.rec` eliminates only into `Prop`: the motive is
-`(indices) -> R params indices -> Prop`, whatever Lean would allow, with
-one minor premise per arm and one induction hypothesis per self-reference
-part, and iota reduction as for `core.decl.inductive`; a term that applies
-it with a motive into `Type` is not admitted. Where Lean's recursor has a
-universe parameter the adapter fixes it at 0. A `prop` with `;` stays the
+admitted. Its recursor, `Reachable::rec` below, eliminates only into
+`Prop`, whatever Lean would allow: `goal` is a proposition about the
+indices, with one argument per arm and one `ih` per self-reference part.
+A term that applies it with a goal that is a type is not admitted. It
+yields a proof, so it has no computation rule: any two proofs of one
+proposition are the same. Where Lean's recursor has a universe parameter
+the adapter fixes it at 0.
+
+```
+// The one way to use a proof of `Reachable`, generated by the kernel
+logic fn Reachable::rec(
+    goal: (State, State) -> Prop,
+    same: |from, to, eq: @(from === to)| -> @goal(from, to),
+    via:  |from, to, middle, step: @transition(from, middle), rest: @Reachable(middle, to),
+           ih: @goal(middle, to)| -> @goal(from, to),   // `goal`, already proved for `rest`
+    a: State, b: State, h: @Reachable(a, b),
+) -> @goal(a, b)
+```
+
+A `prop` with `;` stays the
 opaque definition of `logic.prop.opaque` (RFC 0063). `prop P {}` is a
 family with no constructors; a proof of it eliminates to `False`.
 
@@ -164,6 +210,9 @@ until the owner decides the RFC.
 | `logic.prop.match` | Adds: "or, with a pattern with parts, a proof of each part ([logic.prop.match.parts](70-proposed-inductive-propositions.md))." |
 | `logic.prop.match.proof` | The exception becomes: "the empty match on a proof of `False`, or of a declared proposition with no arms, which is `unreachable`". |
 | `logic.prop.exists` | The proposition is `prop Exists<T: Logical>(p: T -> Prop) { Witness(x: T) => { p(x) } }`, and `exists \|x: T\| P` is `Exists<T>(\|x: T\| P)`. |
+| `logic.prop.forms` | `\|\|` refers to `logic.prop.or`. |
+| `mod.prelude` | `Or` and `Exists`, declared in `std::logical`, join the table. |
+| `core.check.bound` | `Or` (language item `or`) joins the bound declarations: std's declaration is the twin of the prelude's disjunction. Adds: "A proposition's arms are the prelude's constructors in order; their names are the declaration's own." |
 | `logic.fn.total` | Adds a reference to `logic.fn.total.prop` for recursion on a proof. |
 | `core.decl.inductive` | Adds: "A declared proposition with arms is admitted by [core.decl.prop](70-proposed-inductive-propositions.md)." |
 | `core.syntax.decls` | "logic functions and logical types" becomes "logic functions, logical types and declared propositions". |

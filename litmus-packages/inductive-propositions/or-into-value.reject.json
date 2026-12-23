@@ -1,0 +1,16 @@
+{
+  "question": "May a match on a proof of `p || q` return which side holds?",
+  "spec": [
+    "logic.prop.or",
+    "logic.prop.match.proof"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn side(p: Prop, q: Prop, h: @(p || q)) -> Nat {\n    match h {\n        Or::Left @ _ => 0,\n        Or::Right @ _ => 1,\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a match on a proof must produce a proof"
+  }
+}

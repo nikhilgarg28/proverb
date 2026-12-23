@@ -3,13 +3,13 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0070; `litmus/logic-prop/witness-used-in-proof.accept.prvb`, `litmus/logic-prop/witness-leaves-proof.reject.prvb` (pending ledger); `exists` (`logic.prop.exists`)
-- **Rules:** `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.decl`, `logic.prop.match.proof`
+- **Rules:** `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.or`, `logic.prop.decl`, `logic.prop.match.proof`
 
 ## Question
 
 [RFC 0070](../design/rfcs/0070-inductive-propositions.md) gives declared
-propositions, recursive ones included, a representation in the core. Five
-choices.
+propositions, recursive ones included, a representation in the core. Six
+choices; D6 is open.
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -18,6 +18,7 @@ choices.
 | D3 | Where may a proposition refer to itself? Blocks `logic.prop.decl.recursive` | (a) Only as a whole part of a condition, possibly under `forall` and the right side of `==>`. (b) Also nested under `\|\|`, `exists` or another proposition | (a): Lean rejects nearly every nested case, and each has a direct spelling |
 | D4 | How does a user prove something by induction on a proof? Blocks `logic.prop.match.parts`, `logic.fn.total.prop` | (a) Structural recursion on a part named by the new proof pattern `@ (h1, .., hn)`. (b) A generated induction principle `R::induct` | (a) |
 | D5 | May propositions be mutually recursive (`Even`/`Odd`)? Blocks `logic.prop.decl.mutual` | (a) Not yet, as RFC 0031 for types. (b) Yes, with mutual blocks in both kernels | (a) |
+| D6 | The decided example `litmus/logic-prop/recursive-propositions-erase.accept.prvb` declares `prop Choice(n: Nat) { Again => { (n === 0) \|\| Choice(n) } }`, which D3 rejects. Which gives way? | (a) The example: it writes the two sides as two arms. (b) D3: also allow a self-reference under `\|\|` when it passes every parameter unchanged | (a): one rule, and `(n === 0) \|\| Choice(n - 1)` could not be allowed either way |
 
 ## Log
 
@@ -47,3 +48,14 @@ for `!`, `exists`, a logic fn argument, a parenthesized part, depth-two
 and forall-applied induction, a derived proof, a mention without a cycle
 and a one-arm proposition matched into a value; and puts the Lean model
 first in the build plan.
+
+### 2026-12-23, brought up to date with main
+
+The owner asked for declared propositions and matching on their proofs
+(08:06Z), and approved splitting `p || q` with `Or::Left @ a` and
+`Or::Right @ b`. The revision: adds `logic.prop.or`; states what the
+kernels add as Rust-style code; renames the parts-count code from P0264,
+since taken, to P0288; lists the decided examples whose text or code
+changes, which the first draft missed; and raises D6. The program corpus
+of `litmus/logic-prop/` landed after the first draft, so its examples of
+recursive propositions had not been checked against D3.
