@@ -118,14 +118,16 @@ fn emitted_c_retains_assumptions_and_rejects_retargeting() {
         child.wait().unwrap().success()
     };
     assert!(check(&c));
-    let mut wrong = ir.clone();
-    wrong.target.as_mut().unwrap().pointer_width = if t.pointer_width == PointerWidth::W64 {
-        PointerWidth::W32
+    // std's own functions use pointer-sized integers, so a program of the
+    // other width is compiled for it: changing only its target is invalid IR.
+    let other = target(if t.pointer_width == PointerWidth::W64 {
+        32
     } else {
-        PointerWidth::W64
-    };
+        64
+    });
+    let wrong = compile("fn main() -> u32 { 0u32 }", other);
     assert!(!check(&proverb_backend_c::emit(&wrong, &options).unwrap()));
-    wrong.target.as_mut().unwrap().pointer_width = t.pointer_width;
+    let mut wrong = ir.clone();
     wrong.target.as_mut().unwrap().endian = if t.endian == Endian::Little {
         Endian::Big
     } else {
@@ -139,8 +141,7 @@ fn native_backend_rejects_a_different_target() {
     if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         return;
     }
-    let mut ir = compile("fn main() -> u32 { 0u32 }", Target::host());
-    ir.target.as_mut().unwrap().pointer_width = PointerWidth::W32;
+    let ir = compile("fn main() -> u32 { 0u32 }", target(32));
     let result = proverb_backend_cranelift::emit(
         &ir,
         &proverb_backend_c::Options::model_memory(),
