@@ -1,0 +1,62 @@
+//~ exit 42
+// `[x; N]` stores the same value in every element, whatever the element's
+// type and however many elements there are.
+#[derive(Copy)]
+struct Pair { a: u32, b: u8 }
+
+fn words(n: u32) -> u32 {
+    let xs = [n; 1000];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 1000 {
+        sum = sum.wrapping_add(xs[i]);
+        i = i + 1;
+    }
+    sum
+}
+
+fn bytes(n: u8) -> u32 {
+    let xs = [n; 7];
+    let mut i = 0usize;
+    let mut same = 0u32;
+    while i < 7 {
+        if xs[i] == n { same = same.wrapping_add(1); }
+        i = i + 1;
+    }
+    same
+}
+
+fn pairs(n: u32, b: u8) -> u32 {
+    let xs = [Pair { a: n, b: b }; 33];
+    let mut i = 0usize;
+    let mut same = 0u32;
+    while i < 33 {
+        let p = xs[i];
+        if p.a == n && p.b == b { same = same.wrapping_add(1); }
+        i = i + 1;
+    }
+    same
+}
+
+fn rows(n: u32) -> u32 {
+    let xs = [[n; 3]; 5];
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 5 {
+        sum = sum.wrapping_add(xs[i][0]).wrapping_add(xs[i][1]).wrapping_add(xs[i][2]);
+        i = i + 1;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    let one = [true; 1];
+    let _units = [(); 4];
+    if one[0]
+        && words(3) == 3000
+        && words(0) == 0
+        && bytes(200u8) == 7
+        && pairs(70000, 9u8) == 33
+        && rows(0x01020304) == 253635900
+    { 42 } else { 1 }
+}

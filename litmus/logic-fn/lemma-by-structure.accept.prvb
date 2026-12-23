@@ -1,0 +1,40 @@
+//~ question: Does a lemma by structural recursion have its own statement at the smaller part, in every place a proof may stand?
+//~ spec: logic.fn.total, logic.fn.lemma
+
+use std::logical::List;
+
+logic fn size(xs: List<Nat>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(_x, rest) => 1 + size(rest),
+    }
+}
+
+// under its own name, at another value of the other parameter
+logic fn named(xs: List<Nat>, k: Nat) -> @(k <= size(xs) + k) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, rest) => {
+            let before = named(rest, k + 1);
+            _
+        }
+    }
+}
+
+logic fn step(xs: List<Nat>, ys: List<Nat>, before: @(0 <= size(xs) + size(ys))) -> @(0 <= size(xs) + size(ys) + 1) { _ }
+
+// as an argument, on parts of two parameters
+logic fn passed(xs: List<Nat>, ys: List<Nat>) -> @(0 <= size(xs) + size(ys)) {
+    match xs {
+        List::Nil => _,
+        List::Cons(_x, rest) => match ys {
+            List::Nil => _,
+            List::Cons(_y, more) => {
+                let after = step(rest, more, passed(rest, more));
+                _
+            }
+        },
+    }
+}
+
+fn main() {}

@@ -128,6 +128,7 @@ def decls : Decls String LTy where
     | _ => none
   union _ := none
   statics _ := none
+  exitOf _ _ := none
   usize := 64
   complete _ := True
 
@@ -517,7 +518,7 @@ example : FnChecks toy decls pairSig takeApart := by
       RPlace.push, RPlace.prefixOf] at he
     subst he
     intro _
-    refine Discardable.opened ?_
+    refine Discardable.opened rfl ?_
     intro e he
     simp at he
     rcases he with rfl | rfl <;> exact Discardable.moved

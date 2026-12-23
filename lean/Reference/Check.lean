@@ -246,6 +246,27 @@ def modelTraitMember (w : World) (name : String) : Option Nat := do
   let key ← w.lang.get? "model"
   ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
 
+/-- `actual` is `pattern` with its parameters replaced, the replacements
+recorded. -/
+partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
+  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
+    if ps.length != as.length then none
+    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
+  match p, a with
+  | .param i, _ =>
+    match sub[i]? with
+    | some none => some (sub.set! i (some a))
+    | some (some t) => if t == a then some sub else none
+    | none => none
+  | .tuple ps, .tuple as => lists ps as
+  | .adt x ps, .adt y as => if x == y then lists ps as else none
+  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
+  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
+  | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
+  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
+  | _, _ => if p == a then some sub else none
+
 mutual
 /-- Each projection in a type whose implementation is a single
 non-generic one, or the one the function is in, replaced by the value
@@ -267,6 +288,19 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
         let heads := w.instances.filter fun i => (i.generics.isEmpty || own i) && i.application == goal
         let value := match heads.toList with
           | [i] => implAssociatedValue w i member
+          | _ => none
+        -- a type's model through the one generic `Model` implementation
+        -- whose head it matches (`types.logical.model.replace`), as the
+        -- trait solver selects it: `ModelOf<Ref<k, T>>` is `ModelOf<T>`
+        let value := value.orElse fun _ =>
+          if w.lang.get? "model" != some key || !rest.isEmpty then none else
+          let matched := w.instances.toList.filterMap fun i =>
+            if i.application.key != key || i.generics.isEmpty then none else
+            (matchTy i.application.receiver receiver
+              (Array.replicate i.generics.size none)).map (i, ·)
+          match matched with
+          | [(i, sub)] => (implAssociatedValue w i member).map
+              (·.subst (sub.map (·.getD .unknown)))
           | _ => none
         -- a type no `Model` implementation replaces has its structural model
         let value := value.orElse fun _ =>
@@ -1742,6 +1776,13 @@ def functionAddress (n : Nat) : B Unit := do
       report "P0254" a
       return
 
+/-- The forms that are no operation, so a `let` with `#` has nothing to name
+there, whatever a call inside them gives (`fn.contract.explicit`,
+`values.place.fresh.known`). -/
+def noOperation : List String :=
+  ["FieldExpr", "PathExpr", "Lit", "TupleExpr", "ArrayExpr", "RepeatExpr",
+   "StructExpr", "Block", "IfExpr", "MatchExpr"]
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -1884,12 +1925,34 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let pat := parts.find? (fun c => isPatternKind (f.kind c))
     let values := parts.filter (fun c => some c != pat && f.kind c != "UsingKey")
     let some head := values[0]? | return .unknown
-    if f.kind head == "MethodCall" then
-      unsupported "using with a method head requires the lending or scope protocol"
-      return .unknown
-    let t ← expr head none
-    let _ ← unify t .unknown
-    if let some p := pat then pattern p .unknown .val
+    -- each place the head names must be one (`ops.using`, `P0220`); a
+    -- parenthesized list of two or more is a tuple of places
+    -- (`ops.using.head`). Whether each is a scope is the trait solver's
+    -- question, which this reference does not ask.
+    let comps := if f.kind head == "TupleExpr" && (f.nodes head).size >= 2 then f.nodes head else #[head]
+    let mut placed := true
+    -- what each component binds: an error where it names no place
+    let mut inside : List Ty := []
+    for c in comps do
+      let t ← expr c none
+      let _ ← unify t .unknown
+      if f.kind c == "RefExpr" || f.kind c == "CallExpr" || f.kind c == "MethodCall" then
+        -- a reference names the place it refers to, by its type
+        unsupported "using with a reference head requires the scope protocol"
+        placed := false
+        inside := inside ++ [.unknown]
+      else if !(← isPlaceExpr c) then
+        report "P0220" c
+        placed := false
+        inside := inside ++ [.error]
+      else
+        inside := inside ++ [.unknown]
+    if placed then
+      unsupported "using with a place head requires the scope protocol"
+    let bound : Ty := match inside with
+      | [t] => t
+      | ts => .tuple ts
+    if let some p := pat then pattern p bound .val
     let some body := values[1]? | return .error
     exprR body exp res
   | "ForExpr" => forExpr n exp
@@ -2641,12 +2704,21 @@ partial def entryLabels (code : String) (list : Nat) (s : FnSig) : B (Array (Opt
     slots := slots.set! i (some e)
   return slots
 
+/-- `e` without the entries passed to it or parentheses around it, which make
+no difference to what a `let` names (`fn.contract.explicit`). -/
+partial def outermost (e : Nat) : B Nat := do
+  let f ← file
+  if ["WithPerms", "ParenExpr"].contains (f.kind e) then
+    if let some inner := (f.nodes e)[0]? then return ← outermost inner
+  return e
+
 /-- `let y # (a, b) = f(x);`: a name for each entry the outermost operation
 on the right gives, and no more (`fn.contract.explicit`), one for a `?`
 (`ops.try.fact`). The name of a permission is left with no type. -/
 partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   let f ← file
-  let call := if f.kind init == "WithPerms" then (f.nodes init)[0]! else init
+  let call ← outermost init
+  if noOperation.contains (f.kind call) then report "P0201" list; return
   let some (m, s) := (← get).lastCall | return
   if m != call then return
   let df := (← read).w.files[s.file]!.src
@@ -3324,8 +3396,10 @@ partial def placeRoot (n : Nat) : B (Option (Option Nat)) := do
   | "FieldExpr" | "IndexExpr" => placeRoot (f.nodes n)[0]!
   | "ParenExpr" | "WithPerms" | "ByExpr" => placeRoot (f.nodes n)[0]!
   | "PrefixExpr" => return some none
-  | "MethodCall" => return some none
+  -- what a method call selects is known once it is checked
+  | "MethodCall" => return (if (← get).resultModes[n]? == some .val then none else some none)
   | "CallExpr" =>
+    if (← get).resultModes[n]? == some .val then return none
     let callee := (f.nodes n)[0]!
     if f.kind callee == "PathExpr" then
       if let some last := (pathToks f callee).back? then
@@ -3384,13 +3458,14 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
   match f.kind e with
   | "Lit" => return (f.child e "Str").any fun t =>
       (f.text t).startsWith "\"" || (f.text t).startsWith "r\""
-  | "PathExpr" | "FieldExpr" | "IndexExpr" | "MethodCall" => return true
-  | "ParenExpr" | "WithPerms" | "ByExpr" =>
+  | "PathExpr" => return true
+  -- a part of a value is a value (`values.place.fresh`)
+  | "FieldExpr" | "IndexExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
     match (f.nodes e)[0]? with
     | some i => isPlaceExpr i
     | none => return false
   | "PrefixExpr" => return f.has e "Star"
-  | "CallExpr" => return (← placeRoot e).isSome
+  | "CallExpr" | "MethodCall" => return (← placeRoot e).isSome
   | _ => return false
 
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
@@ -3432,6 +3507,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   let parts := f.nodes n
   let op := operator f n
   let place := parts[0]!
+  let a ← expr place none
   -- only a place is assigned (`P0220`)
   if (← placeRoot place).isNone then
     report "P0220" n
@@ -3439,7 +3515,6 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     expect n unit exp
     return unit
   changeable place n
-  let a ← expr place none
   -- on a value of a generic type, its `OpAssign` trait's member
   -- (`ops.trait.assign`)
   if op != "=" then
@@ -3466,6 +3541,8 @@ partial def paramArg (g : Nat) (m : Mode) (t : Ty) : B Unit := do
   if written != m then report "P0202" g
   if written == .mut && m == .mut then changeable inner g
   let _ ← expr inner (some t)
+  -- only a place is borrowed (`P0220`)
+  if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
 
 /-- The arguments of a call against the parameters, each with its mode
 (`values.modes.call-site`). -/
@@ -3652,7 +3729,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       report "P0203" tok
       unknownArgs n
       return .error
-    if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text tok) then
+    if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text tok) then
       report "P0229" tok
       return .error
     let sc := (← scope)
@@ -3775,7 +3852,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
         let qualifier := toks[toks.size - 2]!
         if let .item key ← nameOf qualifier then
           if w.kinds[key]? == some "TraitItem" then
-            if isLang w (.item key) "scope" && ["enter","exit"].contains (f.text last) then
+            if (isLang w (.item key) "scope" || isLang w (.item key) "scope_mut") && ["enter","exit"].contains (f.text last) then
               report "P0229" last
               return .error
             let some member := ((w.traitMembers[key]?).getD #[]).find?
@@ -3844,17 +3921,16 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unknownArgs n
               return .error
           let (own,legacy) := match receiver with
-            | .adt key _ => (((w.methods[key]?).getD #[]), #[])
+            | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
           let candidates ← concreteMembers receiver (f.text last) own legacy true
-          let here := (← read).fi
-          let candidates := match receiver with
-            | .adt .. => preferInherent w here true candidates
-            | _ => candidates
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp #[receiver]
+          if candidates.isEmpty && unknownTraitMaySupply w receiver then
+            unknownArgs n
+            return .unknown
           if candidates.size != 1 then
             report (if candidates.isEmpty then "P0203" else "P0219") last
             unknownArgs n
@@ -3886,6 +3962,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unsupported "integer conversion method declarations await the conversion/generic work"
               unknownArgs n
               return .unknown
+            if !["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
+              report "P0203" last
+              unknownArgs n
+              return .error
         let owner ← match ← nameOf toks[toks.size - 2]! with
           | .item key =>
             -- The method table is keyed by the type representation, while
@@ -3904,7 +3984,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           -- a member of a trait the type implements
           if let some a := w.adts[key]? then
             let receiver := Ty.adt key (← a.generics.toList.mapM fun _ => fresh)
-            let candidates ← concreteMembers receiver name #[] #[]
+            let candidates ← concreteMembers receiver name #[] ((w.ifaceMethods[key]?).getD #[])
             if candidates.size == 1 then
               return ← associatedConcreteCall n last receiver candidates[0]! exp
             if let some i := oneTraitMember w candidates then
@@ -3930,7 +4010,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                     let v := name.drop 8
                     a.variants.any (·.1 == v) || (a.kind == "StructItem" && v == a.name)
                   else false))
-              if !sizeMember && !["lend", "lend_mut", "acquire", "release"].contains name then
+              if !sizeMember && !unknownTraitMaySupply w receiver &&
+                  !["lend", "lend_mut", "acquire", "release"].contains name then
                 report "P0203" last
                 unknownArgs n
                 return .error
@@ -4020,14 +4101,22 @@ none, trait methods take precedence over inaccessible inherent ones
 without a receiver. -/
 partial def preferInherent (w : World) (fi : Nat) (associated : Bool)
     (cands : Array (Nat × Option Nat)) : Array (Nat × Option Nat) :=
-  let inherent := fun (c : Nat × Option Nat) =>
-    c.2.isNone && (w.fns[c.1]!.owner.isSome && w.fns[c.1]!.implementedTrait.isNone)
+  let inherent := fun (c : Nat × Option Nat) => c.2.isNone && !w.fns[c.1]!.implementsTrait
   let visibleInherent := fun (c : Nat × Option Nat) =>
     let sig := w.fns[c.1]!
     inherent c && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
   if cands.any visibleInherent then cands.filter visibleInherent
   else if cands.any (!inherent ·) then cands.filter (!inherent ·)
   else cands
+
+/-- An implementation of a trait that the program does not have may supply
+any member, by a default body that nothing shows. The trait's name is the
+mistake, and a call of such a member is not a second one. -/
+partial def unknownTraitMaySupply (w : World) (receiver : Ty) : Bool :=
+  match receiver with
+  | .adt key _ => ((w.ifaceReceivers[key]?).getD #[]).any fun (h, members) =>
+      members.isNone && receiverMayMatch w h receiver
+  | _ => false
 
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
@@ -4039,7 +4128,8 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   let mut out := #[]
   for i in own ++ legacy do
     let sig := w.fns[i]!
-    if sig.implementedTrait.any w.traitMembers.contains then continue
+    -- the trait's own declaration, below, stands for these
+    if sig.implementedTrait.isSome then continue
     if sig.name == name && sig.owner.all (fun h => receiverMayMatch w h actual) then
       out := out.push (i,none)
   for j in [:w.instances.size] do
@@ -4047,13 +4137,7 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     if !receiverMayMatch w inst.application.receiver actual then continue
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
       if w.fns[i]!.name == name then out := out.push (i,some j)
-  let fi := (← read).fi
-  let ownVisible := out.filter fun (i, j) =>
-    let sig := w.fns[i]!
-    j.isNone && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
-  if !ownVisible.isEmpty then return ownVisible
-  let traits := out.filter (·.2.isSome)
-  return if traits.isEmpty then out else traits
+  return preferInherent w (← read).fi associated out
 
 /-- A type path fixes the implementation receiver without supplying a value
 receiver; any `self` parameter remains an explicit first call argument. -/
@@ -4193,7 +4277,6 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let actual ← zonk rt
     let candidates ← concreteMembers actual name
       ((w.methods[a.key]?).getD #[]) ((w.ifaceMethods[a.key]?).getD #[])
-    let candidates := preferInherent w (← read).fi false candidates
     if let some i := oneTraitMember w candidates then
       return ← concreteCall n recv rt (i, none) exp
     if candidates.size > 1 then
@@ -4210,6 +4293,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       -- the standard types' methods, and an interface's default methods,
       -- are not declared to this stage
       if (← read).w.files[a.file]!.standard then return .unknown
+      if unknownTraitMaySupply w actual then return .unknown
       if ((w.ifaceReceivers[a.key]?).getD #[]).any (fun (h,members) =>
           receiverMayMatch w h actual && members.all (·.contains name)) then
         unsupported "applicable trait default/member dispatch is not compared yet"
@@ -4858,27 +4942,6 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
-/-- `actual` is `pattern` with its parameters replaced, the replacements
-recorded. -/
-partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option Ty)) :=
-  let lists (ps as : List Ty) : Option (Array (Option Ty)) :=
-    if ps.length != as.length then none
-    else (ps.zip as).foldlM (fun sub (p, a) => matchTy p a sub) sub
-  match p, a with
-  | .param i, _ =>
-    match sub[i]? with
-    | some none => some (sub.set! i (some a))
-    | some (some t) => if t == a then some sub else none
-    | none => none
-  | .tuple ps, .tuple as => lists ps as
-  | .adt x ps, .adt y as => if x == y then lists ps as else none
-  | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
-  | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
-  | .array p n, .array a m => if n == m then matchTy p a sub else none
-  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
-  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
-  | _, _ => if p == a then some sub else none
-
 /-- What the bounds of each implementation a requirement is met by fix,
 `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at. -/
 partial def implEqualitiesHold (goal : TraitApplication) : Nat → B Bool
@@ -5235,7 +5298,7 @@ def unusedLocals : B Unit := do
   let tf := w.files[s.file]!
   if tf.standard then return
   let f := tf.src
-  let fixed := s.traitOwner.isSome || s.implementedTrait.isSome
+  let fixed := s.traitOwner.isSome || s.implementsTrait
   let mut used : Std.HashSet Nat := {}
   for tok in [s.node:f.elems[s.node]!.next] do
     if let some (.loc d _) := tf.names[tok]? then
@@ -5344,7 +5407,17 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
-        let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
+        let written (p : Nat) := (f.nodes p).find? (fun c => isType (f.kind c))
+        let logicalPart (p : Nat) := (written p).any (memberResult w s.file s.node ·)
+        let results := (f.nodes named).filter (f.kind · == "Param")
+        -- a logical result is a value of its written type, and no part of
+        -- the function's result type (`fn.result.logical`)
+        for p in results.filter logicalPart do
+          let some name := f.child p "Ident" | continue
+          let some t := written p | continue
+          let ty := (modeTy w sc t).2
+          modify fun st => { st with locals := st.locals.insert name { ty, mode := .val, mutable := false, origin := .exempt } }
+        let names := (results.filter (!logicalPart ·)).map (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]

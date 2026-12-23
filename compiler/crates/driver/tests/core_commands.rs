@@ -294,12 +294,69 @@ fn main() -> u32 { field() }
     }
 }
 
+/// Every place of a `using` head is held before the first scope is
+/// entered, and the scopes are exited right to left (`ops.using.order`).
+#[test]
+fn a_using_head_is_held_whole_before_it_is_entered() {
+    let core = export(
+        &Workspace::new(),
+        "fn main() -> u32 {
+            let mut a = 1u32;
+            let b = 7u32;
+            using (a.lend_mut(), b.lend()) as (mut x, y) { x.deref_mut() = y.get(); }
+            a
+        }",
+    );
+    // the scopes' own statements, in the order they are written
+    fn steps(v: &Value, entered: &mut Vec<String>, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                for (key, inner) in o {
+                    match key.as_str() {
+                        "enter" => {
+                            let x = inner["x"].as_str().unwrap().to_owned();
+                            out.push(format!("enter {x}"));
+                            entered.push(x);
+                        }
+                        "hold" => out.push(format!("hold {}", inner["x"].as_str().unwrap())),
+                        "release" => out.push(format!("release {}", inner["x"].as_str().unwrap())),
+                        _ => {}
+                    }
+                    steps(inner, entered, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| steps(v, entered, out)),
+            _ => {}
+        }
+    }
+    let bodies = core["program"]["bodies"].as_array().unwrap();
+    let mut entered = vec![];
+    let mut out = vec![];
+    bodies.iter().for_each(|f| steps(f, &mut entered, &mut out));
+    out.retain(|s| entered.iter().any(|x| s.split(' ').nth(1) == Some(x)));
+    let [first, second] = entered.as_slice() else {
+        panic!("two scopes are entered: {out:?}")
+    };
+    assert_eq!(
+        out,
+        [
+            format!("hold {first}"),
+            format!("hold {second}"),
+            format!("enter {first}"),
+            format!("enter {second}"),
+            format!("release {second}"),
+            format!("release {first}"),
+        ]
+    );
+}
+
 /// The writes of a value to `place`, and the types `$drop` is called at, in
 /// the order they run.
 fn writes_and_drops(body: &Value, place: &Value, out: &mut Vec<String>) {
     match body {
         Value::Object(map) => {
-            if map.get("p") == Some(place) && map.contains_key("r") {
+            // `assign` holds its value in `r`, and `replace` in `o`.
+            if map.get("p") == Some(place) && (map.contains_key("r") || map.contains_key("o")) {
                 out.push("write".into());
             }
             if map
@@ -433,5 +490,56 @@ fn main() -> u32 { 0 }
     assert_eq!(
         drops("main::overwritten"),
         ["drop main::Desk", "drop main::Desk"]
+    );
+}
+
+/// A field read straight off a call: what is left of the value is dropped
+/// before the statement goes on, so before an assignment installs the field
+/// and drops the value it replaces (`values.place.fresh.rest`,
+/// `mach.assign`).
+#[test]
+fn a_field_read_off_a_call_drops_the_rest_at_once() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Cord { n: u32 }
+impl Drop for Cord {
+    fn drop(&mut self) { }
+}
+struct Doc { cord: Cord, seal: Seal, n: u32 }
+
+fn make(k: u32) -> Doc { Doc { cord: Cord { n: k }, seal: Seal { n: k }, n: k } }
+
+fn assigned(d: &mut Doc) { d.cord = make(2).cord; }
+
+fn copied(d: &mut Doc) { d.n = make(2).n; }
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let order = |name: &str, field: &str| {
+        let body = &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1];
+        let place = json!({"field": {"p": {"loc": {"x": "d"}}, "f": field}});
+        let mut out = Vec::new();
+        writes_and_drops(body, &place, &mut out);
+        out
+    };
+    // The seal is left in the unnamed value; the cord `d` had is replaced.
+    assert_eq!(
+        order("main::assigned", "cord"),
+        ["drop main::Seal", "write", "drop main::Cord"]
+    );
+    // Nothing was moved out: the whole value is dropped, field by field.
+    assert_eq!(
+        order("main::copied", "n"),
+        ["drop main::Cord", "drop main::Seal", "write"]
     );
 }
