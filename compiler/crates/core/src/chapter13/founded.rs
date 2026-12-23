@@ -72,7 +72,7 @@ impl Sizes<'_> {
     }
 }
 
-fn names_assoc(t: &Ty) -> bool {
+pub(super) fn names_assoc(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => names_assoc(t),

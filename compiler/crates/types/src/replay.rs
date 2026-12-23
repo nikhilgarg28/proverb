@@ -1116,10 +1116,10 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
-    let scopes = sorted(&body.scopes)
+    let scopes: Vec<(u32, ScopeEntry)> = sorted(&body.scopes)
         .into_iter()
-        .map(|(&index, entry)| Some((node(index)?, entry.map(&mut |t| Some(ty(t)))?)))
-        .collect::<Option<Vec<(u32, ScopeEntry)>>>()?;
+        .map(|(&index, entry)| Some((node(index)?, entry.map_types(&mut |t| Some(ty(t)))?)))
+        .collect::<Option<_>>()?;
     let props = body
         .props
         .iter()
@@ -1241,15 +1241,6 @@ pub(crate) fn encode_body(
         }
         item(id)
     })?;
-    let scopes = scopes
-        .into_iter()
-        .map(|(index, mut entry)| {
-            if let Some(met) = &entry.met {
-                entry.met = Some(met.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
-            }
-            Some((index, entry))
-        })
-        .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
@@ -1274,6 +1265,16 @@ pub(crate) fn encode_body(
                 ))
             },
         )
+        .collect::<Option<_>>()?;
+    let scopes: Vec<(u32, ScopeEntry)> = scopes
+        .into_iter()
+        .map(|(node, mut entry)| {
+            if let Some(found) = entry.evidence {
+                entry.evidence =
+                    Some(found.map_names(&mut |id| item(id), &mut |id| impl_name(id))?);
+            }
+            Some((node, entry))
+        })
         .collect::<Option<_>>()?;
     let implementations = body
         .implementations
@@ -1413,11 +1414,12 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let scopes = scopes
         .into_iter()
-        .map(|(index, mut entry)| {
-            if let Some(met) = &entry.met {
-                entry.met = Some(met.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
+        .map(|(index, entry)| {
+            let mut entry: ScopeEntry = entry;
+            if let Some(found) = entry.evidence {
+                entry.evidence = Some(found.map_names(&mut |id| item(id), &mut |id| impl_of(id))?);
             }
-            Some((node(index)?, entry.map(&mut ty)?))
+            Some((node(index)?, entry.map_types(&mut ty)?))
         })
         .collect::<Option<_>>()?;
     let locals = locals

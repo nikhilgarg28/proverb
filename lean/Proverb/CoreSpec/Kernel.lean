@@ -3054,6 +3054,8 @@ def logic (P : Program) : Logic KTm KTy where
       if shape.toList.length == ts.length then
         .record (.record n shape) (.ofList ts)
       else .unrepresented "a tuple value of another length"
+    -- the unit type is a scalar, and `()` its value
+    | some (.scalar _) => if ts.isEmpty then c "PUnit.unit" [1] else .unrepresented "a tuple value"
     | _ => .unrepresented "a tuple value"
   array U ts :=
     let E := image P U
@@ -3285,12 +3287,44 @@ def typesKnown : List Ty → Bool
   | T :: Ts => tyKnown T && typesKnown Ts
 end
 
+/-- The names a signature binds, which its types and entries may use: its
+type parameters, logical parameters, parameters, `needs` entries, result
+and `gives` entries. -/
+def binders (sig : FnSig KTm KTy) : List String :=
+  sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
+    ++ sig.needs.map (·.name) ++ [sig.result] ++ sig.gives.map (·.1)
+
+/-- `x` with the first number of primes that gives a name `taken` is false
+of. -/
+partial def freshName (taken : String → Bool) (x : String) : String :=
+  if taken (x ++ "'") then freshName taken (x ++ "'") else x ++ "'"
+
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
-terms, as in `StructDecl.fieldsAt`. -/
+terms, as in `StructDecl.fieldsAt`. What is put in belongs to the place the
+signature is used at, and is never taken for a name the signature binds: a
+binder it mentions is renamed apart from it. -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) (indices : List (String × KTm) := [])
     (evs : List (String × List Ev) := []) : FnSig KTm KTy :=
+  -- a variable of `x`: itself, one of its type parameter's, its final value
+  let mentions (x : String) : Bool :=
+    let of (y : String) := y == x || y.startsWith (x ++ "::") || y == finalName x
+    types.any (·.2.mentions x (·.anyVar of) (·.anyVar of)) || indices.any (·.2.anyVar of)
+  let replaced := types.map (·.1) ++ indices.map (·.1)
+  let captured := (binders sig).filter fun x => !replaced.contains x && mentions x
+  let rename (x : String) : String :=
+    if captured.contains x then
+      freshName (fun y => mentions y || replaced.contains y || (binders sig).contains y) x
+    else x
+  -- a renamed type parameter meets its bounds by the renamed bounds
+  let own := sig.typeParams.filter (captured.contains ·.name)
+  let types := types ++ own.map fun q => (q.name, .param (rename q.name))
+  let params := params ++ own
+  let evs := evs ++ own.map fun q =>
+    (q.name, q.bounds.zipIdx.map fun (_, k) => .bound (.param (rename q.name)) k [])
+  let indices := indices ++ (captured.filter fun x => !own.any (·.name == x)).flatMap fun x =>
+    [(x, .var (rename x)), (finalName x, .var (finalName (rename x)))]
   let σ := typeModelTerms P (image P) types params evs ++ indices
   let ty (T : Ty) : Ty := normTy P ((P.annotateEv params evs T).subst types (KTm.subst σ) (KTy.subst σ)
     (fun e => (P.substEv types indices evs params e).getD e))
@@ -3301,14 +3335,17 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     { b with args := b.args.map ty, indices := b.indices.map (KTm.subst σ),
              bindings := b.bindings.map fun (n, t) => (n, ty t) }
   { sig with
-    typeParams := sig.typeParams.map fun q => { q with bounds := q.bounds.map bound }
-    needs := sig.needs.map fun n => { n with ty := lt n.ty }
-    generic := sig.generic.map fun e => (e.1, lt e.2)
-    params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
+    typeParams := sig.typeParams.map fun q =>
+      { q with name := rename q.name, bounds := q.bounds.map bound }
+    needs := sig.needs.map fun n => { n with name := rename n.name, ty := lt n.ty }
+    generic := sig.generic.map fun e => (rename e.1, lt e.2)
+    params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
-    gives := sig.gives.map fun e => (e.1, lt e.2) }
+    result := rename sig.result
+    gives := sig.gives.map fun e => (rename e.1, lt e.2)
+    closed := sig.closed.map rename }
 
 /-- The function `tupleScopeName n m` names, generic over the `n`
 component types, each bounded by `Scope`: its signature is the trait's
@@ -3330,23 +3367,38 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
   let sig := substSig { P with scope := i.typeParams } [("Self", i.ty)] t.lead msig [] [("Self", [self])]
   let self ← sig.params.head?.map (·.1)
   let sig := { sig with typeParams := i.typeParams }
+  let js := List.range n
   let part (j : Nat) : Target KTm KTy := { callee := .member I [.param s!"A{j}"] m [], evidence := [own j] }
-  let arg (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
-  let order := if m == "enter" then List.range n else (List.range n).reverse
+  let of (N : String) (j : Nat) : Ty := .assoc I N [.param s!"A{j}"] [] [own j]
+  let place (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
   let out (j : Nat) : String := s!"part{j}"
-  let R : Ty := match sig.ret with | .owned R => R | _ => .tuple []
-  let partTy (j : Nat) : Ty := match R with
-    | .tuple Rs => Rs.getD j (.tuple [])
-    | _ => .tuple []
-  let done : Stmt KTm KTy :=
-    if m == "enter" then
-      .var "result" R (.assign (.loc "result") (.tuple (List.range n |>.map fun j => .move (.loc (out j))))
-        (.ret (.move (.loc "result")) []))
-    else .ret (.const .unit) []
-  let body := order.foldr (fun j rest =>
-    .var (out j) (if m == "enter" then partTy j else .tuple [])
-      (.assign (.loc (out j)) (.call (part j) [arg j] [] [] []) rest)) done
-  pure (sig, body)
+  if m == "enter" then
+    -- each component yields what is inside it and what is held; the tuple
+    -- yields the tuple of the first and that of the second
+    let inside : Ty := .tuple (js.map (of "Inside"))
+    let held : Ty := .tuple (js.map (of "Held"))
+    let R : Ty := .tuple [inside, held]
+    let each (f : String) : RVal KTm KTy :=
+      .tuple (js.map fun j => .move (.field (.loc (out j)) f))
+    let done : Stmt KTm KTy :=
+      .var "inside" inside (.assign (.loc "inside") (each "0")
+        (.var "held" held (.assign (.loc "held") (each "1")
+          (.var "result" R (.assign (.loc "result")
+            (.tuple [.move (.loc "inside"), .move (.loc "held")])
+            (.ret (.move (.loc "result")) []))))))
+    let body := js.foldr (fun j rest =>
+      .var (out j) (.tuple [of "Inside" j, of "Held" j])
+        (.assign (.loc (out j)) (.call (part j) [place j] [] [] []) rest)) done
+    pure ({ sig with ret := .owned R }, body)
+  else
+    -- each component is passed its own part of what is held
+    let [_, (held, _)] := sig.params | none
+    let body := js.foldl (fun rest j =>
+      .var (out j) (.tuple [])
+        (.assign (.loc (out j))
+          (.call (part j) [place j, .val (.move (.field (.loc held) (toString j)))] [] [] []) rest))
+      (.ret (.const .unit) [])
+    pure (sig, body)
 
 /-- A function's signature: declared, or the built-in tuple scope's. -/
 def Program.fnSig (P : Program) (g : String) : Option (FnSig KTm KTy) :=
@@ -3689,6 +3741,21 @@ def Impl.overlaps (i j : Impl) : Bool :=
   let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
+
+/-- `sig` with the parameter and result types written in the names of
+`other`: a type can name the logical parameters, the parameters and, in the
+result, the logical results, and the two signatures may name them
+differently. Of two binders of one name, the later is the one meant. -/
+def namesOf (sig other : FnSig KTm KTy) : FnSig KTm KTy :=
+  let binders (s : FnSig KTm KTy) := s.generic.map (·.1) ++ s.params.map (·.1)
+    ++ (s.gives.take sig.results).map (·.1)
+  let names := ((binders sig).zip ((binders other).map KTm.var)).reverse
+  let ty (T : Ty) : Ty := T.subst [] (KTm.subst names) (KTy.subst names)
+  { sig with
+    params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
+    ret := match sig.ret with
+      | .owned T => .owned (ty T)
+      | .places cs => .places (cs.map fun c => (c.1, ty c.2)) }
 
 /-- A signature's logical entries match another's (`core.check.trait`): the
 generic parameters, the `needs` entries and the `gives` entries pairwise,
@@ -4033,12 +4100,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
           let exp := substSig Pi types
             (t.lead ++ msig.typeParams) msig ((t.indices.map (·.1)).zip i.traitIndices)
             evs
+          let exp := namesOf exp fs
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]
             | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy Pi c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
+              fs.results == exp.results &&
               entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
@@ -4234,6 +4303,20 @@ def Program.check (P : Program) : Chk Unit := do
     if bodies.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
     bodies := bodies.insert name
+  -- A signature's types and entries name what it binds, and a call or an
+  -- implementation puts arguments in by name, so each name is bound once:
+  -- a member's apart from its trait's too.
+  let once (decl : String) (outer : List String) (sig : FnSig KTm KTy) : Chk Unit := do
+    let mut bound : Std.HashSet String := {}
+    for x in outer ++ binders sig do
+      if bound.contains x then
+        throw { decl, rule := "core.syntax.functions", detail := s!"the signature binds {x} twice" }
+      bound := bound.insert x
+  for (name, sig) in P.sigs do
+    once name [] sig
+  for t in P.traits do
+    for (m, sig) in t.members do
+      once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
   let P ← P.prepareTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then

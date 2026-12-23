@@ -380,29 +380,31 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
-  /-- `core.check.enter.pinned`: `exit` moves the pinned place, with `&x`
+  /-- `core.check.enter.pinned`: `exit` is passed the pinned place by value,
+  moved or, where its type is `Copy`, copied, with `&x`
   for the hold it is pinned to, or `&mut x` for an exclusive one, and only
   the function the same implementation names for `exit`. An exclusive exit
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
-  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f fs x q rq Tq cq h l R r w binds us σ σ1 σ' ws used} :
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x q rq Tq cq h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true →
       PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       h.own.isSome = exclusive → S.lookup x = some l → S.fresh w →
       Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
       arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
+      o = .move q ∨ o = .copy q →
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, own := none, exited := true } else h' }
-        f [arg, .val (.move q)] [] us fs σ S2 ws used →
+        f [arg, .val o] [] us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [arg, .val (.move q)] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. -/
