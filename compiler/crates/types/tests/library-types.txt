@@ -5955,20 +5955,9 @@ std/alloc_impl.prvb:
   52:9 raw: Raw<a, n>
   53:9 h: @(..)
   57:17 sys: System
-  59:19 a: Loc
-  59:22 n: Nat
-  59:25 raw: Raw<a, n>
-  59:30 h: @(..)
-  61:21 h: @(..)
-  62:25 e: @(..)
-  66:21 got: (Loc, Nat, Raw<a tuple component, a tuple component>, @(..))
-  67:21 a: Loc
-  68:21 n: Nat
-  69:21 raw: Raw<a, n>
-  70:21 h: @(..)
-  78:34 self: Global, held by `&mut`
-  78:40 raw: Raw<a, n>
-  79:17 sys: System
+  61:34 self: Global, held by `&mut`
+  61:40 raw: Raw<a, n>
+  62:17 sys: System
 std/boxed_impl.prvb:
   18:37 ptr: Ptr<T>
   18:50 g: Grant<T, a, FULL>, held by `&`
