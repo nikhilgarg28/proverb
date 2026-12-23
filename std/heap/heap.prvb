@@ -511,9 +511,13 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         );
 
     // Bytes that follow others in one block, as one range again.
-    pub fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (k: Nat, j: Bytes<a, k>)
-        needs(@(b === a.byte(n) && l.origin() === r.origin()), @(n > 0 && m > 0))
-        gives(@(k === n + m), @(j.origin() === l.origin() && j.align() === l.align()));
+    pub fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
+        needs(
+            @(b === a.byte(n) && l.origin() === r.origin()),
+            @(n > 0 && m > 0),
+            total: @(k === n + m),
+        )
+        gives(@(j.origin() === l.origin() && j.align() === l.align()));
 
     // A cell of `T` over the whole block.
     pub fn into_grant<T: ?Discard>(self) -> (g: Grant<T, a, FULL>, rest: Spent<a, n>)

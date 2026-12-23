@@ -1136,9 +1136,13 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         (b, m, l, r)
     }
 
-    fn join<b: Loc, m: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (k: Nat, j: Bytes<a, k>)
-        needs(@(b === a.byte(n) && l.origin() === r.origin()), @(n > 0 && m > 0))
-        gives(@(k === n + m), @(j.origin() === l.origin() && j.align() === l.align()))
+    fn join<b: Loc, m: Nat, k: Nat>(l: Bytes<a, n>, r: Bytes<b, m>) -> (j: Bytes<a, k>)
+        needs(
+            @(b === a.byte(n) && l.origin() === r.origin()),
+            @(n > 0 && m > 0),
+            total: @(k === n + m),
+        )
+        gives(@(j.origin() === l.origin() && j.align() === l.align()))
     {
         let l0 = snap!(l);
         let mine = Bytes::parts(l0);
@@ -1148,13 +1152,26 @@ impl<a: Loc, n: Nat> Bytes<a, n> {
         let next: @(b === a.byte(n)) = _;
         let at: @(b.addr() === Addr { blk: a.addr().blk, off: a.addr().off + n }) =
             following(a, b, n, next);
-        let k: Nat = n + m;
         let (both, is, whole) = Holding::join(first, second);
         let ok = join_exchange(both, a, b, n, m, al, other, at, _, _, is);
-        let claim = Holding::exchange(whole, fill(a.addr(), n + m, al, Carve::Raw), ok);
+        let long: @(fill(a.addr(), n + m, al, Carve::Raw) === fill(a.addr(), k, al, Carve::Raw)) = {
+            rewrite k => n + m by total;
+            _
+        };
+        let joined = Holding::exchange(whole, fill(a.addr(), n + m, al, Carve::Raw), ok);
+        let claim =
+            Holding::exchange(
+                joined,
+                fill(a.addr(), k, al, Carve::Raw),
+                exchanges_equal<Heap>(
+                    fill(a.addr(), n + m, al, Carve::Raw),
+                    fill(a.addr(), k, al, Carve::Raw),
+                    long,
+                ),
+            );
         let j: Bytes<a, k> = Bytes { al, power, from, claim };
-        let joined = Bytes::parts(snap!(j));
-        (k, j)
+        let shape = Bytes::parts(snap!(j));
+        j
     }
 
     // One cell is a run of one.

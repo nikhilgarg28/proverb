@@ -1,0 +1,62 @@
+//~ exit 42
+// A block is split, its first part is used as a cell while the rest stays
+// bytes, and the two parts go back to the allocator as one block
+// (`heap.bytes`).
+use foundation::logical::{sym, trans, Nat};
+use foundation::mem::{align_of, is_pow2, layout_align, layout_align_is_pow2, layout_size, size_of, Loc};
+use std::alloc::{Allocator, Raw, System};
+use std::heap::{init, take, Bytes, Heap};
+use std::perm::Abort;
+
+logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
+    rewrite x => y by e;
+    h
+}
+
+fn front(a: Loc, n: Nat, block: Raw<a, n>, size: usize, system: &mut System) -> u32
+    needs(
+        @(0 < size && size < n),
+        @(size === layout_size<u32>()),
+        @(layout_align<u32>() <= block.bytes.align()),
+        @(block.ticket.issuer() === System::id()),
+    )
+{
+    let Raw { ptr, at, bytes, ticket, paired } = block;
+    let from = Bytes::origin(snap!(bytes));
+    let (_b, _m, first, rest) = bytes.split_at(layout_size<u32>());
+    let front = snap!(first);
+    let back = snap!(rest);
+
+    let (g, spent) = first.into_grant<u32>();
+    let used = snap!(spent);
+    let p: Ptr<u32> = ptr.cast();
+    let cast: @(p.loc() === ptr.loc()) = _;
+    let there: @(p.loc() === a) = trans(cast, at);
+    let full = init(p, g, 42u32);
+    let (x, empty) = take(p, full);
+    let first = Bytes::from_grant(empty, spent);
+
+    // the two parts still name the allocator that gave the block
+    let kept: @(first.origin() === used.origin()) = _;
+    let same: @(used.origin() === front.origin()) = _;
+    let left: @(front.origin() === from) = _;
+    let right: @(back.origin() === from) = _;
+    let ours: @(first.origin() === back.origin()) = trans(kept, trans(same, trans(left, sym(right))));
+    let bytes: Bytes<a, n> = Bytes::join(first, rest);
+    system.free(Raw { ptr, at, bytes, ticket, paired: _ });
+    x
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut system = System {};
+    let size = size_of<u32>();
+    let align = align_of<u32>();
+    if size == 0 || size >= 64 {
+        return 3;
+    }
+    let ok = power(align, layout_align<u32>(), _, layout_align_is_pow2<u32>());
+    match system.alloc(64, align) {
+        Some((a, n, block, facts)) => front(a, n, block, size, &mut system),
+        None => 1,
+    }
+}

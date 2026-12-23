@@ -39,6 +39,11 @@ fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
 }
 
 #[test]
+fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
+    assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
+}
+
+#[test]
 fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
     let source = r#"
 use foundation::mem::Loc;
