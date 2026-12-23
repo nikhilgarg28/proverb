@@ -104,7 +104,11 @@ impl Iterator for Range<u8> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<u8>)
@@ -192,7 +196,11 @@ impl Iterator for Range<u16> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<u16>)
@@ -280,7 +288,11 @@ impl Iterator for Range<u32> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<u32>)
@@ -368,7 +380,11 @@ impl Iterator for Range<u64> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<u64>)
@@ -456,7 +472,11 @@ impl Iterator for Range<u128> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<u128>)
@@ -544,7 +564,11 @@ impl Iterator for Range<usize> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<usize>)
@@ -632,7 +656,11 @@ impl Iterator for Range<i8> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<i8>)
@@ -720,7 +748,11 @@ impl Iterator for Range<i16> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<i16>)
@@ -808,7 +840,11 @@ impl Iterator for Range<i32> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<i32>)
@@ -896,7 +932,11 @@ impl Iterator for Range<i64> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<i64>)
@@ -984,7 +1024,11 @@ impl Iterator for Range<i128> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<i128>)
@@ -1072,7 +1116,11 @@ impl Iterator for Range<isize> {
         w: @(unfold!(Self::within(o, b))),
         s: @(unfold!(Self::step(b, item, a))),
     ) -> @(unfold!(Self::within(o, a))) {
-        _
+        if decide!(b.start < b.end) {
+            _
+        } else {
+            _
+        }
     }
 
     fn next(&mut self) -> (item: Option<isize>)

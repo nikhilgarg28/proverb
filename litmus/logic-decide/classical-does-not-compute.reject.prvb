@@ -1,0 +1,9 @@
+//~ question: Has `classical!` no value that evaluation can find?
+//~ spec: logic.classical
+//~ rfc: 0113
+
+logic fn one() -> @(classical!(1 === 1) === true) {
+    prove!(classical!(1 === 1) === true) by compute //~ error[P0312]: `classical!` has no value to compute
+}
+
+fn main() {}

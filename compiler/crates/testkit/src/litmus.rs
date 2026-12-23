@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::checked::{Rejection, verify};
 use proverb_elab::diagnostics;
+use proverb_resolve::organization::standard_configuration;
 use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+use proverb_syntax::configuration::select;
 use proverb_syntax::{Diagnostic, render_text};
 
 /// Each coded mark: its code and the line of the program it is about.
@@ -155,7 +157,13 @@ fn collect(text: &str, front_only: bool, erase: bool) -> Report {
     let target = proverb_target::Target::host();
     let prefix = proverb_sysroot::prefix(target);
     let sources = PackageSource::from_example(text);
-    let parsed = parse_all(&sources, 1);
+    // attributes are read before names, as `proverb check` does
+    let configuration = standard_configuration(false);
+    let parsed = parse_all(&sources, 1)
+        .into_iter()
+        .zip(sources.iter().flat_map(|p| &p.files))
+        .map(|(parsed, (_, text))| select(parsed, text, &configuration))
+        .collect();
     let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
     let error = |file: usize, d: &Diagnostic| {
         let f = &resolved.world.files[file];
