@@ -739,13 +739,12 @@ structure Hold (Tm LT : Type) where
   held : List (RPlace Tm × Mode)
   kind : HoldKind Tm LT := .path
   entered : Bool := false
-  /-- The place pinned by `enter`, until `exit` moves it: held by `&`
-  meanwhile (`core.check.enter.pinned`). -/
-  pinned : Option (RPlace Tm) := none
   /-- The hold's own place while a scope is entered through it by `&mut`:
   held by `&mut` until `exit`, so nothing reads or writes it past what the
   scope lent (`core.check.enter.exclusive`). -/
   own : Option (RPlace Tm) := none
+  /-- The implementation's `exit` at the key `enter` returned: the only
+  function that ends this entry (`core.check.enter.pinned`). -/
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -822,12 +821,10 @@ def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) 
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
-/-- Every place a hold in force keeps held, with its mode; a pinned place
-is held by `&` (`core.check.enter.pinned`), and an exclusive scope's own
-place by `&mut` (`core.check.enter.exclusive`). -/
+/-- Every place a hold in force keeps held, with its mode; an exclusive
+scope's own place is held by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
-  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList ++
-    (h.own.map fun p => (p, Mode.mut)).toList
+  S.holds.flatMap fun h => h.held ++ (h.own.map fun p => (p, Mode.mut)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.
