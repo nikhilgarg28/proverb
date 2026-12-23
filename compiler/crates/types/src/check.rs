@@ -1721,6 +1721,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !contains(self, t) {
             return t;
         }
+        // Resolve the inputs before selecting an implementation. For example,
+        // ModelOf<P::Out> uses the slice model when P::Out reduces to [T].
+        let t = match self.kind(t) {
+            Kind::Associated(id, member, l)
+                if (0..self.tys.len(l)).any(|i| contains(self, self.tys.at(l, i))) =>
+            {
+                let args: Vec<Ty> = (0..self.tys.len(l)).map(|i| self.tys.at(l, i)).collect();
+                let args: Vec<Ty> = args
+                    .into_iter()
+                    .map(|a| self.projections_resolved(a))
+                    .collect();
+                let l = self.tys.mk_list(&args);
+                self.tys.mk(Kind::Associated(id, member, l))
+            }
+            _ => t,
+        };
         let t = self.zonk(t);
         if let Some(result) = self.normalizations.get(&t) {
             return *result;

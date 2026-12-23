@@ -2207,3 +2207,32 @@ logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
     assert!(diagnostics.contains("fn wrong"), "{diagnostics}");
 }
+
+#[test]
+fn a_projected_slice_uses_its_own_model_in_an_associated_call() {
+    for (input, errors) in [("ModelOf<[T]>", 0), ("ModelOf<T>", 1)] {
+        let source = r#"
+use std::logical::ModelOf;
+trait Part<T: ?Discard> {
+    type Out: ?Discard;
+    logic fn shows(v: ModelOf<Self::Out>) -> Prop;
+}
+struct Span {}
+impl<T: ?Discard> Part<[T]> for Span {
+    type Out = [T];
+    logic fn shows(v: ModelOf<[T]>) -> Prop { v === v }
+}
+logic fn observe<T: ?Discard>(v: INPUT) -> Prop {
+    <Span as Part<[T]>>::shows(v)
+}
+"#
+        .replace("INPUT", input);
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{input}: {diagnostics}");
+        if errors != 0 {
+            assert!(diagnostics.contains("P0200"), "{diagnostics}");
+        }
+    }
+}
