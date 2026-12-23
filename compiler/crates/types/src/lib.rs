@@ -845,7 +845,10 @@ fn run(
             };
             let content = batch.as_ref().map_or_else(
                 || revisions.content(resolved, signature.file, decl),
-                |r| r.content,
+                |r| match r {
+                    replay::Prefetched::Restart(e) => e.content,
+                    replay::Prefetched::History(r) => r.content,
+                },
             );
             text = Some(content);
             // the key of the stages still keyed by numbering
@@ -904,8 +907,16 @@ fn run(
                     Some((body, BodyKeys::Resident(entry.clone(), true)))
                 })
                 .or_else(|| {
+                    // A restart page has already validated this read set.
+                    // Decode once in the worker. An unusable wire goes
+                    // through the historical directory, just like a miss.
+                    if let Some(replay::Prefetched::Restart(entry)) = &batch
+                        && let Some(body) = decode(&entry.wire)
+                    {
+                        return Some((body, BodyKeys::Resident(entry.clone(), false)));
+                    }
                     let mut first = None;
-                    if let Some(row) = batch.take() {
+                    if let Some(replay::Prefetched::History(row)) = batch.take() {
                         lists = row.lists;
                         first = row.first;
                     } else {
@@ -1211,46 +1222,63 @@ fn run(
     }
     // Only a cold traversal batches. Keep the sparse dispatcher and live
     // replay free of group allocation or speculative dependency lookups.
-    const WIDTH: usize = 32;
+    const WIDTH: usize = 128;
     let batches = incremental.and_then(|(cache, revisions)| {
         if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
             return None;
         }
-        let reader = cache.body_reader()?;
+        cache.body_reader()?;
         let groups = jobs
             .chunks(WIDTH)
             .map(|_| std::sync::OnceLock::new())
             .collect::<Vec<_>>();
-        Some((reader, revisions, current.as_ref()?, groups))
+        Some((cache, revisions, current.as_ref()?, groups))
     });
     let work = |index: usize| {
         let row = batches
             .as_ref()
-            .and_then(|(reader, revisions, current, groups)| {
-                if !matches!(jobs[index], Job::Function(_)) {
+            .and_then(|(cache, revisions, current, groups)| {
+                let Job::Function(i) = jobs[index] else {
                     return None;
-                }
+                };
+                let member = |i: usize| {
+                    let f = &sigs.fns[i];
+                    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                    decl.child(proverb_syntax::Kind::Block)?;
+                    Some((
+                        revisions.identities.file(f.file),
+                        revisions.identities.of(f.file, f.node)?,
+                    ))
+                };
+                let content = |i: usize| {
+                    let f = &sigs.fns[i];
+                    revisions.content(
+                        resolved,
+                        f.file,
+                        resolved.world.file(f.file).parsed.tree.node(f.node),
+                    )
+                };
                 let group = groups[index / WIDTH].get_or_init(|| {
                     let start = index / WIDTH * WIDTH;
-                    let keys = jobs[start..jobs.len().min(start + WIDTH)]
+                    let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+                    let members = jobs
                         .iter()
-                        .map(|job| {
-                            let Job::Function(i) = *job else {
-                                return None;
-                            };
-                            let f = &sigs.fns[i];
-                            let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-                            decl.child(proverb_syntax::Kind::Block)?;
-                            Some((
-                                revisions.identities.file(f.file),
-                                revisions.identities.of(f.file, f.node)?,
-                                revisions.content(resolved, f.file, decl),
-                            ))
+                        .map(|job| match *job {
+                            Job::Function(i) => member(i),
+                            _ => None,
                         })
                         .collect::<Vec<_>>();
-                    replay::prefetch(*reader, current, &keys).map(std::sync::Mutex::new)
+                    replay::page::Page::open(*cache, current, &members, |at| {
+                        let Job::Function(i) = jobs[at] else {
+                            unreachable!()
+                        };
+                        content(i)
+                    })
                 });
-                group.as_ref()?.lock().unwrap()[index % WIDTH].take()
+                group.take(index % WIDTH, current, || {
+                    let (a, s) = member(i)?;
+                    Some((a, s, content(i)))
+                })
             });
         compute(index, true, row)
     };
@@ -1381,6 +1409,22 @@ fn run(
             },
         )
         .unwrap();
+    if let (Some((cache, _, _, groups)), Some(memo)) = (batches, resident.as_mut()) {
+        for (group, jobs) in groups.into_iter().zip(jobs.chunks(WIDTH)) {
+            let Some(page) = group.into_inner() else {
+                continue;
+            };
+            memo.restart_pages += 1;
+            memo.restart_matches += page.matches();
+            memo.restart_writes += page.publish(
+                cache,
+                jobs.iter().map(|job| match *job {
+                    Job::Function(i) => memo.entries[i].as_deref(),
+                    _ => None,
+                }),
+            );
+        }
+    }
     exposures.check(resolved, &sigs, &mut files);
     for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
         files[file.0 as usize].diags.push(d);

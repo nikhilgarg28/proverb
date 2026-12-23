@@ -1028,10 +1028,13 @@ records. Compare measurements on an idle machine with alternating baseline
 and candidate requests. CI gates deterministic work counts. The log tracks
 wall time separately, including costs outside instrumented stages.
 
-For a fresh-process method edit with 100 functions the suite checks
-that Gravel groups reads and still hits typed artifacts. The driver
-batches up to 32 jobs at a time. Directory rows precede the first
-resolvable body per declaration. Historical alternatives use point reads.
+For fresh-process method edits at 100 and 1,024 functions, the suite
+requires Gravel to restore the production target's unchanged typed bodies
+from revision pages and leave the base untouched. Allow one read per
+128-job page and 24 other reads including the changed declaration's
+historical lookup, signatures and native artifacts. Missing pages batch historical reads. A stale row on a present page
+uses a point lookup without prefetching its neighbors. The sibling test target and
+warm body edits must perform no page traversal.
 A warm unchanged request must avoid these batches. Jitter must reuse its
 template without object or plan lookups on unchanged requests and must
 replace the revision-specific runner when the method or leaf changes.
@@ -1046,3 +1049,12 @@ promotion and store lifetimes with the same LLVM library path as above.
 (cd jitter && cargo test --release --locked --lib -p jitter)
 (cd jitter && cargo test --release --locked -p jitter-store --features gravel)
 ```
+
+
+### Fresh process CPU control
+
+On Unix, `session.py --fresh` records `process_cpu_ms` using the change in
+child CPU time from process launch through exit. It includes waited
+descendants and shutdown. Clock ticks limit its precision. Use paired
+samples to distinguish CPU work from scheduling noise. Client latency
+still measures wall time through the first result.
