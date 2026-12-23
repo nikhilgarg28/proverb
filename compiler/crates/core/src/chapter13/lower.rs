@@ -747,6 +747,9 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 // ---------------------------------------------------------------------------
 // Models of snapshots
 
+/// The fields of a record's shape, by name.
+type Fields = Vec<(Sym, Shape)>;
+
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
@@ -834,7 +837,7 @@ impl Lo<'_> {
     }
 
     /// The fields of `r` where it is the type of a tuple's models.
-    fn tuple_model(&self, r: Tm) -> Option<(Shape, Sym, Vec<(Sym, Shape)>)> {
+    fn tuple_model(&self, r: Tm) -> Option<(Shape, Sym, Fields)> {
         let View::ShapeTy { s } = self.st.tm_view(r) else {
             return None;
         };
