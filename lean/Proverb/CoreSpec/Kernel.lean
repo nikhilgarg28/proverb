@@ -677,8 +677,8 @@ def signedFits (w : Nat) (r : KTm) : KTm :=
   andProp (apps (c "Int.le") [intLit (-(2 ^ (w - 1) : Int)), r])
     (apps (c "Int.lt") [r, intLit (2 ^ (w - 1))])
 
-/-- The logical variable for the layout key of the type variable `a`
-(`Kernel.layoutKey`): what a proof about `size_of<a>()` names, since two
+/-- The logical variable for the layout of the type variable `a`
+(`Kernel.layoutTerm`): what a proof about `size_of<a>()` names, since two
 types with one snapshot type can differ in size (`mach.value`). -/
 def layoutName (a : String) : String := a ++ "::layout"
 
@@ -777,7 +777,7 @@ def primValue (i : Intrinsic) (types : List String) (ins : List (String × CTy K
     snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
   -- `size_of<T>()` and `align_of<T>()` at pointer width `W`: the size and
-  -- alignment at `T`'s layout key and the target's `isize::MAX`, which fit
+  -- alignment of `T`'s layout at the target's `isize::MAX`, which fit
   -- `usize` by `Layout.fits` (`mach.value`, layout-bound-by-target)
   | .mem op, [], .int w false true => do
     if !(op == .sizeOf || op == .alignOf) || w == 0 then none
@@ -1433,7 +1433,7 @@ end
 
 /-- A bound with its type parameters replaced by `types`, and the logical
 variables of each replaced parameter (its snapshot type, model type, model
-function and layout key, `Kernel.typeVarContext`) replaced by `σ`'s terms
+function and layout, `Kernel.typeVarContext`) replaced by `σ`'s terms
 in its arguments, indices and bindings: a binding's logical type may name
 them, as a receiver's snapshot type does (`core.ty.assoc`). -/
 def Bound.substAt (b : Bound) (types : List (String × Ty)) (σ : List (String × KTm)) : Bound :=
@@ -1738,6 +1738,13 @@ def listMap (E M f l : KTm) : KTm :=
 
 def fuel : Nat := 64
 
+/-- The target's largest size of a value, `isize::MAX`. -/
+def Program.maxSize (P : Program) : Nat := 2 ^ (P.usize - 1) - 1
+
+/-- The type of a layout at a target whose largest size of a value is
+`maxSize`. -/
+def layoutType (maxSize : Nat) : KTm := .app (c "Layout") (.nat maxSize)
+
 /-- Snapshot shapes erase a nested argument's own model function. In
 that case build the structural conversion while the types are available.
 All resulting terms still go through the ordinary kernel checker. -/
@@ -1931,51 +1938,99 @@ partial def typeTermsWith (P : Program) (vars : String → Ty → List (String �
       | _, _ => []
 
 
-/-- The layout key of a runtime type (`mach.value`): what `Layout.of` is
-at. Types of different run-time layout have different keys, whatever their
-snapshot types: a union and an enum of the same variants, or `Snap<u32>`
-and `u32`. A key is a `TypeId`, the type's constructor at its parts' keys
-(`TypeKey`), but total, and it leaves out what no layout depends on:
+/-- A Phantom type (`types.class.phantom`): `()`, a
+logical type or a proof, `!`, a tuple or array of Phantom types, a type
+parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
+fields or payloads, at its arguments, are Phantom (an enum with at most one
+variant, and no union). Its values have no runtime representation
+(`erase.phantom`). `fuel` only bounds a malformed program, as in
+`isPlainF`. -/
+partial def isPhantomF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t =>
+    match normTy P t with
+    | .never | .logical _ => true
+    | .tuple ts .. => ts.all (isPhantomF P n)
+    | .array e _ => isPhantomF P n e
+    | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
+    | .named nm args _ =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && d.fields.all fun f => isPhantomF P n (f.2.subst σ id id)
+      | none, some d =>
+        let σ := (d.typeParams.map (·.name)).zip args
+        d.phantom && !d.union && d.variants.length ≤ 1 &&
+          d.variants.all fun v => v.2.all fun u => isPhantomF P n (u.subst σ id id)
+      | none, none => false
+    | _ => false
 
-- a logical index;
-- which logical type a logical part has, since none takes any bytes;
-- a function pointer's signature;
-- that an integer is `usize` or `isize`, where the target's width is known.
+/-- The layout of a runtime type (`mach.value`), computed by the
+prelude's `Layout` definitions from the layouts of its parts, by the rule
+the backends place values with (`Proverb.CoreSpec.Layout`). It is the
+type's own, not its snapshot type's: a union and an enum of the same
+variants differ, as do `Snap<u32>` and `u32`.
 
-A type parameter's key is its own variable, as is an associated type's of
-one. -/
-partial def layoutKey (P : Program) (T : Ty) : KTm :=
-  let atom := ktmKeys.atom
-  let spine := TypeKey.spine ktmKeys
-  let path := TypeKey.path ktmKeys
-  let flag (b : Bool) := atom (if b then 1 else 0)
-  let rec go : Ty → KTm
-    -- a binder of a trait value type around it, by its position
-    | .param a => if (anyBinderDepth? a).isSome then spine 15 [path a] else .var (layoutName a)
+A type parameter's layout is its own variable, as is an associated type's
+of one, so a type's layout with its type parameters replaced is the
+layout of the type with them replaced. A pointer's asks nothing of its
+target, so a type that holds itself through a pointer has one. A trait
+value is its payload and the member tables of its bounds: its size is not
+computed, but two with the same bounds and one payload layout agree. -/
+partial def layoutTerm (P : Program) (T : Ty) : KTm :=
+  let max : KTm := .nat P.maxSize
+  let zero : KTm := .app (c "Layout.zero") max
+  let scalar (k : Nat) : KTm := apps (c "Layout.scalar") [max, .nat k]
+  let word := Nat.log2 (P.usize / 8)
+  let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
+  -- a struct's fields in order; a logical one takes no bytes
+  let struct (ts : List KTm) : KTm :=
+    whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) (c "Layout.none"))
+  let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical _)
+  let rec go (depth : Nat) (T : Ty) : KTm :=
+    let T := normTy P T
+    if depth == 0 then .unrepresented "the layout of a type this deep" else
+    let all (ts : List Ty) := (runtime ts).map (go (depth - 1))
+    match T with
+    | .param a =>
+      if (anyBinderDepth? a).isSome then .unrepresented "the layout of a hidden type"
+      else .var (layoutName a)
     | .assoc I N (.param a :: args) _ => .var (layoutName (assocName a (boundKey P a I args) N))
-    | .named n ts _ => spine 1 (path n :: ts.map go)
-    | .int w s z => spine 2 [atom w, flag s, flag (z && w == 0)]
-    | .bool => spine 3 []
-    | .char => spine 4 []
-    | .float w => spine 5 [atom w]
-    | .str => spine 6 []
-    | .never => spine 7 []
-    | .ptr t => spine 8 [go t]
-    | .array t n => spine 9 [go t, .app (c "TypeId.Atom") (lenTm n)]
-    | .slice t => spine 10 [go t]
-    | .tuple ts _ => spine 11 (ts.map go)
-    | .fnPtr .. | .externFn .. => spine 12 []
-    | .logical _ => spine 13 []
-    | .any bs _ body => spine 14 (go body :: bs.map fun (bounds, _) =>
-        spine 16 (bounds.map fun (I, args) => spine 17 (path I :: args.map go)))
     | .assoc .. => .unrepresented "the layout of this type"
-  go (normTy P T)
+    | .int w _ _ => scalar (Nat.log2 ((if w == 0 then P.usize else w) / 8))
+    | .float w => scalar (Nat.log2 (w / 8))
+    | .bool => scalar 0
+    | .char => scalar 2
+    | .ptr _ | .fnPtr .. | .externFn .. => scalar word
+    | .slice _ | .str => struct [scalar word, scalar word]
+    | .never | .logical _ => zero
+    | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
+    | .tuple ts _ => struct (all ts)
+    | .named n args _ =>
+      let σ (ps : List TyParam) := (ps.map (·.name)).zip args
+      match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+      | some d, _ => struct (all (d.fields.map fun f => f.2.subst (σ d.typeParams) id id))
+      | none, some d =>
+        -- a Phantom enum has no tag (`erase.phantom`)
+        if isPhantomF P 64 T then zero else
+        let variants := d.variants.map fun v => struct (all (v.2.map fun t => t.subst (σ d.typeParams) id id))
+        let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) (c "Layout.none")
+        if d.union then whole parts else apps (c "Layout.tagged") [max, parts]
+      | none, none => .unrepresented "the layout of this type"
+    | .any bs _ body =>
+      if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then
+        .unrepresented "the layout of this trait value"
+      else
+        let key := TypeKey.spine ktmKeys 0 (bs.map fun (bounds, _) =>
+          TypeKey.spine ktmKeys 1 (bounds.map fun (I, _) => TypeKey.path ktmKeys I))
+        apps (c "Layout.package") [max, key, go (depth - 1) body]
+  go fuel T
 
-/-- The snapshot types, by `image`, and layout keys: what a declaration's
+/-- The snapshot types, by `image`, and layouts: what a declaration's
 field and payload types need for their shapes. -/
 partial def typeTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) : List (String × KTm) :=
-  typeTermsWith P (fun v T => [(v, image T), (layoutName v, layoutKey P T)]) types params
+  typeTermsWith P (fun v T => [(v, image T), (layoutName v, layoutTerm P T)]) types params
 
 /-- The fields of a struct at type arguments and indices; none where the
 number of indices or type arguments differs, or a bound is unmet. -/
@@ -2249,20 +2304,20 @@ def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel
 def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
 /-- A type variable's snapshot type, model type and model function, each a
-type in `Type` but the function, and its layout key. -/
-def typeVarContext (v : String) : List (String × KTy) :=
+type in `Type` but the function, and its layout. -/
+def typeVarContext (maxSize : Nat) (v : String) : List (String × KTy) :=
   [(v, .ty (.sort 1)), (modelName v, .ty (.sort 1)),
-   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))), (layoutName v, .ty (c "TypeId"))]
+   (modelFnName v, .ty (.pi (.var v) (.var (modelName v)))), (layoutName v, .ty (layoutType maxSize))]
 
 /-- What a type variable `v` instantiated at `T` replaces: its snapshot
-type, model type, model function and layout key. -/
+type, model type, model function and layout. -/
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
   [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T),
-   (layoutName v, layoutKey P T)]
+   (layoutName v, layoutTerm P T)]
 
 /-- Type arguments as terms for every logical variable of the type
-parameters `params`: snapshot types, model types, model functions, layout
-keys and dictionaries. -/
+parameters `params`: snapshot types, model types, model functions,
+layouts and dictionaries. -/
 def typeModelTerms (P : Program) (image : Ty → KTm) (types : List (String × Ty))
     (params : List TyParam) : List (String × KTm) :=
   typeTermsWith P (typeVarTerms P image) types params
@@ -2311,7 +2366,7 @@ bound binds it (`N = U`), `U`'s model type. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     let slots := boundSlots P a
-    typeVarContext a.name ++ (slotOrder P slots).flatMap fun (key, b) =>
+    typeVarContext P.maxSize a.name ++ (slotOrder P slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name key)
@@ -2325,7 +2380,7 @@ def scopeContext (P : Program) : List (String × KTy) :=
             | some (k, _) => k
             | none => S.trait
           KTm.var (dictName a.name slot)
-        assocs.flatMap typeVarContext ++
+        assocs.flatMap (typeVarContext P.maxSize) ++
           [(dictName a.name key,
             .ty (t.dictTy (.var (modelName a.name)) (b.args.map (modelImage P)) models dicts))]
       | none => []
@@ -3119,33 +3174,7 @@ functions, and the erased functions with bodies. -/
 def Program.sigs (P : Program) : List (String × FnSig KTm KTy) :=
   P.fns ++ P.erasedFns.map fun e => (e.1, e.2.1)
 
-/-- A Phantom type (`types.class.phantom`): `()`, a
-logical type or a proof, `!`, a tuple or array of Phantom types, a type
-parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
-fields or payloads, at its arguments, are Phantom (an enum with at most one
-variant, and no union). Its values have no runtime representation
-(`erase.phantom`). `fuel` only bounds a malformed program, as in
-`isPlainF`. -/
-def isPhantomF (P : Program) : Nat → Ty → Bool
-  | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
-    | .never | .logical _ => true
-    | .tuple ts .. => ts.all (isPhantomF P n)
-    | .array e _ => isPhantomF P n e
-    | .param x => (P.scope.find? (·.name == x)).any (·.phantom)
-    | .named nm args _ =>
-      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
-      | some d, _ =>
-        let σ := (d.typeParams.map (·.name)).zip args
-        d.phantom && d.fields.all fun f => isPhantomF P n (f.2.subst σ id id)
-      | none, some d =>
-        let σ := (d.typeParams.map (·.name)).zip args
-        d.phantom && !d.union && d.variants.length ≤ 1 &&
-          d.variants.all fun v => v.2.all fun u => isPhantomF P n (u.subst σ id id)
-      | none, none => false
-    | _ => false
-
+/-- A Phantom type (`isPhantomF`). -/
 def isPhantom (P : Program) (t : Ty) : Bool := isPhantomF P 64 t
 
 /-- The module path `m` is `p` or a descendant of it: `p` followed by

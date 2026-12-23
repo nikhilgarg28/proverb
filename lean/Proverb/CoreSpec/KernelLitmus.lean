@@ -705,7 +705,7 @@ def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
 over `T`'s four logical variables and a snapshot that reads its field `v`
 by `T::model_of` (`types.logical.model.replace`). -/
 def wrapModelDef : ProofKernel.Definition :=
-  let L := typeVarContext "T"
+  let L := typeVarContext (2 ^ 63 - 1) "T"
   let (names, types) := telescope [] L
   let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.var "T"))])
   let value := lower [] L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
@@ -721,11 +721,11 @@ def wrapModelBoundDef : ProofKernel.Definition :=
   let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 3))])
   let telescope (body : KTm) (last : KTm → KTm → KTm) :=
     KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1))
-      (.lam (c "TypeId") (last (.shapeTy shape) body))))
+      (.lam (.app (c "Layout") (.nat (2 ^ 63 - 1))) (last (.shapeTy shape) body))))
   let value := lower [] [] [] [] (telescope (.app (.bound 2) (.field (.bound 0) "v")) .lam)
   let type := lower [] [] [] []
     (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1))
-      (.pi (c "TypeId") (.pi (.shapeTy shape) (.bound 3))))))
+      (.pi (.app (c "Layout") (.nat (2 ^ 63 - 1))) (.pi (.shapeTy shape) (.bound 3))))))
   match value, type with
   | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
@@ -2935,36 +2935,34 @@ def listCases : List TraitCase :=
 
 /-! ## Layout (RFC 0082 `mach.value`, D167) -/
 
-/-- `fn main() -> bool gives(@(fact)) { true # proof }` about the layout of
-`u64` at a 64-bit target (`max = 2^63 - 1`): the
-alignment is a power of two and divides the size by unfolding
-`Layout.align` and `Layout.size`, and both fit the target by
-`Layout.fits`; nothing else is known, as `Layout.of` is opaque. -/
+/-- `fn main<T>() -> bool gives(@(fact)) { true # proof }` about the layout
+of `T` at a 64-bit target (`max = 2^63 - 1`): the alignment is a power of
+two and divides the size by unfolding `Layout.align` and `Layout.size`, and
+both fit the target by `Layout.fits`; nothing else is known. A concrete
+type's are computed (`sizeCases`). -/
 def layoutCases : List TraitCase :=
-  let A := TypeKey.spine ktmKeys 2 [ktmKeys.atom 64, ktmKeys.atom 0, ktmKeys.atom 0]
   let max : KTm := .nat (2 ^ 63 - 1)
-  -- `fun k => Σ' m, m * 2^k <= max ∧ 2^k <= max + 1`
-  let fitsAt (k m : KTm) : KTm :=
-    apps (c "And") [natLe (apps (c "Nat.mul") [m, .app (c "pow2") k]) max,
-      natLe (.app (c "pow2") k) (.app (c "Nat.succ") max)]
-  let inner : KTm := .lam (c "Nat") (apps (c "PSigma" [1, 0])
-    [c "Nat", .lam (c "Nat") (fitsAt (.bound 1) (.bound 0))])
-  let parts := apps (c "Layout.of") [max, A]
-  let k := apps (c "PSigma.fst" [1, 1]) [c "Nat", inner, parts]
+  let A : KTm := .var (layoutName "T")
   let eqN (a b : KTm) := apps (c "Eq" [1]) [c "Nat", a, b]
   let case (name : String) (fact proof : KTm) (expect : String) : TraitCase :=
-    { name, sig := { params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
+    { name, sig := { typeParams := [{ name := "T" }], params := [], ret := .owned .bool, gives := [("pf", .ty fact)] }
       body := .ret (.const (.bool true)) [.term proof], expect }
   let align := apps (c "Layout.align") [max, A]
   let size := apps (c "Layout.size") [max, A]
   let fits := apps (c "Layout.fits") [max, A]
   let sizeFits := natLe size max
   let alignFits := natLe align (.app (c "Nat.succ") max)
-  [case "the alignment is a power of two" (eqN align (.app (c "pow2") k)) (refl (c "Nat") align) "ok",
+  -- one byte more than the largest value
+  let over := apps (c "Layout.make") [max, .nat 0, .nat (2 ^ 63)]
+  [case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
    case "the size fits the target" sizeFits (apps (c "And.left") [sizeFits, alignFits, fits]) "ok",
    case "the alignment fits the target" alignFits (apps (c "And.right") [sizeFits, alignFits, fits]) "ok",
-   case "the layout's body is not seen" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
-   case "the alignment's value is not seen" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join"]
+   case "a type parameter's size is not known" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
+   case "a type parameter's alignment is not known" (eqN align (.nat 1)) (refl (c "Nat") align) "core.check.join",
+   case "a trait value's size is not seen"
+     (eqN (apps (c "Layout.size") [max, apps (c "Layout.package") [max, ktmKeys.atom 0, A]]) (.nat 0))
+     (refl (c "Nat") (.nat 0)) "core.check.join",
+   case "no layout is over the largest size" (eqN (apps (c "Layout.size") [max, over]) (.nat 0)) (refl (c "Nat") (.nat 0)) "ok"]
 
 /-- Admission order (`core.syntax.decls`): an inductive type whose
 constructor names a definition is admitted after it, and a definition
@@ -3181,8 +3179,7 @@ def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
 
 /-- `fn main() -> bool { let a = size_of<A>(); let b = size_of<B>();
 equal(a, b) # refl }`, where `equal` needs `@(a === b)`: accepted where the
-two layouts are the same by definition, that is where their keys are
-(`Kernel.layoutKey`, `mach.value`). -/
+two sizes compute to one (`Kernel.layoutTerm`, `mach.value`). -/
 def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyParam := []) : TraitCase :=
   let usize : Ty := .int 64 false true
   let sizeOf : Sig :=
@@ -3193,7 +3190,13 @@ def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyP
       needs := [{ name := "h", ty := .ty (eq (intTy 64 false) (v "x") (v "y")) }] }
   let size (x : String) (T : Ty) (rest : S) : S :=
     .var x usize (.assign (loc x) (.call { callee := .fn "size_of", types := [T] } [] [] [] []) rest)
-  { name, expect, structs := [wrapDecl], enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
+  let padded : StructDecl :=
+    { name := "Padded", fields := [("a", .int 8 false false), ("b", .int 32 false false), ("c", .int 8 false false)] }
+  -- `struct Link { v: u64, next: Ptr<Link> }`
+  let link : StructDecl :=
+    { name := "Link", fields := [("v", .int 64 false false), ("next", .ptr (.named "Link" [] []))] }
+  { name, expect, structs := [wrapDecl, padded, link]
+    enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
     fns := [("pair_get", pairGetSig), ("size_of", sizeOf), ("equal", equal)]
     bodies := [("pair_get", pairGetBody), ("equal", retBool true)]
     sig := { typeParams, params := [], ret := .owned .bool }
@@ -3202,24 +3205,40 @@ def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyP
         [.val (.copy (loc "a")), .val (.copy (loc "b"))] [.term (refl (intTy 64 false) (v "%0"))] [] [])
         (.ret (.copy (loc "r")) [])) }
 
-/-- Two types have provably equal sizes only where every program gives them
-one layout: a snapshot type in common is not enough. -/
+/-- A concrete type's size is computed, so two types have provably equal
+sizes where they are equal, whatever their snapshot types. -/
 def sizeCases : List TraitCase :=
-  let u32 : Ty := .int 32 false false
+  let int (w : Nat) (s : Bool := false) (z : Bool := false) : Ty := .int w s z
+  let (u8, u32, u64) := (int 8, int 32, int 64)
+  let bytes (n : Nat) : Ty := .array u8 (.lit n)
   let snap (T : Ty) : Ty := .logical (.ty (match T with | .int w s _ => intTy w s | _ => boolTy))
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] []
+  let padded : Ty := .named "Padded" [] []
   let T : Ty := .param "T"
   let params : List TyParam := [{ name := "T" }, { name := "U" }]
   let rejected := "core.check.call"
-  [sizeCase "a type has one size" u32 u32 "ok",
-   sizeCase "usize has the size of the integer of the target's width" (.int 64 false true) (.int 64 false false) "ok",
-   sizeCase "a struct of usize has the size of one of that integer" (wrapOf (.int 64 false true)) (wrapOf (.int 64 false false)) "ok",
+  [sizeCase "usize has the size of the integer of the target's width" (int 64 false true) u64 "ok",
+   sizeCase "integers of one width have one size" u32 (int 32 true) "ok",
+   sizeCase "a float has the size of the integer of its width" (.float 32) u32 "ok",
+   sizeCase "integers of two widths have not one size" u32 u64 rejected,
+   sizeCase "four bytes have the size of one integer" (bytes 4) u32 "ok",
+   sizeCase "three bytes have not the size of one integer" (bytes 3) u32 rejected,
+   sizeCase "a pointer has the size of usize" (.ptr T) (int 64 false true) "ok" params,
+   sizeCase "a struct is laid out with padding" padded (bytes 12) "ok",
+   sizeCase "a struct is not the sum of its fields" padded (bytes 6) rejected,
+   sizeCase "a struct holding itself through a pointer has a size" (.named "Link" [] []) (bytes 16) "ok",
+   sizeCase "a generic struct at a known type has a size" (wrapOf u32) u32 "ok",
+   sizeCase "a tuple is laid out as a struct" (.tuple [u8, u32]) (bytes 8) "ok",
+   sizeCase "a union has the size of its largest variant" (slot u32) u32 "ok",
+   sizeCase "an enum has its tag's bytes too" (tagged u32) (bytes 8) "ok",
+   sizeCase "an enum's payload is at its own alignment" (tagged u64) (bytes 16) "ok",
+   sizeCase "a union has not the size of an enum with its variants" (slot u32) (tagged u32) rejected,
+   sizeCase "logical parts have no size" (snap u32) (bytes 0) "ok",
+   sizeCase "a snapshot has not the size of its value" (snap u32) u32 rejected,
+   sizeCase "a tuple with a snapshot has the size of its other part" (.tuple [u32, snap u32]) u32 "ok",
+   sizeCase "a struct at a snapshot has not the size of one at its value" (wrapOf (snap u32)) (wrapOf u32) rejected,
    sizeCase "a type parameter has one size" T T "ok" params,
    sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
-   sizeCase "two logical parts have one size" (snap u32) (snap .bool) "ok",
-   sizeCase "a snapshot has not the size of its value" (snap u32) u32 rejected,
-   sizeCase "a tuple with a snapshot has not the size of one with its value" (.tuple [u32, snap u32]) (.tuple [u32, u32]) rejected,
-   sizeCase "a struct at a snapshot has not the size of one at its value" (wrapOf (snap u32)) (wrapOf u32) rejected,
-   sizeCase "a union has not the size of an enum with its variants" (slot u32) (.named "Tagged" [u32] []) rejected,
    sizeCase "two type parameters have not one size" T (.param "U") rejected params]
 
 def unionCases : List TraitCase :=
