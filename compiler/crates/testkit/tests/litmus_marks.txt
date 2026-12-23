@@ -453,6 +453,8 @@ logic-kept/kept-assignments-current-values-variant-4.reject.prvb:4 P0312: report
 logic-kept/kept-assignments-current-values-variant-5.reject.prvb:4 P0200: reported
 logic-kept/kept-assignments-current-values-variant-6.reject.prvb:4 P0200: reported
 logic-kept/kept-fact-not-reassigned.reject.prvb:10 P0313: wrong: reports P0312
+logic-kept/kept-in-match-arms.reject.prvb:11 P0200: reported
+logic-kept/kept-in-range-loop.reject.prvb:7 P0312: reported
 logic-kept/kept-update-reestablish.reject.prvb:4 P0312: reported
 logic-kept/named-kept-joins-variant-2.reject.prvb:4 P0200: reported
 logic-kept/named-kept-joins-variant-3.reject.prvb:4 P0312: reported
