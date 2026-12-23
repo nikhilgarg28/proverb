@@ -3964,7 +3964,7 @@ impl Types<'_> {
     /// components, each part's own shape; any other type a scalar of its
     /// snapshot type. `active`: the declarations being shaped, as a
     /// recursive one has no shape here.
-    fn snapshot_shape(
+    pub(super) fn snapshot_shape(
         &self,
         node: t::NodeId,
         ty: t::TyId,

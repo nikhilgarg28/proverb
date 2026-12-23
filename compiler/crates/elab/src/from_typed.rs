@@ -112,7 +112,7 @@ impl LogicSignature {
 
 /// The two sets of result binders are a single dependency. Moving a
 /// fact between them invalidates callers even if the total stays fixed.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GiveCounts {
     immediate: usize,
     release: usize,
@@ -124,6 +124,19 @@ pub struct GiveCounts {
     /// (`gen.trait.contract.restate`).
     #[serde(default)]
     open: u64,
+    /// What the place an accessor yields wraps, where it states so.
+    #[serde(default)]
+    wraps: Option<Wraps>,
+}
+
+/// An accessor's entry `@(view.f === p)`: the field `f` of the place it
+/// yields is its parameter `p`, as `lend` states of its view (`life.lend`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Wraps {
+    /// The entry among the immediate ones.
+    entry: usize,
+    field: String,
+    param: usize,
 }
 
 /// What elaborating one declaration may know of the others: built once
@@ -762,6 +775,7 @@ impl Env {
                                 release,
                                 results: f.logical_results.len(),
                                 open: 0,
+                                wraps: wraps(d, f),
                             },
                         );
                     }
@@ -959,7 +973,7 @@ impl Env {
                     let Some(path) = members.get(m) else { continue };
                     if let Some(&(md, f)) = inputs.contracts.get(path.as_str()) {
                         let open = restate::written_out(&Types::new(&env, md), f, members);
-                        if let Some(mut counts) = env.gives.get(path).copied() {
+                        if let Some(mut counts) = env.gives.get(path).cloned() {
                             counts.open = open;
                             env.gives.insert(path.clone(), counts);
                         }
@@ -3769,6 +3783,48 @@ fn lexical_name(name: &str, shadow: usize) -> String {
 
 /// Whether a result type has a proof part beside run-time ones, its
 /// proposition written in the signature (`types.tuple.dependent`).
+/// The first entry of the accessor `f` that says what its place wraps.
+fn wraps(d: &t::TypedDecl, f: &t::FnDecl) -> Option<Wraps> {
+    use t::ExprKind as K;
+    fn read(mut e: &t::Expr) -> &t::Expr {
+        while let K::Model(p) | K::Use { place: p, .. } = &e.kind {
+            e = p;
+        }
+        e
+    }
+    if f.ret_mode == t::Mode::Val || !f.ret_places.is_empty() {
+        return None;
+    }
+    let entries = f.gives.iter().filter(|g| !g.at_release).enumerate();
+    entries.into_iter().find_map(|(entry, g)| {
+        let t::Ty::Proof(p) = d.ty(g.ty) else {
+            return None;
+        };
+        let K::LogicOp {
+            op: t::LogicOp::StrictEq,
+            args,
+        } = &d.term(*p).kind
+        else {
+            return None;
+        };
+        let [view, of] = args.as_slice() else {
+            return None;
+        };
+        let K::Field { base, field, .. } = &read(view).kind else {
+            return None;
+        };
+        let (K::Local(view), K::Local(of)) = (&read(base).kind, &read(of).kind) else {
+            return None;
+        };
+        let param = f.params.iter().position(|p| p.local == *of)?;
+        (f.result == Some(*view) || f.result_parts == [*view]).then_some(Wraps {
+            entry,
+            field: field.clone(),
+            param,
+        })
+    })
+}
+
 fn result_has_proof(d: &t::TypedDecl, ty: t::TyId) -> bool {
     match d.ty(ty) {
         t::Ty::Dependent { .. } => true,
@@ -3939,7 +3995,7 @@ impl<'a> Types<'a> {
                 .borrow_mut()
                 .insert(live::Read::Gives(path.to_owned()));
         }
-        self.env.gives.get(path).copied().unwrap_or_default()
+        self.env.gives.get(path).cloned().unwrap_or_default()
     }
 
     fn proof_patterns(&self, path: &str) -> Option<&'a (Vec<String>, Vec<c::TmTree>)> {
@@ -6026,6 +6082,50 @@ enum Entered {
     Tuple(Vec<Entered>),
 }
 
+/// The value a held accessor's place wraps ([`Wraps`]).
+#[derive(Clone)]
+struct Wrapped {
+    /// The entry's local, `view.f === p`.
+    given: String,
+    field: String,
+    ty: t::TyId,
+    of: WrappedValue,
+}
+
+/// A scope whose field is known to be another value: `given`, a proof of
+/// `field === of` at `ty`, and the scope's model with [`WRAPPED`] for
+/// the field.
+struct ScopeWraps {
+    given: c::TmTree,
+    ty: c::TmTree,
+    field: c::TmTree,
+    of: c::TmTree,
+    scope: c::TmTree,
+}
+
+/// Stands for the wrapped field in a [`ScopeWraps`]; no local has the name.
+const WRAPPED: &str = "$wrapped";
+
+/// The head of an application and its arguments, in order.
+fn applied(t: &c::TmTree) -> Option<(c::TmTree, Vec<c::TmTree>)> {
+    let mut args = vec![];
+    let mut t = t;
+    while let c::TmTree::App { f, a } = t {
+        args.push((**a).clone());
+        t = f;
+    }
+    args.reverse();
+    matches!(t, c::TmTree::Const { .. }).then(|| (t.clone(), args))
+}
+
+#[derive(Clone)]
+enum WrappedValue {
+    /// A place lent by `&`, which stays as it is while held.
+    Shared(c::Place),
+    /// The snapshot, taken before the call, of a place lent by `&mut`.
+    Before(String),
+}
+
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -6168,6 +6268,11 @@ struct Body<'a> {
     alias_holds: Vec<(usize, String)>,
     /// The locals and holds each hold's own places are parts of.
     held_from: BTreeMap<String, Vec<String>>,
+    /// Whether the place being held is a `using` head's, so that an
+    /// accessor call it is reached through records what it wraps.
+    in_head: bool,
+    /// What the place each such call yields wraps, by the call's hold.
+    wrapped: BTreeMap<String, Wrapped>,
     /// Held names with a pinned capability. Every path that releases one
     /// must call its exit first, including early returns and loop jumps.
     exits: BTreeMap<String, ScopeExit>,
@@ -6736,6 +6841,8 @@ impl<'a> Body<'a> {
             holds: vec![],
             alias_holds: vec![],
             held_from: BTreeMap::new(),
+            in_head: false,
+            wrapped: BTreeMap::new(),
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
             lent: vec![],
@@ -7076,6 +7183,7 @@ impl<'a> Body<'a> {
         }
         let indices = self.call_indices(e.node, callee, args)?;
         let f = self.target_at(e.node, callee, indices)?;
+        let written = args;
         let (proofs, args): (Vec<&t::Expr>, Vec<&t::Expr>) = args
             .iter()
             .partition(|a| t::is_evidence(&self.tys.d.tys, a.ty));
@@ -7095,8 +7203,14 @@ impl<'a> Body<'a> {
             .extend(self.seg.flow.scope[start..].iter().cloned());
         largs.extend(self.entries(e.node, needs)?);
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
-        let binds = (0..gives.immediate).map(|_| self.fresh("given")).collect();
+        let binds: Vec<String> = (0..gives.immediate).map(|_| self.fresh("given")).collect();
         let x = self.fresh(&HELD[1..]);
+        if self.in_head
+            && let Some(w) = &gives.wraps
+            && let Some(wrapped) = self.wrapped_value(w, written, &args, &binds)?
+        {
+            self.wrapped.insert(x.clone(), wrapped);
+        }
         if gives.release != 0 {
             self.release_counts.insert(x.clone(), gives.release);
         }
@@ -7121,6 +7235,60 @@ impl<'a> Body<'a> {
         });
         self.holds.push(x.clone());
         Ok(c::Place::Loc { x })
+    }
+
+    /// What the place wraps that a call of an accessor with the entry `w`
+    /// yields: called with `written`, elaborated as `args`, its entries
+    /// bound to `binds`.
+    fn wrapped_value(
+        &mut self,
+        w: &Wraps,
+        written: &[t::Expr],
+        args: &[c::Arg],
+        binds: &[String],
+    ) -> R<Option<Wrapped>> {
+        let evidence = |a: &t::Expr| t::is_evidence(&self.tys.d.tys, a.ty);
+        let (Some(of), Some(given)) = (written.get(w.param), binds.get(w.entry)) else {
+            return Ok(None);
+        };
+        if evidence(of) {
+            return Ok(None);
+        }
+        let i = written[..w.param].iter().filter(|a| !evidence(a)).count();
+        let ty = self.scope_id(of);
+        let of = match args.get(i) {
+            Some(c::Arg::Shr { p }) => WrappedValue::Shared(p.clone()),
+            Some(c::Arg::Mut { p }) => {
+                let Some(at) = self.place_snapshot(p) else {
+                    return Ok(None);
+                };
+                match self.name_before(of.node, ty, &at) {
+                    Some(before) => WrappedValue::Before(before),
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(Wrapped {
+            given: given.clone(),
+            field: w.field.clone(),
+            ty,
+            of,
+        }))
+    }
+
+    /// Name the snapshot `at`, of type `ty`, before a hold that may change
+    /// its place. `None` for a type with no snapshot.
+    fn name_before(&mut self, node: t::NodeId, ty: t::TyId, at: &c::TmTree) -> Option<String> {
+        let ty = self.snapshot_binding(node, ty).ok()?;
+        let before = self.fresh("before");
+        let value = self.id(at);
+        self.push(Frame::LetE {
+            x: before.clone(),
+            ty,
+            value,
+        });
+        Some(before)
     }
 
     /// The value of the place `place`, reached through accessor calls,
@@ -8715,7 +8883,10 @@ impl<'a> Body<'a> {
     fn hold_scope(&mut self, head: &t::UsingHead, level: usize) -> R<Vec<String>> {
         let at = mem::replace(&mut self.at, head.place.node);
         let held = self.holds.len();
-        let p = self.place(&head.place)?;
+        let outer = mem::replace(&mut self.in_head, true);
+        let p = self.place(&head.place);
+        self.in_head = outer;
+        let p = p?;
         // the accessor calls the place is reached through are held as
         // long as the scope is, and let go after it
         let reached: Vec<String> = self.holds.drain(held..).collect();
@@ -8808,7 +8979,11 @@ impl<'a> Body<'a> {
             pin: pin.clone(),
             facts: facts.clone(),
         });
-        self.open_entered(head, scope_trait, &before, &v, &facts)?;
+        let wraps = match &before {
+            Some(before) => self.wraps_in_head(head, &x, before),
+            None => None,
+        };
+        self.open_entered(head, scope_trait, &before, &v, &facts, wraps)?;
         let inside = self.body_ty(head.place.node, head.inside)?;
         let deed = self.body_ty(head.place.node, head.held)?;
         self.owned
@@ -8847,22 +9022,61 @@ impl<'a> Body<'a> {
         let node = head.place.node;
         let ty = self.scope_id(&head.place);
         let at = if head.exclusive {
-            let Ok(ty) = self.snapshot_binding(node, ty) else {
+            let Some(before) = self.name_before(node, ty, &at) else {
                 return Ok(None);
             };
-            let before = self.fresh("before");
-            let value = self.id(&at);
-            self.push(Frame::LetE {
-                x: before.clone(),
-                ty,
-                value,
-            });
             c::TmTree::Var { x: before }
         } else {
             at
         };
         // a scope whose model does not lower states nothing to open
         Ok(self.tys.model_by_fields(node, ty, at).ok())
+    }
+
+    /// What the scope of `head`, its model `before`, wraps, where the head
+    /// is an accessor call that says so. `x` is the hold it is entered
+    /// through.
+    fn wraps_in_head(
+        &mut self,
+        head: &t::UsingHead,
+        x: &str,
+        before: &c::TmTree,
+    ) -> Option<ScopeWraps> {
+        let node = head.place.node;
+        let [call] = self.held_from.get(x)?.as_slice() else {
+            return None;
+        };
+        let w = self.wrapped.get(call)?.clone();
+        // a field of what the call yields is another scope
+        if !matches!(head.place.kind, t::ExprKind::Call { .. }) {
+            return None;
+        }
+        let scope = self.scope_id(&head.place);
+        let shape = self.tys.snapshot_shape(node, scope, &mut vec![]);
+        let Ok(c::ShapeTree::Record { fields, .. }) = shape else {
+            return None;
+        };
+        let (c::TmTree::Const { name, levels }, mut args) = applied(before)? else {
+            return None;
+        };
+        // the constructor's fields come after its type parameters
+        let i = args.len().checked_sub(fields.len())?
+            + fields.iter().position(|(f, _)| *f == w.field)?;
+        let of = match &w.of {
+            WrappedValue::Before(x) => c::tree::var(x),
+            WrappedValue::Shared(p) => self.place_snapshot(p)?,
+        };
+        // a value whose model does not lower leaves the fact as it is
+        let ty = self.tys.model_type(node, w.ty).ok()?;
+        let of = self.tys.model_of(node, w.ty, of).ok()?;
+        let field = mem::replace(&mut args[i], c::tree::var(WRAPPED));
+        Some(ScopeWraps {
+            given: c::tree::var(&w.given),
+            ty,
+            field,
+            of,
+            scope: c::tree::apps(c::tree::c(&name, &levels), args),
+        })
     }
 
     /// The facts of entering a scope, as its implementation writes them:
@@ -8875,6 +9089,7 @@ impl<'a> Body<'a> {
         before: &Option<c::TmTree>,
         v: &str,
         facts: &[String],
+        wraps: Option<ScopeWraps>,
     ) -> R<()> {
         use restate::Input;
         let env = self.tys.env;
@@ -8949,14 +9164,34 @@ impl<'a> Body<'a> {
             let value = if def.opaque {
                 let equation = proverb_core::proof_kernel::unfold::equation_name(pred);
                 let site = opening::Opening {
-                    call: c::tree::apps(name, spine.iter().cloned()),
+                    call: c::tree::apps(name.clone(), spine.iter().cloned()),
                     body: body.clone(),
                     ty: Some(c::TmTree::Sort { u: 0 }),
-                    proof: c::tree::apps(c::tree::c(&equation, &[]), spine),
+                    proof: c::tree::apps(c::tree::c(&equation, &[]), spine.clone()),
                 };
                 site.open(&given)
             } else {
                 given
+            };
+            // said of the value the scope wraps, where the head's accessor
+            // names it: one fact of what is inside (`life.lend`)
+            let (body, value) = match &wraps {
+                Some(w) => {
+                    let spine = spine.iter().map(|t| if t == before { &w.scope } else { t });
+                    let open = opening::one_layer(env, &name, &def.value, spine.cloned().collect());
+                    let marker = c::tree::var(WRAPPED);
+                    match (
+                        search::abstract_term(&open, &marker, 0),
+                        search::abstract_term(&open, &marker, 1),
+                    ) {
+                        (Some(at), Some(motive)) => (
+                            holes::instantiate(&at, &w.of),
+                            search::forward(&w.ty, &w.field, &w.of, &w.given, motive, value),
+                        ),
+                        _ => (body, value),
+                    }
+                }
+                None => (body, value),
             };
             let x = self.fresh("entered");
             self.let_fact(x.clone(), &body, &value);
