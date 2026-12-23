@@ -165,7 +165,7 @@ def builtinType (n : String) : Bool :=
   !["size_of", "align_of", "snap", "final", "assert", "unreachable",
     "cell_ref", "cell_mut", "init", "take", "free", "leak", "swap", "replace",
     "as_bytes", "as_cells", "range_at", "range_at_mut", "range_slice", "range_slice_mut",
-    "move_range", "offset", "cast", "with_cell", "SYS", "aligned_alloc", "sym", "trans",
+    "move_range", "offset", "cast", "with_cell", "aligned_alloc", "sym", "trans",
     "congr", "subst", "False", "Dead"].contains n
 
 /-- Namespace recorded separately from a local's stable declaration identity. -/
