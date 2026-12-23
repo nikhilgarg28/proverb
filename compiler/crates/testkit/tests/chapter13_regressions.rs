@@ -2885,6 +2885,40 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
 /// A `?` that leaves to a `try` block inside a scope leaves the scope
 /// entered, so its place is still held (`ops.try.cleanup`).
 #[test]

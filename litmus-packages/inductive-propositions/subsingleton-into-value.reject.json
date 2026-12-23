@@ -1,0 +1,17 @@
+{
+  "question": "May a match on a one-arm proposition whose parts are all proofs produce a value?",
+  "spec": [
+    "logic.prop.match.proof",
+    "core.decl.prop",
+    "core.syntax.decls"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Same(a: Nat, b: Nat) {\n    Refl => { a === b }\n}\n\nlogic fn pick(a: Nat, b: Nat, h: @Same(a, b)) -> Nat {\n    match h {\n        Same::Refl @ _ => a,\n    }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a match on a proof must produce a proof"
+  }
+}

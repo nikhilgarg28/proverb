@@ -1,0 +1,12 @@
+{
+  "question": "Is `p || q` proved by naming the side that holds?",
+  "spec": [
+    "logic.prop.or",
+    "logic.prop.build"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn swap(p: Prop, q: Prop, h: @(p || q)) -> @(q || p) {\n    match h {\n        Or::Left @ a => Or::Right @ a,\n        Or::Right @ b => Or::Left @ b,\n    }\n}\n\nfn main() {}\n"
+  }
+}
