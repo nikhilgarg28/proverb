@@ -1,0 +1,17 @@
+{
+  "question": "Is it refused to claim which of two successes ? continued from?",
+  "spec": [
+    "ops.try.fact"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove `(before === Load::Clean(x))`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod load;\n\nuse crate::load::Load;\n\nfn next(page: Load) -> Load {\n    let before = model!(page);\n    let x = page?;\n    prove!(before === Load::Clean(x));\n    Load::Clean(x)\n}\n",
+    "app/load.prvb": "use std::logical::ModelOf;\nuse std::ops::{Branch, Try};\n\npub enum Load {\n    Clean(u32),\n    Stale(u32),\n    Missing,\n}\n\npub struct Gone {}\n\nimpl Try for Load {\n    type Output = u32;\n\n    type Residual = Gone;\n\n    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<u32, Gone>>) -> Prop {\n        match b {\n            Branch::Continue(x) => s === Load::Clean(x) || s === Load::Stale(x),\n            Branch::Break(_) => s === Load::Missing,\n        }\n    }\n\n    logic fn made(b: ModelOf<Branch<u32, Gone>>, r: ModelOf<Self>) -> Prop {\n        match b {\n            Branch::Continue(x) => r === Load::Clean(x),\n            Branch::Break(_) => r === Load::Missing,\n        }\n    }\n\n    fn branch(self) -> (b: Branch<u32, Gone>) gives(@(unfold!(Self::took(self, b)))) {\n        match self {\n            Load::Clean(x) => Branch::Continue(x),\n            Load::Stale(x) => Branch::Continue(x),\n            Load::Missing => Branch::Break(Gone {}),\n        }\n    }\n\n    fn from_output(x: u32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {\n        Load::Clean(x)\n    }\n\n    fn from_residual(_x: Gone) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(_x), r)))) {\n        Load::Missing\n    }\n}\n"
+  }
+}

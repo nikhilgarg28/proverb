@@ -1,0 +1,16 @@
+{
+  "question": "Is it refused, in code generic over any Try type, that took implies made?",
+  "spec": [
+    "ops.try.laws"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove `(S::made(Branch::Continue(x), before))`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::{Branch, Try};\n\nfn pass<S: Try>(input: S) -> S {\n    let before = model!(input);\n    let x = input?;\n    prove!(S::made(Branch::Continue(x), before));\n    S::from_output(x)\n}\n"
+  }
+}

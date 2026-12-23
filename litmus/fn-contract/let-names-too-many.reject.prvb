@@ -1,0 +1,16 @@
+//~ question: May a `let` name more outputs than the call gives?
+//~ spec: fn.contract.explicit
+
+fn same(n: u32) -> (r: u32) gives(@(r === n)) {
+    n
+}
+
+fn plain(n: u32) -> u32 {
+    n
+}
+
+fn f(n: u32) -> u32 {
+    let r # (_a, _b) = same(n); //~ error[P0201]: `same` gives 1 entry
+    let s # _c = plain(r); //~ error[P0201]: `plain` gives no proof or permission
+    s
+}

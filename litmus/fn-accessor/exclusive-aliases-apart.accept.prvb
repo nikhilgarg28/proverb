@@ -1,0 +1,28 @@
+//~ question: Can an accessor return an exclusive alias together with a place apart from the one it names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive, fn.accessor.restore
+
+struct Inner { b: u32, c: u32 }
+struct Outer { a: Inner, d: u32 }
+
+fn alias_and_place(p: &mut Outer) -> (l: &mut u32, r: &mut u32) {
+    let x = &mut p.a.b;
+    (x, p.d)
+}
+fn two_aliases(p: &mut Outer) -> (l: &mut u32, r: &mut u32) {
+    let x = &mut p.a.b;
+    let y = &mut p.a.c;
+    (y, x)
+}
+fn parts_of_one_alias(p: &mut Outer) -> (l: &mut u32, r: &mut u32) {
+    let x = &mut p.a;
+    (x.b, x.c)
+}
+fn main() -> u32 {
+    let mut p = Outer { a: Inner { b: 0, c: 0 }, d: 0 };
+    { let (l, r) = &mut alias_and_place(&mut p); l = 1; r = 2; }
+    { let (l, r) = &mut two_aliases(&mut p); l = 10; r = 20; }
+    { let (l, r) = &mut parts_of_one_alias(&mut p); r = l; }
+    if p.a.b == 20 && p.a.c == 20 && p.d == 2 { 42 } else { 0 }
+}
+
+//~ run: main() => 42
