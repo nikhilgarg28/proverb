@@ -1,0 +1,11 @@
+{
+  "question": "May a self-reference stand under forall and the right side of an implication?",
+  "spec": [
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Acc(x: Nat) {\n    Intro => { forall |y: Nat| y < x ==> Acc(y) }\n}\n\nlogic fn acc_zero() -> @Acc(0) {\n    Acc::Intro @ (|y, h| unreachable(_))          // no y < 0\n}\n\nfn main() {}\n"
+  }
+}
