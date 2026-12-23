@@ -34,6 +34,11 @@ fn two_readers_rejoin_before_the_cell_changes_type() {
 }
 
 #[test]
+fn a_claim_lends_a_cell_beside_a_field_of_its_own() {
+    assert_source_returns_42(include_str!("source-runs/claim-own-wrapper.prvb"));
+}
+
+#[test]
 fn a_receipt_must_agree_with_the_returned_bytes_on_alignment() {
     let source = r#"
 use foundation::mem::Loc;
