@@ -95,8 +95,12 @@ A function pointer does not count, nor does an enum that is stored this way
 itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
 `Option<T>` has a tag depends on the type parameter, so its size is not
 known. Where a size computed this way is over the target's
-largest `isize`, the layout is instead that of a type without bytes, and a
-program that has a value of the type or asks for its size is not built. A
+largest `isize`, the layout is instead that of a type without bytes. This
+holds for each struct, tuple, array and union, and for each variant of an
+enum, as a part of a larger type too, so the larger type's layout is computed
+from it as from any other part. A program is not built when a run-time type
+in it is over that limit or has a part that is, also where the program has
+only a borrow of the type or a pointer to it. A
 fact about a type parameter's size therefore holds of a type made of it
 only as far as the sizes stay within that limit: `layout_size<[T; 2]>()` is
 `2 * layout_size<T>()` where that product is at most the largest `isize`.
