@@ -352,9 +352,9 @@ impl Env {
             self.carrier(d, &w[0])
                 && w[1].bounds.iter().any(|b| {
                     d.path_of(b.r#trait) == owner
-                        && b.bindings.iter().any(
-                            |(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name),
-                        )
+                        && b.bindings
+                            .iter()
+                            .any(|(_, ty)| matches!(d.ty(*ty), t::Ty::Param(x) if *x == w[0].name))
                 })
         })
     }
@@ -1009,7 +1009,10 @@ impl Env {
                         }
                         env.semantic_access.insert(path.to_owned());
                     }
-                    if matches!(f.attrs.lang.as_deref(), Some("mem.via" | "mem.via_mut" | "mem.offset")) {
+                    if matches!(
+                        f.attrs.lang.as_deref(),
+                        Some("mem.via" | "mem.via_mut" | "mem.offset")
+                    ) {
                         env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
@@ -3709,9 +3712,7 @@ fn semantic_memory(
             // the issuer itself even when the ordinary Corp implementation
             // has been moved to the higher universe.
             let mut params = sig.type_params.clone();
-            params[at + 1]
-                .bounds
-                .push(c::Bound::new(c::typeid::TYPED));
+            params[at + 1].bounds.push(c::Bound::new(c::typeid::TYPED));
             let mut closed = k.subst_sig(st, &types, &params, sig, &locals);
             for (p, q) in closed.type_params.iter_mut().zip(&sig.type_params) {
                 for (b, _) in p.bounds.iter_mut().zip(&q.bounds).filter(|(_, b)| over(b)) {

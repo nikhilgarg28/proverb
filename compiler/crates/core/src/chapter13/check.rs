@@ -5541,11 +5541,7 @@ fn mem_op_ok(op: super::MemOp, sig: &FnSig, phantom: &mut dyn FnMut(&Ty) -> bool
                 && usize(n)
                 && unit
         }
-        (
-            M::Offset,
-            [t, ..],
-            [(Mode::Val, p), (Mode::Shr, claim), (Mode::Val, i)],
-        ) => {
+        (M::Offset, [t, ..], [(Mode::Val, p), (Mode::Shr, claim), (Mode::Val, i)]) => {
             ptr(p, t)
                 && phantom(claim)
                 && usize(i)
