@@ -1,0 +1,2 @@
+use std::num::NonZeroU8;
+fn invalid() -> NonZeroU8 { NonZeroU8::from_nonzero(0) }
