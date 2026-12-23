@@ -12,7 +12,7 @@ use proverb_types::{
 use std::collections::HashSet;
 
 pub(super) mod diagnostics;
-mod immediate;
+pub(super) mod immediate;
 mod scoped;
 
 type Edit = (u32, Tokens, Tokens);
@@ -726,9 +726,12 @@ fn pointer(
 
 /// Each checked body with its signature. A function without one is not
 /// looked up, which would decode the library's.
-fn bodies(checked: &Checked) -> impl Iterator<Item = (&FnSig, &Body)> {
+fn bodies(checked: &Checked) -> impl Iterator<Item = (FnId, &FnSig, &Body)> {
     let bodies = checked.bodies.iter().enumerate();
-    bodies.filter_map(|(i, body)| Some((&checked.sigs.fns[i], body.as_ref()?)))
+    bodies.filter_map(|(i, body)| {
+        let body = body.as_ref()?;
+        Some((FnId(i as u32), &checked.sigs.fns[i], body))
+    })
 }
 
 /// The functions whose checked bodies `validate` and `lower` read: those
@@ -786,78 +789,89 @@ pub(super) fn readers(resolved: &Resolved, sigs: &Sigs, first: usize) -> Vec<FnI
         .collect()
 }
 
+/// Rewrite the callbacks that one check has typed, and report whether any
+/// file changed. A function's callbacks are rewritten in steps, each after
+/// a check of the step before: pointers, then callbacks bound by a `let`,
+/// then closure-typed parameters, then borrowed captures, then the rest.
+/// Every function takes its next step in every round, unless that step
+/// reads a function that the round also changes.
 pub(super) fn lower(
     resolved: &Resolved,
     checked: &Checked,
     sources: &mut [PackageSource],
     parsed: &mut [Parsed],
     wrappers: &mut [Vec<crate::testing::ReportWrapper>],
-    immediate: Vec<Vec<Edit>>,
+    immediate: Vec<immediate::Expansion>,
 ) -> bool {
     let mut changed = false;
     let start = resolved.world.files.len() - parsed.len();
+    let slot = |file: FileId| file.0 as usize - start;
+    let readers =
+        || bodies(checked).filter(|(_, f, _)| f.file.0 as usize >= start && !f.logic && !f.erase);
     let mut edits: Vec<Vec<Edit>> = (0..parsed.len()).map(|_| Vec::new()).collect();
-    for (f, body) in bodies(checked) {
-        let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
-            continue;
-        };
-        if f.logic || f.erase {
-            continue;
-        }
+    let mut busy = HashSet::new();
+    for (id, f, body) in readers() {
         let tree = &resolved.world.file(f.file).parsed.tree;
-        for &i in body.exprs.keys() {
+        let edits = &mut edits[slot(f.file)];
+        let before = edits.len();
+        edits.extend(body.exprs.keys().filter_map(|&i| {
             let c = tree.node(i);
-            if c.kind() == K::ClosureExpr
-                && let Some(edit) = pointer(resolved, checked, f, body, c)
-            {
-                edits[slot].push(edit);
-            }
+            (c.kind() == K::ClosureExpr).then(|| pointer(resolved, checked, f, body, c))?
+        }));
+        // A binding can be passed to several immediate callbacks. Lower it
+        // before erasing their closure types, so each use can reborrow it.
+        if edits.len() == before {
+            edits.extend(local::lower(resolved, checked, f, body));
+        }
+        if edits.len() != before {
+            busy.insert(id);
         }
     }
-    let pointers = edits.iter().any(|v| !v.is_empty());
-    // A binding can be passed to several immediate callbacks. Lower it
-    // before erasing their closure types, so each use can reborrow it.
-    for (f, body) in bodies(checked) {
-        if !pointers
-            && let Some(slot) = (f.file.0 as usize).checked_sub(start)
-            && !f.logic
-            && !f.erase
-            && let Some(edit) = local::lower(resolved, checked, f, body)
+    // A closure-typed parameter changes together with the calls of its
+    // function, so these wait until none of them has an earlier step left.
+    let scoped = scoped::Scoped::new(resolved, checked, start);
+    let mut held = scoped.involved();
+    if !held.is_empty() && held.is_disjoint(&busy) {
+        let count = |edits: &[Vec<Edit>]| edits.iter().map(Vec::len).sum::<usize>();
+        let before = count(&edits);
+        scoped.lower(&mut edits, resolved, checked);
+        // None of them can be rewritten. The later steps may still apply.
+        if count(&edits) == before {
+            held.clear();
+        }
+    }
+    busy.extend(held);
+    // A helper copies the bodies it passes the places through, and a
+    // dispatch family is extended as whole methods.
+    let mut extended: HashSet<FnId> = HashSet::new();
+    let mut borrowed: HashSet<FnId> = HashSet::new();
+    for e in immediate {
+        let free = |id: &FnId| !busy.contains(id) && !extended.contains(id);
+        if !free(&e.owner)
+            || e.copied.iter().any(|id| busy.contains(id))
+            || (e.extended.iter()).any(|id| !free(id) || borrowed.contains(id) || *id == e.owner)
         {
-            edits[slot].push(edit);
-        }
-    }
-    if edits.iter().all(Vec::is_empty) {
-        for (slot, p) in parsed.iter().enumerate() {
-            if p.tree.all().any(|n| n.kind() == K::ClosureType) {
-                scoped::lower(
-                    &mut edits,
-                    resolved,
-                    checked,
-                    proverb_resolve::FileId((start + slot) as u32),
-                );
-            }
-        }
-    }
-    if edits.iter().all(Vec::is_empty) {
-        edits = immediate;
-    }
-    // A changed signature needs a fresh check before its arguments
-    // have contextual types, including calls from other source files.
-    let signatures_changed = edits.iter().any(|e| !e.is_empty());
-    for (f, body) in bodies(checked) {
-        let Some(slot) = (f.file.0 as usize).checked_sub(start) else {
             continue;
-        };
-        if signatures_changed || f.logic || f.erase {
+        }
+        borrowed.insert(e.owner);
+        extended.extend(e.extended);
+        for (file, edit) in e.edits {
+            edits[slot(file)].push(edit);
+        }
+    }
+    busy.extend(extended);
+    busy.extend(borrowed);
+    for (id, f, body) in readers() {
+        if busy.contains(&id) {
             continue;
         }
         let file = resolved.world.file(f.file);
+        let edits = &mut edits[slot(f.file)];
         let mut calls = body.calls.iter().collect::<Vec<_>>();
         calls.sort_by_key(|(at, _)| **at);
         for (_, call) in calls {
             for &(pos, at, _) in &call.callback_inputs {
-                if !edits[slot].iter().any(|edit| edit.0 == at)
+                if !edits.iter().any(|edit| edit.0 == at)
                     && let Some(callback) = callback(
                         resolved,
                         checked,
@@ -868,7 +882,7 @@ pub(super) fn lower(
                         file.parsed.tree.node(at),
                     )
                 {
-                    edits[slot].push(callback.edit);
+                    edits.push(callback.edit);
                 }
             }
         }

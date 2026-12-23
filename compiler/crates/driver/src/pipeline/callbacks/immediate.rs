@@ -276,7 +276,18 @@ struct Chain<'a> {
     queue: Vec<(FnId, usize)>,
     names: HashMap<(FnId, usize), usize>,
     site: FileId,
-    siblings: Vec<(FileId, Edit)>,
+    siblings: Vec<(FnId, FileId, Edit)>,
+}
+
+/// The edits that pass one literal's places down its call chain.
+pub(crate) struct Expansion {
+    /// The function that writes the literal.
+    pub(super) owner: FnId,
+    /// The functions of the chain, whose bodies the helpers copy.
+    pub(super) copied: Vec<FnId>,
+    /// The members of a dispatch family that each get a second method.
+    pub(super) extended: Vec<FnId>,
+    pub(super) edits: Vec<(FileId, Edit)>,
 }
 
 impl Chain<'_> {
@@ -521,6 +532,7 @@ impl Chain<'_> {
                 });
                 let original = Tokens::capture(decl, text);
                 self.siblings.push((
+                    entry_id,
                     entry.file,
                     (decl.index(), quote!([original][extra]), Tokens::default()),
                 ));
@@ -648,13 +660,14 @@ impl Chain<'_> {
 pub(super) fn expand(
     r: &Resolved,
     checked: &Checked,
-    owner: &proverb_types::FnSig,
+    id: FnId,
     body: &Body,
     at: u32,
     call: &BodyCall,
     pos: usize,
-) -> Option<Vec<(FileId, Edit)>> {
+) -> Option<Expansion> {
     let sigs = &checked.sigs;
+    let owner = &sigs.fns[id.0 as usize];
     let site = owner.file;
     let caller = r.world.file(site);
     let src = &caller.text;
@@ -793,8 +806,14 @@ pub(super) fn expand(
         index += 1;
     }
     let dispatch = !overrides(checked, signature.restated_by.unwrap_or(call.function)).is_empty();
-    let mut siblings = chain.siblings;
-    let new_trait = if siblings.iter().any(|(file, _)| *file != site) {
+    let copied = chain.queue.iter().map(|(id, _)| *id).collect();
+    let mut extended = Vec::new();
+    let mut edits = Vec::new();
+    for (member, file, edit) in chain.siblings {
+        extended.push(member);
+        edits.push((file, edit));
+    }
+    let new_trait = if edits.iter().any(|(file, _)| *file != site) {
         quote!("pub"[new_trait])
     } else {
         new_trait
@@ -884,7 +903,7 @@ pub(super) fn expand(
     } else {
         name
     };
-    siblings.push((
+    edits.push((
         site,
         (
             at,
@@ -892,5 +911,10 @@ pub(super) fn expand(
             quote!([new_trait][new_fn]),
         ),
     ));
-    Some(siblings)
+    Some(Expansion {
+        owner: id,
+        copied,
+        extended,
+        edits,
+    })
 }

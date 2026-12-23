@@ -4,58 +4,113 @@
 use super::{Edit, K, Node, Tokens};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::quote;
-use proverb_types::{Body, Checked, Kind, View};
+use proverb_types::{Body, Checked, FnId, Kind, View};
+use std::collections::{HashMap, HashSet};
 
 struct Loan {
     exclusive: bool,
     fact: Option<(Tokens, Tokens)>,
 }
 
-pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Checked, file: FileId) {
-    let source = resolved.world.file(file);
-    let tree = &source.parsed.tree;
-    let start = resolved.world.files.len() - edits.len();
-    for (id, f) in checked.sigs.fns.beside_image() {
-        if f.file != file || f.logic || f.erase {
-            continue;
-        }
-        let item = tree.node(f.node);
-        let Some(params) = item.child(K::Params) else {
-            continue;
-        };
-        let typed = params
-            .children()
-            .filter(|n| n.kind() == K::Param)
-            .enumerate()
-            .filter_map(|(i, n)| Some((i, n, n.child(K::ClosureType)?)))
+/// The functions with a closure-typed parameter, and where each is called.
+pub(super) struct Scoped {
+    /// In the order of their files.
+    declaring: Vec<FnId>,
+    /// The calls of these functions, or of the other declaration of one that
+    /// a module's specification restates, in the order of the callers.
+    calls: HashMap<FnId, Vec<(FnId, u32)>>,
+    start: usize,
+}
+
+fn closure_parameters<'a>(params: Node<'a>) -> impl Iterator<Item = (usize, Node<'a>, Node<'a>)> {
+    params
+        .children()
+        .filter(|n| n.kind() == K::Param)
+        .enumerate()
+        .filter_map(|(i, n)| Some((i, n, n.child(K::ClosureType)?)))
+}
+
+impl Scoped {
+    pub(super) fn new(resolved: &Resolved, checked: &Checked, start: usize) -> Self {
+        let fns = &checked.sigs.fns;
+        let mut declaring = (fns.beside_image())
+            .filter(|(_, f)| f.file.0 as usize >= start && !f.logic && !f.erase)
+            .filter(|(_, f)| {
+                let tree = &resolved.world.file(f.file).parsed.tree;
+                let params = tree.node(f.node).child(K::Params);
+                tree.has_callbacks()
+                    && params.is_some_and(|ps| closure_parameters(ps).next().is_some())
+            })
+            .map(|(id, f)| (f.file, id))
             .collect::<Vec<_>>();
+        declaring.sort_by_key(|(file, id)| (file.0, id.0));
+        let mut calls: HashMap<FnId, Vec<(FnId, u32)>> = HashMap::new();
+        for &(_, id) in &declaring {
+            let f = &fns[id.0 as usize];
+            for id in [Some(id), f.restated_by, f.restates].into_iter().flatten() {
+                calls.entry(id).or_default();
+            }
+        }
+        if !declaring.is_empty() {
+            for (caller, _, body) in super::bodies(checked) {
+                for (&at, call) in &body.calls {
+                    if let Some(calls) = calls.get_mut(&call.function) {
+                        calls.push((caller, at));
+                    }
+                }
+            }
+        }
+        Self {
+            declaring: declaring.into_iter().map(|(_, id)| id).collect(),
+            calls,
+            start,
+        }
+    }
+
+    /// These functions and all their callers.
+    pub(super) fn involved(&self) -> HashSet<FnId> {
+        let callers = self.calls.values().flatten().map(|&(caller, _)| caller);
+        self.declaring.iter().copied().chain(callers).collect()
+    }
+
+    pub(super) fn lower(&self, edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Checked) {
+        for &id in &self.declaring {
+            self.lower_one(edits, resolved, checked, id);
+        }
+    }
+
+    fn lower_one(
+        &self,
+        edits: &mut [Vec<Edit>],
+        resolved: &Resolved,
+        checked: &Checked,
+        id: FnId,
+    ) -> Option<()> {
+        let sigs = &checked.sigs;
+        let f = &sigs.fns[id.0 as usize];
+        let (file, start) = (f.file, self.start);
+        let source = resolved.world.file(file);
+        let tree = &source.parsed.tree;
+        let item = tree.node(f.node);
         // Expand one parameter per pass. A following parameter then sees
         // the same generic signature as an explicitly generic function.
-        let Some((index, param, ty)) = typed.first() else {
-            continue;
-        };
-        let Some(binding) = param.child(K::Ident) else {
-            continue;
-        };
-        let Some(name) = item.child(K::Ident) else {
-            continue;
-        };
+        let (index, param, ty) = closure_parameters(item.child(K::Params)?).next()?;
+        let binding = param.child(K::Ident)?;
+        let name = item.child(K::Ident)?;
         // Methods and forwarding functions must agree on a calling
         // convention across independent declarations and implementations.
         let borrowed_input = ty
             .children()
             .any(|p| p.kind() == K::Param && p.child(K::RefType).is_some());
-        let forwarded = super::bodies(checked).any(|(caller, b)| {
-            let tree = &resolved.world.file(caller.file).parsed.tree;
-            b.calls.iter().any(|(&at, c)| {
-                c.function == id
-                    && tree
-                        .node(at)
-                        .child(K::Args)
-                        .and_then(|a| a.children().filter(|p| !p.is_token()).nth(*index))
-                        .is_some_and(|a| a.kind() == K::PathExpr)
-            })
-        });
+        let argument = |caller: FnId, at: u32| {
+            let caller = &sigs.fns[caller.0 as usize];
+            let args = (resolved.world.file(caller.file).parsed.tree)
+                .node(at)
+                .child(K::Args)?;
+            args.children().filter(|a| !a.is_token()).nth(index)
+        };
+        let forwarded = (self.calls[&id].iter())
+            .any(|&(caller, at)| argument(caller, at).is_some_and(|a| a.kind() == K::PathExpr));
         let indirect = resolved.files[file.0 as usize].uses.iter().any(|u| {
             matches!(u.def,Def::Local(l) if l.decl==binding.index())
                 && !(item.index()..u.at).rev().map(|i| tree.node(i)).any(|n| {
@@ -82,7 +137,7 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
             ) {
                 edits[file.0 as usize - start].push(edit);
             }
-            continue;
+            return None;
         }
         let signature = Signature {
             resolved,
@@ -91,8 +146,8 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
             item,
             name,
             binding,
-            param: *param,
-            ty: *ty,
+            param,
+            ty,
         };
         // Spec and implementation share one callback interface. The
         // callable declaration determines the public name and visibility.
@@ -101,58 +156,40 @@ pub(super) fn lower(edits: &mut [Vec<Edit>], resolved: &Resolved, checked: &Chec
         while resolved.world.file(header.file).text.contains(&prefix) {
             prefix.push('_');
         }
-        let Some((definition, mut declarations)) = signature.variant(&prefix, &[], false) else {
-            continue;
-        };
+        let (definition, mut declarations) = signature.variant(&prefix, &[], false)?;
         if f.restates.is_some() {
             declarations = Tokens::default();
         }
-        for (caller, body) in super::bodies(checked) {
-            if (caller.file.0 as usize) < start
-                || caller.logic
-                || caller.erase
-                || (caller.file == file && caller.node == item.index())
-            {
+        let mut calls = [Some(id), f.restated_by, f.restates]
+            .into_iter()
+            .flatten()
+            .flat_map(|id| &self.calls[&id])
+            .copied()
+            .filter(|&(caller, _)| caller != id)
+            .collect::<Vec<_>>();
+        calls.sort_by_key(|(caller, at)| (caller.0, *at));
+        for (caller, at) in calls {
+            let Some(c) = argument(caller, at).filter(|n| n.kind() == K::ClosureExpr) else {
                 continue;
-            }
-            let mut calls = body
-                .calls
-                .iter()
-                .filter(|(_, c)| {
-                    c.function == id
-                        || Some(c.function) == f.restated_by
-                        || Some(c.function) == f.restates
-                })
-                .collect::<Vec<_>>();
-            calls.sort_by_key(|(at, _)| **at);
-            for (&at, _) in calls {
-                let call = resolved.world.file(caller.file).parsed.tree.node(at);
-                let Some(args) = call.child(K::Args) else {
-                    continue;
-                };
-                let Some(c) = args
-                    .children()
-                    .filter(|n| !n.is_token())
-                    .nth(*index)
-                    .filter(|n| n.kind() == K::ClosureExpr)
-                else {
-                    continue;
-                };
-                let site = Signature {
-                    site: caller.file,
-                    ..signature
-                };
-                if let Some((edit, decl)) =
-                    site.at_call(&prefix, call, c, body, checked, f.restates.is_some())
-                {
-                    declarations.splice(&decl);
-                    if f.restates.is_none() {
-                        edits[caller.file.0 as usize - start].push(edit);
-                    }
+            };
+            let body = checked.bodies[caller.0 as usize].as_ref()?;
+            let caller = &sigs.fns[caller.0 as usize];
+            let call = resolved.world.file(caller.file).parsed.tree.node(at);
+            let site = Signature {
+                site: caller.file,
+                ..signature
+            };
+            if let Some((edit, decl)) =
+                site.at_call(&prefix, call, c, body, checked, f.restates.is_some())
+            {
+                declarations.splice(&decl);
+                if f.restates.is_none() {
+                    edits[caller.file.0 as usize - start].push(edit);
                 }
             }
         }
         edits[file.0 as usize - start].push((item.index(), definition, declarations));
+        Some(())
     }
 }
 
@@ -470,7 +507,7 @@ impl Signature<'_> {
         if modes.is_empty() && written.is_none() {
             return None;
         }
-        let (variant, interface) = self.variant(&prefix, &modes, written.is_some())?;
+        let (variant, interface) = self.variant(prefix, &modes, written.is_some())?;
         let mut function = super::module_prefix(self.resolved, self.site, self.file)?;
         function.splice(&Tokens::ident(format!("{prefix}Call")));
         let target = call.children().next()?;

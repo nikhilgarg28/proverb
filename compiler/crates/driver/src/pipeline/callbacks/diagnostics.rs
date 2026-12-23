@@ -12,10 +12,8 @@ pub(crate) fn validate(
     resolved: &mut Resolved,
     checked: &Checked,
     first: usize,
-) -> Vec<Vec<super::Edit>> {
-    let mut edits: Vec<Vec<super::Edit>> = (first..resolved.world.files.len())
-        .map(|_| Vec::new())
-        .collect();
+) -> Vec<super::immediate::Expansion> {
+    let mut expansions = Vec::new();
     for (id, f) in checked.sigs.fns.beside_image() {
         if f.file.0 as usize >= first
             && f.restates.is_some()
@@ -60,25 +58,18 @@ pub(crate) fn validate(
                         if *lit != c.index() {
                             return false;
                         }
-                        if let Some(edit) =
-                            super::immediate::expand(resolved, checked, f, body, at, call, *pos)
-                        {
-                            // A dispatch family can span several source files.
-                            // Install all siblings in one pass or postpone the call.
-                            if edit.iter().any(|(file, _)| (file.0 as usize) < first) {
-                                return true;
-                            }
-                            if !edit.iter().any(|(file, (i, _, _))| {
-                                edits[file.0 as usize - first].iter().any(|e| e.0 == *i)
-                            }) {
-                                for (file, change) in edit {
-                                    edits[file.0 as usize - first].push(change);
-                                }
-                            }
-                            false
-                        } else {
-                            true
+                        let Some(found) =
+                            super::immediate::expand(resolved, checked, id, body, at, call, *pos)
+                        else {
+                            return true;
+                        };
+                        // A dispatch family can span several source files.
+                        // One that reaches the library cannot be extended.
+                        if (found.edits.iter()).any(|(file, _)| (file.0 as usize) < first) {
+                            return true;
                         }
+                        expansions.push(found);
+                        false
                     });
                 literals.push((c, stored));
             }
@@ -131,7 +122,7 @@ pub(crate) fn validate(
             }
         }
     }
-    edits
+    expansions
 }
 
 fn diagnose(
