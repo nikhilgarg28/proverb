@@ -1603,6 +1603,13 @@ pub enum UnwrittenKind {
     Local,
 }
 
+/// The implementation a call of a trait member selects, at its arguments.
+struct Selected {
+    path: String,
+    types: Vec<c::Ty>,
+    indices: Vec<c::Tm>,
+}
+
 /// Local slot in the program being assembled. Proofs are filled before
 /// primitive signatures are prepended. The slot never enters a cache.
 struct PendingSig {
@@ -2531,7 +2538,7 @@ pub(crate) fn after_with_workers(
     Ok((p.linked_after(library), origins))
 }
 
-fn elaborate_program_over(
+pub(crate) fn elaborate_program_over(
     st: &mut Store,
     env: &Env,
     decls: &[impl Tree],
@@ -4360,10 +4367,10 @@ impl Types<'_> {
     fn call_target(
         &self,
         node: t::NodeId,
-        callee: &t::Callee,
         path: String,
         types: Vec<c::Ty>,
         indices: Vec<c::Tm>,
+        selected: Option<Selected>,
     ) -> R<c::Target> {
         Ok(match self.env.members.get(&path) {
             Some(m) => {
@@ -4376,21 +4383,21 @@ impl Types<'_> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
-                // a call that selects a (non-generic) implementation calls
-                // its own fn, and so sees its signature as it wrote it
+                // a call that selects an implementation calls its own fn,
+                // at the implementation's arguments and then the
+                // member's, and so sees its signature as it wrote it
                 // (`gen.trait.contract.restate`)
-                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
-                    && args.is_empty()
+                if let Some(at) = selected
                     && let Some(f) = self
                         .env
                         .impl_members
-                        .get(self.d.path_of(*path))
+                        .get(&at.path)
                         .and_then(|ms| ms.get(&m.name))
                 {
                     return Ok(c::Target {
                         callee: c::Callee::Fn { g: f.clone() },
-                        types: own.to_vec(),
-                        indices: own_indices,
+                        types: at.types.into_iter().chain(own.iter().cloned()).collect(),
+                        indices: at.indices.into_iter().chain(own_indices).collect(),
                     });
                 }
                 c::Target {
@@ -5709,6 +5716,10 @@ enum Dest {
 /// its exit.
 struct LoopCx {
     label: Option<String>,
+    /// A try block's, which only its own `?`s leave by its label: an
+    /// unlabeled `break` or `continue` is of the loop around it
+    /// (`ops.try.control`).
+    try_block: bool,
     l: String,
     dest: Dest,
     depth: usize,
@@ -5908,6 +5919,8 @@ struct Body<'a> {
     /// How many places it yields, where its result is a tuple of them
     /// (`fn.accessor.one`); 0 otherwise.
     places: usize,
+    /// Whether each place it yields is exclusive.
+    yields: Vec<bool>,
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
@@ -5923,6 +5936,8 @@ struct Body<'a> {
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
     alias_holds: Vec<(usize, String)>,
+    /// The locals and holds each hold's own places are parts of.
+    held_from: BTreeMap<String, Vec<String>>,
     /// Held names with a pinned capability. Every path that releases one
     /// must call its exit first, including early returns and loop jumps.
     exits: BTreeMap<String, ScopeExit>,
@@ -6062,6 +6077,16 @@ fn root(p: &c::Place) -> Option<&str> {
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
     }
+}
+
+/// The roots of the places a call's argument lends.
+fn lent_roots(a: &c::Arg) -> Vec<String> {
+    let ps = match a {
+        c::Arg::Val { .. } => &[],
+        c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
+        c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
+    };
+    ps.iter().filter_map(root).map(str::to_string).collect()
 }
 
 impl<'a> Body<'a> {
@@ -6371,8 +6396,14 @@ impl<'a> Body<'a> {
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
             places: f.ret_places.len(),
+            yields: if f.ret_places.is_empty() {
+                vec![f.ret_mode == t::Mode::Mut]
+            } else {
+                f.ret_places.iter().map(|m| *m == t::Mode::Mut).collect()
+            },
             holds: vec![],
             alias_holds: vec![],
+            held_from: BTreeMap::new(),
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
             lent: vec![],
@@ -6635,6 +6666,8 @@ impl<'a> Body<'a> {
     /// owned local in scope (`core.check.accessor-def`).
     /// The accessor calls the places are reached through stay held: each
     /// hold passes to the caller with the places (`core.check.accessor.pass`).
+    /// Every other alias in scope ends here, before the drops and `gives`,
+    /// as at any exit from its block (`elab.hold`).
     fn yield_places(&mut self, ps: Vec<c::Place>) -> R<()> {
         if self.ended() {
             return Ok(());
@@ -6645,10 +6678,40 @@ impl<'a> Body<'a> {
         {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
+        let ps = self.end_other_aliases(ps);
         self.drop_all()?;
         let gives = self.return_entries(vec![])?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
+    }
+
+    /// Release the aliases in scope that the yielded places `ps` are not
+    /// reached through. The result is named while they last, so that it is
+    /// a use of its places like any other (`values.alias.exclusive`): each
+    /// of `ps` becomes a hold of its own first, which the result yields.
+    fn end_other_aliases(&mut self, ps: Vec<c::Place>) -> Vec<c::Place> {
+        let mut through = BTreeSet::new();
+        let mut from: Vec<String> = ps.iter().filter_map(root).map(str::to_string).collect();
+        while let Some(x) = from.pop() {
+            if let Some(more) = self.held_from.get(&x)
+                && through.insert(x)
+            {
+                from.extend(more.iter().cloned());
+            }
+        }
+        if self.alias_holds.iter().all(|(_, h)| through.contains(h)) {
+            return ps;
+        }
+        let modes = self.yields.clone();
+        let ps = ps
+            .into_iter()
+            .zip(modes)
+            .map(|(p, exclusive)| c::Place::Loc {
+                x: self.hold_place(p, exclusive),
+            })
+            .collect();
+        self.release_holds(|_, h| !through.contains(h));
+        ps
     }
 
     /// Whether the place `e` names is reached through an accessor call.
@@ -6711,6 +6774,8 @@ impl<'a> Body<'a> {
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
+        self.held_from
+            .insert(x.clone(), args.iter().flat_map(lent_roots).collect());
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -8323,13 +8388,19 @@ impl<'a> Body<'a> {
     }
 
     fn release_aliases(&mut self, level: usize) {
+        self.release_holds(|l, _| l >= level);
+    }
+
+    /// Release, innermost first, the holds aliases name that `ends` picks
+    /// by their block depth and name.
+    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) {
         if self.ended() {
             return;
         }
         let xs: Vec<String> = self
             .alias_holds
             .iter()
-            .filter(|(l, _)| *l >= level)
+            .filter(|(l, h)| ends(*l, h))
             .map(|(_, h)| h.clone())
             .collect();
         for x in xs.into_iter().rev() {
@@ -9007,6 +9078,17 @@ impl<'a> Body<'a> {
                 },
                 dest,
             ),
+            // a try block: a loop its body leaves once, at its end or at a
+            // `?` that fails (`ops.try.block`, `ops.try.control`)
+            K::TryBlock { label, body } => self.loop_(&Some(label.clone()), dest, &[], |fx, i| {
+                fx.loops[i].try_block = true;
+                let into = fx.loops[i].dest.clone();
+                fx.block(body, into)?;
+                if fx.ended() {
+                    return Ok(());
+                }
+                fx.exit_loop(i, &[], body.node)
+            }),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -9435,10 +9517,10 @@ impl<'a> Body<'a> {
     }
 
     fn loop_of(&self, node: t::NodeId, label: &Option<String>) -> R<usize> {
-        let found = self
-            .loops
-            .iter()
-            .rposition(|cx| label.is_none() || cx.label == *label);
+        let found = self.loops.iter().rposition(|cx| match label {
+            None => !cx.try_block,
+            Some(_) => cx.label == *label,
+        });
         match found {
             Some(i) => Ok(i),
             None => unsupported(node, "a `break` or `continue` outside a loop"),
@@ -9943,6 +10025,7 @@ impl<'a> Body<'a> {
             self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
+                try_block: false,
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
@@ -10656,7 +10739,29 @@ impl<'a> Body<'a> {
             .iter()
             .map(|t| self.body_ty(node, *t))
             .collect::<R<Vec<_>>>()?;
-        self.tys.call_target(node, callee, path, types, indices)
+        // the implementation the call selects, when it selects one
+        let selected = match callee.impls.first() {
+            Some(t::ImplRef::Impl {
+                path,
+                args,
+                indices,
+                ..
+            }) => Some(Selected {
+                path: self.tys.path(*path),
+                types: args
+                    .iter()
+                    .map(|t| self.body_ty(node, *t))
+                    .collect::<R<_>>()?,
+                indices: self
+                    .tys
+                    .index_ids(self.st, node, indices)?
+                    .into_iter()
+                    .map(|t| t.subst(self.st, &self.let_values))
+                    .collect(),
+            }),
+            _ => None,
+        };
+        self.tys.call_target(node, path, types, indices, selected)
     }
 
     fn bounds_slot(&mut self, node: t::NodeId, proof: Option<&t::PrimProof>) -> R<c::Tm> {
@@ -11287,6 +11392,15 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         let (prop, value, opened) = match &e.kind {
+            // where a `?` continues, what the proof of its operand's
+            // `branch` says is found with the proof (`ops.try.fact`)
+            t::ExprKind::Continued(given) => {
+                let given = self.local(*given);
+                let (id, _) = self.written_hole_id(&given);
+                let prop = c::TmTree::Hole { id: self.next_id };
+                self.next_id += 1;
+                (prop, c::TmTree::Hole { id }, vec![])
+            }
             t::ExprKind::Prove(p) => {
                 let (prop, opened) = self.logic_with_openings(p)?;
                 let value = opened
@@ -11322,6 +11436,13 @@ impl<'a> Body<'a> {
                             Some(prop) => prop,
                             None => return unsupported(e.node, "a call of this lemma"),
                         }
+                    }
+                    // another name of a proof a call bound: it proves what
+                    // that proof does, which the checker reads there
+                    _ if open && !self.stated.iter().any(|(q, _)| q == p) => {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        c::TmTree::Hole { id }
                     }
                     _ => self.stated_prop(*p)?,
                 };
@@ -11915,7 +12036,6 @@ impl<'a> Body<'a> {
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
             K::Using { .. } => return bug(e.node, "a `using` block read as a value"),
-            K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
@@ -11947,8 +12067,10 @@ impl<'a> Body<'a> {
 //
 // A scrutinee read by move is matched by value: each `case` moves the
 // place and binds its payload to fresh locals, which the rows then test
-// and bind from. Any other scrutinee is matched in place: `case` on the
-// place, payload as places, bindings by copy.
+// and bind from. An arm whose rows bind none of the payload leaves the
+// value whole and tests the payload in place. Any other scrutinee is
+// matched in place: `case` on the place, payload as places, bindings by
+// copy.
 
 /// A place being matched, and whether it is matched by value.
 #[derive(Debug, Clone, PartialEq)]
@@ -12864,6 +12986,10 @@ impl<'a> Body<'a> {
             self.wrote(parent.to_string());
         }
         let x = self.fresh(&HELD[1..]);
+        self.held_from.insert(
+            x.clone(),
+            root(&place).map(str::to_string).into_iter().collect(),
+        );
         self.push(Frame::Hold {
             x: x.clone(),
             exclusive,
@@ -13408,8 +13534,14 @@ impl<'a> Body<'a> {
                             x: binds[i].clone(),
                         })?
                     } else {
+                        // The payload stays part of the value, so what its
+                        // patterns test is tested in place too.
                         binds.clear();
-                        self.specialize(&rows, &col, v, n, |i| payload_place(&col.place, v, i))?
+                        let kept = Col {
+                            by_value: false,
+                            ..col.clone()
+                        };
+                        self.specialize(&rows, &kept, v, n, |i| payload_place(&col.place, v, i))?
                     };
                     let mut flow = self.seg.flow.clone();
                     if moving {

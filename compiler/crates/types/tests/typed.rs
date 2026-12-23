@@ -47,10 +47,13 @@ fn typed_trees_are_as_recorded() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// How much of the accepted litmus corpus has trees: the count of
-/// declarations with one, then each reason a declaration has none with
-/// its count, recorded in `tests/typed/coverage.txt`. It moves as the
-/// emitter grows; record with `BLESS=1`.
+/// What of the accepted litmus corpus has no trees: each reason a
+/// declaration has none, with its count, recorded in
+/// `tests/typed/coverage.txt`. It moves as the emitter grows; record with
+/// `BLESS=1`. The count of trees is left out: every new example changes it,
+/// so any two branches that add one would conflict. A program with an error
+/// before this stage is not counted here; `tests/litmus.txt`, of this crate
+/// or of `proverb-resolve`, records it by name.
 #[test]
 fn litmus_coverage_is_as_recorded() {
     let mut programs = Vec::new();
@@ -69,7 +72,7 @@ fn litmus_coverage_is_as_recorded() {
         }
     }
     walk(&here().join("../../../litmus"), &mut programs);
-    let mut trees = 0usize;
+    assert!(!programs.is_empty());
     let mut reasons = std::collections::BTreeMap::<String, usize>::new();
     for path in programs {
         let text = fs::read_to_string(&path).unwrap();
@@ -81,20 +84,18 @@ fn litmus_coverage_is_as_recorded() {
         if checked.errors() > 0 {
             continue;
         }
-        for (_, tree) in typed_out::emit_all(&resolved, &checked) {
-            match tree {
-                Ok(_) => trees += 1,
-                Err(why) => {
-                    // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
-                    if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
-                        eprintln!("{}: node {}", path.display(), why.node);
-                    }
-                    *reasons.entry(why.what).or_default() += 1
-                }
+        let declarations = typed_out::emit_all(&resolved, &checked);
+        assert!(!declarations.is_empty(), "{}", path.display());
+        for (_, tree) in declarations {
+            let Err(why) = tree else { continue };
+            // `TYPED_WHY=<reason>` prints where each declaration with that reason stops
+            if std::env::var("TYPED_WHY").is_ok_and(|w| w == why.what) {
+                eprintln!("{}: node {}", path.display(), why.node);
             }
+            *reasons.entry(why.what).or_default() += 1;
         }
     }
-    let mut out = format!("trees: {trees}\n");
+    let mut out = String::new();
     let mut by_count: Vec<_> = reasons.into_iter().collect();
     by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     for (what, n) in by_count {

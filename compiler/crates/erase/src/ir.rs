@@ -422,6 +422,9 @@ pub enum Stmt {
     Block(Vec<StmtId>),
     Assign(Place, Value),
     If(Operand, StmtId, StmtId),
+    /// Branch on the tag of a value. An arm's `binds` name each runtime
+    /// field of its payload, or are empty: the arm leaves the value alone
+    /// (`core.check.case`, `V => s`).
     Case(Operand, Vec<Arm>),
     /// Load only the tag. The verifier requires empty payload bindings.
     CasePlace(Place, Vec<Arm>),

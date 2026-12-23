@@ -35,6 +35,9 @@ pub const SCOPE_CALLED: Code = Code(229);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
+/// a contract entry named that the called function does not have, or named
+/// twice (`fn.contract.explicit`)
+pub const NO_ENTRY: Code = Code(224);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
@@ -98,6 +101,8 @@ pub const UNDETERMINED_PARAMETER: Code = Code(281);
 /// A `Drop` implementation that is not for its type at the type's own
 /// parameters with exactly its bounds (`core.check.drop-def`)
 pub const DROP_HEAD: Code = Code(259);
+/// A try block whose carrier type nothing says (`ops.try.target`).
+pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -140,6 +145,7 @@ pub const ALL: &[Code] = &[
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
+    NO_ENTRY,
     GENERIC_REQUIREMENT,
     FN_POINTER,
     RUNTIME_CALL_IN_LOGIC,
@@ -174,4 +180,5 @@ pub const ALL: &[Code] = &[
     HOLE_NOT_PROOF,
     UNDETERMINED_PARAMETER,
     DROP_HEAD,
+    TRY_CARRIER,
 ];

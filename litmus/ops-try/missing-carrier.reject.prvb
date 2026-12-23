@@ -1,0 +1,7 @@
+//~ question: Does a try block need its carrier type said where it is used?
+//~ spec: ops.try.target
+
+fn f(a: Option<u32>) -> u32 {
+    let _r = try { a? }; //~ error[P0287]: needs to know what it builds
+    0u32
+}

@@ -1121,12 +1121,12 @@ mod tests {
     fn pending_syntax_is_explicit_reported_and_removed_once_parseable() {
         let f = Fixture::new();
         let path = "litmus-packages/a/yes.accept.json";
-        let mut case = serde_json::json!({"question":"Can it?", "spec":["a.b"], "rfc":"0001", "entry":"app", "files":{"app/main.prvb":"fn f() { try { let x = 1u32; x }; }"}});
+        let mut case = serde_json::json!({"question":"Can it?", "spec":["a.b"], "rfc":"0001", "entry":"app", "files":{"app/main.prvb":"fn f() { do { let x = 1u32; x } while true; }"}});
         f.put(path, &case.to_string());
         let mut r = Report::default();
         packages(&f.0, &mut r);
         assert!(r.errors.iter().any(|e| e.contains("does not parse")));
-        case["unparsed"] = serde_json::json!({"app/main.prvb":"try grammar pending"});
+        case["unparsed"] = serde_json::json!({"app/main.prvb":"do-while grammar pending"});
         f.put(path, &case.to_string());
         let mut r = Report::default();
         packages(&f.0, &mut r);

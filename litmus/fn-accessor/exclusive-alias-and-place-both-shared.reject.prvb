@@ -1,0 +1,11 @@
+//~ question: Can an accessor return by `&` both an exclusive alias it wrote and the place the alias names?
+//~ spec: fn.accessor.one, core.check.accessor-def, core.check.hold, values.alias.exclusive
+
+struct Pair { a: u32, b: u32 }
+
+fn two(p: &mut Pair) -> (a: &u32, b: &u32) {
+    let x = &mut p.a;
+    x = 4;
+    (x, p.a) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
+}
+//~ if-run: `b` is known at the value `p.a` had before the write through `x`
