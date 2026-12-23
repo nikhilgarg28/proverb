@@ -32,6 +32,22 @@ pub struct ModuleInput {
     pub block: Option<SpecBlock>,
 }
 
+impl ModuleInput {
+    /// Whether both are one module of one tree, wherever its declaration
+    /// stands in the declaring file.
+    pub fn same_place(&self, other: &Self) -> bool {
+        self.logical_path == other.logical_path
+            && self.physical_path == other.physical_path
+            && self.visibility == other.visibility
+            && self.declared_in.map(|(i, _)| i) == other.declared_in.map(|(i, _)| i)
+            && self
+                .block
+                .as_ref()
+                .map(|b| (b.kind, b.declared_in, b.unloaded))
+                == (other.block.as_ref()).map(|b| (b.kind, b.declared_in, b.unloaded))
+    }
+}
+
 /// The two blocks of a module with a spec (`mod.spec`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
@@ -100,31 +116,42 @@ struct Projection {
     parsed: Parsed,
 }
 
+/// The selection of `raw`, from the selection `parsed` of `old`, when `raw`
+/// is a revision of `old` inside one function.
+fn follow(
+    old: &proverb_syntax::Tree,
+    raw: &proverb_syntax::Tree,
+    parsed: &Parsed,
+) -> Option<Parsed> {
+    let mut parsed = parsed.clone();
+    if old.shares_layout(raw) {
+        return Some(parsed);
+    }
+    let (edit, tree) = if let Some(edit) = raw.edit_since(old) {
+        (edit, parsed.tree.project_edit(edit))
+    } else {
+        let body = raw.body_since(old)?;
+        (body.bytes(), raw.project_body(old, &parsed.tree))
+    };
+    parsed.tree = tree?;
+    if let Some(ordinals) = &mut parsed.ordinals {
+        for (start, _) in std::sync::Arc::make_mut(ordinals) {
+            *start = edit.span(Span::new(*start, *start)).start;
+        }
+    }
+    Some(parsed)
+}
+
 impl Projection {
     fn advance(&mut self, raw: &proverb_syntax::Tree) -> bool {
         if self.raw.shares_layout(raw) {
             return true;
         }
-        let project = |mut parsed: Parsed| {
-            let (edit, tree) = if let Some(edit) = raw.edit_since(&self.raw) {
-                (edit, parsed.tree.project_edit(edit))
-            } else {
-                let body = raw.body_since(&self.raw)?;
-                (body.bytes(), raw.project_body(&self.raw, &parsed.tree))
-            };
-            parsed.tree = tree?;
-            if let Some(ordinals) = &mut parsed.ordinals {
-                for (start, _) in std::sync::Arc::make_mut(ordinals) {
-                    *start = edit.span(Span::new(*start, *start)).start;
-                }
-            }
-            Some(parsed)
-        };
-        let Some(parsed) = project(self.parsed.clone()) else {
+        let Some(parsed) = follow(&self.raw, raw, &self.parsed) else {
             return false;
         };
         if let Some(items) = &self.external {
-            let Some(items) = project(items.clone()) else {
+            let Some(items) = follow(&self.raw, raw, items) else {
                 return false;
             };
             self.external = Some(items);
@@ -307,14 +334,22 @@ impl Loader<'_> {
         let cacheable = external && raw.diags.is_empty() && raw.ordinals.is_none();
         if external && let Some(session) = &mut self.projection {
             if cacheable
-                && let Some((path, old)) = self.prior_leaves.remove_entry(file)
+                && let Some((path, mut old)) = self.prior_leaves.remove_entry(file)
                 && old.logical == logical
                 && old.configuration == *self.configuration
-                && old.raw.shares_layout(&raw.tree)
-                && old.text == text
+                && let Some(parsed) = follow(&old.raw, &raw.tree, &old.parsed)
             {
-                session.external_hits += 1;
-                let parsed = old.parsed.clone();
+                debug_assert!({
+                    let fresh = select(raw.clone(), &text, self.configuration);
+                    parsed.tree.same_layout(&fresh.tree) && parsed.ordinals == fresh.ordinals
+                });
+                if old.text == text {
+                    session.external_hits += 1;
+                } else {
+                    session.external_misses += 1;
+                }
+                (old.raw, old.text) = (raw.tree, text.clone());
+                old.parsed = parsed.clone();
                 session.leaves.insert(path, old);
                 self.register(&logical, file, &text, visibility, None)?;
                 self.out.parsed.push(parsed);

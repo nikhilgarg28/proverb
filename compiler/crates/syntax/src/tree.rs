@@ -176,7 +176,18 @@ pub struct TokenEdit {
     pub(crate) end: u32,
 }
 
+fn shifted(at: u32, by: i64) -> Option<u32> {
+    u32::try_from(i64::from(at) + by).ok()
+}
+
 impl TokenEdit {
+    /// The same edit of a copy that stands `by` bytes further on.
+    pub fn moved(self, by: i64) -> Option<Self> {
+        Some(Self {
+            old: Span::new(shifted(self.old.start, by)?, shifted(self.old.end, by)?),
+            end: shifted(self.end, by)?,
+        })
+    }
     pub fn old(self) -> Span {
         self.old
     }
@@ -438,17 +449,24 @@ impl Tree {
     /// Splice into a selection or generated suffix of the same previous
     /// source. Selection can change the header and the list of siblings.
     pub fn project_body(&self, old: &Tree, target: &Tree) -> Option<Tree> {
+        self.project_body_by(old, target, 0)
+    }
+
+    /// `project_body` into a rewriting of the previous source that copied
+    /// the edited function as it was, `by` bytes further on.
+    pub fn project_body_by(&self, old: &Tree, target: &Tree, by: i64) -> Option<Tree> {
         let change = self.body_since(old)?;
         if self.addressed() || old.addressed() || target.addressed() {
             return None;
         }
-        if old.shares_layout(target) {
+        if by == 0 && old.shares_layout(target) {
             return Some(self.clone());
         }
-        let (item, _) = target.function_at(change.bytes.old.start)?;
+        let bytes = change.bytes.moved(by)?;
+        let (item, _) = target.function_at(bytes.old.start)?;
         let block = item.child(Kind::Block)?;
         if item.kind() != Kind::FnItem
-            || block.span() != change.bytes.old
+            || block.span() != bytes.old
             || item.end_index() != block.end_index()
         {
             return None;
@@ -461,7 +479,7 @@ impl Tree {
             elems.push(if i == item.index() {
                 Elem {
                     next,
-                    end: change.bytes.end,
+                    end: bytes.end,
                     ..e
                 }
             } else {
@@ -472,11 +490,13 @@ impl Tree {
             let e = self.element(i);
             elems.push(Elem {
                 next: start + (e.next - change.start),
+                start: shifted(e.start, by)?,
+                end: shifted(e.end, by)?,
                 ..e
             });
         }
         let mut tree = target.replace(item, elems, None)?;
-        tree.record_body(target, block, next, change.bytes.end);
+        tree.record_body(target, block, next, bytes.end);
         Some(tree)
     }
 
@@ -696,6 +716,12 @@ impl Tree {
                     || found.iter().any(|&i| !edited.replaces(i))
             }
         }
+    }
+
+    /// Where each top-level function and direct method starts, in order.
+    pub fn function_starts(&self) -> impl Iterator<Item = u32> {
+        let functions = self.directory().functions.iter();
+        functions.map(|&(base, _)| self.element(self.packed(base)).start)
     }
 
     /// Find a top-level function or direct method in source order.
