@@ -1,0 +1,9 @@
+//~ question: Is the derive rejected on a type with a field that has no decider?
+//~ spec: gen.derive.decidable-eq
+//~ rfc: 0113
+use std::logical::DecidableEq;
+
+#[derive(Logical, Copy, DecidableEq)] //~ error[P0225]: `holds` is a `Prop`, which has no `DecidableEq`
+struct Claim { n: Nat, holds: Prop }
+
+fn main() {}

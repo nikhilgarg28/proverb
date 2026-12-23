@@ -1,0 +1,7 @@
+//~ question: Is a `forall` with no upper bound on its variable undecided?
+//~ spec: logic.decide.range
+//~ rfc: 0113
+
+logic fn from(n: Nat) -> bool { decide!(forall |i: Nat| n <= i ==> i * i >= n) } //~ error[P0325]: no upper bound on `i`
+
+fn main() {}

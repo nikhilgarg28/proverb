@@ -232,7 +232,7 @@ pub(super) fn instantiate(
         let mut actual = types.clone();
         // then its logical parameters, but those its type already fixes
         // (`Env::member_indices`)
-        let arity = tys.definition(pred).map_or(0, |def| def.arity);
+        let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
         let fixed = tys.env.member_indices.get(pred.as_str());
         actual.extend(
             f.generic
@@ -354,7 +354,7 @@ pub(super) fn written(
     let Some(def) = tys.definition(path) else {
         return super::unsupported(node, "a restatement awaiting its predicate");
     };
-    if !def.opaque || def.recursive || def.arity != args.len() {
+    if !def.opaque || def.recursive || def.parameters.len() != args.len() {
         return Ok(None);
     }
     // The same projection can appear as a model recursor in the

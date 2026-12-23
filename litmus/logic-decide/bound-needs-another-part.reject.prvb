@@ -1,0 +1,10 @@
+//~ question: Is a `forall` undecided when its bound makes sense only under another part of the premise?
+//~ spec: logic.decide.range
+//~ rfc: 0113
+use std::logical::{List, len};
+
+logic fn below_first(l: List<Nat>) -> bool {
+    decide!(forall |i: Nat| 0 < len(l) && i < l[0] ==> i < 5) //~ error[P0325]: no upper bound on `i`
+}
+
+fn main() {}

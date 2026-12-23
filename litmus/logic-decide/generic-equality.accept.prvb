@@ -1,0 +1,15 @@
+//~ question: Does the bound `T: DecidableEq` let generic code decide `===`?
+//~ spec: gen.std.decidable-eq
+//~ rfc: 0113
+use std::logical::{DecidableEq, List};
+
+logic fn count<T: Copy + DecidableEq>(l: List<T>, x: T) -> Nat {
+    match l {
+        List::Nil => 0,
+        List::Cons(y, rest) => if decide!(x === y) { 1 + count(rest, x) } else { count(rest, x) },
+    }
+}
+
+logic fn of_lists(l: List<List<Nat>>, x: List<Nat>) -> Nat { count(l, x) }
+
+fn main() {}
