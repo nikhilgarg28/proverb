@@ -1,0 +1,16 @@
+//~ question: May the permission of one place of a head of two be used up and received again?
+//~ spec: ops.using.deed, ops.using.head
+//~ rfc: 0109
+
+use std::lifetime::{Alive, Lend, Lifetime};
+
+fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
+
+fn ok(m: &u32, n: &u32) -> u32 {
+    using<(j, k)> (m.lend(), n.lend()) as (a, b) {
+        let went = relay<k>(true);
+        a.get().wrapping_add(b.get())
+    }
+}
+
+fn main() {}

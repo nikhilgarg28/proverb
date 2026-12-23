@@ -229,4 +229,5 @@ when it is out of date.
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
+| [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |

@@ -178,9 +178,11 @@ the locals declared since have been dropped and ended. For `using`, the
 call of the scope's `exit` with what it holds comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
-in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes what the scope holds (`Held<k>`) is an error of [ops.using.deed](06-operations.md);
-its core program would fail [core.check.enter.pinned](13-core.md).
+in the order of [ops.using.order](06-operations.md). The `exit` is
+passed a permission of the type `Held<k>` that the block holds at that
+point ([ops.using.deed](06-operations.md)). Where there is none the program
+is rejected; its core program could not exit the scope
+([core.check.enter.pinned](13-core.md)).
 
 r[elab.element]
 On a built-in array or slice, `v[i]` is the element place `v[i; t]` and

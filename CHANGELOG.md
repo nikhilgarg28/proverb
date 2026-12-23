@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### A `using` block may use up its permission (RFC 0109, draft)
+
+- The block may pass the permission `enter` gave it by value. It must hold
+  one of the same type at every exit, whichever one it is
+  (`ops.using.deed`, `core.check.enter.pinned`). Before, only `exit` could
+  take it. A helper that takes the permission and gives it back is now
+  accepted.
+
 ### A field read straight off a value (RFC 0100, accepted, being built)
 
 - `f()?.x` and `f().x` read a field of a value no local holds, as

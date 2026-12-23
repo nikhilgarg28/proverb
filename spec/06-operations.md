@@ -510,10 +510,13 @@ pushed to an outer place, or captured by a closure that outlives it.
 Without `<K>` the key has no name in the source.
 
 r[ops.using.deed]
-The permission `enter` gives, `Held<k>`, is an ordinary permission in the block's
-context and may be lent to calls. Every inserted `exit` consumes it. A
-block in which it, or for a head of several places any component of it, has been
-moved away or consumed at any exit is rejected.
+The permission `enter` gives, `Held<k>`, is owned by the block, as a
+function owns a permission it `needs`: it may be lent, passed by value or
+put in a value. Every inserted `exit` consumes one permission of that type
+which the block holds there: the one `enter` gave, or one its body has
+received since. One held from outside the block is never taken for it. A
+block that holds none at some exit is rejected at that exit. For a head of
+several places this holds for each component on its own.
 
 r[ops.using.order]
 Scopes are exited and locals are dropped in the reverse of the order in

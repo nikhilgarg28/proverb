@@ -1,0 +1,20 @@
+//~ question: May the permission be put in a value and taken out again before the block ends?
+//~ spec: ops.using.deed, core.check.enter.pinned
+//~ rfc: 0109
+
+use std::lifetime::{Alive, Lend, Lifetime};
+
+#[derive(!Discard)]
+struct Stash<k: Lifetime> { seen: u32, a: Alive<k> }
+
+fn stash<k: Lifetime>(seen: u32) -> Stash<k> needs(a: Alive<k>) { Stash { seen, a } }
+fn unstash<k: Lifetime>(s: Stash<k>) -> u32 gives(Alive<k>) { let Stash { seen, a } = s; seen # (a) }
+
+fn ok(n: &u32) -> u32 {
+    using<k> n.lend() as r {
+        let s = stash<k>(r.get());
+        unstash<k>(s)
+    }
+}
+
+fn main() {}
