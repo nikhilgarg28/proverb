@@ -9024,13 +9024,19 @@ fn typed_record_footprints_cover_both_overlap_directions_and_zero_sized_cells() 
     w.write("empty/lib.prvb", "");
     let std = w.0.join("empty");
     let std = std.to_str().unwrap();
-    let source = r#"use foundation::typed::{store_hits, cell_at, record_width, rec_of};
+    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, fits, store_hits, cell_at, record_width, rec_of};
 use foundation::mem::layout_size;
 
 logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
     -> @(rec_of(v, cp).width === layout_size<T>())
 {
     record_width(v, cp)
+}
+
+logic fn checked_layout<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, h: @(load(m, a, v)))
+    -> @(fits<Snap<T>>(m, a) === true)
+{
+    load_fits(m, a, v, h)
 }
 
 logic fn overlaps() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(1, 1, 1), 1) === true) { _ }

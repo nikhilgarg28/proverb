@@ -3,8 +3,8 @@
 // one ghost record per location: the logical part of the value stored
 // there. Ghost records erase; they have no bytes and no run-time cost.
 // While layouts are opaque (D167) a record holds the whole value, so the
-// typed operations read and write records, and fault, by layer 0's rules,
-// only on a block that is not live.
+// copy-load relation checks the live block's extent and alignment as well
+// as the exact record. The take and store rules still need that migration.
 
 use foundation::logical::{Nat, add_mul, sym, trans, zero_mul};
 use foundation::marker::{Copy, Logical, TypeId};
@@ -246,7 +246,14 @@ pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem)
 }
 
 pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
-    alive(m, a) === true && observe(m, a, v, true)
+    fits<T>(m, a) === true && observe(m, a, v, true)
+}
+
+pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, v)))
+    -> @(fits<T>(m, a) === true)
+{
+    let ok: @(unfold!(load(m, a, v))) = h;
+    _
 }
 
 // Whether a value of `T` may be copied or overwritten where it is stored:
