@@ -1,0 +1,125 @@
+// A kept binding assigned in the branches of a compound condition, or by its
+// tests, proves its template after them (`logic.kept`, `elab.join`).
+//~ exit 42
+fn both(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if a < 2 && b { at = a; inside = _; } else { at = 2; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn no_else(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if a == 0 || b { at = 2; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+// The branch several paths reach leaves, and the other one goes on.
+fn one_goes_on(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if a < xs.len() && b { at = a; inside = _; } else { return 7; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+// The branch one path reaches leaves, and the code after stands in the other.
+fn shared_goes_on(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if a >= xs.len() && b { return 7; } else { at = 2; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+// Some paths leave it about an earlier value, and it is assigned again.
+fn past(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 1)) {
+    let mut at = 0usize;
+    let mut inside: @(at < xs.len()) = _;
+    if a < 9 && b { at = 1; inside = _; at = a; } else { at = 9; }
+    if a < 9 || b { at = 9; } else { at = 1; inside = _; at = 5; }
+    at = 1;
+    inside = _;
+    xs[at]
+}
+
+// A test assigns it, and the paths on which it did not run have the old one.
+fn tested(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    let mut n = 0u32;
+    if b && ({ at = 2; inside = _; at }) > a && xs[at] > 2 { n = 1; } else { n = 2; }
+    let now: @(at < xs.len()) = inside;
+    if n == 1 { 9 } else { xs[at] }
+}
+
+fn first_tests(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if ({ at = 2; inside = _; at }) > a && b { return xs[at]; }
+    let now: @(at < xs.len()) = inside;
+    xs[at] ^ 8
+}
+
+fn late(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if (b || ({ at = 2; inside = _; at }) > a) && a != 1 { at = 0; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+// In a loop, whose exit takes the proof from a branch.
+fn found(xs: &[u32], a: u32, b: u32) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    let mut i = 0usize;
+    while i < xs.len() {
+        if xs[i] == a || xs[i] == b { at = i; inside = _; break; }
+        if i == 1 && a > b { at = 0; inside = _; }
+        i += 1;
+    }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn chained(xs: &[u32], to: Option<usize>, b: bool) -> u32 needs(@(xs.len() > 4)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    if let Option::Some(i) = to && (i < 3 || i == 4) && b { at = i; inside = _; }
+    match to {
+        Option::Some(i) if i == 3 || b && i == 2 => { at = i; inside = _; },
+        _ => {},
+    }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn named(xs: &[u32], a: usize, b: bool) -> u32 needs(@(xs.len() > 2)) {
+    let mut at = 1usize;
+    let mut inside: @(at < xs.len()) = _;
+    let n = xs.len();
+    if h: a < n && b { at = a; inside = _; } else { at = 2; inside = _; }
+    let now: @(at < xs.len()) = inside;
+    xs[at]
+}
+
+fn main() -> u32 needs(Abort) {
+    let xs = [1u32, 2, 3, 4, 5];
+    assert(both(&xs[..], 0, true) == 1 && both(&xs[..], 3, true) == 3 && both(&xs[..], 0, false) == 3);
+    assert(no_else(&xs[..], 0, false) == 3 && no_else(&xs[..], 1, true) == 3 && no_else(&xs[..], 1, false) == 2);
+    assert(one_goes_on(&xs[..], 3, true) == 4 && one_goes_on(&xs[..], 9, true) == 7);
+    assert(shared_goes_on(&xs[..], 9, true) == 7 && shared_goes_on(&xs[..], 9, false) == 3);
+    assert(past(&xs[..], 3, true) == 2 && past(&xs[..], 10, false) == 2);
+    assert(tested(&xs[..], 0, true) == 9 && tested(&xs[..], 5, true) == 3 && tested(&xs[..], 0, false) == 2);
+    assert(first_tests(&xs[..], 0, true) == 3 && first_tests(&xs[..], 5, true) == 11);
+    assert(late(&xs[..], 0, true) == 1 && late(&xs[..], 1, true) == 2 && late(&xs[..], 1, false) == 3);
+    assert(found(&xs[..], 9, 4) == 4 && found(&xs[..], 9, 8) == 1 && found(&xs[..], 8, 9) == 2);
+    assert(chained(&xs[..], Option::Some(4), true) == 5 && chained(&xs[..], Option::Some(3), true) == 4);
+    assert(chained(&xs[..], Option::Some(2), false) == 2 && chained(&xs[..], Option::None, true) == 2);
+    assert(named(&xs[..], 4, true) == 5 && named(&xs[..], 4, false) == 3);
+    42
+}
