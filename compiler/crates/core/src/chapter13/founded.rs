@@ -287,6 +287,46 @@ fn held_of(decls: &[InlineDecl<'_>]) -> Held {
     held
 }
 
+/// The structs and enums a type mentions, in every position.
+fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
+            args.iter().for_each(|t| mentioned(t, out));
+        }
+        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+            mentioned(t, out);
+        }
+        Ty::Any { body, .. } => mentioned(body, out),
+        _ => {}
+    }
+}
+
+/// Whether the fields of the struct or enum `name` mention it, themselves
+/// or through the fields of the declarations they mention
+/// (`Program.mentionsItself`).
+pub(super) fn mentions_itself(p: &Program, name: &str) -> bool {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut next = vec![name];
+    while let Some(n) = next.pop() {
+        let mut names = vec![];
+        if let Some(d) = p.structs.iter().find(|d| d.name == n) {
+            d.fields.iter().for_each(|f| mentioned(&f.1, &mut names));
+        } else if let Some(d) = p.enums.iter().find(|d| d.name == n) {
+            let payloads = d.variants.iter().flat_map(|v| &v.1);
+            payloads.for_each(|t| mentioned(t, &mut names));
+        }
+        if names.contains(&name) {
+            return true;
+        }
+        next.extend(names.into_iter().filter(|n| seen.insert(n)));
+    }
+    false
+}
+
 /// `types.decl.finite`: no struct or enum holds a value of its own type
 /// inline, also through the associated types implementations give. The
 /// graph is built once and its cycles found in one pass.
