@@ -290,6 +290,13 @@ replacements are syntax under builtin.syntax. `model` is removed; `snap` and
 | `Abort`, `Heap`, `Globals` | `std::perm` |
 | `Any` | `std::any` |
 
+The names of an accepted RFC that is still being built join the table above
+when its build lands:
+
+| Names | Declared in | RFC |
+|---|---|---|
+| `Or`, `Exists` | `std::logical` | 0070 |
+
 A declaration or import of the module, with one of these
 names hides it. Every other name of `std` is imported. Built-in bang forms
 are syntax, not prelude bindings, and cannot be shadowed this way.

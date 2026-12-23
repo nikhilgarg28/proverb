@@ -30,6 +30,8 @@ pub const FOREIGN_TYPE: Code = Code(222);
 pub const CLASS_IMPLEMENTED: Code = Code(223);
 
 pub const USING_KEY_ESCAPE: Code = Code(234);
+/// Scope entry and exit must be paired by using (ops.using.only).
+pub const SCOPE_CALLED: Code = Code(229);
 pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
@@ -42,8 +44,6 @@ pub const FN_POINTER: Code = Code(226);
 pub const STATIC_LINEAR: Code = Code(227);
 /// a `static` assigned or borrowed by `&mut` (`static.read`)
 pub const STATIC_WRITTEN: Code = Code(228);
-/// Scope entry and exit must be paired by using (ops.using.only).
-pub const DIRECT_SCOPE_CALL: Code = Code(229);
 /// Logical code cannot call runtime functions, including erased ones (`logic.fn`).
 pub const RUNTIME_CALL_IN_LOGIC: Code = Code(230);
 /// a C function called with nothing `trusted` to vouch for it
@@ -143,6 +143,7 @@ pub const ALL: &[Code] = &[
     FOREIGN_TYPE,
     CLASS_IMPLEMENTED,
     USING_KEY_ESCAPE,
+    SCOPE_CALLED,
     IMPL_OVERLAP,
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
@@ -150,7 +151,6 @@ pub const ALL: &[Code] = &[
     GENERIC_REQUIREMENT,
     FN_POINTER,
     STATIC_WRITTEN,
-    DIRECT_SCOPE_CALL,
     RUNTIME_CALL_IN_LOGIC,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,

@@ -11,7 +11,8 @@ impl Substitution {
     pub fn term(&self, t: &Term) -> Term {
         match t {
             Term::Var(n) => self.indices.get(n).cloned().unwrap_or_else(|| t.clone()),
-            _ => t.clone(),
+            Term::Part(j, k) => Term::Part(*j, Box::new(self.term(k))),
+            Term::Length(_) | Term::Scope(..) => t.clone(),
         }
     }
     pub fn ty(&self, t: &Ty) -> Ty {

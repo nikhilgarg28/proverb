@@ -1363,6 +1363,60 @@ fn inspect(x: u8) {
         }
     }
 
+    /// The branches of a compound condition know what it came to
+    /// (`logic.facts.flow`, `testkit/tests/source-runs/condition-*.prvb`),
+    /// and nothing about which test decided it.
+    #[test]
+    fn a_branch_knows_no_more_than_its_condition_says() {
+        for (right, wrong) in [
+            ("if a || b { prove!(a || b); }", "if a || b { prove!(a); }"),
+            ("if a || b { prove!(a || b); }", "if a || b { prove!(b); }"),
+            (
+                "if a && b { } else { prove!(!(a && b)); }",
+                "if a && b { } else { prove!(!a); }",
+            ),
+            (
+                "if !(a || b) { } else { prove!(a || b); }",
+                "if !(a || b) { } else { prove!(a && b); }",
+            ),
+            (
+                "if x > 3 || y > 3 { prove!(x > 3 || y > 3); }",
+                "if x > 3 || y > 3 { prove!(x > 4 || y > 4); }",
+            ),
+            (
+                "if a && b { return; } prove!(!(a && b));",
+                "if a && b { return; } prove!(!a);",
+            ),
+            (
+                "if a || b { return; } prove!(!a && !b);",
+                "if a || b { } prove!(!a && !b);",
+            ),
+            // a place written since then is no longer the one tested
+            (
+                "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
+                "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
+            ),
+            // a proof a branch or a test assigns goes on with the paths that
+            // ran it, and one that writes what it reads assigns it again
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 2; h = _; } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && b { z = 4; } let k: @(z < 3) = h;",
+            ),
+            (
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 2; h = _; z }) > y { } let k: @(z < 3) = h;",
+                "let mut z = 1u32; let mut h: @(z < 3) = _;
+                 if a && ({ z = 4; z }) > y { } let k: @(z < 3) = h;",
+            ),
+        ] {
+            let program = |body| format!("fn f(a: bool, b: bool, x: u32, y: u32) {{ {body} }}");
+            check_example(&program(right)).expect(right);
+            assert!(check_example(&program(wrong)).is_err(), "{wrong}");
+        }
+    }
+
     #[test]
     fn snapshot_of_bounded_integer_snapshot_is_identity() {
         check_example("logic fn capture(x: Snap<u8>) -> Snap<u8> { snap!(x) }").unwrap();

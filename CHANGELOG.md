@@ -5,6 +5,19 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
+
+- A `prop` with arms, recursive ones included, is a declaration of the logic
+  that proofs are built for and matched on (`core.decl.prop`). A lemma may
+  recurse on a smaller proof (`logic.fn.total.prop`).
+- `Arm @ (h1, .., hn)` proves or names each part of an arm's condition
+  (`logic.prop.build.parts`, `logic.prop.match.parts`).
+- `p || q` is the library proposition `Or(p, q)`, split by a match on
+  `Or::Left @ a` and `Or::Right @ b` (`logic.prop.or`). `Or` and `Exists`
+  join the names of `mod.prelude`.
+- A proposition refers to itself only as a whole part of a condition,
+  possibly under `forall` or on the right of `==>` (`logic.prop.decl.recursive`).
+
 ### References to parts (`life.project`, `life.project.exclusive`, `life.split`)
 
 - `project_ref`, `project_mut` and `split_mut` turn a storable reference into
@@ -17,6 +30,15 @@ only the current rules; the history lives here.
   projections by the shape of std's source.
 - A shared part may be a static; an exclusive part always comes from the
   whole. Writing to a `static` is reported as P0228.
+
+### Core does not end a value whose `drop` was skipped (RFC 0114, accepted)
+
+- An open place whose type implements `Drop` does not end, by `end` or at a
+  `return` (`core.check.end`, `core.check.return`, `core.check.drop-def`).
+  `values.open.owned` already said so for source programs, and Core's rules
+  left it out.
+- A `return` accepts the same open locals as `end` (`core.check.return`).
+  It asked for "moved-out or plain", which the model never did.
 
 ### Slice operations are methods with Rust's names
 

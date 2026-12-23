@@ -36,6 +36,7 @@ when it is out of date.
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
 | [PROVISIONAL (agent): new Core form `bind x := p` (core.check.bind) names a place's logical value as a defined variable, so a pattern can bind a proof field of an opened struct](core-bind-names-place-value.md) | 2026-12-17 23:59Z | Core `core.check.bind`; RFC 0080 slice 5 | D129 |
 | [PROVISIONAL (agent): Core functions with bodies may give logical results (core.check.logical-results no longer limited to bodiless fns), for RFC 0081 result tuples in std and user fns; RFC 0081 is a draft (PR #259)](core-bodies-may-give-logical-results.md) | 2026-12-18 00:09Z | Core `core.check.logical-results`; RFC 0081 | D130 |
+| [Core's chapter says that a value whose type implements `Drop` does not end opened, and that a `return` accepts what `end` accepts](core-chapter-says-an-opened-drop-type-does-not-end.md) | 2026-12-23 11:19Z | `core.check.end`, `core.check.return`, `core.check.drop-def` | — |
 | [PROVISIONAL (agent, Worker B with A and E): Core encodes dependent tuples (RFC 0081) by de Bruijn index, as M1-321 record shapes do, so tuple types compare syntactically and need no names. `Ty::Tuple.proofs` marks proof components, which the snapshot keeps as Proof shapes and the model leaves out. A tuple whose kept component's model depends on an earlier component has no model; the dependent-model case is left for later rather than encoded now](core-dependent-tuples-by-de-bruijn-index.md) | 2026-12-18 10:21Z | Core types.tuple.dependent; RFC 0081 | — |
 | [PROVISIONAL (agent, agreed by Workers A and B): Core enter pins a place of its result (a field of the tuple begin_shared returns, or the whole result). While the hold is in force the place counts as held by &, and the exit call moves exactly that place](core-enter-pins-result-place.md) | 2026-12-18 08:25Z | Core core.check.enter.pinned; RFC 0080 D8 | — |
 | [General Core in-place `replace` (RFC 0067)](core-in-place-replace.md) | 2026-12-12 17:2xZ | Core | D65 |
@@ -46,6 +47,7 @@ when it is out of date.
 | [Library Corps supply their own interpretation of machine memory and prove each access against it (expressiveness over a fixed base points-to)](corps-interpret-machine-memory.md) | 2026-12-16 10:33Z | `corp.trait` | D148 |
 | [Decision 1: `decide!(n === 0)` in a logical `if`](decide-in-logical-if.md) | 2026-12-15 19:05Z | ch05 | D86 |
 | [The generated decision index is committed and sorted by slug, so decisions added on two branches land at different places in it](decision-index-sorted-by-slug.md) | 2026-12-18 20:57Z | process (AGENTS.md rule 10) | — |
+| [A declared proposition with arms is an inductive family in `Prop` in the kernels](declared-propositions-are-kernel-families.md) | 2026-12-13 02:25Z | core.decl.prop | — |
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |
 | [RFC 0080's build renames `Deed` to `Share` and holders to Corps](deed-renamed-share-holders-corps.md) | 2026-12-16 18:26Z | ch08, `corp.trait` | D152 |
 | [Default layout stays opaque to proofs; exact layout only under `repr(C)` and similar, as in Rust](default-layout-opaque.md) | 2026-12-16 16:26Z | `mach.value` | D150 |
@@ -120,6 +122,7 @@ when it is out of date.
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
 | [IndexMut must prove preservation of every other valid element](index-mut-preserves-elements.md) | 2026-12-21 | ops.index | — |
 | [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` | — |
+| [Induction on a proof is recursion on a part that the pattern `Arm @ (h1, .., hn)` names](induction-recurses-on-a-named-part.md) | 2026-12-13 04:22Z | logic.prop.match.parts, logic.fn.total.prop | — |
 | [Initial design: places, modes, deeds, the logic layer, trust](initial-design.md) | before 2026-12-08 | whole language | D1 |
 | [Use IntoIterator as the canonical name for by-value iteration](into-iterator-name.md) | 2026-12-20 | gen.std.iter, ops.for.consume, std.iter.into | — |
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
@@ -159,6 +162,7 @@ when it is out of date.
 | [Built-in Nat `^`; `std::class` → `std::marker` (the Nat `^` part superseded by [D40](no-power-operator-std-pow.md))](nat-caret-and-std-marker-rename.md) | 2026-12-09 20:52Z | std | D37 |
 | [Nat `div`/`mod` have real match-based fuel definitions in both kernels; native numeral fast path is the trusted set; `%` carries `r < m` and `n = q*m + r`](nat-div-mod-fuel-definitions.md) | 2026-12-10 | Core prelude | D39 |
 | [No loop `invariant` construct; user proof bindings plus RFC 0040 `gives`](no-loop-invariant-construct.md) | 2026-12-09 18:03Z | ch40 | D28 |
+| [Mutually recursive propositions are rejected for now, as mutually recursive logical types are](no-mutual-propositions-yet.md) | 2026-12-13 04:23Z | logic.prop.decl.mutual | — |
 | [No `#[open]` attribute](no-open-attribute.md) | 2026-12-09 | ch22 | D32 |
 | [No performance work until after merge; order: std, gate programs, merge](no-performance-work-before-merge.md) | 2026-12-12 23:31Z | process | D69 |
 | [No `**` operator (RFC 0043 withdrawn); std `pow` with recursive body](no-power-operator-std-pow.md) | 2026-12-10 | std | D40 |
@@ -168,6 +172,7 @@ when it is out of date.
 | [The fields of `Goal` and `Proof` are private: a strategy reads a goal and combines steps, and only steps make a proof (for now)](only-steps-make-goals-and-proofs.md) | 2026-12-23 06:32Z | `logic.strategy.goal` (RFC 0101, S3) | — |
 | [Operator node is an explicit `Prim`](operator-node-is-explicit-prim.md) | 2026-12-09 | Core | D14 |
 | [Generic operators use RHS types to select a unique bound, preserve needs and gives, and bind only outermost proofs. Explicit proof arguments use method syntax.](operator-rhs.md) | 2026-12-19 06:05Z | Generic operators, method contracts | — |
+| [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |
@@ -181,6 +186,8 @@ when it is out of date.
 | [`Proof` class dropped; `Assurance` has `logic fn bound(p) -> Prop`; keep `@p` only](proof-class-dropped-assurance-bound.md) | 2026-12-09 | ch05 | D20 |
 | [An unannotated proof-closure parameter takes its type from the goal's `forall`](proof-closure-parameter-type-from-goal.md) | 2026-12-16 07:34Z | ch05 | D112 |
 | [Proofs at each exit; check std once as a package; Lean states Core rules as relations before code](proofs-at-each-exit-std-checked-once.md) | 2026-12-08 | ch13, Lean | D5 |
+| [A proof of a declared proposition is used only to prove propositions, never to compute a value](proofs-only-prove-propositions.md) | 2026-12-13 02:41Z | core.decl.prop, logic.prop.match.proof | — |
+| [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
@@ -203,6 +210,7 @@ when it is out of date.
 | [RFC 0052 static data accepted; macros: `macro fn`, `#[cfg_attr]`, derive only on types, wrap in place](rfc-0052-static-data-and-macro-forms.md) | 2026-12-10 | macros | D49 |
 | [RFC 0058 const generics: no `const fn`, no arithmetic in types, proofs see the computed value; exact IEEE in constants](rfc-0058-const-generics.md) | 2026-12-11 | ch58 | D54 |
 | [RFC 0061 (memory deeds) is superseded; there is no `PointsTo`](rfc-0061-superseded-no-points-to.md) | 2026-12-16 18:30Z | ch09 `mem.deeds` | D153 |
+| [RFC 0070 (declared propositions in the core) accepted](rfc-0070-accepted.md) | 2026-12-23 14:51Z | `logic.prop.or`, `logic.prop.decl.parts`, `logic.prop.build.parts`, `logic.prop.match.parts`, `logic.prop.decl.recursive`, `logic.prop.decl.uniform`, `logic.prop.decl.mutual`, `logic.fn.total.prop`, `core.decl.prop`, `logic.prop.match.proof` | — |
 | [RFC 0074 ledger accepted, with L2 (by-value union select moves the payload)](rfc-0074-ledger-accepted.md) | 2026-12-13 07:4xZ | Core | D76 |
 | [RFC 0077 (a function's named results are one dependent tuple) accepted](rfc-0077-accepted.md) | 2026-12-23 07:33Z | `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.enter.pinned`, `core.check.return`, `core.check.trait`, `core.syntax.functions` | — |
 | [RFC 0079 (rules for the M1 owner decisions) accepted, confirming [D126](c-const-pointer-mark.md)](rfc-0079-accepted.md) | 2026-12-18 06:34Z | ch05, ch10, ch11, ch31 | D131 |
@@ -259,3 +267,4 @@ when it is out of date.
 | [`unfold!` stays usable wherever a term is, in proofs and in signatures, also once strategies can open definitions](unfold-is-usable-anywhere.md) | 2026-12-23 09:02Z | `logic.unfold.application`, `logic.unfold.open`, `logic.unfold.signature` | — |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [Every write (`store`, `copy`, `write_bytes`) may overwrite a stored value whose ghost part is copyable (nothing linear, no Share), and faults over any other](writes-overwrite-copyable-ghost-only.md) | 2026-12-18 19:57Z | `mach.model` | D163 |
+| [A written proof has exactly the proposition stated for it: one that differs only in a `Nat` conversion is refused](written-proof-has-exactly-its-stated-proposition.md) | 2026-12-23 15:44Z | `logic.prop`, `logic.fn.lemma` | — |

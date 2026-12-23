@@ -114,7 +114,7 @@ impl<'p> Erasure<'p> {
         let sig = self.cx.signature(name)?;
         Some(Request {
             plan: self,
-            instance: Instance::root(name, sig)?,
+            instance: Instance::root(name, &sig)?,
         })
     }
 

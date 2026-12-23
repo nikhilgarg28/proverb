@@ -21,7 +21,7 @@ use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::kernel::{Inst, Kernel, covers, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -206,6 +206,17 @@ fn without<T: Clone>(xs: &[T], i: usize) -> Vec<T> {
 /// The names an arm gives its payload's components (`payloadNames`).
 fn payload_names(h: &str, n: usize) -> Vec<String> {
     (0..n).map(|i| format!("{h}.{i}")).collect()
+}
+
+/// How a place passed by `&mut` is written after the call (the model's
+/// `Lent`, `core.check.call.part`).
+struct Lent {
+    /// The place that gets the fresh content, and its type.
+    place: RPlace,
+    ty: Ty,
+    /// For an argument that is a range covering the array at `place`: the
+    /// models of its bounds, and the proof that the upper one fits `usize`.
+    whole: Option<[Tm; 3]>,
 }
 
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
@@ -1871,10 +1882,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.require_type(&t, &w, Rule::CheckCall, || {
                         format!("the argument for {x} has another type")
                     })?;
+                    let lent = self.lent(&s, place, rp.clone(), t)?;
                     let fv = self.fresh(&s)?;
-                    s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
-                    inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
-                    ws.push((rp.clone(), var(self.st, &fv)));
+                    s = s.add_logic([(fv.clone(), k.snap(self.st, &lent.ty))]);
+                    let new = var(self.st, &fv);
+                    let last = self.lent_final(&lent, new);
+                    inst = inst.bind(x, v).bind(&final_name(x), last);
+                    ws.push((lent.place, new));
                     used.push((rp.clone(), Mode::Mut));
                     held.push((rp, Mode::Mut));
                 }
@@ -1920,21 +1934,77 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         format!("the argument for {x} has another type")
                     })?;
                     let v = k.tuple(self.st, &t, parts.iter().map(|e| e.2).collect());
+                    let lents = places
+                        .iter()
+                        .zip(&parts)
+                        .map(|(p, (rp, t, _))| self.lent(&s, p, rp.clone(), t.clone()))
+                        .collect::<Chk<Vec<_>>>()?;
                     let fv = self.fresh(&s)?;
-                    s = s.add_logic([(fv.clone(), k.snap(self.st, &t))]);
-                    inst = inst.bind(x, v).bind(&final_name(x), var(self.st, &fv));
-                    for (i, (rp, _, _)) in parts.into_iter().enumerate() {
-                        let v = var(self.st, &fv);
-                        ws.push((
-                            rp.clone(),
-                            k.part(self.st, &v, &RProj::Field(i.to_string())),
-                        ));
+                    let fresh = Ty::tuple(lents.iter().map(|l| l.ty.clone()).collect());
+                    s = s.add_logic([(fv.clone(), k.snap(self.st, &fresh))]);
+                    let new = var(self.st, &fv);
+                    let news: Vec<Tm> = (0..lents.len())
+                        .map(|i| k.part(self.st, &new, &RProj::Field(i.to_string())))
+                        .collect();
+                    // the fresh tuple itself, unless a part covers an array
+                    // (`lentTuple`)
+                    let last = if lents.iter().any(|l| l.whole.is_some()) {
+                        let parts = lents.iter().zip(&news);
+                        let parts = parts.map(|(l, v)| self.lent_final(l, *v)).collect();
+                        k.tuple(self.st, &t, parts)
+                    } else {
+                        new
+                    };
+                    inst = inst.bind(x, v).bind(&final_name(x), last);
+                    ws.extend(lents.into_iter().map(|l| l.place).zip(news));
+                    for (rp, _, _) in parts {
                         used.push((rp.clone(), Mode::Mut));
                         held.push((rp, Mode::Mut));
                     }
                 }
                 _ => fail!(Rule::CheckCall, "the arguments do not match the parameters"),
             }
+        }
+    }
+
+    /// How the place `p`, resolved to `rp` of type `ty`, is written after a
+    /// call that takes it by `&mut` (`LentOk`): a range that covers an
+    /// array gives the array a fresh content.
+    fn lent(&mut self, s: &State, p: &Place, rp: RPlace, ty: Ty) -> Chk<Lent> {
+        if let Place::Range {
+            p: array, lo, hi, ..
+        } = p
+            && let (ra, t @ Ty::Array { .. }, Content::Whole(w)) = self.place(s, array)?
+            && let Some((_, n)) = self.elems(&t, &w)
+        {
+            let (index, lo, _) = self.operand(s.clone(), lo)?;
+            let (_, hi, _) = self.operand(s.clone(), hi)?;
+            if let Some(width) = unsigned_width(&index) {
+                let fits = self.k.index_fits(self.st, width, &hi);
+                let lo = self.k.index_model(self.st, width, &lo);
+                let hi = self.k.index_model(self.st, width, &hi);
+                if covers(self.st, lo, hi, n) {
+                    return Ok(Lent {
+                        place: ra,
+                        ty: t,
+                        whole: Some([lo, hi, fits]),
+                    });
+                }
+            }
+        }
+        Ok(Lent {
+            place: rp,
+            ty,
+            whole: None,
+        })
+    }
+
+    /// What an argument passed by `&mut` holds after the call, given the
+    /// fresh content `v` of the place written (`Lent.final`).
+    fn lent_final(&mut self, lent: &Lent, v: Tm) -> Tm {
+        match &lent.whole {
+            Some([lo, hi, fits]) => self.k.range(self.st, &lent.ty, &v, lo, hi, *fits),
+            None => v,
         }
     }
 
@@ -2794,10 +2864,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 binds,
                 apart,
             } => {
-                let Some(fs) = k.sig(self.st, &f.callee) else {
+                if k.sig(self.st, &f.callee).is_none() {
                     return Err(no_sig(&f.callee));
-                };
-                let s = if fs.scope_exit {
+                }
+                let s = if k.scope_exit(self.st, &f.callee) {
                     // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
                     // whose pinned place is `q`.
                     let [
@@ -2828,12 +2898,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckEnterPinned,
                         "the place is not the one pinned to this hold, or the function is not its exit"
                     );
+                    let exclusive = h.own.is_some();
+                    let Some(l) = s.lookup(x) else {
+                        fail!(Rule::Ctx, "no local {x}")
+                    };
+                    let ty = l.ty.clone();
+                    let mut unpinned = s;
+                    // What an exclusive scope lent may have been written
+                    // meanwhile.
+                    if exclusive {
+                        unpinned = self.rewritten(unpinned, x, &ty)?.0;
+                    }
                     // Only this call may move the pinned place. Its signature
                     // and logical obligations still check like any other call.
-                    let mut unpinned = s;
                     for h in unpinned.holds.iter_mut() {
                         if h.name == *x {
                             h.pinned = None;
+                            h.own = None;
                             h.exited = true;
                         }
                     }
@@ -2843,7 +2924,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let (fs, inst, s2, ws, _) = self.passes(s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none(),
+                    !self.k.scope_enter(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a function implementing Scope::enter is called only by enter"
                 );
@@ -3286,14 +3367,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fail!(Rule::CheckRelease, "{x} is not a hold in force")
         };
         need!(
-            !s.holds_on(x),
-            Rule::CheckRelease,
-            "a hold derived from this one is in force"
-        );
-        need!(
             !h.entered || h.exited,
             Rule::CheckEnterPinned,
             "the pinned permission has not been passed to exit"
+        );
+        need!(
+            !s.holds_on(x),
+            Rule::CheckRelease,
+            "a hold derived from this one is in force"
         );
         let Some(l) = s.lookup(x).cloned() else {
             fail!(Rule::Ctx, "no local {x}")
@@ -4684,7 +4765,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used) = self.passes(s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none() && !fs.scope_exit,
+                    !self.k.scope_enter(self.st, &f.callee)
+                        && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -4757,14 +4839,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     fail!(Rule::CheckEnter, "no such function")
                 };
-                let Some(exit) = &fs.scope_enter else {
-                    fail!(
-                        Rule::CheckEnter,
-                        "the function does not implement Scope::enter"
-                    )
-                };
                 need!(
-                    !fs.scope_exit && fs.results == 1,
+                    k.scope_enter(self.st, &f.callee),
+                    Rule::CheckEnter,
+                    "the function does not implement Scope::enter"
+                );
+                need!(
+                    fs.results == 1,
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
@@ -4777,10 +4858,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(l) = s.lookup(x) else {
                     fail!(Rule::Ctx, "no local {x}")
                 };
+                let exclusive = matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))]);
                 need!(
-                    l.access == Access::Lent(matches!(fs.params.as_slice(), [(_, (Mode::Mut, _))])),
+                    l.access == Access::Lent(exclusive),
                     Rule::CheckEnter,
-                    "the hold is not of mode &"
+                    "the hold is not of the mode enter takes"
                 );
                 let Content::Whole(t) = &l.content else {
                     fail!(Rule::CheckEnter, "the held place is not whole")
@@ -4796,6 +4878,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "the held place has another type"
                 );
+                let own = RPlace::root(Root::Loc(x.clone()));
+                need!(
+                    if exclusive {
+                        self.can_write(&s, &own)
+                    } else {
+                        self.can_read(&s, &own)
+                    },
+                    Rule::CheckHold,
+                    "the place {x} entered is itself held"
+                );
                 need!(
                     fs.needs.is_empty(),
                     Rule::CheckEnter,
@@ -4805,12 +4897,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckEnter, "enter yields places")
                 };
                 let n = fs.gives.len().min(1);
-                let (mut s0, inst) = self.gives(
-                    s.clone(),
-                    inst0.bind(this, *t),
-                    std::slice::from_ref(key),
-                    &fs.gives[..n],
-                )?;
+                let mut inst0 = inst0.bind(this, *t);
+                let mut held = s.clone();
+                // `enter(&mut self)` may write the place it holds
+                if exclusive {
+                    let ty = l.ty.clone();
+                    let (s1, w) = self.rewritten(held, x, &ty)?;
+                    held = s1;
+                    inst0 = inst0.bind(&final_name(this), w);
+                }
+                let (mut s0, inst) =
+                    self.gives(held, inst0, std::slice::from_ref(key), &fs.gives[..n])?;
                 need!(
                     !s0.has_name(v),
                     Rule::CheckEnter,
@@ -4852,19 +4949,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the pinned place is the result or one of its fields"
                     ),
                 }
-                let mut target = f.clone();
-                target.callee = super::Callee::Fn { g: exit.clone() };
-                target.indices.push(var(self.st, key));
+                let key_tm = var(self.st, key);
+                let Some(target) = k.exit_of(f, key_tm) else {
+                    fail!(Rule::CheckEnterPinned, "the implementation names no exit")
+                };
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
                         h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
+                        h.own = exclusive.then(|| own.clone());
                     }
                 }
                 Ok(Some((s1, rest)))
             }
         }
+    }
+
+    /// The held place `x`, of type `ty`, after a function that takes it by
+    /// `&mut` may have written it: its content is a new variable
+    /// (`State.rewritten`, `core.check.enter.exclusive`).
+    fn rewritten(&mut self, mut s: State, x: &str, ty: &Ty) -> Chk<(State, Tm)> {
+        let w = self.fresh(&s)?;
+        s.logic.push((w.clone(), self.k.snap(self.st, ty)));
+        let w = var(self.st, &w);
+        Ok((s.set_content(x, Content::Whole(w)), w))
     }
 
     /// The name a hold of an accessor call binds.
@@ -5342,10 +5451,27 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
+            // an associated type with logical parameters is a function of
+            // them
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| {
+                    let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
+                    let as_: Vec<Tm> = super::kernel::assoc_index_tys(t, n, &i.ty)
+                        .iter()
+                        .map(|a| under.model_image(st, a))
+                        .collect();
+                    let bs = lookup(&i.assoc_binders, n.as_str()).cloned().unwrap_or_default();
+                    let sigma: Vec<(String, Tm)> = bs
+                        .iter()
+                        .enumerate()
+                        .map(|(j, b)| (b.clone(), mk::bound(st, (bs.len() - 1 - j) as u32)))
+                        .collect();
+                    let u = u.subst(st, &[], &sigma);
+                    let m = under.model_image(st, &u);
+                    as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
+                })
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);
@@ -7463,6 +7589,8 @@ impl Snapshot {
             statics: p.statics.clone(),
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
+            scope_trait: p.scope_trait.clone(),
+            scope_trait_mut: p.scope_trait_mut.clone(),
         };
         let bodies = p.bodies.iter().skip(prefix).cloned().collect();
         Self {
@@ -7507,6 +7635,8 @@ impl Snapshot {
             impls,
             erased_fns,
             bound,
+            scope_trait,
+            scope_trait_mut,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;
