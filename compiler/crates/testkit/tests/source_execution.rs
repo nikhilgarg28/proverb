@@ -368,3 +368,8 @@ fn a_search_reads_no_more_than_the_slice_it_borrows() {
 fn array_fills_store_the_value_in_every_element() {
     assert_source_returns_42(include_str!("source-runs/array-fills.prvb"));
 }
+
+#[test]
+fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
+    assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
+}
