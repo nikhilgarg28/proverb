@@ -9017,6 +9017,44 @@ fn main() {}
     }
 }
 
+#[test]
+fn typed_record_footprints_cover_both_overlap_directions_and_zero_sized_cells() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("empty")).unwrap();
+    w.write("empty/lib.prvb", "");
+    let std = w.0.join("empty");
+    let std = std.to_str().unwrap();
+    let source = r#"use foundation::typed::{store_hits, cell_at, record_width, rec_of};
+use foundation::mem::layout_size;
+
+logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
+    -> @(rec_of(v, cp).width === layout_size<T>())
+{
+    record_width(v, cp)
+}
+
+logic fn overlaps() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(1, 1, 1), 1) === true) { _ }
+logic fn extends_into() -> @(store_hits(cell_at(1, 1, 1), 1, cell_at(1, 4, 0), 4) === true) { _ }
+logic fn adjacent() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(1, 4, 1), 4) === false) { _ }
+logic fn sibling() -> @(store_hits(cell_at(1, 0, 0), 0, cell_at(1, 0, 1), 0) === false) { _ }
+logic fn same_cell() -> @(store_hits(cell_at(1, 0, 0), 0, cell_at(1, 0, 0), 0) === true) { _ }
+logic fn over_zero() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(1, 1, 1), 0) === true) { _ }
+logic fn foreign() -> @(store_hits(cell_at(1, 4, 0), 4, cell_at(2, 4, 0), 4) === false) { _ }
+fn main() {}
+"#;
+    w.write("main.prvb", source);
+    success(w.run(&["check", "--std", std, "main.prvb"]));
+    // A write at offset one must see the record that starts at zero.
+    let bad = source.replace(
+        "cell_at(1, 1, 1), 1, cell_at(1, 4, 0), 4) === true",
+        "cell_at(1, 1, 1), 1, cell_at(1, 4, 0), 4) === false",
+    );
+    w.write("main.prvb", bad);
+    let rejected = w.run(&["check", "--std", std, "main.prvb"]);
+    assert!(!rejected.status.success());
+    assert!(text(&rejected).contains("P0312"), "{}", text(&rejected));
+}
+
 // A match on a snapshot field supplies an equation about that field.
 // Only the matching readiness predicate can refute the empty arm.
 #[test]

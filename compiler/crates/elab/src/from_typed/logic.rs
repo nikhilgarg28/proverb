@@ -7655,7 +7655,7 @@ impl Types<'_> {
             // the prelude's definition at this fn's own generic binders
             (None, Some(item)) if item == "typed.record.mk" => {
                 // The constructor takes the small snapshot type followed by
-                // its value and the copy flag. The kernel checks this ordinary
+                // its value, copy flag and byte width. The kernel checks the
                 // application against the declared dependent telescope.
                 let (c::TmTree::Const { name, .. }, [(param, _)]) = (&ret, binders.as_slice())
                 else {
@@ -8558,14 +8558,15 @@ impl Types<'_> {
     /// enum: `mk` for a struct, else each variant, with its fields' types.
     pub(super) fn logical_ctors(&self) -> Option<R<Vec<super::LogicalCtor>>> {
         if self.d.lang.as_deref() == Some("typed.record") {
-            // The private seal hides a dependent pair. Only its copy flag
-            // can be projected from source. No value is erased in the proof.
+            // The private seal hides a dependent pair. The copy flag and
+            // footprint are visible, the dependent payload stays private.
             return Some(Ok(vec![(
                 "mk".into(),
                 vec![
                     ("$type".into(), c::TmTree::Sort { u: 1 }),
                     ("$snapshot".into(), t_::var(&field_var("$type"))),
                     ("copyable".into(), t_::bool_ty()),
+                    ("width".into(), t_::c("Nat", &[])),
                 ],
             )]));
         }

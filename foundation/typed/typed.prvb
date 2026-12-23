@@ -11,7 +11,8 @@ use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
-use foundation::mem::layout_size;
+use foundation::bytes;
+use foundation::mem::{layout_size, layout_align};
 
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
@@ -141,11 +142,23 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
 // above the types it can hold, so it cannot itself be a payload.
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "typed.record" })]
-pub struct Rec { _seal: (), pub copyable: bool }
+pub struct Rec { _seal: (), pub copyable: bool, pub width: Nat }
 
-// Construct the dependent record. No universal decoding operation.
+// The footprint of an old record is needed even when the next write has
+// a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-pub logic fn rec_of<T: Logical + Copy>(v: T, copyable: bool) -> Rec { .. }
+logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec { .. }
+
+pub logic fn rec_of<T: Logical + Copy>(v: T, copyable: bool) -> Rec {
+    pack_record(v, copyable, layout_size<T>())
+}
+
+pub logic fn record_width<T: Logical + Copy>(v: T, cp: bool)
+    -> @(rec_of(v, cp).width === layout_size<T>())
+{
+    rewrite rec_of(v, cp) => unfold!(rec_of(v, cp));
+    _
+}
 
 // Typed memory.
 #[derive(Logical, Copy)]
@@ -162,6 +175,49 @@ pub logic fn alive(m: Mem, a: Loc) -> bool {
         Option::Some(_) => true,
         Option::None => false,
     }
+}
+
+// The raw block guard checks the full extent, the offset and the block's
+// own alignment. The snapshot type carries the layout of the runtime type.
+pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> bool {
+    match live(m.raw, a.addr.blk) {
+        Option::Some(b) => bytes::fits(b, a.addr.off, layout_size<T>(), layout_align<T>()),
+        Option::None => false,
+    }
+}
+
+// A zero-byte write replaces only its own cell. A positive-width write
+// clears zero-sized records in the written byte range too (D147).
+pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
+    if same(a, b) {
+        true
+    } else {
+        let span: Nat = if decide!(width === 0) { 1 } else { width };
+        decide!(a.addr.blk === b.addr.blk && 0 < size
+            && b.addr.off < a.addr.off + size && a.addr.off < b.addr.off + span)
+    }
+}
+
+// A record map need not enumerate its domain. Quantify over lookups.
+pub logic fn clearable(m: Mem, a: Loc, size: Nat) -> Prop {
+    forall |b: Loc| forall |r: Rec|
+        (m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+        ==> r.copyable === true
+}
+
+logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
+    match old {
+        Option::None => Option::None,
+        Option::Some(r) => if store_hits(a, size, b, r.width) { Option::None } else { old },
+    }
+}
+
+pub logic fn after_store(m: Mem, a: Loc, fresh: Rec) -> Mem {
+    Mem { raw: m.raw, tags: m.tags, recs: |b: Loc| if same(a, b) {
+        Option::Some(fresh)
+    } else {
+        keep_record(a, fresh.width, b, (m.recs)(b))
+    } }
 }
 
 // Exact observation is a relation. The proposed result must match the
