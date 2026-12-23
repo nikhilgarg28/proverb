@@ -1,6 +1,6 @@
 # RFC 0106: A range of the whole array has the array's contents
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/whole-array-loans.md
 - **Supersedes:** none
 
@@ -56,15 +56,21 @@ way round.
 A range `a[o1..o2]` of an array of type `[T; n]` *covers* the array when
 `o1` is the constant 0 and `o2` is `n` itself: the same constant, or the
 same const parameter. So `a[..]`, `a[0..]` and, for `n = 3`, `a[0..3]` all
-cover `a`. `a[0..k]` does not, even where `k === 3` is known: Core compares
-the bounds and proves nothing.
+cover `a`. Core looks at the value each bound has where the range is used.
+A local that holds the literal `3` covers. `a[0..1 + 2]` does not, and
+neither does `a[0..k]` with a proof that `k === 3`: nothing is computed or
+proved. In `a[..][..]` the inner range covers, and the outer one is an
+ordinary range of a slice.
 
 - **Reading.** The content of a range that covers `a` is the list of `a`.
 - **Lending by `&mut`.** After the call, or the release of an accessor
   call, `a` has a fresh value `v` of type `Snap [T; n]`, as after `&mut a`.
-  What the callee says of `final!(s)` is said of the elements of `v`.
-- **A named view.** `let v = &mut a[..]` holds `a`, and each use of `v` as a
-  slice is the range of `v` that covers it. Facts proved through `v` then
+  What the callee says of `final!(s)` is said of the elements of `v`. If one
+  call also lends an empty range of `a`, its writes apply in argument order,
+  as today.
+- **A named view.** `let v = &mut a[..]` holds `a`, so in Core `v` has type
+  `[T; n]`, and each use of `v` as a slice is the range of `v` that covers
+  it. A closure that captures `v` captures the array. Facts proved through `v` then
   hold of `a` when `v` ends.
 - **Logic.** `a[..]` in a contract is the same list.
 
@@ -79,6 +85,27 @@ That is `types.slice`, and a trusted or extern function has to respect it
 too. Today `splice` keeps the length whatever the callee does, so Core does
 not lean on `types.slice` there. With this RFC it does.
 
+### A program it stops accepting
+
+```
+fn fill(a: &mut [u32; 3], hi: usize, s: &[u32])
+    needs(@(hi <= 3)) gives(@(final!(a)[0..hi] === s)) { .. }
+
+fill(&mut a, 3, &s);
+same(&a[..], &s);      // needs its two slices equal: accepted today
+```
+
+`fill`'s contract has a range up to a parameter, so it does not cover, and
+it stays `drop 0 (take hi l)` when the call puts `3` for `hi`. The caller's
+`a[..]` is `l`. Today both are the first term. With any smaller `hi` nothing
+changes. The same happens for a requirement, and for const parameters. The
+caller then has to prove the step, that taking all of a list gives the list.
+
+The choice can not be made again at the call: the two terms are equal by a
+theorem, so a contract checked with one is not a contract with the other.
+This is the price of the rule, and the main thing to weigh. No use of it was
+found in std.
+
 ### What it does not do
 
 - **`Vec` and other owners.** Their view is a function call, and Core does
@@ -92,9 +119,11 @@ not lean on `types.slice` there. With this RFC it does.
   affected, nor are facts about single elements. This needs its own
   decision about what `a.len()` means in logic.
 - **Other ranges.** `sort(&mut a[0..2])` then `&a[0..2]` still loses facts.
-- **An array that is an element of another**, as `m[1][..]`. After the call
-  `m` is updated at `1`, and reading `m[1]` back equals what was written
-  only by a theorem. An array that is a field has no such step.
+- **An array at an unknown index of another**, as `m[i][..]`. After the call
+  `m` is updated at `i`, and reading `m[i]` back equals what was written
+  only by a theorem. Where the outer list and the index are known, as
+  `m[1][..]` on a local array of arrays, it computes and facts carry. An
+  array that is a field has no such step.
 
 ## Rules
 
@@ -104,8 +133,8 @@ that covering ranges overlap as before.
 
 | Rule | Examples |
 |---|---|
-| `core.check.element` | `litmus-packages/whole-view/array-in-field.accept.json`, `litmus-packages/whole-view/const-length.accept.json`, `litmus-packages/whole-view/element-from-slice.accept.json`, `litmus-packages/whole-view/element-to-slice.accept.json`, `litmus-packages/whole-view/empty-array.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json`, `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/index-from-slice.accept.json`, `litmus-packages/whole-view/other-spellings.accept.json`, `litmus-packages/whole-view/part-kept.reject.json`, `litmus-packages/whole-view/returned-view.accept.json` |
-| `core.check.call.part` | `litmus-packages/whole-view/array-in-field.accept.json`, `litmus-packages/whole-view/const-length.accept.json`, `litmus-packages/whole-view/element-from-slice.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json`, `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/length-kept.accept.json`, `litmus-packages/whole-view/part-kept.reject.json`, `litmus-packages/whole-view/unstated-change.reject.json` |
+| `core.check.element` | `litmus-packages/whole-view/array-in-field.accept.json`, `litmus-packages/whole-view/computed-bound.reject.json`, `litmus-packages/whole-view/const-length.accept.json`, `litmus-packages/whole-view/element-from-slice.accept.json`, `litmus-packages/whole-view/element-to-slice.accept.json`, `litmus-packages/whole-view/empty-array.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json`, `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/index-from-slice.accept.json`, `litmus-packages/whole-view/local-bound.accept.json`, `litmus-packages/whole-view/other-spellings.accept.json`, `litmus-packages/whole-view/parameter-bound.reject.json`, `litmus-packages/whole-view/part-kept.reject.json`, `litmus-packages/whole-view/returned-view.accept.json` |
+| `core.check.call.part` | `litmus-packages/whole-view/array-in-field.accept.json`, `litmus-packages/whole-view/const-length.accept.json`, `litmus-packages/whole-view/element-from-slice.accept.json`, `litmus-packages/whole-view/fact-after-write.reject.json`, `litmus-packages/whole-view/fact-between-loans.accept.json`, `litmus-packages/whole-view/length-kept.accept.json`, `litmus-packages/whole-view/part-kept.reject.json`, `litmus-packages/whole-view/unknown-index.reject.json`, `litmus-packages/whole-view/unstated-change.reject.json` |
 | `core.check.alias` | `litmus-packages/whole-view/fact-after-hold.accept.json`, `litmus-packages/whole-view/named-held.reject.json`, `litmus-packages/whole-view/named-length.accept.json`, `litmus-packages/whole-view/returned-view.accept.json` |
 | `core.check.apart` | `litmus-packages/whole-view/empty-range.accept.json`, `litmus-packages/whole-view/overlap.reject.json`, `litmus-packages/whole-view/shared-overlap.accept.json` |
 
@@ -114,7 +143,7 @@ that covering ranges overlap as before.
 | Area | Effect |
 |---|---|
 | Types and interfaces | None. |
-| Contracts, logic and proofs | Facts carry in more programs. For a covering range, a callee no longer has to state `final!(s).len() === s.len()`. For other ranges it still does. |
+| Contracts, logic and proofs | Facts carry in more programs, and one kind of program is lost, above. For a covering range, a callee no longer has to state `final!(s).len() === s.len()`. For other ranges it still does. |
 | Ownership and permissions | None. A named view holds the whole array, as the range does today for every use but an empty range beside it. |
 | Erasure and runtime behavior | None. |
 | Modules, compilation and caching | No new serialized form. Stored libraries are checked again, since contents change. Terms get smaller. |
@@ -160,13 +189,16 @@ with PR 504. It has the reading and lending rules and the meaning in logic,
 in about 135 lines of Core and elaboration. It does not have the rule for
 named views, nor any Lean.
 
-- **Examples.** 17 of the 19 have the outcome this RFC proposes. The other
+- **Examples.** 21 of the 23 have the outcome this RFC proposes. The other
   two, `fact-after-hold` and `named-length`, need the rule for named views
-  and are still refused. Six that are refused today check.
-- **Nothing lost.** std checks without a change. No program changed from
-  accepted to refused among 107 probes, most of them written by the
-  reviewers to break the previous draft, and the 15 litmus files that use a
-  range.
+  and are still refused. Seven that are refused today check.
+- **What is lost.** std checks without a change. No program changed from
+  accepted to refused among 107 probes and the 15 litmus files that use a
+  range. The last review then wrote four programs that did, all of the kind
+  shown above. It found no false statement accepted.
+- **Not shown.** Facts after the release of an accessor that was lent
+  `&mut a[..]`: the one program tried is refused today and by the
+  experiment, for a reason not found.
 - **Size.** `sort(&mut a[..])` repeated on one array:
 
 | Sorts | Core output today | With the experiment |

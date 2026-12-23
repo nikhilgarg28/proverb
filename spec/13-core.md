@@ -569,7 +569,8 @@ leaves `r` whole. Afterwards the content of `r` is its old content with the
 part replaced by the fresh variable `v`: `t{f := v}` for a field,
 `t.update(i, v)` for an element at `i`, `t.splice(lo, hi, v)` for a range,
 composed along the path. Proposed by RFC 0106: for a range that covers an
-array ([core.check.element](#checking-statements)), `v` has type
+array ([core.check.element](#checking-statements)) and is the whole of `q`,
+`v` has type
 `Snap [T; n]` and replaces that array's content, and the final content of
 the argument is the content the range has at `v`. Where, at any level of the path, the field the
 path goes through is mentioned by the type of a sibling field at that
@@ -596,9 +597,9 @@ An element place `p[o; t]` needs `p` of type `[T; n]` or `[T]` and
 content for a slice. Its content is the element of `p`'s content at `o`. A
 range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
 `[T]` and its content is the subsequence from `o1` to `o2`. Proposed by RFC
-0106: a range *covers* an array when `o1` has the value of the constant 0
-and `o2` has the value `n`, as the same constant or the same const
-parameter and not by a proof. The content of a range that covers `p` is the
+0106: a range *covers* an array when the content term of `o1` is the literal
+0 and that of `o2` is the literal `n` or the const parameter `n`. Neither
+term is computed further, and no proof is used. The content of a range that covers `p` is the
 element list of `p`'s content itself. An element or
 range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
