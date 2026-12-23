@@ -685,13 +685,16 @@ impl Body<'_> {
             let position = if i < k { i } else { checked[0] };
             let v = self.id(&c::TmTree::Var { x: x.clone() });
             logical.push(v);
-            at.push((position.to_string(), v));
+            at.push((c::kernel::field_name(&position.to_string()), v));
         }
         let mut tys = vec![];
         for &i in &data {
             let u = c::Ty::tuple_element(self.st, &elems, i);
             // a run-time part named by another has no value here yet
-            if data.iter().any(|j| u.mentions(self.st, &j.to_string())) {
+            if data
+                .iter()
+                .any(|j| u.mentions(self.st, &c::kernel::field_name(&j.to_string())))
+            {
                 return unsupported(
                     node,
                     "a dependent result whose run-time parts name one another",

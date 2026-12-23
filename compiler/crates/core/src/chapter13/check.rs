@@ -20,7 +20,7 @@ use super::erase;
 use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 type TT = super::TmTree;
-use super::kernel::{Inst, Kernel, final_name, lookup};
+use super::kernel::{Inst, Kernel, field_name, final_name, lookup};
 use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
@@ -1356,19 +1356,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     }
 
     fn siblings(&mut self, t: &Tm, fs: &[(String, Ty)]) -> Inst {
-        Inst {
-            types: vec![],
-            terms: fs
-                .iter()
-                .map(|f| {
-                    (
-                        f.0.clone(),
-                        self.k.part(self.st, t, &RProj::Field(f.0.clone())),
-                    )
-                })
-                .collect(),
-            params: vec![],
-        }
+        let parts = fs.iter().map(|f| {
+            let part = self.k.part(self.st, t, &RProj::Field(f.0.clone()));
+            (&f.0, part)
+        });
+        Inst::fields(parts)
     }
 
     /// `PlaceOk`.
@@ -2873,11 +2865,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for (f, t) in lf {
                     let t = match lookup(&fs, f.as_str()) {
                         Some(Ty::Logical { ty: a }) => {
-                            let inst = Inst {
-                                types: vec![],
-                                terms: values.clone(),
-                                params: vec![],
-                            };
+                            let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                             let want = k.subst(self.st, &inst, a);
                             self.term_here(s, t, &want)?
                         }
@@ -2887,11 +2875,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     lf_filled.push((f.clone(), t));
                 }
                 let lf = &lf_filled;
-                let inst = Inst {
-                    types: vec![],
-                    terms: values.clone(),
-                    params: vec![],
-                };
+                let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                 for (e, t) in rf.iter().zip(&types) {
                     let Some(u) = lookup(&fs, e.0.as_str()) else {
                         continue;
@@ -3054,7 +3038,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             e
                         }
                     };
-                    inst.terms.push((f.clone(), v));
+                    inst.terms.push((field_name(f), v));
                 }
                 need!(
                     remaining.next().is_none(),
@@ -3418,7 +3402,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mentioned = self
                     .k
                     .fields_of(self.st, &t)
-                    .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(self.st, f)));
+                    .is_some_and(|fs| fs.iter().any(|(_, u)| u.mentions(self.st, &field_name(f))));
                 if mentioned {
                     Ok(true)
                 } else {
@@ -3677,10 +3661,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         for (name, _, c) in &fields {
             if let Content::Whole(t) = c {
-                inst.terms.push((name.clone(), *t));
+                inst.terms.push((field_name(name), *t));
             } else {
                 need!(
-                    !declared.mentions(self.st, name),
+                    !declared.mentions(self.st, &field_name(name)),
                     Rule::CheckConstruct,
                     "a field needed by the logical initializer is not whole"
                 );
@@ -3893,11 +3877,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         _ => fail!(Rule::CheckPack, "the field {} is not whole", e.0),
                     }
                 }
-                let inst = Inst {
-                    types: vec![],
-                    terms: values.clone(),
-                    params: vec![],
-                };
+                let inst = Inst::fields(values.iter().map(|(f, t)| (f, *t)));
                 // A field put saves the permission's actual type. At pack,
                 // compare it at the final sibling values with the same
                 // logical conversion as a put into a permission local.
@@ -7606,6 +7586,7 @@ fn check_program_bodies(
         jobs: mut bodies,
         defined,
     } = function_bodies(p, base)?;
+    super::names::none_reserved(&functions, p)?;
     let p = &*super::any::prepare_types(&functions, st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
