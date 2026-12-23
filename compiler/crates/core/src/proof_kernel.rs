@@ -86,6 +86,8 @@ pub(crate) struct AdmissionReuse {
     pub count: usize,
     pub exact: bool,
     pub same_interface: bool,
+    /// With the same interface, the opaque definitions with another value.
+    pub edited: Vec<String>,
 }
 
 impl Definition {
@@ -1940,9 +1942,10 @@ impl CheckedLogicEnv {
         })
     }
     /// The body of the admitted definition `name`, for elaboration to read:
-    /// it decides nothing.
-    pub fn body_of(&mut self, name: &str) -> Option<Term> {
+    /// it decides nothing. `read` is told each definition it is read from.
+    pub fn body_of(&mut self, name: &str, read: &mut dyn FnMut(&str)) -> Option<Term> {
         unfold::body(name, &mut |name| {
+            read(name);
             self.kernel.read_in(name).ok()?;
             let value = self.kernel.definitions.get(name)?.value;
             Some(self.kernel.output(value))
@@ -2005,11 +2008,13 @@ impl CheckedLogicEnv {
                     count: prefix,
                     exact,
                     same_interface: exact,
+                    edited: vec![],
                 },
             ));
         }
         let mut reused = prefix;
         let mut same = true;
+        let mut edited = vec![];
         next.with_store(st, |env| {
             for d in suffix {
                 if same {
@@ -2021,6 +2026,9 @@ impl CheckedLogicEnv {
                         continue;
                     }
                     same = prior.is_some_and(|old| old.same_interface(d));
+                    if same {
+                        edited.push(d.name.clone());
+                    }
                 }
                 let mut binding = None;
                 env.admit_located(d.clone(), &mut binding)
@@ -2035,6 +2043,7 @@ impl CheckedLogicEnv {
                 count: reused,
                 exact: false,
                 same_interface,
+                edited,
             },
         ))
     }

@@ -1123,6 +1123,13 @@ struct Declarations<'p> {
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
+/// What a checking worker read of the environment since it was last asked.
+#[derive(Default)]
+struct ReadLog {
+    signatures: RefCell<Vec<usize>>,
+    bodies: RefCell<std::collections::BTreeSet<String>>,
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1131,7 +1138,7 @@ pub struct Kernel<'p> {
     pub(super) program: &'p Program,
     declarations: std::sync::Arc<Declarations<'p>>,
     // Local to a checking worker, shared with scoped views used by search.
-    signature_reads: Option<Rc<RefCell<Vec<usize>>>>,
+    reads: Option<Rc<ReadLog>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -2316,7 +2323,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations: std::sync::Arc::new(declarations),
             env: Rc::new(RefCell::new(env)),
-            signature_reads: None,
+            reads: None,
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2371,7 +2378,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations,
             env: Rc::new(RefCell::new(Ok(logic))),
-            signature_reads: None,
+            reads: None,
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2385,7 +2392,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             declarations: self.declarations.clone(),
             env: Rc::clone(&self.env),
-            signature_reads: self.signature_reads.clone(),
+            reads: self.reads.clone(),
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             scope,
@@ -2410,8 +2417,18 @@ impl<'p> Kernel<'p> {
     /// The body of the admitted definition `name`, for elaboration to run
     /// (`logic.strategy.run`). Reading it decides nothing.
     pub fn body_of(&self, st: &mut Store, name: &str) -> Option<crate::proof_kernel::Term> {
-        self.with_env(st, |env| env.body_of(name).ok_or_else(String::new))
-            .ok()
+        let mut read = |name: &str| {
+            if let Some(reads) = &self.reads {
+                let mut bodies = reads.bodies.borrow_mut();
+                if !bodies.contains(name) {
+                    bodies.insert(name.to_string());
+                }
+            }
+        };
+        self.with_env(st, |env| {
+            env.body_of(name, &mut read).ok_or_else(String::new)
+        })
+        .ok()
     }
 
     /// The implementation-resolution view of this kernel, which needs no
@@ -4318,18 +4335,20 @@ impl<'p> Kernel<'p> {
 
     /// Begin recording only after global checks. The caller drains the
     /// worker's buffer at each body boundary, including on failure.
-    pub(super) fn record_signatures(&mut self) {
-        self.signature_reads = Some(Rc::default());
+    pub(super) fn record_reads(&mut self) {
+        self.reads = Some(Rc::default());
     }
 
-    pub(super) fn take_signatures(&self) -> Vec<usize> {
-        let Some(reads) = &self.signature_reads else {
-            return vec![];
+    /// The signatures read since the last call, by position, and the
+    /// definitions whose bodies a proof strategy ran.
+    pub(super) fn take_reads(&self) -> (Vec<usize>, std::collections::BTreeSet<String>) {
+        let Some(reads) = &self.reads else {
+            return Default::default();
         };
-        let mut indices = reads.take();
+        let mut indices = reads.signatures.take();
         indices.sort_unstable();
         indices.dedup();
-        indices
+        (indices, reads.bodies.take())
     }
 
     /// Ordinary and erased signatures in `Kernel.Program.sigs` order.
@@ -4345,9 +4364,9 @@ impl<'p> Kernel<'p> {
         };
         let row = self.functions().get(g)?;
         if let Some(index) = row.signature
-            && let Some(reads) = &self.signature_reads
+            && let Some(reads) = &self.reads
         {
-            let mut reads = reads.borrow_mut();
+            let mut reads = reads.signatures.borrow_mut();
             if reads.last() != Some(&index) {
                 reads.push(index);
             }

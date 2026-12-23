@@ -26,7 +26,7 @@ use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
 };
-use crate::proof_kernel::CheckedLogicEnv;
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
 use super::error::{Cause, FieldIndex};
 pub use super::error::{CoreError, Rule, Why};
@@ -308,9 +308,17 @@ struct BodyReads {
     // renaming any static invalidates the entire snapshot.
     statics: Vec<usize>,
     signatures: Vec<usize>,
+    /// The definitions whose bodies the proof strategies of this body ran
+    /// (`logic.strategy.crate`). Everything else reads an opaque definition
+    /// by its type.
+    ran: std::collections::BTreeSet<String>,
 }
 
 impl BodyReads {
+    fn is_empty(&self) -> bool {
+        self.statics.is_empty() && self.signatures.is_empty() && self.ran.is_empty()
+    }
+
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
@@ -7180,6 +7188,8 @@ struct EnvironmentChanges {
     signatures: Vec<usize>,
     initializers: Vec<usize>,
     definitions: bool,
+    /// The opaque definitions with another body, where no other changed.
+    edited: Vec<String>,
 }
 
 impl EnvironmentChanges {
@@ -7188,13 +7198,14 @@ impl EnvironmentChanges {
     }
 
     fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
-        if self.definitions || (self.signatures.is_empty() && self.initializers.is_empty()) {
+        if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
         let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
         job.signature.as_ref().is_some_and(changed)
             || reads.get(job.name).is_some_and(|r| {
                 r.signatures.iter().any(changed)
+                    || self.edited.iter().any(|name| r.ran.contains(name))
                     || r.statics
                         .iter()
                         .any(|i| self.initializers.binary_search(i).is_ok())
@@ -7354,7 +7365,11 @@ impl Snapshot {
             && self.environment.reserved == p.reserved
     }
 
-    fn environment_changes(&self, p: &Program, same_logic: bool) -> Option<EnvironmentChanges> {
+    fn environment_changes(
+        &self,
+        p: &Program,
+        logic: &AdmissionReuse,
+    ) -> Option<EnvironmentChanges> {
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
@@ -7423,7 +7438,8 @@ impl Snapshot {
         Some(EnvironmentChanges {
             signatures,
             initializers,
-            definitions: !same_logic,
+            definitions: !logic.same_interface,
+            edited: logic.edited.clone(),
         })
     }
 }
@@ -7722,7 +7738,7 @@ fn check_program_bodies(
         *out = Some(k.fork_logic());
     }
     let changes = old.and_then(|old| {
-        let delta = old.environment_changes(p, logic.same_interface)?;
+        let delta = old.environment_changes(p, &logic)?;
         // A signature change can change erased status or call expansion.
         // Recheck declarations and cycles even if no body reads the edit.
         let same_set = old.defined == defined;
@@ -7912,9 +7928,10 @@ fn check_job(
     search: Option<&dyn Search>,
 ) -> Chk<BodyResult> {
     let result = check_recorded(k, st, sig, body, search);
-    let signatures = k.take_signatures();
+    let (signatures, ran) = k.take_reads();
     let mut result = result?;
     result.reads.signatures = signatures;
+    result.reads.ran = ran;
     Ok(result)
 }
 
@@ -7932,7 +7949,7 @@ fn check_local(
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
-        if (!reads.statics.is_empty() || !reads.signatures.is_empty())
+        if !reads.is_empty()
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);
@@ -7984,7 +8001,7 @@ fn check_local(
                 move || {
                     let mut kernel = logic();
                     if tracking {
-                        kernel.record_signatures();
+                        kernel.record_reads();
                     }
                     let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
@@ -7992,7 +8009,7 @@ fn check_local(
                             kernel.scope.clear();
                             impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
                             // Only bodies record what they read.
-                            kernel.take_signatures();
+                            kernel.take_reads();
                             return Ok(None);
                         };
                         let job = &jobs[i];
@@ -8045,7 +8062,7 @@ fn check_local(
         impl_ok(&k, st, impls, i)?;
     }
     if tracking {
-        k.record_signatures();
+        k.record_reads();
     }
     for Body {
         signature: _,
