@@ -39,16 +39,22 @@ pub trait Allocator: Fungible {
 
     // `size` bytes aligned to `align`, or none if there is no room; the
     // block comes with what is known of it
-    fn alloc(&mut self, size: usize, align: usize) -> Option<(
-        a: Loc,
-        n: Nat,
-        raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
-    )>
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(
+                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
+                    && raw.bytes.align() >= align
+            ),
+        ),
+    >
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // The C library's allocator (`mem.alloc.sys`).
@@ -61,15 +67,21 @@ impl Fungible for System {
 impl Allocator for System {
     logic fn id() -> AllocId;
 
-    fn alloc(&mut self, size: usize, align: usize) -> Option<(
-        a: Loc,
-        n: Nat,
-        raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
-    )>
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(
+                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
+                    && raw.bytes.align() >= align
+            ),
+        ),
+    >
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // The program's allocator (D168): `System` unless the program names
@@ -85,13 +97,19 @@ impl Fungible for Global {
 impl Allocator for Global {
     logic fn id() -> AllocId;
 
-    fn alloc(&mut self, size: usize, align: usize) -> Option<(
-        a: Loc,
-        n: Nat,
-        raw: Raw<a, n>,
-        h: @(n === size && aligned(a, align) && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
-    )>
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(
+                n === size && aligned(a, align) && raw.ticket.issuer() === Self::id()
+                    && raw.bytes.align() >= align
+            ),
+        ),
+    >
         needs(&Heap, @(size > 0 && is_pow2(align)));
 
-    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
 }

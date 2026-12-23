@@ -11,12 +11,22 @@ use foundation::marker::{Copy, Logical, TypeId};
 use foundation::option::Option;
 use foundation::bytes::{Addr, Block, fresh_bytes, grow, live, live_some, set, upd};
 use foundation::bytes::Mem as Raw;
-use foundation::mem::{layout_size, layout_align, layout_count, layout_size_mul, is_pow2, layout_align_is_pow2};
+use foundation::mem::{
+    layout_size,
+    layout_align,
+    layout_count,
+    layout_size_mul,
+    is_pow2,
+    layout_align_is_pow2,
+};
 
 // A location (`mach.model`): an address and a cell identity, so that
 // zero-sized cells side by side are distinct.
 #[derive(Logical, Copy)]
-pub struct Loc { addr: Addr, cell: Nat }
+pub struct Loc {
+    addr: Addr,
+    cell: Nat,
+}
 
 impl Loc {
     pub logic fn addr(self) -> Addr {
@@ -31,7 +41,9 @@ impl Loc {
     // A positive step changes the identity even at zero stride.
     pub logic fn elem_other<T: ?Discard>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(a !== a.elem<T>(j)) {
         let index: @(a.elem<T>(j).cell() === a.cell() + j) = {
-            rewrite a.elem<T>(j) => unfold!(a.elem<T>(j)) by prove!(a.elem<T>(j) === unfold!(a.elem<T>(j)));
+            rewrite a.elem<T>(j)
+                => unfold!(a.elem<T>(j))
+                by prove!(a.elem<T>(j) === unfold!(a.elem<T>(j)));
             _
         };
         |e: @(a === a.elem<T>(j))| {
@@ -53,30 +65,69 @@ impl Loc {
 
     // Element 0 of a run is where the run starts.
     pub logic fn elem_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
-        rewrite a.elem<T>(0) => unfold!(a.elem<T>(0)) by prove!(a.elem<T>(0) === unfold!(a.elem<T>(0)));
+        rewrite a.elem<T>(0)
+            => unfold!(a.elem<T>(0))
+            by prove!(a.elem<T>(0) === unfold!(a.elem<T>(0)));
         let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
-        let m: @(Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() }, cell: a.cell + 0 }
-            === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) =
-            loc_parts(a.addr.blk, a.addr.off + 0 * layout_size<T>(), a.addr.off, a.cell + 0, a.cell, _, _);
+        let m: @(
+            Loc {
+                addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * layout_size<T>() },
+                cell: a.cell + 0,
+            }
+                === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+        ) =
+            loc_parts(
+                a.addr.blk,
+                a.addr.off + 0 * layout_size<T>(),
+                a.addr.off,
+                a.cell + 0,
+                a.cell,
+                _,
+                _,
+            );
         trans(m, sym(loc_eta(a)))
     }
 
     // Element `i` of the run from element `k` is element `k + i`.
-    pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)) {
-        rewrite a.elem<T>(k).elem<T>(i) => unfold!(a.elem<T>(k).elem<T>(i))
+    pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(
+        a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)
+    ) {
+        rewrite a.elem<T>(k).elem<T>(i)
+            => unfold!(a.elem<T>(k).elem<T>(i))
             by prove!(a.elem<T>(k).elem<T>(i) === unfold!(a.elem<T>(k).elem<T>(i)));
-        rewrite a.elem<T>(k + i) => unfold!(a.elem<T>(k + i)) by prove!(a.elem<T>(k + i) === unfold!(a.elem<T>(k + i)));
-        rewrite a.elem<T>(k) => unfold!(a.elem<T>(k)) by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
-        let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) = add_mul(k, i, layout_size<T>());
-        loc_parts(a.addr.blk, a.addr.off + k * layout_size<T>() + i * layout_size<T>(), a.addr.off + (k + i) * layout_size<T>(),
-            a.cell + k + i, a.cell + (k + i), _, _)
+        rewrite a.elem<T>(k + i)
+            => unfold!(a.elem<T>(k + i))
+            by prove!(a.elem<T>(k + i) === unfold!(a.elem<T>(k + i)));
+        rewrite a.elem<T>(k)
+            => unfold!(a.elem<T>(k))
+            by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
+        let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) =
+            add_mul(k, i, layout_size<T>());
+        loc_parts(
+            a.addr.blk,
+            a.addr.off + k * layout_size<T>() + i * layout_size<T>(),
+            a.addr.off + (k + i) * layout_size<T>(),
+            a.cell + k + i,
+            a.cell + (k + i),
+            _,
+            _,
+        )
     }
 }
 
 // Equal offsets and cells in one block are one location.
-logic fn loc_parts(b: Nat, o1: Nat, o2: Nat, c1: Nat, c2: Nat, e1: @(o1 === o2), e2: @(c1 === c2))
-    -> @(Loc { addr: Addr { blk: b, off: o1 }, cell: c1 } === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 })
-{
+logic fn loc_parts(
+    b: Nat,
+    o1: Nat,
+    o2: Nat,
+    c1: Nat,
+    c2: Nat,
+    e1: @(o1 === o2),
+    e2: @(c1 === c2),
+) -> @(
+    Loc { addr: Addr { blk: b, off: o1 }, cell: c1 }
+        === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 }
+) {
     rewrite o1 => o2 by e1;
     rewrite c1 => c2 by e2;
     _
@@ -89,31 +140,44 @@ pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
 }
 
 // The block, offset and cell of a carved cell.
-pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).addr().blk === blk) {
-    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(
+    cell_at(blk, size, k).addr().blk === blk
+) {
+    rewrite cell_at(blk, size, k)
+        => unfold!(cell_at(blk, size, k))
+        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
-pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).addr().off === k * size) {
-    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(
+    cell_at(blk, size, k).addr().off === k * size
+) {
+    rewrite cell_at(blk, size, k)
+        => unfold!(cell_at(blk, size, k))
+        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
 pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).cell() === k) {
-    rewrite cell_at(blk, size, k) => unfold!(cell_at(blk, size, k)) by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
+    rewrite cell_at(blk, size, k)
+        => unfold!(cell_at(blk, size, k))
+        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
 impl Loc {
     // A carve starts at offset and cell zero regardless of the block size.
-    pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat)
-        -> @(cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j))
-    {
-        rewrite cell_at(i, n, 0).elem<T>(j) => unfold!(cell_at(i, n, 0).elem<T>(j))
+    pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat) -> @(
+        cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j)
+    ) {
+        rewrite cell_at(i, n, 0).elem<T>(j)
+            => unfold!(cell_at(i, n, 0).elem<T>(j))
             by prove!(cell_at(i, n, 0).elem<T>(j) === unfold!(cell_at(i, n, 0).elem<T>(j)));
-        rewrite cell_at(i, n, 0) => unfold!(cell_at(i, n, 0))
+        rewrite cell_at(i, n, 0)
+            => unfold!(cell_at(i, n, 0))
             by prove!(cell_at(i, n, 0) === unfold!(cell_at(i, n, 0)));
-        rewrite cell_at(i, layout_size<T>(), j) => unfold!(cell_at(i, layout_size<T>(), j))
+        rewrite cell_at(i, layout_size<T>(), j)
+            => unfold!(cell_at(i, layout_size<T>(), j))
             by prove!(cell_at(i, layout_size<T>(), j) === unfold!(cell_at(i, layout_size<T>(), j)));
         let zero = zero_mul(n);
         loc_parts(i, 0 * n + j * layout_size<T>(), j * layout_size<T>(), 0 + j, j, _, _)
@@ -121,19 +185,31 @@ impl Loc {
 }
 
 // Locations in different blocks are not the same.
-pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) -> @(same(a, b) === false) {
-    same_other(a, b, |e: @(a === b)| {
-        let k: @(a.addr().blk !== b.addr().blk) = d;
-        rewrite a => b by e;
-        unreachable(_)
-    })
+pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) -> @(
+    same(a, b) === false
+) {
+    same_other(
+        a,
+        b,
+        |e: @(a === b)| {
+            let k: @(a.addr().blk !== b.addr().blk) = d;
+            rewrite a => b by e;
+            unreachable(_)
+        },
+    )
 }
 
 // Two locations are the same: same block, offset and cell.
 pub logic fn same(a: Loc, b: Loc) -> bool {
     if decide!(a.addr.blk === b.addr.blk) {
-        if decide!(a.addr.off === b.addr.off) { decide!(a.cell === b.cell) } else { false }
-    } else { false }
+        if decide!(a.addr.off === b.addr.off) {
+            decide!(a.cell === b.cell)
+        } else {
+            false
+        }
+    } else {
+        false
+    }
 }
 
 // A semantic record carries the snapshot type, the snapshot itself and
@@ -141,31 +217,49 @@ pub logic fn same(a: Loc, b: Loc) -> bool {
 // above the types it can hold, so it cannot itself be a payload.
 #[derive(Logical, Copy)]
 #[attr(Lang { item: "typed.record" })]
-pub struct Rec { _seal: (), pub copyable: bool, pub width: Nat }
+pub struct Rec {
+    _seal: (),
+    pub copyable: bool,
+    pub width: Nat,
+}
 
 // The footprint of an old record is needed even when the next write has
 // a different type. Only this module may supply the width to the constructor.
 #[attr(Lang { item: "typed.record.mk" })]
-logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec { .. }
+logic fn pack_record<T: Logical + Copy>(v: T, copyable: bool, width: Nat) -> Rec {
+    ..
+}
 
 pub logic fn rec_of<T: Logical + Copy>(v: T, copyable: bool) -> Rec {
     pack_record(v, copyable, layout_size<T>())
 }
 
-pub logic fn record_width<T: Logical + Copy>(v: T, cp: bool)
-    -> @(rec_of(v, cp).width === layout_size<T>())
-{
+pub logic fn record_width<T: Logical + Copy>(v: T, cp: bool) -> @(
+    rec_of(v, cp).width === layout_size<T>()
+) {
     rewrite rec_of(v, cp) => unfold!(rec_of(v, cp));
     _
 }
 
 // Typed memory.
 #[derive(Logical, Copy)]
-pub struct Mem { pub raw: Raw, pub tags: Nat -> TypeId, pub recs: Loc -> Option<Rec> }
+pub struct Mem {
+    pub raw: Raw,
+    pub tags: Nat -> TypeId,
+    pub recs: Loc -> Option<Rec>,
+}
 
 // `m` with the record at `a` replaced by `r`.
 pub logic fn with_rec(m: Mem, a: Loc, r: Option<Rec>) -> Mem {
-    Mem { raw: m.raw, tags: m.tags, recs: |b: Loc| if same(a, b) { r } else { (m.recs)(b) } }
+    Mem {
+        raw: m.raw,
+        tags: m.tags,
+        recs: |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        },
+    }
 }
 
 // `a` is in a live block.
@@ -207,13 +301,19 @@ logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
 
 // Every cell of a run starts on an alignment boundary, including
 // distinct zero-sized cells at offset zero.
-pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(multiple(i * layout_size<T>(), layout_align<T>())) {
-    rewrite multiple(i * layout_size<T>(), layout_align<T>()) => unfold!(multiple(i * layout_size<T>(), layout_align<T>()));
+pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(
+    multiple(i * layout_size<T>(), layout_align<T>())
+) {
+    rewrite multiple(i * layout_size<T>(), layout_align<T>())
+        => unfold!(multiple(i * layout_size<T>(), layout_align<T>()));
     |h: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>())| {
         let all: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>()) = h;
-        let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) = all(i * layout_count<T>());
+        let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) =
+            all(i * layout_count<T>());
         let yes: @(i * layout_size<T>() === (i * layout_count<T>()) * layout_align<T>()) = {
-            rewrite layout_size<T>() => layout_count<T>() * layout_align<T>() by layout_size_mul<T>();
+            rewrite layout_size<T>()
+                => layout_count<T>() * layout_align<T>()
+                by layout_size_mul<T>();
             mul_assoc(i, layout_count<T>(), layout_align<T>())
         };
         unreachable(_)
@@ -227,17 +327,19 @@ pub logic fn block_aligned(al: Nat, req: Nat) -> Prop {
     (is_pow2(al) && is_pow2(req) && req <= al) || multiple(al, req)
 }
 
-pub logic fn block_alignment<T: ?Discard>(al: Nat, p: @(is_pow2(al)), enough: @(layout_align<T>() <= al))
-    -> @(block_aligned(al, layout_align<T>()))
-{
+pub logic fn block_alignment<T: ?Discard>(
+    al: Nat,
+    p: @(is_pow2(al)),
+    enough: @(layout_align<T>() <= al),
+) -> @(block_aligned(al, layout_align<T>())) {
     let valid = layout_align_is_pow2<T>();
     rewrite block_aligned(al, layout_align<T>()) => unfold!(block_aligned(al, layout_align<T>()));
     _
 }
 
-pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req))
-    -> @(block_aligned(al, req))
-{
+pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req)) -> @(
+    block_aligned(al, req)
+) {
     let factor: @(multiple(al, req)) = {
         rewrite multiple(al, req) => unfold!(multiple(al, req));
         |h: @(forall |q: Nat| al !== q * req)| {
@@ -253,8 +355,8 @@ pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req))
 // The same predicate works on a Corp's visible blocks and on raw memory.
 pub logic fn fits_in(blocks: Nat -> Option<Block>, a: Loc, sz: Nat, al: Nat) -> Prop {
     match blocks(a.addr.blk) {
-        Option::Some(b) => b.live === true && a.addr.off + sz <= b.size
-            && multiple(a.addr.off, al) && block_aligned(b.align, al),
+        Option::Some(b) => b.live === true && a.addr.off + sz <= b.size && multiple(a.addr.off, al)
+            && block_aligned(b.align, al),
         Option::None => true === false,
     }
 }
@@ -265,13 +367,18 @@ pub logic fn fits<T: Logical + Copy>(m: Mem, a: Loc) -> Prop {
 
 // A Corp establishes the guard from the selected block. Its local
 // cell size and alignment have to be those of the snapshot being read.
-pub logic fn fits_of<T: Logical + Copy>(m: Mem, a: Loc,
-    h: @(match (m.raw.blocks)(a.addr().blk) {
-        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
-            && multiple(a.addr().off, layout_align<T>()) && block_aligned(b.align, layout_align<T>()),
-        Option::None => true === false,
-    })) -> @(fits<T>(m, a))
-{
+pub logic fn fits_of<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    h: @(
+        match (m.raw.blocks)(a.addr().blk) {
+            Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+                && multiple(a.addr().off, layout_align<T>())
+                && block_aligned(b.align, layout_align<T>()),
+            Option::None => true === false,
+        }
+    ),
+) -> @(fits<T>(m, a)) {
     rewrite fits<T>(m, a) => unfold!(fits<T>(m, a));
     rewrite fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
         => unfold!(fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>()));
@@ -280,14 +387,24 @@ pub logic fn fits_of<T: Logical + Copy>(m: Mem, a: Loc,
 
 // In a positive-width write, count a previously stored zero-sized
 // record if its address is inside the byte range.
-logic fn span(width: Nat) -> Nat { if decide!(width === 0) { 1 } else { width } }
+logic fn span(width: Nat) -> Nat {
+    if decide!(width === 0) {
+        1
+    } else {
+        width
+    }
+}
 
 logic fn overlaps(left: Nat, size: Nat, right: Nat, width: Nat) -> bool {
     if decide!(0 < size) {
         if decide!(right < left + size) {
             decide!(left < right + span(width))
-        } else { false }
-    } else { false }
+        } else {
+            false
+        }
+    } else {
+        false
+    }
 }
 
 // A zero-byte write replaces only its own cell. A positive-width write
@@ -298,98 +415,152 @@ pub logic fn store_hits(a: Loc, size: Nat, b: Loc, width: Nat) -> bool {
     } else {
         if decide!(a.addr.blk === b.addr.blk) {
             overlaps(a.addr.off, size, b.addr.off, width)
-        } else { false }
+        } else {
+            false
+        }
     }
 }
 
 // A record map need not enumerate its domain. Quantify over lookups.
 pub logic fn clearable(m: Mem, a: Loc, size: Nat) -> Prop {
-    forall |b: Loc| forall |r: Rec|
-        (m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
-        ==> r.copyable === true
+    forall |b: Loc|
+        forall |r: Rec|
+            (m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                ==> r.copyable === true
 }
 
-pub logic fn clearable_record(m: Mem, a: Loc, size: Nat, b: Loc, r: Rec,
-    safe: @(clearable(m, a, size)), prior: @((m.recs)(b) === Option::Some(r)),
-    hit: @(store_hits(a, size, b, r.width) === true)) -> @(r.copyable === true)
-{
+pub logic fn clearable_record(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    r: Rec,
+    safe: @(clearable(m, a, size)),
+    prior: @((m.recs)(b) === Option::Some(r)),
+    hit: @(store_hits(a, size, b, r.width) === true),
+) -> @(r.copyable === true) {
     rewrite clearable(m, a, size) => unfold!(clearable(m, a, size));
-    let check: @(forall |l: Loc| forall |old: Rec|
-        (m.recs)(l) === Option::Some(old) && store_hits(a, size, l, old.width) === true
-        ==> old.copyable === true) = safe;
+    let check: @(
+        forall |l: Loc|
+            forall |old: Rec|
+                (m.recs)(l) === Option::Some(old) && store_hits(a, size, l, old.width) === true
+                    ==> old.copyable === true
+    ) = safe;
     check(b)(r)(_)
 }
 
 logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
     match old {
         Option::None => Option::None,
-        Option::Some(r) => if store_hits(a, size, b, r.width) { Option::None } else { old },
+        Option::Some(r) => if store_hits(a, size, b, r.width) {
+            Option::None
+        } else {
+            old
+        },
     }
 }
 
 pub logic fn after_store(m: Mem, a: Loc, fresh: Rec) -> Mem {
-    with_rec(Mem { raw: m.raw, tags: m.tags,
-        recs: |b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)) }, a, Option::Some(fresh))
+    with_rec(
+        Mem {
+            raw: m.raw,
+            tags: m.tags,
+            recs: |b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)),
+        },
+        a,
+        Option::Some(fresh),
+    )
 }
 
 // Heap proves this stronger condition for an empty cell. Other Corps
 // may instead discharge clearable by accounting for overwritten copies.
 pub logic fn misses(m: Mem, a: Loc, size: Nat) -> Prop {
-    forall |b: Loc| forall |r: Rec|
-        (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+    forall |b: Loc|
+        forall |r: Rec|
+            (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
 }
 
-pub logic fn misses_of(m: Mem, a: Loc, size: Nat,
-    h: @(forall |b: Loc| forall |r: Rec|
-        (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false))
-    -> @(misses(m, a, size))
-{
+pub logic fn misses_of(
+    m: Mem,
+    a: Loc,
+    size: Nat,
+    h: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+    ),
+) -> @(misses(m, a, size)) {
     rewrite misses(m, a, size) => unfold!(misses(m, a, size));
     h
 }
 
-pub logic fn clear_of_misses(m: Mem, a: Loc, size: Nat, h: @(misses(m, a, size)))
-    -> @(clearable(m, a, size))
-{
+pub logic fn clear_of_misses(m: Mem, a: Loc, size: Nat, h: @(misses(m, a, size))) -> @(
+    clearable(m, a, size)
+) {
     rewrite misses(m, a, size) => unfold!(misses(m, a, size));
-    let miss: @(forall |b: Loc| forall |r: Rec| (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false) = h;
+    let miss: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
+    ) = h;
     rewrite clearable(m, a, size) => unfold!(clearable(m, a, size));
-    |b: Loc| |r: Rec| |hit: @((m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true)| {
+    |b: Loc| |r: Rec| |
+        hit: @((m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true),
+    | {
         let d: @(store_hits(a, size, b, r.width) === false) = miss(b)(r)(_);
         unreachable(_)
     }
 }
 
-logic fn keep_missed(a: Loc, size: Nat, b: Loc, old: Option<Rec>,
-    h: @(forall |r: Rec| old === Option::Some(r) ==> store_hits(a, size, b, r.width) === false))
-    -> @(keep_record(a, size, b, old) === old)
-{
+logic fn keep_missed(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    old: Option<Rec>,
+    h: @(forall |r: Rec| old === Option::Some(r) ==> store_hits(a, size, b, r.width) === false),
+) -> @(keep_record(a, size, b, old) === old) {
     match old {
         Option::None => {
-            rewrite keep_record(a, size, b, Option::None) => unfold!(keep_record(a, size, b, Option::None));
+            rewrite keep_record(a, size, b, Option::None)
+                => unfold!(keep_record(a, size, b, Option::None));
             _
         },
         Option::Some(r) => {
             let d: @(store_hits(a, size, b, r.width) === false) = h(r)(_);
-            rewrite keep_record(a, size, b, Option::Some(r)) => if store_hits(a, size, b, r.width) { Option::None } else { Option::Some(r) } by prove!(keep_record(a, size, b, Option::Some(r)) === unfold!(keep_record(a, size, b, Option::Some(r))));
+            rewrite keep_record(a, size, b, Option::Some(r))
+                => if store_hits(a, size, b, r.width) {
+                    Option::None
+                } else {
+                    Option::Some(r)
+                }
+                by prove!(
+                    keep_record(a, size, b, Option::Some(r))
+                        === unfold!(keep_record(a, size, b, Option::Some(r)))
+                );
             rewrite store_hits(a, size, b, r.width) => false by d;
             _
         },
     }
 }
 
-pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.width)))
-    -> @(after_store(m, a, fresh) === with_rec(m, a, Option::Some(fresh)))
-{
+pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.width))) -> @(
+    after_store(m, a, fresh) === with_rec(m, a, Option::Some(fresh))
+) {
     rewrite misses(m, a, fresh.width) => unfold!(misses(m, a, fresh.width));
-    let miss: @(forall |b: Loc| forall |r: Rec| (m.recs)(b) === Option::Some(r) ==> store_hits(a, fresh.width, b, r.width) === false) = h;
+    let miss: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (m.recs)(b) === Option::Some(r) ==> store_hits(a, fresh.width, b, r.width) === false
+    ) = h;
     let eq: @(forall |b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)) === (m.recs)(b)) =
         |b: Loc| keep_missed(a, fresh.width, b, (m.recs)(b), miss(b));
     let recs: @((|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b))) === m.recs) =
         funext(|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)), m.recs, eq);
     rewrite after_store(m, a, fresh) => unfold!(after_store(m, a, fresh));
     rewrite (|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b))) => m.recs by recs;
-    match m { Mem { raw: _raw, tags: _tags, recs: _recs } => _ }
+    match m {
+        Mem { raw: _raw, tags: _tags, recs: _recs } => _,
+    }
 }
 
 // Exact observation is a relation. The proposed result must match the
@@ -408,16 +579,26 @@ pub logic fn store<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem
     fits<T>(m, a) && clearable(m, a, layout_size<T>()) && after === stored(m, a, v, cp)
 }
 
-pub logic fn store_clearable<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
-    h: @(store(m, a, v, cp, after))) -> @(clearable(m, a, layout_size<T>()))
-{
+pub logic fn store_clearable<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    after: Mem,
+    h: @(store(m, a, v, cp, after)),
+) -> @(clearable(m, a, layout_size<T>())) {
     let ok: @(unfold!(store(m, a, v, cp, after))) = h;
     _
 }
 
-pub logic fn store_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
-    h: @(store(m, a, v, cp, after))) -> @(fits<T>(m, a))
-{
+pub logic fn store_fits<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    after: Mem,
+    h: @(store(m, a, v, cp, after)),
+) -> @(fits<T>(m, a)) {
     let ok: @(unfold!(store(m, a, v, cp, after))) = h;
     _
 }
@@ -428,9 +609,14 @@ pub logic fn take<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem)
     fits<T>(m, a) && observe(m, a, v, cp) && after === with_rec(m, a, Option::None)
 }
 
-pub logic fn take_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool, after: Mem,
-    h: @(take(m, a, v, cp, after))) -> @(fits<T>(m, a))
-{
+pub logic fn take_fits<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    after: Mem,
+    h: @(take(m, a, v, cp, after)),
+) -> @(fits<T>(m, a)) {
     let ok: @(unfold!(take(m, a, v, cp, after))) = h;
     _
 }
@@ -439,9 +625,9 @@ pub logic fn load<T: Logical + Copy>(m: Mem, a: Loc, v: T) -> Prop {
     fits<T>(m, a) && observe(m, a, v, true)
 }
 
-pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, v)))
-    -> @(fits<T>(m, a))
-{
+pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, v))) -> @(
+    fits<T>(m, a)
+) {
     let ok: @(unfold!(load(m, a, v))) = h;
     _
 }
@@ -449,7 +635,9 @@ pub logic fn load_fits<T: Logical + Copy>(m: Mem, a: Loc, v: T, h: @(load(m, a, 
 // Whether a value of `T` may be copied or overwritten where it is stored:
 // it holds nothing linear and no Share (`mach.model`). The compiler knows
 // it of each type; the logic sees no more than its name.
-pub logic fn copyable<T: ?Discard>() -> bool { .. }
+pub logic fn copyable<T: ?Discard>() -> bool {
+    ..
+}
 
 // The memory before any block is born.
 pub logic fn empty() -> Mem {
@@ -489,12 +677,26 @@ pub logic fn retire(m: Mem, i: Nat) -> Mem {
 
 // Equal numbers decide equal.
 pub logic fn eq_decide(i: Nat, j: Nat, e: @(i === j)) -> @(decide!(i === j) === true) {
-    prove!(decide!(i === j) === true) by { if decide!(i === j) { _ } else { unreachable(_) } }
+    prove!(decide!(i === j) === true)
+        by {
+            if decide!(i === j) {
+                _
+            } else {
+                unreachable(_)
+            }
+        }
 }
 
 // Unequal numbers decide unequal.
 logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === false) {
-    prove!(decide!(i === j) === false) by { if decide!(i === j) { unreachable(_) } else { _ } }
+    prove!(decide!(i === j) === false)
+        by {
+            if decide!(i === j) {
+                unreachable(_)
+            } else {
+                _
+            }
+        }
 }
 
 // A location is itself.
@@ -506,7 +708,9 @@ pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
 }
 
 // A location is built from its parts.
-logic fn loc_eta(a: Loc) -> @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) {
+logic fn loc_eta(a: Loc) -> @(
+    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+) {
     match a {
         Loc { addr: x, cell: _i } => match x {
             Addr { blk: _p, off: _o } => _,
@@ -515,9 +719,20 @@ logic fn loc_eta(a: Loc) -> @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.a
 }
 
 // Locations built from equal parts are equal.
-logic fn loc_mk_eq(p: Nat, q: Nat, o: Nat, r: Nat, i: Nat, j: Nat, f1: @(p === q), f2: @(o === r), f3: @(i === j))
-    -> @(Loc { addr: Addr { blk: p, off: o }, cell: i } === Loc { addr: Addr { blk: q, off: r }, cell: j })
-{
+logic fn loc_mk_eq(
+    p: Nat,
+    q: Nat,
+    o: Nat,
+    r: Nat,
+    i: Nat,
+    j: Nat,
+    f1: @(p === q),
+    f2: @(o === r),
+    f3: @(i === j),
+) -> @(
+    Loc { addr: Addr { blk: p, off: o }, cell: i }
+        === Loc { addr: Addr { blk: q, off: r }, cell: j }
+) {
     rewrite p => q by f1;
     rewrite o => r by f2;
     rewrite i => j by f3;
@@ -532,17 +747,43 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
             let e2: @(a.addr.off === b.addr.off) = _;
             if decide!(a.cell === b.cell) {
                 let e3: @(a.cell === b.cell) = _;
-                let la: @(a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }) = loc_eta(a);
-                let lb: @(b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }) = loc_eta(b);
-                rewrite a => Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell } by la;
-                rewrite b => Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell } by lb;
-                loc_mk_eq(a.addr.blk, b.addr.blk, a.addr.off, b.addr.off, a.cell, b.cell, e1, e2, e3)
+                let la: @(
+                    a === Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+                ) =
+                    loc_eta(a);
+                let lb: @(
+                    b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
+                ) =
+                    loc_eta(b);
+                rewrite a
+                    => Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
+                    by la;
+                rewrite b
+                    => Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
+                    by lb;
+                loc_mk_eq(
+                    a.addr.blk,
+                    b.addr.blk,
+                    a.addr.off,
+                    b.addr.off,
+                    a.cell,
+                    b.cell,
+                    e1,
+                    e2,
+                    e3,
+                )
             } else {
                 let d3: @(a.cell !== b.cell) = _;
                 let f: @(same(a, b) === false) = {
-                    rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
-                    rewrite decide!(a.addr.blk === b.addr.blk) => true by eq_decide(a.addr.blk, b.addr.blk, e1);
-                    rewrite decide!(a.addr.off === b.addr.off) => true by eq_decide(a.addr.off, b.addr.off, e2);
+                    rewrite same(a, b)
+                        => unfold!(same(a, b))
+                        by prove!(same(a, b) === unfold!(same(a, b)));
+                    rewrite decide!(a.addr.blk === b.addr.blk)
+                        => true
+                        by eq_decide(a.addr.blk, b.addr.blk, e1);
+                    rewrite decide!(a.addr.off === b.addr.off)
+                        => true
+                        by eq_decide(a.addr.off, b.addr.off, e2);
                     rewrite decide!(a.cell === b.cell) => false by ne_decide(a.cell, b.cell, d3);
                     _
                 };
@@ -551,9 +792,15 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
         } else {
             let d2: @(a.addr.off !== b.addr.off) = _;
             let f: @(same(a, b) === false) = {
-                rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
-                rewrite decide!(a.addr.blk === b.addr.blk) => true by eq_decide(a.addr.blk, b.addr.blk, e1);
-                rewrite decide!(a.addr.off === b.addr.off) => false by ne_decide(a.addr.off, b.addr.off, d2);
+                rewrite same(a, b)
+                    => unfold!(same(a, b))
+                    by prove!(same(a, b) === unfold!(same(a, b)));
+                rewrite decide!(a.addr.blk === b.addr.blk)
+                    => true
+                    by eq_decide(a.addr.blk, b.addr.blk, e1);
+                rewrite decide!(a.addr.off === b.addr.off)
+                    => false
+                    by ne_decide(a.addr.off, b.addr.off, d2);
                 _
             };
             unreachable(_)
@@ -562,7 +809,9 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
         let d1: @(a.addr.blk !== b.addr.blk) = _;
         let f: @(same(a, b) === false) = {
             rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
-            rewrite decide!(a.addr.blk === b.addr.blk) => false by ne_decide(a.addr.blk, b.addr.blk, d1);
+            rewrite decide!(a.addr.blk === b.addr.blk)
+                => false
+                by ne_decide(a.addr.blk, b.addr.blk, d1);
             _
         };
         unreachable(_)
@@ -581,40 +830,88 @@ pub logic fn same_other(a: Loc, b: Loc, d: @(a !== b)) -> @(same(a, b) === false
 }
 
 // What `with_rec` makes of the records.
-pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>)
-    -> @(with_rec(m, a, r).recs === |b: Loc| if same(a, b) { r } else { (m.recs)(b) })
-{
-    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>) -> @(
+    with_rec(m, a, r).recs
+        === |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        }
+) {
+    rewrite with_rec(m, a, r)
+        => unfold!(with_rec(m, a, r))
+        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
 // A record written elsewhere leaves this one as it was.
-pub logic fn with_rec_other(m: Mem, a: Loc, r: Option<Rec>, b: Loc, d: @(same(a, b) === false))
-    -> @((with_rec(m, a, r).recs)(b) === (m.recs)(b))
-{
-    rewrite with_rec(m, a, r).recs => |c: Loc| if same(a, c) { r } else { (m.recs)(c) }
+pub logic fn with_rec_other(
+    m: Mem,
+    a: Loc,
+    r: Option<Rec>,
+    b: Loc,
+    d: @(same(a, b) === false),
+) -> @((with_rec(m, a, r).recs)(b) === (m.recs)(b)) {
+    rewrite with_rec(m, a, r).recs
+        => |c: Loc| if same(a, c) {
+            r
+        } else {
+            (m.recs)(c)
+        }
         by with_rec_recs(m, a, r);
-    rewrite (|c: Loc| if same(a, c) { r } else { (m.recs)(c) })(b) => if same(a, b) { r } else { (m.recs)(b) }
-        by prove!((|c: Loc| if same(a, c) { r } else { (m.recs)(c) })(b) === if same(a, b) { r } else { (m.recs)(b) });
+    rewrite (
+        |c: Loc| if same(a, c) {
+            r
+        } else {
+            (m.recs)(c)
+        }
+    )(b)
+        => if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        }
+        by prove!(
+            (
+                |c: Loc| if same(a, c) {
+                    r
+                } else {
+                    (m.recs)(c)
+                }
+            )(b)
+                === if same(a, b) {
+                    r
+                } else {
+                    (m.recs)(b)
+                }
+        );
     rewrite same(a, b) => false by d;
     _
 }
 
 // Writing a record changes no block and no tag.
 pub logic fn with_rec_raw(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).raw === m.raw) {
-    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    rewrite with_rec(m, a, r)
+        => unfold!(with_rec(m, a, r))
+        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
 pub logic fn with_rec_tags(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).tags === m.tags) {
-    rewrite with_rec(m, a, r) => unfold!(with_rec(m, a, r)) by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
+    rewrite with_rec(m, a, r)
+        => unfold!(with_rec(m, a, r))
+        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
 // A location in a live block is alive.
-pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)), l: @(b.live === true))
-    -> @(alive(m, a) === true)
-{
+pub logic fn alive_of(
+    m: Mem,
+    a: Loc,
+    b: Block,
+    e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)),
+    l: @(b.live === true),
+) -> @(alive(m, a) === true) {
     let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
     rewrite alive(m, a) => unfold!(alive(m, a)) by prove!(alive(m, a) === unfold!(alive(m, a)));
     rewrite live(m.raw, a.addr.blk) => Option::Some(b) by live_some(m.raw, a.addr.blk, b, e2, l);
@@ -622,19 +919,26 @@ pub logic fn alive_of(m: Mem, a: Loc, b: Block, e: @((m.raw.blocks)(a.addr().blk
 }
 
 // A store may overwrite copies, but no part of a linear record.
-pub logic fn store_of<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
-    fit: @(fits<T>(m, a)), safe: @(clearable(m, a, layout_size<T>())))
-    -> @(store(m, a, v, cp, stored(m, a, v, cp)))
-{
+pub logic fn store_of<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    fit: @(fits<T>(m, a)),
+    safe: @(clearable(m, a, layout_size<T>())),
+) -> @(store(m, a, v, cp, stored(m, a, v, cp))) {
     let out = stored(m, a, v, cp);
     rewrite store(m, a, v, cp, out) => unfold!(store(m, a, v, cp, out));
     _
 }
 
-pub logic fn stored_record<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
-    miss: @(misses(m, a, layout_size<T>())))
-    -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp))))
-{
+pub logic fn stored_record<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    miss: @(misses(m, a, layout_size<T>())),
+) -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) {
     rewrite stored(m, a, v, cp) => unfold!(stored(m, a, v, cp));
     let width: @(rec_of(v, cp).width === layout_size<T>()) = record_width(v, cp);
     let d: @(misses(m, a, rec_of(v, cp).width)) = {
@@ -645,10 +949,14 @@ pub logic fn stored_record<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
 }
 
 // A take is justified by a fitting location and its exact typed record.
-pub logic fn take_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
-    fit: @(fits<T>(m, a)), e: @((m.recs)(a) === Option::Some(rec_of(v, cp))))
-    -> @(take(m, a, v, cp, with_rec(m, a, Option::None)))
-{
+pub logic fn take_stored<T: Logical + Copy>(
+    m: Mem,
+    a: Loc,
+    v: T,
+    cp: bool,
+    fit: @(fits<T>(m, a)),
+    e: @((m.recs)(a) === Option::Some(rec_of(v, cp))),
+) -> @(take(m, a, v, cp, with_rec(m, a, Option::None))) {
     let out = with_rec(m, a, Option::None);
     rewrite take(m, a, v, cp, out) => unfold!(take(m, a, v, cp, out));
     rewrite observe(m, a, v, cp) => unfold!(observe(m, a, v, cp));
@@ -657,18 +965,47 @@ pub logic fn take_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, cp: bool,
 
 // The record just written is the one read back.
 pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, r).recs)(a) === r) {
-    rewrite with_rec(m, a, r).recs => |b: Loc| if same(a, b) { r } else { (m.recs)(b) }
+    rewrite with_rec(m, a, r).recs
+        => |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        }
         by with_rec_recs(m, a, r);
-    rewrite (|b: Loc| if same(a, b) { r } else { (m.recs)(b) })(a) => if same(a, a) { r } else { (m.recs)(a) }
-        by prove!((|b: Loc| if same(a, b) { r } else { (m.recs)(b) })(a) === if same(a, a) { r } else { (m.recs)(a) });
+    rewrite (
+        |b: Loc| if same(a, b) {
+            r
+        } else {
+            (m.recs)(b)
+        }
+    )(a)
+        => if same(a, a) {
+            r
+        } else {
+            (m.recs)(a)
+        }
+        by prove!(
+            (
+                |b: Loc| if same(a, b) {
+                    r
+                } else {
+                    (m.recs)(b)
+                }
+            )(a)
+                === if same(a, a) {
+                    r
+                } else {
+                    (m.recs)(a)
+                }
+        );
     rewrite same(a, a) => true by same_refl(a);
     _
 }
 
 // A freshly stored record witnesses its own observation.
-pub logic fn observe_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, c: bool)
-    -> @(observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c))
-{
+pub logic fn observe_stored<T: Logical + Copy>(m: Mem, a: Loc, v: T, c: bool) -> @(
+    observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c)
+) {
     let r = Option::Some(rec_of(v, c));
     rewrite observe(with_rec(m, a, r), a, v, c) => unfold!(observe(with_rec(m, a, r), a, v, c));
     with_rec_same(m, a, r)
@@ -679,13 +1016,16 @@ logic fn not_lt(x: Nat, y: Nat, le: @(x <= y)) -> @(decide!(y < x) === false) {
     if decide!(y < x) {
         let clash: @(y < x) = _;
         unreachable(_)
-    } else { _ }
+    } else {
+        _
+    }
 }
 
-logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k))
-    -> @(overlaps(j * size, size, k * size, size) === false)
-{
-    rewrite overlaps(j * size, size, k * size, size) => unfold!(overlaps(j * size, size, k * size, size));
+logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+    overlaps(j * size, size, k * size, size) === false
+) {
+    rewrite overlaps(j * size, size, k * size, size)
+        => unfold!(overlaps(j * size, size, k * size, size));
     if decide!(size === 0) {
         rewrite decide!(0 < size) => false;
         _
@@ -698,10 +1038,14 @@ logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k))
         };
         rewrite span(size) => size by width;
         if decide!(j < k) {
-            rewrite decide!(k * size < j * size + size) => false by not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
+            rewrite decide!(k * size < j * size + size)
+                => false
+                by not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
             _
         } else {
-            rewrite decide!(j * size < k * size + size) => false by not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
+            rewrite decide!(j * size < k * size + size)
+                => false
+                by not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
             if decide!(k * size < j * size + size) {
                 rewrite decide!(k * size < j * size + size) => true;
                 _
@@ -713,17 +1057,24 @@ logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k))
     }
 }
 
-pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k))
-    -> @(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === false)
-{
+pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
+    store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === false
+) {
     let off: @(same(cell_at(i, size, j), cell_at(i, size, k)) === false) =
-        same_other(cell_at(i, size, j), cell_at(i, size, k), |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
-            let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
-            let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
-            rewrite cell_at(i, size, j) => cell_at(i, size, k) by e;
-            unreachable(_)
-        });
-    let eq: @(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) === overlaps(j * size, size, k * size, size)) = {
+        same_other(
+            cell_at(i, size, j),
+            cell_at(i, size, k),
+            |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
+                let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
+                let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
+                rewrite cell_at(i, size, j) => cell_at(i, size, k) by e;
+                unreachable(_)
+            },
+        );
+    let eq: @(
+        store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
+            === overlaps(j * size, size, k * size, size)
+    ) = {
         rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
             => unfold!(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size));
         rewrite same(cell_at(i, size, j), cell_at(i, size, k)) => false by off;
@@ -734,14 +1085,20 @@ pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k))
         rewrite decide!(i === i) => true by eq_decide(i, i, _);
         _
     };
-    rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size) => overlaps(j * size, size, k * size, size) by eq;
+    rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
+        => overlaps(j * size, size, k * size, size)
+        by eq;
     separate(size, j, k, d)
 }
 
 // A record in another block is never cleared by this store.
-pub logic fn misses_block(a: Loc, size: Nat, b: Loc, width: Nat,
-    d: @(a.addr().blk !== b.addr().blk)) -> @(store_hits(a, size, b, width) === false)
-{
+pub logic fn misses_block(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
+    d: @(a.addr().blk !== b.addr().blk),
+) -> @(store_hits(a, size, b, width) === false) {
     let off = same_blocks(a, b, d);
     let diff: @(a.addr.blk !== b.addr.blk) = d;
     rewrite store_hits(a, size, b, width) => unfold!(store_hits(a, size, b, width));
@@ -750,28 +1107,41 @@ pub logic fn misses_block(a: Loc, size: Nat, b: Loc, width: Nat,
     _
 }
 
-logic fn indexed_miss(a: Loc, b: Loc, i: Nat, size: Nat, j: Nat, k: Nat,
-    first: @(a === cell_at(i, size, j)), next: @(b === cell_at(i, size, k)), different: @(a !== b))
-    -> @(store_hits(a, size, b, size) === false)
-{
+logic fn indexed_miss(
+    a: Loc,
+    b: Loc,
+    i: Nat,
+    size: Nat,
+    j: Nat,
+    k: Nat,
+    first: @(a === cell_at(i, size, j)),
+    next: @(b === cell_at(i, size, k)),
+    different: @(a !== b),
+) -> @(store_hits(a, size, b, size) === false) {
     let no: @(same(a, b) === false) = same_other(a, b, different);
     rewrite a => cell_at(i, size, j) by first;
     rewrite b => cell_at(i, size, k) by next;
-    let d: @(j !== k) = |e: @(j === k)| {
-        let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) = same_refl(cell_at(i, size, k));
-        rewrite j => k by e;
-        unreachable(_)
-    };
+    let d: @(j !== k) =
+        |e: @(j === k)| {
+            let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) =
+                same_refl(cell_at(i, size, k));
+            rewrite j => k by e;
+            unreachable(_)
+        };
     distinct_cells(i, size, j, k, d)
 }
 
 // Two indexed cells, even at stride zero, can only collide at equal indices.
-pub logic fn neighbors(a: Loc, size: Nat, b: Loc, width: Nat,
+pub logic fn neighbors(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    width: Nat,
     first: @(a === cell_at(a.addr().blk, size, a.cell())),
     next: @(b === cell_at(b.addr().blk, size, b.cell())),
-    equal: @(width === size), different: @(a !== b))
-    -> @(store_hits(a, size, b, width) === false)
-{
+    equal: @(width === size),
+    different: @(a !== b),
+) -> @(store_hits(a, size, b, width) === false) {
     if decide!(a.addr().blk === b.addr().blk) {
         let blk: @(a.addr().blk === b.addr().blk) = _;
         let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = {

@@ -48,7 +48,11 @@ pub logic fn id_eq(a: TypeId, b: TypeId) -> bool {
         },
         TypeId::App(f, x) => match b {
             TypeId::Atom(_) => false,
-            TypeId::App(g, y) => if id_eq(f, g) { id_eq(x, y) } else { false },
+            TypeId::App(g, y) => if id_eq(f, g) {
+                id_eq(x, y)
+            } else {
+                false
+            },
         },
     }
 }
@@ -61,13 +65,26 @@ pub logic fn id_eq_refl(a: TypeId) -> @(id_eq(a, a) === true) {
             _
         },
         TypeId::App(f, x) => {
-            let e: @(id_eq(a, a) === if id_eq(f, f) { id_eq(x, x) } else { false }) = {
+            let e: @(
+                id_eq(a, a)
+                    === if id_eq(f, f) {
+                        id_eq(x, x)
+                    } else {
+                        false
+                    }
+            ) = {
                 rewrite id_eq(a, a) => unfold!(id_eq(a, a));
                 _
             };
             let r1: @(id_eq(f, f) === true) = id_eq_refl(f);
             let r2: @(id_eq(x, x) === true) = id_eq_refl(x);
-            rewrite id_eq(a, a) => if id_eq(f, f) { id_eq(x, x) } else { false } by e;
+            rewrite id_eq(a, a)
+                => if id_eq(f, f) {
+                    id_eq(x, x)
+                } else {
+                    false
+                }
+                by e;
             rewrite id_eq(f, f) => true by r1;
             rewrite id_eq(x, x) => true by r2;
             _
@@ -85,7 +102,11 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
                     _
                 };
                 let k: @(decide!(m === n) === true) = trans(sym(e), h);
-                let mn: @(m === n) = if decide!(m === n) { _ } else { unreachable(_) };
+                let mn: @(m === n) = if decide!(m === n) {
+                    _
+                } else {
+                    unreachable(_)
+                };
                 rewrite m => n by mn;
                 _
             },
@@ -108,14 +129,40 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
                 unreachable(_)
             },
             TypeId::App(g, y) => {
-                let e: @(id_eq(a, b) === if id_eq(f, g) { id_eq(x, y) } else { false }) = {
+                let e: @(
+                    id_eq(a, b)
+                        === if id_eq(f, g) {
+                            id_eq(x, y)
+                        } else {
+                            false
+                        }
+                ) = {
                     rewrite id_eq(a, b) => unfold!(id_eq(a, b));
                     _
                 };
-                let k: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === true) = trans(sym(e), h);
+                let k: @(
+                    (
+                        if id_eq(f, g) {
+                            id_eq(x, y)
+                        } else {
+                            false
+                        }
+                    )
+                        === true
+                ) =
+                    trans(sym(e), h);
                 if id_eq(f, g) {
                     let ct: @(id_eq(f, g) === true) = _;
-                    let e2: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === id_eq(x, y)) = {
+                    let e2: @(
+                        (
+                            if id_eq(f, g) {
+                                id_eq(x, y)
+                            } else {
+                                false
+                            }
+                        )
+                            === id_eq(x, y)
+                    ) = {
                         rewrite id_eq(f, g) => true by ct;
                         _
                     };
@@ -127,7 +174,16 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
                     _
                 } else {
                     let cf: @(id_eq(f, g) === false) = _;
-                    let e3: @((if id_eq(f, g) { id_eq(x, y) } else { false }) === false) = {
+                    let e3: @(
+                        (
+                            if id_eq(f, g) {
+                                id_eq(x, y)
+                            } else {
+                                false
+                            }
+                        )
+                            === false
+                    ) = {
                         rewrite id_eq(f, g) => false by cf;
                         _
                     };
