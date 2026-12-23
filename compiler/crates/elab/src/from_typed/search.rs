@@ -526,9 +526,7 @@ fn under_binders(
     t: Tm,
     fills: &mut Vec<(u32, Tm)>,
 ) -> Option<()> {
-    let tree = c::tree::tree(st, t);
-    let filled = super::holes::fill_with(search, k, st, l, &tree).ok()?;
-    let filled = c::tree::id(st, &filled);
+    let filled = super::holes::fill_with(search, k, st, l, t).ok()?;
     proofs_at(st, t, filled, fills)
 }
 

@@ -1281,14 +1281,7 @@ fn quotient_facts(st: &mut Store, a: Tm, own: &mut Vec<Fact>) {
     if !numeral(st, m).is_some_and(|m| m > Z::zero()) {
         return;
     }
-    // The formulas once, at names for the two terms.
-    let at = [(st.sym("x"), x), (st.sym("m"), m)];
-    let stated = super::logic::quotient_gives_positive(&c::tree::var("x"), &c::tree::var("m"));
-    for (prop, proof) in stated {
-        let [prop, proof] = [prop, proof].map(|t| {
-            let t = c::tree::id(st, &t);
-            c::terms::subst(st, t, &at)
-        });
+    for (prop, proof) in super::quotient::gives_positive(st, x, m) {
         own.extend(comparisons(st, proof, prop));
     }
 }
