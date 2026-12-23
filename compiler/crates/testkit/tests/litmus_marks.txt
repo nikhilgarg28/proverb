@@ -511,16 +511,27 @@ logic-unreachable/unreachable-member-calls-variant-2.reject.prvb:4 P0255: report
 logic-unreachable/unreachable-member-calls.reject.prvb:4 P0255: reported
 machine/birth-foreign-grant.reject.prvb:9 P0290: wrong: reports P0100
 machine/birth-wrapped-grant.reject.prvb:11 P0290: wrong: reports P0100
+machine/borrow-mut-without-proof.reject.prvb:23 P0312: wrong: reports P0100
+machine/borrow-without-proof.reject.prvb:21 P0312: wrong: reports P0100
+machine/claim-assign-state.reject.prvb:21 P0313: stopped: P0103 on line 5
+machine/claim-dropped.reject.prvb:21 P0311: wrong: reports P0100
+machine/claim-duplicate.reject.prvb:21 P0310: stopped: P0103 on line 5
+machine/claim-forge.reject.prvb:21 P0204: stopped: P0103 on line 5
+machine/claim-from-snapshot.reject.prvb:22 P0200: stopped: P0103 on line 5
+machine/claim-given-back-wrong.reject.prvb:22 P0312: wrong: reports P0100
+machine/claim-other-index.reject.prvb:21 P0200: stopped: P0103 on line 5
+machine/claim-stale-after-write.reject.prvb:105 P0312: stopped: P0103 on line 5
+machine/claim-swap-states.reject.prvb:21 P0313: wrong: reports P0100
+machine/claim-without-invariant.reject.prvb:22 P0312: wrong: reports P0100
+machine/claim-write-other-field.reject.prvb:105 P0312: stopped: P0103 on line 5
+machine/claim-wrong-stake.reject.prvb:25 P0312: wrong: reports P0100
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
-machine/place-direct-share-frame.reject.prvb:62 P0312: stopped: P0100 on line 5
-machine/place-set-frame.reject.prvb:34 P0312: stopped: P0100 on line 5
-machine/place-snapshot-stake.reject.prvb:17 P0312: wrong: reports P0203
-machine/place-without-proof.reject.prvb:17 P0312: stopped: P0100 on line 5
+machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
+machine/offset-past-run.reject.prvb:24 P0312: wrong: reports P0100
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
-machine/via-mut-half.reject.prvb:14 P0225: stopped: P0103 on line 5
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a call the compiler could not resolve to a function
@@ -1093,6 +1104,15 @@ values-exclusive/exclusive-field-last-value-variant-3.reject.prvb:20 P0312: repo
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: this type
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: reported
 values-exclusive/two-mut-vec-elements.reject.prvb:9 P0307: not yet: this type
+values-fresh-field/assigned.reject.prvb:10 P0220: not yet: an assignment to something that is not a local or field
+values-fresh-field/dependent-field.reject.prvb:10 P0200: not yet: a field of a value that is not a place
+values-fresh-field/drop-type.reject.prvb:12 P0304: not yet: a field of a value that is not a place
+values-fresh-field/fact.reject.prvb:11 P0312: not yet: a field of a value that is not a place
+values-fresh-field/lent-mut.reject.prvb:11 P0220: not yet: a field of a value that is not a place
+values-fresh-field/lent.reject.prvb:11 P0220: not yet: a field of a value that is not a place
+values-fresh-field/linear-rest.reject.prvb:11 P0311: not yet: a field of a value that is not a place
+values-fresh-field/linear-type.reject.prvb:11 P0311: not yet: a field of a value that is not a place
+values-fresh-field/permission-named.reject.prvb:12 P0201: not yet: a field of a value that is not a place
 values-hold/nested-alias-outer-used.reject.prvb:10 P0307: reported
 values-hold/release-one-shared-reader-variant-2.reject.prvb:45 P0307: reported
 values-hold/release-one-shared-reader.reject.prvb:31 P0312: reported
