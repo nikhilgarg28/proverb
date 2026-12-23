@@ -1,8 +1,9 @@
 # What `?` proves, stated by each type
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0098; merging the build of `try` and `?` (PR #440)
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-23, accepting RFC 0098 (PR #444)
+- **Blocks:** merging the build of `try` and `?` (PR #440)
 - **Rules:** `ops.try.fact`, `ops.try.trait`, `ops.try.laws`, `ops.try.standard`
 
 ## Question
@@ -30,5 +31,9 @@ At a known type, all four let a program prove the last column when it is true.
 ### 2026-12-23, form chosen
 
 The owner asked for `try` to be useful beyond `Option` and `Result`, and
-chose the first row in the project thread "Build try blocks and `?`". What is
+chose the first row in the project thread "Build try blocks and `?`". What was
 open is whether the RFC's text and rules say it as meant.
+
+### 2026-12-23, accepted
+
+The owner accepted RFC 0098 (PR #444) after an independent review of its text.

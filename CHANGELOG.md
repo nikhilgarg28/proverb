@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
-### Each type states what `?` proves of it (RFC 0098, proposed)
+### Each type states what `?` proves of it (RFC 0098, accepted, being built)
 
 - `std::ops::Try` declares `took(s, b)` and `made(b, r)` in place of `view`.
   `branch` gives `took(self, b)`; `from_output` and `from_residual` give

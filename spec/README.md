@@ -43,7 +43,7 @@ predate numbered RFCs without changing their status.
 | [44-proposed-impl-termination](44-proposed-impl-termination.md) | Termination of implementations by their form, no size-change analysis (RFC 0044, accepted, not built) |
 | [41-proposed-range-loops](41-proposed-range-loops.md) | `a..b` as std's `Range<T>`, the built-in range loop retired, what an iterator keeps across steps, and implementations that restate contracts (RFC 0041, accepted, not built) |
 | [60-proposed-floats](60-proposed-floats.md) | Proposed floats: literals, IEEE model, operations, conversions, core primitives (RFC 0060, accepted, not built) |
-| [18-try-blocks](18-try-blocks.md) | Local propagation and the lawful Try protocol (RFC 0002, its laws as RFC 0098 proposes them) |
+| [18-try-blocks](18-try-blocks.md) | Local propagation and the lawful Try protocol (RFC 0002, its laws from RFC 0098) |
 | [18-proposed-fungible-contracts](18-proposed-fungible-contracts.md) | Accepted by RFC 0003, not yet implemented: contract determination, fungible permissions, root permissions and proved arithmetic |
 | [19-configuration-and-tests](19-configuration-and-tests.md) | Target layout, cfg and testing (RFC 0006) |
 | [20-builtin-forms](20-builtin-forms.md) | Reserved bang syntax and assertion wrappers (RFC 0006) |

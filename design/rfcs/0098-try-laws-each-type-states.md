@@ -1,6 +1,6 @@
 # RFC 0098: Each type states what `?` proves of it
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/try-laws.md
 - **Supersedes:** none
 
@@ -26,8 +26,8 @@ This changes the declaration schema and laws of RFC 0002, `ops.try.fact`,
 [issues/try-blocks.md](../../issues/try-blocks.md) says of a snapshot view.
 Syntax, targets, residuals, linear cleanup and joins stay as RFC 0002 has
 them. The owner chose this form on 2026-12-23
-([record](../decisions/each-type-states-what-try-proves.md)); accepting the
-RFC accepts the text and rules below. PR #440 builds `try` and `?` on this
+([record](../decisions/each-type-states-what-try-proves.md)) and accepted this
+RFC the same day. PR #440 builds `try` and `?` on this
 form, and its compiler gives every example below its stated verdict. No
 compiler in this repository runs them until it merges.
 
@@ -302,9 +302,8 @@ states what entering it gives.
 
 ## Unresolved questions
 
-None beyond accepting this RFC
-([issues/try-laws.md](../../issues/try-laws.md)). A separate trait for types
+None. [issues/try-laws.md](../../issues/try-laws.md) is closed. A separate trait for types
 whose round trip holds can be added later without changing this one.
 
-The build is PR #440. Once the owner accepts this RFC, #440 takes these examples, drops
+The build is PR #440. Once this PR merges, #440 takes these examples, drops
 the `unparsed` markers left on RFC 0002's cases and runs them as packages.

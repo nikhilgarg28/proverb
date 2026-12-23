@@ -3,7 +3,7 @@
 These rules and the revisions in chapter 6 are from
 [RFC 0002](../design/rfcs/0002-try-blocks.md), accepted. The trait's
 declaration and laws are from
-[RFC 0098](../design/rfcs/0098-try-laws-each-type-states.md), proposed,
+[RFC 0098](../design/rfcs/0098-try-laws-each-type-states.md), accepted,
 which replaces RFC 0002's `view`.
 
 The common associated-type Discard rule is accepted separately in
