@@ -3380,8 +3380,8 @@ def sizeCases : List TraitCase :=
    sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
    sizeCase "two type parameters have not one size" T (.param "U") rejected params]
 
-/-- Lengths and sizes in `fn main<; n: Nat>()`: a length that `main`'s type
-names is `main`'s, and one from a declaration or an implementation is that
+/-- Lengths and sizes in `fn main<; n: Nat>(p: [u8; n])`: a length that `main`'s
+type names is `main`'s, and one from a declaration or an implementation is that
 declaration's own, even where both are called `n`. `struct Hold<; n: Nat>
 { x: F }` for a field `F` that is `[u8; n]` in the end. -/
 def lengthCases : List TraitCase :=
@@ -3399,7 +3399,7 @@ def lengthCases : List TraitCase :=
     { t with
       traits := [has], impls := [flagImpl, hasImpl]
       structs := t.structs ++ [{ name := "Hold", indices := ["n"], fields := [("x", field)] }]
-      sig := { t.sig with generic := [("n", .ty (c "Nat"))] } }
+      sig := { t.sig with generic := [("n", .ty (c "Nat"))], params := [("p", .val, bytes)] } }
   -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
   let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
   let rejected := "core.check.call"
