@@ -3943,6 +3943,7 @@ impl<'a> Emit<'a> {
                 self.direct_call(n, sig, callee, Vec::new())?
             }
             K::AbortExpr => t::ExprKind::Abort,
+            K::AssertExpr => self.assert_form(n)?,
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
@@ -4192,6 +4193,33 @@ impl<'a> Emit<'a> {
             return None;
         }
         Some(self.lit_token(operand, tok, true))
+    }
+
+    /// `assert!(c)` as `if c {} else { abort!() }` (`builtin.assert`).
+    fn assert_form(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let [cond] = crate::check::exprs(n)[..] else {
+            return unsupported(n, "an `assert!` with a message");
+        };
+        let cond = self.value(cond)?;
+        let (sig, callee) = self.callee(n)?;
+        let abort = self.direct_call(n, sig, callee, Vec::new())?;
+        let (unit, never) = (self.intern(t::Ty::Tuple(vec![])), self.intern(t::Ty::Never));
+        Ok(t::ExprKind::If {
+            cond: Box::new(cond),
+            then: t::Block {
+                node: t::NodeId(n.index()),
+                ty: unit,
+                stmts: vec![],
+                tail: None,
+            },
+            els: Some(Box::new(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: never,
+                role: t::Role::Runtime,
+                kind: abort,
+            })),
+            name: None,
+        })
     }
 
     fn if_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
