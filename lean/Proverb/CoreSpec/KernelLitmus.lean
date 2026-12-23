@@ -665,7 +665,43 @@ def bindingCases : List TraitCase :=
     { base with name := "an implementation whose supertrait's bound fixes another type"
                 traits := [strictFixed], impls := [flagImpl (.int 8 false false), strictImpl]
                 fns := [("pair_get", pairGetSig), ("fixed", fixedSig "Strict")]
-                body := retBool true, expect := "core.check.evidence" } ]
+                body := retBool true, expect := "core.check.evidence" } ] ++
+  -- `impl<T: Flag> Flag for Wrap<T> { type Out = T::Out; .. }`: what the
+  -- bound fixes is read by the evidence for the implementation's own bound
+  let forwards (out : Ty) : TraitCase :=
+    { base with structs := [wrapDecl]
+                impls := [flagImpl out, { wrapImpl with assocTys := [("Out", outOf (.param "T"))] }]
+                fns := base.fns ++ [("wrap_get", wrapGetSig)]
+                bodies := base.bodies ++ [("wrap_get", retBool true)]
+                body := fixedCall (wrapOf pair) }
+  [ { forwards .bool with name := "an implementation that forwards the type the bound fixes" },
+    { forwards (.int 8 false false) with name := "an implementation that forwards another type than the bound fixes"
+                                         expect := "core.check.evidence" } ] ++
+  -- `fn given<T: Flag<Out = bool>, F: Give<bool>>(x: O) -> O`, `O` being
+  -- `<F as Give<T::Out>>::Out`:
+  -- the projection is of the bound at `bool`, as `T`'s bound makes it
+  let give : TraitDecl :=
+    { name := "Give", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)), params := ["R"]
+      assocs := ["Out"], members := [] }
+  let given (out : Ty) : TraitCase :=
+    let O : Ty := .assoc "Give" "Out" [.param "F", outOf (.param "T")] [] []
+    { base with
+      traits := [give]
+      impls := [flagImpl, { name := "give_pair", ty := pair, trait := "Give", args := [.bool], witness := star
+                            assocTys := [("Out", out)] }]
+      fns := [("pair_get", pairGetSig),
+        ("given", { typeParams := [{ name := "T", bounds := [{ trait := "Flag", bindings := [("Out", .bool)] }] },
+                      { name := "F", bounds := [{ trait := "Give", args := [.bool] }] }]
+                    params := [("x", .val, O)], ret := .owned O })]
+      bodies := [("pair_get", pairGetBody), ("given", .ret (.move (loc "x")) [])]
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "given", types := [pair, pair]
+                                    evidence := [flagEv pair, .impl "give_pair" [] [] []] }
+            [.val (.const (.bool true))] [] [] [])
+          (.ret (.copy (loc "r")) [])) }
+  [ { given .bool with name := "a projection at another parameter's associated type a bound fixes" },
+    { given (.int 8 false false) with
+        name := "a projection at another parameter's associated type of another type", expect := "core.check.call" } ]
 
 /-- `trait Dflt { fn get(x: &Self) -> bool { true } }`: a member with a
 default body, the function `dflt_get<Self: ?Discard + Dflt>`: any type may

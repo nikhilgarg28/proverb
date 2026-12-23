@@ -615,7 +615,7 @@ def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
 becoming the evidence for it (`core.check.evidence`). -/
 def closeEv (e : Kernel.Ev) : FxM Kernel.Ev := do
   let fx ← get
-  return (P.substEv fx.types [] fx.evidence e).getD e
+  return (P.substEv fx.types [] fx.evidence fx.params e).getD e
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -873,7 +873,7 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
     | throw (unsupported "a member call whose receiver's evidence names no implementation")
   let some i := P.implNamed name | throw (unsupported s!"no implementation {name}")
   match i.members.lookup m with
-  | some g => pure (g, ps ++ types, reqs ++ (← traitDecl P I).ownEv m evs)
+  | some g => pure (g, ps.map (normTy P) ++ types, reqs ++ (← traitDecl P I).ownEv m evs)
   | none =>
     let some g := (← traitDecl P I).defaults.lookup m
       | throw (unsupported "a member its implementation does not name")

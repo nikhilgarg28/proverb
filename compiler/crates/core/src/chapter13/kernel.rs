@@ -2047,6 +2047,14 @@ pub struct Impls<'p, 's> {
 }
 
 impl<'p> Impls<'p, '_> {
+    /// The same implementations under a declaration's own type parameters.
+    fn under<'t>(&self, scope: &'t [TyParam]) -> Impls<'p, 't> {
+        Impls {
+            program: self.program,
+            scope,
+        }
+    }
+
     /// A search for the evidence that `t` implements `i<args..>`: for the
     /// dictionaries elaboration's law search reads a logical type by
     /// (`logic.hole.laws`), and for a member table's entry, whose default
@@ -2060,7 +2068,7 @@ impl<'p> Impls<'p, '_> {
     pub fn search_evidence(&self, t: &Ty, i: &str, args: &[Ty]) -> Option<super::Ev> {
         if let Ty::Param { name } = t {
             let q = self.scope.iter().find(|q| &q.name == name)?;
-            let (k, via) = self.path_to(t, &q.bounds, &|b| b.r#trait == i && b.args == args)?;
+            let (k, via) = self.path_to(t, &q.bounds, &mut |b| b.r#trait == i && b.args == args)?;
             return Some(super::Ev::Bound {
                 recv: t.clone(),
                 k,
@@ -2382,14 +2390,17 @@ impl<'p> Impls<'p, '_> {
     /// (`Kernel.Program.substEv`, `core.check.evidence`): a bound of a
     /// replaced parameter becomes that parameter's evidence for it,
     /// followed along the bound's path; a bound of a parameter `sigma`
-    /// leaves alone stays. `None` where a replaced parameter has no
-    /// evidence for the bound.
+    /// leaves alone stays. The types the evidence is at are types under the
+    /// substitution like any other ([`Impls::subst_ty_ev`], by the bounds of
+    /// `params`). `None` where a replaced parameter has no evidence for the
+    /// bound.
     pub fn subst_ev(
         &self,
         st: &mut Store,
         sigma: &[(String, Ty)],
         iota: &[(String, Tm)],
         evs: &[(String, Vec<super::Ev>)],
+        params: &[TyParam],
         e: &super::Ev,
     ) -> Option<super::Ev> {
         match e {
@@ -2401,11 +2412,14 @@ impl<'p> Impls<'p, '_> {
             } => {
                 let reqs = reqs
                     .iter()
-                    .map(|r| self.subst_ev(st, sigma, iota, evs, r))
+                    .map(|r| self.subst_ev(st, sigma, iota, evs, params, r))
                     .collect::<Option<Vec<_>>>()?;
                 Some(super::Ev::Impl {
                     name: name.clone(),
-                    types: types.iter().map(|t| t.subst(st, sigma, iota)).collect(),
+                    types: types
+                        .iter()
+                        .map(|t| self.subst_ty_ev(st, sigma, iota, evs, params, t))
+                        .collect(),
                     indices: indices.iter().map(|x| x.subst(st, iota)).collect(),
                     reqs,
                 })
@@ -2425,7 +2439,7 @@ impl<'p> Impls<'p, '_> {
                 Some(e)
             }
             super::Ev::Bound { recv, k, via } => {
-                let substituted = recv.subst(st, sigma, iota);
+                let substituted = self.subst_ty_ev(st, sigma, iota, evs, params, recv);
                 let kept = super::Ev::Bound {
                     recv: substituted.clone(),
                     k: *k,
@@ -2472,7 +2486,7 @@ impl<'p> Impls<'p, '_> {
                         bindings: vec![],
                     };
                     let at = |c: &Bound| c.r#trait == *j && c.args[..] == js[..];
-                    let (_, path) = self.path_to(t, &[b], &at)?;
+                    let (_, path) = self.path_to(t, &[b], &mut { at })?;
                     let mut e = e.clone();
                     for step in path {
                         e = self.follow_ev(st, &e, step)?;
@@ -2491,8 +2505,14 @@ impl<'p> Impls<'p, '_> {
                 let m = self.impl_named(&name)?;
                 let given = lookup(&m.assoc_evidence, n.as_str())?.get(*k)?;
                 let (si, ii) = impl_subst(m, &types, &indices);
-                let mut e =
-                    self.subst_ev(st, &si, &ii, &evidence_for(&m.type_params, &reqs), given)?;
+                let mut e = self.subst_ev(
+                    st,
+                    &si,
+                    &ii,
+                    &evidence_for(&m.type_params, &reqs),
+                    &m.type_params,
+                    given,
+                )?;
                 for &step in via {
                     e = self.follow_ev(st, &e, step)?;
                 }
@@ -2533,7 +2553,7 @@ impl<'p> Impls<'p, '_> {
                     .zip(indices.iter().copied())
                     .collect();
                 let evs = evidence_for(&m.type_params, reqs);
-                self.subst_ev(st, &sigma, &iota, &evs, s)
+                self.subst_ev(st, &sigma, &iota, &evs, &m.type_params, s)
             }
         }
     }
@@ -2549,7 +2569,7 @@ impl<'p> Impls<'p, '_> {
         &self,
         recv: &Ty,
         bs: &[Bound],
-        found: &dyn Fn(&Bound) -> bool,
+        found: &mut dyn FnMut(&Bound) -> bool,
     ) -> Option<(usize, Vec<usize>)> {
         bs.iter().enumerate().find_map(|(k, b)| {
             let mut todo = std::collections::VecDeque::from([(b.clone(), vec![])]);
@@ -2586,7 +2606,7 @@ impl<'p> Impls<'p, '_> {
         st: &mut Store,
         p: &TyParam,
         es: &[super::Ev],
-        found: &dyn Fn(&Bound) -> bool,
+        found: &mut dyn FnMut(&Bound) -> bool,
     ) -> Option<super::Ev> {
         let me = Ty::Param {
             name: p.name.clone(),
@@ -2662,40 +2682,50 @@ impl<'p> Impls<'p, '_> {
         params: &[TyParam],
         t: &Ty,
     ) -> Ty {
-        let u = self.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
-            self.subst_ev(st, sigma, iota, evs, e)
-                .unwrap_or_else(|| e.clone())
-        });
+        let u = self
+            .annotate_ev(&mut |u| self.under(params).norm_ty(st, u), params, evs, t)
+            .map_ev(st, &mut |st, e| {
+                self.subst_ev(st, sigma, iota, evs, params, e)
+                    .unwrap_or_else(|| e.clone())
+            });
         u.subst(st, sigma, iota)
     }
 
     /// A type with each projection `a::N` of one of `params` that carries
     /// no evidence given the evidence of the bound of `a` it projects from:
     /// the first of `a`'s bounds whose trait is or has the projection's
-    /// trait, along the first path of supertraits, where `evs` gives `a`
+    /// trait at its arguments, as the bounds of `params` make both, along
+    /// the first path of supertraits, where `evs` gives `a`
     /// evidence for that bound to carry (`Kernel.Program.annotateEv`).
-    pub fn annotate_ev(&self, params: &[TyParam], evs: &[(String, Vec<super::Ev>)], t: &Ty) -> Ty {
+    /// `read` works a type out under the bounds of `params`.
+    pub fn annotate_ev(
+        &self,
+        read: &mut dyn FnMut(&Ty) -> Ty,
+        params: &[TyParam],
+        evs: &[(String, Vec<super::Ev>)],
+        t: &Ty,
+    ) -> Ty {
         if params.is_empty() || evs.is_empty() {
             return t.clone();
         }
-        let all = |ts: &[Ty]| {
+        let all = |read: &mut dyn FnMut(&Ty) -> Ty, ts: &[Ty]| {
             ts.iter()
-                .map(|t| self.annotate_ev(params, evs, t))
+                .map(|t| self.annotate_ev(read, params, evs, t))
                 .collect::<Vec<_>>()
         };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.annotate_ev(params, evs, target)),
+                target: Box::new(self.annotate_ev(read, params, evs, target)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.annotate_ev(params, evs, elem)),
+                elem: Box::new(self.annotate_ev(read, params, evs, elem)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.annotate_ev(params, evs, elem)),
+                elem: Box::new(self.annotate_ev(read, params, evs, elem)),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems),
+                elems: all(read, elems),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -2705,7 +2735,7 @@ impl<'p> Impls<'p, '_> {
                 evidence,
             } => Ty::Named {
                 name: name.clone(),
-                args: all(args),
+                args: all(read, args),
                 indices: indices.clone(),
                 evidence: evidence.clone(),
             },
@@ -2715,12 +2745,12 @@ impl<'p> Impls<'p, '_> {
                 ret,
             } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(ps),
-                ret: Box::new(self.annotate_ev(params, evs, ret)),
+                params: all(read, ps),
+                ret: Box::new(self.annotate_ev(read, params, evs, ret)),
             },
             Ty::ExternFn { params: ps, ret } => Ty::ExternFn {
-                params: all(ps),
-                ret: Box::new(self.annotate_ev(params, evs, ret)),
+                params: all(read, ps),
+                ret: Box::new(self.annotate_ev(read, params, evs, ret)),
             },
             Ty::Any {
                 binders,
@@ -2729,7 +2759,7 @@ impl<'p> Impls<'p, '_> {
             } => Ty::Any {
                 binders: binders.clone(),
                 logicals: logicals.clone(),
-                body: Box::new(self.annotate_ev(params, evs, body)),
+                body: Box::new(self.annotate_ev(read, params, evs, body)),
             },
             Ty::Assoc {
                 r#trait,
@@ -2738,14 +2768,19 @@ impl<'p> Impls<'p, '_> {
                 indices,
                 evidence,
             } => {
-                let ts = all(args);
+                let ts = all(read, args);
                 let found = match (ts.first(), evidence.is_empty()) {
                     (Some(Ty::Param { name: a }), true) => params
                         .iter()
                         .find(|q| &q.name == a)
                         .and_then(|q| {
-                            self.path_to(&ts[0], &q.bounds, &|b| {
-                                b.r#trait == *r#trait && b.args[..] == args[1..]
+                            // `F: J<I::Item>` where `I: Src<Item = u32>` is a
+                            // bound at `u32`
+                            let at: Vec<Ty> = args[1..].iter().map(&mut *read).collect();
+                            self.path_to(&ts[0], &q.bounds, &mut |b| {
+                                b.r#trait == *r#trait
+                                    && b.args.len() == at.len()
+                                    && b.args.iter().zip(&at).all(|(x, y)| read(x) == *y)
                             })
                         })
                         .filter(|(k, _)| {
@@ -2821,8 +2856,14 @@ impl<'p> Impls<'p, '_> {
                     .map(|(x, _)| x.clone())
                     .zip(idx.iter().copied())
                     .collect();
+                // a projection of one of the implementation's parameters is
+                // read by the evidence for that parameter's bound
+                let evs = evidence_for(&m.type_params, reqs);
+                let under = |st: &mut Store, u: &Ty| {
+                    self.subst_ty_ev(st, &sigma, &iota, &evs, &m.type_params, u)
+                };
                 let inst = |st: &mut Store, u: &Ty| {
-                    let u = u.subst(st, &sigma, &iota);
+                    let u = under(st, u);
                     self.norm_ty(st, &u)
                 };
                 let head = inst(st, &m.ty);
@@ -2855,7 +2896,17 @@ impl<'p> Impls<'p, '_> {
                             name: q.name.clone(),
                         });
                     for j in &q.bounds {
-                        req_bounds.push((u.clone(), j.subst_all(st, &sigma, &iota)));
+                        let j = Bound {
+                            r#trait: j.r#trait.clone(),
+                            args: j.args.iter().map(|a| under(st, a)).collect(),
+                            indices: j.indices.iter().map(|x| x.subst(st, &iota)).collect(),
+                            bindings: j
+                                .bindings
+                                .iter()
+                                .map(|(n, a)| (n.clone(), under(st, a)))
+                                .collect(),
+                        };
+                        req_bounds.push((u.clone(), j));
                     }
                 }
                 if reqs.len() != req_bounds.len() {
@@ -3310,11 +3361,13 @@ impl<'p> Kernel<'p> {
         let impls = self.impls();
         // substitution carries evidence (`core.check.evidence`)
         let ty = |st: &mut Store, t: &Ty| {
-            let u = impls.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
-                impls
-                    .subst_ev(st, types, indices, evs, e)
-                    .unwrap_or_else(|| e.clone())
-            });
+            let u = impls
+                .annotate_ev(&mut |u| impls.under(params).norm_ty(st, u), params, evs, t)
+                .map_ev(st, &mut |st, e| {
+                    impls
+                        .subst_ev(st, types, indices, evs, params, e)
+                        .unwrap_or_else(|| e.clone())
+                });
             let u = u.subst(st, types, &s);
             self.norm_ty(st, &u)
         };
@@ -3589,7 +3642,7 @@ impl<'p> Kernel<'p> {
             bindings: vec![],
         };
         let at = |c: &Bound| c.r#trait == s.r#trait && c.args == s.args;
-        let (_, path) = self.impls().path_to(&i.ty, &[me], &at)?;
+        let (_, path) = self.impls().path_to(&i.ty, &[me], &mut { at })?;
         let (j, rest) = path.split_first()?;
         let mut e = i.supers.get(*j)?.clone();
         for &n in rest {
@@ -3687,7 +3740,7 @@ impl<'p> Kernel<'p> {
                     .zip(es)
                     .find(|(d, _)| at(d))
                     .map(|(_, e)| e.clone())
-                    .or_else(|| self.impls().brought_ev(st, q, es, &at));
+                    .or_else(|| self.impls().brought_ev(st, q, es, &mut { at }));
                 let dict = match (&declared, t) {
                     (Some(e), _) => self.ev_dict(st, image, models, e),
                     (None, Ty::Param { name }) if self.implements(st, t, &b.r#trait, &b.args) => {
@@ -3815,11 +3868,13 @@ impl<'p> Kernel<'p> {
         t: &Ty,
     ) -> Ty {
         let impls = self.impls();
-        let u = impls.annotate_ev(params, evs, t).map_ev(st, &mut |st, e| {
-            impls
-                .subst_ev(st, types, iota, evs, e)
-                .unwrap_or_else(|| e.clone())
-        });
+        let u = impls
+            .annotate_ev(&mut |u| impls.under(params).norm_ty(st, u), params, evs, t)
+            .map_ev(st, &mut |st, e| {
+                impls
+                    .subst_ev(st, types, iota, evs, params, e)
+                    .unwrap_or_else(|| e.clone())
+            });
         u.subst(st, types, s)
     }
 
@@ -4951,10 +5006,15 @@ impl<'p> Kernel<'p> {
         let terms = self.terms_of(st, s);
         let impls = self.impls();
         let u = impls
-            .annotate_ev(&s.params, &s.evidence, t)
+            .annotate_ev(
+                &mut |u| impls.under(&s.params).norm_ty(st, u),
+                &s.params,
+                &s.evidence,
+                t,
+            )
             .map_ev(st, &mut |st, e| {
                 impls
-                    .subst_ev(st, &s.types, &s.terms, &s.evidence, e)
+                    .subst_ev(st, &s.types, &s.terms, &s.evidence, &s.params, e)
                     .unwrap_or_else(|| e.clone())
             });
         u.subst(st, &s.types, &terms)

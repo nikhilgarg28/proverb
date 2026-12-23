@@ -677,6 +677,10 @@ struct Emit<'a> {
     projected: Vec<(t::TyId, ItemId, Vec<Ty>)>,
     type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
     projected_copy: &'a [Ty],
+    /// The projections a function's hidden type parameters `$whereN` stand
+    /// for, each with its parameter's name: [`Self::finish`] writes the
+    /// parameter in the projection's place.
+    hidden: Vec<(t::TyId, String)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -799,10 +803,22 @@ impl<'a> Emit<'a> {
             projected: Vec::new(),
             type_impls: Vec::new(),
             projected_copy: &[],
+            hidden: Vec::new(),
         }
     }
 
-    fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+    fn finish(
+        mut self,
+        path: t::PathId,
+        file: FileId,
+        node: u32,
+        kind: t::DeclKind,
+    ) -> t::TypedDecl {
+        // Every type is interned by now, those evidence names among them,
+        // so the signature, the body and the evidence use the same TyId.
+        for (id, name) in std::mem::take(&mut self.hidden) {
+            self.tys[id.0 as usize] = t::Ty::Param(name);
+        }
         let decl = self.resolved.world.file(file).parsed.tree.node(node);
         let lang = self.lang_item(decl);
         t::TypedDecl {
@@ -1765,11 +1781,7 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
-        // Finish interning before replacing the shared projection node:
-        // the signature and all body occurrences use the same TyId.
-        for (id, name) in aliases {
-            self.tys[id.0 as usize] = t::Ty::Param(name);
-        }
+        self.hidden = aliases;
         let function = t::FnDecl {
             type_params,
             wheres,

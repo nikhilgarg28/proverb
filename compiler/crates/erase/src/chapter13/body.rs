@@ -163,7 +163,7 @@ impl Fx<'_, '_> {
     /// one becoming the evidence for it (Erase.lean `closeEv`).
     fn close_evidence(&self, e: &c::Ev) -> c::Ev {
         self.cx
-            .subst_ev(&self.s, &self.evs, e)
+            .subst_ev(&self.s, &self.evs, &self.params, e)
             .unwrap_or_else(|| e.clone())
     }
 
@@ -2179,7 +2179,12 @@ pub(crate) fn member_fn(
     })?;
     let decl = trait_decl(cx, r#trait)?;
     if let Some(g) = c::kernel::lookup(&i.members, m) {
-        let all = ps.iter().cloned().chain(types).collect();
+        // evidence names its types as substitution leaves them
+        let all = ps
+            .iter()
+            .map(|t| cx.norm(t, &[], &[]))
+            .chain(types)
+            .collect();
         let own = c::kernel::lookup(&decl.members, m)
             .map_or(&[][..], |sig| c::member_evidence(&evs, &sig.type_params));
         let evs = reqs.iter().chain(own).cloned().collect();

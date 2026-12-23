@@ -128,7 +128,7 @@ def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
 /-- Evidence as it is at run time: the frame's type parameters replaced,
 each bound of one becoming the frame's evidence for it. -/
 def closeEv (P : Kernel.Program) (fr : Frame) (e : Kernel.Ev) : Kernel.Ev :=
-  (P.substEv fr.types [] fr.evidence e).getD e
+  (P.substEv fr.types [] fr.evidence fr.params e).getD e
 
 /-- The frame a function runs in at type arguments and the evidence for
 its bounds there. -/
@@ -399,7 +399,7 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) :
       let some i := P.implNamed name | stuck s!"no implementation {name}"
       let some t := P.traits.find? (·.name == I) | stuck s!"no trait {I}"
       match i.members.lookup m with
-      | some g => pure ((runtimeSig P g).map fun _ => (g, ps ++ types, reqs ++ t.ownEv m evs))
+      | some g => pure ((runtimeSig P g).map fun _ => (g, ps.map (normTy P) ++ types, reqs ++ t.ownEv m evs))
       | none =>
         let some g := t.defaults.lookup m | stuck "a member its implementation does not name"
         pure ((runtimeSig P g).map fun _ => (g, recv :: rest ++ types, evs))
