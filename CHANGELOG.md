@@ -5,6 +5,21 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### A field read straight off a value (RFC 0100, accepted, being built)
+
+- `f()?.x` and `f().x` read a field of a value no local holds, as
+  `let t = f()?; t.x` does (`values.place.fresh`). Before, no rule said what
+  they mean and the compiler refused them.
+
+### Chapters 3, 13 and 14 say when an assignment drops (RFC 0082)
+
+- An assignment puts the new value in place and then drops the old one, for
+  a local and a field as for an element. That was decided with RFC 0082
+  (`mach.assign`) and is what the compiler does; `values.open.assign`,
+  `core.check.assign`, `core.check.replace` and the elaboration table still
+  said the old value is dropped first.
+- The table now has the case of a place with a field moved out.
+
 ### Each type states what `?` proves of it (RFC 0098, accepted, being built)
 
 - `std::ops::Try` declares `took(s, b)` and `made(b, r)` in place of `view`.

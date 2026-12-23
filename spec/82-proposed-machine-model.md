@@ -139,6 +139,6 @@ first and then drops the old one, whatever the place is: a local, a field
 of one, an array element, or a place reached through a reference or
 yielded by `via_mut`. In memory this is a replace followed by the drop, so
 a Corp's books hold while the destructor runs. Assigning over a linear
-value is an error, as before. This replaces the drop-first order of
-`values.open.assign`, of the note under `core.check.assign`, and of
-chapter 14's elaboration of `p = e`.
+value is an error, as before. `values.open.assign`, `core.check.assign`,
+`core.check.replace` and chapter 14's elaboration of `p = e` follow this
+order.
