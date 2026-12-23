@@ -7307,7 +7307,8 @@ mod decided_under_tests {
             ("b".into(), bool_.clone()),
         ];
         let known = |v: bool| t_::c(if v { "Bool.true" } else { "Bool.false" }, &[]);
-        let ops: [(O, fn(bool, bool) -> bool); 3] = [
+        type Table = fn(bool, bool) -> bool;
+        let ops: [(O, Table); 3] = [
             (O::And, |a, b| a && b),
             (O::Or, |a, b| a || b),
             (O::Implies, |a, b| !a || b),
