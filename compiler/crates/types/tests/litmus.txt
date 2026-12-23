@@ -17,6 +17,7 @@ core-semantics/integer-out-of-range.reject.prvb: P0207
 fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203
 fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
+fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order-variant-3.reject.prvb: P0201 P0201 P0201 P0201
 fn-contract/contract-lookup-order.accept.prvb: P0201 P0201 P0201 P0201 P0201
@@ -186,6 +187,8 @@ name-binding/ordinary-method-other-file.reject.prvb: P0204
 name-binding/struct-field-hidden.reject.prvb: P0204
 ops-deref/deref-argument.reject.prvb: P0201
 ops-for/for-consume.accept.prvb: P0203
+ops-for/for-lend-holds.reject.prvb: P0203
+ops-for/for-lend.accept.prvb: P0203
 ops-int/shift-by-signed.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
 ops-reachable/after-return.reject.prvb: P0255
@@ -203,6 +206,7 @@ ops-using/deed-to-helper.reject.prvb: P0201 P0201
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
+ops-using/using-block-value.accept.prvb: P0203
 ops-using/using-enter-called.reject.prvb: P0229
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
