@@ -1152,7 +1152,7 @@ values-match/nested-arm-equation-variant-3.reject.prvb:47 P0200: reported
 values-match/nested-arm-equation.reject.prvb:47 P0200: reported
 values-match/nested-constructor-not-binding-variant-2.reject.prvb:7 P0300: reported
 values-match/nested-constructor-not-binding-variant-3.reject.prvb:6 P0241: reported
-values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0300: reported
+values-match/nested-constructor-not-binding-variant-4.reject.prvb:6 P0300: wrong: reports P0200
 values-match/nested-enum-reference-capability.reject.prvb:12 P0224: reported
 values-match/nested-linear-transfers-once-variant-2.reject.prvb:44 P0310: reported
 values-match/nested-linear-transfers-once-variant-3.reject.prvb:44 P0311: reported

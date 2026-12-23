@@ -425,22 +425,26 @@ impl<'r> Fcx<'_, 'r> {
     /// The arms of a `match` on a proof (`logic.prop.match`): one for each
     /// way the proposition is proved.
     pub(super) fn check_proof_arms(&mut self, n: Node<'r>, arms: &[Node<'r>]) {
-        let mut prop = None;
+        // an arm of another proposition has its own error, and says nothing
+        // about which arms are left
+        let named: Vec<ItemId> = arms
+            .iter()
+            .filter_map(|arm| arm.children().find(|c| is_pattern(c.kind())))
+            .filter_map(|p| self.arm_of(self.pattern_def(arm_pattern(p))))
+            .map(|(of, _)| of)
+            .collect();
+        if named.iter().any(|of| *of != named[0]) {
+            return;
+        }
+        let prop = named.first().copied();
         let mut seen: Vec<usize> = Vec::new();
         let mut rest = false;
         for arm in arms {
             let Some(p) = arm.children().find(|c| is_pattern(c.kind())) else {
                 continue;
             };
-            let mut inner = p;
-            if matches!(p.kind(), K::WitnessPat | K::BindPat)
-                && let Some(first) = p.children().find(|c| is_pattern(c.kind()))
-            {
-                inner = first;
-            }
-            let covered = match self.arm_of(self.pattern_def(inner)) {
-                Some((of, i)) => {
-                    prop = Some(of);
+            let covered = match self.arm_of(self.pattern_def(arm_pattern(p))) {
+                Some((_, i)) => {
                     seen.contains(&i) || {
                         if arm.child(K::If).is_none() {
                             seen.push(i);
@@ -477,20 +481,12 @@ impl<'r> Fcx<'_, 'r> {
 
     /// Whether the pattern `p` takes a proof apart.
     pub(super) fn takes_proof(&self, p: Node<'r>) -> bool {
-        let arm = match p.kind() {
-            K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind())),
-            _ => Some(p),
-        };
-        arm.is_some_and(|a| self.arm_of(self.pattern_def(a)).is_some())
+        self.arm_of(self.pattern_def(arm_pattern(p))).is_some()
     }
 
     /// `let P::Arm(..) @ h = e;`: `P` has no other arm.
     pub(super) fn only_arm(&mut self, p: Node<'r>) {
-        let arm = match p.kind() {
-            K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind())),
-            _ => Some(p),
-        };
-        let Some((prop, i)) = arm.and_then(|a| self.arm_of(self.pattern_def(a))) else {
+        let Some((prop, i)) = self.arm_of(self.pattern_def(arm_pattern(p))) else {
             return;
         };
         let name = &self.cx.reader.item(prop).name;
@@ -703,5 +699,13 @@ impl<'r> Fcx<'_, 'r> {
             .then_some(n);
         }
         n.children().find_map(|c| self.mention(prop, c))
+    }
+}
+
+/// The part of a pattern that names an arm, without the names of its proofs.
+fn arm_pattern(p: Node<'_>) -> Node<'_> {
+    match p.kind() {
+        K::WitnessPat | K::BindPat => p.children().find(|c| is_pattern(c.kind())).unwrap_or(p),
+        _ => p,
     }
 }

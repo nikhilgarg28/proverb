@@ -13167,8 +13167,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return;
             }
         };
-        let exp = Exp { ty, why: None };
-        self.expect(p, made, Some(&exp));
+        // a pattern takes the value apart as it is: unlike an expression, no
+        // value here is read as its model
+        if !self.unify(made, ty) {
+            self.mismatch(p, &Exp { ty, why: None }, made);
+        }
         let rest = subs.iter().any(|s| s.kind() == K::RestPat);
         let named = subs.len() - usize::from(rest);
         let tuple_struct = matches!(def, Some(Def::Item(_)));
