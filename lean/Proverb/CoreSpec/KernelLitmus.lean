@@ -905,6 +905,28 @@ def keptModelCases : List TraitCase :=
   [case s "ok" "a snapshot a struct keeps is its own model",
    case (.model s (c "Nat")) "core.check.join" "a snapshot a struct keeps is not modelled by its integer"]
 
+/-- `struct Held<T> { at: Ptr<T>, value: Snap<T> }` and
+`struct Tree { v: u8, left: Held<Tree>, right: Held<Tree> }`, a struct that
+reaches itself through a pointer and through a snapshot. -/
+def heldDecl : StructDecl :=
+  { name := "Held", typeParams := [{ name := "T" }]
+    fields := [("at", .ptr (.param "T")), ("value", .logical (.ty (v "T")))] }
+def treeTy : Ty := .named "Tree" [] []
+def treeDecl : StructDecl :=
+  { name := "Tree", fields := [("v", u8), ("left", .named "Held" [treeTy] []), ("right", .named "Held" [treeTy] [])] }
+
+/-- A recursive struct has no snapshot type (`Kernel.shapeWithin`): its
+values are passed around, and no proof speaks of one. -/
+def recursiveCases : List TraitCase :=
+  let case (gives : List (String × KTy)) (args : List (LArg KTm KTy)) (expect name : String) : TraitCase :=
+    { name, structs := [heldDecl, treeDecl], expect
+      body := .ret (.const (.bool true)) args
+      sig := { params := [("x", .shr, treeTy)], ret := .owned .bool, gives } }
+  let field := KTm.field (v "x") "v"
+  [case [] [] "ok" "a value of a struct that holds itself through a pointer",
+   case [("pf", .ty (eq (intTy 8 false) field field))] [.term (refl (intTy 8 false) field)]
+     "core.check.join" "a fact about a value of a struct that holds itself"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -993,7 +1015,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ keptModelCases ++ [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ bindingCases ++ snapBindingCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
