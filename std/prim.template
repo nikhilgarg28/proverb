@@ -8,7 +8,7 @@
 // Methods of `{T}` ({W} bits, `types.primitive`, declared by `mod.std.builtin`).
 
 use std::iter::{SumItem, ProductItem};
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, ModelOf};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, integer_bits, remainder_is, ModelOf};
 use std::ops::{
     Assurance,
     Truncate,
@@ -118,8 +118,17 @@ impl {T} {
     // where `%` divides.
     pub fn rem_once(self, m: {T}) -> (r: {T})
         needs(@(self < 2 * m))
-        gives(@(r < m && (r === self || r + m === self)))
-    { if self < m { self } else { self - m } }
+        gives(@(r === self % m && r < m && (r === self || r + m === self)))
+    {
+        if self < m {
+            let _same = remainder_is(self, m, 0, self, _, _);
+            self
+        } else {
+            let r = self - m;
+            let _same = remainder_is(self, m, 1, r, _, _);
+            r
+        }
+    }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.add.wrapping.{T}" })]
