@@ -2412,32 +2412,6 @@ fn split_first_chunk_mut<T: ?Discard>(s: &mut [T], cut: usize) -> (
     (s[..cut], s[cut..])
 }
 
-fn last_chunk<T: ?Discard>(s: &[T], cut: usize) -> (chunk: &[T])
-    needs(@(cut <= s.len()))
-    gives(@(chunk === s[cut..]), @(chunk.len() + cut === s.len()))
-{
-    let h: @(cut <= s.len()) = _;
-    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
-    let right: @(length(drop_list(cut, take_list(length(xs), xs))) + cut === length(xs)) =
-        view_length(xs, model!(cut), length(xs), h, _);
-    s[cut..]
-}
-
-fn last_chunk_mut<T: ?Discard>(s: &mut [T], cut: usize) -> (chunk: &mut [T])
-    needs(@(cut <= s.len()))
-    gives(
-        @(chunk === s[cut..]),
-        @(final!(s) === s.splice(cut, s.len(), final!(chunk))),
-        @(chunk.len() + cut === s.len()),
-    )
-{
-    let h: @(cut <= s.len()) = _;
-    let xs: List<Snap<T>> = snapshots<T>(snap!(s));
-    let right: @(length(drop_list(cut, take_list(length(xs), xs))) + cut === length(xs)) =
-        view_length(xs, model!(cut), length(xs), h, _);
-    s[cut..]
-}
-
 
 
 // Exchange a prefix while retaining both unread suffixes.
