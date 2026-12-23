@@ -232,7 +232,7 @@ pub(super) fn instantiate(
         let mut actual = types.clone();
         // then its logical parameters, but those its type already fixes
         // (`Env::member_indices`)
-        let arity = tys.definition(pred).map_or(0, |def| def.arity);
+        let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
         let fixed = tys.env.member_indices.get(pred.as_str());
         actual.extend(
             f.generic

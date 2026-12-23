@@ -9508,7 +9508,7 @@ impl<'a> Body<'a> {
                     _ => return unsupported(node, "what entering this scope states"),
                 });
             }
-            if spine.len() != def.arity {
+            if spine.len() != def.parameters.len() {
                 continue;
             }
             let name = c::tree::c(pred, &[]);
