@@ -3540,14 +3540,34 @@ impl Types<'_> {
     /// (`logic.forall`), with its proposition, `h`'s at the arguments. A
     /// `Nat` argument where the statement quantifies over `Int` is that
     /// `Int`.
+    ///
+    /// There is no proposition where only the fill pass knows what `h`
+    /// proves ([`Self::open_proof`]): `_` is then a hole with no goal
+    /// written, which the pass reads from the type of the proof it is an
+    /// argument of ([`super::holes::premise`]).
     fn apply_proof(
         &self,
         e: &t::Expr,
         proof: &t::Expr,
         args: &[t::Expr],
         s: &mut Scope,
-    ) -> R<(c::TmTree, c::TmTree)> {
+    ) -> R<(c::TmTree, Option<c::TmTree>)> {
         let mut value = self.term(proof, s)?;
+        if self.open_proof(proof, s) {
+            for a in args {
+                let t = match (&a.kind, s.next_id) {
+                    (t::ExprKind::Hole, Some(id)) => {
+                        s.next_id = Some(id + 1);
+                        c::TmTree::Hole {
+                            id: super::holes::request(id, None),
+                        }
+                    }
+                    _ => self.term(a, s)?,
+                };
+                value = t_::app(value, t);
+            }
+            return Ok((value, None));
+        }
         let mut ty = self.proof_type(proof, &value, s)?;
         for a in args {
             let c::TmTree::Pi { domain, body } = ty else {
@@ -3566,7 +3586,29 @@ impl Types<'_> {
             ty = super::holes::instantiate(&body, &t);
             value = t_::app(value, t);
         }
-        Ok((value, ty))
+        Ok((value, Some(ty)))
+    }
+
+    /// `e`, in a run-time body, names a proof whose proposition only the
+    /// fill pass knows: one a run-time call returned (`let () # (h) =
+    /// f(..)`), whose type Core reads from `f`'s contract where the call
+    /// stands (`core.check.call`), such a proof applied, or another name
+    /// of either.
+    fn open_proof(&self, e: &t::Expr, s: &Scope) -> bool {
+        match &e.kind {
+            t::ExprKind::ApplyProof { proof, .. } => self.open_proof(proof, s),
+            t::ExprKind::Local(_) | t::ExprKind::Use { .. } => {
+                s.next_id.is_some()
+                    && s.holes.is_none()
+                    && self.inferred_type(e, s).is_none()
+                    && matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                    if matches!(self.d.term(*p).kind, t::ExprKind::Hole)
+                        && s.stated.iter().find(|(q, _)| q == p).is_none_or(
+                            |(_, prop)| matches!(prop, c::TmTree::Hole { .. }),
+                        ))
+            }
+            _ => false,
+        }
     }
 
     /// The proposition of the proof `e`, whose term is `value`: its type's
@@ -3616,7 +3658,12 @@ impl Types<'_> {
                     || unsupported(e.node, "a lemma whose result is not known"),
                     Ok,
                 ),
-            t::ExprKind::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.1),
+            t::ExprKind::ApplyProof { proof, args } => {
+                self.apply_proof(e, proof, args, s)?.1.map_or_else(
+                    || unsupported(e.node, "a proof of a fact a call returned here"),
+                    Ok,
+                )
+            }
             t::ExprKind::If {
                 then,
                 els: Some(els),
@@ -4454,6 +4501,11 @@ impl Types<'_> {
         {
             let (elem, xs, n) = self.updated_list(base, s)?;
             let ty = self.snapshot_type(e.node, elem)?;
+            // `s[..]` of a slice is `s`, as the run-time place is. That of
+            // an array is a slice, whose content Core reads off a range.
+            if start.is_none() && end.is_none() && n == t_::list_len(ty.clone(), xs.clone()) {
+                return Ok((elem, xs, n));
+            }
             let lo = match start {
                 Some(v) => self.term(v, s)?,
                 None => t_::nat(0),

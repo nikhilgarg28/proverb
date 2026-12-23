@@ -27,6 +27,7 @@ mod derivation;
 mod direct;
 
 use super::binding;
+use super::holes::has_loose;
 use derivation::{Derivation, Step};
 use std::collections::BTreeMap;
 
@@ -1406,7 +1407,7 @@ fn sequence_length_facts(a: &c::TmTree, out: &mut Vec<Fact>) {
             if let Some(("Eq", eq)) = spine(body)
                 && let [_, len, n] = eq.as_slice()
                 && of_bound(len)
-                && super::holes::unshift(n, u32::MAX).is_some()
+                && !has_loose(n, 0)
             {
                 eq_facts(a.clone(), (*n).clone(), snd(), out);
             }

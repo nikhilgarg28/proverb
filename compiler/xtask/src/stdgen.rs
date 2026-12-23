@@ -84,7 +84,7 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv, TotalOrder, ModelOf};\n\
+         use std::logical::{PartialEquiv, Equiv, TotalOrder, ModelOf, sym};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -109,11 +109,18 @@ fn tuples(root: &Path) -> Result<String, String> {
         };
         let pair = |prefix: &str| format!("(({}), {prefix}{})", components(prefix, n - 1), n - 1);
         let bounds = (0..n)
-            .map(|i| format!("A{i}: ?Discard + TotalOrder"))
+            .map(|i| format!("A{i}: TotalOrder + Copy"))
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(
             &each
+                .replace("{logical}", &fields(n, |i| format!("A{i}: Logical + Copy")))
+                .replace("{fields}", &fields(n, |i| format!("a{i}: A{i}")))
+                .replace("{types}", &fields(n, |i| format!("A{i}")))
+                .replace(
+                    "{eq_bounds}",
+                    &fields(n, |i| format!("A{i}: ?Discard + PartialEq")),
+                )
                 .replace("{bounds}", &bounds)
                 .replace("{tuple}", &format!("({})", components("A", n)))
                 .replace("{pair}", &pair("A"))
@@ -124,18 +131,12 @@ fn tuples(root: &Path) -> Result<String, String> {
     }
     let path = root.join("std/tuple/compare.template");
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (laws, rest) = template
-        .split_once("//#prefix")
-        .ok_or("missing prefix template")?;
-    let (prefix, compare) = rest
-        .split_once("//#compare")
-        .ok_or("missing comparison template")?;
+    let (laws, each) = template
+        .split_once("//#each")
+        .ok_or("missing tuple comparison template marker")?;
     out.push_str(laws);
     for n in 2..=TUPLE_ARITY {
-        if n < TUPLE_ARITY {
-            out.push_str(&instantiate_comparison(prefix, n));
-        }
-        out.push_str(&instantiate_comparison(compare, n));
+        out.push_str(&instantiate_comparison(each, n));
     }
     Ok(out)
 }
@@ -144,56 +145,82 @@ fn fields(n: usize, f: impl Fn(usize) -> String) -> String {
     (0..n).map(f).collect::<Vec<_>>().join(", ")
 }
 
-fn compare_call(n: usize) -> String {
+// `{one}` of a single component, or `{many}_n` of `n`, where `a` and `b`
+// name the operands' components.
+fn componentwise(one: &str, many: &str, n: usize, a: &str, b: &str) -> String {
     if n == 1 {
-        return "a0.cmp(&b0)".into();
+        return format!("{a}0.{one}(&{b}0)");
     }
-    format!("compare_{n}({})", fields(n, |i| format!("&a{i}, &b{i}")))
+    format!("{many}_{n}({})", fields(n, |i| format!("&{a}{i}, &{b}{i}")))
+}
+
+fn same_call(n: usize) -> String {
+    if n == 1 {
+        return "<ModelOf<A0> as PartialEquiv>::equiv(a0, b0)".into();
+    }
+    let types = fields(n, |i| format!("A{i}"));
+    format!(
+        "same_{n}<{types}>({})",
+        fields(n, |i| format!("a{i}, b{i}"))
+    )
 }
 
 // One step compares the prefix and, only on a tie, the last component.
 // Pass each component by loan. Never form a tuple of references.
 fn instantiate_comparison(template: &str, n: usize) -> String {
     let last = n - 1;
-    let prefix = |name: &str, x: &str, y: &str| {
+    // the prefix as one value: a single component is not a tuple
+    let prefix_models = fields(last, |i| format!("ModelOf<A{i}>"));
+    let prefix = |name: &str| {
         if last == 1 {
-            let member = if name == "le" {
-                "TotalOrder"
-            } else {
-                "PartialEquiv"
-            };
-            return format!("<ModelOf<A0> as {member}>::{name}({x}0, {y}0)");
+            return format!("{name}0");
         }
-        let types = fields(last, |i| format!("A{i}"));
-        let args = fields(last, |i| format!("{x}{i}, {y}{i}"));
-        format!("prefix_{name}_{last}<{types}>({args})")
+        let values = fields(last, |i| format!("{name}{i}"));
+        format!("models_{last}<{prefix_models}>({values})")
     };
+    let equal = (0..n)
+        .map(|i| format!("a{i} == b{i}"))
+        .collect::<Vec<_>>()
+        .join(" && ");
     template
         .replace("{n}", &n.to_string())
         .replace("{last}", &last.to_string())
+        .replace("{logical}", &fields(n, |i| format!("A{i}: Logical + Copy")))
+        .replace("{fields}", &fields(n, |i| format!("a{i}: A{i}")))
+        .replace("{types}", &fields(n, |i| format!("A{i}")))
+        .replace(
+            "{eq_bounds}",
+            &fields(n, |i| format!("A{i}: ?Discard + PartialEq")),
+        )
         .replace("{bounds}", &fields(n, |i| format!("A{i}: ?Discard + Ord")))
         .replace(
             "{params}",
             &fields(n, |i| format!("a{i}: &A{i}, b{i}: &A{i}")),
         )
         .replace(
-            "{values}",
+            "{model_values}",
             &fields(n, |i| format!("a{i}: ModelOf<A{i}>, b{i}: ModelOf<A{i}>")),
         )
         .replace("{models}", &fields(n, |i| format!("ModelOf<A{i}>")))
         .replace("{a}", &fields(n, |i| format!("a{i}")))
         .replace("{b}", &fields(n, |i| format!("b{i}")))
+        .replace("{eq}", &equal)
+        .replace("{prefix_same}", &same_call(last))
         .replace(
-            "{eq}",
-            &(0..n)
-                .map(|i| format!("a{i} == b{i}"))
-                .collect::<Vec<_>>()
-                .join(" && "),
+            "{prefix_type}",
+            &if last == 1 {
+                prefix_models.clone()
+            } else {
+                format!("({prefix_models})")
+            },
         )
-        .replace("{compare}", &compare_call(last))
-        .replace("{forward}", &prefix("le", "a", "b"))
-        .replace("{reverse}", &prefix("le", "b", "a"))
-        .replace("{same}", &prefix("equiv", "a", "b"))
+        .replace("{prefix_a}", &prefix("a"))
+        .replace("{prefix_b}", &prefix("b"))
+        .replace("{equals}", &componentwise("eq", "equals", last, "a", "b"))
+        .replace(
+            "{compare}",
+            &componentwise("cmp", "compare", last, "a", "b"),
+        )
 }
 
 fn tuple_impls(n: usize) -> String {
@@ -237,13 +264,14 @@ fn tuple_impls(n: usize) -> String {
         }
         lines.iter().map(|l| format!("        {l}\n")).collect()
     };
-    let eq = match n {
-        0 => vec!["true".to_string()],
-        _ => {
-            let mut lines = vec!["a0 == b0".to_string()];
-            lines.extend((1..n).map(|i| format!("    && a{i} == b{i}")));
-            lines
+    // Compare the fields in place, so that the proof speaks of `self` and
+    // `other` as the contract does.
+    let in_place = |one: &str, many: &str, none: &str| {
+        if n == 0 {
+            return format!("        {none}\n");
         }
+        let call = componentwise(one, many, n, "self.", "other.");
+        format!("        let r # h = {call};\n        return r # (h);\n")
     };
     // lexicographic: the first component that is not equal decides
     let lex = |call: &str, equal: &str| -> Vec<String> {
@@ -289,11 +317,6 @@ fn tuple_impls(n: usize) -> String {
         format!("        {}\n", terms.join("\n            && "))
     };
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
-    let total = if n == 0 {
-        vec!["Ordering::Equal".into()]
-    } else {
-        vec![compare_call(n)]
-    };
     let model = tuple(&(0..n).map(|i| format!("ModelOf<A{i}>")).collect::<Vec<_>>());
     format!(
         "{relation_head}\n\
@@ -330,9 +353,9 @@ fn tuple_impls(n: usize) -> String {
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
-        eq_body = body(eq, "&self", "&other"),
+        eq_body = in_place("eq", "equals", "true"),
         po_body = body(partial, "&self", "&other"),
-        o_body = body(total, "&self", "&other"),
+        o_body = in_place("cmp", "compare", "Ordering::Equal"),
     )
 }
 

@@ -62,6 +62,66 @@ pub(super) fn written(goal: c::TmTree, id: u32) -> c::TmTree {
     }
 }
 
+/// The goal of a hole written as an argument of the proof `f`, whose
+/// proposition elaboration did not know: the premise `f` takes next, read
+/// from its type in `l`.
+pub(super) fn premise(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    f: &c::TmTree,
+) -> Option<c::TmTree> {
+    let f = c::tree::id(st, f);
+    let (ty, _) = k.type_of(st, l, &f)?;
+    match c::tree::tree(st, ty) {
+        c::TmTree::Pi { domain, .. } => Some(*domain),
+        _ => None,
+    }
+}
+
+/// Whether `t`, under `d` of its own binders, names a binder outside it.
+/// Reads the term in place and stops at the first one.
+pub(super) fn has_loose(t: &c::TmTree, d: u32) -> bool {
+    use c::TmTree as T;
+    let here = |t: &T| has_loose(t, d);
+    match t {
+        T::Bound { i } => *i >= d,
+        T::ShapeTy { s } => shape_has_loose(s, d),
+        T::App { f, a } => here(f) || here(a),
+        T::Lam { domain, body } | T::Pi { domain, body } => here(domain) || has_loose(body, d + 1),
+        T::LetE { ty, value, body } => here(ty) || here(value) || has_loose(body, d + 1),
+        T::Field { t, .. } | T::IsBool { t, .. } => here(t),
+        T::SetField { t, v, .. } => here(t) || here(v),
+        T::Record { s, values } | T::Variant { s, values, .. } => {
+            shape_has_loose(s, d) || values.iter().any(here)
+        }
+        T::Cases { s, t, r, arms, .. } => {
+            shape_has_loose(s, d) || here(t) || here(r) || arms.iter().any(here)
+        }
+        T::Model { t, r } => here(t) || here(r),
+        T::Var { .. }
+        | T::Const { .. }
+        | T::Nat { .. }
+        | T::Sort { .. }
+        | T::Unrepresented { .. }
+        | T::Hole { .. }
+        | T::Now { .. } => false,
+    }
+}
+
+/// [`has_loose`] of the types in a shape, at the depths [`map_shape`]
+/// gives them.
+fn shape_has_loose(s: &c::ShapeTree, d: u32) -> bool {
+    match s {
+        c::ShapeTree::Scalar { r#type: t } | c::ShapeTree::Proof { prop: t } => has_loose(t, d),
+        c::ShapeTree::Record { fields, .. } => fields
+            .iter()
+            .zip(d..)
+            .any(|((_, s), d)| shape_has_loose(s, d)),
+        c::ShapeTree::Enum { variants, .. } => variants.iter().any(|(_, s)| shape_has_loose(s, d)),
+    }
+}
+
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
 pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree) -> c::TmTree {
@@ -305,26 +365,7 @@ impl Walk<'_, '_> {
                     unreachable!()
                 };
                 let goal = self.term(ty)?;
-                let proof = self.solve(id, goal).ok_or(Unfilled::Unproved(id))?;
-                // Solving the outer hole replaces its entire annotation, including
-                // any proofs inside it. Record each answer before that happens,
-                // closing only the locals introduced by this walk.
-                if let Some(answers) = &mut self.answers {
-                    let depth = self.open.len() - 1;
-                    let closed = super::binding::bind(proof.clone(), &|t| match t {
-                        c::TmTree::Var { x } => self
-                            .l
-                            .iter()
-                            .rev()
-                            .take(depth)
-                            .position(|(name, _)| name == x)
-                            .map(|i| i as u32),
-                        _ => None,
-                    })
-                    .ok_or(Unfilled::Form)?;
-                    answers.push((id, closed));
-                }
-                return Ok(proof);
+                return self.answer(id, goal);
             }
             c::TmTree::Lam { domain, body } => {
                 let domain = self.term(domain)?;
@@ -352,10 +393,18 @@ impl Walk<'_, '_> {
                     body: Box::new(body),
                 }
             }
-            c::TmTree::App { f, a } => c::TmTree::App {
-                f: go(self, f)?,
-                a: go(self, a)?,
-            },
+            c::TmTree::App { f, a } => {
+                let f = go(self, f)?;
+                let a = match **a {
+                    c::TmTree::Hole { id } => {
+                        let goal =
+                            premise(self.k, self.st, &self.l, &f).ok_or(Unfilled::Unproved(id))?;
+                        Box::new(self.answer(id, goal)?)
+                    }
+                    _ => go(self, a)?,
+                };
+                c::TmTree::App { f, a }
+            }
             c::TmTree::Field { t, f } => c::TmTree::Field {
                 t: go(self, t)?,
                 f: f.clone(),
@@ -391,6 +440,31 @@ impl Walk<'_, '_> {
             },
             _ => t.clone(),
         })
+    }
+
+    /// The proof of the hole `id` at `goal`, recorded where answers are
+    /// kept.
+    fn answer(&mut self, id: u32, goal: c::TmTree) -> Result<c::TmTree, Unfilled> {
+        let proof = self.solve(id, goal).ok_or(Unfilled::Unproved(id))?;
+        // Solving the outer hole replaces its entire annotation, including
+        // any proofs inside it. Record each answer before that happens,
+        // closing only the locals introduced by this walk.
+        if let Some(answers) = &mut self.answers {
+            let depth = self.open.len() - 1;
+            let closed = super::binding::bind(proof.clone(), &|t| match t {
+                c::TmTree::Var { x } => self
+                    .l
+                    .iter()
+                    .rev()
+                    .take(depth)
+                    .position(|(name, _)| name == x)
+                    .map(|i| i as u32),
+                _ => None,
+            })
+            .ok_or(Unfilled::Form)?;
+            answers.push((id, closed));
+        }
+        Ok(proof)
     }
 
     /// A proof of `goal` where the walk stands. Each `Nat` quotient `a % m`
