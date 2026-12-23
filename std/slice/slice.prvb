@@ -3839,8 +3839,7 @@ pub fn copy_within<T: Copy + Model>(s: &mut [T], src: usize, count: usize, dst: 
             let cell = s[j];
             let x: Snap<T> = snap!(cell);
             let old: @(x === read_at(xs, j, c)) = _;
-            let away: @(j < pos || end <= j) = _;
-            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), away, c, b));
+            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
             s[i] = cell;
             size = _;
             let outside: @(
@@ -3987,8 +3986,7 @@ pub fn copy_within<T: Copy + Model>(s: &mut [T], src: usize, count: usize, dst: 
         let cell = s[j];
         let x: Snap<T> = snap!(cell);
         let old: @(x === read_at(xs, j, c)) = _;
-        let away: @(j < dst || pos <= j) = _;
-        let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), away, c, b));
+        let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
         s[i] = cell;
         size = _;
         let outside: @(
