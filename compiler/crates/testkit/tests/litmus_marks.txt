@@ -150,6 +150,7 @@ gen-assoc/assoc-outputs-logical-witness.reject.prvb:21 P0312: reported
 gen-assoc/copy-item-not-copy.reject.prvb:15 P0225: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
+gen-assoc/index-arguments-are-identity.reject.prvb:8 P0200: core rejects
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/logical-assoc-outputs-variant-2.reject.prvb:14 P0200: reported
 gen-assoc/logical-assoc-outputs-variant-3.reject.prvb:42 P0200: reported
@@ -277,6 +278,8 @@ life-alive/steps-borrow-alive-variant-3.reject.prvb:13 P0321: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-2.reject.prvb:14 P0312: reported
 life-lend/mut-lend-excludes-owner-variant-3.reject.prvb:11 P0307: reported
+life-lend/mut-lend-fact-after-block.reject.prvb:10 P0312: reported
+life-lend/mut-model-after-write.reject.prvb:9 P0312: reported
 life-lend/shared-reads-export-model-variant-2.reject.prvb:21 P0312: reported
 life-lend/shared-reads-export-model-variant-3.reject.prvb:22 P0312: reported
 life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
@@ -639,7 +642,13 @@ ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
-ops-using/tuple-of-values-is-no-scope.reject.prvb:13 P0225: reported
+ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
+ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
+ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: core rejects
+ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
+ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
+ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
+ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
