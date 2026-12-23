@@ -22,5 +22,6 @@ import Proverb.Machine.TypedClaim
 import Proverb.Machine.StoreGuard
 import Proverb.Machine.Contiguous
 import Proverb.Machine.RangeHeap
+import Proverb.Machine.ByteHeap
 import Proverb.Machine.GhostCast
 import Proverb.Machine.Example

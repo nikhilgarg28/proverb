@@ -121,8 +121,10 @@ theorem big_filter_empty {α : Type _} (l : List α) (p : α → Bool) (g : α �
 
 end Charter
 
-/-- What a holder holds in every Corp: one stake per Corp tag. -/
-instance piCharter {S : Nat → Type _} [inst : ∀ t, Charter (S t)] : Charter ((t : Nat) → S t) where
+/-- One stake per index: what a holder holds in every Corp, by its tag, or
+    what a stake says of every block, byte or cell. -/
+instance piCharter {ι : Type _} {S : ι → Type _} [inst : ∀ t, Charter (S t)] :
+    Charter ((t : ι) → S t) where
   join x y := fun t => Charter.join (x t) (y t)
   valid x := ∀ t, Charter.valid (x t)
   empty := fun _ => Charter.empty

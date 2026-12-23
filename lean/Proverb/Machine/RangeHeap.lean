@@ -1,5 +1,6 @@
 /-
-Range-aware Heap books for contiguous allocations. Keep the carve token
+Range-aware Heap books for a block that is one run. `ByteHeap.lean` has the
+books `std::heap` keeps, where a block may be split into several. Keep the carve token
 separate from the cells. In particular, a zero byte extent determines
 neither the number of cells nor whether the block has been carved.
 -/
