@@ -3,7 +3,7 @@
 //! parser in the same state at the start of the unchanged suffix.
 use crate::{Kind, Parsed, Tree, parse_module};
 
-/// Try a single top-level function edit. The caller pairs a raw module
+/// Try a single function or impl method edit. The caller pairs a raw module
 /// parse with its exact source. Selection and expansion must run afterwards.
 pub fn reparse_module(before: &str, old: &Parsed, after: &str) -> Option<Parsed> {
     let first = before
@@ -28,11 +28,7 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     }
     let delta =
         i64::from(u32::try_from(after.len()).ok()?) - i64::from(u32::try_from(before.len()).ok()?);
-    let item = old
-        .tree
-        .root()
-        .children()
-        .find(|n| n.span().end as usize > first)?;
+    let (item, parents) = old.tree.function_at(first as u32)?;
     let span = item.span();
     let body_node = item.child(Kind::Block)?;
     let body = body_node.span();
@@ -118,6 +114,11 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
         e.end += span.start;
     }
     let next = elems.len() as u32;
+    for i in parents.into_iter().flatten() {
+        let e = &mut elems[i as usize];
+        e.next = next + (e.next - stop);
+        e.end = shift(e.end)?;
+    }
     for mut e in old.tree.flat()[stop as usize..].iter().copied() {
         e.next = next + (e.next - stop);
         e.start = shift(e.start)?;
@@ -175,6 +176,60 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn method_splices_preserve_sibling_addresses_and_project_ancestors() {
+        let text = "#[derive(Copy)] struct A { x: u32 } impl A { fn f(&self) -> u32 { self.x } fn g(&self) -> u32 { self.f() } } enum B { C } fn h() {}";
+        let old = parse_module(text);
+        let suffix = parse_module("fn wrapper() {}");
+        let mut target = old.tree.clone();
+        target.append_items(&suffix.tree, text.len() as u32);
+        let mut prior = target.clone();
+        prior.address_functions();
+        assert!(prior.addressed());
+        for body in ["let y = self.x; y", "0u32"] {
+            let new = text.replace("self.x", body);
+            let patch = reparse_module(text, &old, &new).unwrap();
+            let fresh = parse_module(&new);
+            assert_eq!(patch.encode_clean().unwrap(), fresh.encode_clean().unwrap());
+            let mut projected = patch.tree.project_body(&old.tree, &target).unwrap();
+            let mut expected = fresh.tree;
+            expected.append_items(&suffix.tree, new.len() as u32);
+            projected.address_functions();
+            assert!(projected.addressed());
+            let mut count = 0;
+            for (i, (n, d)) in projected.all().zip(expected.all()).enumerate() {
+                assert_eq!((n.kind(), n.span()), (d.kind(), d.span()));
+                assert_eq!(n.index(), projected.address(i as u32));
+                assert_eq!(projected.node(n.index()).span(), n.span());
+                for child in n.children() {
+                    assert!(child.end_index() <= n.end_index());
+                    assert_eq!(projected.node(child.index()).span(), child.span());
+                }
+                if n.span().start >= new.find("fn g").unwrap() as u32 {
+                    let p = prior.node(n.index());
+                    assert_eq!(n.kind(), p.kind());
+                    assert_eq!(n.end_index(), p.end_index());
+                }
+                count += 1;
+            }
+            assert_eq!(count, expected.len());
+        }
+        assert!(reparse_module(text, &old, &text.replace("&self", "self")).is_none());
+    }
+
+    #[test]
+    fn generated_suffix_retains_dense_addresses_across_slots() {
+        let mut t = parse_module("struct A {} impl A { fn m(&self) {} }").tree;
+        t.address_functions();
+        let start = t.root().end_index();
+        let suffix = parse_module(&"fn generated() {} ".repeat(900));
+        t.append_items(&suffix.tree, 100);
+        let tail = t.all().filter(|n| n.index() >= start);
+        for (i, n) in tail.enumerate() {
+            assert_eq!(n.index(), start + i as u32);
+            assert_eq!(t.node(n.index()).span(), n.span());
+        }
+    }
     #[test]
     fn shifted_layout_survives_alternating_edits_and_structural_fallback() {
         let mut source = "// α\nfn a() -> u32 { 1u32 } // β\nfn b() -> u32 { 2u32 }".to_owned();

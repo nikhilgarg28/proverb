@@ -600,6 +600,10 @@ fn run(
     };
     if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
         next.declarations = Some(replay::Declarations {
+            positions: saved.map_or_else(
+                || Arc::new(items::PositionIndex::new(&sigs, prefix.end.fns)),
+                |d| d.positions.clone(),
+            ),
             epoch: epoch.clone(),
             prefix: prefix.identities.clone(),
             sigs: sigs.clone(),
@@ -1376,6 +1380,12 @@ fn run(
             let positions: Option<FastMap<_, _>> = jobs
                 .iter()
                 .enumerate()
+                .filter(|(_, job)| {
+                    !matches!(
+                        job,
+                        Job::Header(typed_out::Header::Adt(_) | typed_out::Header::Impl(_))
+                    )
+                })
                 .map(|(index, job)| {
                     let Job::Function(i) = *job else { return None };
                     let body = memo.exports[i].as_ref()?;
@@ -1385,7 +1395,7 @@ fn run(
                 })
                 .collect();
             if let Some(positions) = positions
-                && positions.len() == jobs.len()
+                && positions.len() == exported_functions
             {
                 memo.snapshot = Some(Snapshot {
                     source: source.clone(),

@@ -163,10 +163,7 @@ impl Tree {
         if old.shares_layout(target) {
             return Some(self.clone());
         }
-        let item = target
-            .root()
-            .children()
-            .find(|n| n.span().end > change.bytes.old.start)?;
+        let (item, parents) = target.function_at(change.bytes.old.start)?;
         let block = item.child(Kind::Block)?;
         if item.kind() != Kind::FnItem
             || block.span() != change.bytes.old
@@ -185,7 +182,11 @@ impl Tree {
         let mut elems = Vec::with_capacity(len as usize);
         let prior = target.flat();
         elems.extend_from_slice(&prior[..start as usize]);
-        for i in [0, item.index() as usize] {
+        for i in [0, item.index()]
+            .into_iter()
+            .chain(parents.into_iter().flatten())
+        {
+            let i = i as usize;
             elems[i].end = shift(elems[i].end)?;
             elems[i].next = next + (elems[i].next - stop);
         }
@@ -279,6 +280,22 @@ impl Tree {
         })
     }
 
+    /// Function containing a byte, and enclosing impl/list addresses for a method.
+    pub fn function_at(&self, byte: u32) -> Option<(Node<'_>, Option<[u32; 2]>)> {
+        let covers = |n: &Node<'_>| n.span().start <= byte && byte < n.span().end;
+        let top = self.root().children().find(covers)?;
+        let (item, parents) = if top.kind() == Kind::ImplItem {
+            let list = top.child(Kind::ItemList)?;
+            (
+                list.children().find(covers)?,
+                Some([top.index(), list.index()]),
+            )
+        } else {
+            (top, None)
+        };
+        (item.kind() == Kind::FnItem).then_some((item, parents))
+    }
+
     /// Finalize a selected module after all structural rewrites. Local
     /// preorder numbers stay contiguous within each declaration, but edits
     /// no longer renumber its siblings. Node handles remain revision-local.
@@ -288,13 +305,31 @@ impl Tree {
         }
         let mut starts = Vec::new();
         for item in self.root().children() {
-            if item.kind() != Kind::FnItem
-                || item.end_index() - item.index() > STRIDE
-                || starts.len() >= ((u32::MAX - 1) / STRIDE) as usize
-            {
-                return;
-            }
             starts.push(item.index);
+            match item.kind() {
+                Kind::FnItem => {}
+                Kind::ImplItem => {
+                    let Some(list) = item.child(Kind::ItemList) else {
+                        return;
+                    };
+                    // Give the closing brace its own region too.
+                    starts.extend(list.children().map(|n| n.index));
+                }
+                Kind::StructItem | Kind::EnumItem => {}
+                _ => return,
+            }
+        }
+        if starts.len() > ((u32::MAX - 1) / STRIDE) as usize
+            || starts.iter().enumerate().any(|(i, &start)| {
+                starts
+                    .get(i + 1)
+                    .copied()
+                    .unwrap_or(self.elems.len() as u32)
+                    - start
+                    > STRIDE
+            })
+        {
+            return;
         }
         self.slots = Some(Arc::new(starts));
     }
@@ -330,7 +365,12 @@ impl Tree {
                 let slot = ((address - 1) / STRIDE) as usize;
                 let start = starts[slot];
                 let i = start + (address - 1) % STRIDE;
-                assert!(i < self.elems[start as usize].next);
+                assert!(
+                    i < starts
+                        .get(slot + 1)
+                        .copied()
+                        .unwrap_or(self.elems.len() as u32)
+                );
                 i
             }
             _ => address,
@@ -400,7 +440,22 @@ impl Tree {
     /// Append separately parsed declarations to a module. Original indices
     /// and source spans stay stable. The suffix is placed at `offset` in text.
     pub fn append_items(&mut self, suffix: &Tree, offset: u32) {
-        assert!(!self.addressed(), "append before address assignment");
+        // Comparison derives run after name collection. Preserve all
+        // published addresses and give the generated suffix a contiguous
+        // tail, even for a generated implementation larger than a slot.
+        // Expanded files do not participate in live body replay.
+        if let Some(starts) = &mut self.slots {
+            let begin = self.elems.len() as u32;
+            let end = begin
+                .checked_add(suffix.elems.len() as u32 - 1)
+                .expect("module too large");
+            let starts = Arc::make_mut(starts);
+            starts.extend((begin..end).step_by(STRIDE as usize));
+            assert!(
+                starts.len() <= ((u32::MAX - 1) / STRIDE) as usize,
+                "module too large"
+            );
+        }
         self.body_parent = None;
         let base = self.elems.len() as u32 - 1;
         if self.offsets.is_some() {
@@ -448,12 +503,15 @@ impl<'t> Node<'t> {
         self.index + self.bias
     }
 
-    /// Exclusive address bound. Only non-root subtrees have dense ranges.
+    /// Exclusive address bound. Functions have dense ranges even inside an impl.
     pub fn end_index(self) -> u32 {
         if self.index == 0
             && let Some(slots) = &self.tree.slots
         {
             return 1 + slots.len() as u32 * STRIDE;
+        }
+        if self.tree.addressed() && matches!(self.kind(), Kind::ImplItem | Kind::ItemList) {
+            return self.tree.address(self.elem().next - 1) + 1;
         }
         self.elem().next + self.bias
     }
@@ -461,29 +519,49 @@ impl<'t> Node<'t> {
     /// Stable exclusive bound for classifying dependencies on a top-level body.
     pub fn declaration_limit(self) -> u32 {
         if self.tree.addressed() && self.index != 0 {
-            self.index() + STRIDE
+            if self.elem().next == self.tree.elems.len() as u32 {
+                self.tree.root().end_index()
+            } else {
+                self.tree.address(self.elem().next)
+            }
         } else {
             self.end_index()
         }
     }
 
-    /// Iterate allocated nodes, including the root, skipping address gaps.
-    pub fn subtree(self) -> impl Iterator<Item = Node<'t>> {
+    /// A monotone walk may skip entire methods. Consume each crossed
+    /// region once, without searching the address table for every child.
+    fn cursor(self) -> impl FnMut(u32) -> Node<'t> {
         let mut bias = self.bias;
-        let mut next = 1;
-        let mut slot = 0;
-        (self.index..self.elem().next).map(move |index| {
-            if self.index == 0 && self.tree.addressed() && index == next {
-                bias = 1 + slot * STRIDE - index;
-                slot += 1;
-                next = self.tree.elems[index as usize].next;
+        let mut slot = if self.index == 0 {
+            0
+        } else {
+            ((self.index() - 1) / STRIDE + 1) as usize
+        };
+        let regions =
+            self.tree.slots.as_deref().filter(|_| {
+                self.index == 0 || matches!(self.kind(), Kind::ImplItem | Kind::ItemList)
+            });
+        move |index| {
+            if let Some(starts) = regions {
+                while let Some(&start) = starts.get(slot)
+                    && start <= index
+                {
+                    bias = 1 + slot as u32 * STRIDE - start;
+                    slot += 1;
+                }
             }
             Node {
                 tree: self.tree,
                 index,
                 bias,
             }
-        })
+        }
+    }
+
+    /// Iterate allocated nodes, including the root, skipping address gaps.
+    pub fn subtree(self) -> impl Iterator<Item = Node<'t>> {
+        (self.index..self.elem().next).map(self.cursor())
     }
 
     fn elem(self) -> &'t Elem {
@@ -566,17 +644,10 @@ impl<'t> Node<'t> {
     pub fn declarations(self) -> impl Iterator<Item = Node<'t>> {
         let mut at = self.index + 1;
         let end = self.elem().next;
+        let mut cursor = self.cursor();
         std::iter::from_fn(move || {
             while at < end {
-                let child = Node {
-                    tree: self.tree,
-                    index: at,
-                    bias: if self.index == 0 {
-                        self.tree.address(at) - at
-                    } else {
-                        self.bias
-                    },
-                };
+                let child = cursor(at);
                 if crate::identity::is_declaration(child.kind()) {
                     at = child.elem().next;
                     return Some(child);
@@ -590,23 +661,13 @@ impl<'t> Node<'t> {
     /// The nodes and tokens directly inside this node.
     pub fn children(self) -> impl Iterator<Item = Node<'t>> {
         let end = self.elem().next;
-        let mut slot = 0;
         let mut at = self.index + 1;
+        let mut cursor = self.cursor();
         std::iter::from_fn(move || {
             if at >= end {
                 return None;
             }
-            let child = Node {
-                tree: self.tree,
-                index: at,
-                bias: if self.index == 0 && self.tree.addressed() {
-                    let bias = 1 + slot * STRIDE - at;
-                    slot += 1;
-                    bias
-                } else {
-                    self.bias
-                },
-            };
+            let child = cursor(at);
             at = child.elem().next;
             Some(child)
         })

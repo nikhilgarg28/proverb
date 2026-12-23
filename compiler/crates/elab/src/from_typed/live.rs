@@ -402,6 +402,7 @@ impl Entry {
 /// Unfilled assembly only. Admission is allowed to modify its own copy.
 /// The typed parent and the store lineage are independent requirements.
 struct Assembly {
+    body_by_export: Arc<Vec<Option<usize>>>,
     version: proverb_types::ExportVersion,
     library: c::Program,
     program: c::Program,
@@ -423,26 +424,31 @@ impl ElaborationCache {
         let Some(old) = &mut self.previous else {
             return;
         };
-        // A single runtime body and origin per export, in declaration
-        // order. Adapters, erased declarations and logic use full linking.
-        if old.signatures.len() != origins.len()
-            || old.items.len() != origins.len()
+        // Header exports have no runtime slot. Require a one-to-one mapping
+        // for emitted bodies, independent of the ordering of header jobs.
+        if old.items.len() != old.signatures.len()
             || program.bodies.len() != library.bodies.len() + origins.len()
-            || origins.iter().enumerate().any(|(i, o)| {
-                o.contract.is_some()
-                    || o.name != program.bodies[library.bodies.len() + i].0
-                    || o.identity
-                        .and_then(|id| old.items.get(&id))
-                        .is_none_or(|entry| entry.position != i)
-            })
         {
             return;
+        }
+        let mut body_by_export = vec![None; old.signatures.len()];
+        for (i, o) in origins.iter().enumerate() {
+            let Some(entry) = o.identity.and_then(|id| old.items.get(&id)) else {
+                return;
+            };
+            if o.contract.is_some()
+                || o.name != program.bodies[library.bodies.len() + i].0
+                || body_by_export[entry.position].replace(i).is_some()
+            {
+                return;
+            }
         }
         program.fns.share_clients();
         program.bodies.share_clients();
         program.statics.share_clients();
         origins.share_clients();
         old.assembly = Some(Assembly {
+            body_by_export: Arc::new(body_by_export),
             version,
             library: library.clone(),
             program: program.clone(),
@@ -473,7 +479,8 @@ impl ElaborationCache {
         let mut prepared = Vec::with_capacity(changes.len());
         for change in changes {
             let i = change.index;
-            let key = assembled.origins.get(i)?.identity?;
+            let body = assembled.body_by_export[i]?;
+            let key = assembled.origins.get(body)?.identity?;
             let entry = old.items.get(&key)?;
             let end = Some(change.end);
             if old.signatures[i].end != end || !same_runtime_header(&entry.input, &change.tree, end)
@@ -499,19 +506,19 @@ impl ElaborationCache {
             {
                 return None;
             }
-            prepared.push((key, change, item, deps));
+            prepared.push((body, key, change, item, deps));
         }
         // All replacements have passed the guards. No partial update can
         // become a parent of the next request.
         let assembly = old.assembly.as_mut()?;
-        for (key, change, item, dependencies) in prepared {
+        for (body, key, change, item, dependencies) in prepared {
             let i = change.index;
             let Elaborated::Fn(f) = &item else {
                 unreachable!()
             };
-            assembly.program.bodies[library.bodies.len() + i].1 = f.body.clone().unwrap();
-            assembly.origins[i].origins = f.origins.clone();
-            assembly.origins[i].unwritten = f.unwritten.clone();
+            assembly.program.bodies[library.bodies.len() + body].1 = f.body.clone().unwrap();
+            assembly.origins[body].origins = f.origins.clone();
+            assembly.origins[body].unwritten = f.unwritten.clone();
             old.signatures[i] = Header {
                 end: Some(change.end),
                 inputs: Some(change.inputs.clone()),
