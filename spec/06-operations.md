@@ -96,14 +96,10 @@ r[ops.index]
 parameter, for implementers that read through a reference, and a logic
 member that says what "in bounds" means for the implementer.
 
-```
-trait Index<I, P = ()> {
-    type Out;
-    logic fn in_bounds(self: ModelOf<Self>, i: ModelOf<I>) -> Prop;
-    fn at(&self, i: I) -> &Out
-        needs(@(in_bounds(self, i)), &P);
-}
-```
+The [element indexing contracts](index.md) require `IndexMut` to prove
+that every other valid index stays valid and observes the same value
+when the loan ends. A type that maps unequal indices to the same
+writable element cannot in general provide this guarantee.
 
 r[ops.deref]
 Dereference is prefix `*r`, for a type that implements `Deref`.
