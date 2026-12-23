@@ -1,0 +1,52 @@
+//~ exit 42
+// A search that stops early gives the right place at every length and every
+// position, including in an empty slice, however many elements it reads at once.
+fn find(xs: &[u8], wanted: u8) -> usize {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if xs[i] == wanted { return i; }
+        i = i + 1;
+    }
+    xs.len()
+}
+
+fn differ(xs: &[u32], ys: &mut [u32]) -> usize {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if i >= ys.len() { return i; }
+        if xs[i] != ys[i] { return i; }
+        i = i + 1;
+    }
+    i
+}
+
+fn main() -> u32 {
+    let mut bytes = [1u8; 67];
+    if find(&bytes[..], 2) != 67 { return 1; }
+    if find(&bytes[..], 1) != 0 { return 2; }
+    let mut i = 0usize;
+    while i < 67 {
+        bytes[i] = 2;
+        if find(&bytes[..], 2) != i { return 3; }
+        bytes[i] = 1;
+        i = i + 1;
+    }
+    let none: [u8; 0] = [];
+    if find(&none[..], 0) != 0 { return 4; }
+    let short = [9u8, 8, 7];
+    if find(&short[..], 7) != 2 || find(&short[..], 1) != 3 { return 5; }
+
+    let from = [5u32; 35];
+    let mut to = [5u32; 40];
+    if differ(&from[..], &mut to[..]) != 35 { return 6; }
+    let mut j = 0usize;
+    while j < 35 {
+        to[j] = 6;
+        if differ(&from[..], &mut to[..]) != j { return 7; }
+        to[j] = 5;
+        j = j + 1;
+    }
+    let mut few = [5u32; 4];
+    if differ(&from[..], &mut few[..]) != 4 { return 8; }
+    42
+}
