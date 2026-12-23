@@ -3959,6 +3959,18 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Whether `t` mentions a variable of `l` whose type the logic does not
+    /// represent, such as a value of a type that contains itself. Such a
+    /// variable is not bound, and nothing about it can be proved.
+    pub fn mentions_unrepresented(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> bool {
+        let names = self.under(st, l, |_, names, _, _| Ok(names.to_vec()));
+        names.is_ok_and(|names| {
+            t.any_var(st, &|x| {
+                l.iter().any(|(y, _)| y == x) && !names.iter().any(|y| y == x)
+            })
+        })
+    }
+
     /// Run `f` with the proof kernel's kept telescope set to the scope's
     /// context then `l`, lowered (`Kernel.telescope`): `f` is given that
     /// context and the names bound, to lower its terms under. The prefix
