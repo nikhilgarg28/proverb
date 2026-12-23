@@ -1,11 +1,27 @@
-// A product with a large literal is checked in the same time as one with a
-// small literal. One step for each unit would overflow the compiler's stack.
+// A product or a quotient with a large literal is checked in the same time as
+// one with a small literal. One step for each unit would overflow the
+// compiler's stack.
 //~ exit 42
 logic fn next(i: Nat) -> @((i + 1) * 65535 === i * 65535 + 65535) { _ }
 logic fn far(i: Nat) -> @((i + 65535) * 65535 === i * 65535 + 65535 * 65535) { _ }
 logic fn left(i: Nat) -> @(3 * (i + 65535) === 3 * i + 196605) { _ }
 logic fn same(i: Nat, j: Nat, h: @(i === j))
     -> @(i * (j + 18446744073709551615) === j * (i + 18446744073709551615)) { _ }
+
+logic fn moved(c: Nat, h: Nat, z: Nat, e: @(c === h), p: @(c * 18446744073709551616 === z))
+    -> @(h * 18446744073709551616 === z) { _ }
+
+logic fn raised(c: Nat, h: Nat, z: Nat, e: @(c === h), p: @((c + 1) * 18446744073709551616 === z))
+    -> @((h + 1) * 18446744073709551616 === z) { _ }
+
+logic fn divided(c: Nat, h: Nat, y: Nat, z: Nat, p: @(18446744073709551616 / c === y),
+    q: @(18446744073709551616 / h === z)) -> @(18446744073709551616 / h === z) { _ }
+
+// The low word plus the carry, where another fact has a product by 2^64 too.
+logic fn carried(a: Nat, b: Nat, low: Nat, high: Nat, sum: Nat, carry: Nat, x: Nat,
+    p: @(low + high * 18446744073709551616 === a * b),
+    q: @(sum + carry * 18446744073709551616 === x + low))
+    -> @(sum + high * 18446744073709551616 + carry * 18446744073709551616 === x + a * b) { _ }
 
 fn cell(row: usize, column: usize) -> (r: usize)
     needs(@(row < 1000), @(column < 1_000_000))
