@@ -4583,6 +4583,41 @@ fn a_source_file_is_a_single_file_package() {
 }
 
 #[test]
+fn replacement_std_clients_can_use_declared_laws_but_not_hidden_bodies() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("custom")).unwrap();
+    w.write(
+        "custom/lib.prvb",
+        r#"pub spec mod hidden {
+    pub logic fn tag() -> Nat;
+    pub logic fn positive() -> @(tag() > 0);
+}
+impl mod hidden {
+    logic fn tag() -> Nat { 7 }
+    logic fn positive() -> @(tag() > 0) { _ }
+}
+"#,
+    );
+    let std = w.0.join("custom");
+    let args = ["check", "--std", std.to_str().unwrap(), "main.prvb"];
+    w.write("main.prvb", "use std::hidden::{tag, positive};\nlogic fn ok() -> @(tag() > 0) { positive() }\nfn main() {}\n");
+    success(w.run(&args));
+    for body in [
+        "logic fn leak() -> @(tag() === 7) { _ }\nfn main() {}",
+        "fn main() { prove!(tag() === 7); }",
+    ] {
+        w.write("main.prvb", format!("use std::hidden::tag;\n{body}\n"));
+        let rejected = w.run(&args);
+        assert!(!rejected.status.success());
+        let message = text(&rejected);
+        assert!(
+            message.contains("P0312") && message.contains("main.prvb:2:"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn a_standard_library_directory_replaces_the_built_in_one() {
     let w = Workspace::new();
     let std = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../std");

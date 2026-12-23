@@ -1013,6 +1013,7 @@ pub fn load_in(
             }
         }
     }
+    use proverb_elab::from_source::{OverrideError, chapter13_override};
     let elaborated = timings.measure("chapter13-frontend", || match &library {
         Some(library) => proverb_elab::from_source::chapter13_program_parallel(
             st,
@@ -1025,10 +1026,23 @@ pub fn load_in(
                 requests: requests.as_ref(),
             },
             replay.as_deref_mut(),
-        ),
-        None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
-            .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+        )
+        .map_err(OverrideError::Source),
+        None => chapter13_override(st, &resolved, &checked, width),
     });
+    let elaborated = match elaborated {
+        Ok(p) => Ok(p),
+        Err(OverrideError::Source(stop)) => Err(stop),
+        Err(OverrideError::Check(error, origins)) => {
+            let (file, diagnostic) =
+                proverb_elab::diagnostics::rejection(&error, &origins, |file| {
+                    let f = resolved.world.files.get(file as usize)?;
+                    Some((&f.parsed.tree, &f.text))
+                })?;
+            report_source(&resolved, file as usize, &diagnostic, options.json);
+            return Err(Failure::reported());
+        }
+    };
     // Rebuild typed trees serially from the resolved package, bypassing
     // both worker exports and the live declaration cache. Intern into the
     // same store so terms, source origins and stops compare exactly.

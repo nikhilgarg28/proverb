@@ -158,9 +158,22 @@ pub fn chapter13_program(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let mut decls = own_trees(resolved, checked)?;
+    whole_program(
+        st,
+        pointer_width,
+        own_trees(resolved, checked)?,
+        std_trees(resolved, checked)?,
+    )
+}
+
+fn whole_program(
+    st: &mut Store,
+    pointer_width: u32,
+    mut decls: Vec<proverb_typed::TypedDecl>,
+    std: Vec<proverb_typed::TypedDecl>,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let source = Env::empty(pointer_width).source(&decls);
-    decls.extend(std_trees(resolved, checked)?);
+    decls.extend(std);
     let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
 }
@@ -325,6 +338,87 @@ fn build_library(
     Ok((program, env))
 }
 
+/// A replacement library is checked from source. Keep the origins for
+/// failures in its bodies as well as failures in the client.
+pub enum OverrideError {
+    Source(Stop),
+    Check(Box<c::error::CoreError>, Vec<FnOrigins>),
+}
+
+impl From<Stop> for OverrideError {
+    fn from(value: Stop) -> Self {
+        Self::Source(value)
+    }
+}
+
+/// Check a source override with the same visibility boundary as a sysroot.
+/// The returned program contains the full library and the client's filled
+/// proofs, so it can still be replayed from scratch without a trusted image.
+pub fn chapter13_override(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    pointer_width: u32,
+) -> Result<(c::Program, Vec<FnOrigins>), OverrideError> {
+    let own = own_trees(resolved, checked)?;
+    let std = std_trees(resolved, checked)?;
+    if own.is_empty() || !std.iter().any(|d| hidden_body(resolved, d)) {
+        let (p, origins) = whole_program(st, pointer_width, own, std)?;
+        return Ok((p.after(c::prelude()), origins));
+    }
+    let mut env = Env::of(st, pointer_width, &std);
+    let (p, mut origins) =
+        elaborate_program_with_origins(st, &env, &std).map_err(elaboration_stop)?;
+    let mut full = p.after(c::prelude());
+    if let Err(e) = crate::from_typed::fill_holes(st, &mut full) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    full.freeze();
+    let mut exported = full.clone();
+    seal_implementations(resolved, &std, &mut exported, &mut env);
+    exported.freeze();
+    env.freeze();
+    let internal = |why: String| Stop {
+        stage: "elaboration",
+        why,
+        diagnostic: None,
+        internal: true,
+        at: None,
+    };
+    // Only the just-checked declarations, with fewer reductions, are
+    // admitted as the prefix. No override gets persisted as a sysroot.
+    let prefix = c::kernel::LibraryKernel::admit(st, &exported).map_err(|e| internal(e.why))?;
+    let (mut linked, client) = elaborate_client(
+        st,
+        own,
+        Some(&checked.sigs.identities),
+        &env,
+        &exported,
+        1.into(),
+        None,
+    )?;
+    origins.extend(client);
+    if let Err(e) = c::check::check_and_fill(
+        st,
+        &mut linked,
+        &crate::from_typed::FactSearch,
+        Some(&prefix),
+        1,
+    ) {
+        return Err(OverrideError::Check(Box::new(e), origins));
+    }
+    let suffix = linked
+        .declarations_after(&exported)
+        .ok_or_else(|| internal("client changed the checked library prefix".into()))?;
+    Ok((suffix.after(&full), origins))
+}
+
+fn hidden_body(resolved: &Resolved, d: &proverb_typed::TypedDecl) -> bool {
+    matches!(&d.kind, proverb_typed::DeclKind::LogicFn(f)
+        if f.body.is_some() && !f.attrs.constant && !f.attrs.structural_comparison
+        && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
+}
+
 // The name at a call can be public even when its definition lives
 // behind an impl mod. Seal both the kernel definition and the copy
 // used by elaboration. Constants, primitive reductions and derived
@@ -337,13 +431,7 @@ fn seal_implementations(
 ) {
     let mut hidden = std::collections::BTreeSet::new();
     for d in std {
-        if let proverb_typed::DeclKind::LogicFn(f) = &d.kind
-            && f.body.is_some()
-            && !f.attrs.constant
-            && !f.attrs.structural_comparison
-            && f.attrs.lang.is_none()
-            && resolved.inside_implementation(proverb_resolve::FileId(d.file))
-        {
+        if hidden_body(resolved, d) {
             let path = d.path_of(d.path);
             hidden.insert(path);
             if let Some(def) = env.logic_fns.get_mut(path) {
