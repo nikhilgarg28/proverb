@@ -3921,17 +3921,16 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unknownArgs n
               return .error
           let (own,legacy) := match receiver with
-            | .adt key _ => (((w.methods[key]?).getD #[]), #[])
+            | .adt key _ => (((w.methods[key]?).getD #[]), ((w.ifaceMethods[key]?).getD #[]))
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
           let candidates ← concreteMembers receiver (f.text last) own legacy true
-          let here := (← read).fi
-          let candidates := match receiver with
-            | .adt .. => preferInherent w here true candidates
-            | _ => candidates
           if let some i := oneTraitMember w candidates then
             checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
             return ← callSig n w.fns[i]! true exp #[receiver]
+          if candidates.isEmpty && unknownTraitMaySupply w receiver then
+            unknownArgs n
+            return .unknown
           if candidates.size != 1 then
             report (if candidates.isEmpty then "P0203" else "P0219") last
             unknownArgs n
@@ -3963,6 +3962,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               unsupported "integer conversion method declarations await the conversion/generic work"
               unknownArgs n
               return .unknown
+            if !["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
+              report "P0203" last
+              unknownArgs n
+              return .error
         let owner ← match ← nameOf toks[toks.size - 2]! with
           | .item key =>
             -- The method table is keyed by the type representation, while
@@ -3981,7 +3984,7 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
           -- a member of a trait the type implements
           if let some a := w.adts[key]? then
             let receiver := Ty.adt key (← a.generics.toList.mapM fun _ => fresh)
-            let candidates ← concreteMembers receiver name #[] #[]
+            let candidates ← concreteMembers receiver name #[] ((w.ifaceMethods[key]?).getD #[])
             if candidates.size == 1 then
               return ← associatedConcreteCall n last receiver candidates[0]! exp
             if let some i := oneTraitMember w candidates then
@@ -4007,7 +4010,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
                     let v := name.drop 8
                     a.variants.any (·.1 == v) || (a.kind == "StructItem" && v == a.name)
                   else false))
-              if !sizeMember && !["lend", "lend_mut", "acquire", "release"].contains name then
+              if !sizeMember && !unknownTraitMaySupply w receiver &&
+                  !["lend", "lend_mut", "acquire", "release"].contains name then
                 report "P0203" last
                 unknownArgs n
                 return .error
@@ -4097,14 +4101,22 @@ none, trait methods take precedence over inaccessible inherent ones
 without a receiver. -/
 partial def preferInherent (w : World) (fi : Nat) (associated : Bool)
     (cands : Array (Nat × Option Nat)) : Array (Nat × Option Nat) :=
-  let inherent := fun (c : Nat × Option Nat) =>
-    c.2.isNone && (w.fns[c.1]!.owner.isSome && w.fns[c.1]!.implementedTrait.isNone)
+  let inherent := fun (c : Nat × Option Nat) => c.2.isNone && !w.fns[c.1]!.implementsTrait
   let visibleInherent := fun (c : Nat × Option Nat) =>
     let sig := w.fns[c.1]!
     inherent c && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
   if cands.any visibleInherent then cands.filter visibleInherent
   else if cands.any (!inherent ·) then cands.filter (!inherent ·)
   else cands
+
+/-- An implementation of a trait that the program does not have may supply
+any member, by a default body that nothing shows. The trait's name is the
+mistake, and a call of such a member is not a second one. -/
+partial def unknownTraitMaySupply (w : World) (receiver : Ty) : Bool :=
+  match receiver with
+  | .adt key _ => ((w.ifaceReceivers[key]?).getD #[]).any fun (h, members) =>
+      members.isNone && receiverMayMatch w h receiver
+  | _ => false
 
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check, where an
@@ -4116,7 +4128,8 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
   let mut out := #[]
   for i in own ++ legacy do
     let sig := w.fns[i]!
-    if sig.implementedTrait.any w.traitMembers.contains then continue
+    -- the trait's own declaration, below, stands for these
+    if sig.implementedTrait.isSome then continue
     if sig.name == name && sig.owner.all (fun h => receiverMayMatch w h actual) then
       out := out.push (i,none)
   for j in [:w.instances.size] do
@@ -4124,13 +4137,7 @@ partial def concreteMembers (actual : Ty) (name : String) (own : Array Nat)
     if !receiverMayMatch w inst.application.receiver actual then continue
     for i in (w.traitMembers[inst.application.key]?).getD #[] do
       if w.fns[i]!.name == name then out := out.push (i,some j)
-  let fi := (← read).fi
-  let ownVisible := out.filter fun (i, j) =>
-    let sig := w.fns[i]!
-    j.isNone && visibleFrom w sig.vis sig.visFile fi && (associated || sig.receiver.isSome)
-  if !ownVisible.isEmpty then return ownVisible
-  let traits := out.filter (·.2.isSome)
-  return if traits.isEmpty then out else traits
+  return preferInherent w (← read).fi associated out
 
 /-- A type path fixes the implementation receiver without supplying a value
 receiver; any `self` parameter remains an explicit first call argument. -/
@@ -4270,7 +4277,6 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let actual ← zonk rt
     let candidates ← concreteMembers actual name
       ((w.methods[a.key]?).getD #[]) ((w.ifaceMethods[a.key]?).getD #[])
-    let candidates := preferInherent w (← read).fi false candidates
     if let some i := oneTraitMember w candidates then
       return ← concreteCall n recv rt (i, none) exp
     if candidates.size > 1 then
@@ -4287,6 +4293,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       -- the standard types' methods, and an interface's default methods,
       -- are not declared to this stage
       if (← read).w.files[a.file]!.standard then return .unknown
+      if unknownTraitMaySupply w actual then return .unknown
       if ((w.ifaceReceivers[a.key]?).getD #[]).any (fun (h,members) =>
           receiverMayMatch w h actual && members.all (·.contains name)) then
         unsupported "applicable trait default/member dispatch is not compared yet"
@@ -5291,7 +5298,7 @@ def unusedLocals : B Unit := do
   let tf := w.files[s.file]!
   if tf.standard then return
   let f := tf.src
-  let fixed := s.traitOwner.isSome || s.implementedTrait.isSome
+  let fixed := s.traitOwner.isSome || s.implementsTrait
   let mut used : Std.HashSet Nat := {}
   for tok in [s.node:f.elems[s.node]!.next] do
     if let some (.loc d _) := tf.names[tok]? then

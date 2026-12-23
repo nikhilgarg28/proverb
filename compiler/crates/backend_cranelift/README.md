@@ -65,6 +65,11 @@ original core and adds a public host `main`; the Proverb definition remains
 local. Library emission never selects an entry from an erased signature.
 The CLI supplies this adapter for `build --emit exe` and `run`.
 
+Inline stack probes are on, for AOT objects and Jitter units alike. A frame of
+4 KiB or more touches each of its pages in order on entry, so that a stack
+overflow always faults on the guard page and never writes to the memory beyond
+it. A smaller frame has no extra code.
+
 Integer arithmetic uses signed/unsigned overflow instructions at the operand
 width, including 64-bit multiplication. Signed division guards MIN / -1
 before issuing the native instruction. Division/remainder truncate toward
