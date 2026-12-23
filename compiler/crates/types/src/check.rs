@@ -2475,7 +2475,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let (mode, ty) = if let Some(mode) = crate::items::unit_need(entry) {
                 (mode, self.common.unit)
-            } else if entry.proof_annotation().is_some() {
+            } else if let Some(proof) = entry.proof_annotation() {
+                // a fact the function needs states its proposition for the
+                // logic calls it is passed to (`logic.call.infer.proposition`)
+                self.stated.insert(name.index(), proof.index());
                 (Mode::Val, self.mk(Kind::Proof))
             } else if let Some(need) = f.contract_tys.iter().find(|e| e.node == entry.index()) {
                 // any other typed entry is a parameter of its type
@@ -3938,24 +3941,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            // Selection can pick a PlaceMut impl by its type arguments
-            // before replay discovers that the permission index differs.
-            // Check that evidence even when typed trees aren't requested.
-            let mutable_place = callee.name == "via_mut"
-                && self
-                    .cx
-                    .reader
-                    .std()
-                    .in_std(self.cx.reader.std().file(callee.file).module)
-                && proverb_resolve::lang_attr(
-                    self.cx.reader.node(callee.file, callee.node),
-                    self.cx.reader.text(callee.file),
-                )
-                .as_deref()
-                    == Some("mem.via_mut");
-            let keep_evidence = mutable_place
-                || self.cx.locals
-                || self.unfolds.iter().any(|(site, _)| site == node);
+            let keep_evidence = self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
             if let [goal] = required.as_slice()
                 && callee.trait_owner == Some(goal.interface)
                 && self
@@ -4074,19 +4060,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 _ => {}
-            }
-            if mutable_place
-                && call_impls.last().is_some_and(Option::is_none)
-                && !self.diags.iter().any(|(file, d)| {
-                    *file == self.file && !d.is_warning() && d.primary.span == span
-                })
-            {
-                self.report(Diagnostic::new(
-                    codes::GENERIC_REQUIREMENT,
-                    "`via_mut` requires a permission implementing `PlaceMut` at these indices",
-                    span,
-                    "exclusive access has not been established",
-                ).help("use `via` for a read, or rejoin both halves of a Heap grant before writing"));
             }
             // what the callee's bounds fix, `T: Tr<N = U>`, holds here
             for e in &callee.equalities {
@@ -8945,6 +8918,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let (Some(due), Some(stated)) = (proposition_of(due), proposition_of(stated)) {
                 let mut here = vec![None; open.len()];
                 self.match_proposition(f, due, stated, &open, &mut here);
+                // A fact the function needs speaks of its arguments as they
+                // came in, and the body may have moved them since. Only the
+                // types are read here; elaboration finds the values.
+                if self.is_needed_fact(arg) {
+                    for (i, at) in here.into_iter().enumerate() {
+                        if let Some(at) = at.filter(|&at| !self.binds_inside(at, stated)) {
+                            self.unify_logical_type(f, i, at, targs);
+                        }
+                    }
+                    all_read = false;
+                    continue;
+                }
                 // a term that mentions a variable bound inside the
                 // proposition is not in scope at the call
                 for (i, (slot, at)) in found.iter_mut().zip(here).enumerate() {
@@ -8967,16 +8952,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(at) = at else {
                 continue;
             };
-            if let (Some(Some(lt)), Some(ty)) = (f.logical_tys.get(i), self.term_type(at)) {
-                let lt = self.tys.subst(*lt, targs);
-                self.unify(lt, ty);
-            }
+            self.unify_logical_type(f, i, at, targs);
             targs[i] = self.value_argument(at);
         }
         if !agreements.is_empty() {
             self.call_agreements.insert(n.index(), agreements);
         }
         all_read
+    }
+
+    /// The declared type of `f`'s logical parameter `i` is the type of the
+    /// term `at` found for it, which fixes the type parameters in it.
+    fn unify_logical_type(&mut self, f: &FnSig, i: usize, at: Node<'r>, targs: &[Ty]) {
+        if let (Some(Some(lt)), Some(ty)) = (f.logical_tys.get(i), self.term_type(at)) {
+            let lt = self.tys.subst(*lt, targs);
+            self.unify(lt, ty);
+        }
+    }
+
+    /// Whether `arg` names a fact among this function's `needs` entries.
+    fn is_needed_fact(&self, arg: Node<'r>) -> bool {
+        let [seg] = segments(unparen(arg))[..] else {
+            return false;
+        };
+        let Some(Def::Local(l)) = self.cx.reader.def(self.file, seg.index()) else {
+            return false;
+        };
+        matches!(self.locals.get(&l.decl), Some(local) if matches!(local.origin, Origin::Need))
     }
 
     /// Whether two terms written in this body are the same as written.

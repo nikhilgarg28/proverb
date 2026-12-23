@@ -2254,15 +2254,15 @@ fn integer_snapshot_projections_require_matching_signedness() {
 }
 
 #[test]
-fn mutable_access_requires_a_writable_place_at_the_actual_fraction() {
+fn mutable_access_requires_the_whole_grant() {
     let source = r#"
 use foundation::mem::{Loc, FULL, HALF};
 use std::heap::{Grant, Slot};
 fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
-    needs(@(p.loc() === a), @(matches!(g.slot, Slot::Init(_))))
+    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
 {
-    let ready = Grant::ready_of(snap!(g), _);
-    p.via_mut(&mut g) = 42u32;
+    let mut e = g.get_mut(p);
+    e = 42u32;
 }
 fn main() {}
 "#;
@@ -2276,7 +2276,7 @@ fn main() {}
                 assert_eq!(checked.errors(), 0, "{msg}");
             } else {
                 assert_eq!(checked.errors(), 1, "{msg}");
-                assert!(msg.contains("P0225") && msg.contains("PlaceMut"), "{msg}");
+                assert!(msg.contains("P0200") && msg.contains("found `Grant<u32, a, HALF>`"), "{msg}");
             }
         }
     }

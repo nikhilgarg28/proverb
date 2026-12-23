@@ -5276,17 +5276,25 @@ impl Types<'_> {
                 let Some(result) = self.call_result(path, &lhs) else {
                     return unsupported(call.node, "the type of this recursive opening");
                 };
-                let Some(proof) =
-                    super::opening::recursive_equation(def, equation, head, spine, result, &body)
-                else {
+                let level = self.env.level_of(&result);
+                let Some(proof) = super::opening::recursive_equation(
+                    def,
+                    equation,
+                    head,
+                    spine,
+                    (result, level),
+                    &body,
+                ) else {
                     return unsupported(call.node, "this recursive opening");
                 };
                 proof
             } else {
                 t_::apps(equation, spine)
             };
+            let ty = self.call_result(path, &lhs);
             s.openings.push(super::opening::Opening {
-                ty: self.call_result(path, &lhs),
+                level: ty.as_ref().map_or(1, |t| self.env.level_of(t)),
+                ty,
                 call: lhs,
                 body: body.clone(),
                 proof,
@@ -7876,6 +7884,7 @@ impl Types<'_> {
                 internal: false,
             });
         }
+        let large = self.env.large(&ty);
         Ok(super::LogicDef {
             proof_sites,
             adapter,
@@ -7895,7 +7904,7 @@ impl Types<'_> {
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
                 0
-            } else if f.type_params.is_empty() {
+            } else if f.type_params.is_empty() && !large {
                 1
             } else {
                 2
@@ -8448,12 +8457,16 @@ impl super::Env {
     }
 
     pub(super) fn eq(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
-        let level = 1 + u32::from(self.large(&ty));
-        t_::apps(t_::c("Eq", &[level]), [ty, a, b])
+        t_::apps(t_::c("Eq", &[self.level_of(&ty)]), [ty, a, b])
     }
 
     pub(super) fn large(&self, ty: &c::TmTree) -> bool {
         self.large_over(ty, &[])
+    }
+
+    /// The sort of a type of logical values.
+    pub(super) fn level_of(&self, ty: &c::TmTree) -> u32 {
+        1 + u32::from(self.large(ty))
     }
 
     /// [`Env::large`] under variables of which `carriers` are large types.
@@ -8748,8 +8761,11 @@ impl Types<'_> {
         }
         let snapshot = self.snapshot_type(node, a)?;
         // a run-time parameter's open associated type: the three variables
-        // Core's scope gives it (`Kernel.scopeContext`)
-        if let (t::Ty::Assoc { args, .. }, c::TmTree::Var { x }) = (self.d.ty(a), &snapshot)
+        // Core's scope gives it (`Kernel.scopeContext`). Its model,
+        // `ModelOf<T>`, is one variable: a logical type, its own model.
+        if let (t::Ty::Assoc { r#trait, args, .. }, c::TmTree::Var { x }) =
+            (self.d.ty(a), &snapshot)
+            && self.d.path_of(*r#trait) != super::MODEL
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
             return Ok([

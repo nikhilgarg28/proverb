@@ -1231,9 +1231,10 @@ impl Fx<'_, '_> {
                 let [tuple @ Ty::Tuple { elems, .. }] = variants[some].1.as_slice() else {
                     return Err(unsupported("invalid System allocation payload"));
                 };
-                let [_, _, _, ptr, _, _] = elems.as_slice() else {
-                    return Err(unsupported("invalid System allocation fields"));
-                };
+                let ptr = elems
+                    .iter()
+                    .find(|t| matches!(t, Ty::Ptr { .. }))
+                    .ok_or_else(|| unsupported("a block without its pointer"))?;
                 let p = self.temp(self.rty(ptr)?);
                 self.emit(Stmt::Assign(
                     Place::local(p),
@@ -1268,25 +1269,17 @@ impl Fx<'_, '_> {
                 self.emit(Stmt::Free(p.clone()));
                 return Ok(Value::Use(Operand::Unit));
             }
-            if matches!(op, c::MemOp::AdoptSystem | c::MemOp::ReleaseSystem) {
-                // Adoption returns a tuple of two erased witnesses. The empty
-                // aggregate still has its own IR type. Release returns just
-                // one erased witness, which has no runtime result.
-                let FnResult::Owned { ty } = ret else {
-                    return Err(unsupported("invalid System witness result"));
-                };
-                return Ok(self.zero(ty)?.unwrap_or(Value::Use(Operand::Unit)));
-            }
-            if op == c::MemOp::BirthEmpty {
+            if op == c::MemOp::FreshEmpty {
                 let FnResult::Owned {
                     ty: Ty::Tuple { elems, .. },
                 } = ret
                 else {
-                    return Err(unsupported("a synthetic birth without a result tuple"));
+                    return Err(unsupported("an empty block without a result tuple"));
                 };
-                let [_, ptr, _, _] = elems.as_slice() else {
-                    return Err(unsupported("invalid synthetic block result"));
-                };
+                let ptr = elems
+                    .iter()
+                    .find(|t| matches!(t, Ty::Ptr { .. }))
+                    .ok_or_else(|| unsupported("a block without its pointer"))?;
                 let temp = self.temp(self.rty(ptr)?);
                 self.emit(Stmt::Assign(Place::local(temp), Value::EmptyPtr));
                 let rt = result_rty(self.cx, ret)?;
@@ -1294,9 +1287,6 @@ impl Fx<'_, '_> {
                     self.type_id(rt).0,
                     vec![Operand::Read(Place::local(temp))],
                 ));
-            }
-            if op == c::MemOp::RetireEmpty {
-                return Ok(Value::Use(Operand::Unit));
             }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
@@ -2841,44 +2831,4 @@ fn system_reservation_branches_once_and_keeps_only_the_pointer() {
     assert!(
         matches!(&fx.stmts[success.0], Stmt::Assign(_, Value::Enum(_, 1, args)) if args.len() == 1)
     );
-}
-
-#[test]
-fn system_adoption_preserves_the_empty_tuple_shape_and_release_erases() {
-    let mut st = c::new_store();
-    let p = super::tests::corpus_program(
-        &mut st,
-        "memory-runs-a-store-into-a-block-aligned-for-less-is-stuck.accept.json",
-    );
-    for target in [
-        proverb_target::Target::new(
-            proverb_target::PointerWidth::W32,
-            proverb_target::Endian::Little,
-        ),
-        proverb_target::Target::LITTLE_64,
-    ] {
-        let cx = Cx::new(&st, &p, target, None).unwrap();
-        let mut fx = Fx::new(&cx, vec![]);
-        let ghost = Ty::Logical {
-            ty: c::LogicalTy::None,
-        };
-        let pair = FnResult::Owned {
-            ty: Ty::Tuple {
-                elems: vec![ghost.clone(), ghost.clone()],
-                proofs: vec![],
-            },
-        };
-        let expected = fx.type_id(result_rty(&cx, &pair).unwrap()).0;
-        let mem = |op| c::Intrinsic::Mem { op };
-        let adopt = fx
-            .intrinsic(mem(c::MemOp::AdoptSystem), &[], &pair, vec![])
-            .unwrap();
-        assert!(matches!(adopt, Value::Struct(id, fields) if id == expected && fields.is_empty()));
-        let fresh = FnResult::Owned { ty: ghost };
-        let release = fx
-            .intrinsic(mem(c::MemOp::ReleaseSystem), &[], &fresh, vec![])
-            .unwrap();
-        assert!(matches!(release, Value::Use(Operand::Unit)));
-        assert!(fx.stmts.is_empty());
-    }
 }

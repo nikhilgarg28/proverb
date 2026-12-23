@@ -1933,8 +1933,9 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if let .mem op := i then
     if op == .reserveSystem then
-      let ([n, al], .owned (t@(.named _ [data@(.tuple [_, _, _, ptr, _, _] _)] _))) := (os, ret)
+      let ([n, al], .owned (t@(.named _ [data@(.tuple parts _)] _))) := (os, ret)
         | throwE (unsupported "invalid System allocation")
+      let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
       let vs ← liftE (enumVariants P t)
       let some yes := vs.findIdx? (·.1 == "Some") | throwE (unsupported "missing Some")
       let some no := vs.findIdx? (·.1 == "None") | throwE (unsupported "missing None")
@@ -1955,14 +1956,13 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       let [p] := os | throwE (unsupported "invalid System deallocation")
       emit (.free p)
       return .use .unit
-    if op == .adoptSystem || op == .releaseSystem then return .use .unit
-    if op == .birthEmpty then
-      let .owned (t@(.tuple [_, ptr, _, _] _)) := ret | throwE (unsupported "invalid synthetic block result")
+    if op == .freshEmpty then
+      let .owned (t@(.tuple parts _)) := ret | throwE (unsupported "invalid empty block result")
+      let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
       let x ← liftM (temp (← liftE (rty P ptr)))
       emit (.assign ⟨x, []⟩ .emptyPtr)
       let rt ← liftE (rty P t)
       return .struct rt.show [.read ⟨x, []⟩]
-    if op == .retireEmpty then return .use .unit
     if op == .ptrCast then
       let ([p], .owned t) := (os, ret) | throwE (unsupported "invalid pointer cast")
       return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))

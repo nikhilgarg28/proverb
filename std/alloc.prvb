@@ -16,12 +16,7 @@ use foundation::marker::Ambient;
 use std::heap::{Bytes, Receipt};
 use std::perm::Heap;
 
-// An allocator's identity (`mem.alloc.id`): an opaque logical type, since
-// its field is visible only here (`types.logical.opaque`).
-#[derive(Logical, Copy)]
-pub struct AllocId {
-    ..
-}
+pub use foundation::corp::AllocId;
 
 // `n` is a power of two (foundation's).
 pub use foundation::mem::is_pow2;

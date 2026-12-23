@@ -536,7 +536,7 @@ struct Receipt<a: Loc, n: Nat> {
     owner: AllocId,
     backing: Nat,
     al: Nat,
-    born: Born<Heap, {a.addr().blk}, n, al>,
+    born: Born<Heap, a, n, al, owner>,
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
@@ -1510,18 +1510,10 @@ fn range<T: ?Discard, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Grants<T, a, 1,
 
 // Synthetic regions have distinct logical locations even when their
 // pointers coincide at run time. They never go to a C allocator.
-#[attr(Lang { item: "mem.birth_empty" })]
-fn birth_empty(al: Nat) -> (
-    a: Loc, p: Ptr<u8>,
-    born: Born<Heap, {a.addr().blk}, 0, al>,
-    claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, 0, al)}>,
-)
+#[attr(Lang { item: "mem.fresh_empty" })]
+fn fresh_empty(al: Nat, from: AllocId) -> (a: Loc, p: Ptr<u8>, fresh: Fresh<a, 0, al, from>)
     needs(@(is_pow2(al)))
     gives(@(p.loc() === a), @(same(cell_at(a.addr().blk, 0, 0), a) === true));
-
-#[attr(Lang { item: "mem.retire_empty" })]
-fn retire_empty(i: Nat, n: Nat, al: Nat, born: Born<Heap, i, n, al>, claim: Holding<HeapStake, Heap, {hborn(i, n, al)}>)
-    needs(@(n === 0), @(corp::clean_on_return<Heap>(i, hborn(i, n, al))));
 
 impl Heap {
     logic fn raw_is_born(i: Nat, n: Nat, al: Nat)
@@ -1547,7 +1539,8 @@ fn nothing(origin: AllocId, align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>
 {
     let al: Nat = as_alignment(align);
     let eq = as_alignment_eq(align);
-    let (a, p, born, claim) = birth_empty(al);
+    let (a, p, fresh) = fresh_empty(al, origin);
+    let (born, claim) = adopt<HeapStake, Heap>(a, 0, al, origin, hborn(a.addr().blk, 0, al), fresh) # (Heap::raw_is_born(a.addr().blk, 0, al));
     let at: @(same(cell_at(a.addr().blk, 0, 0), a) === true) = _;
     let b: Bytes<a, 0> = Bytes { al, power: _, from: origin, at, claim };
     let facts = Bytes::parts(snap!(b));
@@ -1572,11 +1565,12 @@ fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>) needs(@
         let t_al: @(t.align() === t.al) = Receipt::alignment(t);
         _
     };
-    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
+    let Receipt { owner, backing: _backing, al, born } = ticket;
     let Bytes { al: original, power: _power, from: _from, at, claim } = b;
     let exact: @(original === al) = _;
     let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
-    retire_empty(a.addr().blk, n, al, born, claim) # (_, raw_clean(a.addr().blk, n, al))
+    let f = release(born, claim) # (Heap::raw_is_born(a.addr().blk, n, al), raw_clean(a.addr().blk, n, al));
+    corp::forget_empty(f)
 }
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
@@ -6162,35 +6156,17 @@ logic fn raw_clean(i: Nat, n: Nat, al: Nat) -> @(corp::clean_on_return<Heap>(i, 
 }
 
 // The fallible System boundary returns a sealed, untagged block.
-// Adoption consumes it. Only the matching birth, complete raw stake,
-// and a proof that there are no records can recover it at release.
+// Only a block that the system gave goes back to it: see `system_free`.
 #[attr(Lang { item: "mem.reserve_system" })]
 fn reserve_system(size: usize, align: usize) -> Option<(
-    a: Loc, n: Nat, al: Nat, ptr: Ptr<u8>, fresh: SystemFresh<a, n, al>,
-    h: @((n === size && al === align) && (ptr.loc() === a && aligned(a, align))
+    a: Loc, n: Nat, al: Nat, from: AllocId, ptr: Ptr<u8>, fresh: Fresh<a, n, al, from>,
+    h: @((n === size && al === align && from === System::id()) && (ptr.loc() === a && aligned(a, align))
         && same(cell_at(a.addr().blk, n, 0), a) === true),
 )> needs(@(size > 0 && is_pow2(align)));
 
-#[attr(Lang { item: "mem.adopt_system" })]
-fn adopt_system(a: Loc, n: Nat, al: Nat, f: SystemFresh<a, n, al>)
-    -> (Born<Heap, {a.addr().blk}, n, al>, Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>);
-
-#[attr(Lang { item: "mem.release_system" })]
-fn release_system(
-    a: Loc, n: Nat, al: Nat,
-    born: Born<Heap, {a.addr().blk}, n, al>,
-    claim: Holding<HeapStake, Heap, {hborn(a.addr().blk, n, al)}>,
-)
-    -> SystemFresh<a, n, al>
-    needs(
-        @(n > 0),
-        @(same(cell_at(a.addr().blk, n, 0), a) === true),
-        @(corp::clean_on_return<Heap>(a.addr().blk, hborn(a.addr().blk, n, al))),
-    );
-
 #[attr(Lang { item: "mem.return_system" })]
-fn return_system<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: SystemFresh<a, n, al>)
-    needs(@(p.loc() === a));
+fn return_system<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>)
+    needs(@(n > 0), @(from === System::id()), @(p.loc() === a));
 
 impl<a: Loc, n: Nat> Receipt<a, n> {
     logic fn alignment(self: Snap<Self>) -> @(Self::align(self) === self.al) {
@@ -6223,10 +6199,9 @@ fn system_alloc(size: usize, align: usize) -> Option<(
 {
     match reserve_system(size, align) {
         None => None,
-        Some((a, n, al, ptr, fresh, h)) => {
+        Some((a, n, al, origin, ptr, fresh, h)) => {
             let at: @(same(cell_at(a.addr().blk, n, 0), a) === true) = _;
-            let (born, claim) = adopt_system(a, n, al, fresh);
-            let origin = <System as Allocator>::id();
+            let (born, claim) = adopt<HeapStake, Heap>(a, n, al, origin, hborn(a.addr().blk, n, al), fresh) # (Heap::raw_is_born(a.addr().blk, n, al));
             let power = same_power(al, align, _, _);
             let bytes: Bytes<a, n> = Bytes { al, power, from: origin, at, claim };
             let facts = Bytes::parts(snap!(bytes));
@@ -6257,12 +6232,12 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>) needs(@(n > 0 && raw.ticket.issue
         let t_al: @(t.align() === t.al) = Receipt::alignment(t);
         _
     };
-    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
+    let Receipt { owner, backing: _backing, al, born } = ticket;
     let Bytes { al: original, power: _power, from: _from, at, claim } = bytes;
     let exact: @(original === al) = _;
     let claim = Holding::exchange(claim, hborn(a.addr().blk, n, al), raw_alignment(a.addr().blk, n, original, al, exact));
-    let f = release_system(a, n, al, born, claim) # (_, at, raw_clean(a.addr().blk, n, al));
-    return_system(ptr, f) # (base)
+    let f = release(born, claim) # (Heap::raw_is_born(a.addr().blk, n, al), raw_clean(a.addr().blk, n, al));
+    return_system(ptr, f) # (_, _, base)
 }
 
 logic fn cons_init<T: ?Discard>(s: Snap<Slot<T>>, ok: @(matches!(s, Slot::Init(_))), rest: List<Snap<Slot<T>>>, full: @(all_init(rest)))

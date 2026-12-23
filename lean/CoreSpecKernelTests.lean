@@ -106,79 +106,31 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 
--- Mirrors chapter13::place_frame. An index supplied by the caller has
--- the same name as the sibling used by the local claim.
-private def placeChecks (env : Lean.Environment) : Bool := Id.run do
-  let owner : Ty := .named "owner" [] []
-  let other : Ty := .named "other" [] []
-  let ticket := "ledger::Ticket"
-  let claim := fun issuer x => (.named ticket [.bool, issuer] [x] : Ty)
-  let raw := KTm.var "account"
-  let count := KTm.var "count"
-  let ghost : Ty := .logical (.ty raw)
-  let P : Program := { env, structs := [
-    { name := "bundle", indices := ["n"],
-      fields := [("count", ghost), ("local", claim owner count),
-      ("foreign", claim other (.var "n")), ("counter", .bool),
-      ("ptr", .ptr (claim owner (.var "n")))] }] }
-  let T : Ty := .tuple [ghost, .named "bundle" [] [count]]
-  let inner := KTm.field raw "1"
-  let project := PlaceLaw.project P ticket owner 64 T
-  let some before@(.record _ [(_, .keep _ _), (_, .record _
-    [(_, .erased), (_, .claim x), (_, .keep u _), (_, .keep .bool _), (_, .keep (.ptr _) _)])]) :=
-    project raw | return false
-  unless x == .field inner "count" && u == claim other count do return false
-  let preserves := fun field =>
-    let v := KTm.setField raw "1" (.setField inner field (.nat 999))
-    (project v).any (PlaceLaw.sameFrame P [] before)
-  unless preserves "count" && !(["foreign", "counter", "ptr"].any preserves) do return false
-  let evidence := fun n m => PlaceLaw.Projection.keep
-    (.logical (.ty (eq (c "Nat") (.nat n) (.nat n)))) (refl (c "Nat") (.nat m))
-  let same := PlaceLaw.sameFrame P [] (evidence 0 0)
-  unless same (evidence 1 1) && !same (evidence 1 0) do return false
-  let P : Program := {
-    env, structs := [
-    { name := ticket, typeParams := [{ name := "S" }, { name := "C" }],
-      indices := ["stake"], fields := [], phantom := true }],
-    enums := [{ name := "choice", variants := [("none", []), ("some", [claim owner (.nat 7)])] }] }
-  -- The raw runtime fixtures omit foundation. An indexed permission
-  -- must still carry its checked law, even with a valid runtime shape.
-  for mutating in [false, true] do
-    let op := if mutating then MemOp.viaMut else MemOp.via
-    let sig : Sig := {
-      typeParams := [{ name := "T" }]
-      params := [("p", .val, .ptr (.param "T")), ("g", if mutating then .mut else .shr, owner)]
-      ret := .places [(mutating, .param "T")]
-      intrinsic := some (.mem op) }
-    unless memOpOk op sig (fun _ => false) && (PlaceLaw.viaOk P sig mutating).isNone do
+-- The run-time shape is all that Core asks of a memory operation: its
+-- contract is its declaration's. A claim passed to an offset or a borrow
+-- has no run-time part, whatever its type is called.
+private def memShapeChecks : Bool := Id.run do
+  let claim := MemRunLitmus.permission
+  let phantom : Ty → Bool := (· == claim)
+  for op in [MemOp.via, MemOp.viaMut, MemOp.offset] do
+    let sig := MemRunLitmus.memSig op
+    let some mode := (sig.params[1]?).map (·.2.1) | return false
+    let byValue := { sig with params := sig.params.map fun (x, m, t) =>
+      if t == claim then (x, .val, t) else (x, m, t) }
+    let wrongWay := { sig with params := sig.params.map fun (x, m, t) =>
+      if t == claim then (x, if mode == .shr then .mut else .shr, t) else (x, m, t) }
+    unless memOpOk op sig phantom && !memOpOk op sig (fun _ => false) &&
+        !memOpOk op byValue phantom && !memOpOk op wrongWay phantom do
       return false
-  for op in [MemOp.birthEmpty, MemOp.retireEmpty] do
-    let bare := MemRunLitmus.memSig op
-    if memOpOk op bare (fun _ => false) || (PlaceLaw.synthetic P bare (op == .birthEmpty)).isSome then
-      return false
-  let cast := MemRunLitmus.memSig .ptrCast
-  unless memOpOk .ptrCast cast (fun _ => false) && (PlaceLaw.ptrCast P cast).isNone do
-    return false
-  let offset : Sig := {
-    typeParams := [{ name := "T" }]
-    params := [("p", .val, .ptr (.param "T")), ("g", .shr, owner), ("i", .val, .int 64 false true)]
-    ret := .owned (.ptr (.param "T"))
-    intrinsic := some (.mem .offset) }
-  unless memOpOk .offset offset (fun _ => true) && !PlaceLaw.offsetOk P offset &&
-      !memOpOk .offset offset (fun _ => false) do
-    return false
-  let ops : PlaceLaw.StakeOps := ⟨c "Nat", 1, .nat 0, c "Nat.add"⟩
-  let choice := PlaceLaw.stakes P ticket owner ops (.named "choice" [] [])
-  let some (.cases s _ _ _ arms) := choice (.bound 0) | return false
-  let [.nat 0, .lam _ (.nat 7)] := arms.toList | return false
-  return choice (.variant s "none" .nil) == some (.nat 0)
+  if memOpOk .freshEmpty (MemRunLitmus.memSig .freshEmpty) phantom then return false
+  return memOpOk .ptrCast (MemRunLitmus.memSig .ptrCast) phantom
 
 -- Run raw memory operations independently of the contracts. Check byte
 -- scaling, erasure of the permission, and rejection past the last slot.
 open MemRunLitmus (alloc let_ op p_ un freeP) in
 private def offsetRun (base : Program) (i : Int) : Program :=
   let E := MemRunLitmus.u32
-  let g : Ty := .named "Permission" [] []
+  let g := MemRunLitmus.permission
   let T := GenericRunLitmus.T
   let advance : Sig := { typeParams := [{name := "T"}], params := [("p", .val, .ptr T)],
                          ret := .owned (.ptr T) }
@@ -198,7 +150,6 @@ private def offsetRun (base : Program) (i : Int) : Program :=
     freeP "p" <| .ret (.copy (loc "x")) []
   let P := MemRunLitmus.program base E E body
   { P with
-    structs := { name := "Permission", fields := [], phantom := true } :: P.structs
     fns := ("cast", MemRunLitmus.memSig .ptrCast) :: ("advance", advance) :: ("offset", MemRunLitmus.memSig .offset) :: P.fns
     bodies := ("advance", step) :: P.bodies }
 
@@ -252,9 +203,7 @@ private def sourceSystem (P : Program) (trial : Nat) : Run.M Unit := do
     | Run.stuck "missing allocation failure"
   let .ret [.tag 0, .ptr b 0] ← Run.memOp P .reserveSystem [] [← word 9, align]
     | Run.stuck "missing System pointer"
-  let .ret [] ← Run.memOp P .adoptSystem [] [] | Run.stuck "unexpected runtime birth"
   let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ (if trial == 1 then 10 else 9)
-  let .ret [] ← Run.memOp P .releaseSystem [] [] | Run.stuck "unexpected runtime release"
   let ptr := Run.Binding.at (← Run.alloc [.ptr b (if trial == 2 then 1 else 0)]) (.ptr MemRunLitmus.u8) none
   discard (Run.memOp P .returnSystem [] [ptr])
   if trial == 3 then discard (Run.memOp P .returnSystem [] [ptr])
@@ -266,15 +215,13 @@ private def sourceSystemChecks (P : Program) : Bool :=
   (sourceSystem P 3 {fuel := 100} matches .error (.stuck "free of a retired block"))
 
 private def syntheticRange (P : Program) (n : Nat) : Run.M Unit := do
-  let .ret [.ptr a 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
-  let .ret [.ptr b 0] ← Run.memOp P .birthEmpty [] [] | Run.stuck "missing synthetic pointer"
+  let .ret [.ptr a 0] ← Run.memOp P .freshEmpty [] [] | Run.stuck "missing synthetic pointer"
+  let .ret [.ptr b 0] ← Run.memOp P .freshEmpty [] [] | Run.stuck "missing synthetic pointer"
   if a == b then Run.stuck "reused synthetic identity"
   let _ ← Run.machineRange P MemRunLitmus.u32 ⟨a, 0⟩ 0
   if n == 2 then
     discard (Run.environment "free" [[.ptr a 0]])
   let _ ← Run.machineRange P MemRunLitmus.u8 ⟨b, 0⟩ n
-  let .ret [] ← Run.memOp P .retireEmpty [] [] | Run.stuck "unexpected runtime receipt"
-  pure ()
 
 private def emptyChecks (word : Nat) : Bool :=
   let mem : IRRun.Mem := {fuel := 100}
@@ -331,9 +278,15 @@ def main : IO UInt32 := do
   unless wrapperChecks env do
     IO.println "FAIL generic implementation snapshot bindings"
     bad := bad + 1
-  unless placeChecks env do
-    IO.println "FAIL place stake, foreign frame or replacement evidence"
+  unless memShapeChecks do
+    IO.println "FAIL run-time shape of a memory operation that takes a claim"
     bad := bad + 1
+  -- The memory runs are of checked programs: the run-time machine is told
+  -- nothing the checker would not have proved.
+  for (name, R) in MemRunLitmus.programs base do
+    if let .error e := R.check then
+      IO.println s!"FAIL {name}: {e}"
+      bad := bad + 1
   unless semanticRecordChecks env do
     IO.println "FAIL semantic record universe boundary"
     bad := bad + 1

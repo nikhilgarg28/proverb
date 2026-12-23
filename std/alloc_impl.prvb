@@ -2,10 +2,6 @@
 
 use std::heap::{system_alloc, system_free};
 
-struct AllocId {
-    key: Nat,
-}
-
 impl Fungible for System {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
@@ -14,7 +10,7 @@ impl Fungible for System {
 
 impl Allocator for System {
     logic fn id() -> AllocId {
-        AllocId { key: 0 }
+        AllocId::named(0)
     }
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<(
