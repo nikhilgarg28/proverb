@@ -311,6 +311,40 @@ fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
     }
 }
 
+/// A type in a kept body may name a local, an argument or a field of a
+/// value there as its index. An edit above the function moves all three.
+#[test]
+fn warm_indices_rebase_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    for seed in ["41u32", "40u32.wrapping_add(2u32)"] {
+        let source = r#"
+use foundation::logical::Nat;
+
+fn seed() -> u32 { SEED }
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _seal: () }
+#[derive(!Discard)]
+struct Held { k: Nat, t: Token<k> }
+
+logic fn two() -> Nat { 2 }
+fn mint<n: Nat>() -> Token<n> { Token { _seal: () } }
+fn spend<n: Nat>(t: Token<n>) { let Token { _seal } = t; }
+fn some() -> (k: Nat, t: Token<k>) { (4, mint()) }
+fn exact(n: Nat, t: Token<n>) { spend(t) }
+fn look<n: Nat>(_t: &Token<n>) {}
+
+fn local() { let (_k, t) = some(); spend(t) }
+fn argument() { exact(two(), mint()) }
+fn field(h: &Held) { look(&h.t) }
+
+fn main() -> u32 { local(); argument(); seed() }
+"#;
+        w.write("main.prvb", source.replace("SEED", seed));
+        success(w.run(&["check", "main.prvb"]));
+    }
+}
+
 #[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
