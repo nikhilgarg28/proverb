@@ -41,10 +41,11 @@ r[elab.table]
 | An integer literal | A constant carrying its resolved integer type and checked value |
 | A struct literal containing permissions | An open destination, field initializations and `put`s, then `pack` |
 | Explicit by-value struct destructuring | `destruct`, then each field's binding and cleanup |
-| `p = e;` on an initialized place | The drop of `p`'s old value, then `p := r`; for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p = e;` on an initialized place | `t := replace(&mut p, r)`, then the drop of `t` ([mach.assign](82-proposed-machine-model.md)); for an element of a built-in array or slice, [elab.element](#rules-that-need-more-than-a-table-row) |
+| `p = e;` on a place with a field moved out | Each field still in `p` moved to a temporary, then `p := r`, then the drops of the temporaries |
 | A place going out of scope | Its drop, then `end x` |
 | A drop of a value of type `T` | Nothing if `T` is plain; a call of `T`'s `drop` and then the drops of its fields in order if `T` implements `Drop`; a call of the drop function passed for `T` if `T` is a type parameter not marked `?Discard`; otherwise the drops of its fields. An error if `T` is linear or is a parameter marked `?Discard` |
-| A move of, or assignment to, a field of a whole place | `unpack p` first |
+| A move of a field of a whole place, or an assignment to one that a sibling's type mentions | `unpack p` first |
 | A use of an open place as a whole | `pack p using (..)` first, with a hole for each index equality |
 | `x.m(args)` | `m<..>(M x, args)` for the implementation chosen by type, or `I::m<T, ..>(M x, args)` where the type `T` of `x` is a type parameter bounded by `I`; `M` is the mode of `self` |
 | `a + b`, `a / b`, `a < b` | A primitive for built-in types, with a proof argument if the operation is proved; otherwise the trait method |

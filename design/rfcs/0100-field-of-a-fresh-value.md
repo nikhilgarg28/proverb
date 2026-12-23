@@ -8,8 +8,8 @@
 
 `f().x` and `f()?.x` read a field of a value that no local holds, as
 `let t = f(); t.x` does. This adds the rules `values.place.fresh`,
-`values.place.fresh.rest` and `values.place.fresh.known`, and changes no
-other. The owner chose the form on 2026-12-23
+`values.place.fresh.rest` and `values.place.fresh.known`, and changes the
+meaning of no other. The owner chose the form on 2026-12-23
 ([record](../decisions/field-read-off-a-fresh-value.md)). No compiler runs
 these examples yet. For most of them, the program with the `let` written out
 does run today and has the outcome given here; the exceptions are under
@@ -96,6 +96,20 @@ Indexing is not covered. `f()[i]` still needs a `let`, and so does
 | `values.place.fresh` | `litmus/values-fresh-field/read.accept.prvb`, `litmus/values-fresh-field/assigned.reject.prvb`, `litmus/values-fresh-field/lent.reject.prvb`, `litmus/values-fresh-field/lent-mut.reject.prvb` |
 | `values.place.fresh.rest` | `litmus/values-fresh-field/linear-taken.accept.prvb`, `litmus/values-fresh-field/linear-rest.reject.prvb`, `litmus/values-fresh-field/linear-type.reject.prvb`, `litmus/values-fresh-field/drop-type.accept.prvb`, `litmus/values-fresh-field/drop-type.reject.prvb` |
 | `values.place.fresh.known` | `litmus/values-fresh-field/fact.accept.prvb`, `litmus/values-fresh-field/fact.reject.prvb`, `litmus/values-fresh-field/permission.accept.prvb`, `litmus/values-fresh-field/permission-named.reject.prvb`, `litmus/values-fresh-field/dependent-field.reject.prvb` |
+
+## Reworded rules
+
+This RFC depends on when an assignment drops the old value. RFC 0082 decided
+that the drop comes last (`mach.assign`), but these rules still had the order
+from before it. Their text now agrees with it.
+
+| Rule |
+|---|
+| `values.open.assign` |
+| `core.check.assign` |
+| `core.check.replace` |
+| `elab.table` |
+| `mach.assign` |
 
 ## Interactions
 
