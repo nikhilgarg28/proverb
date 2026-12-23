@@ -184,6 +184,23 @@ does, or if an average line of the standard library costs over 5% more
 to check; a pull request that is meant to cost more carries the label
 `compile-time-change` and says why.
 
+### Incremental compilation
+
+Preserve incremental work across the entire pipeline, from source selection
+and proof checking through erasure, native caching and Jitter. When changing
+one of these paths, run the [incremental regression suite](perf/README.md#incremental-regression-suite).
+For a new reuse path add a positive work budget and a negative control
+that changes a real dependency. Check observable results and compare with
+fresh compilation, including rejection and recovery. Keep the gates active
+for both AOT and Jitter. Explain any change to an existing budget in the PR.
+
+Use declaration identities and local coordinates in retained results.
+Resolve byte positions against the current revision when needed. A change
+to one body should not require walking every declaration or copying the
+file's syntax. Include a work counter for hidden scans or bulk copies
+where existing hit counts would miss them. Measure warm edits at multiple
+sizes and record remaining size-dependent costs in the compile-time log.
+
 ## Writing
 
 - Documents are canonical. They describe the language as it is, not how it

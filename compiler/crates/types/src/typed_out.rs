@@ -27,7 +27,7 @@ use std::collections::HashSet;
 
 mod admission;
 mod logic;
-pub use admission::declaration_errors;
+pub use admission::{DeclarationSession, declaration_errors};
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.

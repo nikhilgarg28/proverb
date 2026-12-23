@@ -18,6 +18,7 @@ mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
+pub mod positions;
 mod resolve;
 mod session;
 pub use session::{BodyRevision, DeclarationEpoch, Displacement, ResolutionSession};

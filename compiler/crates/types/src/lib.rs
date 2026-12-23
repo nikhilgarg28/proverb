@@ -15,6 +15,7 @@ mod exposure;
 mod finite;
 mod foreign;
 mod founded;
+mod function_table;
 pub mod identity;
 pub mod items;
 pub mod keys;
@@ -115,6 +116,7 @@ pub struct Incremental {
 pub struct ExportVersion(Arc<()>);
 
 pub struct Replacement {
+    site: (FileId, u32),
     pub index: usize,
     pub tree: Arc<proverb_typed::TypedDecl>,
     pub end: typed_out::SignatureEnd,
@@ -122,6 +124,7 @@ pub struct Replacement {
 }
 #[derive(Default)]
 struct ExportRevision {
+    same_headers: bool,
     relocated: bool,
     version: ExportVersion,
     parent: Option<ExportVersion>,
@@ -601,7 +604,7 @@ fn run(
     if let (Some((epoch, prefix)), Some(next), Some(revisions)) = (scope, &mut resident, &table) {
         next.declarations = Some(replay::Declarations {
             positions: saved.map_or_else(
-                || Arc::new(items::PositionIndex::new(&sigs, prefix.end.fns)),
+                || Arc::new(items::PositionIndex::new(&sigs, prefix.end.fns, resolved)),
                 |d| d.positions.clone(),
             ),
             epoch: epoch.clone(),
@@ -1103,6 +1106,7 @@ fn run(
             next.incremental.locations = locations.clone();
         }
         let mut export_revision = ExportRevision {
+            same_headers: saved.is_some(),
             relocated: shifted,
             parent: Some(base.version.clone()),
             ..Default::default()
@@ -1131,6 +1135,7 @@ fn run(
             memo.bytes = memo.bytes - prior.entry.wire.len() + export.entry.wire.len();
             memo.entries[i] = Some(export.entry.clone());
             export_revision.changes.push(Replacement {
+                site: *at,
                 index,
                 tree: export.tree.clone(),
                 end: export.end,

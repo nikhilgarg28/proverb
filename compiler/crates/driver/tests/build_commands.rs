@@ -6445,11 +6445,19 @@ fn chapter13_jitter_reports_child_aborts_and_continues_without_fallback() {
     "#,
     );
     let run = |flags: &[&str], jobs: &str| {
-        failing_reports_with(
+        let (out, mut rows) = failing_reports_with(
             &w,
             &[flags, &["--release", "-j", jobs]].concat(),
             &["--test-threads", jobs],
-        )
+        );
+        // The host may collect a core for either child, even under
+        // ulimit -c 0. Compare the signal and all guest output exactly.
+        for row in &mut rows {
+            if row["diagnostic"] == "signal: 6 (SIGABRT) (core dumped)" {
+                row["diagnostic"] = "signal: 6 (SIGABRT)".into();
+            }
+        }
+        (out, rows)
     };
     let (_, eager) = run(&[], "1");
     let aborts = eager
@@ -7248,6 +7256,56 @@ fn assert_single_body_per_target(stages: &[Value]) {
             assert_eq!(s[count], 1, "{s}");
         }
     }
+}
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"relative\"\n");
+    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
+    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
+    for (body, code) in [
+        ("1u32", Some(1)),
+        ("let n = 77u32; id(n)", Some(77)),
+        ("id(true)", None),
+        ("id(6u32)", Some(6)),
+        ("let n = true; id(n)", None),
+        ("id(66u32)", Some(66)),
+        ("..", None),
+        ("id(7u32)", Some(7)),
+    ] {
+        let text = format!(
+            "fn leaf() -> u32 {{ {body} }}\nfn id(arg: u32) -> u32 {{ arg }}\n#[test] fn report() -> Result<(),u32> {{ Err(leaf()) }}"
+        );
+        w.write("src/lib.prvb", &text);
+        let (events, _) = request();
+        if let Some(code) = code {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == code),
+                "{body} {events:?}"
+            );
+        } else {
+            assert!(events.iter().all(|e| e["event"] != "finished"));
+            if body == ".." {
+                assert!(events.iter().any(|e| e["code"] == "P0111"), "{events:?}");
+            } else {
+                let at = text.find("arg: u32").unwrap() + 5;
+                assert!(
+                    events.iter().any(|e| e["code"] == "P0200"
+                        && e["secondary"][0]["start"] == at
+                        && e["secondary"][0]["end"] == at + 3),
+                    "{body} {events:?}"
+                );
+            }
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
 #[cfg(feature = "kv")]

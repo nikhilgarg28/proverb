@@ -291,6 +291,7 @@ pub fn expand_expressions(
     let mut tree = Tree {
         slots: None,
         body_parent: None,
+        directory: Default::default(),
         offsets: None,
         elems: elems.into(),
     };

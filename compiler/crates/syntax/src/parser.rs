@@ -585,6 +585,7 @@ impl<'a> P<'a> {
             Tree {
                 slots: None,
                 body_parent: None,
+                directory: Default::default(),
                 offsets: None,
                 elems: elems.into(),
             },

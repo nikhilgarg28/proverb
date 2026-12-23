@@ -179,7 +179,12 @@ impl<'a> Current<'a> {
             .functions
             .get_or_init(|| {
                 locations(
-                    self.sigs.fns.unrecorded().iter().map(|f| (f.file, f.node)),
+                    self.sigs
+                        .fns
+                        .base()
+                        .unrecorded()
+                        .iter()
+                        .map(|f| (f.file, f.node)),
                     FnId,
                 )
             })
@@ -232,7 +237,7 @@ impl<'a> Current<'a> {
         Some(match dep {
             Dep::Whole => Key::Whole,
             Dep::Fn(id) => {
-                let f = self.sigs.fns.unrecorded().get(id.0 as usize)?;
+                let f = self.sigs.fns.base().unrecorded().get(id.0 as usize)?;
                 Key::Fn(identities.of(f.file, f.node)?)
             }
             Dep::Item(id) => Key::Item(item(id)?),

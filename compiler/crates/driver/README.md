@@ -473,13 +473,17 @@ derives its own changed rows from the program, compares admission inputs
 and checks replacement bodies before advancing. Any failed guard falls
 back to the ordinary path. No parent chain is needed to find edits.
 
-An integer token can change width without changing the selected nodes.
-The parser validates a fresh function, checks unchanged text on both
-sides, and records the moved boundary on the shared syntax array. Repeated
-edits of one token coalesce. The seventeenth distinct consecutive change
-that cannot coalesce materializes the array. Bulk consumers can request
-a flat view at any time. Selection and generated reports each translate
-their own layouts and require the exact predecessor.
+A clean live syntax tree shares its original packed array and function
+directory. A validated replacement stores elements relative to the start
+of the function. The directory maps a source byte to a function by binary
+search. A sorted table holds the current slice for each edited function
+and the cumulative node and byte displacements after it. A read translates
+the start and end independently, so an enclosing impl can span multiple
+edits. Replacing the same function again replaces its slice. Updating
+the table still costs work proportional to the number of distinct edited
+functions since the last full parse. Serialization and formatting can
+materialize a packed view. A width change inside a function excluded by
+configuration can also require copying the selected layout.
 
 For a structural edit the parser records a weak reference to the prior
 layout and the bounds of one replaced block. A new attribute, configuration
@@ -505,10 +509,20 @@ associated names, and replaces just the changed method's uses. The typer
 retains data and impl header jobs alongside body jobs. Elaboration maps
 export positions to runtime slots by identity and validates body names
 before allowing replacements. A header consumes no runtime slot.
-Resolver and signature position indexes group owners by file. With a byte
-displacement, only the affected file's name and function suffixes, data
-headers and default argument sites need translation. Equal-length changes
-skip translation. The signature table must be private and clean.
+A resolver item and a function signature retain their original declaration
+start. The current tree supplies the new start on lookup. A concurrent
+cache owns translated rows for the current revision, including variant,
+parameter, return and needs spans. Serializers and whole-table signature
+readers see a current snapshot. Data signature spans and filled defaults
+still move eagerly within the affected file. The signature table must be
+private and clean.
+
+A clean declaration validation result is reusable across direct body
+replacements in the same header environment. The driver rechecks changed
+blocks for elision. Foreign blocks and client initializers disable this
+shortcut because the former can require every call site and the latter
+carry separate checking obligations.
+
 The header dependency graph stays shared. Absolute shard keys and the
 portable export namespace are invalidated. The direct parent must match,
 each edited function must still pass checking, and its interface must
@@ -521,9 +535,12 @@ snapshot. Incompatible layouts and shared snapshots use ordinary replay
 or fresh checking. After fresh
 resolution, exports can still be validated individually. In both cases
 `relocated_exports` counts retained exports across the displacement.
-The `resident-signature-positions` timing includes taking the private
-session table and translating its absolute spans. A change at the start
-of a large file can still move every following signature in that file.
+The `resident-signature-positions` timing covers advancing the private
+session table. The `position-work` record before elaboration reports
+translated names and function headers, bulk signature reads, retained
+function regions and packed copies of resolved trees. These counters
+cover the frontend up to this point. They exclude text I/O and runtime
+preparation.
 Core maps retained proofs to unchanged body slots only after checking
 the directory and the environment. It replaces or drops the edited
 body’s solutions after a successful check. A rejected revision leaves

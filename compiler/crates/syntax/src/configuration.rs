@@ -768,6 +768,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         tree: Tree {
             slots: None,
             body_parent: None,
+            directory: Default::default(),
             offsets: None,
             elems: selector.elems.into(),
         },

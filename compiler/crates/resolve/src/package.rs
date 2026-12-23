@@ -369,7 +369,7 @@ pub struct World {
     pub packages: Vec<Package>,
     pub modules: Vec<Module>,
     pub files: Vec<File>,
-    pub items: Vec<Item>,
+    pub items: crate::positions::Items,
     /// every item of every module, by name: for the help that says which
     /// module declares a name that was not found
     pub by_name: HashMap<String, Vec<ItemId>>,

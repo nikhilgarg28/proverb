@@ -1037,6 +1037,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct FrontendSession {
+    validation: proverb_types::typed_out::DeclarationSession,
     pub(super) modules: ModuleParses,
     roots: Vec<RootSource>,
     selected: Vec<selection::SelectedFile>,
@@ -1409,7 +1410,18 @@ pub fn load_in(
         report_source(&resolved, file, d, options.json)
     })?;
     {
-        let errors = proverb_types::typed_out::declaration_errors(&resolved, &checked);
+        let errors =
+            if let Some((_, state)) = session.as_mut().filter(|_| !options.verify_incremental) {
+                let (errors, reused) = state.validation.check(&resolved, &checked);
+                timings.reuse(
+                    "declaration-validation",
+                    usize::from(reused),
+                    usize::from(!reused),
+                );
+                errors
+            } else {
+                proverb_types::typed_out::declaration_errors(&resolved, &checked)
+            };
         if !errors.is_empty() {
             for (file, d) in errors {
                 report_source(&resolved, file.0 as usize, &d, options.json);
@@ -1544,6 +1556,19 @@ pub fn load_in(
                 trust_origins.insert(name, (f.file.0, f.node));
             }
         }
+    }
+    if replay.is_some() {
+        let (translated, bulk) = checked.sigs.fns.position_work();
+        let (regions, packed) = resolved
+            .world
+            .files
+            .iter()
+            .map(|f| f.parsed.tree.region_work())
+            .fold((0, false), |(a, b), (n, p)| (a + n, b || p));
+        timings.stages.push(serde_json::json!({
+            "stage":"position-work","ms":0.0,"translated_headers":translated,"translated_names":resolved.world.items.translated(),
+            "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed
+        }));
     }
     let version = checked.export_version();
     let previous = location_cache

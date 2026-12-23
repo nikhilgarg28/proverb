@@ -2181,3 +2181,42 @@ outlier. This sample is too small for a stable tail-latency estimate.
 The small pre-generated Core control recorded 100.72 → 94.38 ms for one
 worker and 76.24 → 77.28 ms at the default worker count. This control
 bypasses the changed frontend. Disk space limited it to the small case.
+
+### M17 — shared body regions and on-demand declaration positions
+
+Compared M16 at `7828c1008` with M17 at `53c9aad4a` using the M16
+method workload and command above. Ten alternating warm pairs per size
+and mode, release with Jitter and separate stores and sysroots. Times in
+ms to first report. Columns after p95 are candidate stage medians summed
+over the two targets per request. With ten samples p95 is the maximum.
+
+| Functions | Mode | M16 median | M17 median | M17 p95 | Load | Resolve | Positions | Typecheck | Core |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | aot | 30.59 | 29.88 | 77.66 | 0.10 | 0.08 | 0.02 | 0.34 | 1.03 |
+| 100 | jitter | 15.91 | 21.25 | 42.78 | 0.10 | 0.08 | 0.02 | 0.33 | 1.16 |
+| 1000 | aot | 34.52 | 31.82 | 52.64 | 0.27 | 0.09 | 0.02 | 0.39 | 1.12 |
+| 1000 | jitter | 17.74 | 19.67 | 37.09 | 0.28 | 0.10 | 0.02 | 0.48 | 1.25 |
+| 10000 | aot | 40.78 | 37.40 | 50.75 | 1.94 | 0.16 | 0.02 | 0.41 | 1.08 |
+| 10000 | jitter | 21.57 | 19.43 | 42.77 | 1.90 | 0.16 | 0.02 | 0.47 | 1.00 |
+
+At 10,000 functions the candidate won 9 of 10 AOT pairs and all 10
+Jitter pairs. The initial Jitter medians at 100 and 1,000 functions
+were slower. Repeating 100 functions with 30 pairs gave 21.08 → 19.81 ms
+for Jitter and 34.84 → 34.68 ms for AOT. Small-size results are noisy.
+
+For Jitter the signature position stage previously took 0.03, 0.11
+and 0.52 ms. It now takes about 0.02 ms at each size. Both targets
+passed the method work budgets across all three sizes. At 10,000
+functions the first warm edit translated one function header per target
+and one or two names, keeping one replacement region and no packed copy.
+
+A separate ten-sample M17 run with `--ranges` at 100 and 10,000 functions
+gave Jitter medians of 18.11 and 21.65 ms. Module loading still grew from
+0.09 to 2.12 ms. Range input still constructs contiguous text. Source
+copies, byte comparisons, selection, comments, data declarations and
+default sites can still depend on file size. Module discovery can depend
+on package size. The region index depends on distinct edited declarations.
+
+The small pre-generated Core control recorded 98.55 → 90.75 ms with
+one worker and 98.48 → 75.72 ms with the default worker count. This
+control bypasses the changed frontend. Disk space limited it to small.

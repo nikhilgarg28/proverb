@@ -1,7 +1,7 @@
 //! Keep the original token boundaries around a replacement. A complete,
 //! clean function ending at the same closing brace leaves the lexer and
 //! parser in the same state at the start of the unchanged suffix.
-use crate::{Kind, Parsed, Tree, parse_module};
+use crate::{Kind, Parsed, parse_module};
 
 /// Try a single function or impl method edit. The caller pairs a raw module
 /// parse with its exact source. Selection and expansion must run afterwards.
@@ -28,7 +28,7 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
     }
     let delta =
         i64::from(u32::try_from(after.len()).ok()?) - i64::from(u32::try_from(before.len()).ok()?);
-    let (item, parents) = old.tree.function_at(first as u32)?;
+    let (item, _) = old.tree.function_at(first as u32)?;
     let span = item.span();
     let body_node = item.child(Kind::Block)?;
     let body = body_node.span();
@@ -98,33 +98,14 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
             });
         }
     }
-    let len = old
-        .tree
-        .len()
-        .checked_sub((stop - start) as usize)?
-        .checked_add(new.tree.len() - 1)?;
-    let mut elems = Vec::with_capacity(len);
-    elems.extend_from_slice(&old.tree.flat()[..start as usize]);
-    elems[0].end = shift(elems[0].end)?;
-    elems[0].next = u32::try_from(len).ok()?;
-    elems.extend_from_slice(&new.tree.elems[1..]);
-    for e in &mut elems[start as usize..] {
+    let next = start.checked_add(u32::try_from(new.tree.len() - 1).ok()?)?;
+    let mut elems = new.tree.elems[1..].to_vec();
+    for e in &mut elems {
         e.next += start - 1;
         e.start += span.start;
         e.end += span.start;
     }
-    let next = elems.len() as u32;
-    for i in parents.into_iter().flatten() {
-        let e = &mut elems[i as usize];
-        e.next = next + (e.next - stop);
-        e.end = shift(e.end)?;
-    }
-    for mut e in old.tree.flat()[stop as usize..].iter().copied() {
-        e.next = next + (e.next - stop);
-        e.start = shift(e.start)?;
-        e.end = shift(e.end)?;
-        elems.push(e);
-    }
+    let mut tree = old.tree.replace(item, elems, None)?;
     let mut comments = Vec::new();
     comments.extend(
         old.comments
@@ -142,12 +123,6 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
         c.end = shift(c.end)?;
         comments.push(c);
     }
-    let mut tree = Tree {
-        slots: None,
-        body_parent: None,
-        offsets: None,
-        elems: elems.into(),
-    };
     let fresh = replacement.child(Kind::Block)?;
     // Selection, ordinal assignment and import discovery cannot be skipped
     // for an edit that introduces or removes a declaration or attribute.
@@ -176,6 +151,72 @@ pub fn reparse_module_at(before: &str, old: &Parsed, after: &str, first: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alternating_regions_share_the_base_and_only_replace_the_edited_function() {
+        let mut text =
+            String::from("struct S {} impl S { fn a() -> u32 { 1u32 } fn b() -> u32 { 2u32 } }\n");
+        for i in 0..256 {
+            text.push_str(&format!("fn f{i}() -> u32 {{ 3u32 }}\n"));
+        }
+        let base = parse_module(&text);
+        let mut previous = base.clone();
+        let mut addressed = base.tree.clone();
+        addressed.address_functions();
+        let addresses = |tree: &crate::Tree| {
+            tree.all()
+                .filter(|n| n.kind() == Kind::FnItem)
+                .map(|n| n.index())
+                .collect::<Vec<_>>()
+        };
+        let expected = addresses(&addressed);
+        for (i, head) in [
+            "fn a(", "fn f255(", "fn b(", "fn a(", "fn f127(", "fn f255(", "fn b(", "fn a(",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let start = text.find(head).unwrap();
+            let left = start + text[start..].find("{ ").unwrap() + 2;
+            let right = left + text[left..].find(" }").unwrap();
+            let mut after = text.clone();
+            after.replace_range(
+                left..right,
+                if i < 3 {
+                    "let n = 42u32; n"
+                } else if i == 4 || i == 7 {
+                    "12345u32"
+                } else {
+                    "8u32"
+                },
+            );
+            let parsed = reparse_module_at(&text, &previous, &after, left).unwrap();
+            assert!(std::sync::Arc::ptr_eq(&base.tree.elems, &parsed.tree.elems));
+            let mut tree = parsed.tree.clone();
+            tree.address_functions();
+            assert!(std::sync::Arc::ptr_eq(
+                addressed.slots.as_ref().unwrap(),
+                tree.slots.as_ref().unwrap()
+            ));
+            assert_eq!(addresses(&tree), expected);
+            let fresh = parse_module(&after);
+            assert_eq!(tree.len(), fresh.tree.len());
+            for (j, (n, dense)) in tree.all().zip(fresh.tree.all()).enumerate() {
+                assert_eq!(n.kind(), dense.kind());
+                assert_eq!(n.span(), dense.span());
+                assert_eq!(tree.address(j as u32), n.index());
+                assert_eq!(tree.node(n.index()).span(), dense.span());
+                assert!(
+                    n.children()
+                        .map(|c| (c.kind(), c.span()))
+                        .eq(dense.children().map(|c| (c.kind(), c.span())))
+                );
+            }
+            assert_eq!(tree.region_work(), ([1, 2, 3, 3, 4, 4, 4, 4][i], false));
+            assert_eq!(parsed.encode_clean(), fresh.encode_clean());
+            previous = parsed;
+            text = after;
+        }
+    }
     #[test]
     fn method_splices_preserve_sibling_addresses_and_project_ancestors() {
         let text = "#[derive(Copy)] struct A { x: u32 } impl A { fn f(&self) -> u32 { self.x } fn g(&self) -> u32 { self.f() } } enum B { C } fn h() {}";
