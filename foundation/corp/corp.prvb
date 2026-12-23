@@ -660,6 +660,13 @@ pub struct Fresh<a: Loc, n: Nat, al: Nat, from: AllocId> {
     _seal: (),
 }
 
+// Its type says all there is to know of it, so `needs` may name one.
+impl<at: Loc, n: Nat, al: Nat, from: AllocId> Fungible for Fresh<at, n, al, from> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
 // Gives a fresh block to `K`. In `K`'s view it is a birth, so by `born_ok`
 // its books hold with the stake it states for one, whatever else is out.
 #[attr(Erase)]
