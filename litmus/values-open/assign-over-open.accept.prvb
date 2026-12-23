@@ -1,0 +1,56 @@
+//~ question: Can a new value be assigned over a local, a field or a `&mut` parameter while a field of it is moved out?
+//~ spec: mach.assign, values.open.owned
+
+struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Name { len: u32 }
+struct Doc { name: Name, seal: Seal, pages: u32 }
+struct Desk { doc: Doc, lamp: u32 }
+
+fn doc(k: u32) -> Doc { Doc { name: Name { len: k }, seal: Seal { n: k }, pages: k } }
+fn titled(name: Name) -> Doc { Doc { name: name, seal: Seal { n: 0 }, pages: 9 } }
+
+fn local() -> u32 {
+    let mut d = doc(1);
+    let old = d.name;
+    d = doc(2);                                              // the old `seal` is dropped after this write
+    old.len ^ d.pages
+}
+fn field() -> u32 {
+    let mut k = Desk { doc: doc(1), lamp: 0 };
+    let old = k.doc.name;
+    k.doc = doc(4);
+    old.len ^ k.doc.pages
+}
+fn replace_doc(d: &mut Doc) -> u32 {
+    let old = d.name;
+    d = doc(8);
+    old.len
+}
+fn parameter() -> u32 {
+    let mut d = doc(1);
+    let old = replace_doc(&mut d);
+    old ^ d.pages
+}
+fn from_itself() -> u32 {
+    let mut d = doc(5);
+    d = titled(d.name);                                      // the new value is made from a part of the old one
+    d.name.len ^ d.pages
+}
+fn in_a_loop() -> u32 {
+    let mut d = doc(0);
+    let mut i = 0u32;
+    while i < 3 {
+        let _old = d.name;
+        i = i + 1;
+        d = doc(i);
+    }
+    d.pages
+}
+//~ run: local() => 3
+//~ run: field() => 5
+//~ run: parameter() => 9
+//~ run: from_itself() => 12
+//~ run: in_a_loop() => 3

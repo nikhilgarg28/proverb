@@ -1,15 +1,16 @@
-//! Narrow LLVM 19 C API boundary. Each invocation owns its context, module and
+//! Narrow LLVM C API boundary, for LLVM 23 and 19. Each invocation owns its context, module and
 //! target machine; only immutable function pointers and target registration are
 //! shared. No LLVM objects escape this module.
+use crate::TargetCpu;
 use libloading::Library;
 use proverb_codegen::Result;
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, CString, c_char, c_void},
     sync::OnceLock,
     time::Instant,
 };
 type Ptr = *mut c_void;
-// Values from LLVM 19's llvm-c/{Analysis,TargetMachine}.h.
+// Values from llvm-c/{Analysis,TargetMachine}.h, the same in LLVM 23 and 19.
 const RETURN_STATUS: i32 = 2;
 const PIC: i32 = 2;
 const DEFAULT_CODE_MODEL: i32 = 0;
@@ -20,7 +21,7 @@ macro_rules! api {
         struct Api { _library: Library, $($name: unsafe extern "C" fn($($arg),*) -> $ret,)+ }
         impl Api {
             unsafe fn load(library: Library) -> Result<Self> {
-                // SAFETY: signatures are from LLVM 19's llvm-c headers. The
+                // SAFETY: signatures are from the llvm-c headers of LLVM 23 and 19. The
                 // library remains loaded for the lifetime of every pointer.
                 unsafe { Ok(Self { $($name: *library.get(concat!(stringify!($name), "\0").as_bytes()).map_err(|e| e.to_string())?,)+ _library: library }) }
             }
@@ -41,6 +42,8 @@ api! {
     LLVMDisposeMessage(*mut c_char) -> ();
     LLVMVerifyModule(Ptr, i32, *mut *mut c_char) -> i32;
     LLVMGetTargetFromTriple(*const c_char, *mut Ptr, *mut *mut c_char) -> i32;
+    LLVMGetHostCPUName() -> *mut c_char;
+    LLVMGetHostCPUFeatures() -> *mut c_char;
     LLVMCreateTargetMachine(Ptr, *const c_char, *const c_char, *const c_char, i32, i32, i32) -> Ptr;
     LLVMDisposeTargetMachine(Ptr) -> ();
     LLVMCreateTargetDataLayout(Ptr) -> Ptr;
@@ -59,21 +62,58 @@ api! {
     LLVMDisposeMemoryBuffer(Ptr) -> ();
     LLVMPrintModuleToString(Ptr) -> *mut c_char;
 }
+/// The library the user names, or the newest supported one that is installed.
+fn library() -> Result<Library> {
+    let paths = match std::env::var_os("PROVERB_LLVM_LIBRARY") {
+        Some(path) => vec![path],
+        None => vec!["libLLVM-23.so".into(), "libLLVM-19.so".into()],
+    };
+    let mut errors = vec![];
+    for path in paths {
+        // SAFETY: LLVM's own initializers are the only code this runs.
+        match unsafe { Library::new(&path) } {
+            Ok(library) => return Ok(library),
+            Err(e) => errors.push(format!("{path:?}: {e}")),
+        }
+    }
+    Err(format!(
+        "cannot load LLVM 23 or 19 ({}); install libLLVM 23 or 19, or set PROVERB_LLVM_LIBRARY to its shared library",
+        errors.join("; ")
+    ))
+}
+impl Api {
+    fn version(&self) -> [u32; 3] {
+        let [mut major, mut minor, mut patch] = [0; 3];
+        // SAFETY: LLVM writes one integer through each pointer.
+        unsafe { (self.LLVMGetVersion)(&mut major, &mut minor, &mut patch) };
+        [major, minor, patch]
+    }
+}
+/// The major version of the LLVM that this process generates code with.
+pub fn llvm_major() -> Result<u32> {
+    Ok(api()?.version()[0])
+}
 fn api() -> Result<&'static Api> {
     static API: OnceLock<Result<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        let path = std::env::var_os("PROVERB_LLVM_LIBRARY").unwrap_or_else(|| "libLLVM-19.so".into());
         // SAFETY: explicit toolchain dependency, never selected from source input.
-        let a = unsafe { Api::load(Library::new(&path).map_err(|e| format!("cannot load LLVM 19 ({path:?}): {e}; install libLLVM 19 or set PROVERB_LLVM_LIBRARY to its shared library"))?)? };
+        let a = unsafe { Api::load(library()?)? };
         unsafe {
-            let (mut major, mut minor, mut patch) = (0, 0, 0);
-            (a.LLVMGetVersion)(&mut major, &mut minor, &mut patch);
-            if major != 19 { return Err(format!("LLVM 19 is required; loaded {major}.{minor}.{patch}")); }
-            (a.LLVMInitializeX86TargetInfo)(); (a.LLVMInitializeX86Target)();
-            (a.LLVMInitializeX86TargetMC)(); (a.LLVMInitializeX86AsmPrinter)();
+            let [major, minor, patch] = a.version();
+            if !matches!(major, 19 | 23) {
+                return Err(format!(
+                    "LLVM 23 or 19 is required; loaded {major}.{minor}.{patch}"
+                ));
+            }
+            (a.LLVMInitializeX86TargetInfo)();
+            (a.LLVMInitializeX86Target)();
+            (a.LLVMInitializeX86TargetMC)();
+            (a.LLVMInitializeX86AsmPrinter)();
         }
         Ok(a)
-    }).as_ref().map_err(Clone::clone)
+    })
+    .as_ref()
+    .map_err(Clone::clone)
 }
 unsafe fn message(a: &Api, p: *mut c_char) -> String {
     if p.is_null() {
@@ -92,7 +132,7 @@ pub(crate) struct Compiled {
     pub optimize_ms: f64,
     pub object_ms: f64,
 }
-pub(crate) fn compile(ir: &str, optimize: bool, retain: bool) -> Result<Compiled> {
+pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) -> Result<Compiled> {
     let started = Instant::now();
     let a = api()?;
     // SAFETY: buffers/strings remain alive for calls; LLVM consumes the parse
@@ -128,11 +168,22 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool) -> Result<Compiled
             if (a.LLVMGetTargetFromTriple)(triple.as_ptr(), &mut target, &mut error) != 0 {
                 return Err(message(a, error));
             }
+            // A hypervisor can hide features that the named host CPU has, so
+            // LLVM reports the two separately.
+            let (cpu, features) = match cpu {
+                TargetCpu::Native => (
+                    message(a, (a.LLVMGetHostCPUName)()),
+                    message(a, (a.LLVMGetHostCPUFeatures)()),
+                ),
+                named => (named.name().into(), String::new()),
+            };
+            let cpu = CString::new(cpu).map_err(|e| e.to_string())?;
+            let features = CString::new(features).map_err(|e| e.to_string())?;
             machine = (a.LLVMCreateTargetMachine)(
                 target,
                 triple.as_ptr(),
-                c"x86-64".as_ptr(),
-                c"".as_ptr(),
+                cpu.as_ptr(),
+                features.as_ptr(),
                 if optimize { 3 } else { 0 },
                 PIC,
                 DEFAULT_CODE_MODEL,
@@ -219,14 +270,19 @@ mod tests {
     #[test]
     fn llvm_rejects_malformed_ir_without_aborting_the_compiler() {
         for optimize in [false, true] {
-            let error = super::compile("define i32 @bad() { ret void }", optimize, false)
-                .err()
-                .unwrap();
+            let error = super::compile(
+                "define i32 @bad() { ret void }",
+                optimize,
+                false,
+                Default::default(),
+            )
+            .err()
+            .unwrap();
             assert!(
                 error.starts_with("compiler bug: LLVM parse failed:"),
                 "{error}"
             );
-            let error = super::compile("define i32 @bad(i1 %c) { entry: br i1 %c, label %a, label %b a: %x = add i32 1, 2 br label %b b: ret i32 %x }", optimize, false).err().unwrap();
+            let error = super::compile("define i32 @bad(i1 %c) { entry: br i1 %c, label %a, label %b a: %x = add i32 1, 2 br label %b b: ret i32 %x }", optimize, false, Default::default()).err().unwrap();
             assert!(
                 error.starts_with("compiler bug: LLVM verification failed:"),
                 "{error}"
@@ -235,6 +291,7 @@ mod tests {
                 "target triple = \"x86_64-unknown-linux-gnu\"\ndefine i32 @good() { ret i32 42 }",
                 optimize,
                 true,
+                Default::default(),
             )
             .unwrap();
             assert!(good.object.starts_with(b"\x7fELF"));

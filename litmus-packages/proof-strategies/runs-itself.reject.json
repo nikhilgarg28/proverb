@@ -1,0 +1,17 @@
+{
+  "question": "Is a strategy that is run while it is checked itself an error?",
+  "spec": [
+    "logic.strategy.names",
+    "logic.strategy.run"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn again(g: Goal) -> Option<Proof> {\n    let two: @(1 <= 2) = prove!(_) by again;\n    g.check()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`again` depends on itself"
+  }
+}

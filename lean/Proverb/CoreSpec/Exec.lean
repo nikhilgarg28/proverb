@@ -57,6 +57,8 @@ structure Oracle (Tm LT : Type) where
   destructible : CTy Tm LT → Option String → Bool
   /-- Declared `!Discard` (`Decls.linear`). -/
   linear : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.dropImpl`. -/
+  dropImpl : CTy Tm LT → Bool := fun _ => false
   complete : CTy Tm LT → Bool
   erasable : CTy Tm LT → Bool
   /-- `Decls.sealedFrom`. -/
@@ -1353,7 +1355,7 @@ def discardable (T : CTy Tm LT) (c : Content Tm LT) : Bool :=
   | .anyOpen .val _ _ .moved => true
   | .anyOpen .. => false
   | .opened fs ob =>
-    O.plain T || (!ob && fs.attach.all fun e =>
+    O.plain T || (!ob && !O.dropImpl T && fs.attach.all fun e =>
       have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
         have h := List.sizeOf_lt_of_mem e.2
         have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
