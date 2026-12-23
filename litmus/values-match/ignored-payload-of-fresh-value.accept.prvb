@@ -1,0 +1,69 @@
+//~ question: Can an arm ignore the payload of a value that no variable holds, by `_`, `..` or a pattern that names nothing?
+//~ spec: values.match.move
+
+struct Code { n: u32 }
+struct Guard { n: u32 }
+impl Drop for Guard { fn drop(&mut self) {} }
+
+enum Shape { Dot, Line(u32, u32), Box((u32, u32), Code) }
+
+fn check(k: u32) -> Result<(), u32> { if k == 0 { Ok(()) } else { Err(k) } }
+fn read(k: u32) -> Result<u32, u32> { if k == 0 { Ok(10) } else { Err(k) } }
+fn both(k: u32) -> Result<(), ()> { if k == 0 { Ok(()) } else { Err(()) } }
+fn held(k: u32) -> Result<Guard, u32> { if k == 0 { Ok(Guard { n: 1 }) } else { Err(k) } }
+fn shape(k: u32) -> Shape {
+    match k {
+        0 => Shape::Dot,
+        1 => Shape::Line(3, 4),
+        _ => Shape::Box((k, 6), Code { n: 7 }),
+    }
+}
+
+fn wild(k: u32) -> u32 { match read(k) { Ok(_) => 20, Err(e) => e } }
+fn unit(k: u32) -> u32 { match check(k) { Ok(()) => 20, Err(e) => e } }
+fn units(k: u32) -> u32 { match both(k) { Ok(()) => 1, Err(()) => 2 } }
+fn in_if(k: u32) -> u32 { if let Ok(()) = check(k) { 1 } else { 2 } }
+fn in_let(k: u32) -> u32 {
+    let Ok(()) = check(k) else { return 2; };
+    1
+}
+fn dropped(k: u32) -> u32 { match held(k) { Ok(_) => 20, Err(e) => e } }
+fn parts(k: u32) -> u32 {
+    match shape(k) {
+        Shape::Dot => 1,
+        Shape::Line(_, y) => y,
+        Shape::Box((2, _), Code { .. }) => 5,
+        Shape::Box((x, _), Code { n: 7 }) => x,
+        Shape::Box(..) => 6,
+    }
+}
+fn none_named(k: u32) -> u32 {
+    match shape(k) {
+        Shape::Dot => 1,
+        Shape::Line(..) => 2,
+        Shape::Box((2, _), Code { .. }) => 3,
+        Shape::Box((_, 6), Code { n: 7 }) => 4,
+        Shape::Box(..) => 5,
+    }
+}
+
+//~ run: wild(0) => 20
+//~ run: wild(3) => 3
+//~ run: unit(0) => 20
+//~ run: unit(3) => 3
+//~ run: units(0) => 1
+//~ run: units(3) => 2
+//~ run: in_if(0) => 1
+//~ run: in_if(3) => 2
+//~ run: in_let(0) => 1
+//~ run: in_let(3) => 2
+//~ run: dropped(0) => 20
+//~ run: dropped(3) => 3
+//~ run: parts(0) => 1
+//~ run: parts(1) => 4
+//~ run: parts(2) => 5
+//~ run: parts(9) => 9
+//~ run: none_named(0) => 1
+//~ run: none_named(1) => 2
+//~ run: none_named(2) => 3
+//~ run: none_named(9) => 4

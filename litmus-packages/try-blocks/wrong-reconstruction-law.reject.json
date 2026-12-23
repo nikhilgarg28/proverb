@@ -6,14 +6,12 @@
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn f(input: Attempt<u32>) -> Attempt<bool> { try { input? > 0u32 } }\n",
-    "app/attempt.prvb": "use std::ops::{Try, Branch};\nuse std::logical::ModelOf;\npub(mod) enum Attempt<T: ?Discard> { Done(T), Cancelled, Failed(u32) }\npub(mod) enum Stop { Cancelled, Failed(u32) }\nimpl<T: ?Discard> Try for Attempt<T> {\n    type Output = T;\n    type Residual = Stop;\n    logic fn view(s: ModelOf<Self>) -> ModelOf<Branch<T, Stop>> {\n        match s {\n            Attempt::Done(x) => Branch::Continue(x),\n            Attempt::Cancelled => Branch::Break(Stop::Cancelled),\n            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),\n        }\n    }\n    fn branch(self) -> Branch<T, Stop> {\n        match self {\n            Attempt::Done(x) => Branch::Continue(x),\n            Attempt::Cancelled => Branch::Break(Stop::Cancelled),\n            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),\n        }\n    }\n    fn from_output(x: T) -> Self { Attempt::Done(x) }\n    fn from_residual(r: Stop) -> Self {\n        match r {\n            Stop::Cancelled => Attempt::Failed(0u32),\n            Stop::Failed(e) => Attempt::Failed(e),\n        }\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod attempt;\n\nuse crate::attempt::Attempt;\n\nfn f(input: Attempt<u32>) -> Attempt<bool> {\n    try { input? > 0u32 }\n}\n",
+    "app/attempt.prvb": "use std::logical::ModelOf;\nuse std::ops::{Branch, Try};\n\npub enum Attempt<T: ?Discard> {\n    Done(T),\n    Cancelled,\n    Failed(u32),\n}\n\npub enum Stop {\n    Cancelled,\n    Failed(u32),\n}\n\nimpl<T: ?Discard> Try for Attempt<T> {\n    type Output = T;\n    type Residual = Stop;\n\n    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<T, Stop>>) -> Prop {\n        match b {\n            Branch::Continue(x) => s === Attempt::Done(x),\n            Branch::Break(stop) => match stop {\n                Stop::Cancelled => s === Attempt::Cancelled,\n                Stop::Failed(e) => s === Attempt::Failed(e),\n            },\n        }\n    }\n\n    logic fn made(b: ModelOf<Branch<T, Stop>>, r: ModelOf<Self>) -> Prop {\n        match b {\n            Branch::Continue(x) => r === Attempt::Done(x),\n            Branch::Break(stop) => match stop {\n                Stop::Cancelled => r === Attempt::Cancelled,\n                Stop::Failed(e) => r === Attempt::Failed(e),\n            },\n        }\n    }\n\n    fn branch(self) -> (b: Branch<T, Stop>) gives(@(unfold!(Self::took(self, b)))) {\n        match self {\n            Attempt::Done(x) => Branch::Continue(x),\n            Attempt::Cancelled => Branch::Break(Stop::Cancelled),\n            Attempt::Failed(e) => Branch::Break(Stop::Failed(e)),\n        }\n    }\n\n    fn from_output(x: T) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {\n        Attempt::Done(x)\n    }\n\n    fn from_residual(x: Stop) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {\n        match x {\n            Stop::Cancelled => Attempt::Failed(0u32),\n            Stop::Failed(e) => Attempt::Failed(e),\n        }\n    }\n}\n"
   },
   "error": {
     "path": "app/attempt.prvb",
-    "contains": "from_residual does not establish its Try view contract"
+    "contains": "no fact in scope proves what this needs"
   }
 }

@@ -4658,58 +4658,71 @@ std/range.prvb:
   1095:23 self: Range<isize>, held by `&mut`
   1096:12 h: @(..)
 std/option.prvb:
-  13:21 self: Option<T>, held by `&`
-  13:31 r: bool
-  30:21 self: Option<T>, held by `&`
-  30:31 r: bool
-  48:19 self: Option<T>
-  48:29 x: T
-  50:18 x: T
-  56:17 self: Option<T>, held by `&`
-  56:27 r: T
-  58:18 x: T, held by `&`
-  65:20 a: <Option<T> as Model>::M
-  65:29 b: <Option<T> as Model>::M
-  71:18 x: <T as Model>::M
-  73:22 y: <T as Model>::M
-  78:19 a: <Option<T> as Model>::M
-  78:28 b: <Option<T> as Model>::M
-  78:37 h: @(..)
-  87:25 g: @(..)
-  91:18 x: <T as Model>::M
-  94:25 g: @(..)
-  97:22 y: <T as Model>::M
-  100:25 f: @(..)
-  107:20 a: <Option<T> as Model>::M
-  107:29 b: <Option<T> as Model>::M
-  107:38 c: <Option<T> as Model>::M
-  107:47 h1: @(..)
-  107:62 h2: @(..)
-  117:29 g: @(..)
-  123:25 g: @(..)
-  127:18 x: <T as Model>::M
-  130:25 g: @(..)
-  133:22 y: <T as Model>::M
-  136:29 g: @(..)
-  139:26 z: <T as Model>::M
-  143:29 f1: @(..)
-  144:29 f2: @(..)
-  154:12 self: Option<T>, held by `&`
-  154:18 other: Option<T>, held by `&`
-  154:36 r: bool
-  160:18 a: T, held by `&`
-  162:22 b: T, held by `&`
-  169:19 a: <Option<T> as Model>::M
-  175:18 x: <T as Model>::M
-  186:21 self: Option<T>, held by `&`
-  186:27 other: Option<T>, held by `&`
-  192:18 a: T, held by `&`
-  194:22 b: T, held by `&`
-  201:13 self: Option<T>, held by `&`
-  201:19 other: Option<T>, held by `&`
-  201:37 r: Ordering
-  216:18 a: T, held by `&`
-  218:22 b: T, held by `&`
+  14:21 self: Option<T>, held by `&`
+  14:31 r: bool
+  31:21 self: Option<T>, held by `&`
+  31:31 r: bool
+  49:19 self: Option<T>
+  49:29 x: T
+  51:18 x: T
+  57:17 self: Option<T>, held by `&`
+  57:27 r: T
+  59:18 x: T, held by `&`
+  66:20 a: <Option<T> as Model>::M
+  66:29 b: <Option<T> as Model>::M
+  72:18 x: <T as Model>::M
+  74:22 y: <T as Model>::M
+  79:19 a: <Option<T> as Model>::M
+  79:28 b: <Option<T> as Model>::M
+  79:37 h: @(..)
+  88:25 g: @(..)
+  92:18 x: <T as Model>::M
+  95:25 g: @(..)
+  98:22 y: <T as Model>::M
+  101:25 f: @(..)
+  108:20 a: <Option<T> as Model>::M
+  108:29 b: <Option<T> as Model>::M
+  108:38 c: <Option<T> as Model>::M
+  108:47 h1: @(..)
+  108:62 h2: @(..)
+  118:29 g: @(..)
+  124:25 g: @(..)
+  128:18 x: <T as Model>::M
+  131:25 g: @(..)
+  134:22 y: <T as Model>::M
+  137:29 g: @(..)
+  140:26 z: <T as Model>::M
+  144:29 f1: @(..)
+  145:29 f2: @(..)
+  155:12 self: Option<T>, held by `&`
+  155:18 other: Option<T>, held by `&`
+  155:36 r: bool
+  161:18 a: T, held by `&`
+  163:22 b: T, held by `&`
+  170:19 a: <Option<T> as Model>::M
+  176:18 x: <T as Model>::M
+  187:21 self: Option<T>, held by `&`
+  187:27 other: Option<T>, held by `&`
+  193:18 a: T, held by `&`
+  195:22 b: T, held by `&`
+  202:13 self: Option<T>, held by `&`
+  202:19 other: Option<T>, held by `&`
+  202:37 r: Ordering
+  217:18 a: T, held by `&`
+  219:22 b: T, held by `&`
+  234:19 s: <Option<T> as Model>::M
+  234:37 b: <Branch<T, NoneResidual> as Model>::M
+  236:30 x: <T as Model>::M
+  241:19 b: <Branch<T, NoneResidual> as Model>::M
+  241:56 r: <Option<T> as Model>::M
+  243:30 x: <T as Model>::M
+  248:15 self: Option<T>
+  248:25 b: Branch<T, NoneResidual>
+  250:18 x: T
+  255:20 x: T
+  255:30 r: Option<T>
+  259:22 x: NoneResidual
+  259:43 r: Option<T>
 std/perm.prvb:
   40:19 a: Snap<()>
   40:34 b: Snap<()>
@@ -4791,6 +4804,22 @@ std/result.prvb:
   220:20 b: T, held by `&`
   223:17 a: E, held by `&`
   225:21 b: E, held by `&`
+  242:19 s: <Result<T, E> as Model>::M
+  242:37 b: <Branch<T, ResultResidual<E>> as Model>::M
+  244:30 x: <T as Model>::M
+  245:27 e: <ResultResidual<E> as Model>::M
+  249:19 b: <Branch<T, ResultResidual<E>> as Model>::M
+  249:61 r: <Result<T, E> as Model>::M
+  251:30 x: <T as Model>::M
+  252:27 e: <ResultResidual<E> as Model>::M
+  256:15 self: Result<T, E>
+  256:25 b: Branch<T, ResultResidual<E>>
+  258:16 x: T
+  259:17 e: E
+  263:20 x: T
+  263:30 r: Result<T, E>
+  267:22 x: ResultResidual<E>
+  267:48 r: Result<T, E>
 std/test.prvb:
   21:15 self: ()
   27:26 self: TestFailure
