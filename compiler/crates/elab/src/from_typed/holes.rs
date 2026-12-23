@@ -62,6 +62,49 @@ pub(super) fn written(goal: c::TmTree, id: u32) -> c::TmTree {
     }
 }
 
+/// Whether `t`, under `d` of its own binders, names a binder outside it.
+/// Reads the term in place and stops at the first one.
+pub(super) fn has_loose(t: &c::TmTree, d: u32) -> bool {
+    use c::TmTree as T;
+    let here = |t: &T| has_loose(t, d);
+    match t {
+        T::Bound { i } => *i >= d,
+        T::ShapeTy { s } => shape_has_loose(s, d),
+        T::App { f, a } => here(f) || here(a),
+        T::Lam { domain, body } | T::Pi { domain, body } => here(domain) || has_loose(body, d + 1),
+        T::LetE { ty, value, body } => here(ty) || here(value) || has_loose(body, d + 1),
+        T::Field { t, .. } | T::IsBool { t, .. } => here(t),
+        T::SetField { t, v, .. } => here(t) || here(v),
+        T::Record { s, values } | T::Variant { s, values, .. } => {
+            shape_has_loose(s, d) || values.iter().any(here)
+        }
+        T::Cases { s, t, r, arms, .. } => {
+            shape_has_loose(s, d) || here(t) || here(r) || arms.iter().any(here)
+        }
+        T::Model { t, r } => here(t) || here(r),
+        T::Var { .. }
+        | T::Const { .. }
+        | T::Nat { .. }
+        | T::Sort { .. }
+        | T::Unrepresented { .. }
+        | T::Hole { .. }
+        | T::Now { .. } => false,
+    }
+}
+
+/// [`has_loose`] of the types in a shape, at the depths [`map_shape`]
+/// gives them.
+fn shape_has_loose(s: &c::ShapeTree, d: u32) -> bool {
+    match s {
+        c::ShapeTree::Scalar { r#type: t } | c::ShapeTree::Proof { prop: t } => has_loose(t, d),
+        c::ShapeTree::Record { fields, .. } => fields
+            .iter()
+            .zip(d..)
+            .any(|((_, s), d)| shape_has_loose(s, d)),
+        c::ShapeTree::Enum { variants, .. } => variants.iter().any(|(_, s)| shape_has_loose(s, d)),
+    }
+}
+
 /// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
 /// by `f(i - d, d)`.
 pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree) -> c::TmTree {
