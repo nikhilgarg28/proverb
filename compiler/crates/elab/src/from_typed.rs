@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
+use proverb_core::proof_kernel::CheckedLogicEnv;
 use std::fmt;
 use std::mem;
 
@@ -2388,6 +2389,7 @@ pub fn elaborate_program_with_origins(
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     elaborate_program_over(st, env, decls, c::prelude(), 1.into(), None, None)
+        .map(|(p, origins, _)| (p, origins))
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -2413,7 +2415,7 @@ pub(crate) fn after_with_workers(
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
+    let (p, origins, _) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -2425,7 +2427,7 @@ pub(crate) fn elaborate_program_over(
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<Replay<'_>>,
-) -> R<(c::Program, Vec<FnOrigins>)> {
+) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
         ..Default::default()
@@ -2598,8 +2600,11 @@ pub(crate) fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     logical_cycles(st, &p, &pending, &sites)?;
+    let mut logic = None;
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, base, env, &sites)?;
+        logic = Some(fill_definitions(
+            st, &mut p, pending, sigs, base, env, &sites,
+        )?);
     }
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // Each published trait has one source, in the same order. Language
@@ -2626,7 +2631,7 @@ pub(crate) fn elaborate_program_over(
     fns.extend(prims);
     fns.append(p.fns.make_mut());
     p.fns = fns.into();
-    Ok((p, origins))
+    Ok((p, origins, logic))
 }
 
 /// The constants a kernel term names.
@@ -2681,7 +2686,7 @@ fn inductives_in_order(
 /// The logic fns whose bodies leave proofs to the search, as definitions
 /// (`elab.hole`): with every definition in dependency order, each found
 /// where its holes stand, read with a kernel that has admitted those
-/// before it. The checker admits the program again on its own.
+/// before it. That logic is returned, for the checker to start from.
 fn fill_definitions(
     st: &mut Store,
     p: &mut c::Program,
@@ -2690,7 +2695,7 @@ fn fill_definitions(
     base: &c::Program,
     env: &Env,
     sites: &BTreeMap<String, (u32, t::NodeId)>,
-) -> R<()> {
+) -> R<CheckedLogicEnv> {
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
     let mut search = c::Program {
@@ -2712,8 +2717,7 @@ fn fill_definitions(
     search.fns.clear();
     search.bodies.clear();
     // the base's definitions are checked (the prelude, or a library
-    // checked when it was built, whose proofs it does not keep), and the
-    // checker admits the program again on its own
+    // checked when it was built, whose proofs it does not keep)
     let mut k = c::kernel::Admission::new_after(st, &search, base);
     // Already elaborated definitions take priority over open proofs.
     // Each admission can publish more than one name (e.g. equations).
@@ -2879,6 +2883,7 @@ fn fill_definitions(
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
+    let logic = k.logic();
     let mut k = k.finish();
     for PendingSig { slot, file, holes } in sigs {
         let (_, sig) = &mut p.fns[slot];
@@ -2910,7 +2915,7 @@ fn fill_definitions(
             },
         })?;
     }
-    Ok(())
+    Ok(logic)
 }
 
 /// The natural exponent `W - 1` for a positive width `W = e + 1`.
