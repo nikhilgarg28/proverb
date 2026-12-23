@@ -8343,9 +8343,8 @@ fn equal_snapshots_give_equal_models() {
     // The chain takes 25 of the 32 facts `linear` reads. What the snapshots
     // say of the models would be eight more, so it is not among them until
     // `linear` has failed without.
-    let list = |n: usize, item: &dyn Fn(usize) -> String| {
-        (0..n).map(item).collect::<Vec<_>>().join(", ")
-    };
+    let list =
+        |n: usize, item: &dyn Fn(usize) -> String| (0..n).map(item).collect::<Vec<_>>().join(", ");
     let chain = format!(
         "fn f({}, {})\n    needs({}, {})\n{{\n    prove!(x0 < x25);\n}}\n",
         list(26, &|i| format!("x{i}: u32")),

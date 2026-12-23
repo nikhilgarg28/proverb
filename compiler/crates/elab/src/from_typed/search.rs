@@ -745,9 +745,9 @@ fn equation_of(t: &c::TmTree) -> Option<[&c::TmTree; 3]> {
 }
 
 /// The model of the snapshot `v` of type `ty`, where `ty` tells which
-/// function that is: at an integer, a `char`, a type parameter, a struct
-/// whose own model has no type parameter, and a slice or an array of these.
-/// The type of any other struct or enum does not name its model type.
+/// function that is: at an integer, a `char`, a type parameter, and a struct
+/// with its own model and no type parameter. The type of another struct or
+/// of an enum does not name its model type.
 fn model_at(k: &c::kernel::Kernel<'_>, ty: &c::TmTree, v: c::TmTree) -> Option<c::TmTree> {
     match ty {
         c::TmTree::Var { x } => Some(c::tree::app(c::tree::var(&c::kernel::model_fn_name(x)), v)),
