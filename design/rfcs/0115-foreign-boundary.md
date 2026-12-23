@@ -312,7 +312,10 @@ library.
 their owners, and copying one through `&` writes the count. So a function may change
 its own object behind `&` as long as no declared field and no borrowed result in use
 shows it, and several `Own`s may stand for one object (`foreign.frame.shared`). A
-contract then speaks only of what the other owners cannot change. For the same reason
+contract then speaks only of what the other owners cannot change. And `&mut` to such an
+object does not mean that nobody else has it: another `Own` may lead there. So no function
+relies on that, and none returns a `&mut` result into it. Two such results out of two
+copies of one handle would prove that a number is 1 when it is 9. For the same reason
 no backend may tell its C compiler that what `&list` points to stays the same, as the
 LLVM backend does for Proverb's own types today.
 
@@ -451,14 +454,15 @@ by name or through a pointer, it promises:
 4. **Rights.** The program may do what the borrowed roots allow.
 5. **Threads.** All this holds against other threads too. An object or a context whose
    type is [bound to its thread](#threads-foreignthread) is used and ended on the thread
-   where it was made. Two calls that borrow `&Globals` do not run at the same time. No
-   signal handler calls a function that takes an object or a context or borrows any
-   root: it might interrupt the allocator.
+   where it was made. One thread at a time has `Globals`. No signal handler calls a
+   Proverb function: it might interrupt the allocator, or a C function that the Proverb
+   function calls too.
 
 These are the only promises. They follow from the signature, so the source
 needs no further mark, and the generated header states them above each
 function. A signature of integers, floats, `bool`, which a C compiler makes 0 or
-1 itself, `extern struct`s of these and `Option<Ptr<T>>` asks for nothing.
+1 itself, `extern struct`s of these and `Option<Ptr<T>>` asks for nothing but the last
+of them.
 
 Promise 2 asks that a buffer for output be filled before the call, with zeros for
 example. Every language tried here hands out such buffers unfilled: Node's
@@ -491,15 +495,17 @@ functions overlapped. In Node with four workers, each with objects of its own, 1
 of 235,264 did.
 
 Two calls with different objects are safe unless something hidden joins the objects,
-such as a counter that both reach. In Proverb, only a `Share` can join two values that
+such as a counter that both reach. In Proverb, only a permission can join two values that
 way, and in foreign code only the author of the declaration knows. So the compiler works
 out for each type whether it can hold one:
 
 | Type | Any thread? |
 |---|---|
-| numbers, slices, `Box`, structs of these | yes |
-| what holds a `Share`, or a permission made of one | no, unless its author claims it |
-| `struct list;` in an import | no, unless its declaration claims it |
+| numbers, slices, structs of these | yes |
+| a permission, such as `Share` or a sealed struct, and what holds one | no, unless its author claims it |
+| `struct list;` in an import, and what holds or points to one | no, unless its declaration claims it |
+
+`Box` and `Vec` hold permissions, and `std` makes the claim for them.
 
 ```proverb
 import c "expat.h" {
@@ -521,7 +527,8 @@ functions borrow with `&mut`. The class is also a bound, for a library that
 runs a callback on its own threads: `fn pool_run<C: AnyThread>(ctx: &C, ..)`.
 
 A library whose functions share something unguarded, such as the buffer of
-`strtok`, says so with `&Globals`, which one call at a time may have.
+`strtok`, says so with `&Globals`, which one thread at a time may have. So that a caller
+can see who has it, an object or a context that holds `Globals` does not cross.
 
 Why this is enough for proofs that know one thread: a checked body touches only what it
 has a right to, and the rights of two calls that run at once have nothing in common, or
@@ -717,16 +724,16 @@ functions with variable arguments.
 | `foreign.own.cross` | `litmus-packages/foreign-boundary/box-may-be-null.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/proverb-object.accept.json`, `litmus-packages/foreign-boundary/box-after-it-was-given.reject.json` |
 | `foreign.result` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/result-with-error.accept.json`, `litmus-packages/foreign-boundary/option-as-parameter.reject.json`, `litmus-packages/foreign-boundary/option-behind-a-borrow.reject.json` |
 | `foreign.result.right` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/right-beside-a-result.accept.json`, `litmus-packages/foreign-boundary/right-from-an-export.reject.json` |
-| `foreign.callback` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
+| `foreign.callback` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/context-with-parameters.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/kept-context.accept.json`, `litmus-packages/foreign-boundary/typed-context.accept.json`, `litmus-packages/foreign-boundary/context-of-another-type.reject.json`, `litmus-packages/foreign-boundary/globals-in-a-context.reject.json`, `litmus-packages/foreign-boundary/import-with-a-bound.reject.json`, `litmus-packages/foreign-boundary/type-parameter-by-value.reject.json` |
 | `foreign.callback.generic` | `litmus-packages/foreign-boundary/closure-as-context.accept.json`, `litmus-packages/foreign-boundary/context-without-bytes.accept.json`, `litmus-packages/foreign-boundary/exported-generic.reject.json` |
 | `foreign.callback.type` | `litmus-packages/foreign-boundary/callback-in-a-variable.accept.json`, `litmus-packages/foreign-boundary/callback-left-out.accept.json`, `litmus-packages/foreign-boundary/callback-variable-of-another-type.reject.json` |
 | `foreign.callback.pointer` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/pointer-type-in-parentheses.accept.json`, `litmus-packages/foreign-boundary/callback-needs-more.reject.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json` |
 | `foreign.roots` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/roots-lent.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/lent-root-from-proverb.reject.json`, `litmus-packages/foreign-boundary/other-right-in-needs.reject.json`, `litmus-packages/foreign-boundary/root-by-exclusive-borrow.reject.json` |
 | `foreign.roots.import` | `litmus-packages/foreign-boundary/callback-with-a-permission.accept.json`, `litmus-packages/foreign-boundary/callback-with-a-root.accept.json`, `litmus-packages/foreign-boundary/import-that-calls-back.accept.json`, `litmus-packages/foreign-boundary/callback-permission-not-borrowed.reject.json`, `litmus-packages/foreign-boundary/callback-root-not-borrowed.reject.json` |
-| `foreign.thread` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/bound-context-on-other-threads.reject.json` |
+| `foreign.thread` | `litmus-packages/foreign-boundary/context-on-other-threads.accept.json`, `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/bound-context-on-other-threads.reject.json`, `litmus-packages/foreign-boundary/context-with-a-pointer-to-a-bound-object.reject.json`, `litmus-packages/foreign-boundary/context-with-a-sealed-permission.reject.json` |
 | `foreign.thread.claim` | `litmus-packages/foreign-boundary/object-for-any-thread.accept.json`, `litmus-packages/foreign-boundary/any-thread-without-trust.reject.json` |
 | `foreign.names` | `litmus-packages/foreign-boundary/names-in-c.accept.json`, `litmus-packages/foreign-boundary/names-collide.reject.json` |
-| `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json` |
+| `foreign.caller` | `litmus-packages/foreign-boundary/empty-slice.accept.json`, `litmus-packages/foreign-boundary/extern-tests-a-condition.accept.json`, `litmus-packages/foreign-boundary/mutable-borrowed-result.accept.json`, `litmus-packages/foreign-boundary/extern-asks-for-a-proof.reject.json`, `litmus-packages/foreign-boundary/globals-in-a-context.reject.json` |
 | `foreign.frame` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/state-as-an-object.accept.json` |
 | `foreign.frame.shared` | `litmus-packages/foreign-boundary/several-owners.accept.json` |
 | `foreign.frame.kept` | `litmus-packages/foreign-boundary/object-that-keeps-another.accept.json`, `litmus-packages/foreign-boundary/pointer-kept-until-a-change.accept.json`, `litmus-packages/foreign-boundary/callback-runs-its-loop.reject.json`, `litmus-packages/foreign-boundary/object-ended-while-kept.reject.json`, `litmus-packages/foreign-boundary/pointer-kept-over-a-change.reject.json` |
@@ -881,12 +888,21 @@ Three more reviews then read the RFC for C++, for Rust and for Lean, each with r
 libraries at hand. All three found that it was wrong about threads and about changes
 behind `&`, and that providers add things to trust. C++ also showed that a borrowed
 result could cover too much, and Rust that a callback needs the permissions agreed
-for it on 2026-12-10. The text and the examples answer these. REVIEW-OF-CHANGES
+for it on 2026-12-10. The text and the examples answer these. A sixth
+review read only what had changed and reported 15 findings, 6 of them serious: `&mut` to
+an object with a second owner, `&mut` results out of something lent with `&`, and four
+ways past the thread rule, through a pointer, a sealed permission, a context that holds
+`Globals`, and a `static mut` given back on another thread. Those are answered too, and
+the answers were checked by their author only.
 
 **What does not fit yet.** Each of these can be added without changing a rule here:
 
-- An exported function that keeps, in one object, a pointer to another. At least 18
-  classes of LevelDB hold pointers to what they do not own. The C++ RFC has to say how.
+- An exported function that keeps, in one object, a pointer to another, or that takes
+  foreign objects which are connected. At least 18 classes of LevelDB hold pointers to
+  what they do not own, so the C++ RFC has to say how. It is the most important item for
+  moving C++ code bit by bit.
+- A `&mut` result that comes out of a permission can be read and written, but not passed
+  to a function that needs the same permission, because the result holds it.
 - A foreign object that keeps a pointer into Proverb's memory, as Rust's
   `Regex::find_iter` does. It needs `Ref<k, T>` to cross. About 13% of the functions
   of the Rust crates that were read return a borrow, though not all of this kind.
