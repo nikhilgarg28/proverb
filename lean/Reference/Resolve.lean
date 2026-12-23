@@ -292,11 +292,18 @@ def package (w : World) (name : String) : Option Nat :=
   else if name == "foundation" && w.foundation.isSome then w.foundation
   else (List.range w.pkgs.size).find? (fun i => w.pkgs[i]!.name == name)
 
-/-- Whether a declaration can be seen from a file (`mod.vis`). -/
+/-- Whether the module `m` is below the module `above`. -/
+def below (w : World) (m above : Nat) : Bool :=
+  let a := w.modules[above]!
+  let b := w.modules[m]!
+  a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
+
+/-- Whether a declaration can be seen from a file (`mod.vis`). A private one
+is seen in the modules below its own too (`mod.vis.default`). -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
-  | .file => it.file == file
+  | .file => it.file == file || w.below fm it.module
   | .modl => it.module == fm
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
@@ -367,6 +374,22 @@ def packagePath (w : World) (fi : Nat) (words : List String) : Option Def := do
   let pi ← w.package first
   w.follow fi (.module w.roots[pi]!) words.tail
 
+/-- The module that directly holds `m`, where one does. -/
+def parentModule (w : World) (m : Nat) : Option Nat :=
+  (List.range w.modules.size).find? fun p => w.modules[p]!.children.any (·.2 == m)
+
+/-- What the leading words `self`, `super` and `crate` of a path in the
+module `m` name, and the words after them. -/
+def anchored (w : World) (m : Nat) : List String → Option (Nat × List String)
+  | "self" :: rest => some (m, rest)
+  | "crate" :: rest => some (w.roots[w.modules[m]!.pkg]!, rest)
+  | words@("super" :: _) => climb m words
+  | _ => none
+where
+  climb (m : Nat) : List String → Option (Nat × List String)
+    | "super" :: rest => do climb (← w.parentModule m) rest
+    | rest => some (m, rest)
+
 /-- The tokens of an import list: the grammar groups each entry in a
 `UseTree` of its own. -/
 def importEntries (f : SFile) (list : Nat) : Array Nat :=
@@ -387,9 +410,9 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
       if f.kind t == "As" then afterAs := true
       if ["Ident", "SelfLower"].contains (f.kind t) then
         if afterAs then alias := some (f.text t) else source := source ++ [f.text t]
-    let target := fun (path : List String) => match path with
-      | "self" :: rest => w.follow fi (.module wf.module) rest
-      | _ => w.packagePath fi path
+    let target := fun (path : List String) => match w.anchored wf.module path with
+      | some (m, rest) => w.follow fi (.module m) rest
+      | none => w.packagePath fi path
     if let some l := f.child tree "ImportList" then
       let es := importEntries f l
       let mut i := 0
@@ -703,6 +726,11 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   let c ← read
   let here := c.w.files[c.fi]!.module
   if let some d ← inModule here name ty then return some d
+  -- a child module is a declaration of the module, in the namespace of types
+  -- alone: a function of the same name does not hide it (`mod.names.module`)
+  if ty then
+    if let some (_, m) := c.w.modules[here]!.children.find? (·.1 == name) then
+      return some (.module m)
   if !quiet then
     if let some i ← hidden here name ty then
       report "P0102" tok
@@ -1218,7 +1246,7 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   if let some t := note then
     let hasBody := f.has n "Block"
     let invalid := match origin with
-      | .source => if hasBody then standard || c.inHeader else !standard
+      | .source => if hasBody then c.inHeader else !standard
       | .header => hasBody || f.has n "Logic"
       | .localHeader => hasBody || f.has n "Logic" || !standard
     if invalid ||
@@ -1762,8 +1790,11 @@ def imports : M Unit := do
     if segs.isEmpty then continue
     let mut mod := c.w.files[c.fi]!.module
     if f.kind segs[0]! != "SelfLower" then
-      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-      mod := c.w.roots[pkg]!
+      match c.w.anchored mod [f.text segs[0]!] with
+      | some (m, _) => mod := m
+      | none =>
+        let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+        mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1773,6 +1804,12 @@ def imports : M Unit := do
     for k in [1:count] do
       let t := segs[k]!
       if !ok then continue
+      -- only `super` repeats: `super::super::name`
+      if f.text t == "super" && f.text segs[k-1]! == "super" then
+        match c.w.parentModule mod with
+        | some m => mod := m; use t (.module m)
+        | none => report "P0103" t; ok := false
+        continue
       match c.w.modules[mod]!.children.find? (·.1 == f.text t) with
       | some (_, m) => mod := m; use t (.module m)
       | none => report "P0103" t; ok := false

@@ -78,6 +78,7 @@ fn unstable_sorts_agree_with_the_stable_sort() -> TestResult {
     let mut n = 0usize;
     let mut ok = true;
     while n <= 100 {
+        let next = n + 1;
         let mut want = start;
         sort(&mut want[..n]);
         let mut natural = start;
@@ -93,7 +94,7 @@ fn unstable_sorts_agree_with_the_stable_sort() -> TestResult {
         ok = ok && same_prefix(&natural[..], &want[..], 100)
             && same_prefix(&down[..], &want[..], 100)
             && same_prefix(&mixed[..], &want[..], 100);
-        n += 1;
+        n = next;
     }
     expect(ok)
 }

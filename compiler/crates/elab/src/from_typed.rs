@@ -1802,6 +1802,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            ranges: body.ranges,
                             returned: body.returned,
                         },
                         prims,
@@ -4985,6 +4986,9 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    /// The ranges whose bounds are stated as facts, each fact's statement
+    /// having the range as its node.
+    pub ranges: Vec<t::NodeId>,
     /// The holes of written proofs a return compares with the declared
     /// result along the rewrites in force (`logic.rewrite.compare`).
     pub returned: BTreeSet<u32>,
@@ -5915,6 +5919,8 @@ struct Body<'a> {
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
     bounds: BTreeMap<u32, t::NodeId>,
+    /// The ranges whose bounds are facts of the block.
+    ranges: Vec<t::NodeId>,
     /// The written-proof holes a return compares with the result.
     returned: BTreeSet<u32>,
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
@@ -5968,6 +5974,8 @@ struct Body<'a> {
     /// How many places it yields, where its result is a tuple of them
     /// (`fn.accessor.one`); 0 otherwise.
     places: usize,
+    /// Whether each place it yields is exclusive.
+    yields: Vec<bool>,
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
@@ -5986,6 +5994,8 @@ struct Body<'a> {
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
     alias_holds: Vec<(usize, String)>,
+    /// The locals and holds each hold's own places are parts of.
+    held_from: BTreeMap<String, Vec<String>>,
     /// Held names with a pinned capability. Every path that releases one
     /// must call its exit first, including early returns and loop jumps.
     exits: BTreeMap<String, ScopeExit>,
@@ -6125,6 +6135,16 @@ fn root(p: &c::Place) -> Option<&str> {
         | c::Place::Payload { p, .. }
         | c::Place::AnyPayload { p } => root(p),
     }
+}
+
+/// The roots of the places a call's argument lends.
+fn lent_roots(a: &c::Arg) -> Vec<String> {
+    let ps = match a {
+        c::Arg::Val { .. } => &[],
+        c::Arg::Shr { p } | c::Arg::Mut { p } => std::slice::from_ref(p),
+        c::Arg::Shrs { ps } | c::Arg::Muts { ps } | c::Arg::Group { ps, .. } => &ps[..],
+    };
+    ps.iter().filter_map(root).map(str::to_string).collect()
 }
 
 impl<'a> Body<'a> {
@@ -6424,6 +6444,7 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             bounds: BTreeMap::new(),
+            ranges: vec![],
             returned: BTreeSet::new(),
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
@@ -6439,8 +6460,14 @@ impl<'a> Body<'a> {
                 _ => 0,
             },
             places: f.ret_places.len(),
+            yields: if f.ret_places.is_empty() {
+                vec![f.ret_mode == t::Mode::Mut]
+            } else {
+                f.ret_places.iter().map(|m| *m == t::Mode::Mut).collect()
+            },
             holds: vec![],
             alias_holds: vec![],
+            held_from: BTreeMap::new(),
             release_counts: BTreeMap::new(),
             hold_entries: BTreeMap::new(),
             exclusive: BTreeMap::new(),
@@ -6704,6 +6731,8 @@ impl<'a> Body<'a> {
     /// owned local in scope (`core.check.accessor-def`).
     /// The accessor calls the places are reached through stay held: each
     /// hold passes to the caller with the places (`core.check.accessor.pass`).
+    /// Every other alias in scope ends here, before the drops and `gives`,
+    /// as at any exit from its block (`elab.hold`).
     fn yield_places(&mut self, ps: Vec<c::Place>) -> R<()> {
         if self.ended() {
             return Ok(());
@@ -6714,11 +6743,41 @@ impl<'a> Body<'a> {
         {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
+        let ps = self.end_other_aliases(ps);
         let entries = self.giving.take().unwrap_or_default();
         let gives = self.return_entries(entries)?;
         self.drop_all()?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
+    }
+
+    /// Release the aliases in scope that the yielded places `ps` are not
+    /// reached through. The result is named while they last, so that it is
+    /// a use of its places like any other (`values.alias.exclusive`): each
+    /// of `ps` becomes a hold of its own first, which the result yields.
+    fn end_other_aliases(&mut self, ps: Vec<c::Place>) -> Vec<c::Place> {
+        let mut through = BTreeSet::new();
+        let mut from: Vec<String> = ps.iter().filter_map(root).map(str::to_string).collect();
+        while let Some(x) = from.pop() {
+            if let Some(more) = self.held_from.get(&x)
+                && through.insert(x)
+            {
+                from.extend(more.iter().cloned());
+            }
+        }
+        if self.alias_holds.iter().all(|(_, h)| through.contains(h)) {
+            return ps;
+        }
+        let modes = self.yields.clone();
+        let ps = ps
+            .into_iter()
+            .zip(modes)
+            .map(|(p, exclusive)| c::Place::Loc {
+                x: self.hold_place(p, exclusive),
+            })
+            .collect();
+        self.release_holds(|_, h| !through.contains(h));
+        ps
     }
 
     /// Whether the place `e` names is reached through an accessor call.
@@ -6786,6 +6845,8 @@ impl<'a> Body<'a> {
             _ => None,
         });
         self.exclusive.insert(x.clone(), kept.collect());
+        self.held_from
+            .insert(x.clone(), args.iter().flat_map(lent_roots).collect());
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -8279,13 +8340,19 @@ impl<'a> Body<'a> {
     }
 
     fn release_aliases(&mut self, level: usize) {
+        self.release_holds(|l, _| l >= level);
+    }
+
+    /// Release, innermost first, the holds aliases name that `ends` picks
+    /// by their block depth and name.
+    fn release_holds(&mut self, ends: impl Fn(usize, &str) -> bool) {
         if self.ended() {
             return;
         }
         let xs: Vec<String> = self
             .alias_holds
             .iter()
-            .filter(|(l, _)| *l >= level)
+            .filter(|(l, h)| ends(*l, h))
             .map(|(_, h)| h.clone())
             .collect();
         for x in xs.into_iter().rev() {
@@ -10544,7 +10611,9 @@ impl<'a> Body<'a> {
                     }
                     _ => self.bounds_slot(e.node, proof.as_ref())?,
                 };
+                let at = mem::replace(&mut self.at, e.node);
                 let proof = self.range_length(base, &p, [&lo, &hi], proof);
+                self.at = at;
                 Ok(c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
@@ -10735,6 +10804,7 @@ impl<'a> Body<'a> {
             tr::nat_le(hi.clone(), len.clone()),
         );
         let given = tr::tree(self.st, proof);
+        self.ranges.push(self.at);
         self.known(bounds.clone(), &goal, &given);
         let taken = tr::apps(
             tr::c("List.take", &[]),
@@ -13057,6 +13127,10 @@ impl<'a> Body<'a> {
             self.wrote(parent.to_string());
             self.exclusive.insert(x.clone(), vec![parent.to_string()]);
         }
+        self.held_from.insert(
+            x.clone(),
+            root(&place).map(str::to_string).into_iter().collect(),
+        );
         self.push(Frame::Hold {
             x: x.clone(),
             exclusive,
