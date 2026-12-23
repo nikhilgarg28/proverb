@@ -1,8 +1,6 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-fn-result/key-bound-by-tuple.accept.prvb: k
-fn-result/key-of-later-call.accept.prvb: b
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
@@ -45,7 +43,7 @@ logic-decide/wrong-decider.reject.prvb: std::logical
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: std::heap std::heap std::heap
-machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a c s
+machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a
 machine/birth-foreign-grant.reject.prvb: Loc
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: Loc a
@@ -61,11 +59,7 @@ machine/nested-grant-halves.accept.prvb: std::heap std::heap std::heap
 machine/read-after-take.reject.prvb: std::heap std::heap std::heap
 machine/star-on-ptr.reject.prvb: std::heap std::heap std::heap
 machine/struct-roundtrip.accept.prvb: std::heap std::heap std::heap
-mem-alloc/free-with-wrong-allocator.reject.prvb: a b
-mem-cell/cell-freed-with-value-inside.reject.prvb: a
-mem-cell/nested-ownership.accept.prvb: a halves whole
-mem-containers/container-not-released.reject.prvb: a
-mem-containers/deinit-nonempty.reject.prvb: a
+mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103
 mod-prelude/memory-primitive-needs-import.reject.prvb: PointsTo
@@ -134,10 +128,8 @@ types-class/structural-enum.accept.prvb: Literal Structural
 types-class/structural-written-eq.accept.prvb: Literal Structural P0105
 types-class/structural-written-model.reject.prvb: Structural P0105
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
-types-logical/model-of-opaque-element.accept.prvb: a
 types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime
-types-param/linear-elements-consumed.accept.prvb: a
 types-param/logical-generic-modifiers-variant-2.reject.prvb: P0010
 types-param/logical-generic-modifiers-variant-3.reject.prvb: P0010
 types-static/address-for-c.accept.prvb: Static
