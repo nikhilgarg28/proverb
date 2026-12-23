@@ -1,0 +1,24 @@
+//~ question: May a program choose a key of its own opaque type?
+//~ spec: fn.result.logical, types.param.index
+//~ rfc: 0077
+
+use std::marker::{Copy, Logical};
+
+#[derive(Logical, Copy)]
+pub struct Key { n: Nat }
+
+pub struct Tag<k: Key> { v: u32 }
+
+fn issue(v: u32) -> (k: Key, t: Tag<k>) {
+    let k = Key { n: 0 };
+    (k, Tag { v })
+}
+
+fn value<k: Key>(t: Tag<k>) -> u32 { t.v }
+
+fn use_it() -> u32 {
+    let (_k, t) = issue(4u32);
+    value(t)
+}
+
+fn main() {}
