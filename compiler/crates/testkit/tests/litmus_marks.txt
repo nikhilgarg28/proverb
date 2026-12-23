@@ -309,7 +309,7 @@ life-project/part-outlives-lifetime.reject.prvb:61 P0234: reported
 life-project/reference-by-hand.reject.prvb:8 P0204: reported
 life-project/shared-local.reject.prvb:48 P0315: reported
 life-project/shared-other-lifetime.reject.prvb:45 P0224: reported
-life-project/split-same-field.reject.prvb:39 P0307: not yet: a restated accessor with multiple results
+life-project/split-same-field.reject.prvb:39 P0307: reported
 logic-call-infer/bound-variable.reject.prvb:7 P0281: reported
 logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: reported
 logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported

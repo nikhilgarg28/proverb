@@ -1234,22 +1234,22 @@ impl Fx<'_, '_> {
                 Yielded::Erased => Bind::Erased(t.clone()),
             },
             _ => {
-                let mut parts = vec![];
-                for y in &yielded {
-                    parts.push(match y {
-                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
-                        Yielded::Erased => None,
-                        Yielded::Dyn(_) => {
-                            return Err(unsupported(
-                                "a hold of several places of a generic type, shared",
-                            ));
-                        }
+                let whole = Ty::tuple(components.iter().map(|c| c.1.clone()).collect());
+                let parts = yielded.iter().zip(components).map(|(y, (_, t))| match y {
+                    Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                    Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
+                    Yielded::Erased => Bind::Erased(t.clone()),
+                });
+                // Only a group holds a place of a generic type.
+                if yielded.iter().any(|y| matches!(y, Yielded::Dyn(_))) {
+                    Bind::Group(parts.collect(), whole)
+                } else {
+                    let parts = parts.map(|b| match b {
+                        Bind::Place(p, _) => Some(p),
+                        _ => None,
                     });
+                    Bind::Split(parts.collect(), whole)
                 }
-                Bind::Split(
-                    parts,
-                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
-                )
             }
         };
         self.names.insert(x.to_string(), bind);
