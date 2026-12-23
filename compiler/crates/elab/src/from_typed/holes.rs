@@ -639,7 +639,7 @@ pub(super) fn misstated(
         return None;
     };
     let names: Vec<String> = l[..at].iter().map(|(y, _)| y.clone()).collect();
-    let lower = |t| c::kernel::lower_under(st, &names, t).ok().map(Box::new);
+    let mut lower = |t| c::kernel::lower_under(st, &names, t).ok().map(Box::new);
     Some(Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
