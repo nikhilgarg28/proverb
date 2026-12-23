@@ -1,0 +1,32 @@
+//~ question: Do `break` and `continue` in a try block go to the loop around it?
+//~ spec: ops.try.control
+
+fn get(k: u32) -> Option<u32> {
+    if k < 5u32 { Some(k) } else { None }
+}
+
+fn f(k: u32) -> u32 {
+    let mut i = 0u32;
+    loop {
+        i = i.wrapping_add(1u32);
+        let r: Option<u32> = try {
+            let x = get(k)?;
+            if i == 1u32 {
+                continue;
+            }
+            if x == 1u32 {
+                break;
+            }
+            x
+        };
+        return match r {
+            Some(x) => 10u32.wrapping_add(x),
+            None => 20u32,
+        };
+    }
+    i
+}
+
+//~ run: f(1u32) => 2
+//~ run: f(3u32) => 13
+//~ run: f(7u32) => 20

@@ -1,0 +1,6 @@
+//~ question: Does search try the constructors of a value that no fact names one for?
+//~ spec: logic.hole.fact
+
+fn matched(a: Option<u32>, y: u32, _k: @(match a { Some(v) => v === y, None => false })) {
+    prove!(a === Some(y)); //~ error[P0312]: a `match` on `a` proves it
+}

@@ -440,6 +440,18 @@ pub trait Search: Sync {
         None
     }
 
+    /// The proposition of a `let` that elaboration leaves a hole for, and
+    /// the proof of it that `value`, the term it binds, stands for.
+    fn stated(
+        &self,
+        _context: SearchContext<'_, '_>,
+        _st: &mut Store,
+        _l: &[(String, LogicalTy)],
+        _value: &Tm,
+    ) -> Option<(Tm, Tm)> {
+        None
+    }
+
     /// What every arrival at a join point knows (`elab.join.common`).
     fn common(
         &self,
@@ -659,6 +671,44 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         self.fills.push((id, p));
         Ok(p)
+    }
+
+    /// The type of a `let` of `value`, with the proposition elaboration left
+    /// a hole for filled by the search ([`Search::stated`]), and `value`
+    /// too where it is a hole. The caller checks the value at the type.
+    fn stated_here(&mut self, s: &State, ty: LogicalTy, value: &Tm) -> Chk<LogicalTy> {
+        let LogicalTy::Ty { r#type } = ty else {
+            return Ok(ty);
+        };
+        let View::Hole { id } = self.st.tm_view(r#type) else {
+            return Ok(ty);
+        };
+        let prop = match self.fills.iter().find(|(i, _)| *i == id) {
+            Some((_, prop)) => *prop,
+            None => {
+                let context = SearchContext {
+                    hole: Some(id),
+                    kernel: self.k,
+                    reads: &mut self.reads,
+                };
+                let found = self
+                    .search
+                    .and_then(|f| f.stated(context, self.st, &s.logic, value));
+                let Some((prop, proof)) = found else {
+                    fail!(
+                        Rule::ElabHole,
+                        Cause::BindingType,
+                        "nothing in scope says what the binding proves"
+                    );
+                };
+                self.fills.push((id, prop));
+                if let View::Hole { id } = self.st.tm_view(*value) {
+                    self.fills.push((id, proof));
+                }
+                prop
+            }
+        };
+        Ok(LogicalTy::Ty { r#type: prop })
     }
 
     /// A call's target with the holes and current values of its indices
@@ -2271,8 +2321,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .map(|(_, e)| e.0.as_str()),
             )
             .collect();
-        // the function's type parameters are in scope at every join
-        let visible = |x: &str| scope.contains(x) || self.k.has_type_param(x);
+        // what the function's type parameters bring is in scope at every
+        // join: the parameters, their bounds' associated types, and the
+        // models of both
+        let of_types = self.k.scope_context(self.st);
+        let visible = |x: &str| scope.contains(x) || of_types.iter().any(|e| e.0 == x);
         let found = if edges.is_empty() {
             Common::default()
         } else {
@@ -3699,6 +3752,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the name {x} is not fresh"
                 );
                 let ty = self.ty_here(&s, ty)?;
+                let ty = self.stated_here(&s, ty, value)?;
                 let value = self.term_here(&s, value, &ty)?;
                 need!(
                     k.has_type(self.st, &s.logic, &value, &ty),

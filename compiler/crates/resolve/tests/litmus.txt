@@ -101,7 +101,6 @@ name-binding/whole-list-alias.reject.prvb: P0103
 name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
-ops-try/try-past-linear.reject.prvb: Error step redeem
 ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017

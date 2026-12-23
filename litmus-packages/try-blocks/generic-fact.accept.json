@@ -1,0 +1,13 @@
+{
+  "question": "Is what ? proves known by its name in code generic over any Try type?",
+  "spec": [
+    "ops.try.trait",
+    "ops.try.fact"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::{Branch, Try};\n\nfn pass<S: Try>(input: S) -> S {\n    let before = model!(input);\n    let x = input?;\n    prove!(S::took(before, Branch::Continue(x)));\n    S::from_output(x)\n}\n\nfn named<S: Try>(input: S) -> S {\n    let before = model!(input);\n    let x # known = input?;\n    let _continued: @(S::took(before, Branch::Continue(x))) = known;\n    S::from_output(x)\n}\n"
+  }
+}

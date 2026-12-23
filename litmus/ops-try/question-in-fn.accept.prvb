@@ -1,0 +1,22 @@
+//~ question: Does `?` in a function body return the residual from the function?
+//~ spec: ops.try, ops.try.residual, ops.try.standard
+
+fn half(n: u32) -> Result<u32, u32> {
+    if n % 2u32 == 0u32 { Ok(n / 2u32) } else { Err(n) }
+}
+
+fn quarter(n: u32) -> Result<u32, u32> {
+    let h = half(n)?;
+    half(h)
+}
+
+fn f(n: u32) -> u32 {
+    match quarter(n) {
+        Ok(q) => q,
+        Err(odd) => 100u32.wrapping_add(odd),
+    }
+}
+
+//~ run: f(8u32) => 2
+//~ run: f(6u32) => 103
+//~ run: f(5u32) => 105
