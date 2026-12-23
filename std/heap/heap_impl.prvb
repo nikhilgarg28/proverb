@@ -2587,7 +2587,7 @@ fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
         let t_al: @(t.align() === t.al) = Receipt::alignment(t);
         _
     };
-    let Receipt { owner, backing: _backing, al, born } = ticket;
+    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
     let Bytes { al: original, power: _power, from: _from, at, claim } = b;
     let exact: @(original === al) = _;
     let claim =
@@ -12202,7 +12202,7 @@ fn system_free<a: Loc, n: Nat>(raw: Raw<a, n>)
         let t_al: @(t.align() === t.al) = Receipt::alignment(t);
         _
     };
-    let Receipt { owner, backing: _backing, al, born } = ticket;
+    let Receipt { owner: _owner, backing: _backing, al, born } = ticket;
     let Bytes { al: original, power: _power, from: _from, at, claim } = bytes;
     let exact: @(original === al) = _;
     let claim =

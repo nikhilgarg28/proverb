@@ -109,7 +109,7 @@ pub logic fn aligned(a: Loc, al: Nat) -> Prop {
     ..
 }
 
-// The range-based add method lives alongside via_at in std::heap.
+// The range-based add method lives in std::heap.
 // Its offset proof needs the bound and the stake of the borrowed run.
 impl<T: ?Discard> Ptr<T> {
     // A pointer cast preserves the whole logical location, including the

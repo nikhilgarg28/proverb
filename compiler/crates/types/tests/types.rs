@@ -2321,7 +2321,7 @@ fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
              -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
            { convert_at<u32, u32, f32>(a, g, p, old) }"#,
         r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
-           { p.via_at_mut(&mut g, 0) = 42u32; }"#,
+           { let e = g.get_mut(p, 0); e = 42u32; }"#,
     ] {
         let source = format!(
             "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{convert_at, Grant, Grants}}; {code} fn main() {{}}"

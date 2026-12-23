@@ -1,6 +1,6 @@
-//~ question: Can a heap cell be read with `via` and written in place with `via_mut`?
-//~ spec: ptr.via
-//~ rfc: 0082
+//~ question: Can a heap cell be read with `get` and written in place with `get_mut`?
+//~ spec: ptr.borrow
+//~ rfc: 0107
 
 use std::heap::{alloc, free, init, take, Grant, New, Heap};
 use std::perm::Abort;
@@ -10,8 +10,8 @@ struct Point { x: u32, y: u32 }
 fn main() -> u32 needs(Heap, Abort) {
     let New { a, ptr: p, at, grant: g, block: b, empty } = alloc<Point>();
     let mut g = init(p, g, Point { x: 1, y: 2 });
-    p.via_mut(&mut g).x = 5;                     // a place: written where it is
-    let s = p.via(&g).x + p.via(&g).y;
+    g.get_mut(p).x = 5;                          // a place: written where it is
+    let s = g.get(p).x + g.get(p).y;
     let (_v, g) = take(p, g);
     free(p, g, b);
     s
