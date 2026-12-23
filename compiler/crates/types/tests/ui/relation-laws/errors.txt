@@ -27,7 +27,7 @@ error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
    |
 10 | #[derive(PartialEq)]
    |          ^^^^^^^^^ missing `Plain: PartialEq`
-  ::: std/cmp/cmp.prvb:17:8
+  ::: std/cmp.prvb:17:8
    |
 17 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
    |        -- the signature requires `Plain: PartialEq`

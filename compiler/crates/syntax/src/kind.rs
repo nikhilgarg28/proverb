@@ -171,6 +171,7 @@ kinds! {
         Type "type",
         Union "union",
         Using "using",
+        Try "try",
         Where "where",
         While "while",
     }
@@ -311,6 +312,7 @@ kinds! {
         LoopExpr,
         ForExpr,
         UsingExpr,
+        TryBlockExpr,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,

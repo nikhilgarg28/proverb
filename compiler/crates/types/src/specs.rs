@@ -22,7 +22,9 @@ use std::collections::HashMap;
 /// `impl`s changed, so that their indexes are built again.
 pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     let world = &resolved.world;
-    if world.spec_blocks.is_empty() {
+    // The shared prefix already folded its spec/implementation pairs.
+    // No pair can span the boundary between crates.
+    if world.spec_blocks.keys().all(|&file| sigs.done(file)) {
         return false;
     }
     let reader = Reader::new(resolved);
@@ -30,7 +32,9 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
     // the copy of each open function of a spec, by the spec's node
     let mut copies: HashMap<(FileId, u32), FnId> = HashMap::new();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if let Some(&spec) = world.completions.get(&(f.file, f.node)) {
+        if !sigs.done(f.file)
+            && let Some(&spec) = world.completions.get(&(f.file, f.node))
+        {
             copies.insert(spec, FnId(i as u32));
         }
     }
@@ -55,6 +59,7 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
         .impls
         .iter()
         .enumerate()
+        .filter(|(_, imp)| !sigs.done(imp.file))
         .filter_map(|(r, imp)| {
             let declared = world.restated_impl(imp.file, imp.node)?;
             Some((r, *at.get(&declared)?, declared))
@@ -158,14 +163,10 @@ pub(crate) fn fold(sigs: &mut Sigs, resolved: &Resolved) -> bool {
             next += 1;
         }
     }
-    let kept: Vec<_> = std::mem::take(&mut sigs.impls)
-        .into_iter()
-        .zip(&removed)
-        .filter(|(_, gone)| !**gone)
-        .map(|(imp, _)| imp)
-        .collect();
-    sigs.impls = kept.into();
-    for f in &mut sigs.fns {
+    // Keep the frozen layer shared even when a client has its own specs.
+    sigs.impls
+        .retain(|imp| !removed[at[&(imp.file, imp.node)].0 as usize]);
+    for f in sigs.fns.clients_mut() {
         if let Some(owner) = f.owner {
             f.owner = Some(renumber[owner.0 as usize]);
         }

@@ -245,7 +245,7 @@ Adjust the binary path if `CARGO_TARGET_DIR` is set.
 cargo build --release -p proverb-driver --features jitter
 cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
 cargo xtask package-matrix target/release/proverb fn-entry/main-
-cargo xtask package-matrix target/release/proverb --loose > /tmp/sources.jsonl
+cargo xtask package-matrix target/release/proverb --script > /tmp/sources.jsonl
 cargo xtask package-matrix target/release/proverb --test > /tmp/test-builds.jsonl
 ```
 
@@ -256,10 +256,10 @@ cases also select `--executable`. Each JSON line records both verdicts, error
 codes and whether a single error matched the fixture's file and message
 substring. A warning cannot satisfy a rejection.
 
-Use `--loose` before the prefix for a separate source-only comparison.
+Use `--script` before the prefix for a separate source-only comparison.
 This selects fixtures containing just the entry manifest and its sibling
-`main.prvb`. Both compilers check the original directory as loose source,
-bypassing manifest resolution. The JSON field `loose` distinguishes these
+`main.prvb`. Both compilers check the original file as a script,
+bypassing manifest resolution. The JSON field `script` distinguishes these
 observations. A source success leaves the manifest result unchanged.
 
 Use `--test` to build the test targets of fixtures citing a `test.*` rule.

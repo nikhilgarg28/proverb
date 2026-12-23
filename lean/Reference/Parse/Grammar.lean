@@ -322,13 +322,13 @@ def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
       "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
-      "Forall", "Exists", "Prove", "Unfold", "Using", "SelfLower", "SelfUpper", "Lt"])
+      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try"]
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
@@ -1760,6 +1760,11 @@ partial def atom : P Nat := do
     if ← at_ "Semi" then expected
     body
     close m "UsingExpr"
+  -- `try { body }`: the local destination of the `?`s in it (`ops.try.block`)
+  | "Try" =>
+    bump
+    body
+    close m "TryBlockExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
     bump

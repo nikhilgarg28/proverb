@@ -5,10 +5,10 @@ current directory or the supplied directory. `--manifest-path` selects a
 manifest exactly. Their aliases are `b`, `c` and `r`. The developer stages
 `resolve`, `typecheck` and `elab` accept the same package and crate selectors.
 
-Passing a source file selects loose-source mode. Use `--loose` to inspect a
-legacy directory tree. In that mode each directory argument is a package,
-each file argument is a single-file package and the first input supplies
-the executable entry. `--core` takes an explicit core JSON file or fixture.
+Passing a `.prvb` file selects a single-file package. A directory selects
+the nearest ancestor manifest, starting in that directory. Only files
+selected by a crate root and its module declarations enter the build.
+`--core` takes an explicit core JSON file or fixture.
 
 ```sh
 proverb check
@@ -136,10 +136,9 @@ modules in the crate. Use `pub use` to publish an identity without publishing
 its containing module.
 
 The embedded standard crate and the runnable code-organization example use
-explicit module roots. The historical compiler and language litmus fixtures
-still use their original loose inputs so their decisions and diagnostic
-locations remain executable until the design migration lands. Manifest tests
-exercise the corresponding explicit module cases independently.
+explicit module roots. Resolver fixtures use an explicit list of files
+in `sources.txt` or a single `main.prvb`. The language litmus harness
+keeps its in-memory examples and original diagnostic locations.
 
 ### Differential tests
 
@@ -313,7 +312,7 @@ builder and its canonical encoding for integer cuts. The kernel checks
 the resulting proof. If it declines the compact form, the canonical
 retry runs without hints. The v2 key separates these derivations from
 the earlier proof builder's row numbering.
-An unusable plan falls back to search. Loose files skip this cache
+An unusable plan falls back to search. Single-file scripts skip this cache
 to avoid computing a compiler identity just for proof search.
 `--timings` reports these lookups under `linear-plan`.
 `--verify-incremental` compares the filled program or rejection against
@@ -626,7 +625,6 @@ the same mapping from generated report functions to exported names.
 proverb fmt
 proverb fmt --all --check
 proverb fmt --diff src/
-proverb fmt --loose example.prvb
 proverb fmt --stdin-filename src/main.prvb - < src/main.prvb
 ```
 
@@ -643,11 +641,22 @@ file or directory path per line. Blank lines and lines starting with
 paths start a fresh scan. Without a manifest, the default scan includes
 nested packages. A package scan stops at nested manifest boundaries.
 
-The default parser supports explicit modules. Use `--loose` for legacy
-programs. A dash reads stdin and writes formatted source to stdout.
+The parser supports explicit modules. A dash reads stdin and writes formatted source to stdout.
 `--stdin-filename` supplies the diagnostic name. Use `--diff` for a unified
 diff or `--check` for a list of files that would change. Both leave source
 untouched and return 1 if changes are needed. Success returns 0. Errors
 return 2 and leave the affected file alone. Other files can still be formatted.
 
 See [proverb-fmt](../fmt/README.md) for layout rules and preservation checks.
+
+## Standard library tests
+
+From the checkout or any subdirectory, `proverb test --std` loads
+`std/lib.prvb` from the nearest checkout with `cfg(test)` enabled.
+The compiler provides foundation. No package manifest is needed.
+Use `proverb test --std -- --list` to discover names and
+`proverb test --std FILTER -- --require-match` to run a selection.
+The command uses the usual test harness and accepts `--release`.
+Package selection, custom configuration, features and live sessions
+are unavailable for this target. Build and check retain `--std DIR`
+for selecting a replacement library.

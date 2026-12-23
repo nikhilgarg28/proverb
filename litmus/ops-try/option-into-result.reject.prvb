@@ -1,0 +1,7 @@
+//~ question: Is an absent value kept from silently becoming an error?
+//~ spec: ops.try.residual, ops.try.standard
+
+fn f(a: Option<u32>) -> Result<u32, ()> {
+    let x = a?; //~ error[P0200]: passes on `NoneResidual`
+    Ok(x)
+}

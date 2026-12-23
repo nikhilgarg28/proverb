@@ -1,0 +1,17 @@
+{
+  "question": "Can a directory supply an implicit sibling declaration?",
+  "spec": [
+    "pkg.root"
+  ],
+  "rfc": "0095",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\n",
+    "app/src/lib.prvb": "pub fn read() -> u32 { answer() }\n",
+    "app/src/math.prvb": "pub fn answer() -> u32 { 42u32 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "answer"
+  }
+}

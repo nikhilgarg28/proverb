@@ -1,0 +1,14 @@
+//~ question: Can an arm ignore a linear payload of a value that no variable holds?
+//~ spec: values.match.move, types.class.discard
+
+#[derive(!Discard)]
+struct Ticket { seat: u32 }
+
+fn issue(k: u32) -> Result<Ticket, u32> { if k == 0 { Ok(Ticket { seat: 1 }) } else { Err(k) } }
+
+fn f(k: u32) -> u32 {
+    match issue(k) {
+        Ok(_) => 1, //~ error[P0245]: the `Ticket` is linear, and the pattern would drop it
+        Err(e) => e,
+    }
+}

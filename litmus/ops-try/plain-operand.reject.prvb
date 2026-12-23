@@ -1,0 +1,7 @@
+//~ question: Is `?` on a value that is no carrier rejected?
+//~ spec: ops.try.trait
+
+fn f(x: u32) -> Option<u32> {
+    let y = x?; //~ error[P0225]: does not implement `std::ops::Try`
+    Some(y)
+}

@@ -1,12 +1,23 @@
 //! Explicit module file discovery, before constructing the resolver world.
 
-use crate::{PackageSource, Vis};
+use crate::source::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
 use proverb_syntax::{Kind, Node, Parsed, Span, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+/// The std build script and the resolver must select exactly the same files.
+pub fn standard_configuration(test: bool) -> Configuration {
+    let mut cfg = Configuration::default();
+    let flag = proverb_syntax::configuration::Atom::Flag("test".into());
+    cfg.declared.insert(flag.clone());
+    if test {
+        cfg.enabled.insert(flag);
+    }
+    cfg
+}
 
 #[derive(Clone)]
 pub struct ModuleInput {
@@ -599,6 +610,7 @@ fn load(
         configuration: cfg,
         out: OrganizedCrate {
             source: PackageSource {
+                layout: Default::default(),
                 name: name.into(),
                 standard: embedded.is_some(),
                 shown_under: String::new(),

@@ -1,0 +1,27 @@
+//~ question: Is what `?` proves known by its name in code generic over any `Try` type?
+//~ spec: ops.try.trait, ops.try.fact
+
+use std::ops::{Branch, Try};
+
+fn pass<S: Try>(input: S) -> S {
+    let before = model!(input);
+    let x = input?;
+    prove!(S::took(before, Branch::Continue(x)));
+    S::from_output(x)
+}
+
+fn named<S: Try>(input: S) -> S {
+    let before = model!(input);
+    let x # known = input?;
+    let _continued: @(S::took(before, Branch::Continue(x))) = known;
+    S::from_output(x)
+}
+
+fn f(n: u32) -> u32 {
+    match named(pass(Some(n))) {
+        Some(m) => m,
+        None => 0u32,
+    }
+}
+
+//~ run: f(7u32) => 7

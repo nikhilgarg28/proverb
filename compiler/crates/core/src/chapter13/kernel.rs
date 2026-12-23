@@ -1023,12 +1023,6 @@ fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitte
     admit_after(st, program, 0)
 }
 
-/// The admitted environment of a program's own logical declarations, in
-/// the program's store.
-pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit(st, program)
-}
-
 /// Admit all definitions after the checked prefix.
 fn admit_after(
     st: &mut Store,
@@ -2391,11 +2385,6 @@ impl<'p> Kernel<'p> {
             tele: Rc::clone(&self.tele),
             scope,
         }
-    }
-
-    /// Whether `name` is one of the type parameters this kernel is under.
-    pub(super) fn has_type_param(&self, name: &str) -> bool {
-        self.scope.iter().any(|q| q.name == name)
     }
 
     /// Why the program's logical declarations are not admitted, and the

@@ -1327,6 +1327,56 @@ pub(crate) fn comparison_arguments(
         .map(Some)
 }
 
+/// The `Output` and `Residual` of a carrier type under the designated
+/// `std::ops::Try` (`ops.try.trait`); `None` where it does not implement it.
+pub(crate) fn try_parts(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    carrier: Ty,
+) -> Result<Option<(Ty, Ty)>> {
+    let world = &reader.resolved().world;
+    let id = world
+        .lang_item("try")
+        .filter(|id| sigs.traits.contains_key(id))
+        .ok_or("missing standard Try")?;
+    if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
+        return Err("invalid Try trait".into());
+    }
+    let trait_scope = scope.trait_owner.is_some();
+    let mut builder = Builder::new(reader, sigs, &*store);
+    let receiver = builder.encode(carrier, trait_scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    builder.require(Dependency::Trait(id));
+    builder.finish()?;
+    let mut env = Environment::new(&builder.program);
+    let goal = model::TraitApplication {
+        name: trait_name(id),
+        receiver,
+        types: vec![],
+        indices: vec![],
+    };
+    if env.evidence(&context, &goal).is_err() {
+        return Ok(None);
+    }
+    let mut part = |member: &str| -> Result<Ty> {
+        let projection = model::Ty::Assoc(
+            goal.name.clone(),
+            Box::new(goal.receiver.clone()),
+            vec![],
+            vec![],
+            member.into(),
+            vec![],
+        );
+        let ty = env.normalize(&context, &projection)?;
+        decode(store, sigs, &ty, trait_scope)
+    };
+    let output = part("Output")?;
+    let residual = part("Residual")?;
+    Ok(Some((output, residual)))
+}
+
 /// Project the item of the written iterator. A loop never inserts a conversion.
 pub(crate) fn iteration_item(
     reader: &Reader<'_>,
@@ -1921,6 +1971,7 @@ mod tests {
     }
     fn queries(text: &str, names: &[&str], verify_shared: bool) -> Vec<Result<Kind>> {
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
@@ -2093,6 +2144,7 @@ mod tests {
         // value indices on a type that takes none are refused where they
         // are written, before any candidate is resolved
         let resolved = resolve(vec![PackageSource {
+            layout: Default::default(),
             name: "query".into(),
             standard: false,
             shown_under: "query".into(),
