@@ -524,6 +524,9 @@ structure Decls (Tm LT : Type) where
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
   until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
   linear : CTy Tm LT → Bool := fun _ => false
+  /-- Implements `Drop` by itself: its `drop` takes the whole value, so an
+  open place of it does not end (`values.open.owned`). -/
+  dropImpl : CTy Tm LT → Bool := fun _ => false
   /-- The variants of an enum type with their payloads; `true` and `false`
   for `bool`. -/
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))

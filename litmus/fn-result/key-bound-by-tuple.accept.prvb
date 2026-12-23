@@ -1,0 +1,19 @@
+//~ question: Does a tuple pattern bind a logical result like any other part?
+//~ spec: fn.result.logical, core.check.call
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive<key>);
+    fn end<key: Lifetime>(&self) needs(Alive<key>);
+}
+
+fn read<M: Mint>(m: &M) -> u32 {
+    let (k, r) = m.mint();
+    let v = r.get();
+    m.end<k>();
+    v
+}
+
+fn main() {}

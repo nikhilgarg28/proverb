@@ -3529,8 +3529,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             // out is moved-out (`core.any.exit`)
             Content::AnyOpen(m, _, _, c) => *m == Mode::Val && **c == Content::Moved,
             Content::Opened(fs, ob) => {
+                // the `drop` of a type that has one takes the whole value
+                // (`values.open.owned`)
                 self.k.plain(self.st, t)
-                    || (!*ob && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
+                    || (!*ob
+                        && !self.k.has_drop_impl(t)
+                        && fs.iter().all(|e| self.discardable(&e.1, &e.2)))
             }
         }
     }
@@ -7042,14 +7046,16 @@ pub fn check_and_fill(
 
 /// [`check_and_fill`] a library that no other precedes, and keep the
 /// logic it was admitted to, so that storing the library
-/// ([`Program::stored_library`]) does not admit it again.
+/// ([`Program::stored_library`]) does not admit it again. `logic` is what
+/// elaborating the library left ([`super::kernel::Admission::logic`]).
+/// The definitions it has checked are not checked again.
 pub fn check_and_fill_library(
     st: &mut Store,
     p: &mut Program,
     search: &dyn Search,
     threads: usize,
+    mut logic: Option<CheckedLogicEnv>,
 ) -> Chk<CheckedLogicEnv> {
-    let mut logic = None;
     let fills = check_program_bodies(
         st,
         p,
@@ -7636,6 +7642,16 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
+fn unadmitted(e: super::kernel::Unadmitted) -> CoreError {
+    use crate::proof_kernel::FailedBinding;
+    let error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
+    match e.binding {
+        None => error,
+        Some(FailedBinding::Leading(index)) => error.because(Cause::LogicalBinding(index)),
+        Some(FailedBinding::Nested(term)) => error.because(Cause::NestedBinding(term)),
+    }
+}
+
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
@@ -7643,7 +7659,8 @@ fn check_program_bodies(
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     session: Option<&mut Session>,
-    logic_out: Option<&mut Option<CheckedLogicEnv>>,
+    // Going in, logic to start from. Coming out, the program's.
+    kept_logic: Option<&mut Option<CheckedLogicEnv>>,
 ) -> Chk<Answers> {
     let base = match library {
         None => None,
@@ -7675,23 +7692,26 @@ fn check_program_bodies(
             .shared_prefix_len(&p.definitions);
         (&old.admission, pinned.max(shared))
     });
+    // Elaboration is not trusted to say what its logic was made from, or
+    // which definitions it only assumed.
+    let left = kept_logic.as_ref().and_then(|l| l.as_ref()).filter(|l| {
+        retained.is_none() && l.declared_after(st, p.inductives.iter(), p.reserved.iter())
+    });
+    if let Some(l) = left
+        && l.assumed() > pinned
+    {
+        super::kernel::admit_prefix(st, p, l.assumed()).map_err(unadmitted)?;
+    }
+    let retained = retained.or(left.map(|l| (l, pinned)));
     let (k, logic) = Kernel::new_over(st, p, library, retained, functions);
     let admission_reused = logic.exact;
     if let Some(e) = k.admission_error() {
-        let mut error = CoreError::new(Rule::SyntaxDecls, e.why).in_decl(&e.decl);
-        if let Some(binding) = e.binding {
-            use crate::proof_kernel::FailedBinding;
-            error = error.because(match binding {
-                FailedBinding::Leading(index) => Cause::LogicalBinding(index),
-                FailedBinding::Nested(term) => Cause::NestedBinding(term),
-            });
-        }
-        return Err(error);
+        return Err(unadmitted(e));
     }
     // Capture before declaration and body checks populate local caches.
     // Publish only if every remaining check succeeds.
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
-    if let Some(out) = logic_out {
+    if let Some(out) = kept_logic {
         *out = Some(k.fork_logic());
     }
     let changes = old.and_then(|old| {
