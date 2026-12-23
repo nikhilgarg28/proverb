@@ -50,9 +50,6 @@ logic-call-infer/partly-written.accept.prvb P0100
 logic-call-infer/written-argument-wins.accept.prvb P0100
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/declared-propositions-erase.accept.prvb P0300
-logic-prop/declared-props-construct-match.accept.prvb P0300
-logic-prop/recursive-propositions-erase.accept.prvb P0300
 logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300

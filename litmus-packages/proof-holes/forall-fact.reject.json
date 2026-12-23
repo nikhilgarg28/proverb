@@ -1,0 +1,17 @@
+{
+  "question": "Does a hole leave it to the programmer to choose the value a `forall` fact is used at?",
+  "spec": [
+    "logic.hole.principle",
+    "logic.hole.narrow"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn first(p: Nat -> Prop, h: @(forall |i: Nat| p(i))) -> @(p(0)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}
