@@ -1,0 +1,63 @@
+// A contract about a field of a machine integer type, `r.bits`, states the
+// same number as the program's own `r.bits`, for a plain struct and for a
+// generic one, before and after a call changes the struct.
+//~ exit 42
+
+mod counters {
+    pub struct Plain {
+        pub bits: u64,
+        steps: u32,
+    }
+    pub struct A {}
+    pub struct Tagged<T> {
+        pub bits: u64,
+        steps: u32,
+    }
+
+    pub fn plain(bits: u64) -> (r: Plain) gives(@(r.bits === bits)) {
+        Plain { bits, steps: 0u32 }
+    }
+    pub fn tagged(bits: u64) -> (r: Tagged<A>) gives(@(r.bits === bits)) {
+        Tagged { bits, steps: 0u32 }
+    }
+
+    pub fn raise(r: &mut Plain)
+        needs(@(r.bits < 100))
+        gives(@(final!(r).bits === r.bits + 1))
+    {
+        r.bits = r.bits + 1u64;
+    }
+    pub fn raise_tagged<T>(r: &mut Tagged<T>)
+        needs(@(r.bits < 100))
+        gives(@(final!(r).bits === r.bits + 1))
+    {
+        r.bits = r.bits + 1u64;
+    }
+}
+use self::counters::{A, Plain, Tagged, plain, raise, raise_tagged, tagged};
+
+fn twice(r: &mut Plain, i: u64, m: u64)
+    needs(@(r.bits + i === m), @(m < 50))
+    gives(@(final!(r).bits + i === m + 2))
+{
+    raise(&mut r);
+    let once: @(r.bits + i === m + 1) = _;
+    raise(&mut r);
+}
+
+fn twice_tagged(r: &mut Tagged<A>, i: u64, m: u64)
+    needs(@(r.bits + i === m), @(m < 50))
+    gives(@(final!(r).bits + i === m + 2))
+{
+    raise_tagged(&mut r);
+    let once: @(r.bits + i === m + 1) = _;
+    raise_tagged(&mut r);
+}
+
+fn main() -> i32 {
+    let mut p = plain(20u64);
+    twice(&mut p, 1u64, 21u64);
+    let mut t = tagged(18u64);
+    twice_tagged(&mut t, 2u64, 20u64);
+    if p.bits + t.bits == 42u64 { 42i32 } else { 1i32 }
+}

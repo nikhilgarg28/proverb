@@ -1255,12 +1255,15 @@ fn normal(
         // A field, a snapshot type and a function (a model function, as a
         // contract writes it) read as the kernel reads them
         // (`core.model`): the kernel computes each to that form, so atoms
-        // that differ only so are one atom. A model itself stays as
-        // written: the facts in scope state models so, and the kernel's
-        // form of one unfolds the fields under it.
+        // that differ only so are one atom. So does a model that is a
+        // number, as a generic contract writes it: a goal states the number
+        // itself. Any other model stays as written: the facts in scope state
+        // models so, and the kernel's form of one unfolds the fields under
+        // it.
         c::TmTree::Field { .. } | c::TmTree::ShapeTy { .. } | c::TmTree::Lam { .. } => {
             return read(k, st, l, t);
         }
+        c::TmTree::Model { r, .. } if **r == konst("Nat") => return read(k, st, l, t),
         _ => return t.clone(),
     };
     // ops.by.prop allows pow2 at a numeral, including the public std
@@ -1276,10 +1279,30 @@ fn normal(
             return value;
         }
     }
-    match projected(k, &t) {
+    match projected(k, &t).or_else(|| model_field(k, st, l, &t)) {
         Some(u) => normal(k, st, l, &u),
         None => t,
     }
+}
+
+/// A field of a value's model, `model(x).f` as a contract writes it, as the
+/// kernel reads it: that field of `x` itself, which a goal can state
+/// directly. `None` where the model of `x` is not written out there, as for
+/// an enum.
+fn model_field(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<c::TmTree> {
+    let c::TmTree::App { f, a } = t else {
+        return None;
+    };
+    if !matches!(&**a, c::TmTree::Model { .. }) || !spine(f)?.0.ends_with(".rec") {
+        return None;
+    }
+    let model = read(k, st, l, a);
+    projected(k, &c::tree::app((**f).clone(), model))
 }
 
 /// [`normal`] of `t` as the kernel reads it, or `t` when the kernel
@@ -1632,8 +1655,11 @@ fn cases(
         if splits >= SPLITS {
             return Err(GaveUp::Cap("splits", SPLITS));
         }
+        // Another `!=` of the same two terms says no more.
         let mut rest = facts;
-        rest.remove(i);
+        rest.retain(
+            |f| !matches!(f, Fact::Ne(a, b, _) if (*a == s && *b == t) || (*a == t && *b == s)),
+        );
         let branch = |cmp: (c::TmTree, c::TmTree),
                       rest: &[Fact],
                       fresh: &mut usize|
