@@ -5,7 +5,6 @@
 // with the placeholders of `prim.template`.
 
 use std::logical::{
-    List,
     Model,
     ModelOf,
     congr,
@@ -31,12 +30,12 @@ use std::logical::{
 mod tests;
 
 // The model of a slice is a list as long as the slice.
-fn sized<T: Copy + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
+fn slice_model_len<T: Copy + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
     let _e = project_length(snapshots<T>(snap!(s)), |x: Snap<T>| T::model(x));
 }
 
 // Its elements are the models of the elements.
-fn element<T: Copy + Model>(s: &[T], i: usize)
+fn slice_model_read<T: Copy + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(forall |h: @(i < length<ModelOf<T>>(s))| read_at<ModelOf<T>>(s, i, h) === s[i]))
 {
@@ -73,7 +72,7 @@ impl [u8] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_u8(xs: &[u8], x: u8) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -102,7 +101,7 @@ fn count_part_u8(xs: &[u8], x: u8, from: usize, end: usize) -> (n: u8)
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0u8;
     let mut i = from;
@@ -112,7 +111,7 @@ fn count_part_u8(xs: &[u8], x: u8, from: usize, end: usize) -> (n: u8)
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -160,7 +159,7 @@ fn count_part_u8(xs: &[u8], x: u8, from: usize, end: usize) -> (n: u8)
 }
 
 fn wrapping_sum_u8(xs: &[u8]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u64;
     let mut start = 0usize;
@@ -190,7 +189,7 @@ fn sum_part_u8(xs: &[u8], from: usize, end: usize) -> (s: u16)
         ),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u16;
     let mut i = from;
@@ -199,7 +198,7 @@ fn sum_part_u8(xs: &[u8], from: usize, end: usize) -> (s: u16)
         total(take_list<Nat>(i, xs), |v: Nat| v) === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
@@ -238,7 +237,7 @@ impl [u16] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_u16(xs: &[u16], x: u16) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -267,7 +266,7 @@ fn count_part_u16(xs: &[u16], x: u16, from: usize, end: usize) -> (n: u16)
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0u16;
     let mut i = from;
@@ -277,7 +276,7 @@ fn count_part_u16(xs: &[u16], x: u16, from: usize, end: usize) -> (n: u16)
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -325,7 +324,7 @@ fn count_part_u16(xs: &[u16], x: u16, from: usize, end: usize) -> (n: u16)
 }
 
 fn wrapping_sum_u16(xs: &[u16]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u64;
     let mut start = 0usize;
@@ -355,7 +354,7 @@ fn sum_part_u16(xs: &[u16], from: usize, end: usize) -> (s: u32)
         ),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u32;
     let mut i = from;
@@ -364,7 +363,7 @@ fn sum_part_u16(xs: &[u16], from: usize, end: usize) -> (s: u32)
         total(take_list<Nat>(i, xs), |v: Nat| v) === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
@@ -399,7 +398,7 @@ impl [u32] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_u32(xs: &[u32], x: u32) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -428,7 +427,7 @@ fn count_part_u32(xs: &[u32], x: u32, from: usize, end: usize) -> (n: u32)
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0u32;
     let mut i = from;
@@ -438,7 +437,7 @@ fn count_part_u32(xs: &[u32], x: u32, from: usize, end: usize) -> (n: u32)
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -493,7 +492,7 @@ impl [u64] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_u64(xs: &[u64], x: u64) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let _none = occurrences_none<Nat, xs, x>();
     let _all = occurrences_all<Nat, xs, x>(model!(xs.len()), _);
@@ -508,7 +507,7 @@ fn count_part_u64(xs: &[u64], x: u64, from: usize, end: usize) -> (n: usize)
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -518,7 +517,7 @@ fn count_part_u64(xs: &[u64], x: u64, from: usize, end: usize) -> (n: usize)
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -573,7 +572,7 @@ impl [u128] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_u128(xs: &[u128], x: u128) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let _none = occurrences_none<Nat, xs, x>();
     let _all = occurrences_all<Nat, xs, x>(model!(xs.len()), _);
@@ -588,7 +587,7 @@ fn count_part_u128(xs: &[u128], x: u128, from: usize, end: usize) -> (n: usize)
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -598,7 +597,7 @@ fn count_part_u128(xs: &[u128], x: u128, from: usize, end: usize) -> (n: usize)
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -653,7 +652,7 @@ impl [usize] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_usize(xs: &[usize], x: usize) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let _none = occurrences_none<Nat, xs, x>();
     let _all = occurrences_all<Nat, xs, x>(model!(xs.len()), _);
@@ -668,7 +667,7 @@ fn count_part_usize(xs: &[usize], x: usize, from: usize, end: usize) -> (n: usiz
         @(occurrences(take_list<Nat>(end, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -678,7 +677,7 @@ fn count_part_usize(xs: &[usize], x: usize, from: usize, end: usize) -> (n: usiz
         occurrences(take_list<Nat>(i, xs), x) === occurrences(take_list<Nat>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let here: @(read_at<Nat>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -733,7 +732,7 @@ impl [i8] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_i8(xs: &[i8], x: i8) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -762,7 +761,7 @@ fn count_part_i8(xs: &[i8], x: i8, from: usize, end: usize) -> (n: u8)
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0u8;
     let mut i = from;
@@ -772,7 +771,7 @@ fn count_part_i8(xs: &[i8], x: i8, from: usize, end: usize) -> (n: u8)
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -827,7 +826,7 @@ impl [i16] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_i16(xs: &[i16], x: i16) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -856,7 +855,7 @@ fn count_part_i16(xs: &[i16], x: i16, from: usize, end: usize) -> (n: u16)
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0u16;
     let mut i = from;
@@ -866,7 +865,7 @@ fn count_part_i16(xs: &[i16], x: i16, from: usize, end: usize) -> (n: u16)
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -921,7 +920,7 @@ impl [i32] {
 
 // The count of a block fits a number as wide as the elements.
 fn count_i32(xs: &[i32], x: i32) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -950,7 +949,7 @@ fn count_part_i32(xs: &[i32], x: i32, from: usize, end: usize) -> (n: u32)
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0u32;
     let mut i = from;
@@ -960,7 +959,7 @@ fn count_part_i32(xs: &[i32], x: i32, from: usize, end: usize) -> (n: u32)
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -1015,7 +1014,7 @@ impl [i64] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_i64(xs: &[i64], x: i64) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let _none = occurrences_none<Int, xs, x>();
     let _all = occurrences_all<Int, xs, x>(model!(xs.len()), _);
@@ -1030,7 +1029,7 @@ fn count_part_i64(xs: &[i64], x: i64, from: usize, end: usize) -> (n: usize)
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -1040,7 +1039,7 @@ fn count_part_i64(xs: &[i64], x: i64, from: usize, end: usize) -> (n: usize)
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -1095,7 +1094,7 @@ impl [i128] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_i128(xs: &[i128], x: i128) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let _none = occurrences_none<Int, xs, x>();
     let _all = occurrences_all<Int, xs, x>(model!(xs.len()), _);
@@ -1110,7 +1109,7 @@ fn count_part_i128(xs: &[i128], x: i128, from: usize, end: usize) -> (n: usize)
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -1120,7 +1119,7 @@ fn count_part_i128(xs: &[i128], x: i128, from: usize, end: usize) -> (n: usize)
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -1175,7 +1174,7 @@ impl [isize] {
 
 // Elements this wide leave no more room in a vector than the count.
 fn count_isize(xs: &[isize], x: isize) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let _none = occurrences_none<Int, xs, x>();
     let _all = occurrences_all<Int, xs, x>(model!(xs.len()), _);
@@ -1190,7 +1189,7 @@ fn count_part_isize(xs: &[isize], x: isize, from: usize, end: usize) -> (n: usiz
         @(occurrences(take_list<Int>(end, xs), x) === occurrences(take_list<Int>(from, xs), x) + n),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Int>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -1200,7 +1199,7 @@ fn count_part_isize(xs: &[isize], x: isize, from: usize, end: usize) -> (n: usiz
         occurrences(take_list<Int>(i, xs), x) === occurrences(take_list<Int>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Int>(xs)) = _;
         let here: @(read_at<Int>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {

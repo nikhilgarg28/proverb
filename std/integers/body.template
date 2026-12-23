@@ -3,7 +3,6 @@
 // with the placeholders of `prim.template`.
 
 use std::logical::{
-    List,
     Model,
     ModelOf,
     congr,
@@ -30,12 +29,12 @@ use std::logical::{
 mod tests;
 
 // The model of a slice is a list as long as the slice.
-fn sized<T: Copy + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
+fn slice_model_len<T: Copy + Model>(s: &[T]) gives(@(length<ModelOf<T>>(s) === s.len())) {
     let _e = project_length(snapshots<T>(snap!(s)), |x: Snap<T>| T::model(x));
 }
 
 // Its elements are the models of the elements.
-fn element<T: Copy + Model>(s: &[T], i: usize)
+fn slice_model_read<T: Copy + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(forall |h: @(i < length<ModelOf<T>>(s))| read_at<ModelOf<T>>(s, i, h) === s[i]))
 {
@@ -72,7 +71,7 @@ impl [{T}] {
 #narrow
 // The count of a block fits a number as wide as the elements.
 fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<{M}>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -97,7 +96,7 @@ fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))
 #broad
 // Elements this wide leave no more room in a vector than the count.
 fn count_{T}(xs: &[{T}], x: {T}) -> (n: usize) gives(@(n === occurrences(xs, x))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<{M}>(xs) === xs.len()) = size;
     let _none = occurrences_none<{M}, xs, x>();
     let _all = occurrences_all<{M}, xs, x>(model!(xs.len()), _);
@@ -122,7 +121,7 @@ fn count_part_{T}(xs: &[{T}], x: {T}, from: usize, end: usize) -> (n: {COUNT})
         ),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<{M}>(xs) === xs.len()) = size;
     let mut n = 0{COUNT};
     let mut i = from;
@@ -133,7 +132,7 @@ fn count_part_{T}(xs: &[{T}], x: {T}, from: usize, end: usize) -> (n: {COUNT})
             === occurrences(take_list<{M}>(from, xs), x) + n
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<{M}>(xs)) = _;
         let here: @(read_at<{M}>(xs, i, h) === xs[i]) = read(h);
         if xs[i] == x {
@@ -182,7 +181,7 @@ fn count_part_{T}(xs: &[{T}], x: {T}, from: usize, end: usize) -> (n: {COUNT})
 #summed
 
 fn wrapping_sum_{T}(xs: &[{T}]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u64;
     let mut start = 0usize;
@@ -212,7 +211,7 @@ fn sum_part_{T}(xs: &[{T}], from: usize, end: usize) -> (s: {DOUBLE})
         ),
     )
 {
-    let _ # size = sized(&xs);
+    let _ # size = slice_model_len(&xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0{DOUBLE};
     let mut i = from;
@@ -222,7 +221,7 @@ fn sum_part_{T}(xs: &[{T}], from: usize, end: usize) -> (s: {DOUBLE})
             === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = element(&xs, i);
+        let _ # read = slice_model_read(&xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
