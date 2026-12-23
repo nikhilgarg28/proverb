@@ -163,7 +163,7 @@ logic fn store_cell_ok<T: ?Discard>(a: Loc, slot: Snap<Slot<T>>, v: Snap<T>, at:
     let empty: @(cell_of<T>(a, Slot::Uninit) === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None))) = _;
     rewrite cell_of<T>(a, slot) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
     rewrite cell_of<T>(a, Slot::Uninit) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
-    Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>())
+    Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>())
 }
 
 // Empty cells have no payload type in the books. A whole cell can
@@ -314,7 +314,7 @@ fn init<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T) -> (h: Grant
     };
     let full: @(cell_of<T>(a, Slot::Init(v)) === one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>()))))) = _;
     let ok: @(stores<Heap, Snap<T>>(cell_of<T>(a, slot), p.loc(), v, copyable<T>(), cell_of<T>(a, Slot::Init(v)))) = {
-        let c = Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), v, copyable<T>());
+        let c = Heap::cell_stores<Snap<T>>(a, layout_size<T>(), layout_align<T>(), _, _, v, copyable<T>());
         rewrite p.loc() => a;
         rewrite cell_of<T>(a, slot) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)) by empty;
         rewrite cell_of<T>(a, Slot::Init(v)) => one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(rec_of(v, copyable<T>())))) by full;
@@ -3664,11 +3664,6 @@ logic fn flip_entry(a: Option<Rec>, b: Option<Rec>, e: @(a === b)) -> @(b === a)
     _
 }
 
-logic fn flip_memory(a: Mem, b: Mem, e: @(a === b)) -> @(b === a) {
-    rewrite a => b by e;
-    _
-}
-
 logic fn flip<T: Logical + Copy>(a: T, b: T, e: @(a === b)) -> @(b === a) {
     rewrite a => b by e;
     _
@@ -4967,48 +4962,6 @@ logic fn extent_of_fit(ob: Option<Block>, off: Nat, sz: Nat, al: Nat)
     }
 }
 
-// A cell in a live block is alive.
-logic fn fits_alive_at(m: Mem, a: Loc, sz: Nat, al: Nat, ob: Option<Block>)
-    -> @((m.raw.blocks)(a.addr().blk) === ob ==> (match ob { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false }) ==> alive(m, a) === true)
-{
-    match ob {
-        Option::Some(b) => |e: @((m.raw.blocks)(a.addr().blk) === Option::Some(b))| |k: @(b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al))| {
-            let e2: @((m.raw.blocks)(a.addr().blk) === Option::Some(b)) = e;
-            let k2: @(b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al)) = k;
-            let lv: @(b.live === true) = _;
-            alive_of(m, a, b, e2, lv)
-        },
-        Option::None => |e: @((m.raw.blocks)(a.addr().blk) === Option::None)| |k: @(true === false)| {
-            let k2: @(true === false) = k;
-            unreachable(_)
-        },
-    }
-}
-
-logic fn fits_alive(m: Mem, a: Loc, sz: Nat, al: Nat, f: @(fits_at(m.raw.blocks, a, sz, al))) -> @(alive(m, a) === true) {
-    let f2: @(fits_at(m.raw.blocks, a, sz, al)) = f;
-    rewrite fits_at(m.raw.blocks, a, sz, al) => match (m.raw.blocks)(a.addr().blk) { Option::Some(b) => b.live === true && a.addr().off + sz <= b.size && typed::multiple(a.addr().off, al) && typed::block_aligned(b.align, al), Option::None => true === false } by prove!(fits_at(m.raw.blocks, a, sz, al) === unfold!(fits_at(m.raw.blocks, a, sz, al)));
-    fits_alive_at(m, a, sz, al, (m.raw.blocks)(a.addr().blk))(prove!((m.raw.blocks)(a.addr().blk) === (m.raw.blocks)(a.addr().blk)))(f2)
-}
-
-// `Some` is one to one.
-logic fn some_inj(x: Mem, y: Mem, e: @(Option::Some(x) === Option::Some(y))) -> @(x === y) {
-    let k: @(some_or(Option::Some(x), x) === some_or(Option::Some(y), x)) = {
-        rewrite Option::Some(x) => Option::Some(y) by e;
-        _
-    };
-    rewrite some_or(Option::Some(x), x) => x by prove!(some_or(Option::Some(x), x) === unfold!(some_or(Option::Some(x), x)));
-    rewrite some_or(Option::Some(y), x) => y by prove!(some_or(Option::Some(y), x) === unfold!(some_or(Option::Some(y), x)));
-    k
-}
-
-logic fn some_or(o: Option<Mem>, d: Mem) -> Mem {
-    match o {
-        Option::Some(z) => z,
-        Option::None => d,
-    }
-}
-
 impl Heap {
     logic fn books_is(v: View, x: HeapStake) -> @(<Heap as Corp>::books(v, x) === hbooks(v, x)) {
         rewrite <Heap as Corp>::books(v, x) => hbooks(v, x) by prove!(<Heap as Corp>::books(v, x) === unfold!(<Heap as Corp>::books(v, x)));
@@ -5016,17 +4969,12 @@ impl Heap {
     }
     // After a store into an empty cell, the books hold with the cell's
     // stake holding the stored value.
-    logic fn cell_store_post<T: Logical + Copy>(m: Mem, m2: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
+    logic fn cell_store_post<T: Logical + Copy>(m: Mem, a: Loc, sz: Nat, al: Nat, v: T, cp: bool, rest: HeapStake,
         g: @((m.tags)(a.addr().blk) === typeid<Heap>()),
-        hv: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))),
-        st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))),
-        e: @(store(m, a, v, cp) === Option::Some(m2)))
-        -> @(<Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
+        hv: @(hbooks(view(m, typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))))
+        -> @(<Heap as Corp>::books(view(stored(m, a, v, cp), typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
     {
-        let e2: @(store(m, a, v, cp) === Option::Some(m2)) = e;
-        rewrite store(m, a, v, cp) => Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))) by st;
-        let q: @(with_rec(m, a, Option::Some(rec_of(v, cp))) === m2) = some_inj(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, e2);
-        rewrite m2 => with_rec(m, a, Option::Some(rec_of(v, cp))) by flip_memory(with_rec(m, a, Option::Some(rec_of(v, cp))), m2, q);
+        rewrite stored(m, a, v, cp) => with_rec(m, a, Option::Some(rec_of(v, cp))) by typed::stored_record(m, a, v, cp);
         rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest);
         rewrite <Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) => hbooks(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) by prove!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)) === unfold!(<Heap as Corp>::books(view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()), hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))));
         let er: @(forall |l: Loc| same(a, l) === false ==> (view(with_rec(m, a, Option::Some(rec_of(v, cp))), typeid<Heap>()).recs)(l) === (view(m, typeid<Heap>()).recs)(l)) =
@@ -5038,11 +4986,11 @@ impl Heap {
     // One step of a store into an empty cell: in a memory whose books hold
     // with the empty cell's stake, the store is the Heap's, does not fault,
     // and leaves books that hold with the full cell's stake.
-    logic fn cell_store_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool, m: Mem, rest: HeapStake,
+    logic fn cell_store_step<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()), v: T, cp: bool, m: Mem, rest: HeapStake,
         h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))))
         -> @((m.tags)(a.addr().blk) === typeid<Heap>()
-            && matches!(store(m, a, v, cp), Option::Some(_))
-            && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> <Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
+            && store(m, a, v, cp, stored(m, a, v, cp))
+            && <Heap as Corp>::books(view(stored(m, a, v, cp), typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest)))
     {
         let h2: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest))) = h;
         rewrite <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) => hjoin(one_cell(a, CellSides::whole(sz, al, Option::None)), rest) by HeapStake::join_is(one_cell(a, CellSides::whole(sz, al, Option::None)), rest);
@@ -5052,15 +5000,10 @@ impl Heap {
         let ra: @((view(m, typeid<Heap>()).recs)(a) === Option::None) = _;
         if id_eq((m.tags)(a.addr().blk), typeid<Heap>()) {
             let g: @((m.tags)(a.addr().blk) === typeid<Heap>()) = id_eq_sound((m.tags)(a.addr().blk), typeid<Heap>(), _);
-            let al1: @(alive(m, a) === true) = fits_alive(m, a, sz, al, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
+            let fit = typed_fit<T>(m, a, sz, al, width, align, fits_own(m, typeid<Heap>(), a, sz, al, g, fa));
             rewrite (view(m, typeid<Heap>()).recs)(a) => (m.recs)(a) by view_recs_own(m, typeid<Heap>(), a, g);
-            let st: @(store(m, a, v, cp) === Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp))))) = store_fresh(m, a, v, cp, al1, ra);
-            let some: @(matches!(store(m, a, v, cp), Option::Some(_))) = {
-                rewrite store(m, a, v, cp) => Option::Some(with_rec(m, a, Option::Some(rec_of(v, cp)))) by st;
-                _
-            };
-            let post: @(forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> <Heap as Corp>::books(view(m2, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))), rest))) =
-                |m2: Mem| |e: @(store(m, a, v, cp) === Option::Some(m2))| Heap::cell_store_post(m, m2, a, sz, al, v, cp, rest, g, h2, st, e);
+            let st = store_fresh(m, a, v, cp, fit, ra);
+            let post = Heap::cell_store_post(m, a, sz, al, v, cp, rest, g, h2);
             _
         } else {
             let d: @(id_eq((m.tags)(a.addr().blk), typeid<Heap>()) === false) = _;
@@ -5071,11 +5014,11 @@ impl Heap {
     }
 
     // The Heap lets a store into an empty cell fill it.
-    logic fn cell_stores<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, v: T, cp: bool)
+    logic fn cell_stores<T: Logical + Copy>(a: Loc, sz: Nat, al: Nat, width: @(sz === layout_size<T>()), align: @(al === layout_align<T>()), v: T, cp: bool)
         -> @(stores<Heap, T>(one_cell(a, CellSides::whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp))))))
     {
         stores_of<Heap, T>(one_cell(a, CellSides::whole(sz, al, Option::None)), a, v, cp, one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
-            |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)))| Heap::cell_store_step(a, sz, al, v, cp, m, rest, h))
+            |m: Mem| |rest: HeapStake| |h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), <HeapStake as Charter>::join(one_cell(a, CellSides::whole(sz, al, Option::None)), rest)))| Heap::cell_store_step(a, sz, al, width, align, v, cp, m, rest, h))
     }
 }
 

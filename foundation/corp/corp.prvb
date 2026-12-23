@@ -10,7 +10,7 @@ use foundation::logical::{Nat, Snap};
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
 use foundation::option::Option;
 use foundation::perm::{Charter, Fungible};
-use foundation::typed::{Loc, Mem, Rec, copyable, store, take, with_rec, with_rec_raw, with_rec_tags, with_rec_same, with_rec_other, same};
+use foundation::typed::{Loc, Mem, Rec, copyable, store, stored, take, with_rec, with_rec_raw, with_rec_tags, with_rec_same, with_rec_other, same};
 
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
@@ -308,9 +308,8 @@ pub logic fn stores<K: Corp, T: Logical + Copy>(
     forall |m: Mem| forall |rest: <K as Corp>::Stake|
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
             ((m.tags)(a.addr().blk) === typeid<K>()
-                && matches!(store(m, a, v, cp), Option::Some(_))
-                && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==>
-                    K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
+                && store(m, a, v, cp, stored(m, a, v, cp))
+                && K::books(view(stored(m, a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
 }
 
 // `K` lets a take of the value at `a` change its stake `x` to `y`, and the
@@ -352,9 +351,8 @@ pub logic fn writes<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, o
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
             ((m.tags)(a.addr().blk) === typeid<K>() &&
                 take(m, a, old, cp, with_rec(m, a, Option::None)) &&
-                matches!(store(with_rec(m, a, Option::None), a, v, cp), Option::Some(_)) &&
-                forall |m2: Mem| store(with_rec(m, a, Option::None), a, v, cp) === Option::Some(m2) ==>
-                    K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
+                store(with_rec(m, a, Option::None), a, v, cp, stored(with_rec(m, a, Option::None), a, v, cp)) &&
+                K::books(view(stored(with_rec(m, a, Option::None), a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
 }
 
 // Direct introductions for Corps whose permissions cannot be taken apart.
@@ -376,9 +374,8 @@ pub logic fn writes_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
                 ((m.tags)(a.addr().blk) === typeid<K>() &&
                     take(m, a, old, cp, with_rec(m, a, Option::None)) &&
-                    matches!(store(with_rec(m, a, Option::None), a, v, cp), Option::Some(_)) &&
-                    forall |m2: Mem| store(with_rec(m, a, Option::None), a, v, cp) === Option::Some(m2) ==>
-                        K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
+                    store(with_rec(m, a, Option::None), a, v, cp, stored(with_rec(m, a, Option::None), a, v, cp)) &&
+                    K::books(view(stored(with_rec(m, a, Option::None), a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
     -> @(writes<K, T>(x, a, old, v, cp, y))
 {
     h
@@ -414,9 +411,8 @@ pub logic fn replaces<K: Corp, T: Logical + Copy, U: Logical + Copy>(x: <K as Co
         K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
             ((m.tags)(a.addr().blk) === typeid<K>() &&
                 take(m, a, old, before, with_rec(m, a, Option::None)) &&
-                matches!(store(with_rec(m, a, Option::None), a, v, after), Option::Some(_)) &&
-                forall |m2: Mem| store(with_rec(m, a, Option::None), a, v, after) === Option::Some(m2) ==>
-                    K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
+                store(with_rec(m, a, Option::None), a, v, after, stored(with_rec(m, a, Option::None), a, v, after)) &&
+                K::books(view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))
 }
 
 // A Corp that can expose an empty state gets the stronger direct
@@ -436,9 +432,8 @@ pub logic fn replaces_from_take_store<K: Corp, T: Logical + Copy, U: Logical + C
         forall |m: Mem| forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(mid, rest)) ==>
                 ((m.tags)(a.addr().blk) === typeid<K>()
-                    && matches!(store(m, a, v, after), Option::Some(_))
-                    && forall |m2: Mem| store(m, a, v, after) === Option::Some(m2) ==>
-                        K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))) = write;
+                    && store(m, a, v, after, stored(m, a, v, after))
+                    && K::books(view(stored(m, a, v, after), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))) = write;
     rewrite replaces<K, T, U>(x, a, old, v, before, after, y) => unfold!(replaces<K, T, U>(x, a, old, v, before, after, y));
     |m: Mem| |rest: <K as Corp>::Stake|
         |ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)))| {
@@ -448,9 +443,8 @@ pub logic fn replaces_from_take_store<K: Corp, T: Logical + Copy, U: Logical + C
                 remove(m)(rest)(ok);
             let clear: @(K::books(view(with_rec(m, a, Option::None), typeid<K>()), <<K as Corp>::Stake as Charter>::join(mid, rest))) = _;
             let installed: @((with_rec(m, a, Option::None).tags)(a.addr().blk) === typeid<K>() &&
-                matches!(store(with_rec(m, a, Option::None), a, v, after), Option::Some(_)) &&
-                forall |m2: Mem| store(with_rec(m, a, Option::None), a, v, after) === Option::Some(m2) ==>
-                    K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest))) =
+                store(with_rec(m, a, Option::None), a, v, after, stored(with_rec(m, a, Option::None), a, v, after)) &&
+                K::books(view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest))) =
                 install(with_rec(m, a, Option::None))(rest)(clear);
             _
         }
@@ -514,9 +508,8 @@ pub logic fn stores_frame<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: 
         forall |m: Mem| forall |rest: <K as Corp>::Stake|
             K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==>
                 ((m.tags)(a.addr().blk) === typeid<K>()
-                    && matches!(store(m, a, v, cp), Option::Some(_))
-                    && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==>
-                        K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))) = ok;
+                    && store(m, a, v, cp, stored(m, a, v, cp))
+                    && K::books(view(stored(m, a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))) = ok;
     stores_of<K, T>(<<K as Corp>::Stake as Charter>::join(x, frame), a, v, cp, <<K as Corp>::Stake as Charter>::join(y, frame),
         |m: Mem| |rest: <K as Corp>::Stake|
         |h: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, frame), rest)))| {
@@ -527,9 +520,8 @@ pub logic fn stores_frame<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: 
                 _
             };
             let after: @((m.tags)(a.addr().blk) === typeid<K>()
-                && matches!(store(m, a, v, cp), Option::Some(_))
-                && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==>
-                    K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, <<K as Corp>::Stake as Charter>::join(frame, rest)))) = access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
+                && store(m, a, v, cp, stored(m, a, v, cp))
+                && K::books(view(stored(m, a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, <<K as Corp>::Stake as Charter>::join(frame, rest)))) = access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
             rewrite <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(y, frame), rest) => <<K as Corp>::Stake as Charter>::join(y, <<K as Corp>::Stake as Charter>::join(frame, rest))
                 by <<K as Corp>::Stake as Charter>::assoc(y, frame, rest);
             after
@@ -538,7 +530,7 @@ pub logic fn stores_frame<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: 
 
 // `stores` from its statement, for Corps outside this module.
 pub logic fn stores_of<K: Corp, T: Logical + Copy>(x: <K as Corp>::Stake, a: Loc, v: T, cp: bool, y: <K as Corp>::Stake,
-    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && matches!(store(m, a, v, cp), Option::Some(_)) && forall |m2: Mem| store(m, a, v, cp) === Option::Some(m2) ==> K::books(view(m2, typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
+    h: @(forall |m: Mem| forall |rest: <K as Corp>::Stake| K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest)) ==> ((m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp)) && K::books(view(stored(m, a, v, cp), typeid<K>()), <<K as Corp>::Stake as Charter>::join(y, rest)))))
     -> @(stores<K, T>(x, a, v, cp, y))
 {
     h

@@ -9059,7 +9059,7 @@ fn typed_record_footprints_cover_both_overlap_directions_and_zero_sized_cells() 
     w.write("empty/lib.prvb", "");
     let std = w.0.join("empty");
     let std = std.to_str().unwrap();
-    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, take, take_fits, fits, multiple, offset_multiple, block_aligned, block_alignment, block_factor, store_hits, cell_at, record_width, rec_of};
+    let source = r#"use foundation::typed::{Mem, Loc, load, load_fits, take, take_fits, store, store_fits, fits, multiple, offset_multiple, block_aligned, block_alignment, block_factor, store_hits, cell_at, record_width, rec_of};
 use foundation::mem::layout_size;
 
 logic fn size<T: ?Discard>(v: Snap<T>, cp: bool)
@@ -9078,6 +9078,12 @@ logic fn checked_take<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, out: Me
     h: @(take(m, a, v, cp, out))) -> @(fits<Snap<T>>(m, a))
 {
     take_fits(m, a, v, cp, out, h)
+}
+
+logic fn checked_store<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, cp: bool, out: Mem,
+    h: @(store(m, a, v, cp, out))) -> @(fits<Snap<T>>(m, a))
+{
+    store_fits(m, a, v, cp, out, h)
 }
 
 logic fn stride<T: ?Discard>(i: Nat)
