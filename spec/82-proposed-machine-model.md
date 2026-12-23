@@ -1,9 +1,10 @@
 # 82. Proposed: a sequential machine model, Corps, and the Heap (RFC 0082)
 
-**Every rule in this chapter is from
-[RFC 0082](../design/rfcs/0082-machine-model.md), a proposal the owner has not
-decided. None is implemented.** Until it is accepted and built, chapter 9
-stays in force.
+**The rules of this chapter are from
+[RFC 0082](../design/rfcs/0082-machine-model.md), except that
+[RFC 0107](../design/rfcs/0107-access-through-claims.md) adds `corp.claim`,
+`ptr.borrow` and `ptr.offset` and changes `heap.grant`.** Until they are
+built, chapter 9 stays in force.
 
 r[mach.model]
 The machine model has two layers. Layer 0, raw memory, is a set of blocks.
@@ -85,42 +86,68 @@ holdings go to the writer. Both are stated with the logical `observe`,
 which reads a value's bytes and ghost record without moving or copying
 anything, and the derived `replace`, a take followed by a store.
 
-r[place.trait]
-`Place<T, a>` is implemented for a permission that lets its holder read a
-`T` at address `a`, and `PlaceMut<T, a>` for one that lets it write. An
-implementation names its Corp and gives `ready`, `value` and the proof
-`load_ok`, and for `PlaceMut` also `set` and the proofs `store_ok`,
-`set_ready`, `set_value` and `set_frame` (a write changes nothing outside
-the Corp's own stakes), stated against `stakes<C>(self)`: the join of
-the stakes of the Shares at `C`'s asset that the value owns. The compiler
-computes `stakes` as it computes `Held`: through fields of runtime and
-`Phantom` types and the active variant of an enum, never inside a `Snap`,
-a logical field or a proof field, and never into what is stored in a cell,
-which memory's ghost record holds. `frame<C>(self)` is the value with, in
-each struct that has a Share at `C`'s asset as a field, that Share and the
-struct's logical and proof fields replaced by placeholders; runtime fields,
-other permissions and other Corps' Shares are kept.
+r[corp.claim]
+A permission reaches a Corp's memory through a claim to a state. The
+library that declares the permission chooses the state, a type `G` of
+plain data, and an index type `I` for what never changes while the
+permission lives, such as a location and a length. It implements
+`foundation::corp::State<S, I>` for `G`: `G::holds(x, i)` is an invariant
+between a state and its index, and `G::stake(x, i)` the stake of `S` they
+stand for. `foundation::corp::Holding<S, K, x>` is the type of the Shares
+that `corp.trait` puts at the Corp `K`'s own asset: the claim to the stake
+`x` in `K`'s books. `Claim<K, I, G, i>` is the claim, in the same books, to
+the stake of its field `state: Snap<G>` at `i`. Where `corp.trait`
+or `env.birth` speaks of a Share at a Corp's asset, or of the stakes a Corp
+has handed out, it means Holdings and Claims. Both are linear and have no bytes: neither can be copied, dropped or
+built outside `foundation::corp`. A Claim's state may be read in proofs
+anywhere, as a snapshot that proves nothing once the Claim is gone. Nothing
+outside `foundation::corp` may assign or replace the state, or lend it
+exclusively. `claim(h, x)` turns a Holding into a Claim with the state `x`,
+given a proof that its stake is `G::stake(x, i)` and one of `G::holds(x,
+i)`; `holding(c)` turns it back, and `valid(&c)` gives
+`G::holds(c.state, i)`.
 
-r[ptr.via]
-A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. `p.via(&c)`
-yields a read-only place of type `T` at `p`, and `p.via_mut(&mut c)` an
-exclusive one, where `c`'s type implements `Place<T, a>` or
-`PlaceMut<T, a>`. Each needs a proof that `p.loc === a` and one that `c`
-is ready, and the yielded place holds `c`'s value; when an exclusive
-place's use ends, `c` holds `set` of the value left in it. The place
-borrows `c` while it is in use.
+r[ptr.borrow]
+A `Ptr<T>` does not implement `Deref`, so `*p` is rejected. Two trusted
+functions of `foundation::corp`, generic in the Corp and the state, lend
+the value a pointer leads to. `borrow(p, &c, v)` gives a `&T` that borrows
+the Claim `c` and whose value is `v`. It needs
+`reads<K, T>(G::stake(c.state, i), p.loc(), v)`.
+`borrow_mut(p, &mut c, old, next, after)` gives a `&mut T` that borrows `c`
+exclusively and whose value is `old`. It needs
+`reads<K, T>(G::stake(c.state, i), p.loc(), old)` and, for every value `v`,
+`G::holds(next(v), i)`,
+`writes<K, T>(G::stake(c.state, i), p.loc(), v, G::stake(next(v), i))` and
+`after(next(v), v)`. When the loan ends with the value `v` in the
+place, `c.state` is `next(v)`, and the caller knows `after(c.state, v)`.
+Nothing outside `c` changes. An access therefore needs the whole right to
+it in one Claim: two Claims that hold parts of that right are joined first.
+
+r[ptr.offset]
+`offset(p, &c, n)`, of `foundation::corp`, is the pointer to the `n`-th
+cell of type `T` after `p`; its location is `p.loc().elem<T>(n)`. It needs
+a proof that, in every memory `K`'s books accept with `c`'s stake, the
+bytes of that cell lie inside one live block of `K`.
 
 r[heap.grant]
 `Grant<T, a, f>` from `std::heap` is the right, at fraction `f`, to the cell
-of type `T` at `a`. Its state `slot: Snap<Slot<T>>` is `Slot::Uninit` or
-`Slot::Init(v)`; it may be read anywhere and assigned only inside
-`std::heap`. Every Grant is a `Place<T, a>`, ready when its slot is `Init`,
-and a Grant at fraction 1 is a `PlaceMut<T, a>`. A Grant at fraction 1
+of type `T` at `a`. It holds a Claim (`corp.claim`) in the Heap's books.
+Its slot, `g.slot()`, is `Slot::Uninit` or `Slot::Init(v)`; it may be read
+in proofs anywhere, and changes only through the operations below. When
+the slot is `Init(v)`, `g.get(p)` gives a `&T` to `v`, and at fraction 1
+`g.get_mut(p)` a `&mut T`; the slot is `Init` of the value left when that
+loan ends. Both need a proof that `p.loc()` is `a`. A Grant at fraction 1
 splits into two at `HALF` that agree on the slot, and two at `HALF` with
-equal slots rejoin. `init` needs a Grant that is not ready and leaves it
-ready with the value; `take` needs a ready one and leaves it not ready;
-`free` needs the Grant at fraction 1, not ready, with the allocation's
-`Block`. Each of these gives its results' `ready` and `value` as facts.
+equal slots rejoin. `init` needs an `Uninit` slot and leaves it `Init` with
+the value; `take` needs an `Init` one and leaves it `Uninit`; `free` needs
+the Grant at fraction 1, `Uninit`, with the allocation's `Block`. Each of
+these gives its results' slots as facts. At fraction 1, `g.into_holding(slot)`
+gives up the Grant for its Holding (`corp.claim`), whose stake is
+`cell_of<T>(a, slot)`, and `Grant::from_holding` makes a Grant of such a
+Holding. The lemmas `cell_reads` and `cell_writes` of `std::heap` say that
+the stake of a cell that holds a value reads that value and writes any
+other, so a user's own permission over a cell proves its access without
+seeing the Heap's books.
 Allocation needs the root permission `Heap`, which is the Heap Corp's type.
 
 r[env.birth]
@@ -137,7 +164,7 @@ r[mach.assign]
 Every assignment `p = e` to an initialized place installs the new value
 first and then drops the old one, whatever the place is: a local, a field
 of one, an array element, or a place reached through a reference or
-yielded by `via_mut`. In memory this is a replace followed by the drop, so
+yielded by `borrow_mut`. In memory this is a replace followed by the drop, so
 a Corp's books hold while the destructor runs. Assigning over a linear
 value is an error, as before. This replaces the drop-first order of
 `values.open.assign`, of the note under `core.check.assign`, and of
