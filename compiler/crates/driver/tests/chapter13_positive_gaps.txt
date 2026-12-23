@@ -49,6 +49,9 @@ logic-call-infer/nested-call.accept.prvb P0100
 logic-call-infer/partly-written.accept.prvb P0100
 logic-call-infer/written-argument-wins.accept.prvb P0100
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
+logic-hole/equal-snapshots-declared-model.accept.prvb P0312
+logic-hole/equal-snapshots-known.accept.prvb P0312
+logic-hole/equal-snapshots.accept.prvb P0312
 logic-match-refine/arm-states-variable.accept.prvb P0225
 logic-prop/declared-propositions-erase.accept.prvb P0300
 logic-prop/declared-props-construct-match.accept.prvb P0300
@@ -59,12 +62,14 @@ logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0300
 machine/assign-replace-then-drop.accept.prvb P0103
 machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
+machine/claim-invariant.accept.prvb P0103
+machine/claim-own-wrapper.accept.prvb P0103
+machine/grant-read-write.accept.prvb P0103
 machine/halves-read.accept.prvb P0103
 machine/heap-cycle.accept.prvb P0103
 machine/nested-grant-halves.accept.prvb P0103
-machine/place-own-wrapper.accept.prvb P0100
+machine/offset-in-run.accept.prvb P0103
 machine/struct-roundtrip.accept.prvb P0103
-machine/via-read-write.accept.prvb P0103
 mem-cell/nested-ownership.accept.prvb P0100
 mod-prelude/prelude-names-need-no-import.accept.prvb P0300
 name-binding/generic-unique.accept.prvb P0300
