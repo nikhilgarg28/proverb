@@ -26,10 +26,16 @@ core-semantics/plain-join-read.reject.prvb:7 P0310: reported
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: not yet: this type
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
+fn-accessor/accessor-result-and-its-argument.reject.prvb:8 P0307: reported
 fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor yielding a place it owns
+fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb:10 P0307: reported
 fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: reported
+fn-accessor/alias-part-and-held-part.reject.prvb:11 P0307: reported
 fn-accessor/conditional-accessor-entry-tags-variant-2.reject.prvb:11 P0311: reported
 fn-accessor/conditional-accessor-entry-tags.reject.prvb:9 P0312: reported
+fn-accessor/dependent-field-through-alias.reject.prvb:8 P0313: reported
+fn-accessor/exclusive-alias-and-held-place.reject.prvb:8 P0307: reported
+fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb:9 P0307: reported
 fn-accessor/inserted-value-proof-variant-2.reject.prvb:14 P0312: reported
 fn-accessor/inserted-value-proof.reject.prvb:14 P0312: reported
 fn-accessor/mutable-accessor-yield-proofs-variant-2.reject.prvb:13 P0312: reported
@@ -44,6 +50,7 @@ fn-accessor/mutable-payload-accessor-exclusive-variant-8.reject.prvb:17 P0312: r
 fn-accessor/mutable-payload-accessor-exclusive.reject.prvb:17 P0312: reported
 fn-accessor/shared-accessor-temporaries-variant-2.reject.prvb:11 P0307: reported
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb:13 P0210: reported
+fn-accessor/shared-alias-and-exclusive-place.reject.prvb:8 P0307: reported
 fn-accessor/shared-element-accessors-bound-variant-2.reject.prvb:11 P0312: reported
 fn-accessor/shared-element-accessors-bound-variant-3.reject.prvb:10 P0312: reported
 fn-accessor/shared-element-accessors-bound-variant-4.reject.prvb:6 P0312: reported
@@ -88,6 +95,8 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
+fn-contract/let-names-too-many.reject.prvb:13 P0201: reported
+fn-contract/let-names-too-many.reject.prvb:14 P0201: reported
 fn-contract/logical-context-own-candidates.reject.prvb:4 P0230: reported
 fn-contract/logical-context-runtime-candidates-variant-2.reject.prvb:4 P0219: reported
 fn-contract/logical-requirements-kept.reject.prvb:4 P0225: reported
@@ -117,10 +126,10 @@ fn-contract/requirements-at-calls-and-entry-variant-2.reject.prvb:11 P0312: repo
 fn-contract/requirements-at-calls-and-entry-variant-3.reject.prvb:14 P0312: reported
 fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-contract/shared-payload-guarantee.reject.prvb:12 P0312: reported
-fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:58 P0224: not yet: a call whose implementations the compiler could not find
+fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:58 P0224: reported
 fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
 fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:58 P0224: not yet: `#` entries with wrong labels
-fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:87 P0224: not yet: an index that is not a parameter in scope
+fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:87 P0224: reported
 fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: not yet: a permission the compiler could not type
@@ -386,15 +395,18 @@ logic-fn/pure-logic-shared-inputs-variant-2.reject.prvb:26 P0312: reported
 logic-fn/pure-logic-shared-inputs-variant-3.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-4.reject.prvb:18 P0202: reported
 logic-fn/pure-logic-shared-inputs-variant-5.reject.prvb:18 P0220: reported
+logic-fn/recursion-on-two-parameters.reject.prvb:23 P0312: reported
 logic-fn/runtime-predicate-unused-body.reject.prvb:8 P0312: reported
 logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 on line 11
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0312 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
+logic-hole/another-name.reject.prvb:7 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:4 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
 logic-hole/hole-no-value-or-proposition-variant-2.reject.prvb:4 P0200: not yet: `_` where no proof is expected
 logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: reported
 logic-hole/irrelevant-implications.reject.prvb:4 P0312: reported
+logic-hole/known-constructor.reject.prvb:5 P0312: reported
 logic-hole/late-unused-proof-checked.reject.prvb:4 P0312: reported
 logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
@@ -612,7 +624,19 @@ ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-reachable/after-return.reject.prvb:5 P0255: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
-ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
+ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
+ops-try/continuing-fact-one.reject.prvb:9 P0201: reported
+ops-try/continuing-fact.reject.prvb:7 P0312: reported
+ops-try/different-error.reject.prvb:5 P0200: reported
+ops-try/double-wrap.reject.prvb:5 P0200: reported
+ops-try/failure-postcondition.reject.prvb:5 P0312: reported
+ops-try/inner-linear-leak.reject.prvb:15 P0311: reported
+ops-try/missing-carrier.reject.prvb:5 P0287: reported
+ops-try/option-into-result.reject.prvb:5 P0200: reported
+ops-try/plain-operand.reject.prvb:5 P0225: reported
+ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
+ops-try/took-not-proved.reject.prvb:33 P0312: reported
+ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
 ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
@@ -1104,6 +1128,7 @@ values-match/guarded-name-pattern-only.reject.prvb:7 P0200: reported
 values-match/guarded-payload-identity-variant-2.reject.prvb:33 P0300: reported
 values-match/guarded-payload-identity.reject.prvb:33 P0243: reported
 values-match/guarded-place-evidence.reject.prvb:10 P0310: reported
+values-match/ignored-linear-payload-of-fresh-value.reject.prvb:11 P0245: reported
 values-match/indexed-match-borrows-variant-2.reject.prvb:12 P0312: reported
 values-match/indexed-match-borrows-variant-3.reject.prvb:21 P0307: reported
 values-match/integer-pattern-proofs-variant-2.reject.prvb:26 P0200: reported

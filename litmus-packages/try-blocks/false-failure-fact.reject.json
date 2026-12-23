@@ -1,15 +1,17 @@
 {
   "question": "Is a failure-only fact unavailable on the continuing path?",
   "spec": [
-    "ops.try.fact"
+    "ops.try.fact",
+    "ops.try.standard"
   ],
   "rfc": "0002",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::ops::Try;\nfn f(input: Option<u32>) -> Option<u32> {\n    let before = model!(input);\n    let mapping = Option<u32>::try_view(before);\n    let x = input?;\n    let wrong: @(match before { Some(_) => false, None => true }) = _;\n    Some(x)\n}\n"
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(input: Option<u32>) -> Option<u32> {\n    let before = model!(input);\n    let x = input?;\n    let _wrong: @(before === None) = _;\n    Some(x)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "cannot prove the operand was None on the continuing path"
+    "contains": "no fact in scope proves what this needs"
   }
 }

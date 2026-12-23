@@ -5309,6 +5309,56 @@ fn chapter13_generic_length_proofs_distinguish_const_binders() {
     );
 }
 
+/// GCC 12 and 13 lose a pointer that a call finds in a structure it is
+/// passed straight from behind another pointer (`copied` in the C
+/// backend's `emit.rs`), so the call is passed a local copy.
+#[test]
+fn c_calls_take_a_structure_behind_a_pointer_from_a_local() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::lifetime::{Lifetime, RefMut};
+struct Slot<k: Lifetime> { r: Option<RefMut<k, u32>> }
+fn same<k: Lifetime>(r: Option<RefMut<k, u32>>) -> Option<RefMut<k, u32>> { r }
+fn take<k: Lifetime>(s: &mut Slot<k>) -> Option<RefMut<k, u32>> {
+    let x = same(s.r);
+    s.r = None;
+    x
+}
+fn main() -> u32 {
+    let mut v = 1u32;
+    {
+        using v.lend_mut() as r {
+            let mut s = Slot { r: Some(r) };
+            match take(&mut s) {
+                Some(mut item) => { item.deref_mut() = 7; },
+                None => {},
+            }
+        }
+    }
+    v
+}
+",
+    );
+    for profile in ["dev", "release"] {
+        let ran = w.run(&["run", "main.prvb", "--backend", "c", "--profile", profile]);
+        assert_eq!(ran.status.code(), Some(7), "{profile}: {}", text(&ran));
+    }
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "main.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("main.c")).unwrap();
+    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    assert!(c.contains("(pv_arg0);"), "{c}");
+}
+
 #[test]
 fn index_and_range_need_bounds_proofs() {
     let w = Workspace::new();
@@ -8467,24 +8517,24 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     assert!(child.wait().unwrap().success());
 }
 
-/// Owner decision 10: the source prelude stays fixed, so the proof-slot
-/// examples import `pow2`, and each names its library root. Every
-/// example the parser reads is checked as a package: an accepted one
-/// checks, and a rejected one stops at its intended obligation, the
-/// text it expects in the first error's message or help (M1-130).
-#[test]
-fn proof_slot_packages_reach_their_decided_verdicts() {
+/// Checks each example of `litmus-packages/<topic>` as a package, but those
+/// the parser does not read and those `pending`: an accepted one checks,
+/// and a rejected one stops with its expected text in the first error.
+/// Returns how many were checked.
+fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../litmus-packages/proof-slots");
+        .join("../../../litmus-packages")
+        .join(topic);
     let mut paths: Vec<_> = fs::read_dir(&fixtures)
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     paths.sort();
     let check = |path: &std::path::Path| -> Option<Result<(), String>> {
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let fixture: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        if fixture.get("unparsed").is_some() {
+        if fixture.get("unparsed").is_some() || pending.contains(&name.as_str()) {
             return None;
         }
         let w = Workspace::new();
@@ -8535,7 +8585,28 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
     });
     let failures: Vec<_> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(failures.is_empty(), "{failures:#?}");
-    assert_eq!(results.len(), 42);
+    results.len()
+}
+
+/// Owner decision 10: the source prelude stays fixed, so the proof-slot
+/// examples import `pow2`, and each names its library root. Every
+/// example the parser reads is checked as a package: an accepted one
+/// checks, and a rejected one stops at its intended obligation, the
+/// text it expects in the first error's message or help (M1-130).
+#[test]
+fn proof_slot_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("proof-slots", &[]), 42);
+}
+
+/// RFC 0002's examples. The two over a `using` block wait for scopes of
+/// any type, which only the built-in lending has today.
+#[test]
+fn try_block_packages_reach_their_decided_verdicts() {
+    let pending = [
+        "inner-using-cleanup.accept.json",
+        "outer-using-remains.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("try-blocks", &pending), 55);
 }
 
 #[cfg(feature = "jitter")]

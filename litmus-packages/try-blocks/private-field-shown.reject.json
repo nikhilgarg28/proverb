@@ -1,0 +1,17 @@
+{
+  "question": "Is an opened law refused when it shows a private field?",
+  "spec": [
+    "ops.try.trait"
+  ],
+  "rfc": "0098",
+  "entry": "app",
+  "error": {
+    "path": "app/status.prvb",
+    "contains": "exposes the private field `code`"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod status;\n\nuse crate::status::Status;\n\nfn pass(input: Status) -> Status {\n    let _x = input?;\n    Status::new(0i32)\n}\n",
+    "app/status.prvb": "use std::logical::ModelOf;\nuse std::ops::{Branch, Try};\n\n// A negative code is an error.\npub struct Status {\n    code: i32,\n}\n\npub struct Errno {\n    pub code: i32,\n}\n\nimpl Status {\n    pub fn new(code: i32) -> Self {\n        Status { code }\n    }\n}\n\nimpl Try for Status {\n    type Output = i32;\n\n    type Residual = Errno;\n\n    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<i32, Errno>>) -> Prop {\n        match b {\n            Branch::Continue(x) => s.code === x && x >= 0,\n            Branch::Break(e) => s.code === e.code && e.code < 0,\n        }\n    }\n\n    logic fn made(b: ModelOf<Branch<i32, Errno>>, r: ModelOf<Self>) -> Prop {\n        match b {\n            Branch::Continue(x) => r.code === x,\n            Branch::Break(e) => r.code === e.code,\n        }\n    }\n\n    fn branch(self) -> (b: Branch<i32, Errno>) gives(@(unfold!(Self::took(self, b)))) {\n        if self.code >= 0i32 {\n            Branch::Continue(self.code)\n        } else {\n            Branch::Break(Errno { code: self.code })\n        }\n    }\n\n    fn from_output(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {\n        Status { code: x }\n    }\n\n    fn from_residual(x: Errno) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {\n        Status { code: x.code }\n    }\n}\n"
+  }
+}

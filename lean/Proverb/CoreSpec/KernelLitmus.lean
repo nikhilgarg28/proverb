@@ -2114,6 +2114,18 @@ def pickMainBody (changed : Place KTm KTy) : S :=
   .var "r" .bool <| .assign (loc "r") (.use (.copy (loc "h"))) <|
   .release "h" [] <| .ret (.copy (loc "r")) []
 
+/-- `fn first_mut(t: &mut bool) -> &mut bool`, trusted, and
+`fn both(p: &mut Pair) -> (&mut bool, &mut bool) { hold y = first_mut(&mut p.a);
+return places (y, p.<f>) }`: what an accessor call holds is yielded only
+through the place the call yields (`core.check.hold`). -/
+def yieldBesideCall (name f expect : String) : TraitCase :=
+  { name, expect
+    fns := [("pair_get", pairGetSig), ("first_mut",
+      { params := [("t", .mut, .bool)], ret := .places [(true, .bool)] })]
+    sig := { params := [("p", .mut, pair)], ret := .places [(true, .bool), (true, .bool)] }
+    body := .holdCall "y" { callee := .fn "first_mut" } [.mut (.field (loc "p") "a")] [] [] []
+      (.retPlaces [loc "y", .field (loc "p") f] []) }
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -2165,7 +2177,10 @@ def clearCases : List TraitCase :=
       sig := pickMainSig, body := pickMainBody (loc "x"), expect := "ok" },
     { name := "a place lent by & to an accessor call is held by it"
       fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
-      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" } ]
+      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" },
+    yieldBesideCall "an accessor yields a place another accessor yields and its argument" "a" "core.check.hold",
+    yieldBesideCall "an accessor yields a place another accessor yields and a place its argument is apart from"
+      "b" "ok" ]
 
 structure Case where
   name : String
@@ -2223,7 +2238,45 @@ def fieldPartSig (ex : Bool) : Sig :=
   { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
 def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
 
-def tupleCases : List Case := [
+/-- `fn held_split(t: &mut (bool, bool)) -> (& or &mut bool, & or &mut bool)`,
+its two results of the modes given. -/
+def heldSplitSig (ex1 ex2 : Bool) : Sig :=
+  { params := [("t", .mut, boolPair)], ret := .places [(ex1, .bool), (ex2, .bool)] }
+/-- `hold x = &<ex> t.0; return places ps`. -/
+def heldSplitBody (ex : Bool) (ps : List (Place KTm KTy)) : S :=
+  .hold "x" ex (.field (loc "t") "0") [] (.retPlaces ps [])
+
+/-- `fn nested(t: &mut ((bool, bool), bool)) -> (&mut bool, &mut bool)`. -/
+def heldNestedSig : Sig :=
+  { params := [("t", .mut, .tuple [boolPair, .bool])], ret := .places [(true, .bool), (true, .bool)] }
+
+/-- Yielding a place is a use of it, so an alias in force must allow it
+(`core.check.hold`): a place an alias holds is yielded only through the
+alias, however the place is reached. -/
+def heldYieldCases : List Case :=
+  let t0 := Place.field (loc "t") "0"
+  let t1 := Place.field (loc "t") "1"
+  [ ⟨"an accessor yields an exclusive alias and the place it holds",
+      heldSplitSig true true, heldSplitBody true [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields a held place and then its exclusive alias",
+      heldSplitSig true true, heldSplitBody true [t0, loc "x"], "core.check.hold"⟩,
+    ⟨"an accessor yields an exclusive alias and a place apart from it",
+      heldSplitSig true true, heldSplitBody true [loc "x", t1], "ok"⟩,
+    ⟨"an accessor yields a shared alias and the place it holds by &mut",
+      heldSplitSig false true, heldSplitBody false [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields by & an exclusive alias and the place it holds",
+      heldSplitSig false false, heldSplitBody true [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields a shared alias and the place it holds by &",
+      heldSplitSig false false, heldSplitBody false [loc "x", t0], "ok"⟩,
+    ⟨"an accessor yields an alias and an alias of it", heldSplitSig true true,
+      .hold "x" true t0 [] (.hold "y" true (loc "x") [] (.retPlaces [loc "y", loc "x"] [])),
+      "core.check.hold"⟩,
+    ⟨"an accessor yields a part of an alias and another part of the place it holds",
+      heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field t0 "1"], "core.check.hold"⟩,
+    ⟨"an accessor yields two parts of an alias",
+      heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field (loc "x") "1"], "ok"⟩ ]
+
+def tupleCases : List Case := heldYieldCases ++ [
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
   ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,
