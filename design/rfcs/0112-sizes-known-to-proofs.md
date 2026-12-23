@@ -11,8 +11,8 @@ type's size and alignment. RFC 0082 made them opaque, and gave two types
 with one snapshot type one layout. That is unsound, and it is too weak for
 `transmute`. This RFC makes a layout the type's own, and computed: a proof
 knows the size and alignment of every type without type parameters, structs,
-enums and unions included. It says nothing about the order or the offsets
-of fields.
+enums and unions included. Trait values are the exception. It says nothing
+about the order or the offsets of fields.
 
 It changes `mach.value` and adds `mach.value.size`. The rest of RFC 0082
 stands. The owner chose this on 2026-12-23
@@ -71,7 +71,13 @@ call replaces it by the layout of the argument. A type made of `T` has a
 layout computed from it, so `layout_size<Ptr<T>>()` is known and
 `layout_size<(T, T)>()` is not. Where generic code needs a fact about it,
 it asks its caller with `needs`, and a caller with concrete types proves it
-by computing.
+by computing. An associated type of a parameter has a variable too, and
+where a bound fixes the type (`T: Tr<Out = U>`) its layout is `U`'s. A
+length that is a parameter is a term, so `[u8; N]` has a layout over `N`.
+
+**Trait values.** What a trait value takes beside its payload is the
+compiler's business, so its layout is opaque. It is looked up by the
+payload's own layout and the bounds, never by a snapshot type.
 
 **What stays unknown.** The order and the offsets of a type's fields. The
 compiler may still reorder them. A type that wants them known will say so
@@ -79,9 +85,15 @@ with a `repr`, which is
 RFC 0111's subject, as is which bytes are a valid value.
 
 **The size limit.** No value is larger than the target's `isize` allows, so
-that every size fits `usize`. A type over it has no meaningful layout, and
-the computed one is empty. No program can use that, since the compiler
-refuses to build one with such a type.
+that every size fits `usize`. A type over that limit gets the layout of a
+type without bytes. The compiler refuses to build a program that has a
+value of such a type or asks for its size. A proof may still name one,
+since proofs are erased first, so the limit has to be part of what is
+computed for a generic type as well. `layout_size<[T; 2]>() === 2 *
+layout_size<T>()` is not provable by itself: at `T = [u8; 2^62]` it would
+say `0 === 2^63`. It is provable from `2 * layout_size<T>() <= isize::MAX`.
+The backends today refuse any object over `2^31 - 1` bytes, which is a
+limit of the implementation and not of the rule.
 
 ### What it costs
 
@@ -100,12 +112,19 @@ place values without overlap. It is now also trusted to be the one the
 proofs use. The compiler and the Lean model compute it separately, and
 tests compare the size a proof gives with the one `size_of` returns.
 
+*C must agree.* The C compiler lays out types itself, and on some 32-bit
+targets it aligns a `u64` to 4 where this rule says 8. The C backend
+therefore asserts, in the C it writes, the size and alignment of every type
+of the program, since a proof that used one leaves no trace there. On such
+a target a program with a type that differs is not built. Taking each
+scalar's alignment from the target is left to RFC 0111.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb`, `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-of-parameter.reject.prvb` |
-| `mach.value.size` | `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-of-snapshot.reject.prvb`, `litmus/machine/size-of-snapshot-part.reject.prvb`, `litmus/machine/size-of-snapshot-generic.reject.prvb`, `litmus/machine/size-of-union.reject.prvb` |
+| `mach.value` | `litmus/machine/struct-roundtrip.accept.prvb`, `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-of-parameter.reject.prvb`, `litmus/machine/size-of-associated.reject.prvb` |
+| `mach.value.size` | `litmus/machine/size-computed.accept.prvb`, `litmus/machine/size-rounded.accept.prvb`, `litmus/machine/size-over-limit.reject.prvb`, `litmus/machine/size-of-snapshot.reject.prvb`, `litmus/machine/size-of-snapshot-part.reject.prvb`, `litmus/machine/size-of-snapshot-generic.reject.prvb`, `litmus/machine/size-of-union.reject.prvb` |
 
 ## Interactions
 

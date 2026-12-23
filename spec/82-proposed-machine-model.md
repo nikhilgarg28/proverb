@@ -51,12 +51,15 @@ A load or a store moves a whole value. `size_of<T>()` and `align_of<T>()`
 are constants of the target. Proofs see them through `Layout.size` and
 `Layout.align` of `T`'s layout, a pair `(k, m)`, which unfold to `m * 2^k`
 and `2^k`: the alignment is a power of two and divides the size. The
-layout is `T`'s own, not its snapshot type's. For a type with no type
-parameters it is computed, by the rule the backends lay values out with
-([mach.value.size]): two such types have provably equal sizes exactly where
-their sizes are equal. A type parameter's layout is unknown, and one type
-parameter has one layout. No proof sees the order or the offsets of a
-type's fields. The
+layout is `T`'s own, not its snapshot type's. It is computed by the rule
+the backends lay values out with ([mach.value.size]), so two types whose
+layouts are known have provably equal sizes exactly where their sizes are
+equal. Three kinds of type have a layout that is not known: a type
+parameter and an associated type of one, which have one layout each, equal
+to that of a type the bounds fix them to; a hidden type of a trait value;
+and a trait value itself, whose layout is one for the same payload type
+under the same bounds. A type made of these has a layout computed from
+theirs. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
@@ -68,19 +71,25 @@ once. No other fact
 about a type's bytes is available.
 
 r[mach.value.size]
-An integer, a float, `bool` and `char` take their width in bytes and are
-aligned to it. `Ptr<T>`, a function pointer and `usize` have the target's
-pointer width, whatever `T` is, and a slice reference is two of them. A
-logical type takes no bytes and is aligned to 1. An array of `n` elements
+A type with no run-time representation, that is a logical type or a
+`Phantom` one, takes no bytes and is aligned to 1. An integer or a float
+of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4, and
+each is aligned to its size. `Ptr<T>`, a function pointer, `usize` and
+`isize` have the target's pointer width, whatever `T` is. A reference to a
+slice or to a `str` is a pointer and a `usize`. An array of `n` elements
 takes `n` times the element's size and has its alignment, or 1 where the
-size is 0. A struct and a tuple have the size and alignment of their
-run-time fields placed in turn, each at the next multiple of its alignment,
-rounded up to the largest. A union has those of its largest and its most
-aligned variant. An enum is a `u32` tag, then its variants in one space
-aligned for all of them. Only the resulting size and alignment are known to
-a proof. The size of a trait value is not known, though it is the same for
-one payload type under one set of bounds. A type whose size does not fit
-the target's `isize` is not built.
+size is 0. A struct and a tuple place their run-time fields in turn, each
+at the next multiple of its alignment. A union places its variants, each
+as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
+its variants placed as a union's at the next multiple of their alignment;
+where no variant has bytes it is the tag alone. A struct, tuple, union or
+enum is aligned to the largest alignment in it, and its size is rounded up
+to a multiple of that. Where a size computed this way is over the target's
+largest `isize`, the layout is instead that of a type without bytes, and a
+program that has a value of the type or asks for its size is not built. A
+fact about a type parameter's size therefore holds of a type made of it
+only as far as the sizes stay within that limit: `layout_size<[T; 2]>()` is
+`2 * layout_size<T>()` where that product is at most the largest `isize`.
 
 r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of
