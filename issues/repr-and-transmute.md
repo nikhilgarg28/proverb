@@ -13,7 +13,7 @@ these choices.
 
 | # | Question | Recommendation | State |
 |---|---|---|---|
-| T1 | How `#[repr(C)]` relates to `extern struct` | `#[repr(C)]` fixes the layout only; `extern struct` keeps meaning that layout and permission to cross to C | open |
+| T1 | How `#[repr(C)]` relates to `extern struct` | `#[repr(C)]` fixes the layout only; `extern struct` keeps meaning that layout and permission to cross to C | the owner agreed, 2026-12-23 10:10Z |
 | T2 | Which types may be transmuted | A type opts in with a derive, which refuses padding, pointers, logical data, `Drop` and linear types | open |
 | T3 | What `transmute` asks of its caller | Equal sizes when any bytes are valid for the target; otherwise a proof that these bytes are | open |
 | T4 | How an enum fixes its tag | `#[repr(u8)]` without payloads, `#[repr(C, u8)]` with them, and tag values written in the declaration | open |
@@ -35,3 +35,7 @@ these choices.
 ### 2026-12-23, project thread "Design repr and transmute"
 Raised with the draft of RFC 0111. The owner asked for `repr(C)` and
 similar so that transmute can be proved.
+
+### 2026-12-23 10:10Z, the owner on T1
+Both stay. `#[repr(C)]` fixes the layout of any struct, and `extern struct`
+means that layout and that its values may cross to C.
