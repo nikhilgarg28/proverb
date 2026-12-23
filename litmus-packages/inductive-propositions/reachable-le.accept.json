@@ -1,0 +1,16 @@
+{
+  "question": "Does induction on a proof give a fact by arithmetic at each step?",
+  "spec": [
+    "logic.fn.total.prop",
+    "logic.prop.match.parts",
+    "logic.prop.match"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn le(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a <= b) {\n    match ab {\n        Reachable::Same @ eq => _,                              // a === b\n        Reachable::Via(m) @ (s, rest) => { let h = le(m, b, rest); _ }   // m === a + 1 and m <= b\n    }\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
+  }
+}
