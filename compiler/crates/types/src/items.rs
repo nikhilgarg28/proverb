@@ -1845,7 +1845,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// key (`types.param.index`): a logical parameter in scope, a logical
     /// binder of a trait value type, or a numeral. Another name, as a
     /// field a field type depends on, is known only as written: it is
-    /// unknown here, and agrees with every argument.
+    /// unknown here, and agrees with every argument, as a term in a body
+    /// does.
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
         if let Some(n) = numeral_argument(self.reader.text(self.file), arg) {
             return self.mk(Kind::Numeral(n));
@@ -1884,6 +1885,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             if self.body_locals && self.generics.iter().all(|p| p.decl != decl) {
                 return self.mk(Kind::LocalTerm(decl));
             }
+        }
+        // in a body, a term that is no name (`Raw<a, {1 << 20}>`) is the
+        // index as written, which Core compares with the others
+        if self.body_locals && !matches!(arg.kind(), K::PathType | K::PathExpr | K::Hole) {
+            return self.mk(Kind::ArgTerm(arg.index()));
         }
         self.unknown()
     }

@@ -11277,7 +11277,12 @@ impl<'a> Body<'a> {
                     }
                     return Ok(());
                 }
-                let ty = self.body_ty(pat.node, pat.ty)?;
+                // where the typer keeps no term for an index, the value has
+                // the type it was declared at
+                let ty = match init {
+                    Some(e) if self.tys.has_open_index(pat.ty) => self.ty(e)?,
+                    _ => self.body_ty(pat.node, pat.ty)?,
+                };
                 self.declare(x.clone(), ty.clone());
                 if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
@@ -14178,11 +14183,16 @@ impl<'a> Body<'a> {
 
     fn entry_type(&mut self, node: t::NodeId, ty: t::TyId) -> R<c::Ty> {
         let ty = self.body_ty(node, ty)?;
-        Ok(c::kernel::Impls {
+        Ok(self.norm_type(&ty))
+    }
+
+    /// `ty` with the projections the caller's bounds fix replaced.
+    fn norm_type(&mut self, ty: &c::Ty) -> c::Ty {
+        c::kernel::Impls {
             program: &c::Program::default(),
             scope: &self.scope,
         }
-        .norm_ty(self.st, &ty))
+        .norm_ty(self.st, ty)
     }
 
     /// The locals [`Self::find_entry`] may take, latest first. The type is
@@ -14201,8 +14211,15 @@ impl<'a> Body<'a> {
         let mut wanted = None;
         for local in candidates {
             let lty = self.locals[local.0 as usize].ty;
+            // the typer keeps no term for an index of this local's type
+            // (`from` of the block `PAGE.acquire()` gave): the type it was
+            // declared at has it
+            let open = self.tys.has_open_index(lty);
+            // an index that is a term (`{1 << 20}`) can be written twice
+            let term = |k: &t::ExprKind| !matches!(k, t::ExprKind::Local(_) | t::ExprKind::Lit(_));
             let same = self.tys.same_ty(lty, ty)
-                || (!self.let_values.is_empty()
+                || (has_index(self.tys.d, lty, &term)
+                    || !self.let_values.is_empty()
                     || matches!(self.tys.d.ty(ty), t::Ty::Assoc { .. })
                     || matches!(self.tys.d.ty(lty), t::Ty::Assoc { .. }))
                     && {
@@ -14211,7 +14228,11 @@ impl<'a> Body<'a> {
                         if wanted.is_none() {
                             wanted = Some(self.entry_type(node, ty)?);
                         }
-                        self.entry_type(node, lty).ok() == wanted
+                        let found = match self.owned.get(&self.names[local.0 as usize]) {
+                            Some(ty) if open => Some(self.norm_type(&ty.clone())),
+                            _ => self.entry_type(node, lty).ok(),
+                        };
+                        found == wanted
                     };
             if same {
                 out.push(local);

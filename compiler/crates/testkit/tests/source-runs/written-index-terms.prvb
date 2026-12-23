@@ -1,0 +1,70 @@
+//~ exit 42
+// An index written as a term, `{PAGE.id()}`, names the same
+// index each time (`types.param.index`): in a type's own arguments, in a
+// call's, in a type written in a body, and where a call looks for the
+// permission it needs.
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical::Nat;
+use foundation::mem::Loc;
+use std::mem::{Ptr, StaticBlock};
+use std::perm::Globals;
+
+static mut PAGE: StaticBlock<64, 16> = StaticBlock::uninit();
+
+static mut OTHER: StaticBlock<64, 16> = StaticBlock::uninit();
+
+struct Sized<a: Loc, n: Nat> {
+    x: u32,
+}
+
+impl<a: Loc, n: Nat> Sized<a, n> {
+    fn found<al: Nat, from: AllocId>(p: Ptr<u8>) -> (r: u32, f: Fresh<a, n, al, from>)
+        needs(f: Fresh<a, n, al, from>, @(p.loc() === a))
+    {
+        (20, f)
+    }
+}
+
+fn given<a: Loc, n: Nat, from: AllocId>(f: Fresh<a, n, 16, from>) -> (
+    r: u32,
+    f: Fresh<a, n, 16, from>,
+) {
+    (22, f)
+}
+
+fn main() -> u32 needs(Globals) {
+    match PAGE.acquire() {
+        None => 0,
+        Some((a, p, block, _at)) => {
+            let there: @(p.loc() === a) = _;
+            let named: Fresh<
+                a,
+                64,
+                16,
+                {
+                    PAGE.id()
+                },
+            > = block;
+            let moved = named;
+            let (x, block) =
+                Sized<a, 64>::found<
+                    16,
+                    {
+                        PAGE.id()
+                    },
+                >(p);
+            let (y, block) =
+                given<
+                    {
+                        a
+                    },
+                    64,
+                    {
+                        PAGE.id()
+                    },
+                >(block);
+            PAGE.release(p, block);
+            x.wrapping_add(y)
+        },
+    }
+}

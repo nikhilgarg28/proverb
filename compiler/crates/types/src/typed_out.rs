@@ -841,13 +841,32 @@ impl<'a> Emit<'a> {
         }))
     }
 
+    /// Whether checking found no term for the index `part`: nothing is
+    /// known of it, or it was written where no checked type is kept.
+    fn open_index(&self, part: Ty) -> bool {
+        match self.view.kind(part) {
+            Kind::Unknown | Kind::Var(_) => true,
+            Kind::ArgTerm(n) => {
+                let mut at = self.resolved.world.file(self.file).parsed.tree.node(n);
+                while matches!(at.kind(), K::Block | K::ExprStmt)
+                    && let [only] = at.children().filter(|c| !c.is_token()).collect::<Vec<_>>()[..]
+                {
+                    at = only;
+                }
+                !matches!(at.kind(), K::Block | K::ExprStmt)
+                    && !self.body.exprs.contains_key(&at.index())
+            }
+            _ => false,
+        }
+    }
+
     /// The index term the typer's argument `part` of an opaque logical
     /// parameter stands for: a logical parameter in scope.
     /// The term at an opaque index parameter whose type is `opaque`: the
     /// written index, or a hole of that type when inference left the
     /// argument open (elaboration fills it from the selected impl).
     fn opaque_index_arg(&mut self, at: Node<'_>, part: Ty, opaque: ItemId) -> R<t::TermId> {
-        if !matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
+        if !self.open_index(part) {
             return self.index_arg(at, part);
         }
         let ty = self.opaque_ty(at, opaque)?;
@@ -952,7 +971,13 @@ impl<'a> Emit<'a> {
             // the call passes too
             Kind::ArgTerm(n) => {
                 let node = self.resolved.world.file(self.file).parsed.tree.node(n);
-                return self.term(node);
+                let was = std::mem::replace(&mut self.logic, true);
+                let term = match node.kind() {
+                    K::Block => self.index_term(node),
+                    _ => self.term(node),
+                };
+                self.logic = was;
+                return term;
             }
             // a logical local written as the index (`keep<k>(..)` with `k`
             // a `Lifetime` parameter of a logic fn)
@@ -1146,7 +1171,7 @@ impl<'a> Emit<'a> {
                         // or met only such a one: a hole of its type, which
                         // elaboration fills from the declaration the value's
                         // type comes from
-                        if matches!(self.view.kind(part), Kind::Unknown | Kind::Var(_)) {
+                        if self.open_index(part) {
                             indices.push(self.result_part_hole(at, item, i, &full)?);
                             continue;
                         }
@@ -2371,7 +2396,27 @@ impl<'a> Emit<'a> {
                 continue;
             }
             logical_at_generic.push(i);
-            let written = i
+            // an opaque index: the parameter in scope the call's types fix
+            // it to, else a hole at its type
+            if let Some(opaque) = g.opaque_index {
+                let ty = self.opaque_ty(n, opaque)?;
+                let known = match call.arguments.get(i) {
+                    Some(&a) => self.index_expr(n, a).ok(),
+                    None => None,
+                };
+                logical.push(known.unwrap_or(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Hole,
+                }));
+                continue;
+            }
+            let Some(Some(lt)) = sig.logical_tys.get(i) else {
+                return unsupported(n, "a call of a function with a logical index parameter");
+            };
+            let ty = self.ty_with(n, *lt, &all)?;
+            if let Some(arg) = i
                 .checked_sub(sig.inherited_generics)
                 .and_then(|slot| {
                     crate::check::written_call_args(n)?
@@ -2379,32 +2424,8 @@ impl<'a> Emit<'a> {
                         .filter(|child| !child.is_token())
                         .nth(slot)
                 })
-                .filter(|arg| arg.kind() != K::Hole);
-            // an opaque index: the parameter in scope the call's types fix
-            // it to, else the term written, else a hole at its type
-            if let Some(opaque) = g.opaque_index {
-                let ty = self.opaque_ty(n, opaque)?;
-                let known = match call.arguments.get(i) {
-                    Some(&a) => self.index_expr(n, a).ok(),
-                    None => None,
-                };
-                logical.push(match (known, written) {
-                    (Some(known), _) => known,
-                    (None, Some(arg)) => self.index_term(arg)?,
-                    (None, None) => t::Expr {
-                        node: t::NodeId(n.index()),
-                        ty,
-                        role: t::Role::Term,
-                        kind: t::ExprKind::Hole,
-                    },
-                });
-                continue;
-            }
-            let Some(Some(lt)) = sig.logical_tys.get(i) else {
-                return unsupported(n, "a call of a function with a logical index parameter");
-            };
-            let ty = self.ty_with(n, *lt, &all)?;
-            if let Some(arg) = written {
+                .filter(|arg| arg.kind() != K::Hole)
+            {
                 logical.push(self.index_term(arg)?);
                 continue;
             }

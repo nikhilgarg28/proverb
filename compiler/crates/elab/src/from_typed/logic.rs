@@ -10036,10 +10036,14 @@ fn component_binders(shape: c::ShapeTree, k: usize) -> c::ShapeTree {
 }
 
 /// Whether two index terms are the same written index: the same local or
-/// literal, or the same field of the same place (`self.a`); `None` where
+/// literal, the same field of the same place (`self.a`), or the same
+/// operation or call at the same arguments (`1 << 20`); `None` where
 /// the form is one this comparison does not read.
 fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
     use t::ExprKind as K;
+    if a.kind == b.kind {
+        return Some(true);
+    }
     match (&a.kind, &b.kind) {
         (K::Use { place, .. }, _) => same_index(place, b),
         (_, K::Use { place, .. }) => same_index(a, place),
@@ -10051,6 +10055,22 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
         }
         (K::Local(_) | K::Lit(_) | K::Field { .. }, K::Local(_) | K::Lit(_) | K::Field { .. }) => {
             Some(false)
+        }
+        (
+            K::Prim {
+                op: f, args: xs, ..
+            },
+            K::Prim {
+                op: g, args: ys, ..
+            },
+        ) if f == g
+            && xs.len() == ys.len()
+            && xs
+                .iter()
+                .zip(ys)
+                .all(|(x, y)| same_index(x, y) == Some(true)) =>
+        {
+            Some(true)
         }
         // the same call at the same arguments (`FULL`, `cell_of(a, s)`):
         // the same index; any other pair is left to the proof checker

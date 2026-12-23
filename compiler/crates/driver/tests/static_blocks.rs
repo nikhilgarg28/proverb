@@ -32,11 +32,7 @@ fn through<a: Loc, al: Nat, from: AllocId>(p: Ptr<u8>, block: Fresh<a, 4, al, fr
     let q: Ptr<u32> = p.cast();
     let there: @(q.loc() === a) = trans(_, at);
     let (r, empty) = take(q, init(q, cell, x));
-    let receipt = snap!(ticket);
-    let (held, owner, back) = Heap::release(Bytes::from_grant(empty, spent), ticket);
-    let aligned: @(held === receipt.align()) = _;
-    let named: @(owner === receipt.issuer()) = _;
-    (r, back by (trans(aligned, _), trans(named, _)))
+    (r, Heap::release<{a}, 4, {al}, {from}>(Bytes::from_grant(empty, spent), ticket))
 }
 
 fn word(x: u32) -> u32 needs(&Globals, &Heap) {

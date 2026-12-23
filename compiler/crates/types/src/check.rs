@@ -2011,6 +2011,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a proposition is outside a proof type's identity: the kernel
             // decides whether two are the same
             (Kind::Proof, Kind::Proof) => true,
+            // a local as an opaque index and as any other is the one local
+            (Kind::LocalIndex(x, _), Kind::LocalTerm(y))
+            | (Kind::LocalTerm(x), Kind::LocalIndex(y, _)) => x == y,
             // so is a logical argument that is no name: Core compares it
             // with the other argument when it checks the program
             (Kind::ArgTerm(_) | Kind::FieldOf(..), _)
@@ -7713,6 +7716,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ) {
                         self.report(error);
                     }
+                    self.propositions(given);
                     self.lower(given)
                 } else {
                     self.report(
@@ -8347,6 +8351,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .nth(names.len() - 2)
                         .and_then(|path| path.child(K::GenericArgs))
                         .map(|written| {
+                            for term in written.children().filter(|c| c.kind() == K::Block) {
+                                self.proposition(term);
+                            }
                             self.type_lowerer()
                                 .applied_data(id, Some(written), written.span())
                         });

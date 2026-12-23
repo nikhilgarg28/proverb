@@ -5,7 +5,7 @@ core-semantics/permission-struct.accept.prvb P0300
 fn-accessor/accessor-write-updates-model.accept.prvb P0230
 fn-accessor/shared-accessors-generic-records.accept.prvb P0300
 fn-closure/closure-consumes-once.accept.prvb P0300
-fn-closure/for-filter-captures-ref.accept.prvb P0300
+fn-closure/for-filter-captures-ref.accept.prvb P0203
 fn-closure/move-closure-stored.accept.prvb P0300
 fn-contract/contract-lookup-order-variant-2.accept.prvb P0201
 fn-contract/contract-lookup-order.accept.prvb P0201
@@ -22,7 +22,6 @@ fn-result/key-from-tail-call.accept.prvb P0300
 fn-result/key-leaves-block.accept.prvb P0200
 fn-result/key-of-later-call.accept.prvb P0100
 fn-result/key-of-member.accept.prvb P0200
-fn-result/key-of-own-type.accept.prvb P0300
 fn-result/key-own-names.accept.prvb P0200
 fn-result/key-per-arm.accept.prvb P0300
 fn-result/scope-mut-own-key.accept.prvb P0201
@@ -58,7 +57,7 @@ logic-eq/equivalence-selected-relation.accept.prvb P0225
 logic-eq/equivalence-structural-model.accept.prvb P0225
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-match-refine/arm-states-variable.accept.prvb P0225
-logic-prop/witness-as-logical-result.accept.prvb P0300
+logic-prop/witness-as-logical-result.accept.prvb P0312
 logic-prop/witness-used-in-proof.accept.prvb P0300
 logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
@@ -76,13 +75,13 @@ name-binding/generic-unique.accept.prvb P0300
 name-binding/signature-public-predicate.accept.prvb P0312
 ops-float/float-bits-round-trip.accept.prvb P0100
 ops-for/for-consume.accept.prvb P0203
-ops-for/for-lend.accept.prvb P0300
+ops-for/for-lend.accept.prvb P0203
 ops-for/for-range-fact.accept.prvb P0300
 ops-int/left-shift-overflow.accept.prvb P0312
 ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0201
-ops-using/using-block-value.accept.prvb P0300
+ops-using/using-block-value.accept.prvb P0203
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0300
 perm-charter/charter-steps-borrow-records.accept.prvb P0312

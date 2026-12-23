@@ -54,6 +54,35 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn an_arena_on_a_static_page_grows_into_the_heap_and_gives_the_page_back() {
+    assert_source_returns_42(include_str!("source-runs/arena-on-static.prvb"));
+}
+
+#[test]
+fn an_index_written_as_a_term_is_the_index_it_names() {
+    let text = include_str!("source-runs/written-index-terms.prvb");
+    assert_source_returns_42(text);
+    // in the binding's type, the first call and the second: another static
+    let term = "PAGE.id()\n";
+    assert_eq!(text.matches(term).count(), 3);
+    for (nth, says) in [
+        (0, "no local of type `Fresh`"),
+        (1, "no local of type `Fresh`"),
+        (2, "logical indices"),
+    ] {
+        let (at, _) = text.match_indices(term).nth(nth).unwrap();
+        let other = format!("{}OTHER.id()\n{}", &text[..at], &text[at + term.len()..]);
+        let error = proverb_testkit::checked::with_program(
+            &other,
+            proverb_target::Target::host(),
+            |_, _| (),
+        )
+        .unwrap_err();
+        assert!(error.contains(says), "{nth}: {error}");
+    }
+}
+
+#[test]
 fn a_page_comes_back_from_an_arena_as_the_block_it_was() {
     let text = include_str!("source-runs/block-returns.prvb");
     assert_source_returns_42(text);
