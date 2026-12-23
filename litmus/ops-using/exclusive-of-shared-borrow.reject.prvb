@@ -1,0 +1,14 @@
+//~ question: Can `&p` enter a scope that needs its place exclusively?
+//~ spec: ops.using.exclusive
+//~ rfc: 0087
+
+use std::lifetime::LendMut;
+
+fn f(x: &mut u32) {
+    let v = &mut x.lend_mut();
+    using &v as mut a { //~ error[P0210]: entered by `&mut`
+        a.deref_mut() = 1u32;
+    }
+}
+
+fn main() {}
