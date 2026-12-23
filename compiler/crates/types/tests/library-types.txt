@@ -234,8 +234,8 @@ foundation/corp/corp.prvb:
   455:5 e: @(..)
   456:5 h: @(..)
   471:24 key: Nat
-  496:19 a: Snap<Holding<S, K, x>>
-  496:34 b: Snap<Holding<S, K, x>>
+  496:13 a: Holding<S, K, x>, held by `&`
+  496:23 b: Holding<S, K, x>, held by `&`
   533:5 x: <K as Corp>::Stake
   534:5 a: Loc
   535:5 v: T
@@ -436,46 +436,48 @@ foundation/corp/corp.prvb:
   1264:17 v: View
   1265:21 rest: <K as Corp>::Stake
   1267:33 l: Loc
-  1316:5 x: <K as Corp>::Stake
-  1317:5 a: Loc
-  1318:5 v: T
-  1319:5 cp: bool
-  1320:5 frame: <K as Corp>::Stake
-  1321:5 ok: @(..)
-  1323:9 access: @(..)
-  1324:17 m: Mem
-  1325:21 rest: <K as Corp>::Stake
-  1337:10 m: Mem
-  1337:19 rest: <K as Corp>::Stake
-  1338:13 h: @(..)
-  1348:17 prior: @(..)
-  1439:3 x: Snap<G>
-  1439:15 i: I
-  1439:21 a: Loc
-  1439:29 old: Snap<T>
-  1439:43 next: Snap<T> -> Snap<G>
-  1440:13 v: Snap<T>
-  1451:3 x: Snap<G>
-  1451:15 i: I
-  1451:21 a: Loc
-  1451:29 v: Snap<T>
-  1513:5 x: Snap<G>
-  1514:5 i: I
-  1515:5 a: Loc
-  1516:5 v: Snap<T>
-  1517:5 ok: @(..)
-  1530:5 x: Snap<G>
-  1531:5 i: I
-  1532:5 a: Loc
-  1533:5 old: Snap<T>
-  1534:5 next: Snap<T> -> Snap<G>
-  1535:5 good: @(..)
-  1535:21 v: Snap<T>
-  1536:5 ok: @(..)
-  1537:17 v: Snap<T>
-  1543:6 v: Snap<T>
-  1544:13 g: @(..)
-  1545:13 w: @(..)
+  1284:13 a: Fresh<at, n, al, from>, held by `&`
+  1284:23 b: Fresh<at, n, al, from>, held by `&`
+  1324:5 x: <K as Corp>::Stake
+  1325:5 a: Loc
+  1326:5 v: T
+  1327:5 cp: bool
+  1328:5 frame: <K as Corp>::Stake
+  1329:5 ok: @(..)
+  1331:9 access: @(..)
+  1332:17 m: Mem
+  1333:21 rest: <K as Corp>::Stake
+  1345:10 m: Mem
+  1345:19 rest: <K as Corp>::Stake
+  1346:13 h: @(..)
+  1356:17 prior: @(..)
+  1447:3 x: Snap<G>
+  1447:15 i: I
+  1447:21 a: Loc
+  1447:29 old: Snap<T>
+  1447:43 next: Snap<T> -> Snap<G>
+  1448:13 v: Snap<T>
+  1459:3 x: Snap<G>
+  1459:15 i: I
+  1459:21 a: Loc
+  1459:29 v: Snap<T>
+  1521:5 x: Snap<G>
+  1522:5 i: I
+  1523:5 a: Loc
+  1524:5 v: Snap<T>
+  1525:5 ok: @(..)
+  1538:5 x: Snap<G>
+  1539:5 i: I
+  1540:5 a: Loc
+  1541:5 old: Snap<T>
+  1542:5 next: Snap<T> -> Snap<G>
+  1543:5 good: @(..)
+  1543:21 v: Snap<T>
+  1544:5 ok: @(..)
+  1545:17 v: Snap<T>
+  1551:6 v: Snap<T>
+  1552:13 g: @(..)
+  1553:13 w: @(..)
 foundation/logical/mod.prvb:
   27:20 a: Nat
   27:28 b: Nat
@@ -1484,10 +1486,10 @@ foundation/option/option.prvb:
   177:18 a: T, held by `&`
   179:22 b: T, held by `&`
 foundation/perm/perm.prvb:
-  15:19 a: Snap<()>
-  15:34 b: Snap<()>
-  57:19 a: Snap<Share<C, asset, stake>>
-  57:34 b: Snap<Share<C, asset, stake>>
+  15:13 a: (), held by `&`
+  15:23 b: (), held by `&`
+  58:13 a: Share<C, asset, stake>, held by `&`
+  58:23 b: Share<C, asset, stake>, held by `&`
 foundation/logical/tuple.prvb:
   10:20 a: ()
   10:29 b: ()
@@ -5624,8 +5626,8 @@ std/iter/api.prvb:
   2514:9 s: @(..)
 std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
-  48:19 a: Snap<Alive<k>>
-  48:34 b: Snap<Alive<k>>
+  48:13 a: Alive<k>, held by `&`
+  48:23 b: Alive<k>, held by `&`
   57:16 self: Ref<k, T>
   57:26 value: T
   157:9 a: State
@@ -6085,10 +6087,10 @@ std/option.prvb:
   43:22 x: NoneResidual
   43:43 r: Option<T>
 std/perm.prvb:
-  32:19 a: Snap<Abort>
-  32:34 b: Snap<Abort>
-  38:19 a: Snap<Globals>
-  38:34 b: Snap<Globals>
+  31:13 a: Abort, held by `&`
+  31:23 b: Abort, held by `&`
+  37:13 a: Globals, held by `&`
+  37:23 b: Globals, held by `&`
 std/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool
@@ -6186,8 +6188,8 @@ std/test.prvb:
   59:24 failure: TestFailure
   64:15 condition: bool
 std/alloc_impl.prvb:
-  6:19 a: Snap<System>
-  6:34 b: Snap<System>
+  6:13 a: System, held by `&`
+  6:23 b: System, held by `&`
   16:19 self: System, held by `&mut`
   16:25 size: usize
   16:38 align: usize
@@ -6197,8 +6199,8 @@ std/alloc_impl.prvb:
   21:13 h: @(..)
   32:34 self: System, held by `&mut`
   32:40 raw: Raw<a, n>
-  40:19 a: Snap<Global>
-  40:34 b: Snap<Global>
+  40:13 a: Global, held by `&`
+  40:23 b: Global, held by `&`
   52:19 self: Global, held by `&mut`
   52:25 size: usize
   52:38 align: usize
@@ -8101,8 +8103,8 @@ std/heap/heap_impl.prvb:
   4561:13 q: Ptr<T>
   4572:13 moved: @(..)
   4573:13 out: @(..)
-  4590:19 a: Snap<Heap>
-  4590:34 b: Snap<Heap>
+  4590:13 a: Heap, held by `&`
+  4590:23 b: Heap, held by `&`
   4600:19 a: BlkPart
   4600:31 b: BlkPart
   4604:26 _n: Nat
