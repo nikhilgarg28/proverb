@@ -1,0 +1,9 @@
+//~ question: Must the end of a try block prove the function's guarantee, when the block is its result?
+//~ spec: ops.try.block, ops.try.join
+
+fn at_end(i: Option<u32>) -> (o: Option<u32>) gives(@(o === None)) {
+    try {
+        let x = i?;
+        x //~ error[P0312]: a success leaves here
+    }
+}

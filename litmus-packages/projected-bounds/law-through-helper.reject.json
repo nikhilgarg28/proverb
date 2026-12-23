@@ -1,0 +1,18 @@
+{
+  "question": "May a law use a logic fn whose evidence is built from that law?",
+  "spec": [
+    "core.check.trait.acyclic",
+    "core.check.generic-logic"
+  ],
+  "rfc": "0099",
+  "issue": "issues/projected-bounds.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Bad { logic fn bad() -> @(0 === 1); }\ntrait Sub: Bad {}\nlogic fn get<T: Sub>() -> @(0 === 1) { <T as Bad>::bad() }\n\nstruct S {}\nimpl Bad for S {\n    logic fn bad() -> @(0 === 1) { get<S>() }\n}\nimpl Sub for S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "depends on itself"
+  }
+}

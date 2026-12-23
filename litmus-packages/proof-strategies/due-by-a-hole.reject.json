@@ -1,0 +1,16 @@
+{
+  "question": "Is `prove!(_) by _` rejected, as it asks for nothing more than `_`?",
+  "spec": [
+    "logic.prove.due"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) {\n    prove!(_) by _\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write `_`"
+  }
+}

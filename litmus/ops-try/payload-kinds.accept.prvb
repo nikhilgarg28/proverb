@@ -1,0 +1,47 @@
+//~ question: Can `?` take out a value whose type has `Drop`, a proof field or a `where` clause?
+//~ spec: ops.try, ops.try.standard, values.drop.discharges
+
+struct Guard { n: u32 }
+impl Drop for Guard { fn drop(&mut self) {} }
+
+struct Small { n: u32, small: @(n < 10) }
+
+trait Tag {}
+impl Tag for u32 {}
+struct Tagged<T> where T: Tag { t: T }
+
+fn guard(k: u32) -> Option<Guard> { if k == 0 { None } else { Some(Guard { n: k }) } }
+fn small(k: u32) -> Result<Small, Guard> {
+    if k < 10 { Ok(Small { n: k, small: _ }) } else { Err(Guard { n: k }) }
+}
+fn tagged(k: u32) -> Option<Tagged<u32>> { if k == 0 { None } else { Some(Tagged { t: k }) } }
+
+fn held(k: u32) -> Option<u32> {
+    let g = guard(k)?;
+    Some(g.n)
+}
+fn unused(k: u32) -> Option<u32> {
+    let _g = guard(k)?;
+    Some(1)
+}
+fn below(k: u32) -> Result<u32, Guard> {
+    let s = small(k)?;
+    prove!(s.n < 10) by s.small;
+    Ok(s.n)
+}
+fn of(k: u32) -> Option<u32> {
+    let t = tagged(k)?;
+    Some(t.t)
+}
+
+fn or(o: Option<u32>) -> u32 { match o { Some(x) => x, None => 0 } }
+fn either(r: Result<u32, Guard>) -> u32 { match r { Ok(x) => x, Err(g) => g.n } }
+
+//~ run: or(held(3)) => 3
+//~ run: or(held(0)) => 0
+//~ run: or(unused(3)) => 1
+//~ run: or(unused(0)) => 0
+//~ run: either(below(4)) => 4
+//~ run: either(below(12)) => 12
+//~ run: or(of(5)) => 5
+//~ run: or(of(0)) => 0

@@ -1,0 +1,36 @@
+//~ question: Can a type implement `Drop` when a field is a struct or tuple that holds a value to drop, whether `drop` leaves that field whole or takes a part out of it?
+//~ spec: values.drop.fields-out, core.check.drop-def
+
+struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Page { front: Seal, back: Seal, n: u32 }
+
+struct Left { page: Page, pair: (Seal, u32) }
+impl Drop for Left {
+    fn drop(&mut self) { }                                   // both fields are dropped after this
+}
+
+fn spend(s: Seal) -> u32 { s.n }
+
+struct Taken { page: Page, pair: (Seal, Page) }
+impl Drop for Taken {
+    fn drop(&mut self) {
+        let _ = spend(self.page.front);                      // `self.page.back` is dropped after this
+        let _ = spend(self.pair.1.back);
+    }
+}
+
+fn page(k: u32) -> Page { Page { front: Seal { n: k }, back: Seal { n: k }, n: k } }
+
+fn left(k: u32) -> u32 {
+    let l = Left { page: page(k), pair: (Seal { n: k }, k) };
+    l.page.n
+}
+fn taken(k: u32) -> u32 {
+    let t = Taken { page: page(k), pair: (Seal { n: k }, page(k)) };
+    t.page.n
+}
+//~ run: left(5) => 5
+//~ run: taken(7) => 7
