@@ -245,6 +245,9 @@ way, through its proof. `if h: decide!(P)` names the proof of `P` in the
 
 In `decide!(P && Q)` and `decide!(P ==> Q)` the right side may use the left
 one, as in a proposition: `decide!(i < len(l) && l[i] === 0)` is accepted.
+Its decider is not the plain `Bool.and` of two values, because the right one takes
+the proof of the left. It needs a form of its own, which `_` reads as `P && Q` all
+the same.
 
 ### What it costs
 
@@ -253,8 +256,9 @@ one, as in a proposition: `decide!(i < len(l) && l[i] === 0)` is accepted.
 - Types and fns that do not ask for a decider cost nothing.
 - A derived decider costs one fn and one proof, both linear in the size of the
   type, checked once where the type is declared. Std's are checked when std is.
-- `_` gets no new step. One table of deciders replaces the fixed list that it
-  reads today.
+- `_` gets no new step and no new case split. One table of deciders replaces the
+  fixed list that it reads today, for facts, goals and the parts of connectives.
+  The number deciders keep the extra facts that `linear` relies on.
 
 The build measures the elaboration benchmark before and after, and a crate of
 1,000 enums with and without the derive.
@@ -348,6 +352,10 @@ Implementation, after acceptance: the constant and its law in the Lean kernel
 model, then in the Rust kernel; the reference model of the typer, then the
 typer; the lookup and the built deciders in elaboration; the derive; std's
 implementations. The examples run in each step.
+
+One risk to settle in the build: search tries both values of a decided `bool`, and
+doing that for connectives once kept std's check from ending (RFC 0104's trial).
+A decider whose proposition is itself searched for must not bring that back.
 
 ### What has been run
 
