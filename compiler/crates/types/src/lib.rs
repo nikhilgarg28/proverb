@@ -18,7 +18,6 @@ mod founded;
 pub mod identity;
 pub mod items;
 pub mod keys;
-mod lending;
 pub mod logical_access;
 mod members;
 mod projection;
@@ -31,10 +30,11 @@ pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp, Lending};
+pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
+pub use queries::ScopeEntry;
 pub use queries::unsupported_supertrait;
 pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View};
 
@@ -434,13 +434,13 @@ fn body_context<'r>(
     foreign: &'r foreign::Values<'r>,
     locals: bool,
 ) -> check::Cx<'r> {
-    let resolved = reader.resolved();
-    let protocols = ["lend", "lend_mut"].map(|name| lending::protocol(resolved, sigs, name));
+    let world = &reader.resolved().world;
     check::Cx {
+        shared_reference: world.lang_item("ref"),
+        mutable_reference: world.lang_item("ref_mut"),
         foreign,
         reader,
         sigs,
-        protocols,
         locals,
         impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
     }
@@ -1285,7 +1285,7 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
                 }
                 continue;
             }
-            let Kind::Associated(owner, token, _) = sigs.interner.global_kind(entry.ty) else {
+            let Kind::Associated(owner, token, ..) = sigs.interner.global_kind(entry.ty) else {
                 continue;
             };
             let Some(member) = sigs
@@ -1437,7 +1437,7 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Adt(id, _) if logical_adt(id) => Some(arg),
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
-        Kind::Associated(tr, _, _) if Some(tr) == model_trait => Some(arg),
+        Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
         _ => None,
     }
 }
@@ -2268,7 +2268,7 @@ pub(crate) fn show_in(
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
         // `<X as Tr<B..>>::N`
-        Kind::Associated(tr, member, l) => {
+        Kind::Associated(tr, member, l, own) => {
             let parts = list(l);
             let world = &reader.resolved().world;
             let item = world.item(tr);
@@ -2281,7 +2281,13 @@ pub(crate) fn show_in(
             } else {
                 format!("{}<{}>", item.name, args.join(", "))
             };
-            format!("<{receiver} as {tr}>::{name}")
+            let own = list(own);
+            let own = if own.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", own.join(", "))
+            };
+            format!("<{receiver} as {tr}>::{name}{own}")
         }
         _ => "_".to_string(),
     }
