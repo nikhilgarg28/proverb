@@ -85,7 +85,13 @@ fn tuples() -> String {
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
          use std::logical::{PartialEquiv, Equiv, ExactEquiv};\n\
-         use std::option::Option;\n",
+         use std::option::Option;\n\
+         \n\
+         // `&&` taken apart and put together. The laws below name each part\n\
+         // with these: a `_` for each would read every fact before it.\n\
+         logic fn init<p: Prop, q: Prop>(h: @(p && q)) -> @(p) { _ }\n\
+         logic fn last<p: Prop, q: Prop>(h: @(p && q)) -> @(q) { _ }\n\
+         logic fn both<p: Prop, q: Prop>(x: @(p), y: @(q)) -> @(p && q) { _ }\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
@@ -198,51 +204,74 @@ fn tuple_impls(n: usize) -> String {
             })
             .collect()
     };
-    // The search reads the parts of a fact a few conjunctions deep: a
-    // longer chain is read through named prefixes of it, each the part
-    // of the one before.
-    let prefixes = |x: &str, y: &str| -> String {
+    // the first `k` components of `x` and `y`, each equal
+    let chain = |x: &str, y: &str, k: usize| {
+        let terms: Vec<_> = (0..k).map(|i| format!("{x}.{i} == {y}.{i}")).collect();
+        terms.join(" && ")
+    };
+    // `h : x == y` opened, as `{h}{n}`: in a block of its own, so that its
+    // `rewrite` ends with it
+    let opened = |h: &str, x: &str, y: &str| {
+        if n == 0 {
+            return open(&[(x, y)]);
+        }
+        format!(
+            "        let {h}{n}: @({}) = {{\n{}            {h}\n        }};\n",
+            chain(x, y, n),
+            open(&[(x, y)])
+        )
+    };
+    // `{h}{n}` as a fact `{h}_{i}` for each component
+    let parts = |h: &str, x: &str, y: &str| -> String {
         let mut out = String::new();
-        let mut k = n.saturating_sub(3);
-        while k >= 2 {
-            let terms = (0..k)
-                .map(|i| format!("{x}.{i} == {y}.{i}"))
-                .collect::<Vec<_>>()
-                .join(" && ");
-            out.push_str(&format!("        let {x}{y}{k}: @({terms}) = _;\n"));
-            k = k.saturating_sub(3);
+        for k in (0..n).rev() {
+            if k == 0 {
+                out.push_str(&format!("        let {h}_0: @({x}.0 == {y}.0) = {h}1;\n"));
+                break;
+            }
+            out.push_str(&format!(
+                "        let {h}_{k}: @({x}.{k} == {y}.{k}) = last({h}{});\n\
+                 \x20       let {h}{k}: @({}) = init({h}{});\n",
+                k + 1,
+                chain(x, y, k),
+                k + 1
+            ));
         }
         out
     };
-    let symm = format!(
-        "{}{}{}        _\n",
-        open(&[("a", "b"), ("b", "a")]),
-        prefixes("a", "b"),
-        (0..n)
-            .map(|i| format!("        let e{i} = A{i}::symm(a.{i}, b.{i}, _);\n"))
-            .collect::<String>()
-    );
-    let trans = format!(
-        "{}{}{}{}        _\n",
-        open(&[("a", "b"), ("b", "c"), ("a", "c")]),
-        prefixes("a", "b"),
-        prefixes("b", "c"),
-        (0..n)
-            .map(|i| format!("        let e{i} = A{i}::trans(a.{i}, b.{i}, c.{i}, _, _);\n"))
-            .collect::<String>()
-    );
-    // a law of a tuple from the same law of each component, each named so
-    // that search assembles the goal from them (`gen.std.logical.refl`,
-    // `gen.std.exact-equiv`)
-    let laws = |member: &str, pairs: &[(&str, &str)], args: fn(usize) -> String| -> String {
-        format!(
-            "{}{}        _\n",
-            open(pairs),
-            (0..n)
-                .map(|i| format!("        let e{i} = A{i}::{member}({});\n", args(i)))
-                .collect::<String>()
-        )
+    // `x == y` from each component's own law, `law(i)`, over the facts
+    // `known`. Those facts end with their block: the last step, which
+    // closes the relation, reads only what it needs.
+    let whole = |known: &[(&str, &str, &str)], x: &str, y: &str, law: &dyn Fn(usize) -> String| {
+        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
+        if n == 0 {
+            return format!("{out}{}        _\n", open(&[(x, y)]));
+        }
+        out.push_str(&format!("        let r: @({}) = {{\n", chain(x, y, n)));
+        out.extend(known.iter().map(|(h, x, y)| parts(h, x, y)));
+        for i in 0..n {
+            out.push_str(&format!(
+                "        let e{i}: @({x}.{i} == {y}.{i}) = {};\n",
+                law(i)
+            ));
+        }
+        out.push_str(&format!("        let r1: @({}) = e0;\n", chain(x, y, 1)));
+        for k in 1..n {
+            out.push_str(&format!(
+                "        let r{}: @({}) = both(r{k}, e{k});\n",
+                k + 1,
+                chain(x, y, k + 1)
+            ));
+        }
+        out + &format!("        r{n}\n        }};\n{}        r\n", open(&[(x, y)]))
     };
+    let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
+        format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
+    });
+    let trans = whole(&[("h1", "a", "b"), ("h2", "b", "c")], "a", "c", &|i| {
+        format!("A{i}::trans(a.{i}, b.{i}, c.{i}, h1_{i}, h2_{i})")
+    });
+    let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
@@ -285,9 +314,9 @@ fn tuple_impls(n: usize) -> String {
         eq_head = head("PartialEq", "PartialEq"),
         reflexive_head = head("Equiv", "Equiv"),
         exact_head = head("ExactEquiv", "ExactEquiv"),
-        refl_body = laws("refl", &[("a", "a")], |i| format!("a.{i}")),
+        refl_body = refl,
         exact_body = if n == 0 {
-            laws("exact", &[("a", "b")], |i| format!("a.{i}, b.{i}, _"))
+            format!("{}        _\n", open(&[("a", "b")]))
         } else {
             // each component's law, then the tuple of the components, which
             // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
@@ -301,10 +330,10 @@ fn tuple_impls(n: usize) -> String {
             };
             format!(
                 "{}{}{}        let g: @({} === {}) = _;\n        g\n",
-                open(&[("a", "b")]),
-                prefixes("a", "b"),
+                opened("h", "a", "b"),
+                parts("h", "a", "b"),
                 (0..n)
-                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, _);\n"))
+                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, h_{i});\n"))
                     .collect::<String>(),
                 tuple("a"),
                 tuple("b")

@@ -32,26 +32,26 @@ fn members(interface: &str) -> Option<(&'static [(usize, &'static str)], usize)>
     })
 }
 
-/// A law entry for each law field of each relation dictionary in `l`:
-/// its name, proposition and proof, the field projected from the
-/// dictionary.
+/// A law's name, proposition and proof.
+pub(super) type Entry = (String, c::TmTree, c::TmTree);
+
+/// A law entry for each law field of `x : a`, where that is a relation's
+/// dictionary, the field projected from it. They depend on `x` and `a`
+/// alone, so they hold wherever `x` is in scope.
 pub(super) fn entries(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> Vec<(String, c::TmTree, c::TmTree)> {
-    let mut out = vec![];
-    for (x, a) in l {
-        if x.starts_with(LAW) {
-            continue;
-        }
-        let Some(ty) = prop_of(st, a) else {
-            continue;
-        };
-        let dict = c::TmTree::Var { x: x.clone() };
-        out.extend(law_fields(k, st, l, x, &ty, &dict));
+    x: &str,
+    a: &c::LogicalTy,
+) -> Vec<Entry> {
+    if x.starts_with(LAW) {
+        return vec![];
     }
-    out
+    let Some(ty) = prop_of(st, a) else {
+        return vec![];
+    };
+    let dict = c::TmTree::Var { x: x.to_owned() };
+    law_fields(k, st, &[], x, &ty, &dict)
 }
 
 /// The core name of each relation trait, by its interface.
