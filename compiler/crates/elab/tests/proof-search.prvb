@@ -256,3 +256,98 @@ logic fn still_ok(
 }
 
 fn main() {}
+
+// A function that a call gives, applied at once.
+logic fn put(f: Nat -> Part, i: Nat, v: Part) -> Nat -> Part {
+    |j: Nat| if decide!(i === j) {
+        v
+    } else {
+        f(j)
+    }
+}
+
+logic fn put_there(f: Nat -> Part, i: Nat, v: Part) -> @(put(f, i, v)(i) === v) {
+    prove!(_) by |g: Goal| g.search(names!(put))
+}
+
+// A fact that is a `match`, at what its value equals.
+logic fn holds(f: Nat -> Option<Nat>, i: Nat, n: Nat) -> Prop {
+    match f(i) {
+        Option::Some(m) => m === n,
+        Option::None => true === false,
+    }
+}
+
+logic fn held(
+    f: Nat -> Option<Nat>,
+    i: Nat,
+    n: Nat,
+    m: Nat,
+    e: @(f(i) === Option::Some(m)),
+    h: @(holds(f, i, n)),
+) -> @(m === n) {
+    prove!(_) by |g: Goal| g.search(names!(holds))
+}
+
+logic fn holds_too(
+    f: Nat -> Option<Nat>,
+    g: Nat -> Option<Nat>,
+    i: Nat,
+    n: Nat,
+    e: @(f(i) === g(i)),
+) -> @(holds(f, i, n) ==> holds(g, i, n)) {
+    prove!(_) by |g: Goal| g.search(names!(holds))
+}
+
+// A struct is the literal of its fields.
+logic fn no_sides() -> Sides {
+    Sides { left: Part::Nothing, right: Part::Nothing }
+}
+
+logic fn by_sides(s: Sides, l: @(s.left === Part::Nothing), r: @(s.right === Part::Nothing)) -> @(
+    s === no_sides()
+) {
+    prove!(_) by |g: Goal| g.search(names!(no_sides))
+}
+
+struct Pair<A, B> {
+    a: A,
+    b: B,
+}
+
+logic fn by_parts<A: Logical + Copy, B: Logical + Copy>(p: Pair<A, B>, x: A, h: @(p.a === x)) -> @(
+    Pair { a: x, b: p.b } === p
+) {
+    prove!(_) by |g: Goal| g.search(names!())
+}
+
+// A struct in a struct, and numbers that are equal only by `linear`.
+struct At {
+    place: Place,
+    index: Nat,
+}
+
+logic fn after(a: At, k: Nat, n: Nat) -> At {
+    At { place: Place { block: a.place.block, cell: a.place.cell + k * n }, index: a.index + k }
+}
+
+logic fn after_twice(a: At, k: Nat, i: Nat, n: Nat, d: @((k + i) * n === k * n + i * n)) -> @(
+    after(after(a, k, n), i, n) === after(a, k + i, n)
+) {
+    prove!(_) by |g: Goal| g.search(names!(after))
+}
+
+// A struct stated by its own fields can't be replaced; its fields can.
+logic fn not_after(a: At, k: Nat, n: Nat, some: @(1 <= k)) -> @(a !== after(a, k, n)) {
+    prove!(_) by |g: Goal| g.search(names!(after))
+}
+
+logic fn first(block: Nat, n: Nat, k: Nat) -> At {
+    At { place: Place { block: block, cell: k * n }, index: k }
+}
+
+logic fn first_block(a: At, i: Nat, n: Nat, h: @(a === first(i, n, a.index))) -> @(
+    a.place.block === i
+) {
+    prove!(_) by |g: Goal| g.search(names!(first))
+}
