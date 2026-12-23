@@ -1,8 +1,6 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-gen-assoc/index-arguments-are-identity.accept.prvb: k
-gen-assoc/index-arguments-are-identity.reject.prvb: k j
 gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
 gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0112 P0105 P0105 P0112 P0105 P0105 P0105
@@ -123,7 +121,6 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
-ops-using/exclusive-names-entered-place.reject.prvb: std::lifetime
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
