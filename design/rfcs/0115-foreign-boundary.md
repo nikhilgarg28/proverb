@@ -671,7 +671,7 @@ an interface must do itself:
 ## What was tried on real programs
 
 The LevelDB port tried the export half on C++. A second trial
-(`spikes/interop-languages`) moved a part of seven packages to Proverb, through
+(pull request 567) moved a part of seven packages to Proverb, through
 the C code that a patched compiler generates, and ran each package's own tests:
 
 | Package | What Proverb does | Its tests |
@@ -679,15 +679,14 @@ the C code that a patched compiler generates, and ran each package's own tests:
 | zlib (C) | `adler32` | all pass |
 | adler2 (Rust) | the checksum | 10 of 10, and the crate itself still forbids `unsafe` |
 | `bufferutil` and `ws` (JavaScript, also as WebAssembly) | masks and unmasks | 6 of 6 and 426 of 428; the same 2 fail without Proverb |
-| `websockets` (Python) | masks and unmasks | 775 pass |
+| `websockets` (Python) | masks and unmasks | 768 pass, 7 are skipped |
 | MarkupSafe (Python) | escapes | 78 of 78 |
 | websocket.zig (Zig) | masks | 39 of 39 |
 | lean-zip (Lean) | the overlapping copies of inflate | all pass |
 
-Every signature there fits the rules: slices, numbers and `bool`. One bug came to
-light. The original `bufferutil.mask`, given a length beyond the end of its source,
-copies out memory of other requests. The Proverb function has to test the length to
-compile.
+Every signature there fits the rules: slices, numbers and `bool`. A slice also asks
+the interface for the true length of each buffer. `bufferutil` trusts the length that
+its caller names, and its new interface compares the two.
 
 For the import half, the types of the 3,292 public functions of ten C libraries were
 compared with the rules, by shape alone and without contracts:
@@ -695,9 +694,9 @@ compared with the rules, by shape alone and without contracts:
 | Form | Functions that fit |
 |---|---|
 | without `&CStr` | 73% |
-| with `&CStr` | 84% |
-| if a length could be another type than `size_t` | 88% |
-| if a value could be returned through a pointer to unset memory | 92% |
+| with `&CStr` | 85% |
+| if a length could also be another type than `size_t` | 89% |
+| if a value could also be returned through a pointer to unset memory | 93% |
 
 A `static inline` function in a header of the package covers the last two and the
 functions with variable arguments.
@@ -876,7 +875,7 @@ two others the part that has none was left out: the call that passes a callback 
 permission, and a result in which two parts mention an earlier one, which the compiler
 does not support yet. That tests the Proverb around the boundary and none of the new
 rules. The packages in the trial used the compiler of pull request 472 with the patch
-in `spikes/leveldb-migration`.
+of pull request 527.
 
 **What reviews found.** Two reviews in fresh sessions read the chapter for C. The first
 reported 20 findings, 7 of them serious, and the second, on the rules changed in answer
