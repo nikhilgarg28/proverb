@@ -7456,10 +7456,9 @@ impl<'a> Body<'a> {
     /// `Drop` (`values.open.owned`): its `drop` takes the whole value, and
     /// dropping the fields one by one would leave it out. A pattern that
     /// moved nothing out leaves the value whole; a missing field is an
-    /// error. The `self` of a `drop` is the exception
-    /// (`values.drop.fields-out`). Whether `p` was closed.
+    /// error. Whether `p` was closed.
     fn close_to_end(&mut self, p: &c::Place, ty: &c::Ty, open: &Opened) -> R<bool> {
-        if self.is_drop_self(p) || self.drop_impl(ty).is_none() {
+        if self.drop_impl(ty).is_none() {
             return Ok(false);
         }
         if all_there(open) {
@@ -7503,9 +7502,10 @@ impl<'a> Body<'a> {
     }
 
     /// The drops of the fields of the open place `p` that are still
-    /// initialized (`values.open.owned`), in declaration order.
+    /// initialized (`values.open.owned`), in declaration order. The `self`
+    /// of a `drop` need not be whole at the end (`values.drop.fields-out`).
     fn drop_open(&mut self, p: c::Place, ty: &c::Ty, open: &Opened) -> R<()> {
-        if self.close_to_end(&p, ty, open)? {
+        if !self.is_drop_self(&p) && self.close_to_end(&p, ty, open)? {
             return self.drop_call(p, ty);
         }
         for (f, u) in self.fields_of(ty)? {
@@ -8567,10 +8567,23 @@ impl<'a> Body<'a> {
                     t::ExprKind::Use { place, .. } => place.as_ref(),
                     _ => e,
                 }
-                && matches!(place.kind, t::ExprKind::Field { .. }) =>
+                && matches!(
+                    place.kind,
+                    t::ExprKind::Field { .. } | t::ExprKind::FreshField { .. }
+                ) =>
             {
                 let x = self.local(*local);
-                let p = self.place(place)?;
+                // the value the proof is read straight off, which ends once
+                // the proof is bound (`values.place.fresh.rest`)
+                let (held, p) = match &place.kind {
+                    t::ExprKind::FreshField { value, path, .. } => {
+                        let Some((held, p)) = self.fresh_place(place.node, value, path)? else {
+                            return Ok(());
+                        };
+                        (Some(held), p)
+                    }
+                    _ => (None, self.place(place)?),
+                };
                 if matches!(self.tys.d.term(*prop).kind, t::ExprKind::Hole) {
                     self.push(Frame::Bind { x: x.clone(), p });
                 } else {
@@ -8585,6 +8598,9 @@ impl<'a> Body<'a> {
                     self.let_fact(x.clone(), &expected, &c::TmTree::Var { x: field.clone() });
                     self.end_fact(&field);
                     self.kept.insert(*local, self.loops.len());
+                }
+                if let Some(held) = held {
+                    self.end(&held)?;
                 }
                 if self.level > 0 {
                     self.scoped_facts.push((x, self.level));
@@ -10392,6 +10408,7 @@ impl<'a> Body<'a> {
                 Ok(c::Operand::Const { c: c::Const::Unit })
             }
             K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
+            K::FreshField { mode, value, path } => self.fresh_field(e, *mode, value, path),
             K::Use { mode, place } if !later => {
                 let p = self.place(place)?;
                 Ok(match mode {
@@ -10449,6 +10466,147 @@ impl<'a> Body<'a> {
                 })
             }
         }
+    }
+
+    /// The field at `path` read straight off `value`, which no local holds
+    /// (`values.place.fresh`): moved or copied out of the local `value` goes
+    /// into, which then goes out of scope at once (`values.place.fresh.rest`).
+    fn fresh_field(
+        &mut self,
+        e: &t::Expr,
+        mode: t::UseMode,
+        value: &t::Expr,
+        path: &[String],
+    ) -> R<c::Operand> {
+        let outer = mem::replace(&mut self.at, e.node);
+        let Some((held, p)) = self.fresh_place(e.node, value, path)? else {
+            self.at = outer;
+            return Ok(c::Operand::Const { c: c::Const::Unit });
+        };
+        let ty = self.ty(e)?;
+        let o = match mode {
+            t::UseMode::Copy => c::Operand::Copy { p },
+            t::UseMode::Move => {
+                self.moved(e.node, &p)?;
+                c::Operand::Move { p }
+            }
+        };
+        let x = self.temp(ty);
+        let p = c::Place::Loc { x: x.clone() };
+        self.write(p.clone(), c::RVal::Use { o });
+        self.end(&held)?;
+        self.at = outer;
+        Ok(match mode {
+            t::UseMode::Copy => c::Operand::Copy { p },
+            t::UseMode::Move => {
+                self.seg.flow.whole.remove(&x);
+                c::Operand::Move { p }
+            }
+        })
+    }
+
+    /// The proof at `path` read straight off `value` as the fact `x`
+    /// (`values.place.fresh`).
+    fn fresh_proof(
+        &mut self,
+        x: String,
+        node: t::NodeId,
+        value: &t::Expr,
+        path: &[String],
+    ) -> R<()> {
+        if let Some((held, p)) = self.fresh_place(node, value, path)? {
+            self.push(Frame::Bind { x, p });
+            self.end(&held)?;
+        }
+        Ok(())
+    }
+
+    /// `value` in a local of its own, which the caller ends once it has read
+    /// the field at `path`, and the place of that field: none if `value`
+    /// does not return.
+    fn fresh_place(
+        &mut self,
+        node: t::NodeId,
+        value: &t::Expr,
+        path: &[String],
+    ) -> R<Option<(String, c::Place)>> {
+        let whole = self.ty(value)?;
+        self.names_no_sibling(node, whole, path)?;
+        let held = self.place(value)?;
+        if self.ended() {
+            return Ok(None);
+        }
+        let x = root(&held).expect("a value is in a local").to_string();
+        let p = path.iter().fold(held, |p, f| c::Place::Field {
+            p: Box::new(p),
+            f: f.clone(),
+        });
+        Ok(Some((x, p)))
+    }
+
+    /// The field at `path` of a value of type `ty` has a type of its own
+    /// (`values.place.fresh.known`): one whose type names a field beside it
+    /// would be about a part of a value that has no name.
+    fn names_no_sibling(&mut self, node: t::NodeId, mut ty: c::Ty, path: &[String]) -> R<()> {
+        // a field beside the path, by a name no source can write
+        let beside = |f: &str| format!("beside.{f}");
+        let mut met: Vec<String> = vec![];
+        for f in path {
+            let (declared, args, indices) = match &ty {
+                c::Ty::Tuple { elems, .. } => {
+                    let of = |st: &mut Store, i| c::Ty::tuple_element(st, elems, i);
+                    let fields = (0..elems.len())
+                        .map(|i| (i.to_string(), of(self.st, i)))
+                        .collect::<Vec<_>>();
+                    (fields, vec![], vec![])
+                }
+                c::Ty::Named {
+                    name,
+                    args,
+                    indices,
+                } => {
+                    let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
+                        return unsupported(node, "a field of a value of this type");
+                    };
+                    let args = d
+                        .type_params
+                        .iter()
+                        .map(|q| q.name.clone())
+                        .zip(args.iter().cloned());
+                    let at = d.indices.iter().cloned().zip(indices.iter().cloned());
+                    (d.fields.clone(), args.collect(), at.collect())
+                }
+                _ => return unsupported(node, "a field of a value of this type"),
+            };
+            let mut at: Vec<(String, c::Tm)> = indices;
+            for (g, _) in &declared {
+                at.push((g.clone(), self.id(&c::TmTree::Var { x: beside(g) })));
+                met.push(g.clone());
+            }
+            let Some((_, u)) = declared.iter().find(|(g, _)| g == f) else {
+                return bug(node, "a field its type does not declare");
+            };
+            ty = u.subst(self.st, &args, &at);
+        }
+        let Some(f) = met.iter().find(|f| ty.mentions(self.st, &beside(f))) else {
+            return Ok(());
+        };
+        Err(Unsupported {
+            node,
+            construct: "a field whose type names a field beside it".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: proverb_types::codes::MISMATCH.0,
+                message: SourceMessage::Plain(
+                    "what this field says is about another field of a value that has no name",
+                ),
+                help: format!(
+                    "It is about `{f}`. Bind the value with a `let` first, and read the field from that name."
+                ),
+            }),
+            internal: false,
+            file: None,
+        })
     }
 
     /// The body's result `e`, its tail or what a `return` returns, a form
@@ -12083,7 +12241,7 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            K::Lit(_) | K::Use { .. } | K::FnItem(_) => c::RVal::Use {
+            K::Lit(_) | K::Use { .. } | K::FreshField { .. } | K::FnItem(_) => c::RVal::Use {
                 o: self.operand(e)?,
             },
             K::Tuple(es) => c::RVal::Tuple {

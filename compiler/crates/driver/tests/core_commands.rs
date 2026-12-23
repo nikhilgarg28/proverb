@@ -299,7 +299,8 @@ fn main() -> u32 { field() }
 fn writes_and_drops(body: &Value, place: &Value, out: &mut Vec<String>) {
     match body {
         Value::Object(map) => {
-            if map.get("p") == Some(place) && map.contains_key("r") {
+            // `assign` holds its value in `r`, and `replace` in `o`.
+            if map.get("p") == Some(place) && (map.contains_key("r") || map.contains_key("o")) {
                 out.push("write".into());
             }
             if map
@@ -433,5 +434,56 @@ fn main() -> u32 { 0 }
     assert_eq!(
         drops("main::overwritten"),
         ["drop main::Desk", "drop main::Desk"]
+    );
+}
+
+/// A field read straight off a call: what is left of the value is dropped
+/// before the statement goes on, so before an assignment installs the field
+/// and drops the value it replaces (`values.place.fresh.rest`,
+/// `mach.assign`).
+#[test]
+fn a_field_read_off_a_call_drops_the_rest_at_once() {
+    let w = Workspace::new();
+    let input = export(
+        &w,
+        "struct Seal { n: u32 }
+impl Drop for Seal {
+    fn drop(&mut self) { }
+}
+struct Cord { n: u32 }
+impl Drop for Cord {
+    fn drop(&mut self) { }
+}
+struct Doc { cord: Cord, seal: Seal, n: u32 }
+
+fn make(k: u32) -> Doc { Doc { cord: Cord { n: k }, seal: Seal { n: k }, n: k } }
+
+fn assigned(d: &mut Doc) { d.cord = make(2).cord; }
+
+fn copied(d: &mut Doc) { d.n = make(2).n; }
+
+fn main() -> u32 { 0 }
+",
+    );
+    let bodies = input["program"]["bodies"].as_array().unwrap();
+    let order = |name: &str, field: &str| {
+        let body = &bodies
+            .iter()
+            .find(|b| b[0] == json!(name))
+            .unwrap_or_else(|| panic!("no body for {name}"))[1];
+        let place = json!({"field": {"p": {"loc": {"x": "d"}}, "f": field}});
+        let mut out = Vec::new();
+        writes_and_drops(body, &place, &mut out);
+        out
+    };
+    // The seal is left in the unnamed value; the cord `d` had is replaced.
+    assert_eq!(
+        order("main::assigned", "cord"),
+        ["drop main::Seal", "write", "drop main::Cord"]
+    );
+    // Nothing was moved out: the whole value is dropped, field by field.
+    assert_eq!(
+        order("main::copied", "n"),
+        ["drop main::Cord", "drop main::Seal", "write"]
     );
 }
