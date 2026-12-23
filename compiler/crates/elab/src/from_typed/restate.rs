@@ -1,22 +1,24 @@
 //! A concrete member exposes the signature it wrote. The dictionary
 //! exposes the trait's signature. Transport evidence at that boundary
 //! only, using the same checked equations as an explicit opening.
-use super::{c, holes::shift, opening::Opening, t};
+use super::{
+    c,
+    holes::shift,
+    opening::{Opening, folds},
+    t,
+};
 use c::TmTree as Term;
 
 pub(super) fn name(path: &str) -> String {
     format!("$contract {path}")
 }
 
+/// Whether a signature opens a logic fn in one of its propositions.
 pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
-    let opened = |ty| matches!(d.ty(ty), t::Ty::Proof(p) if matches!(d.term(*p).kind, t::ExprKind::Unfold { .. }));
+    let opened = |ty| matches!(d.ty(ty), t::Ty::Proof(p) if opens(d.term(*p)));
     match &d.kind {
         t::DeclKind::LogicFn(f) => {
-            let equation = matches!(d.ty(f.ret), t::Ty::Proof(p)
-                if matches!(&d.term(*p).kind, t::ExprKind::LogicOp { op: t::LogicOp::StrictEq, args }
-                    if matches!(args.as_slice(), [_, rhs] if matches!(rhs.kind, t::ExprKind::Unfold { .. }))));
-            equation
-                || opened(f.ret)
+            opened(f.ret)
                 || f.params
                     .iter()
                     .any(|p| opened(f.locals[p.local.0 as usize].ty))
@@ -27,6 +29,36 @@ pub(super) fn has_open_contract(d: &t::TypedDecl) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `e` holds an `unfold!` outside any binder of its own, where it
+/// can be written back as the call the trait states.
+fn opens(e: &t::Expr) -> bool {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Unfold { .. } => true,
+        K::LogicOp { args, .. }
+        | K::Call { args, .. }
+        | K::Tuple(args)
+        | K::Variant { fields: args, .. } => args.iter().any(opens),
+        K::Struct { fields, base } => {
+            fields.iter().any(|(_, e)| opens(e)) || base.as_deref().is_some_and(opens)
+        }
+        K::Model(e) | K::Field { base: e, .. } | K::Use { place: e, .. } => opens(e),
+        _ => false,
+    }
+}
+
+/// The openings of `path`'s signature that its trait can state as calls:
+/// those of the logic members of the same implementation
+/// (`gen.trait.contract.restate`). Any other `unfold!` is the trait's too.
+fn own<'s>(path: &str, sites: impl IntoIterator<Item = &'s Opening>) -> Vec<&'s Opening> {
+    let owner = |path: &str| path.rsplit_once("::").map(|(owner, _)| owner.to_owned());
+    let own = owner(path);
+    sites
+        .into_iter()
+        .filter(|o| super::opening::spine(&o.call).is_some_and(|(f, _, _)| owner(f) == own))
+        .collect()
 }
 
 pub(super) type Calls<A> = Vec<Option<(String, Vec<A>)>>;
@@ -226,7 +258,12 @@ pub(super) fn written(
     let body = prop.clone();
     let eq = proverb_core::proof_kernel::unfold::equation_name(path);
     let proof = c::tree::apps(c::tree::c(&eq, &[]), args.iter().cloned());
-    Ok(Some(Opening { call, body, proof }))
+    Ok(Some(Opening {
+        call,
+        body,
+        ty: Some(Term::Sort { u: 0 }),
+        proof,
+    }))
 }
 
 pub(super) fn logical(
@@ -243,31 +280,25 @@ pub(super) fn logical(
         let arg = Term::Bound {
             i: (domains.len() - i - 1) as u32,
         };
-        if let Some(site) = sites.iter().find(|o| o.body == *ty) {
-            abstract_domains.push(&site.call);
-            // The equation was formed before binding this parameter.
-            let up = |v| shift(v, (domains.len() - i) as u32);
-            let site = Opening {
-                call: up(&site.call),
-                body: up(&site.body),
-                proof: up(&site.proof),
+        let steps = folds(ty, own(path, sites));
+        // The equations were formed before binding this parameter.
+        let up = |v| shift(v, (domains.len() - i) as u32);
+        args.push(steps.iter().rev().fold(arg, |arg, step| {
+            let step = Opening {
+                call: up(&step.call),
+                body: up(&step.body),
+                ty: step.ty.as_ref().map(up),
+                proof: up(&step.proof),
             };
-            args.push(site.cast(&site.call, &site.body, &arg).unwrap());
-        } else {
-            abstract_domains.push(ty);
-            args.push(arg);
-        }
+            step.open(&arg)
+        }));
+        abstract_domains.push(steps.last().map_or(ty, |s| &s.call).clone());
     }
     let vars = binders.iter().map(|(x, _)| Term::Var { x: x.clone() });
+    let steps = folds(ret, own(path, result));
     let mut value = c::tree::apps(c::tree::c(path, &[]), vars.chain(args));
-    let mut ty = ret.clone();
-    if let Some(site) = result.iter().find(|o| o.body == *ret) {
-        value = site.cast(&site.body, &site.call, &value).unwrap();
-        ty = site.call.clone();
-    } else if let Some((contract, proof)) = result.iter().find_map(|site| site.fold_equation(ret)) {
-        ty = contract;
-        value = proof;
-    }
+    value = steps.iter().fold(value, |v, step| step.fold(&v));
+    let mut ty = steps.last().map_or(ret, |s| &s.call).clone();
     for d in abstract_domains.into_iter().rev() {
         ty = Term::Pi {
             domain: Box::new(d.clone()),
@@ -350,22 +381,21 @@ pub(super) fn runtime(
         let var = format!("$given {}", binds.len());
         let proof = Term::Var { x: var.clone() };
         let goal = c::tree::tree(st, *r#type);
-        let value = if let Some(site) = opened
-            .get(&Slot::Give(i))
-            .into_iter()
-            .flatten()
-            .find(|o| o.body == goal)
-        {
-            *r#type = c::tree::id(st, &site.call);
+        let steps = folds(
+            &goal,
+            own(path, opened.get(&Slot::Give(i)).into_iter().flatten()),
+        );
+        let value = if let Some(last) = steps.last() {
+            *r#type = c::tree::id(st, &last.call);
             // Ret consumes a move-only result before checking its evidence.
             // Capture the proof while the returned place is still whole.
             let id = format!("$converted {}", binds.len());
-            let value = site
-                .cast(&site.body, &site.call, &proof)
-                .unwrap()
+            let value = steps
+                .iter()
+                .fold(proof.clone(), |v, step| step.fold(&v))
                 .subst(&subst);
             let ty = c::LogicalTy::Ty {
-                r#type: c::tree::id(st, &site.call.subst(&subst)),
+                r#type: c::tree::id(st, &last.call.subst(&subst)),
             };
             statements.push(Some(i));
             casts.push((id.clone(), ty, c::tree::id(st, &value)));
@@ -387,10 +417,10 @@ pub(super) fn runtime(
         if let Some(sites) = opened.get(&Slot::Need(i))
             && let c::LogicalTy::Ty { r#type } = &mut n.ty
         {
-            let goal = c::tree::tree(st, *r#type);
-            if let Some(site) = sites.iter().find(|o| o.body == goal) {
-                *r#type = c::tree::id(st, &site.call);
-                proof = site.cast(&site.call, &site.body, &proof).unwrap();
+            let steps = folds(&c::tree::tree(st, *r#type), own(path, sites));
+            if let Some(last) = steps.last() {
+                *r#type = c::tree::id(st, &last.call);
+                proof = steps.iter().rev().fold(proof, |p, step| step.open(&p));
             }
         }
         largs.push(c::LArg::Term {

@@ -1,0 +1,15 @@
+//~ question: Does a fact about the lent place from before a `lend_mut` block survive a write inside it?
+//~ spec: life.lend, life.lend.final
+//~ rfc: 0087
+
+fn after_block() -> u32 {
+    let mut n = 5u32;
+    using n.lend_mut() as mut r {
+        r.deref_mut() = 7u32;
+    }
+    prove!(n === 5u32); //~ error[P0312]: cannot prove
+    n
+}
+
+fn main() {}
+//~ if-run: n is 7 after the block

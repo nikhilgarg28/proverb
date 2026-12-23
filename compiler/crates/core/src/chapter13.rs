@@ -1714,14 +1714,15 @@ impl Program {
     /// their terms ([`Program::without_body_terms`]) and each proof among
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
-    /// as checked (`check::check_program_over`).
-    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
-        let mut env = match kernel::admitted(st, &self) {
-            Ok(env) => env,
-            Err(e) => return Err(e.why),
-        };
+    /// as checked (`check::check_program_over`). `logic` is what this
+    /// program was admitted to (`check::check_and_fill_library`).
+    pub fn stored_library(
+        self,
+        st: &mut proverb_store::terms::Store,
+        mut logic: crate::proof_kernel::CheckedLogicEnv,
+    ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
-        env.with_store(st, |env| {
+        logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 };

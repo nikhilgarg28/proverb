@@ -1879,7 +1879,8 @@ def dropCases : List TraitCase :=
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
       (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
     wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
-    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ]
+    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ] ++
+  openedDrops
 where
   /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
   Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
@@ -1895,6 +1896,50 @@ where
       fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
       bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
       sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
+
+  /-- `struct Key { id: u8 }`, which is not plain, inside `struct Guard {
+  key: Key, on: bool }`, with or without `impl Drop for Guard`, and `struct
+  Box { guard: Guard }`. A `Guard` whose `key` is moved out does not end if
+  it has a `drop`, which would be skipped (`values.open.owned`), except as
+  the `self` of that `drop` (`core.check.drop-def`). -/
+  openedDrops : List TraitCase :=
+    let key : Ty := .named "Key" [] [] []
+    let guard : Ty := .named "Guard" [] [] []
+    let box : Ty := .named "Box" [] [] []
+    let x := loc "x"
+    let keyOf (p : Place KTm KTy) : Place KTm KTy := .field p "key"
+    let dropAt (T : Ty) (p : Place KTm KTy) (rest : S) : S :=
+      .var "u" (.tuple []) (.assign (loc "u")
+        (.call { callee := .fn "drop", types := [T] } [.val (.move p)] [] [] []) (.endE "u" rest))
+    let guardDrop : Sig := { params := [("self", .mut, guard)], ret := .owned (.tuple []), dropDef := true }
+    let case_ (name : String) (T R : Ty) (body : S) (expect : String) (hasDrop := true)
+        (dropBody : S := .unpack (loc "self") (dropAt key (keyOf (loc "self")) (.ret (.const .unit) []))) : TraitCase :=
+      { name
+        structs := [{ name := "Key", fields := [("id", u8)] },
+          { name := "Guard", fields := [("key", key), ("on", .bool)], drop := if hasDrop then some "guard_drop" else none },
+          { name := "Box", fields := [("guard", guard)] }]
+        fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("guard_drop", guardDrop)] else [])
+        bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("guard_drop", dropBody)] else [])
+        sig := { params := [("x", .val, T)], ret := .owned R }, body, expect }
+    let takeKey : S := .unpack x (.ret (.move (keyOf x)) [])
+    let thenKey (rest : S) : S :=
+      .unpack x (.var "k" key (.assign (loc "k") (.use (.move (keyOf x))) rest))
+    let retKey : S := .ret (.move (loc "k")) []
+    [ case_ "a field moved out of a type with no Drop implementation" guard key takeKey "ok" (hasDrop := false),
+      case_ "a field moved out of a type with a Drop implementation" guard key takeKey "core.check.return",
+      case_ "a type with a Drop implementation taken apart" guard key
+        (.destruct x (.ret (.move (keyOf x)) [])) "core.check.return",
+      case_ "a type with a Drop implementation ended without a field" guard key
+        (thenKey (.endE "x" retKey)) "core.check.end",
+      case_ "a type with a Drop implementation cleared without a field" guard key
+        (thenKey (.clear x retKey)) "core.check.clear",
+      case_ "a field moved out of a value inside another" box key
+        (.unpack x (.unpack (.field x "guard") (.ret (.move (keyOf (.field x "guard"))) []))) "core.check.return",
+      case_ "a field moved out and put back before the drop" guard (.tuple [])
+        (thenKey (.assign (keyOf x) (.use (.move (loc "k")))
+          (.pack x [] (dropAt guard x (.ret (.const .unit) []))))) "ok",
+      case_ "a drop that leaves every field in place" guard (.tuple []) (dropAt guard x (.ret (.const .unit) [])) "ok"
+        (dropBody := .ret (.const .unit) []) ]
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
@@ -2266,6 +2311,18 @@ def pickMainBody (changed : Place KTm KTy) : S :=
   .var "r" .bool <| .assign (loc "r") (.use (.copy (loc "h"))) <|
   .release "h" [] <| .ret (.copy (loc "r")) []
 
+/-- `fn first_mut(t: &mut bool) -> &mut bool`, trusted, and
+`fn both(p: &mut Pair) -> (&mut bool, &mut bool) { hold y = first_mut(&mut p.a);
+return places (y, p.<f>) }`: what an accessor call holds is yielded only
+through the place the call yields (`core.check.hold`). -/
+def yieldBesideCall (name f expect : String) : TraitCase :=
+  { name, expect
+    fns := [("pair_get", pairGetSig), ("first_mut",
+      { params := [("t", .mut, .bool)], ret := .places [(true, .bool)] })]
+    sig := { params := [("p", .mut, pair)], ret := .places [(true, .bool), (true, .bool)] }
+    body := .holdCall "y" { callee := .fn "first_mut" } [.mut (.field (loc "p") "a")] [] [] []
+      (.retPlaces [loc "y", .field (loc "p") f] []) }
+
 /-- `clear p` (RFC 0032, `core.check.clear`): `fn main(..) -> bool`. -/
 def clearCases : List TraitCase :=
   let case_ (name : String) (sig : Sig) (body : S) (expect : String) (statics : List StaticDecl := []) :
@@ -2317,7 +2374,10 @@ def clearCases : List TraitCase :=
       sig := pickMainSig, body := pickMainBody (loc "x"), expect := "ok" },
     { name := "a place lent by & to an accessor call is held by it"
       fns := [("pair_get", pairGetSig), ("hold_pick", pickSig)]
-      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" } ]
+      sig := pickMainSig, body := pickMainBody (.field (loc "p") "a"), expect := "core.check.hold" },
+    yieldBesideCall "an accessor yields a place another accessor yields and its argument" "a" "core.check.hold",
+    yieldBesideCall "an accessor yields a place another accessor yields and a place its argument is apart from"
+      "b" "ok" ]
 
 structure Case where
   name : String
@@ -2375,7 +2435,45 @@ def fieldPartSig (ex : Bool) : Sig :=
   { params := [("t", .mut, .named "Same" [] [] [])], ret := .places [(ex, .bool)] }
 def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
 
-def tupleCases : List Case := [
+/-- `fn held_split(t: &mut (bool, bool)) -> (& or &mut bool, & or &mut bool)`,
+its two results of the modes given. -/
+def heldSplitSig (ex1 ex2 : Bool) : Sig :=
+  { params := [("t", .mut, boolPair)], ret := .places [(ex1, .bool), (ex2, .bool)] }
+/-- `hold x = &<ex> t.0; return places ps`. -/
+def heldSplitBody (ex : Bool) (ps : List (Place KTm KTy)) : S :=
+  .hold "x" ex (.field (loc "t") "0") [] (.retPlaces ps [])
+
+/-- `fn nested(t: &mut ((bool, bool), bool)) -> (&mut bool, &mut bool)`. -/
+def heldNestedSig : Sig :=
+  { params := [("t", .mut, .tuple [boolPair, .bool])], ret := .places [(true, .bool), (true, .bool)] }
+
+/-- Yielding a place is a use of it, so an alias in force must allow it
+(`core.check.hold`): a place an alias holds is yielded only through the
+alias, however the place is reached. -/
+def heldYieldCases : List Case :=
+  let t0 := Place.field (loc "t") "0"
+  let t1 := Place.field (loc "t") "1"
+  [ ⟨"an accessor yields an exclusive alias and the place it holds",
+      heldSplitSig true true, heldSplitBody true [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields a held place and then its exclusive alias",
+      heldSplitSig true true, heldSplitBody true [t0, loc "x"], "core.check.hold"⟩,
+    ⟨"an accessor yields an exclusive alias and a place apart from it",
+      heldSplitSig true true, heldSplitBody true [loc "x", t1], "ok"⟩,
+    ⟨"an accessor yields a shared alias and the place it holds by &mut",
+      heldSplitSig false true, heldSplitBody false [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields by & an exclusive alias and the place it holds",
+      heldSplitSig false false, heldSplitBody true [loc "x", t0], "core.check.hold"⟩,
+    ⟨"an accessor yields a shared alias and the place it holds by &",
+      heldSplitSig false false, heldSplitBody false [loc "x", t0], "ok"⟩,
+    ⟨"an accessor yields an alias and an alias of it", heldSplitSig true true,
+      .hold "x" true t0 [] (.hold "y" true (loc "x") [] (.retPlaces [loc "y", loc "x"] [])),
+      "core.check.hold"⟩,
+    ⟨"an accessor yields a part of an alias and another part of the place it holds",
+      heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field t0 "1"], "core.check.hold"⟩,
+    ⟨"an accessor yields two parts of an alias",
+      heldNestedSig, heldSplitBody true [.field (loc "x") "0", .field (loc "x") "1"], "ok"⟩ ]
+
+def tupleCases : List Case := heldYieldCases ++ [
   ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
     "core.check.accessor-def"⟩,
   ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,

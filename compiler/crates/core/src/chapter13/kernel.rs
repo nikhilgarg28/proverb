@@ -1176,6 +1176,11 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
+/// Whether `x` is a [`model_fn_name`].
+pub fn is_model_fn_name(x: &str) -> bool {
+    x.ends_with("::model_of")
+}
+
 /// A type variable's snapshot type, model type and model function
 /// (`Kernel.typeVarContext`).
 fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
@@ -1224,18 +1229,23 @@ fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitte
     admit_after(st, program, 0)
 }
 
-/// The admitted environment of a program's own logical declarations, in
-/// the program's store.
-pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit(st, program)
-}
-
-/// Admit all definitions after the checked prefix.
-fn admit_after(
+/// Check that the program's first `count` definitions are admitted.
+pub(super) fn admit_prefix(
     st: &mut Store,
     program: &Program,
-    prefix_len: usize,
-) -> Result<CheckedLogicEnv, Unadmitted> {
+    count: usize,
+) -> Result<(), Unadmitted> {
+    let mut env = declared(st, program)?;
+    env.with_store(st, |env| {
+        for d in program.definitions.iter().take(count) {
+            admit_definition(env, d, false)?;
+        }
+        Ok(())
+    })
+}
+
+/// The environment of a program's inductive types, with no definitions.
+fn declared(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
             Unadmitted {
@@ -1245,6 +1255,16 @@ fn admit_after(
             }
         })?;
     env.reserve(program.reserved.iter());
+    Ok(env)
+}
+
+/// Admit all definitions after the checked prefix.
+fn admit_after(
+    st: &mut Store,
+    program: &Program,
+    prefix_len: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = declared(st, program)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
             admit_definition(env, d, index < prefix_len)?;
@@ -1347,7 +1367,29 @@ pub struct Kernel<'p> {
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
+    /// The scalar constants built so far, shared as `tele` is.
+    constants: Rc<RefCell<Constants>>,
     pub scope: Vec<TyParam>,
+}
+
+/// The snapshots of the scalar constants met so far, each built once in the
+/// store numbered `store`. An integer or a `char` carries the proof that it
+/// is in range, which is large next to the constant it is for, and the same
+/// few constants stand in most bodies.
+#[derive(Default)]
+struct Constants {
+    store: u64,
+    ids: crate::intern::FxMap<Scalar, Tm>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Scalar {
+    Int {
+        value: Integer,
+        width: u32,
+        signed: bool,
+    },
+    Char(u32),
 }
 
 /// The logical context of the last judgement the kernel checked, lowered:
@@ -3011,8 +3053,10 @@ impl<'p> Impls<'p, '_> {
     }
 }
 
-/// Provisional admission during elaboration. Search receives only the
-/// current kernel view. Final checking builds its own admission independently.
+/// Admission during elaboration, for the search. Search receives only the
+/// current kernel view. The checker may start from the logic it leaves
+/// ([`Admission::logic`]), after establishing for itself that the program
+/// declares the same, or build its own.
 pub struct Admission<'p>(Kernel<'p>);
 
 impl<'p> Admission<'p> {
@@ -3037,8 +3081,7 @@ impl<'p> Admission<'p> {
     /// Admit one more definition after the program's own: elaboration
     /// admits a logic fn's definition once its proofs are found, for the
     /// search of those after it. One not admitted leaves the environment
-    /// as it was. The checker's admission of the program stays independent
-    /// of this one.
+    /// as it was.
     pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
         self.admit_definition_located(st, d).map_err(|e| e.why)
     }
@@ -3062,6 +3105,10 @@ impl<'p> Admission<'p> {
 
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
+    }
+    /// The logic as admitted so far. Only the kernel can add to it.
+    pub fn logic(&self) -> CheckedLogicEnv {
+        self.0.fork_logic()
     }
     pub fn finish(self) -> Kernel<'p> {
         self.0
@@ -3129,6 +3176,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
+            constants: Rc::default(),
             scope: vec![],
         }
     }
@@ -3185,6 +3233,7 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             head_images: Rc::default(),
             tele: Rc::default(),
+            constants: Rc::default(),
             scope: vec![],
         }
     }
@@ -3200,13 +3249,9 @@ impl<'p> Kernel<'p> {
             held: Rc::clone(&self.held),
             head_images: Rc::clone(&self.head_images),
             tele: Rc::clone(&self.tele),
+            constants: Rc::clone(&self.constants),
             scope,
         }
-    }
-
-    /// Whether `name` is one of the type parameters this kernel is under.
-    pub(super) fn has_type_param(&self, name: &str) -> bool {
-        self.scope.iter().any(|q| q.name == name)
     }
 
     /// Why the program's logical declarations are not admitted, and the
@@ -4125,6 +4170,23 @@ impl<'p> Kernel<'p> {
         self.model_fn_fuel(st, FUEL, t)
     }
 
+    /// Whether the definition `f` is some struct's own model
+    /// (`types.logical.model.replace`).
+    pub fn is_own_model(&self, f: &str) -> bool {
+        self.program
+            .structs
+            .iter()
+            .any(|d| d.own.as_ref().is_some_and(|o| o.r#fn == f))
+    }
+
+    /// The definition that is the own model of the struct `name`, which has
+    /// no type parameter.
+    pub fn own_model(&self, name: &str) -> Option<&str> {
+        let d = self.program.structs.iter().find(|d| d.name == name)?;
+        let own = d.own.as_ref().filter(|_| d.type_params.is_empty())?;
+        Some(&own.r#fn)
+    }
+
     // Mirrors composedModel in CoreSpec.Kernel. Shape-only conversion
     // cannot recover the model function of a nested type argument.
     fn has_own_arg(&self, fuel: u32, ty: &Ty) -> bool {
@@ -4906,6 +4968,28 @@ impl<'p> Kernel<'p> {
         self.norm_ty(st, t) == self.norm_ty(st, u)
     }
 
+    /// The snapshot of the scalar constant `k`, built the first time `st`
+    /// asks for it ([`Constants`]).
+    fn scalar(&self, st: &mut Store, k: Scalar) -> Tm {
+        let mut known = self.constants.borrow_mut();
+        if known.store != st.serial() {
+            *known = Constants {
+                store: st.serial(),
+                ..Constants::default()
+            };
+        }
+        *known.ids.entry(k).or_insert_with(|| match k {
+            Scalar::Int {
+                value,
+                width,
+                signed,
+            } => int_const(st, value, width, signed),
+            Scalar::Char(scalar) => {
+                super::tree::id(st, &super::tree::char_const(u128::from(scalar)))
+            }
+        })
+    }
+
     pub fn const_(&self, st: &mut Store, k: &Const) -> Tm {
         match k {
             Const::Int {
@@ -4913,12 +4997,17 @@ impl<'p> Kernel<'p> {
                 width,
                 signed,
                 ..
-            } => int_const(st, *value, *width, *signed),
+            } => self.scalar(
+                st,
+                Scalar::Int {
+                    value: *value,
+                    width: *width,
+                    signed: *signed,
+                },
+            ),
             Const::Bool { value } => c(st, if *value { "Bool.true" } else { "Bool.false" }, &[]),
             // A scalar constant carries a closed proof of both bounds.
-            Const::Char { scalar } => {
-                super::tree::id(st, &super::tree::char_const(u128::from(*scalar)))
-            }
+            Const::Char { scalar } => self.scalar(st, Scalar::Char(*scalar)),
             Const::Unit => c(st, "PUnit.unit", &[1]),
             Const::Str { value } => {
                 // The snapshot is indexed by byte length, independent of
@@ -4929,8 +5018,12 @@ impl<'p> Kernel<'p> {
                 let mut xs = app(st, nil, e);
                 let cons = c(st, "List.Cons", &[]);
                 for b in value.bytes().rev() {
-                    let byte = Integer::new(false, b.into()).expect("a byte fits");
-                    let x = int_const(st, byte, 8, false);
+                    let byte = Scalar::Int {
+                        value: Integer::new(false, b.into()).expect("a byte fits"),
+                        width: 8,
+                        signed: false,
+                    };
+                    let x = self.scalar(st, byte);
                     xs = apps(st, cons, [e, x, xs]);
                 }
                 let fits = embed(st, &numeral_le(value.len() as u128, self.usize_max()));
@@ -5621,6 +5714,19 @@ impl<'p> Kernel<'p> {
                 .iter()
                 .find(|d| &d.name == name)
                 .is_some_and(|d| d.linear),
+            _ => false,
+        }
+    }
+
+    /// A struct type with a `Drop` implementation.
+    pub fn has_drop_impl(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Named { name, .. } => self
+                .program
+                .structs
+                .iter()
+                .find(|d| &d.name == name)
+                .is_some_and(|d| d.drop.is_some()),
             _ => false,
         }
     }

@@ -259,6 +259,7 @@ pub enum Cause {
     LocalRoot,
     DependentField,
     OverlappingResults,
+    HeldResult,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),

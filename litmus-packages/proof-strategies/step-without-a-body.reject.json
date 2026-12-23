@@ -1,0 +1,18 @@
+{
+  "question": "Is a step without a body an error outside std?",
+  "spec": [
+    "mod.std.trusted",
+    "core.syntax.functions",
+    "logic.strategy.steps"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn my_step(g: Goal) -> Option<Proof>;\n\nlogic fn weaker(a: Nat, h: @(a < 3)) -> @(a <= 3) { prove!(_) by my_step }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a function declaration needs an implementation"
+  }
+}
