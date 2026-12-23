@@ -6762,6 +6762,7 @@ mod comparison_tests {
                     },
                 },
             ],
+            after: None,
         });
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, &program);
