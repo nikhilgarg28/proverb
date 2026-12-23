@@ -421,8 +421,9 @@ recommendations. The build, once they are decided, in order:
 1. A correction to today's layout rule, in Lean first and then in the
    backends and the proof rule: scalar alignments from the target. Today a
    scalar is aligned to its width, which C does not do for `u64` on i686
-   (4) or `u128` on s390x (8), so the C backend refuses such a program
-   there.
+   (4) or `u128` on s390x (8). The C backend checks its types against the
+   rule, so with RFC 0112 it builds nothing for these two targets. This
+   step needs none of the choices above and can be made first.
 2. `repr`, tag values and `offset_of!`, in the same order, with the front
    end.
 3. The C backend's portable `u128` in the target's byte order, then the
