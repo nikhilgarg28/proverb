@@ -1,0 +1,29 @@
+//~ question: Can a pointer move to a cell with nothing said about whether the run reaches it?
+//~ spec: ptr.offset
+//~ rfc: 0107
+
+use foundation::corp::{offset, Claim, State};
+use foundation::logical::{len, List, Snap};
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use std::heap::{run_of, Heap, HeapStake, Slot};
+
+// `n` cells from `a`.
+#[derive(Phantom)]
+pub struct Cells<T: ?Discard> { pub slots: List<Snap<Slot<T>>> }
+
+impl<T: ?Discard> State<HeapStake, (Loc, Nat)> for Cells<T> {
+    logic fn holds(self: Snap<Self>, i: (Loc, Nat)) -> Prop { len(self.slots) === i.1 }
+
+    logic fn stake(self: Snap<Self>, i: (Loc, Nat)) -> HeapStake { run_of<T>(i.0, self.slots) }
+}
+
+fn cell<T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, c: &Claim<Heap, (Loc, Nat), Cells<T>, {(a, n)}>, k: usize) -> (q: Ptr<T>)
+    needs(@(p.loc() === a))
+{
+    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, &c, k) //~ error[P0312]: cannot prove
+}
+
+fn main() -> u32 { 0 }
+
+//~ if-run: the pointer could leave its block, which C calls undefined
