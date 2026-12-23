@@ -41,3 +41,15 @@ First-class projections that retain the original key need an interface.
 the input key and takes both fields from the same scoped loan. The
 exclusive counterpart consumes the remaining slice in a single split.
 These named operations leave the choice of a general field selector open.
+
+### 2026-12-23, design decided
+
+The owner chose a general selector, as a value of a type that implements
+`Part`, `PartMut` or `Split`
+([decision](../design/decisions/three-trusted-projections.md),
+`life.project`, `life.split`). Three trusted functions with checked bodies
+build the references. The slice operations are written over them. A derive
+for field selectors is left for later: a program writes them by hand.
+
+[RFC 0105](../design/rfcs/0105-references-to-parts.md) states the rules. This
+issue closes when the owner accepts their wording.

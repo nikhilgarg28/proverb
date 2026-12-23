@@ -1,8 +1,8 @@
 # Slice projections under an existing key
 
-The following operations implement Project and Split in
-[`life.rules`](10-lifetimes.md#trusted-rules) using the existing lifetime
-operations in [std::lifetime](../std/lifetime.prvb).
+The following operations of [std::lifetime](../std/lifetime.prvb) use the
+rules *Project* and *Split* ([`life.rules`](10-lifetimes.md#trusted-rules))
+on slices.
 The shared operations return None outside the slice. Otherwise the
 reference carries the selected element or range's captured model.
 A range requires ordered endpoints and may be empty. The exclusive
@@ -75,14 +75,11 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard>(mut parent: RefMut<k, [T]>, mi
     needs(&Alive<k>)
 ```
 
-The private reference constructor may preserve an input key only for
-a projection of the place opened from that input. A shared result must
-take both its pointer and its captured model from the same subloan.
-An exclusive partition consumes its source and uses simultaneous
-mutable results of a single accessor borrowing that source. The accessor may
-also take a copied by-value `usize` parameter for the cut. Each result
-must come from a distinct part. Neither address equality nor model
-equality establishes this relationship.
+Each operation is an ordinary function over
+[`project_ref` and `split_mut`](10-lifetimes.md#selecting-a-part), with one
+of four selectors: `At` for an element, `Span` for a range, `Uncons` for
+the first element and the rest, and `Cut` for the two sides of an index.
+Neither address equality nor model equality makes a reference.
 
 A mutable handle's pointer snapshot identifies the referenced storage.
 It supplies neither a proof of the current contents nor a live capability.
