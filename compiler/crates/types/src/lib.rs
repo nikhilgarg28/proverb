@@ -1529,7 +1529,7 @@ pub fn is_copy(i: View<'_>, sigs: &Sigs, generics: &[items::Generic], t: Ty) -> 
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
 /// such types, a logical declaration or one that derives `Phantom`.
 /// `None`: not known here.
-fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
+pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
     match i.global_kind(t) {
         k if k.logical() => Some(true),
