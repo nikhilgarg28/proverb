@@ -1,8 +1,9 @@
 # Logical results from function bodies
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0077; `Scope` and `ScopeMut` implemented outside `std`
+- **Status:** closed
+- **Closed by:** RFC 0077, accepted 2026-12-23
+- **Blocks:** `Scope` and `ScopeMut` implemented outside `std`
 - **Rules:** `fn.result.logical`, `fn.contract.return`, `core.check.call`, `core.check.return`, `core.check.trait`
 
 ## Scope
@@ -30,3 +31,4 @@ result of an opaque type (`Lifetime`) or of a trait's associated type
 - 2026-12-23 02:22Z: owner left the open choices to the agent: "I'd defer to you but I do want this solved well and systematically", asking for `Scope` and `ScopeMut` usable by any user type (thread "Build using blocks and Lend end to end").
 - 2026-12-23: L2 to L5 decided as above. RFC 0081, accepted since the first draft, already makes named results a dependent tuple, so the "key" notion was dropped.
 - 2026-12-23: a fresh reviewer tried about 75 programs on the build and found no unsound one accepted. L6 states what the review found unsaid.
+- 2026-12-23 07:33Z: the owner accepted RFC 0077 on a decision card, L2 to L6 included: `design/decisions/rfc-0077-accepted.md`.

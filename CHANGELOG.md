@@ -3,6 +3,19 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-23
+
+### Named results are one dependent tuple (RFC 0077, accepted, being built)
+
+- A function's named results are the parts of one dependent tuple in every
+  function, logical parts included, and its body returns all of them
+  (`fn.result.logical`, `fn.contract.return`). The exception for `std`'s
+  keys is gone, so any type can implement `Scope` or `ScopeMut` with a key
+  of its own.
+- An implementation names its parameters, results and indices as it likes.
+  None is taken for a name of the trait's member (`core.check.trait`), and a
+  Core signature binds each name once (`core.syntax.functions`).
+
 ## 2026-12-20
 
 ### Explicit lending and iterator loop heads (RFC 0092)

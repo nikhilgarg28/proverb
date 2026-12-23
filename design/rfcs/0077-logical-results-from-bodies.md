@@ -1,6 +1,6 @@
 # RFC 0077: A function's named results are one dependent tuple
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/logical-results-from-bodies.md
 - **Supersedes:** none
 
