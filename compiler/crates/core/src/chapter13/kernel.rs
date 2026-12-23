@@ -1149,12 +1149,23 @@ fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitte
     admit_after(st, program, 0)
 }
 
-/// Admit all definitions after the checked prefix.
-fn admit_after(
+/// Check that the program's first `count` definitions are admitted.
+pub(super) fn admit_prefix(
     st: &mut Store,
     program: &Program,
-    prefix_len: usize,
-) -> Result<CheckedLogicEnv, Unadmitted> {
+    count: usize,
+) -> Result<(), Unadmitted> {
+    let mut env = declared(st, program)?;
+    env.with_store(st, |env| {
+        for d in program.definitions.iter().take(count) {
+            admit_definition(env, d, false)?;
+        }
+        Ok(())
+    })
+}
+
+/// The environment of a program's inductive types, with no definitions.
+fn declared(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
             Unadmitted {
@@ -1164,6 +1175,16 @@ fn admit_after(
             }
         })?;
     env.reserve(program.reserved.iter());
+    Ok(env)
+}
+
+/// Admit all definitions after the checked prefix.
+fn admit_after(
+    st: &mut Store,
+    program: &Program,
+    prefix_len: usize,
+) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = declared(st, program)?;
     env.with_store(st, |env| {
         for (index, d) in program.definitions.iter().enumerate() {
             admit_definition(env, d, index < prefix_len)?;
@@ -2399,8 +2420,10 @@ impl<'p> Impls<'p, '_> {
     }
 }
 
-/// Provisional admission during elaboration. Search receives only the
-/// current kernel view. Final checking builds its own admission independently.
+/// Admission during elaboration, for the search. Search receives only the
+/// current kernel view. The checker may start from the logic it leaves
+/// ([`Admission::logic`]), after establishing for itself that the program
+/// declares the same, or build its own.
 pub struct Admission<'p>(Kernel<'p>);
 
 impl<'p> Admission<'p> {
@@ -2425,8 +2448,7 @@ impl<'p> Admission<'p> {
     /// Admit one more definition after the program's own: elaboration
     /// admits a logic fn's definition once its proofs are found, for the
     /// search of those after it. One not admitted leaves the environment
-    /// as it was. The checker's admission of the program stays independent
-    /// of this one.
+    /// as it was.
     pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
         self.admit_definition_located(st, d).map_err(|e| e.why)
     }
@@ -2450,6 +2472,10 @@ impl<'p> Admission<'p> {
 
     pub fn view(&self) -> &Kernel<'p> {
         &self.0
+    }
+    /// The logic as admitted so far. Only the kernel can add to it.
+    pub fn logic(&self) -> CheckedLogicEnv {
+        self.0.fork_logic()
     }
     pub fn finish(self) -> Kernel<'p> {
         self.0
