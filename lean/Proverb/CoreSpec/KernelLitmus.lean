@@ -892,6 +892,44 @@ def proofFieldModelCases : List TraitCase := [
   proofFieldModel (.named "Tagged" [] []) (c "TaggedM") (.model (v "x") (c "TaggedM"))
     "ok" "a field whose snapshot names a field before it has a model"]
 
+/-- Models that reach a proof field through an enum, a list or a tuple
+(`types.logical.model.structural`), where a struct also names a field
+before it: `enum Maybe<T> { None, Some(T) }` and `struct Indexed { n: Nat,
+one: Maybe<Cell2<; n>>, all: [Cell2<; n>; 2] }`. -/
+def nestedProofModelCases : List TraitCase :=
+  let maybe : EnumDecl :=
+    { name := "Maybe", typeParams := [{ name := "T" }], plain := true
+      variants := [("None", []), ("Some", [.param "T"])] }
+  let maybeModel (name held : String) : ProofKernel.Inductive :=
+    { name, params := 0, type := .sort 1
+      ctors := [{ name := name ++ ".None", type := .constant name [] },
+                { name := name ++ ".Some", type := .pi (.constant held []) (.constant name []) }] }
+  let cell : Ty := .named "Cell2" [] [v "n"]
+  let indexed : StructDecl :=
+    { name := "Indexed", plain := true
+      fields := [("n", .logical (.ty (c "Nat"))), ("one", .named "Maybe" [cell] []), ("all", .array cell (.lit 2))] }
+  let indexedModel := modelInductive "IndexedM"
+    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" []) (.constant "Cell2M" [])]
+  let case (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
+    { proofFieldModel T M rhs expect name with
+      structs := [agreeDecl, cell2Decl, indexed], enums := [maybe]
+      inductives := [agreeModel, cell2Model, maybeModel "MaybeAgreeM" "AgreeM", maybeModel "MaybeCellM" "Cell2M", indexedModel] }
+  -- the model of `Maybe<Agree>`, with the payload's two fields in this order
+  let agree : Shape := .record "Agree" (.ofList [("a", .scalar boolTy), ("b", .scalar boolTy),
+    ("same", .proof (eq boolTy (.bound 1) (.bound 0)))])
+  let shape : Shape := .enum "Maybe" (.ofList [("None", positional "None" []), ("Some", positional "Some" [agree])])
+  let byCases (first second : String) : KTm :=
+    .cases shape (v "x") (.lam (.shapeTy shape) (c "MaybeAgreeM")) 1 (.ofList [c "MaybeAgreeM.None",
+      .lam (.shapeTy agree) (.app (c "MaybeAgreeM.Some")
+        (apps (c "AgreeM.mk") [.field (.bound 0) first, .field (.bound 0) second]))])
+  let maybeAgree : Ty := .named "Maybe" [agreeTy] []
+  let whole (T : Ty) (M : KTm) := case T M (.model (v "x") M) "ok"
+  let pair : KTm := .shapeTy (positional "()" [.scalar (c "MaybeAgreeM"), .scalar (c "Bool")])
+  [case maybeAgree (c "MaybeAgreeM") (byCases "a" "b") "ok" "an enum's model leaves out a payload's proof field",
+   case maybeAgree (c "MaybeAgreeM") (byCases "b" "a") "core.check.join" "an enum's model keeps a payload's other fields in order",
+   whole (.named "Indexed" [] []) (c "IndexedM") "an enum and a list whose snapshots name a field before them have models",
+   whole (.tuple [maybeAgree, .bool]) pair "a tuple that holds an enum with a proof field has a model"]
+
 /-- `struct Paired { t: (u8, bool) }`, whose model `PairedM` holds the
 tuple's model, the positional record of its components' models. -/
 def pairedDecl : StructDecl :=
@@ -921,8 +959,22 @@ def genericModelCases : List TraitCase :=
   -- an implementation's witness at `Wrap<u8>` has that model type
   let pick (w : KTm) (expect name : String) : TraitCase :=
     { pickOwn w expect name (decl := wrapModelDecl) with inductives := [wrapModelInductive] }
+  -- a pointer has no model, so `Wrap<Ptr<u8>>`'s takes its snapshot type
+  -- twice; a pointer to the wrapper names that model
+  let pointed (target : KTm) (expect name : String) : TraitCase :=
+    let P : KTm := .app (c "Ptr") target
+    { name, structs := [wrapModelDecl], inductives := [wrapModelInductive], expect
+      body := .ret (.const (.bool true)) [.term (refl P (v "x"))]
+      sig := { params := [("x", .val, .ptr (wrapOf (.ptr u8)))], ret := .owned .bool
+               gives := [("pf", .ty (eq P (v "x") (v "x")))] } }
+  let bytePtr : KTm := .app (c "Ptr") (c "Nat")
+  let wrapped : Shape := .record "Wrap" (.ofList [("v", .scalar bytePtr)])
   [case (apps (c "WrapM") [intTy 8 false, c "Nat"]) "ok"
      "a generic struct's model takes its argument's snapshot type and model",
+   pointed (apps (c "WrapM") [bytePtr, bytePtr]) "ok"
+     "a generic struct's model takes a pointer argument's snapshot type as its model",
+   pointed (.shapeTy wrapped) "core.check.join"
+     "a generic struct with a pointer argument is not seen by its snapshot",
    pick (apps (c "WrapM.mk") [intTy 8 false, c "Nat", .nat 0]) "ok"
      "a witness at a generic struct is a value of its model at the argument's snapshot type",
    pick (apps (c "WrapM.mk") [c "Nat", c "Nat", .nat 0]) "core.check.trait"
@@ -1016,7 +1068,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ keptModelCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

@@ -434,19 +434,12 @@ impl<'s> Scope<'s> {
     }
 }
 
-/// Visit the constants in a field type until the predicate succeeds.
-fn any_const(t: &c::TmTree, found: &mut impl FnMut(&str) -> bool) -> bool {
-    match t {
-        c::TmTree::Const { name, .. } => found(name),
-        c::TmTree::App { f, a } => any_const(f, found) || any_const(a, found),
-        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
-            any_const(domain, found) || any_const(body, found)
-        }
-        c::TmTree::LetE { ty, value, body } => {
-            any_const(ty, found) || any_const(value, found) || any_const(body, found)
-        }
-        _ => false,
-    }
+/// The shape each of `params` stands for, by its name.
+fn named_shapes<'a>(
+    params: &'a [c::TyParam],
+    args: &'a [c::ShapeTree],
+) -> Vec<(&'a str, &'a c::ShapeTree)> {
+    params.iter().map(|q| q.name.as_str()).zip(args).collect()
 }
 
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
@@ -1134,7 +1127,7 @@ impl Types<'_> {
             let nf = fields.len();
             if fields
                 .iter()
-                .any(|(_, ty)| *ty != whole_decl && any_const(ty, &mut |name| name == path))
+                .any(|(_, ty)| *ty != whole_decl && ty.any_const(&mut |name| name == path))
             {
                 return unsupported(e.node, "a recursive field under another type in logic");
             }
@@ -4605,6 +4598,64 @@ impl Types<'_> {
         }
     }
 
+    /// What a declaration's type parameters `params` stand for in its
+    /// fields' types at `args`: each one's snapshot type, its model type,
+    /// model function and layout as far as `models` gives them, and the
+    /// dictionaries of its bounds.
+    fn parameter_terms(
+        &self,
+        params: &[c::TyParam],
+        args: &[c::ShapeTree],
+        models: &[ArgTerms],
+    ) -> Vec<(String, c::TmTree)> {
+        let mut terms: Vec<(String, c::TmTree)> = params
+            .iter()
+            .zip(args)
+            .map(|(q, a)| (q.name.clone(), shape_type(a.clone())))
+            .collect();
+        for (q, arg) in params.iter().zip(models) {
+            terms.extend(
+                arg.named(&q.name)
+                    .filter_map(|(x, t)| Some((x, t?.clone()))),
+            );
+        }
+        // Proof fields can depend on a bound's dictionary, e.g. the
+        // allocator that issued a receipt. Match by nominal identity,
+        // never by the layout or the model of the argument.
+        for (q, arg) in params.iter().zip(args) {
+            for bound in &q.bounds {
+                if !bound.args.is_empty() || !bound.indices.is_empty() {
+                    continue;
+                }
+                let tr = &bound.r#trait;
+                let witness = match arg {
+                    c::ShapeTree::Scalar { r#type } => {
+                        let c::TmTree::Var { x } = r#type.as_ref() else {
+                            continue;
+                        };
+                        c::TmTree::Var {
+                            x: k::dict_name(x, tr),
+                        }
+                    }
+                    c::ShapeTree::Record { name, .. } | c::ShapeTree::Enum { name, .. } => {
+                        let Some((w, _)) = self
+                            .env
+                            .field_witnesses
+                            .get(&k::dict_name(name, tr))
+                            .and_then(|path| self.env.witnesses.get(path))
+                        else {
+                            continue;
+                        };
+                        w.clone()
+                    }
+                    _ => continue,
+                };
+                terms.push((k::dict_name(&q.name, tr), witness));
+            }
+        }
+        terms
+    }
+
     /// A logical field can use a parameter's model type directly, or call
     /// a generic function in a dependent index. Pass both the model and
     /// the snapshot-to-model function under the field binders, as in
@@ -4624,17 +4675,13 @@ impl Types<'_> {
         let (structs, enums) = &self.env.adts;
         active.push(name.to_string());
         let out = if let Some(d) = enums.iter().find(|d| d.name == name) {
-            let sub: Vec<(&str, &c::ShapeTree)> = d
-                .type_params
-                .iter()
-                .map(|q| q.name.as_str())
-                .zip(args)
-                .collect();
+            let sub = named_shapes(&d.type_params, args);
+            let terms = self.parameter_terms(&d.type_params, args, models);
             let mut variants = vec![];
             for (v, us) in &d.variants {
                 let parts = us
                     .iter()
-                    .map(|u| self.core_shape(node, name, u, &sub, &[], active))
+                    .map(|u| self.core_shape(node, name, u, &sub, &terms, active))
                     .collect::<R<Vec<_>>>()?;
                 variants.push((v.clone(), t_::positional(&format!("{name}::{v}"), parts)));
             }
@@ -4643,59 +4690,8 @@ impl Types<'_> {
                 variants,
             })
         } else if let Some(d) = structs.iter().find(|d| d.name == name) {
-            let sub: Vec<(&str, &c::ShapeTree)> = d
-                .type_params
-                .iter()
-                .map(|q| q.name.as_str())
-                .zip(args)
-                .collect();
-            // a logical field's type, each type parameter replaced by the
-            // argument's snapshot type and its model variable by the
-            // argument's model type
-            let mut terms: Vec<(String, c::TmTree)> = sub
-                .iter()
-                .map(|(q, a)| (q.to_string(), shape_type((*a).clone())))
-                .collect();
-            for (q, arg) in d.type_params.iter().zip(models) {
-                terms.extend(
-                    arg.named(&q.name)
-                        .filter_map(|(x, t)| Some((x, t?.clone()))),
-                );
-            }
-            // Proof fields can depend on a bound's dictionary, e.g. the
-            // allocator that issued a receipt. Match by nominal identity,
-            // never by the layout or the model of the argument.
-            for (q, arg) in d.type_params.iter().zip(args) {
-                for bound in &q.bounds {
-                    if !bound.args.is_empty() || !bound.indices.is_empty() {
-                        continue;
-                    }
-                    let tr = &bound.r#trait;
-                    let witness = match arg {
-                        c::ShapeTree::Scalar { r#type } => {
-                            let c::TmTree::Var { x } = r#type.as_ref() else {
-                                continue;
-                            };
-                            c::TmTree::Var {
-                                x: k::dict_name(x, tr),
-                            }
-                        }
-                        c::ShapeTree::Record { name, .. } | c::ShapeTree::Enum { name, .. } => {
-                            let Some((w, _)) = self
-                                .env
-                                .field_witnesses
-                                .get(&k::dict_name(name, tr))
-                                .and_then(|path| self.env.witnesses.get(path))
-                            else {
-                                continue;
-                            };
-                            w.clone()
-                        }
-                        _ => continue,
-                    };
-                    terms.push((k::dict_name(&q.name, tr), witness));
-                }
-            }
+            let sub = named_shapes(&d.type_params, args);
+            let mut terms = self.parameter_terms(&d.type_params, args, models);
             let given = indices.is_some_and(|is| is.len() == d.indices.len());
             if given {
                 terms.extend(
@@ -4792,7 +4788,7 @@ impl Types<'_> {
                         // Forward model variables alongside the snapshots for
                         // parameters reused by an indexed field. Both are
                         // under the preceding field binders here.
-                        let models = forwarded_models(self.env, args, terms);
+                        let models = self.field_arguments(node, name, args, &sub, terms, active);
                         return Ok((
                             f.clone(),
                             self.named_shape_at(
@@ -4830,7 +4826,7 @@ impl Types<'_> {
         owner: &str,
         u: &c::Ty,
         sub: &[(&str, &c::ShapeTree)],
-        models: &[(String, c::TmTree)],
+        terms: &[(String, c::TmTree)],
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
         let scalar = |t: c::TmTree| {
@@ -4850,13 +4846,13 @@ impl Types<'_> {
             // its target's model type, its snapshot type where it has no
             // model (`Kernel.shapeOfTy`)
             c::Ty::Ptr { target } => {
-                let inner = self.core_pointee(node, owner, target, sub, models, active)?;
+                let inner = self.core_seen_as(node, owner, target, sub, terms, active)?;
                 scalar(t_::app(t_::c("Ptr", &[]), inner))
             }
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
                     .iter()
-                    .map(|e| self.core_shape(node, owner, e, sub, models, active))
+                    .map(|e| self.core_shape(node, owner, e, sub, terms, active))
                     .collect::<R<Vec<_>>>()?;
                 Ok(t_::positional("()", parts))
             }
@@ -4865,13 +4861,13 @@ impl Types<'_> {
             c::Ty::Named { name, args, .. } => {
                 let shapes = args
                     .iter()
-                    .map(|a| self.core_shape(node, owner, a, sub, models, active))
+                    .map(|a| self.core_shape(node, owner, a, sub, terms, active))
                     .collect::<R<Vec<_>>>()?;
                 self.named_shape_at(
                     node,
                     name,
                     &shapes,
-                    &forwarded_models(self.env, args, models),
+                    &self.field_arguments(node, owner, args, sub, terms, active),
                     None,
                     active,
                 )
@@ -4893,44 +4889,139 @@ impl Types<'_> {
         }
     }
 
-    /// The type a pointer to a field's Core type `u` names: its model
-    /// type, its snapshot type where it has none (`Kernel.modelOfTy`). A
-    /// type parameter's model is its model variable's term in `models`.
-    fn core_pointee(
+    /// The type logic sees the values of a field's Core type `u` by, which
+    /// a pointer to `u` names and a type parameter's model variable stands
+    /// for at `u`: its model type, or its snapshot type where it has none.
+    fn core_seen_as(
         &self,
         node: t::NodeId,
         owner: &str,
         u: &c::Ty,
         sub: &[(&str, &c::ShapeTree)],
-        models: &[(String, c::TmTree)],
+        terms: &[(String, c::TmTree)],
         active: &mut Vec<String>,
     ) -> R<c::TmTree> {
-        match u {
-            c::Ty::Bool => Ok(t_::c("Bool", &[])),
-            c::Ty::Tuple { elems, .. } if elems.is_empty() => Ok(t_::unit_ty()),
-            c::Ty::Int { signed, .. } => Ok(t_::c(if *signed { "Int" } else { "Nat" }, &[])),
-            c::Ty::Param { name } => {
-                let m = k::model_name(name);
-                match models.iter().find(|(x, _)| *x == m) {
-                    Some((_, t)) => Ok(t.clone()),
-                    None => Ok(shape_type(
-                        self.core_shape(node, owner, u, sub, models, active)?,
-                    )),
-                }
-            }
-            c::Ty::Ptr { target } => Ok(t_::app(
-                t_::c("Ptr", &[]),
-                self.core_pointee(node, owner, target, sub, models, active)?,
-            )),
-            c::Ty::Named { name, .. }
-                if self.env.models.contains_key(name) || self.env.own_models.contains_key(name) =>
-            {
-                unsupported(node, "a pointer in a field to a type with a model")
-            }
-            _ => Ok(shape_type(
-                self.core_shape(node, owner, u, sub, models, active)?,
+        match self.core_model(node, owner, u, sub, terms, active)? {
+            Some(m) => Ok(m),
+            None => Ok(shape_type(
+                self.core_shape(node, owner, u, sub, terms, active)?,
             )),
         }
+    }
+
+    /// The model type of a field's Core type `u`, `None` where it has none
+    /// (`Kernel.modelOfTy`). `terms` holds what the model variables of the
+    /// type parameters in scope stand for.
+    fn core_model(
+        &self,
+        node: t::NodeId,
+        owner: &str,
+        u: &c::Ty,
+        sub: &[(&str, &c::ShapeTree)],
+        terms: &[(String, c::TmTree)],
+        active: &mut Vec<String>,
+    ) -> R<Option<c::TmTree>> {
+        Ok(match u {
+            c::Ty::Bool => Some(t_::bool_ty()),
+            c::Ty::Char => Some(t_::c("Nat", &[])),
+            c::Ty::Int { signed, .. } => Some(t_::c(if *signed { "Int" } else { "Nat" }, &[])),
+            c::Ty::Param { name } => {
+                let m = k::model_name(name);
+                match terms.iter().find(|(x, _)| *x == m) {
+                    Some((_, t)) => Some(t.clone()),
+                    None => return unsupported(node, "the model type of this type"),
+                }
+            }
+            c::Ty::Tuple { elems, .. } if elems.is_empty() => Some(t_::unit_ty()),
+            c::Ty::Tuple { proofs, .. } if !proofs.is_empty() => {
+                return unsupported(node, "a pointer in a field to a tuple with a proof");
+            }
+            c::Ty::Tuple { elems, .. } => {
+                let models = elems
+                    .iter()
+                    .map(|e| self.core_model(node, owner, e, sub, terms, active))
+                    .collect::<R<Vec<_>>>()?;
+                if models.iter().all(Option::is_none) {
+                    return Ok(None);
+                }
+                let parts = elems
+                    .iter()
+                    .zip(models)
+                    .enumerate()
+                    .map(|(i, (e, m))| {
+                        let seen = match m {
+                            Some(m) => m,
+                            None => {
+                                shape_type(self.core_shape(node, owner, e, sub, terms, active)?)
+                            }
+                        };
+                        Ok(c::ShapeTree::Scalar {
+                            r#type: Box::new(super::holes::shift(&seen, i as u32)),
+                        })
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                Some(shape_type(t_::positional("()", parts)))
+            }
+            c::Ty::Named { name, args, .. } => {
+                if let Some(own) = self.env.own_models.get(name) {
+                    let Some(d) = self.env.adts.0.iter().find(|d| d.name == *name) else {
+                        return unsupported(node, "a struct's own model before its declaration");
+                    };
+                    let mut sigma = vec![];
+                    for (q, a) in d.type_params.iter().zip(args) {
+                        let snapshot = self.core_shape(node, owner, a, sub, terms, active)?;
+                        sigma.push((q.name.clone(), shape_type(snapshot)));
+                        let model = self.core_seen_as(node, owner, a, sub, terms, active)?;
+                        sigma.push((k::model_name(&q.name), model));
+                    }
+                    return Ok(Some(own.ty.subst(&sigma)));
+                }
+                let Some(adt) = self.env.models.get(name) else {
+                    return Ok(None);
+                };
+                let mut params = vec![];
+                for a in args {
+                    let snapshot = self.core_shape(node, owner, a, sub, terms, active)?;
+                    let model = self.core_seen_as(node, owner, a, sub, terms, active)?;
+                    params.extend([shape_type(snapshot), model]);
+                }
+                Some(t_::apps(t_::c(&adt.name, &[]), params))
+            }
+            // its own model where it has one: a float, a logical type
+            c::Ty::Float { .. } | c::Ty::Logical { .. } => Some(shape_type(
+                self.core_shape(node, owner, u, sub, terms, active)?,
+            )),
+            _ => None,
+        })
+    }
+
+    /// What a field's type gives the type parameters of a type it names,
+    /// from its arguments `args` (`Self::parameter_terms`).
+    fn field_arguments(
+        &self,
+        node: t::NodeId,
+        owner: &str,
+        args: &[c::Ty],
+        sub: &[(&str, &c::ShapeTree)],
+        terms: &[(String, c::TmTree)],
+        active: &mut Vec<String>,
+    ) -> Vec<ArgTerms> {
+        let lookup = |key: String| {
+            terms
+                .iter()
+                .find(|(x, _)| *x == key)
+                .map(|(_, t)| t.clone())
+        };
+        args.iter()
+            .map(|a| ArgTerms {
+                model: self.core_seen_as(node, owner, a, sub, terms, active).ok(),
+                reader: match a {
+                    c::Ty::Param { name } => lookup(k::model_fn_name(name)),
+                    _ => None,
+                },
+                layout: self.env.layout(a, &|x| lookup(k::layout_name(x))),
+            })
+            .collect()
     }
 
     /// `snap!(x)` (`types.logical.snapshot`): the snapshot of a run-time
@@ -8410,7 +8501,7 @@ fn declarable_models(models: &[&super::LogicalAdt], omitted: &BTreeSet<String>) 
         pending[i] += usize::from(omitted.contains(&model.name));
         for (_, fields) in &model.ctors {
             for (_, ty) in fields {
-                any_const(ty, &mut |name| {
+                ty.any_const(&mut |name| {
                     if let Some(&j) = index.get(name) {
                         users[j].push(i);
                         pending[i] += 1;
@@ -9276,31 +9367,4 @@ impl ArgTerms {
         ]
         .into_iter()
     }
-}
-
-fn forwarded_models(
-    env: &super::Env,
-    args: &[c::Ty],
-    terms: &[(String, c::TmTree)],
-) -> Vec<ArgTerms> {
-    let lookup = |key: String| {
-        terms
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, t)| t.clone())
-    };
-    let layout = |a: &c::Ty| env.layout(a, &|x| lookup(k::layout_name(x)));
-    args.iter()
-        .map(|a| match a {
-            c::Ty::Param { name } => ArgTerms {
-                model: lookup(k::model_name(name)),
-                reader: lookup(k::model_fn_name(name)),
-                layout: layout(a),
-            },
-            _ => ArgTerms {
-                layout: layout(a),
-                ..Default::default()
-            },
-        })
-        .collect()
 }

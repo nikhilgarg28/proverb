@@ -290,7 +290,8 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 }
 
 // Array and slice contents (RFC 0031), as [`super::kernel::list_ty`] ..
-// make them in the store.
+// make them in the store. An element type names the binders outside it
+// here, by name and not by index, so it reads the same under these binders.
 
 /// `List E`.
 pub fn list_ty(e: Tm) -> Tm {
@@ -520,6 +521,41 @@ impl Tm {
         }
     }
 
+    /// Whether `found` holds of a constant the term names, at any depth,
+    /// the types its shapes are made of included. Stops at the first.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Tm::Const { name, .. } => found(name),
+            Tm::App { f, a } => f.any_const(found) || a.any_const(found),
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.any_const(found) || body.any_const(found)
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.any_const(found) || value.any_const(found) || body.any_const(found)
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_const(found),
+            Tm::SetField { t, v, .. } => t.any_const(found) || v.any_const(found),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_const(found) || values.iter().any(|v| v.any_const(found))
+            }
+            Tm::ShapeTy { s } => s.any_const(found),
+            Tm::Cases { s, t, r, arms, .. } => {
+                s.any_const(found)
+                    || t.any_const(found)
+                    || r.any_const(found)
+                    || arms.iter().any(|a| a.any_const(found))
+            }
+            Tm::Model { t, r } => t.any_const(found) || r.any_const(found),
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => false,
+        }
+    }
+
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
     /// (`elab.hole`).
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
@@ -627,6 +663,19 @@ impl Tm {
 }
 
 impl Shape {
+    /// [`Tm::any_const`] of the types and propositions the shape is made
+    /// of. The names of its structs, enums, fields and variants are not
+    /// constants.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().any(|(_, x)| x.any_const(found)),
+        }
+    }
+
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {

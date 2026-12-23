@@ -299,6 +299,7 @@ pub fn list_len(st: &mut Store, e: Tm, xs: Tm) -> Tm {
 pub fn array_range(st: &mut Store, e: Tm, n: Tm) -> Tm {
     let domain = list_ty(st, e);
     let (nat, b0) = (c(st, "Nat", &[]), mk::bound(st, 0));
+    let (e, n) = (super::terms::shift(st, e, 1), super::terms::shift(st, n, 1));
     let len = list_len(st, e, b0);
     let body = eq(st, nat, len, n);
     mk::lam(st, domain, body)
@@ -353,6 +354,7 @@ pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let domain = list_ty(st, e);
     let fits = c(st, &fits_name(width, false), &[]);
     let b0 = mk::bound(st, 0);
+    let e = super::terms::shift(st, e, 1);
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
     mk::lam(st, domain, body)
@@ -3644,6 +3646,25 @@ impl<'p> Kernel<'p> {
         self.model_within(st, &Within::TOP, t)
     }
 
+    /// What the model of a struct or enum takes for its type arguments:
+    /// each one's snapshot type and model type, the snapshot type again
+    /// where it has no model, as a pointer has none. A snapshot field names
+    /// the one, any other field the other
+    /// (`types.logical.model.structural`).
+    fn model_args(&self, st: &mut Store, at: &Within<'_>, args: &[Ty]) -> Option<Vec<Tm>> {
+        let mut out = Vec::with_capacity(2 * args.len());
+        for u in args {
+            let snapshot = self.shape_within(st, at, u);
+            let ty = Shape::as_type(st, snapshot);
+            out.push(ty);
+            out.push(match self.model_within(st, at, u) {
+                Some(m) => m,
+                None => snapshot.map(|_| ty)?,
+            });
+        }
+        Some(out)
+    }
+
     fn model_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Option<Tm> {
         let next = &at.deeper();
         match t {
@@ -3688,15 +3709,7 @@ impl<'p> Kernel<'p> {
                             .find(|d| &d.name == name)
                             .and_then(|d| d.model.clone())
                     })?;
-                // at each type argument's snapshot type and model type: a
-                // snapshot field names the one, any other field the other
-                // (`types.logical.model.structural`)
-                let mut parts = vec![];
-                for u in args {
-                    let s = self.shape_within(st, next, u);
-                    parts.push(Shape::as_type(st, s));
-                    parts.push(self.model_within(st, next, u)?);
-                }
+                let parts = self.model_args(st, next, args)?;
                 let f = c(st, &m, &[]);
                 Some(apps(st, f, parts))
             }
@@ -3851,14 +3864,7 @@ impl<'p> Kernel<'p> {
         }
         let s = self.shape_within(st, at, ty)?;
         let domain = mk::shape_ty(st, s);
-        // Match the paired parameters of model_of_ty, even for a
-        // concrete argument with a custom snapshot conversion.
-        let mut args_m = Vec::with_capacity(2 * args.len());
-        for u in args {
-            let shape = self.shape_within(st, at, u);
-            args_m.push(Shape::as_type(st, shape));
-            args_m.push(self.model_within(st, at, u)?);
-        }
+        let args_m = self.model_args(st, at, args)?;
         let value = mk::bound(st, 0);
         let image = |st: &mut Store, u: &Ty| self.image_within(st, at, u);
         let body = if let Some(e) = self.program.enums.iter().find(|d| d.name == *name) {
