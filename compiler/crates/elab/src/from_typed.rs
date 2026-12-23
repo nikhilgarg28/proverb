@@ -1007,7 +1007,7 @@ impl Env {
                         }
                         env.semantic_access.insert(path.to_owned());
                     }
-                    if matches!(f.attrs.lang.as_deref(), Some("mem.via" | "mem.via_mut")) {
+                    if matches!(f.attrs.lang.as_deref(), Some("mem.via" | "mem.via_mut" | "mem.offset")) {
                         env.semantic_access.insert(path.to_owned());
                     }
                     if f.attrs.lang.as_deref() == Some(UNREACHABLE) {
