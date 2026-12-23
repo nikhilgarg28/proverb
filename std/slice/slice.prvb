@@ -3233,6 +3233,22 @@ impl<T: Copy + Model> [T] {
         needs(@(src + count <= self.len()), @(dst + count <= self.len()))
         gives(
             @(final!(self).len() === self.len()),
+            @(
+                forall |k: Nat|
+                    (k < dst || dst + count <= k)
+                        ==> forall |a: @(k < final!(self).len())|
+                            forall |b: @(k < self.len())| read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(self)), k, b)
+            ),
+            @(
+                forall |k: Nat|
+                    forall |j: Nat|
+                        dst <= k
+                            ==> k < dst + count
+                                ==> k + src === j + dst
+                                    ==> forall |a: @(k < final!(self).len())|
+                                        forall |b: @(j < self.len())|
+                                            read_at(snapshots<T>(snap!(final!(self))), k, a) === read_at(snapshots<T>(snap!(self)), j, b)
+            ),
             @(forall |k: Nat| k < self.len() ==> (k < dst || dst + count <= k) ==> final!(self)[k] === self[k]),
             @(
                 forall |k: Nat|
@@ -3290,8 +3306,7 @@ impl<T: Copy + Model> [T] {
                 let cell = self[j];
                 let x: Snap<T> = snap!(cell);
                 let old: @(x === read_at(xs, j, c)) = _;
-                let away: @(j < pos || end <= j) = _;
-                let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), away, c, b));
+                let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
                 self[i] = cell;
                 size = _;
                 let outside: @(
@@ -3366,9 +3381,28 @@ impl<T: Copy + Model> [T] {
             let closed: @(pos === dst) = _;
             let now: List<Snap<T>> = snapshots<T>(snap!(self));
             let same: @(length(now) === length(orig)) = _;
+            let outer: @(
+                forall |k: Nat|
+                    (k < dst || dst + count <= k)
+                        ==> forall |a: @(k < length(now))|
+                            forall |b: @(k < length(orig))| read_at(now, k, a) === read_at(orig, k, b)
+            ) =
+                |k, _g, a, b| frame(k, _, a, b);
+            let inner: @(
+                forall |k: Nat|
+                    forall |j: Nat|
+                        dst <= k
+                            ==> k < dst + count
+                                ==> k + src === j + dst
+                                    ==> forall |a: @(k < length(now))|
+                                        forall |b: @(j < length(orig))| read_at(now, k, a) === read_at(orig, j, b)
+            ) =
+                |k, j, _l, _h, m, a, b| block(k, j, _, _, m, a, b);
             return ()
                 # (
                     size,
+                    outer,
+                    inner,
                     finish_frame(
                         now,
                         orig,
@@ -3438,8 +3472,7 @@ impl<T: Copy + Model> [T] {
             let cell = self[j];
             let x: Snap<T> = snap!(cell);
             let old: @(x === read_at(xs, j, c)) = _;
-            let away: @(j < dst || pos <= j) = _;
-            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), away, c, b));
+            let value: @(x === read_at(orig, j, b)) = trans(old, frame(model!(j), _, c, b));
             self[i] = cell;
             size = _;
             let outside: @(
@@ -3514,9 +3547,28 @@ impl<T: Copy + Model> [T] {
         let closed: @(pos === end) = _;
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let same: @(length(now) === length(orig)) = _;
+        let outer: @(
+            forall |k: Nat|
+                (k < dst || dst + count <= k)
+                    ==> forall |a: @(k < length(now))|
+                        forall |b: @(k < length(orig))| read_at(now, k, a) === read_at(orig, k, b)
+        ) =
+            |k, _g, a, b| frame(k, _, a, b);
+        let inner: @(
+            forall |k: Nat|
+                forall |j: Nat|
+                    dst <= k
+                        ==> k < dst + count
+                            ==> k + src === j + dst
+                                ==> forall |a: @(k < length(now))|
+                                    forall |b: @(j < length(orig))| read_at(now, k, a) === read_at(orig, j, b)
+        ) =
+            |k, j, _l, _h, m, a, b| block(k, j, _, _, m, a, b);
         return ()
             # (
                 size,
+                outer,
+                inner,
                 finish_frame(
                     now,
                     orig,

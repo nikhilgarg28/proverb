@@ -1911,9 +1911,12 @@ fn replay_relocates_a_named_permission_output_with_its_call() {
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
         let names: Vec<_> = checked
-            .bodies
+            .sigs
+            .fns
             .iter()
-            .flatten()
+            .zip(&checked.bodies)
+            .filter(|(f, _)| f.name == "caller")
+            .filter_map(|(_, body)| body.as_ref())
             .flat_map(|body| body.calls.values())
             .flat_map(|call| call.output_names.iter().copied())
             .collect();
