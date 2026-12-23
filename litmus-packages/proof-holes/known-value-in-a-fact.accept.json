@@ -1,0 +1,14 @@
+{
+  "question": "Is a known value also put into the facts?",
+  "spec": [
+    "logic.hole.goal",
+    "logic.hole.fact",
+    "logic.eq.use"
+  ],
+  "rfc": "0104",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::List;\n\nlogic fn at_three(p: Nat -> Prop, x: Nat, e: @(x === 3), h: @(p(x))) -> @(p(3)) { _ }\nlogic fn both_three(p: Nat -> Prop, x: Nat, y: Nat, e: @(x === 3), k: @(y === 3), h: @(p(y))) -> @(p(x)) { _ }\nlogic fn empty(a: List<Nat>, b: List<Nat>, h: @(a === b), k: @(b === List::Nil)) -> @(a === List::Nil) { _ }\nlogic fn shape(p: Option<Nat> -> Prop, m: Option<Nat>, x: Nat, h: @(m === Option::Some(x)), k: @(p(Option::Some(x)))) -> @(p(m)) { _ }\n"
+  }
+}
