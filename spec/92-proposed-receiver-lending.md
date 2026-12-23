@@ -1,7 +1,7 @@
 # 92. Explicit receiver lending
 
 [RFC 0092](../design/rfcs/0092-receiver-lending.md) uses the
-[block form of using](32-proposed-using-blocks.md) and the canonical
+[block form of using](06-operations.md) and the canonical
 lending accessors. The key and capability belong to the written block.
 
 ## Selection

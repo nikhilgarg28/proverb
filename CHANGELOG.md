@@ -5,6 +5,32 @@ only the current rules; the history lives here.
 
 ## 2026-12-23
 
+### Memory is reached through a claim (RFC 0107, accepted, being built)
+
+- Before, a permission lent memory by implementing `Place` or `PlaceMut`
+  (RFC 0082), stated with a join of stakes and a frame that the compiler
+  computed from the type. Now it holds a `Claim`, a Corp's stake paired
+  with a state, and `borrow` and `borrow_mut` lend through it
+  (`corp.claim`, `ptr.borrow`, `ptr.offset`). `place.trait` and `ptr.via`
+  are removed.
+- A heap cell is read with `g.get(p)` and written with `g.get_mut(p)`, in
+  place of `p.via(&g)` and `p.via_mut(&mut g)` (`heap.grant`).
+
+### A field read straight off a value (RFC 0100, accepted, being built)
+
+- `f()?.x` and `f().x` read a field of a value no local holds, as
+  `let t = f()?; t.x` does (`values.place.fresh`). Before, no rule said what
+  they mean and the compiler refused them.
+
+### Chapters 3, 13 and 14 say when an assignment drops (RFC 0082)
+
+- An assignment puts the new value in place and then drops the old one, for
+  a local and a field as for an element. That was decided with RFC 0082
+  (`mach.assign`) and is what the compiler does; `values.open.assign`,
+  `core.check.assign`, `core.check.replace` and the elaboration table still
+  said the old value is dropped first.
+- The table now has the case of a place with a field moved out.
+
 ### Each type states what `?` proves of it (RFC 0098, accepted, being built)
 
 - `std::ops::Try` declares `took(s, b)` and `made(b, r)` in place of `view`.
@@ -16,6 +42,18 @@ only the current rules; the history lives here.
   Code generic over every `Try` type loses the law that wrapping a value and
   then applying `?` gives it back. A returned failure proves the function's
   guarantee from what the type states.
+
+## 2026-12-22
+
+### Scopes entered exclusively (RFC 0087, accepted, being built)
+
+- `std::lifetime::ScopeMut` is a second scope trait whose `enter` and
+  `exit` take `&mut self`. `LendingMut` implements it, not `Scope`, so one
+  exclusive loan cannot be entered twice at once (`ops.using.exclusive`,
+  `core.check.enter.exclusive`). A head of several places enters each by
+  its own trait (`ops.using.head`). An entry uses the held place as an
+  argument is used, so an earlier hold of it excludes the entry
+  (`core.check.enter`).
 
 ## 2026-12-20
 
@@ -133,6 +171,24 @@ only the current rules; the history lives here.
   `ops.try.cleanup`, `ops.try.join`).
 
 ## 2026-12-13
+
+### `using` blocks move into the chapters (RFC 0030)
+
+- The rules of chapter 32 join the chapters: `ops.using.as` and
+  `ops.using.head` chapter 6, `gen.scope.tuple` chapter 7 and
+  `core.check.enter.tuple` chapter 13. `ops.using`, `ops.using.key`,
+  `ops.using.deed`, `ops.using.order`, `perm.tuple`, `ops.for.lend`,
+  `elab.hold` and `elab.table` take the revised text. Before, `using name = e;`
+  lasted to the end of the enclosing block, `using name = e { body }` was a
+  second form (`ops.using.block`), several scopes were a pair pattern
+  (`ops.using.pattern`) and the key was named by that pattern. Chapter 32 is
+  removed.
+- In chapter 13, an associated type of a type parameter with logical
+  parameters of its own (`Scope::Inside<k>`) is a family over its indices,
+  each typed at its type's model, as the trait's interface takes it. Before,
+  the text did not say how such a member is seen in logic.
+- `Scope`'s associated permission type is `Held<k>`, renamed from `Deed<k>`
+  now that RFC 0080's build renamed `Deed` to `Share` (owner, 2026-12-19).
 
 ### Arguments choose among the implementations of one trait (RFC 0073)
 
