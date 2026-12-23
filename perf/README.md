@@ -752,6 +752,44 @@ baseline. The paired difference is the median of candidate minus
 baseline for each warm pair. Negative values mean a faster candidate.
 Both processes occupy memory during a resident comparison.
 
+### Session latency and storage
+
+To isolate the persistence choice, use the same M19 or later binary for
+both sessions. The harness gives each process its own private cache.
+For a process restart comparison replace `--ranges` with `--fresh`.
+
+```sh
+bin=compiler/target/release/proverb
+PROVERB_KV_BACKEND=gravel python3 perf/session.py "$bin" --baseline "$bin" \
+  --baseline-backend lmdb --edit-method --ranges --functions 10000 \
+  --jobs 2 --samples 12 > stores.jsonl
+python3 perf/latency.py < stores.jsonl
+```
+
+Use one workload per summary. Sample zero warms each store. The summary
+groups later rows by size, mode, process lifetime, version and backend.
+For older compilers use the original `session.py` client timings alone.
+
+* `result_ms` reaches the first finished event at the client. The driver
+  clock starts after reading a request line. `driver_result_ms` ends just
+  after emitting the report. It excludes process and library startup.
+* The session event's `wall_ns` contains ordered cumulative offsets.
+  `phases_ms` partitions that clock into disjoint intervals through
+  `summary`, including cleanup and reporting. The sum plus `outside_ms`
+  equals client `complete_ms` on each sample. The residual includes
+  startup on the first request of a process, transport, event serialization
+  and scheduling. `process_exit_ms` measures EOF to process exit separately
+  on each last request, including the WAL drain. Individual phase medians
+  need not add up to the median total.
+* `aot-link` includes lookup, linking and publication. The existing
+  `test-link` stage narrows this down. `jitter-catalog`, `jitter-service`
+  and `jitter-image` split preparation. `children` includes guest work and
+  on-demand compilation. `runner-finish` includes Jitter shutdown.
+* `cache` identifies the active backend. Gravel records attempted reads,
+  hits, puts, publication batches, failures and aggregate call times. These
+  times include queueing, can overlap across threads and are already
+  inside the phase measurements. Keep them separate from elapsed totals.
+
 The generated package has 10,000 functions including a leaf, caller and
 one test. Each save changes a fixed-width literal in the leaf. The test
 returns that exact value through its error report. The harness checks it

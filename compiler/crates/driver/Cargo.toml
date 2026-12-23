@@ -47,6 +47,7 @@ kv = ["dep:jitter-store", "dep:tokio"]
 jitter = ["kv", "dep:jitter", "dep:anyhow", "dep:async-trait"]
 
 [dependencies.jitter-store]
+features = ["gravel"]
 path = "../../../jitter/store"
 optional = true
 
