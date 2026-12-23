@@ -1,0 +1,18 @@
+//~ question: Does a logic fn that recurses through `Box` need a measure?
+//~ spec: types.snapshot.size, logic.fn.total
+//~ rfc: 0108
+
+use foundation::logical::{List, Snap};
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node>> }
+
+logic fn values(n: Snap<Node>) -> List<Snap<u32>> {
+    match n.next {
+        None => List::Cons(n.value, List::Nil),
+        Some(b) => List::Cons(n.value, values(Box::value(b))), //~ error[P0312]: cannot prove that the recursion ends
+    }
+}
+
+fn main() {}

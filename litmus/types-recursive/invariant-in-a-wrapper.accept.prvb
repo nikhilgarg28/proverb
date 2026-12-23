@@ -1,0 +1,34 @@
+//~ question: Can a struct keep an invariant about a list as a proof beside it?
+//~ spec: types.snapshot.recursive.proof, types.snapshot.recursive
+//~ rfc: 0108
+
+use foundation::logical::Snap;
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node>>,
+}
+
+logic fn starts_with(n: Snap<Node>, v: Snap<u32>) -> Prop {
+    n.value === v
+}
+
+#[derive(!Discard)]
+struct Known {
+    first: u32,
+    list: Node,
+    ok: @(starts_with(snap!(list), snap!(first))),
+}
+
+fn one(first: u32) -> Known {
+    let list = Node { value: first, next: None };
+    let def = prove!(
+        starts_with(snap!(list), snap!(first)) === unfold!(starts_with(snap!(list), snap!(first)))
+    );
+    rewrite starts_with(snap!(list), snap!(first)) => (snap!(list).value === snap!(first)) by def;
+    Known { first, list, ok: _ }
+}
+
+fn main() {}
