@@ -32,3 +32,24 @@ error[P0201]: `?` gives 1 entry, and this `let` names 2
    |             ^^^^^^^^^^^^^^^ `?` gives 1 entry
 help: a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives
 
+error[P0201]: a field read gives no proof or permission, and this `let` names 1
+  --> app/main.prvb:46:13
+   |
+46 |     let x # _a = p.a;
+   |             ^^ a field read gives no proof or permission
+help: a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives
+
+error[P0201]: a block gives no proof or permission, and this `let` names 1
+  --> app/main.prvb:51:13
+   |
+51 |     let x # {equal: _a} = { same(n) };
+   |             ^^^^^^^^^^^ a block gives no proof or permission
+help: a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives
+
+error[P0201]: `same` gives 1 entry, and this `let` names 2
+  --> app/main.prvb:56:13
+   |
+56 |     let r # (_a, _b) = (same(n));
+   |             ^^^^^^^^ `same` gives 1 entry
+help: a `let` names what the last operation on its right gives; bind an inner call's result in a `let` of its own to name what that call gives
+
