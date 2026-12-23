@@ -21,7 +21,9 @@ function, in `std` or not, trusted or with a body:
 - `core.check.call` and `core.check.return`: any function, not only a
   trusted one, may have logical results in Core;
 - `core.check.trait`: an implementation's function has as many logical
-  results as the trait's member, and names them and its parameters itself;
+  results as the trait's member, and names them and its parameters itself,
+  whatever its implementation's own indices are called;
+- `core.syntax.functions`: a Core signature binds each name once;
 - `core.check.enter.pinned`: what a scope holds may be of a `Copy` type,
   such as `()`, and is then copied to `exit`.
 
@@ -144,6 +146,11 @@ fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
   inside its own `enter`, since only `using` calls `enter` and `exit`
   (`ops.using.only`): the inner permission would leave the block that must
   end it. Nested blocks, or a tuple of scopes, do that work.
+- **Names.** In `impl<n: Nat> Keep for Store<n>`, the index `n` is not the
+  `n` that `Keep` may bind in `fn keep<n: Nat>`. A type at the first is
+  another type than one at the second, in the implementation and at every
+  call. Signatures are instantiated so that no name put in is captured, and
+  the elaborator gives the binders of one Core signature names apart.
 - **Core.** Core keeps logical results apart from the run-time result: a
   call binds them, and `return (o; t..)` gives a term for each. The first
   parts of a result list become Core's logical results: the longest run of
@@ -167,10 +174,11 @@ function pointer types, whose results are not named.
 | `core.check.call` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-bound-by-tuple.accept.prvb` |
 | `core.check.enter.pinned` | `litmus/fn-result/scope-own-key.accept.prvb` |
 | `core.check.return` | `litmus/fn-result/key-from-tail-call.accept.prvb`, `litmus/fn-result/key-of-later-call.accept.prvb`, `litmus/fn-result/key-as-tuple.accept.prvb`, `litmus/fn-result/key-not-in-type.accept.prvb`, `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-of-other-call.reject.prvb` |
-| `core.check.trait` | `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/key-swapped-names.accept.prvb`, `litmus/fn-result/key-swapped-names.reject.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb` |
+| `core.check.trait` | `litmus/fn-result/key-of-member.accept.prvb`, `litmus/fn-result/key-own-names.accept.prvb`, `litmus/fn-result/key-swapped-names.accept.prvb`, `litmus/fn-result/key-swapped-names.reject.prvb`, `litmus/fn-result/key-of-member-left-out.reject.prvb`, `litmus/fn-result/index-own-names.accept.prvb`, `litmus/fn-result/index-own-names.reject.prvb` |
+| `core.syntax.functions` | `litmus/fn-result/index-own-names.accept.prvb`, `litmus/fn-result/index-own-names.reject.prvb` |
 
 The Core conditions (logical results first, none a permission, none for an
-accessor) have no source example: they describe programs that elaboration
+accessor, each name bound once) have no source example: they describe programs that elaboration
 does not produce. The same holds of passing a value other than the pinned one
 to `exit` (`core.check.enter.pinned`). The Lean kernel cases test them on Core
 programs.

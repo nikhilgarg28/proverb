@@ -200,6 +200,9 @@ and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
+signature binds each name once: its type and logical parameters, its
+parameters, its `needs`, its result and its `gives` have names apart, and so
+do a trait's parameters and those of its members. A
 function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
@@ -1028,7 +1031,10 @@ Each function an implementation names takes `a..` first, as declared, and
 then the member's own parameters. The names of its parameters, logical ones
 included, and of its results are its own: its signature is compared with the
 member's with the member's names replaced by them, all at once, in types, `needs`
-and `gives` alike. It has as many logical results as the member. A trait may take logical indices
+and `gives` alike. It has as many logical results as the member. What is put
+in for `Self`, a parameter or an associated type belongs to the place that
+gives it: a name in it is never taken for one that the member's signature
+binds, though they be spelled the same. A trait may take logical indices
 (`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
 names the trait's indices with the trait (`I<T, U..; t..>::m`). An
 implementation is selected by types alone: its head's indices take no part
