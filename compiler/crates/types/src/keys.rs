@@ -40,14 +40,14 @@ pub enum Key {
 /// a later insertion turn an ambiguous location back into a cache hit.
 type Locations<T> = crate::ty::FastMap<(FileId, u32), Option<T>>;
 
-fn locations<T>(places: impl Iterator<Item = (FileId, u32)>, id: fn(u32) -> T) -> Locations<T> {
+fn locations<T>(places: impl Iterator<Item = (T, (FileId, u32))>) -> Locations<T> {
     let mut index = Locations::default();
-    index.reserve(places.size_hint().0);
-    for (i, at) in places.enumerate() {
+    index.reserve(places.size_hint().1.unwrap_or(0));
+    for (id, at) in places {
         index
             .entry(at)
             .and_modify(|v| *v = None)
-            .or_insert_with(|| Some(id(i as u32)));
+            .or_insert(Some(id));
     }
     index
 }
@@ -57,7 +57,7 @@ fn ambiguous_locations_do_not_name_a_declaration() {
     let a = (FileId(0), 4);
     let b = (FileId(1), 4);
     let c = (FileId(0), 5);
-    let index = locations([a, b, a, c, a, c].into_iter(), FnId);
+    let index = locations((0..).map(FnId).zip([a, b, a, c, a, c]));
     assert_eq!(index[&a], None);
     assert_eq!(index[&b], Some(FnId(1)));
     assert_eq!(index[&c], None);
@@ -70,6 +70,22 @@ fn ambiguous_locations_do_not_name_a_declaration() {
 pub(crate) struct LocationIndex {
     functions: OnceLock<Locations<FnId>>,
     implementations_at: OnceLock<Locations<ImplId>>,
+}
+
+impl LocationIndex {
+    /// Take functions away and add others.
+    pub(crate) fn revise(
+        &mut self,
+        gone: &[(FileId, u32)],
+        added: impl Iterator<Item = (FnId, (FileId, u32))>,
+    ) {
+        if let Some(functions) = self.functions.get_mut() {
+            for at in gone {
+                functions.remove(at);
+            }
+            functions.extend(added.map(|(id, at)| (at, Some(id))));
+        }
+    }
 }
 
 /// The revisions of this build, worked out once for each key asked for.
@@ -177,7 +193,7 @@ impl<'a> Current<'a> {
     pub(crate) fn function_at(&self, at: (FileId, u32)) -> Option<FnId> {
         self.locations
             .functions
-            .get_or_init(|| locations(self.sigs.fns.locations(), FnId))
+            .get_or_init(|| locations(self.sigs.fns.locations()))
             .get(&at)
             .copied()
             .flatten()
@@ -187,14 +203,8 @@ impl<'a> Current<'a> {
         self.locations
             .implementations_at
             .get_or_init(|| {
-                locations(
-                    self.sigs
-                        .impls
-                        .unrecorded()
-                        .iter()
-                        .map(|d| (d.file, d.node)),
-                    ImplId,
-                )
+                let places = self.sigs.impls.unrecorded().iter();
+                locations((0..).map(ImplId).zip(places.map(|d| (d.file, d.node))))
             })
             .get(&at)
             .copied()

@@ -68,8 +68,8 @@ pub fn probes(
 ) -> (Vec<Probe>, Vec<(usize, Diagnostic)>) {
     let world = &resolved.world;
     let mut items: HashMap<(u32, u32), ItemId> = HashMap::new();
-    for (i, item) in world.items.iter().enumerate() {
-        items.insert((item.file.0, item.node), ItemId(i as u32));
+    for (id, item) in world.items.iter() {
+        items.insert((item.file.0, item.node), id);
     }
     let mut probes = Vec::new();
     let mut errors = Vec::new();
@@ -749,7 +749,7 @@ fn diagnostics(probe: &Probe, stderr: &str) -> Vec<Diagnostic> {
 pub fn imports(resolved: &Resolved, sigs: &proverb_types::Sigs) -> Vec<(String, String)> {
     let world = &resolved.world;
     let mut out = Vec::new();
-    for (i, item) in world.items.iter().enumerate() {
+    for (id, item) in world.items.iter() {
         if world.beside_std(item.file) {
             continue;
         }
@@ -766,7 +766,7 @@ pub fn imports(resolved: &Resolved, sigs: &proverb_types::Sigs) -> Vec<(String, 
         if !imported {
             continue;
         }
-        if let Some(f) = sigs.fn_of_item.get(&ItemId(i as u32))
+        if let Some(f) = sigs.fn_of_item.get(&id)
             && !sigs.fns[f.0 as usize].logic
         {
             out.push((

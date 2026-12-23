@@ -1,7 +1,7 @@
 //! Current positions for immutable declaration rows. An anchor is the
 //! original byte start of the declaration, indexed by its row number.
 //! Only a validated revision with stable node identities may advance it.
-use crate::{FileId, Item};
+use crate::{FileId, Item, ItemId};
 use proverb_syntax::{Span, Tree, hash::FastMap};
 use std::sync::{
     Arc, OnceLock,
@@ -99,10 +99,12 @@ impl Anchored for Item {
     }
 }
 
-/// Names are collected before a session publishes its first revision.
+/// The items of a world, by number. A session gives an item the number that
+/// it had in the last revision, and never gives a number to another one, so
+/// the numbers of those that are gone stay empty.
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
 pub struct Items {
-    rows: Vec<Item>,
+    rows: Vec<Option<Item>>,
     #[serde(skip)]
     positions: Option<Arc<Positions<Item>>>,
 }
@@ -120,8 +122,18 @@ impl Items {
     }
     pub(crate) fn push(&mut self, row: Item) {
         assert!(self.positions.is_none());
-        self.rows.push(row);
+        self.rows.push(Some(row));
     }
+    /// Number the items from `first` on: each of `ids` is the next one's.
+    pub(crate) fn number(&mut self, first: usize, ids: &[ItemId], len: usize) {
+        assert!(self.positions.is_none());
+        let rows = self.rows.split_off(first);
+        self.rows.resize_with(len, || None);
+        for (row, id) in rows.into_iter().zip(ids) {
+            self.rows[id.0 as usize] = row;
+        }
+    }
+    /// One more than the last number, for a table by number.
     pub fn len(&self) -> usize {
         self.rows.len()
     }
@@ -130,14 +142,18 @@ impl Items {
     }
     #[inline]
     pub fn get(&self, i: usize) -> Option<&Item> {
-        let row = self.rows.get(i)?;
+        let row = self.rows.get(i)?.as_ref()?;
         Some(match &self.positions {
             None => row,
             Some(positions) => positions.get(i, row),
         })
     }
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Item> + DoubleEndedIterator {
-        (0..self.rows.len()).map(|i| &self[i])
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (ItemId, &Item)> {
+        self.iter_from(0)
+    }
+    /// The items with these numbers and later ones.
+    pub fn iter_from(&self, first: usize) -> impl DoubleEndedIterator<Item = (ItemId, &Item)> {
+        (first..self.rows.len()).filter_map(|i| Some((ItemId(i as u32), self.get(i)?)))
     }
 }
 impl std::ops::Index<usize> for Items {
@@ -150,6 +166,6 @@ impl std::ops::Index<usize> for Items {
 impl std::ops::IndexMut<usize> for Items {
     fn index_mut(&mut self, i: usize) -> &mut Item {
         assert!(self.positions.is_none());
-        &mut self.rows[i]
+        self.rows[i].as_mut().expect("item index")
     }
 }

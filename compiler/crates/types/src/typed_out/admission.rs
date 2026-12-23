@@ -170,8 +170,8 @@ impl DeclarationSession {
         checked: &crate::Checked,
     ) -> (Vec<(FileId, Diagnostic)>, bool) {
         if let Some(previous) = self.0.take()
-            && let Some(mut changes) = checked.replacements(&previous)
-            && changes.all(|change| {
+            && let Some(edits) = checked.edits_since(&previous)
+            && edits.changed.iter().all(|change| {
                 let (file, node) = change.site;
                 resolved
                     .world

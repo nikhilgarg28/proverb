@@ -233,6 +233,13 @@ impl Signatures {
     pub fn push(&mut self, row: Named) {
         self.local.push(row)
     }
+    /// Take away a row that no library shares. The last one stands in its
+    /// place then.
+    pub fn swap_remove(&mut self, i: usize) {
+        let i = i.checked_sub(self.offset());
+        self.local
+            .swap_remove(i.expect("a row after the library's"));
+    }
     pub fn find_mut(&mut self, mut f: impl FnMut(&Named) -> bool) -> Option<&mut Named> {
         let i = self.iter().position(&mut f)?;
         Some(&mut self[i])

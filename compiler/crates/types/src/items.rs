@@ -330,7 +330,7 @@ pub(crate) fn projected(sigs: &Sigs, f: &FnSig) -> Vec<Ty> {
             // order. Callers and definitions use this same ordering.
             let start = types.len();
             let mut part = t;
-            while let Kind::Associated(_, _, args) = sigs.interner.global_kind(part) {
+            while let Kind::Associated(_, _, args, _) = sigs.interner.global_kind(part) {
                 if types.contains(&part) {
                     break;
                 }
@@ -482,6 +482,25 @@ impl ImplSig {
             .map(|(_, t)| *t)
     }
 
+    /// The value of associated member `name` at the index arguments
+    /// `own` of a projection (`gen.assoc`): its own logical parameters
+    /// replaced by them. With no index arguments, the value as declared.
+    pub(crate) fn associated_value_at(
+        &self,
+        store: &mut impl Store,
+        name: &str,
+        own: &[Ty],
+    ) -> Option<Ty> {
+        if !own.is_empty()
+            && let Some(a) = self.associated.iter().find(|a| a.name == name)
+            && let Some(value) = a.indexed_value
+        {
+            let decls: Vec<u32> = a.indices.iter().map(|i| i.decl).collect();
+            return Some(store.subst_own(value, &decls, own));
+        }
+        self.associated_value(name)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;
@@ -574,6 +593,10 @@ pub struct Sigs {
     /// of physical sharing, which can change after a mutable access.
     #[serde(skip)]
     pub(crate) done_fns: usize,
+    /// The functions that those passes still have to go through, in a live
+    /// session that changes only these.
+    #[serde(skip)]
+    pub(crate) pending: Option<Vec<usize>>,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -659,7 +682,7 @@ pub struct Sigs {
 
 /// Absolute diagnostics still live on signatures. Index their owners once
 /// per declaration environment, including defaults filled in another file.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PositionIndex {
     data: FastMap<FileId, Vec<ItemId>>,
     anchors: std::sync::Arc<Vec<u32>>,
@@ -692,6 +715,39 @@ impl PositionIndex {
         index.anchors = std::sync::Arc::new(anchors);
         index
     }
+
+    /// Forget functions that are gone or written again.
+    fn forget(&mut self, functions: &[usize]) {
+        for at in self.filled.values_mut() {
+            at.retain(|(i, _)| !functions.contains(i));
+        }
+    }
+
+    /// Take in functions that are new or written again.
+    fn add(&mut self, sigs: &Sigs, functions: &[usize], resolved: &Resolved) {
+        let anchors = std::sync::Arc::make_mut(&mut self.anchors);
+        anchors.resize(sigs.fns.len(), 0);
+        for &i in functions {
+            let f = sigs.fns.original(i).expect("a function of the table");
+            let tree = &resolved.world.file(f.file).parsed.tree;
+            anchors[i] = tree.node(f.node).span().start;
+            for (j, d) in f.filled.iter().enumerate() {
+                self.filled.entry(d.file).or_default().push((i, j));
+            }
+        }
+    }
+}
+
+/// What became of the functions at the roots of some files, in a revision
+/// that changes no other declaration that has a signature.
+pub(crate) struct FunctionChanges<'a> {
+    pub movement: Option<&'a proverb_resolve::Displacement>,
+    /// the files that have some of these functions
+    pub files: &'a [FileId],
+    pub gone: Vec<(FnId, ItemId)>,
+    /// each function with another signature
+    pub changed: Vec<(FnId, (FileId, u32))>,
+    pub added: Vec<(FileId, u32)>,
 }
 
 impl Sigs {
@@ -706,13 +762,26 @@ impl Sigs {
             .map(|(name, &id)| (name.as_str(), id))
     }
 
-    /// Resolution certifies that the declarations only moved.
-    /// All other signature columns are indexed by nodes or declarations.
+    /// Follow declarations that only moved.
     pub(crate) fn project_positions(
         &mut self,
         change: &proverb_resolve::Displacement,
         index: &PositionIndex,
         resolved: &Resolved,
+    ) -> Option<()> {
+        self.project_columns(change, index)?;
+        let tree = |file| (file, resolved.world.file(file).parsed.tree.clone());
+        let moved = change.files().map(tree);
+        self.fns.advance(index.anchors.clone(), moved);
+        Some(())
+    }
+
+    /// Those columns that hold positions outside the function table. All
+    /// others are indexed by nodes or declarations.
+    fn project_columns(
+        &mut self,
+        change: &proverb_resolve::Displacement,
+        index: &PositionIndex,
     ) -> Option<()> {
         for file in change.files() {
             for id in index.data.get(&file).into_iter().flatten() {
@@ -732,10 +801,99 @@ impl Sigs {
                 default.at = change.project(file, default.at)?;
             }
         }
-        let tree = |file| (file, resolved.world.file(file).parsed.tree.clone());
-        let moved = change.files().map(tree);
-        self.fns.advance(index.anchors.clone(), moved);
         Some(())
+    }
+
+    /// Go on to a revision in which only `changes` have other signatures:
+    /// collect these, and take them through each pass that looks at one
+    /// function at a time. The numbers of the new ones, or None if a pass
+    /// has something to report.
+    pub(crate) fn revise_functions(
+        &mut self,
+        changes: &FunctionChanges<'_>,
+        positions: &mut PositionIndex,
+        identities: std::sync::Arc<crate::identity::Identities>,
+        resolved: &Resolved,
+    ) -> Option<Vec<FnId>> {
+        let gone: Vec<_> = (changes.gone.iter()).map(|(id, _)| id.0 as usize).collect();
+        let replaced = changes.changed.iter().map(|(id, _)| id.0 as usize);
+        positions.forget(&gone.iter().copied().chain(replaced).collect::<Vec<_>>());
+        if let Some(movement) = changes.movement {
+            self.project_columns(movement, positions)?;
+        }
+        let reader = Reader::new(resolved);
+        let mut part = Sigs {
+            short_heads: self.short_heads.clone(),
+            ..Default::default()
+        };
+        let changed = changes.changed.iter().map(|&(_, at)| at);
+        for (file, node) in changed.chain(changes.added.iter().copied()) {
+            let decl = reader.node(file, node);
+            function(
+                &reader,
+                &mut part,
+                &self.aliases,
+                file,
+                decl,
+                &[],
+                None,
+                None,
+                None,
+            );
+            class_arguments(&mut part, &reader, file, decl);
+        }
+        if !part.diags.is_empty() {
+            return None;
+        }
+        let known = self.interner.written.len();
+        let from = part.interner;
+        let mut memo = FastMap::default();
+        let mut mv = |t: Ty| self.interner.import(&from, t, &mut memo);
+        let mut rows: Vec<FnSig> = part.fns.into_iter().collect();
+        rows.iter_mut().for_each(|f| import_function(f, &mut mv));
+        let written: Vec<_> = (from.written.iter())
+            .map(|&(t, file, node)| (mv(t), file, node))
+            .collect();
+        for (t, file, node) in written {
+            Store::written(&mut self.interner, t, file, node);
+        }
+        for (_, item) in &changes.gone {
+            self.fn_of_item.remove(item);
+        }
+        let numbers = (changes.changed.iter())
+            .map(|(id, _)| Some(id.0 as usize))
+            .chain(changes.added.iter().map(|_| None));
+        let now = (self.fns).revise(gone.iter().copied(), numbers.zip(rows));
+        let added = &now[changes.changed.len()..];
+        positions.add(self, &now, resolved);
+        let moved = changes.movement.iter().flat_map(|m| m.files());
+        let files = moved.chain(changes.files.iter().copied());
+        let trees = files.map(|file| (file, resolved.world.file(file).parsed.tree.clone()));
+        self.fns.advance(positions.anchors.clone(), trees);
+        for (&i, &(file, node)) in added.iter().zip(&changes.added) {
+            let item = identities.item_at(file, node)?;
+            self.fn_of_item.insert(item, FnId(i as u32));
+        }
+        let added = added.iter().map(|&i| FnId(i as u32)).collect();
+        self.identities = identities;
+        // Every file has been through the passes, and these functions not.
+        let done = std::mem::replace(&mut self.done_files, u32::MAX);
+        self.pending = Some(now);
+        inherit_bounds(self, resolved);
+        runtime_parameters_in_logic(self);
+        self.diags.extend(crate::finite::trait_values(
+            &reader,
+            &self.interner,
+            &self.held_inline,
+            &self.interner.written[known..],
+        ));
+        crate::implied_equalities(self);
+        crate::defaults::lower(&reader, self);
+        let found = crate::function_reports(&reader, self);
+        self.diags.extend(found);
+        self.pending = None;
+        self.done_files = done;
+        self.diags.is_empty().then_some(added)
     }
 
     /// Save only the columns of a portable file shard. In particular,
@@ -790,7 +948,18 @@ impl Sigs {
 
     /// Only the suffix still needs declaration diagnostics.
     pub(crate) fn pending_functions(&self) -> impl Iterator<Item = &FnSig> {
-        self.fns.indexed_from(self.done_fns).map(|(_, f)| f)
+        self.pending_ids().into_iter().map(|i| &self.fns[i])
+    }
+
+    /// The numbers of those functions.
+    pub(crate) fn pending_ids(&self) -> Vec<usize> {
+        match &self.pending {
+            Some(ids) => ids.clone(),
+            None => {
+                let from = self.done_fns..self.fns.len();
+                from.filter(|&i| self.fns.lives(i)).collect()
+            }
+        }
     }
 
     /// Whether the passes over every declaration have been through `file`.
@@ -1111,6 +1280,24 @@ pub(crate) fn last_args(path: Node<'_>) -> Option<Node<'_>> {
         .filter(|c| c.kind() == K::PathSeg)
         .last()
         .and_then(|seg| seg.child(K::GenericArgs))
+}
+
+/// The name a term argument written in braces is, `{k}`: the block's one
+/// expression, when it is a path.
+fn braced_name(arg: Node<'_>) -> Option<Node<'_>> {
+    if arg.kind() != K::Block {
+        return None;
+    }
+    let mut parts = arg.children().filter(|c| !c.is_token());
+    let only = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let expr = match only.kind() {
+        K::ExprStmt => only.children().find(|c| !c.is_token())?,
+        _ => only,
+    };
+    (expr.kind() == K::PathExpr).then_some(expr)
 }
 
 pub(crate) fn index_binding(reader: &Reader<'_>, file: FileId, arg: Node<'_>) -> Option<u32> {
@@ -1489,7 +1676,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .iter()
             .map(|e| {
                 let key = match self.interner.kind(e.projection) {
-                    Kind::Associated(id, member, _) => Some((id, member)),
+                    Kind::Associated(id, member, ..) => Some((id, member)),
                     _ => None,
                 };
                 (key, self.mk(Kind::Equal(e.projection, e.value)))
@@ -1522,7 +1709,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.unknown();
         };
         let list = self.interner.mk_list(&[*arg]);
-        self.mk(Kind::Associated(id, member.index(), list))
+        let none = self.interner.mk_list(&[]);
+        self.mk(Kind::Associated(id, member.index(), list, none))
     }
 
     fn qualified_type(&mut self, n: Node<'r>) -> Ty {
@@ -1581,10 +1769,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .chain(arguments)
             .collect::<Vec<_>>();
         let list = self.interner.mk_list(&all);
+        let none = self.interner.mk_list(&[]);
         self.mk(Kind::Associated(
             id,
             member.child(K::Ident).unwrap().index(),
             list,
+            none,
         ))
     }
 
@@ -1829,6 +2019,26 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         ))
     }
 
+    /// An index argument of an associated type projection (`Inside<k>`,
+    /// `gen.assoc`): as any logical argument, except that a member's own
+    /// parameter, inside an implementation's value of that member, is
+    /// itself where the trait solver reads the value at its parameters
+    /// and unknown elsewhere, as an ordinary index argument is.
+    fn own_index_argument(&mut self, arg: Node<'r>, interface: ItemId) -> Ty {
+        // a term argument that is a name, `{k}`, is that name
+        let arg = braced_name(arg).unwrap_or(arg);
+        if let Some(decl) = index_binding(self.reader, self.file, arg)
+            && self.own_indices.contains(&decl)
+        {
+            return if self.keep_own_indices {
+                self.mk(Kind::LocalIndex(decl, interface))
+            } else {
+                self.unknown()
+            };
+        }
+        self.logical_argument(arg)
+    }
+
     /// The argument written for a logical parameter that is not an opaque
     /// key (`types.param.index`): a logical parameter in scope, a logical
     /// binder of a trait value type, or a numeral. Another name, as a
@@ -1969,7 +2179,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .chain(arguments.iter().copied())
                 .collect::<Vec<_>>();
             let l = self.interner.mk_list(&parts);
-            let projection = self.mk(Kind::Associated(interface, member.index(), l));
+            let none = self.interner.mk_list(&[]);
+            let projection = self.mk(Kind::Associated(interface, member.index(), l, none));
             self.equalities.push(Equality {
                 projection,
                 value,
@@ -2122,7 +2333,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     .chain(app.arguments.iter().copied())
                     .collect::<Vec<_>>();
                 let args = self.interner.mk_list(&parts);
-                let projection = self.mk(Kind::Associated(app.interface, token.index(), args));
+                let none = self.interner.mk_list(&[]);
+                let projection =
+                    self.mk(Kind::Associated(app.interface, token.index(), args, none));
                 self.requirements(projection, &nodes)
             } else {
                 vec![]
@@ -2346,24 +2559,32 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 self.short_queries.pop();
                 return self.unknown();
             }
+            // its own index arguments, part of its identity (`gen.assoc`)
+            let mut own = Vec::new();
             if indexed {
                 let declared = read_generics(self.reader, item.file, member, &[]);
                 let args = segs[1].child(K::GenericArgs).unwrap();
-                let given = args.children().filter(|c| !c.is_token()).count();
-                if given != declared.len() {
+                let given: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+                if given.len() != declared.len() {
                     self.short_queries.pop();
-                    self.wrong_count(name, &declared, given, args.span());
+                    self.wrong_count(name, &declared, given.len(), args.span());
                     return self.mk(Kind::Error);
+                }
+                for arg in given {
+                    let t = self.own_index_argument(arg, app.interface);
+                    own.push(t);
                 }
             }
             let parts = std::iter::once(app.receiver)
                 .chain(app.arguments)
                 .collect::<Vec<_>>();
             let args = self.interner.mk_list(&parts);
+            let own = self.interner.mk_list(&own);
             let projection = self.mk(Kind::Associated(
                 app.interface,
                 member.child(K::Ident).unwrap().index(),
                 args,
+                own,
             ));
             if !candidates.contains(&projection) {
                 candidates.push(projection);
@@ -3355,13 +3576,12 @@ fn collect_merged(
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
-        .enumerate()
         .filter(|(_, i)| i.kind == ItemKind::Type)
-        .map(|(n, i)| (ItemId(n as u32), (i.file, i.node)))
+        .map(|(id, i)| (id, (i.file, i.node)))
         .collect();
     let mut items_of: Vec<Vec<ItemId>> = vec![Vec::new(); world.files.len()];
-    for (n, item) in world.items.iter().enumerate() {
-        items_of[item.file.0 as usize].push(ItemId(n as u32));
+    for (id, item) in world.items.iter() {
+        items_of[item.file.0 as usize].push(id);
     }
     // runs of files, a few for each thread, so that each run is worth an
     // interner of its own. How the files are cut into runs does not change
@@ -3549,8 +3769,19 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
-    let done = sigs.done_files;
-    for f in sigs.fns.clients_mut().filter(|f| f.file.0 >= done) {
+    inherit_bounds(&mut sigs, resolved);
+    sigs.model_trait = resolved.world.lang_item("model");
+    runtime_parameters_in_logic(&mut sigs);
+    sigs.list_adt = resolved.world.lang_item("list");
+    sigs.drop_trait = resolved.world.lang_item("drop");
+    sigs.unreachable = resolved.world.lang_item("unreachable");
+    sigs
+}
+
+/// The bounds that a logic function has by the supertraits of its own.
+fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
+    for i in sigs.pending_ids() {
+        let f = sigs.fns.original_mut(i).expect("a client's function");
         if !f.logic {
             continue;
         }
@@ -3588,12 +3819,6 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             }
         }
     }
-    sigs.model_trait = resolved.world.lang_item("model");
-    runtime_parameters_in_logic(&mut sigs);
-    sigs.list_adt = resolved.world.lang_item("list");
-    sigs.drop_trait = resolved.world.lang_item("drop");
-    sigs.unreachable = resolved.world.lang_item("unreachable");
-    sigs
 }
 
 /// A logical signature names a run-time type parameter only through its
@@ -3676,9 +3901,13 @@ fn bare_parameter(sigs: &Sigs, ty: Ty, logical: &impl Fn(u32) -> bool) -> Option
 }
 
 fn check_class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId) {
+    class_arguments(sigs, reader, file_id, reader.tree(file_id).root());
+}
+
+fn class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId, within: Node<'_>) {
     // Classes have no arguments. Do this once per written bound, before any
     // source bound becomes a Copy/Discard flag shared by member signatures.
-    for bound in reader.tree(file_id).all().filter(|n| n.kind() == K::Bound) {
+    for bound in within.subtree().filter(|n| n.kind() == K::Bound) {
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
@@ -4394,40 +4623,7 @@ fn merge(
                 a += 1;
             }
             while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
-                for p in &mut f.params {
-                    p.ty = mv(p.ty);
-                }
-                for entry in &mut f.contract_tys {
-                    entry.ty = mv(entry.ty);
-                }
-                f.ret = mv(f.ret);
-                for filled in &mut f.filled {
-                    filled.full = mv(filled.full);
-                    for (_, _, t) in &mut filled.args {
-                        *t = mv(*t);
-                    }
-                }
-                f.self_ty = f.self_ty.map(&mut mv);
-                f.written_receiver = f.written_receiver.map(&mut mv);
-                for t in f.logical_tys.iter_mut().flatten() {
-                    *t = mv(*t);
-                }
-                for t in f.logical_result_tys.iter_mut().flatten() {
-                    *t = mv(*t);
-                }
-                for b in &mut f.bounds {
-                    b.receiver = mv(b.receiver);
-                    for t in &mut b.arguments {
-                        *t = mv(*t);
-                    }
-                }
-                for t in &mut f.projected_copy {
-                    *t = mv(*t);
-                }
-                for e in &mut f.equalities {
-                    e.projection = mv(e.projection);
-                    e.value = mv(e.value);
-                }
+                import_function(f, &mut mv);
                 f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
                 n += 1;
             }
@@ -4563,6 +4759,44 @@ fn merge(
     index_impls_from(&mut out, indexed);
     out.aliases = aliases;
     out
+}
+
+/// Move the types of a function's signature into another interner.
+fn import_function(f: &mut FnSig, mv: &mut impl FnMut(Ty) -> Ty) {
+    for p in &mut f.params {
+        p.ty = mv(p.ty);
+    }
+    for entry in &mut f.contract_tys {
+        entry.ty = mv(entry.ty);
+    }
+    f.ret = mv(f.ret);
+    for filled in &mut f.filled {
+        filled.full = mv(filled.full);
+        for (_, _, t) in &mut filled.args {
+            *t = mv(*t);
+        }
+    }
+    f.self_ty = f.self_ty.map(&mut *mv);
+    f.written_receiver = f.written_receiver.map(&mut *mv);
+    for t in f.logical_tys.iter_mut().flatten() {
+        *t = mv(*t);
+    }
+    for t in f.logical_result_tys.iter_mut().flatten() {
+        *t = mv(*t);
+    }
+    for b in &mut f.bounds {
+        b.receiver = mv(b.receiver);
+        for t in &mut b.arguments {
+            *t = mv(*t);
+        }
+    }
+    for t in &mut f.projected_copy {
+        *t = mv(*t);
+    }
+    for e in &mut f.equalities {
+        e.projection = mv(e.projection);
+        e.value = mv(e.value);
+    }
 }
 
 /// What the `impl`s are found by: each trait's and each type's, and the
@@ -5146,7 +5380,7 @@ fn function(
                 continue;
             }
             for e in &mut equalities {
-                if let Kind::Associated(i, m, l) = lower.interner.kind(e.projection)
+                if let Kind::Associated(i, m, l, own) = lower.interner.kind(e.projection)
                     && i == bound.interface
                     && let Some((receiver, args)) = lower.interner.global_list(l).split_first()
                     && *receiver == bound.receiver
@@ -5155,7 +5389,7 @@ fn function(
                     let mut parts = vec![bound.receiver];
                     parts.extend_from_slice(&fixed);
                     let list = lower.interner.mk_list(&parts);
-                    e.projection = lower.interner.mk(Kind::Associated(i, m, list));
+                    e.projection = lower.interner.mk(Kind::Associated(i, m, list, own));
                 }
             }
             bound.arguments = fixed;
@@ -5282,7 +5516,7 @@ fn occurs(
         | Kind::Std(_, l)
         | Kind::Trait(_, l)
         | Kind::Hidden(l, _) => list(l, depth, inside, found),
-        Kind::Associated(_, _, l) => list(l, depth, true, found),
+        Kind::Associated(_, _, l, _) => list(l, depth, true, found),
         Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
             occurs(store, t, depth, i, inside, found)
         }
@@ -5324,7 +5558,12 @@ pub(crate) fn shift(store: &mut impl Store, ty: Ty, by: u32, cutoff: u32) -> Ty 
         Kind::Tuple(l) => Kind::Tuple(list(store, l, by, cutoff)),
         Kind::Adt(id, l) => Kind::Adt(id, list(store, l, by, cutoff)),
         Kind::Std(s, l) => Kind::Std(s, list(store, l, by, cutoff)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, by, cutoff)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(store, l, by, cutoff),
+            list(store, own, by, cutoff),
+        ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, by, cutoff)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, by, cutoff), flags),
         Kind::Array(t, n) => Kind::Array(shift(store, t, by, cutoff), n),
@@ -5369,7 +5608,12 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         Kind::Tuple(l) => Kind::Tuple(list(store, l, witnesses, depth)),
         Kind::Adt(id, l) => Kind::Adt(id, list(store, l, witnesses, depth)),
         Kind::Std(s, l) => Kind::Std(s, list(store, l, witnesses, depth)),
-        Kind::Associated(id, m, l) => Kind::Associated(id, m, list(store, l, witnesses, depth)),
+        Kind::Associated(id, m, l, own) => Kind::Associated(
+            id,
+            m,
+            list(store, l, witnesses, depth),
+            list(store, own, witnesses, depth),
+        ),
         Kind::Trait(id, l) => Kind::Trait(id, list(store, l, witnesses, depth)),
         Kind::Hidden(l, flags) => Kind::Hidden(list(store, l, witnesses, depth), flags),
         Kind::Array(t, n) => Kind::Array(instantiate(store, t, witnesses, depth), n),

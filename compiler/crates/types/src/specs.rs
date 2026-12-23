@@ -210,8 +210,7 @@ fn incomplete_declarations(
     if !world
         .items
         .iter()
-        .enumerate()
-        .any(|(i, _)| world.incomplete_struct(ItemId(i as u32)).is_some())
+        .any(|(id, _)| world.incomplete_struct(id).is_some())
     {
         return;
     }

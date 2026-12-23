@@ -142,33 +142,16 @@ impl Identities {
                 module_hash.update(&(part.len() as u64).to_le_bytes());
                 module_hash.update(part.as_bytes());
             }
-            let module_root = *module_hash.finalize().as_bytes();
-            let root = *hash.finalize().as_bytes();
-            let counted;
-            let table = match &file.parsed.ordinals {
-                Some(table) => table.as_ref(),
-                None => {
-                    counted = ordinals(&file.parsed.tree, &file.text);
-                    counted.as_slice()
-                }
-            };
-            let mut builder = FileIndex {
-                file: id,
-                text: &file.text,
-                table,
-                module_root,
-                unique: &mut unique,
-                scratch: &mut scratch,
-                map: FastMap::default(),
-            };
-            builder.walk(file.parsed.tree.root(), &root, true);
-            self.own.located.extend(
-                builder
-                    .map
-                    .iter()
-                    .map(|(&node, &identity)| (identity, (id, node))),
-            );
-            self.own.files.push(builder.map);
+            let roots = [
+                *hash.finalize().as_bytes(),
+                *module_hash.finalize().as_bytes(),
+            ];
+            let map = FileIndex::of(file, id, roots, &mut unique, &mut scratch);
+            self.own
+                .located
+                .extend(map.iter().map(|(&node, &identity)| (identity, (id, node))));
+            let root = roots[0];
+            self.own.files.push(map);
             self.own.file_at.insert(root, id);
             self.own.roots.push(root);
         }
@@ -183,11 +166,93 @@ impl Identities {
         let known = shared + local;
         self.own.items.reserve(world.items.len() - known);
         self.own.by_item.reserve(world.items.len() - known);
-        for (i, item) in world.items.iter().enumerate().skip(known) {
-            self.own
-                .items
-                .insert((item.file, item.node), ItemId(i as u32));
-            self.own.by_item.push(self.of(item.file, item.node));
+        self.number_items(world);
+    }
+
+    /// Go on to a revision of some client files, in which each declaration
+    /// that is still there has its node. Tells the declarations that are
+    /// gone, those that are new, and those that are told apart from others
+    /// by something else now.
+    pub(crate) fn revise(&mut self, world: &World, files: &[FileId]) -> Vec<IdentityChange> {
+        let mut changes = Vec::new();
+        let mut unique = FastMap::default();
+        let mut scratch = Vec::new();
+        for &id in files {
+            let local = id.0 as usize - self.base.files.len();
+            let file = world.file(id);
+            let mut module = Hasher::new();
+            let place = world.module(file.module);
+            let package = &world.packages[place.package.0 as usize].name;
+            for part in std::iter::once(package).chain(&place.path) {
+                module.update(&(part.len() as u64).to_le_bytes());
+                module.update(part.as_bytes());
+            }
+            let roots = [self.own.roots[local], *module.finalize().as_bytes()];
+            let map = FileIndex::of(file, id, roots, &mut unique, &mut scratch);
+            let before = std::mem::replace(&mut self.own.files[local], map);
+            let map = &self.own.files[local];
+            for (&node, &identity) in &before {
+                if map.get(&node) != Some(&identity) {
+                    let item = self.own.items.get(&(id, node)).copied();
+                    changes.push(IdentityChange {
+                        at: (id, node),
+                        before: Some((identity, item)),
+                        now: map.get(&node).copied(),
+                    });
+                }
+            }
+            for (&node, &identity) in map {
+                if !before.contains_key(&node) {
+                    changes.push(IdentityChange {
+                        at: (id, node),
+                        before: None,
+                        now: Some(identity),
+                    });
+                }
+            }
+        }
+        changes.sort_unstable_by_key(|change| (change.at.0.0, change.at.1));
+        for change in &changes {
+            if let Some((identity, item)) = change.before {
+                self.own.located.remove(&identity);
+                self.own.by_module.remove(&change.at);
+                if let Some(item) = item {
+                    let row = item.0 as usize - self.base.by_item.len();
+                    self.own.by_item[row] = change.now;
+                    if change.now.is_none() {
+                        self.own.items.remove(&change.at);
+                    }
+                }
+            }
+        }
+        for change in &changes {
+            if let Some(identity) = change.now {
+                self.own.located.insert(identity, change.at);
+            }
+        }
+        // Resolution refuses two declarations of one name in a module, and
+        // the caller goes on only from those that have a name.
+        for (identity, at) in unique {
+            let Some(at) = at else { continue };
+            if changes
+                .binary_search_by_key(&(at.0.0, at.1), |c| (c.at.0.0, c.at.1))
+                .is_ok()
+            {
+                self.own.by_module.insert(at, identity);
+            }
+        }
+        self.number_items(world);
+        changes
+    }
+
+    /// Take in the items of `world` numbered after those already here.
+    fn number_items(&mut self, world: &World) {
+        let (shared, local) = self.item_counts();
+        for (id, item) in world.items.iter_from(shared + local) {
+            self.own.items.insert((item.file, item.node), id);
+            let identity = self.of(item.file, item.node);
+            self.own.by_item.resize(id.0 as usize - shared, None);
+            self.own.by_item.push(identity);
         }
     }
 
@@ -258,6 +323,21 @@ impl Identities {
         index.files.get(n)?.get(&node).copied()
     }
 
+    /// Whether the standard library declares this.
+    pub(crate) fn in_library(&self, identity: &Identity) -> bool {
+        self.base.located.contains_key(identity)
+    }
+
+    pub(crate) fn library_file(&self, identity: &Identity) -> bool {
+        self.base.file_at.contains_key(identity)
+    }
+
+    /// Whether some declaration of `file` has its node in a range.
+    pub(crate) fn any_within(&self, file: FileId, nodes: std::ops::Range<u32>) -> bool {
+        let (index, n) = self.file_index(file);
+        index.files[n].keys().any(|node| nodes.contains(node))
+    }
+
     /// The file with this identity now.
     pub fn file_of(&self, identity: &Identity) -> Option<FileId> {
         self.own
@@ -275,6 +355,15 @@ impl Identities {
     }
 }
 
+/// A declaration that another revision has not, or tells apart from others
+/// by something else.
+pub(crate) struct IdentityChange {
+    pub at: (FileId, u32),
+    /// with the item that it declared
+    pub before: Option<(Identity, Option<ItemId>)>,
+    pub now: Option<Identity>,
+}
+
 struct FileIndex<'a> {
     file: FileId,
     text: &'a str,
@@ -285,7 +374,37 @@ struct FileIndex<'a> {
     map: FastMap<u32, Identity>,
 }
 
-impl FileIndex<'_> {
+impl<'a> FileIndex<'a> {
+    /// The identity of every declaration of `file`, given its own and its
+    /// module's. Each at the top goes to `unique` by its module's too.
+    fn of(
+        file: &proverb_resolve::File,
+        id: FileId,
+        [root, module_root]: [Identity; 2],
+        unique: &'a mut FastMap<Identity, Option<(FileId, u32)>>,
+        scratch: &'a mut Vec<u8>,
+    ) -> FastMap<u32, Identity> {
+        let counted;
+        let table = match &file.parsed.ordinals {
+            Some(table) => table.as_ref(),
+            None => {
+                counted = ordinals(&file.parsed.tree, &file.text);
+                counted.as_slice()
+            }
+        };
+        let mut index = FileIndex {
+            file: id,
+            text: &file.text,
+            table,
+            module_root,
+            unique,
+            scratch,
+            map: FastMap::default(),
+        };
+        index.walk(file.parsed.tree.root(), &root, true);
+        index.map
+    }
+
     fn walk(&mut self, parent: Node<'_>, within: &Identity, top: bool) {
         for child in parent.declarations() {
             let head = head(child, self.text);

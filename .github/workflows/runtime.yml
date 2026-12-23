@@ -1,6 +1,7 @@
 name: runtime benchmarks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -8,14 +9,15 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request's branch supersedes the run in progress.
-# Runs on main are never cancelled.
+# As in ci.yml: a newer push to a pull request's branch, or closing or
+# merging it, supersedes the run in progress. One on main is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 jobs:
   correctness:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

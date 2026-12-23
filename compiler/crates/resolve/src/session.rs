@@ -1,12 +1,15 @@
 //! A live organized target. While its files keep the same declarations,
 //! an edit resolves only the functions it changed: every other name still
-//! means what it did, and only moved.
+//! means what it did, and only moved. An edit to a declaration resolves
+//! every name again, but each declaration that is still there keeps its
+//! address and each item its number, so that what later stages know of the
+//! others stays true.
 
 use super::{
-    CrateEdges, FileId, FileNames, PackageSource, Parsed, Resolved, StdPrefix, TraitImport,
+    CrateEdges, Def, FileId, FileNames, PackageSource, Parsed, Resolved, StdPrefix, TraitImport,
     organization::ModuleInput, resolve,
 };
-use proverb_syntax::{Change, Expansion, SourceText, Span, Tree, expansion::Assembly};
+use proverb_syntax::{Change, Expansion, Kind, Node, SourceText, Span, Tree, expansion::Assembly};
 use std::sync::Arc;
 
 /// Process-local identity of numbered declarations and bindings. This
@@ -39,6 +42,23 @@ impl Displacement {
     }
 }
 
+/// What an edit did to the declarations of a target. Each is a declaration
+/// of a file, or a member of an implementation or a trait.
+#[derive(Clone, Debug, Default)]
+pub struct Declarations {
+    /// The files whose text differs anywhere, even in what no declaration
+    /// holds.
+    pub files: Vec<FileId>,
+    pub added: Vec<(FileId, u32)>,
+    /// Those that are gone, by the address that they had.
+    pub removed: Vec<(FileId, u32)>,
+    /// Those that say something else, outside the body of a function: the
+    /// text differs, or a name in it means something else now.
+    pub changed: Vec<(FileId, u32)>,
+    /// The functions of which only the body says something else.
+    pub bodies: Vec<(FileId, u32)>,
+}
+
 /// Bounded change history. Retain the previous identity, never the
 /// previous syntax or the chain of earlier revisions.
 #[derive(Clone)]
@@ -47,6 +67,8 @@ pub struct BodyRevision {
     id: Arc<()>,
     parent: Option<Arc<()>>,
     edits: Arc<[(FileId, u32)]>,
+    /// None if the declarations are the same as before.
+    declarations: Option<Arc<Declarations>>,
 }
 
 impl BodyRevision {
@@ -56,12 +78,14 @@ impl BodyRevision {
             id: Arc::new(()),
             parent: None,
             edits: Arc::default(),
+            declarations: None,
         }
     }
 
+    /// Where the positions of a revision with the same declarations stand.
     pub fn displacement(&self, from: &DeclarationEpoch) -> Option<&Displacement> {
         let (epoch, change) = self.movement.as_ref()?;
-        epoch.same(from).then_some(change)
+        (epoch.same(from) && self.declarations.is_none()).then_some(change)
     }
 
     /// Where the positions of the previous revision stand, if any moved.
@@ -69,9 +93,18 @@ impl BodyRevision {
         self.movement.as_ref().map(|(_, change)| change)
     }
 
-    /// The functions whose bodies are not those of the previous revision.
+    /// The functions whose bodies are not those of the previous revision,
+    /// if it had the same declarations.
     pub fn changes_since(&self, previous: &Self) -> Option<&[(FileId, u32)]> {
-        Arc::ptr_eq(self.parent.as_ref()?, &previous.id).then_some(&self.edits)
+        let next = Arc::ptr_eq(self.parent.as_ref()?, &previous.id);
+        (next && self.declarations.is_none()).then_some(&self.edits)
+    }
+
+    /// What became of the declarations of the previous revision, if they
+    /// are not the same.
+    pub fn declarations_since(&self, previous: &Self) -> Option<&Declarations> {
+        let next = Arc::ptr_eq(self.parent.as_ref()?, &previous.id);
+        self.declarations.as_deref().filter(|_| next)
     }
 }
 
@@ -85,17 +118,29 @@ impl Resolved {
     }
 
     /// Panic unless this says of the files from `first` on what resolving
-    /// them afresh does.
+    /// them afresh does. The two may number the items differently.
     fn assert_same(&self, first: usize, fresh: &Self) {
-        let traits = |names: &FileNames| -> Vec<(Span, Vec<u32>)> {
+        let place = |resolved: &Self, id: super::ItemId| {
+            let item = resolved.world.item(id);
+            (item.file.0, item.node)
+        };
+        let traits = |resolved: &Self, i: usize| -> Vec<(Span, Vec<_>)> {
             let sorted = |ids: &proverb_syntax::hash::FastSet<super::ItemId>| {
-                let mut ids: Vec<_> = ids.iter().map(|id| id.0).collect();
+                let mut ids: Vec<_> = ids.iter().map(|id| place(resolved, *id)).collect();
                 ids.sort_unstable();
                 ids
             };
-            (names.block_traits.iter())
+            (resolved.files[i].block_traits.iter())
                 .map(|(at, ids)| (*at, sorted(ids)))
                 .collect()
+        };
+        let uses = |resolved: &Self, i: usize| -> Vec<_> {
+            let uses = resolved.files[i].uses.iter().map(|u| match u.def {
+                Def::Item(id) => (u.at, None, Some((place(resolved, id), 0))),
+                Def::Variant(id, n) => (u.at, None, Some((place(resolved, id), n + 1))),
+                def => (u.at, Some(def), None),
+            });
+            uses.collect()
         };
         // An edit puts the uses in its functions after the others.
         let imported = |uses: &[(u32, usize)]| {
@@ -117,10 +162,10 @@ impl Resolved {
             assert_eq!(file.parsed.ordinals, new.parsed.ordinals, "{}", file.path);
             assert_eq!(file.expansion, new.expansion, "{}", file.path);
             assert_eq!(file.expanded_derives, new.expanded_derives, "{}", file.path);
+            assert_eq!(uses(self, i), uses(fresh, i), "{}", file.path);
+            assert_eq!(traits(self, i), traits(fresh, i), "{}", file.path);
             let (names, new) = (&self.files[i], &fresh.files[i]);
-            assert_eq!(names.uses[..], new.uses[..], "{}", file.path);
             assert_eq!(names.diags, new.diags, "{}", file.path);
-            assert_eq!(traits(names), traits(new), "{}", file.path);
             assert_eq!(names.local_functions, new.local_functions, "{}", file.path);
             assert_eq!(
                 names.owned_assumptions, new.owned_assumptions,
@@ -136,29 +181,23 @@ impl Resolved {
         }
         let imports = |resolved: &Self| -> Vec<_> {
             (resolved.trait_imports.iter())
-                .map(|i| (i.file.0, i.within, i.trait_id.0, i.warning.clone()))
+                .map(|i| {
+                    let trait_at = place(resolved, i.trait_id);
+                    (i.file.0, i.within, trait_at, i.warning.clone())
+                })
                 .collect()
         };
         assert_eq!(imports(self), imports(fresh));
-        assert_eq!(self.world.items.len(), fresh.world.items.len());
-        for (item, new) in self.world.items.iter().zip(fresh.world.items.iter()) {
-            assert_eq!(
-                (
-                    &item.name,
-                    item.file.0,
-                    item.node,
-                    item.name_span,
-                    &item.variants
-                ),
-                (
-                    &new.name,
-                    new.file.0,
-                    new.node,
-                    new.name_span,
-                    &new.variants
-                )
-            );
-        }
+        let items = |resolved: &Self| -> Vec<_> {
+            let item = |(_, item): (_, &super::Item)| {
+                let at = (item.file.0, item.node);
+                (at, item.name.clone(), item.name_span, item.variants.clone())
+            };
+            let mut items: Vec<_> = resolved.world.items.iter().map(item).collect();
+            items.sort_unstable_by_key(|item| item.0);
+            items
+        };
+        assert_eq!(items(self), items(fresh));
         for i in (first as u32..)
             .map(FileId)
             .take(self.world.files.len() - first)
@@ -267,58 +306,73 @@ impl ResolutionSession {
                 parsed,
             })
             .collect();
-        let live = self
-            .0
-            .as_mut()
-            .filter(|s| Arc::ptr_eq(&std.identity, &s.prefix));
-        let followed = live.and_then(|snapshot| snapshot.follow(&inputs, &mut given));
+        let last = self.0.as_mut();
+        let mut last = last.filter(|s| Arc::ptr_eq(&std.identity, &s.prefix));
+        let changes = last.as_ref().and_then(|s| s.compare(&inputs, &mut given));
+        let followed = match (&mut last, &changes) {
+            (Some(last), Some(changes)) => last.advance(&inputs, &given, changes).is_some(),
+            _ => false,
+        };
         for file in &mut given {
             file.parsed.tree.address_functions();
         }
-        let whole = || {
+        let whole = |last: Option<&super::World>| {
             let parsed = given.iter().map(|file| file.parsed.clone()).collect();
             let (modules, edges) = (inputs.modules.clone(), inputs.edges.clone());
-            super::resolve_organized_beside(std, sources, parsed, modules, edges, threads)
+            super::resolve_after(std, sources.clone(), parsed, modules, edges, threads, last)
         };
-        if followed.is_some() {
-            let snapshot = self.0.as_mut().expect("the snapshot that was followed");
+        if let Some(snapshot) = last.as_mut().filter(|_| followed) {
             if cfg!(debug_assertions) {
                 let first = snapshot.resolved.world.files.len() - given.len();
-                snapshot.resolved.assert_same(first, &whole());
+                snapshot.resolved.assert_same(first, &whole(None));
             }
             snapshot.sources = given;
             snapshot.inputs = inputs;
             return (snapshot.resolved.clone(), true);
         }
-        let mut resolved = whole();
+        // Items that are gone leave their numbers behind. When there are
+        // more of these than of the others, start again.
+        let last = last.filter(|last| {
+            let items = &last.resolved.world.items;
+            items.len() < 2 * items.iter().count()
+        });
+        let last = last.as_deref().filter(|_| changes.is_some());
+        let mut resolved = whole(last.map(|last| &last.resolved.world));
+        let first = resolved.world.files.len() - given.len();
+        if cfg!(debug_assertions) && last.is_some() {
+            resolved.assert_same(first, &whole(None));
+        }
         let clean = (resolved.world.files.iter().zip(&resolved.files))
-            .skip(resolved.world.files.len() - given.len())
+            .skip(first)
             .all(|(file, names)| {
                 file.parsed.diags.is_empty() && names.diags.iter().all(|d| d.is_warning())
             });
-        if clean {
-            resolved.revision = Some(BodyRevision::new());
-            resolved.epoch = Some(DeclarationEpoch(Arc::new(())));
+        if !clean {
+            // The last revision without errors is the one that the next one
+            // is compared with.
+            return (Arc::new(resolved), false);
         }
+        resolved.epoch = Some(DeclarationEpoch(Arc::new(())));
+        let revision = last.and_then(|last| last.revision(&resolved));
+        resolved.revision = Some(revision.unwrap_or_else(BodyRevision::new));
         let resolved = Arc::new(resolved);
-        self.0 = clean.then(|| {
-            let world = &resolved.world;
-            let mut import_uses = vec![0; world.imports.watched.len()];
-            for &(_, leaf) in resolved.files.iter().flat_map(|names| &names.used_imports) {
-                import_uses[leaf] += 1;
-            }
-            let start = |item: &super::Item| {
-                let tree = &world.file(item.file).parsed.tree;
-                tree.node(item.node).span().start
-            };
-            Snapshot {
-                anchors: Arc::new(world.items.iter().map(start).collect()),
-                prefix: std.identity.clone(),
-                inputs,
-                sources: given,
-                import_uses,
-                resolved: resolved.clone(),
-            }
+        let world = &resolved.world;
+        let mut import_uses = vec![0; world.imports.watched.len()];
+        for &(_, leaf) in resolved.files.iter().flat_map(|names| &names.used_imports) {
+            import_uses[leaf] += 1;
+        }
+        let mut anchors = vec![0; world.items.len()];
+        for (id, item) in world.items.iter() {
+            let tree = &world.file(item.file).parsed.tree;
+            anchors[id.0 as usize] = tree.node(item.node).span().start;
+        }
+        self.0 = Some(Snapshot {
+            anchors: Arc::new(anchors),
+            prefix: std.identity.clone(),
+            inputs,
+            sources: given,
+            import_uses,
+            resolved: resolved.clone(),
         });
         (resolved, false)
     }
@@ -343,31 +397,87 @@ struct Names {
 }
 
 impl Snapshot {
-    /// Advance to the revision `given`. None, with nothing changed, if the
-    /// declarations are not the same, or if a changed body changes what is
-    /// reported somewhere else. The trees of the files that could be
-    /// followed so far are numbered as before in either case.
-    fn follow(&mut self, inputs: &Inputs, given: &mut [Source]) -> Option<()> {
+    /// Give the declarations of `given` the addresses that they have here,
+    /// and tell what changed in each file. None if these are other files.
+    fn compare(&self, inputs: &Inputs, given: &mut [Source]) -> Option<Vec<Change>> {
         if !self.inputs.same_places(inputs) || self.sources.len() != given.len() {
             return None;
         }
-        let first = self.resolved.world.files.len() - given.len();
-        // Follow every file, so that all that can keep their addresses do.
-        let follow = |old: &Source, new: &mut Source| {
-            let change = (new.parsed.tree).follow(&old.parsed.tree, &old.text, &new.text)?;
-            (old.path == new.path
+        (self.sources.iter().zip(given))
+            .map(|(old, new)| {
+                let change = (new.parsed.tree).follow(&old.parsed.tree, &old.text, &new.text)?;
+                (old.path == new.path).then_some(change)
+            })
+            .collect()
+    }
+
+    /// What `next` changed: the declarations that differ in the text, and
+    /// those in which a name means something else. Both number the
+    /// declarations and the items that they share alike.
+    fn revision(&self, next: &Resolved) -> Option<BodyRevision> {
+        let first = next.world.files.len() - self.sources.len();
+        let mut found = Declarations::default();
+        let mut moved = Vec::new();
+        for i in first..next.world.files.len() {
+            let id = FileId(i as u32);
+            let (old, new) = (self.resolved.world.file(id), next.world.file(id));
+            let tree = &new.parsed.tree;
+            let change = tree.change_from(&old.parsed.tree, [&old.text, &new.text])?;
+            let named = |list: &[u32]| list.iter().map(|&at| (id, at)).collect::<Vec<_>>();
+            found.added.extend(named(change.added()));
+            found.removed.extend(named(change.removed()));
+            let mut changed = change.changed().to_vec();
+            let mut bodies = change.bodies().to_vec();
+            let names = [&self.resolved.files[i], &next.files[i]];
+            for (node, first) in reinterpreted(names, [&old.parsed.tree, tree])? {
+                let at = node.index();
+                let body = node.child(Kind::Block).map(|body| body.index());
+                if change.changed().binary_search(&at).is_ok() {
+                } else if node.kind() != Kind::FnItem || body.is_none_or(|body| first < body) {
+                    bodies.retain(|body| *body != at);
+                    changed.push(at);
+                } else if change.bodies().binary_search(&at).is_err() {
+                    bodies.push(at);
+                }
+            }
+            changed.sort_unstable();
+            bodies.sort_unstable();
+            found.changed.extend(named(&changed));
+            found.bodies.extend(named(&bodies));
+            if !change.is_empty() {
+                found.files.push(id);
+            }
+            if change.moves() {
+                moved.push((id, change));
+            }
+        }
+        let epoch = self.resolved.epoch.clone()?;
+        Some(BodyRevision {
+            movement: Some((epoch, Displacement(moved.into()))),
+            id: Arc::new(()),
+            parent: self.resolved.revision.as_ref().map(|r| r.id.clone()),
+            edits: Arc::default(),
+            declarations: Some(Arc::new(found)),
+        })
+    }
+
+    /// Advance to the revision `given`. None, with nothing changed, if the
+    /// declarations are not the same, or if a changed body changes what is
+    /// reported somewhere else.
+    fn advance(&mut self, inputs: &Inputs, given: &[Source], changes: &[Change]) -> Option<()> {
+        let same = |((old, new), change): ((&Source, &Source), &Change)| {
+            change.keeps_declarations()
                 && new.parsed.diags.is_empty()
-                && same_ordinals(&old.parsed, &new.parsed, &change))
-            .then_some(change)
+                && same_ordinals(&old.parsed, &new.parsed, change)
         };
-        let changes: Vec<_> = (self.sources.iter().zip(given.iter_mut()))
-            .map(|(old, new)| follow(old, new))
-            .collect();
-        let changes = changes.into_iter().collect::<Option<Vec<_>>>()?;
+        if !self.sources.iter().zip(given).zip(changes).all(same) {
+            return None;
+        }
+        let first = self.resolved.world.files.len() - given.len();
         let resolved = Arc::get_mut(&mut self.resolved)?;
         let mut revisions = Vec::new();
         let expanded = (resolved.world.files[first..].iter()).any(|f| f.expansion.is_some());
-        for (i, change) in changes.into_iter().enumerate() {
+        for (i, change) in changes.iter().enumerate() {
             let (old, new) = (&self.sources[i], &given[i]);
             // A rewritten text can be the same and stand for another source,
             // which diagnostics show.
@@ -384,9 +494,9 @@ impl Snapshot {
             revisions.push((
                 id,
                 Revision {
-                    file: revise(file, old, new, &change)?,
+                    file: revise(file, old, new, change)?,
                     bodies: change.bodies().iter().map(stood).collect(),
-                    change,
+                    change: change.clone(),
                 },
             ));
         }
@@ -436,9 +546,55 @@ impl Snapshot {
             edits: (revisions.iter())
                 .flat_map(|(id, r)| r.bodies.iter().map(|&(at, _)| (*id, at)))
                 .collect(),
+            declarations: None,
         });
         Some(())
     }
+}
+
+/// Each declaration of a file with the names in it, less those that its
+/// members have. None if the declarations have no addresses.
+fn by_declaration<'a>(
+    names: &'a FileNames,
+    tree: &'a Tree,
+) -> Option<impl Iterator<Item = (Node<'a>, &'a [super::Use])>> {
+    let mut rest = &names.uses[..];
+    let mut nodes = tree.declarations()?.peekable();
+    Some(std::iter::from_fn(move || {
+        let node = nodes.next()?;
+        let next = nodes.peek().map_or(u32::MAX, |next| next.index());
+        let own;
+        (own, rest) = rest.split_at(rest.partition_point(|u| u.at < next));
+        Some((node, own))
+    }))
+}
+
+/// The declarations of the second tree that the first has too in which a
+/// name means something else, each with the first name that does.
+fn reinterpreted<'a>(
+    names: [&'a FileNames; 2],
+    trees: [&'a Tree; 2],
+) -> Option<Vec<(Node<'a>, u32)>> {
+    let mut found = Vec::new();
+    if names[0].uses[..] == names[1].uses[..] {
+        return Some(found);
+    }
+    let mut old = by_declaration(names[0], trees[0])?.peekable();
+    for (node, new) in by_declaration(names[1], trees[1])? {
+        while old
+            .next_if(|(gone, _)| gone.index() < node.index())
+            .is_some()
+        {}
+        let Some((_, old)) = old.next_if(|(old, _)| old.index() == node.index()) else {
+            continue;
+        };
+        let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let rest = old[same..].first().into_iter().chain(new[same..].first());
+        if let Some(first) = rest.map(|u| u.at).min() {
+            found.push((node, first));
+        }
+    }
+    Some(found)
 }
 
 /// Whether every declaration has the ordinal that it had.

@@ -226,7 +226,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 model::Ty::Apply(model::Data::Item(id), types, indices)
             }
-            Kind::Associated(id, member, l) => {
+            Kind::Associated(id, member, l, own) => {
                 let tr = self
                     .sigs
                     .traits
@@ -247,6 +247,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     return Err("unrepresented associated identity".into());
                 }
                 self.needs.push(id);
+                // its own index arguments are part of its identity
+                // (`gen.assoc`)
+                let indices = (0..self.store.read_len(own))
+                    .map(|i| self.own_index_term(self.store.read_at(own, i), trait_scope))
+                    .collect();
                 model::Ty::Assoc(
                     id,
                     Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
@@ -255,7 +260,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .collect::<Result<_>>()?,
                     vec![],
                     member,
-                    vec![],
+                    indices,
                 )
             }
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
@@ -335,8 +340,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Param(index) => Ok(model::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(model::Term::Scope(scope, actual)),
             Kind::LocalIndex(decl, _) => Ok(model::Term::Var(model::Param::Member(decl))),
+            Kind::ScopeKey(using) => Ok(model::Term::Var(model::Param::Key(using))),
             _ => Err("unrepresented source logical index".into()),
         }
+    }
+    /// An index argument of a projection: a term when it is one the solver
+    /// names, otherwise a name of its own, so that two projections at the
+    /// same index argument are the same and at different ones are not
+    /// (`gen.assoc`).
+    fn own_index_term(&self, t: Ty, trait_scope: bool) -> model::Term {
+        self.index_term(t, trait_scope)
+            .unwrap_or(model::Term::Var(model::Param::Unnamed(t)))
     }
     fn bounds(
         &mut self,
@@ -752,6 +766,7 @@ fn decode_index(
     trait_scope: bool,
 ) -> Result<Ty> {
     match term {
+        model::Term::Var(model::Param::Key(using)) => Ok(store.mk(Kind::ScopeKey(*using))),
         model::Term::Var(p) => decode(store, sigs, &model::Ty::Param(*p), trait_scope),
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
         model::Term::Part(..) => Err("unrepresented source logical index".into()),
@@ -765,7 +780,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             (true, model::Param::Own) => 0,
             (true, model::Param::At(n)) => n + 1,
             (false, model::Param::At(n)) => n,
-            (false, model::Param::Own) | (_, model::Param::Member(_)) => {
+            (false, model::Param::Own)
+            | (_, model::Param::Member(_) | model::Param::Key(_) | model::Param::Unnamed(_)) => {
                 return Err("unknown source parameter".into());
             }
         }),
@@ -842,13 +858,18 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             }
             Kind::Adt(id, store.mk_list(&ts))
         }
-        // its own index terms are outside its identity (`gen.assoc`)
-        model::Ty::Assoc(id, receiver, args, indices, member, _) if indices.is_empty() => {
+        // its own index terms are part of its identity (`gen.assoc`)
+        model::Ty::Assoc(id, receiver, args, outer, member, indices) if outer.is_empty() => {
             let ts = std::iter::once(receiver.as_ref())
                 .chain(args)
                 .map(|t| decode(store, sigs, t, trait_scope))
                 .collect::<Result<Vec<_>>>()?;
-            Kind::Associated(*id, *member, store.mk_list(&ts))
+            let own = indices
+                .iter()
+                .map(|t| decode_index(store, sigs, t, trait_scope))
+                .collect::<Result<Vec<_>>>()?;
+            let (l, own) = (store.mk_list(&ts), store.mk_list(&own));
+            Kind::Associated(*id, *member, l, own)
         }
         _ => return Err("unrepresented query result".into()),
     };
@@ -866,12 +887,12 @@ pub(crate) fn normalize(
 ) -> Result<Ty> {
     fn rejected(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
         match store.kind(t) {
-            Kind::Associated(id, _, _)
+            Kind::Associated(id, ..)
                 if crate::record::derived(1, &sigs.invalid_associated_traits, &id) =>
             {
                 true
             }
-            Kind::Associated(_, _, l) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
             Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => rejected(sigs, store, t),
@@ -952,11 +973,7 @@ fn standard_projections<const N: usize>(
         &mut dyn FnMut(&str, Vec<model::Term>) -> Result<model::Ty>,
     ) -> Result<[model::Ty; N]>,
 ) -> Result<Option<[Ty; N]>> {
-    let id = reader
-        .resolved()
-        .world
-        .lang_item(lang)
-        .ok_or("missing standard trait")?;
+    let id = (reader.std().lang_item(lang)).ok_or("missing standard trait")?;
     let declared = sigs.traits.get(&id).ok_or("missing standard trait")?;
     if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
         return Err("invalid standard trait".into());
@@ -1083,7 +1100,7 @@ pub(crate) fn scope_entry(
             {
                 model::Term::Scope(using, *id)
             }
-            _ => model::Term::Var(model::Param::Member(using)),
+            _ => model::Term::Var(model::Param::Key(using)),
         };
         let inside = project("Inside", vec![term.clone()])?;
         let held = project("Held", vec![term])?;
@@ -1256,13 +1273,14 @@ pub(crate) fn fungible_projection(
         .map(|i| store.mk(Kind::Param(i as u32)))
         .collect();
     let args = store.mk_list(&args);
-    let projection = store.mk(Kind::Associated(owner, member.token, args));
+    let none = store.mk_list(&[]);
+    let projection = store.mk(Kind::Associated(owner, member.token, args, none));
     let mut bounds = member.bounds.clone();
     bounds.extend_from_slice(&tr.bounds);
     close_bounds(sigs, &mut store, &mut bounds, CLOSURE_LIMIT).is_ok()
-        && bounds.iter().any(|b| {
-            b.receiver == projection && reader.resolved().world.is_lang(b.interface, "fungible")
-        })
+        && bounds
+            .iter()
+            .any(|b| b.receiver == projection && reader.is_lang(b.interface, "fungible"))
 }
 
 /// The full solver checks inherited bounds first, in the same environment.

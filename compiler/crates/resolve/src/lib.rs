@@ -24,7 +24,7 @@ pub mod package;
 pub mod positions;
 mod resolve;
 mod session;
-pub use session::{BodyRevision, DeclarationEpoch, Displacement, ResolutionSession};
+pub use session::{BodyRevision, DeclarationEpoch, Declarations, Displacement, ResolutionSession};
 mod source;
 mod specs;
 
@@ -192,7 +192,7 @@ pub fn resolve_parsed(
     parsed: Vec<Parsed>,
     threads: usize,
 ) -> Resolved {
-    resolve_world(World::new(sources, parsed), threads, None)
+    resolve_world(World::new(sources, parsed), threads, None, None)
 }
 
 /// The standard library resolved alone, to start each program from: its
@@ -278,7 +278,7 @@ pub fn resolve_beside(
     );
     let mut world = std.resolved.world.clone();
     world.extend(sources, parsed, Vec::new());
-    resolve_world(world, threads, Some(&std.resolved))
+    resolve_world(world, threads, Some(&std.resolved), None)
 }
 
 /// `resolve_organized` for packages, none of them the standard library,
@@ -292,6 +292,19 @@ pub fn resolve_organized_beside(
     edges: Vec<CrateEdges>,
     threads: usize,
 ) -> Resolved {
+    resolve_after(std, sources, parsed, organization, edges, threads, None)
+}
+
+/// `resolve_organized_beside`, with each item numbered as `last` numbers it.
+fn resolve_after(
+    std: &StdPrefix,
+    sources: Vec<PackageSource>,
+    parsed: Vec<Parsed>,
+    organization: Vec<Option<organization::ModuleInput>>,
+    edges: Vec<CrateEdges>,
+    threads: usize,
+    last: Option<&World>,
+) -> Resolved {
     assert!(
         sources.iter().all(|s| !s.standard),
         "the library is the prefix"
@@ -299,7 +312,7 @@ pub fn resolve_organized_beside(
     let mut world = std.resolved.world.clone();
     world.extend(sources, parsed, organization);
     world.set_crate_edges(edges);
-    resolve_world(world, threads, Some(&std.resolved))
+    resolve_world(world, threads, Some(&std.resolved), last)
 }
 
 /// Direct manifest aliases of a crate. The Boolean carries public exposure
@@ -320,10 +333,15 @@ pub fn resolve_organized(
 ) -> Resolved {
     let mut world = World::with_organizations(sources, parsed, organization);
     world.set_crate_edges(edges);
-    resolve_world(world, threads, None)
+    resolve_world(world, threads, None, None)
 }
 
-fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) -> Resolved {
+fn resolve_world(
+    mut world: World,
+    threads: usize,
+    prefix: Option<&Resolved>,
+    last: Option<&World>,
+) -> Resolved {
     // what the prefix's files and modules already have
     let (done_files, done_modules) =
         prefix.map_or((0, 0), |p| (p.world.files.len(), p.world.modules.len()));
@@ -340,6 +358,9 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         world.imports = previous.clone().extend(&world, done_files).0;
     }
     comparison_derives::expand(&mut world, done_files);
+    if let Some(last) = last {
+        world.number_as(last, prefix.map_or(0, |p| p.world.items.len()));
+    }
     world.imports = Default::default();
     let import_files = if world.organized_modules.is_empty() {
         world.imports = previous;
@@ -350,7 +371,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         files
     };
     let across = resolve::across_files(&world, done_modules);
-    let spaces: Box<_> = world.items.iter().map(|_| OnceLock::new()).collect();
+    let spaces: Box<_> = (0..world.items.len()).map(|_| OnceLock::new()).collect();
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| match prefix {
         Some(p) if i < done_files => p.files[i].clone(),
         _ => resolve::file(&world, FileId(i as u32), &spaces),

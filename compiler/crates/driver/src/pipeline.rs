@@ -173,7 +173,7 @@ fn pending_declarations<'a>(
     resolved: &'a proverb_resolve::Resolved,
     sigs: &'a proverb_types::items::Sigs,
 ) -> impl Iterator<Item = (String, (usize, Span))> + 'a {
-    sigs.fns.iter().enumerate().filter_map(move |(i, f)| {
+    sigs.fns.numbered().filter_map(move |(id, f)| {
         let file = resolved.world.file(f.file);
         (resolved.world.in_std(file.module)
             && file
@@ -184,7 +184,7 @@ fn pending_declarations<'a>(
                 .is_some_and(proverb_resolve::to_come))
         .then(|| {
             (
-                proverb_types::typed_out::fn_path(resolved, sigs, proverb_types::FnId(i as u32)),
+                proverb_types::typed_out::fn_path(resolved, sigs, id),
                 (f.file.0 as usize, f.name_span),
             )
         })
@@ -407,19 +407,26 @@ fn foreign_interface(
     Ok(out)
 }
 
+/// Where each item stands, however the items are numbered.
+fn item_places(resolved: &proverb_resolve::Resolved) -> Vec<(u32, u32, proverb_syntax::Span)> {
+    let items = resolved.world.items.iter();
+    let mut places: Vec<_> = items
+        .map(|(_, item)| (item.file.0, item.node, item.name_span))
+        .collect();
+    places.sort_unstable_by_key(|&(file, node, _)| (file, node));
+    places
+}
+
 /// The root package's `main` function, with its item.
 fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
 ) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
     let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
-    let (id, item) = resolved.world.items.iter().enumerate().find(|(_, i)| {
+    let (id, item) = resolved.world.items.iter().find(|(_, i)| {
         i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
     })?;
-    let id = *checked
-        .sigs
-        .fn_of_item
-        .get(&proverb_resolve::ItemId(id as u32))?;
+    let id = *checked.sigs.fn_of_item.get(&id)?;
     Some((id, item))
 }
 
@@ -1477,12 +1484,7 @@ pub fn load_in(
                     && (check.dump() != resolved.dump()
                         || !(check.files.iter().map(|f| &f.diags))
                             .eq(resolved.files.iter().map(|f| &f.diags))
-                        || !check
-                            .world
-                            .items
-                            .iter()
-                            .map(|item| item.name_span)
-                            .eq(resolved.world.items.iter().map(|item| item.name_span)))
+                        || item_places(check) != item_places(&resolved))
                 {
                     return Err(Failure::mismatch("resolution"));
                 }
@@ -1837,14 +1839,10 @@ pub fn load_in(
     });
     let mut trust_origins = std::collections::HashMap::new();
     if options.trust_report.is_some() && library.is_some() {
-        for (i, f) in checked.sigs.fns.iter().enumerate() {
+        for (id, f) in checked.sigs.fns.numbered() {
             let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
             if decl.child(proverb_syntax::Kind::TrustedNote).is_some() {
-                let name = proverb_types::typed_out::fn_path(
-                    &resolved,
-                    &checked.sigs,
-                    proverb_types::FnId(i as u32),
-                );
+                let name = proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id);
                 trust_origins.insert(name, (f.file.0, f.node));
             }
         }

@@ -132,6 +132,11 @@ impl Bodies {
     pub fn push(&mut self, v: Named) {
         self.0.push(Row::Local(Arc::new(v)))
     }
+    /// Take away a body that no library shares. The last one stands in its
+    /// place then.
+    pub fn swap_remove(&mut self, i: usize) {
+        self.0.swap_remove(i);
+    }
     pub fn retain(&mut self, mut f: impl FnMut(&Named) -> bool) {
         self.0.retain(|r| f(r.get()))
     }
@@ -149,6 +154,8 @@ impl Bodies {
     pub fn place_clients(&mut self, to: Vec<usize>) {
         crate::layered::place(self.0.suffix_mut(), to)
     }
+    /// Every position at which the tables differ, in order, with those that
+    /// only the longer one has, if both are shared tables of one library.
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
         self.0.client_changes(&other.0)
     }

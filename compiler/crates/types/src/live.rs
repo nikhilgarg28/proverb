@@ -7,7 +7,10 @@ use crate::{
 use proverb_layered::Pages;
 use proverb_resolve::{BodyRevision, Def, Displacement, FileId, ItemId, ModuleId, Resolved};
 use proverb_syntax::{Diagnostic, Span, hash::FastSet};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+};
 
 /// A complete export without errors. Jobs and positions are tied to the
 /// immutable declaration environment.
@@ -97,10 +100,10 @@ struct ImportUse {
 type Calls = [(u32, FnId)];
 
 /// Each call of a trait's member, or of a member of its implementation: the
-/// call and the trait.
+/// call and the trait. The calls can be those of an earlier revision.
 fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, ItemId)> + 'a {
     calls.iter().filter_map(|&(node, function)| {
-        let callee = &sigs.fns[function.0 as usize];
+        let callee = sigs.fns.original(function.0 as usize)?;
         let trait_id = callee.trait_owner.or_else(|| {
             let owner = &sigs.impls[callee.owner?.0 as usize];
             match owner.interface {
@@ -114,7 +117,11 @@ fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, I
 
 impl TraitImports {
     /// `callees` holds the calls of each function.
-    pub fn new(resolved: &Resolved, sigs: &Sigs, callees: &[Vec<(u32, FnId)>]) -> Self {
+    pub fn new<'a>(
+        resolved: &Resolved,
+        sigs: &Sigs,
+        callees: impl Iterator<Item = &'a Vec<(u32, FnId)>>,
+    ) -> Self {
         let world = &resolved.world;
         let imports = &resolved.trait_imports;
         if imports.is_empty() {
@@ -130,7 +137,7 @@ impl TraitImports {
             .filter(|import| import.within.is_some())
             .map(|import| (import.file, Vec::new()))
             .collect();
-        for (i, made) in callees.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+        for (i, made) in callees.enumerate().filter(|(_, c)| !c.is_empty()) {
             let file = sigs.fns[i].file;
             for (node, trait_id) in through(sigs, made) {
                 if let Some(calls) = calls.get_mut(&(module(file), trait_id)) {
@@ -162,15 +169,24 @@ impl TraitImports {
         }
     }
 
-    /// The next revision, in which `edits` have other bodies: each is a
-    /// function that holds no other, with its calls before and now.
+    /// The next revision, in which `edits` are others: each is a function
+    /// that holds no other, with its calls before and now, if it was there
+    /// and still is. `callees` holds the calls that each function makes now.
     pub fn revise(
         &self,
         resolved: &Resolved,
         sigs: &Sigs,
         edits: &[((FileId, u32), &Calls, &Calls)],
+        callees: &Pages<Vec<(u32, FnId)>>,
     ) -> Self {
         let world = &resolved.world;
+        let counted = |import: &proverb_resolve::TraitImport| {
+            let key = (world.file(import.file).module, import.trait_id);
+            import.within.is_some() || self.calls.contains_key(&key)
+        };
+        if !resolved.trait_imports.iter().all(counted) {
+            return Self::new(resolved, sigs, callees.iter());
+        }
         let mut calls = self.calls.clone();
         if !calls.is_empty() {
             for &((file, _), before, now) in edits {
@@ -192,12 +208,16 @@ impl TraitImports {
             }
         }
         let edit = |at: (FileId, u32)| edits.iter().find(|(edited, ..)| *edited == at);
-        let mut kept = (self.uses.iter())
-            .filter(|import| import.within.is_none_or(|within| edit(within).is_none()));
+        // Those of one function keep their order.
+        let mut kept: FastMap<_, VecDeque<ImportUse>> = FastMap::default();
+        for import in &self.uses {
+            if let Some(within) = import.within.filter(|within| edit(*within).is_none()) {
+                kept.entry(within).or_default().push_back(*import);
+            }
+        }
         let uses = resolved.trait_imports.iter().map(|import| {
             let file = world.file(import.file);
             let Some(block) = import.within else {
-                kept.next();
                 return ImportUse {
                     within: None,
                     used: calls[&(file.module, import.trait_id)] != 0,
@@ -211,7 +231,9 @@ impl TraitImports {
                     used: calls_inside(tree, block, import.trait_id, through(sigs, now)),
                 },
                 // It stands in a function that did not change.
-                None => *kept.next().expect("an import of the last revision"),
+                None => (kept.get_mut(&(import.file, function)))
+                    .and_then(VecDeque::pop_front)
+                    .expect("an import of the last revision"),
             }
         });
         Self {

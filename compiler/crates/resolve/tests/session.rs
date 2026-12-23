@@ -1,7 +1,7 @@
 //! A live session resolves only the functions an edit changed. In debug
 //! builds the session itself compares each such result with a fresh one.
 use proverb_resolve::organization::read_crate;
-use proverb_resolve::{CrateEdges, ResolutionSession, Resolved, StdPrefix};
+use proverb_resolve::{CrateEdges, FileId, ResolutionSession, Resolved, StdPrefix};
 use proverb_syntax::configuration::{Atom, Configuration};
 use std::{fs, path::Path, path::PathBuf, sync::Arc};
 
@@ -208,4 +208,121 @@ fn edits_that_reach_further_resolve_the_target_again() {
     // The last revision without errors is still there to follow.
     package.resolve(&start);
     assert_ne!(package.resolve(&[("lib.prvb", "fn")]).0.errors(), 0);
+}
+
+/// The declarations of a list, each by its name, or its text up to a brace
+/// if it has none.
+fn shown(resolved: &Resolved, list: &[(FileId, u32)]) -> Vec<String> {
+    let name = |&(file, at): &(FileId, u32)| {
+        let file = resolved.world.file(file);
+        let node = file.parsed.tree.node(at);
+        let name = node.child(proverb_syntax::Kind::Ident);
+        let text = name.unwrap_or(node).text(&file.text);
+        text.split('{').next().unwrap().trim().to_owned()
+    };
+    list.iter().map(name).collect()
+}
+
+/// Each item by its name and number.
+fn items(resolved: &Resolved) -> Vec<(String, u32)> {
+    let items = resolved.world.items.iter();
+    items.map(|(id, item)| (item.name.clone(), id.0)).collect()
+}
+
+#[test]
+fn an_edit_to_declarations_tells_which_ones_it_changed() {
+    let mut package = Crate::new("declarations");
+    let start = [("lib.prvb", ROOT), ("helpers.prvb", HELPERS)];
+    for (edits, [added, removed, changed, bodies]) in [
+        (
+            &[("fn second", "fn added() {}\nfn second")][..],
+            [&["added"][..], &[], &[], &[]],
+        ),
+        (
+            &[("fn first(n: u32)", "fn first(n: u64)")],
+            [&[], &[], &["first"], &[]],
+        ),
+        (
+            &[("LIMIT: u32 = 10u32", "LIMIT: u32 = 11u32")],
+            [&[], &[], &["LIMIT"], &[]],
+        ),
+        // a local function that takes the place of the one that a body calls
+        (
+            &[
+                ("fn first(n", "fn area(n: u32) -> u32 { n }\nfn first(n"),
+                ("::{Shape, area}", "::Shape"),
+            ],
+            [
+                &["use self::helpers::Shape;", "area"],
+                &["use self::helpers::"],
+                &[],
+                &["second"],
+            ],
+        ),
+        // another type of the name that a header has
+        (
+            &[
+                ("fn first(n", "struct Ordering {}\nfn first(n"),
+                ("use std::cmp::Ordering;", ""),
+            ],
+            [
+                &["Ordering"],
+                &["use std::cmp::Ordering;"],
+                &["second"],
+                &[],
+            ],
+        ),
+        // a member, and what a derive makes of a field
+        (
+            &[
+                ("fn twice(&self)", "fn more(&self) -> u32;\nfn twice(&self)"),
+                ("{ self.x }", "{ self.x } fn more(&self) -> u32 { 1u32 }"),
+            ],
+            [&["more", "more"], &[], &[], &[]],
+        ),
+        (
+            &[
+                ("struct Point { x: u32", "struct Point { x: u64"),
+                ("{ self.x }", "{ self.y }"),
+                ("p.x }\n}", "p.y }\n}"),
+                ("let m = p.x", "let m = p.y"),
+                ("x: 1u32", "x: 1u64"),
+            ],
+            [&[], &[], &["Point"], &["measure", "second", "check"]],
+        ),
+    ] {
+        package.resolve(&start);
+        let (old, _) = package.resolve(&start);
+        assert_eq!(old.errors(), 0);
+        let text = at(edits, ROOT);
+        let (new, followed) = package.resolve(&[("lib.prvb", &text)]);
+        assert_eq!(new.errors(), 0);
+        assert!(!followed);
+        let since = old.body_revision().unwrap();
+        let found = (new.body_revision().unwrap())
+            .declarations_since(since)
+            .unwrap();
+        assert_eq!(shown(&new, &found.added), added);
+        assert_eq!(shown(&old, &found.removed), removed);
+        assert_eq!(shown(&new, &found.changed), changed);
+        assert_eq!(shown(&new, &found.bodies), bodies);
+        // Every item that both have has one number, and no number is two.
+        let (old, new) = (items(&old), items(&new));
+        let kept = new.iter().filter(|item| old.contains(item)).count();
+        assert_eq!(kept, old.iter().filter(|item| new.contains(item)).count());
+        for item in &new {
+            assert!(
+                old.contains(item) || old.iter().all(|old| old.1 != item.1),
+                "{item:?}"
+            );
+        }
+    }
+    // An error between two revisions is no revision.
+    let (old, _) = package.resolve(&start);
+    assert_ne!(package.resolve(&[("lib.prvb", "fn")]).0.errors(), 0);
+    let text = at(&[("fn second", "fn added() {}\nfn second")], ROOT);
+    let (new, _) = package.resolve(&[("lib.prvb", &text)]);
+    let since = old.body_revision().unwrap();
+    let revision = new.body_revision().unwrap();
+    assert_eq!(revision.declarations_since(since).unwrap().added.len(), 1);
 }

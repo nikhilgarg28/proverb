@@ -35,8 +35,13 @@ fn divergent_forks_match_a_dense_diff_and_require_the_same_prefix() {
             .collect::<Vec<_>>();
         assert_eq!(b.client_changes(&c).unwrap(), expected);
         assert_eq!(c.client_changes(&b).unwrap(), expected);
+        // A table stays shared as it grows and shrinks. The rows that only
+        // one of them has differ too.
         c.push(0);
-        c.share_clients();
-        assert_eq!(b.client_changes(&c), None);
+        let longer: Vec<_> = expected.iter().copied().chain([n + 3]).collect();
+        assert_eq!(b.client_changes(&c).unwrap(), longer);
+        assert_eq!(c.client_changes(&b).unwrap(), longer);
+        c.swap_remove(n + 3);
+        assert_eq!(c.client_changes(&b).unwrap(), expected);
     }
 }

@@ -1,5 +1,6 @@
-//! Fixed-length revision tables. A fork copies one root pointer. A write
-//! copies only the path to one page, even when older readers are still live.
+//! Revision tables. A fork copies one root pointer. A write copies only the
+//! path to one page, even when older readers are still live. Rows come and
+//! go only at the end, so the length alone determines the pages.
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 const WIDTH: usize = 32;
@@ -100,6 +101,149 @@ impl<T: Clone> IndexMut<usize> for Pages<T> {
         }
     }
 }
+impl<T> Node<T> {
+    /// How many rows each child holds, 0 for a page.
+    fn stride(&self) -> usize {
+        match self {
+            Node::Page(_) => 0,
+            Node::Branch { stride, .. } => *stride,
+        }
+    }
+
+    /// A node of the given stride (0 for a page) that holds one row.
+    fn of(stride: usize, row: T) -> Self {
+        if stride == 0 {
+            return Node::Page(Box::new([row]));
+        }
+        let below = if stride == WIDTH { 0 } else { stride / WIDTH };
+        Node::Branch {
+            stride,
+            children: Box::new([Arc::new(Node::of(below, row))]),
+        }
+    }
+}
+impl<T: Clone> Node<T> {
+    fn push(&mut self, i: usize, row: T) {
+        match self {
+            Node::Page(rows) => {
+                let mut all = std::mem::take(rows).into_vec();
+                all.push(row);
+                *rows = all.into();
+            }
+            Node::Branch { stride, children } => {
+                if let Some(child) = children.get_mut(i / *stride) {
+                    return Arc::make_mut(child).push(i % *stride, row);
+                }
+                let below = if *stride == WIDTH { 0 } else { *stride / WIDTH };
+                let mut all = std::mem::take(children).into_vec();
+                all.push(Arc::new(Node::of(below, row)));
+                *children = all.into();
+            }
+        }
+    }
+
+    /// The last row, and whether there is none left.
+    fn pop(&mut self) -> (Option<T>, bool) {
+        match self {
+            Node::Page(rows) => {
+                let mut all = std::mem::take(rows).into_vec();
+                let last = all.pop();
+                *rows = all.into();
+                (last, rows.is_empty())
+            }
+            Node::Branch { children, .. } => {
+                let last = children.last_mut().expect("a branch has children");
+                let (row, empty) = Arc::make_mut(last).pop();
+                if empty {
+                    let mut all = std::mem::take(children).into_vec();
+                    all.pop();
+                    *children = all.into();
+                }
+                (row, children.is_empty())
+            }
+        }
+    }
+}
+impl<T: Clone> Pages<T> {
+    pub fn push(&mut self, row: T) {
+        let room = match &*self.root {
+            Node::Page(_) => WIDTH,
+            Node::Branch { stride, .. } => stride.saturating_mul(WIDTH),
+        };
+        if self.len == room {
+            self.root = Arc::new(Node::Branch {
+                stride: room,
+                children: Box::new([self.root.clone()]),
+            });
+        }
+        Arc::make_mut(&mut self.root).push(self.len, row);
+        self.len += 1;
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        let (row, _) = Arc::make_mut(&mut self.root).pop();
+        self.len -= usize::from(row.is_some());
+        while let Node::Branch { children, .. } = &*self.root
+            && let [child] = &children[..]
+        {
+            self.root = child.clone();
+        }
+        row
+    }
+
+    /// Take a row away. The last one stands in its place then.
+    pub fn swap_remove(&mut self, i: usize) -> T {
+        assert!(i < self.len);
+        let last = self.pop().expect("a table with rows");
+        if i == self.len {
+            return last;
+        }
+        std::mem::replace(&mut self[i], last)
+    }
+}
+
+#[test]
+fn rows_come_and_go_at_the_end_in_the_same_pages() {
+    let mut rows: Vec<usize> = Vec::new();
+    let mut pages = Pages::from(rows.clone());
+    assert_eq!(pages.pop(), None);
+    let same = |pages: &Pages<usize>, rows: &Vec<usize>| {
+        assert!(pages.iter().eq(rows));
+        // the comparison walks both trees page by page
+        let mut found = Vec::new();
+        pages.differences(&rows.clone().into(), 0, &mut found);
+        assert!(found.is_empty());
+    };
+    for i in 0..1100 {
+        let before = pages.clone();
+        pages.push(i);
+        assert_eq!(before.len(), rows.len());
+        assert!(before.get(i).is_none());
+        for (a, b) in [(&before, &pages), (&pages, &before)] {
+            let mut found = Vec::new();
+            a.differences(b, 7, &mut found);
+            assert_eq!(found, [7 + i]);
+        }
+        rows.push(i);
+        if i % 31 < 2 || i > 1020 {
+            same(&pages, &rows);
+        }
+    }
+    for i in (0..1100).rev() {
+        let at = i * 7 % (i + 1);
+        let before = pages.clone();
+        assert_eq!(pages.swap_remove(at), rows.swap_remove(at));
+        let mut found = Vec::new();
+        pages.differences(&before, 0, &mut found);
+        let expected = [at, i];
+        assert_eq!(found, expected[usize::from(at == i)..]);
+        if i % 31 < 2 || i > 1020 {
+            same(&pages, &rows);
+        }
+    }
+    assert!(pages.is_empty());
+}
+
 #[test]
 fn fork_copies_only_touched_pages() {
     for len in [0, 1, 32, 33, 1024, 1025, 100_000] {
@@ -123,14 +267,22 @@ fn fork_copies_only_touched_pages() {
 }
 
 impl<T: Eq> Pages<T> {
-    /// Compare values only on paths that diverged. Allocation identity
-    /// is sufficient only for Eq rows in an immutable snapshot.
+    /// Compare values only on paths that diverged, and count each row that
+    /// only one of them has. Allocation identity is sufficient only for Eq
+    /// rows in an immutable snapshot.
     pub(crate) fn differences(&self, other: &Self, offset: usize, out: &mut Vec<usize>) {
         fn visit<T: Eq>(a: &Arc<Node<T>>, b: &Arc<Node<T>>, offset: usize, out: &mut Vec<usize>) {
             if Arc::ptr_eq(a, b) {
                 return;
             }
             match (a.as_ref(), b.as_ref()) {
+                // The longer table can have more levels.
+                (Node::Branch { stride, children }, _) if *stride > b.stride() => {
+                    visit(&children[0], b, offset, out)
+                }
+                (_, Node::Branch { stride, children }) if *stride > a.stride() => {
+                    visit(a, &children[0], offset, out)
+                }
                 (Node::Page(x), Node::Page(y)) => {
                     for (i, (u, v)) in x.iter().zip(y).enumerate() {
                         if u != v {
@@ -149,10 +301,11 @@ impl<T: Eq> Pages<T> {
                         visit(u, v, offset + i * stride, out)
                     }
                 }
-                _ => unreachable!("fixed length determines page layout"),
+                _ => unreachable!("nodes of one stride are of one kind"),
             }
         }
-        assert_eq!(self.len, other.len);
-        visit(&self.root, &other.root, offset, out)
+        visit(&self.root, &other.root, offset, out);
+        let (a, b) = (self.len, other.len);
+        out.extend((a.min(b)..a.max(b)).map(|i| offset + i));
     }
 }

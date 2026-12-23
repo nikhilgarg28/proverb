@@ -14,6 +14,11 @@ pub enum Param {
     /// a logical parameter that an associated type has of its own, by its
     /// declaring token
     Member(u32),
+    /// The key of the `using` block at a node, when that key is of a
+    /// logical type that is not opaque.
+    Key(u32),
+    /// an index argument that is no term here, which is only itself
+    Unnamed(crate::ty::Ty),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

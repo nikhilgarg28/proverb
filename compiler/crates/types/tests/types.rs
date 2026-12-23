@@ -146,10 +146,10 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
     // Check the merged index against resolution itself. Comparing
     // serial and parallel runs alone misses a consistent numbering bug.
     let mut functions = 0;
-    for (i, item) in resolved.world.items.iter().enumerate() {
+    for (id, item) in resolved.world.items.iter() {
         if item.kind == proverb_resolve::ItemKind::Fn {
             functions += 1;
-            let id = checked.sigs.fn_of_item[&proverb_resolve::ItemId(i as u32)];
+            let id = checked.sigs.fn_of_item[&id];
             let f = &checked.sigs.fns[id.0 as usize];
             assert_eq!((f.file, f.node), (item.file, item.node), "{}", item.name);
         }
@@ -1318,8 +1318,9 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
             .world
             .items
             .iter()
-            .rposition(|item| item.name == "R")
-            .unwrap();
+            .rfind(|(_, item)| item.name == "R")
+            .unwrap()
+            .0;
         if let Some((old, was_extra)) = prior.replace((id, extra)) {
             assert_eq!(id != old, extra != was_extra);
         }
@@ -1336,7 +1337,8 @@ fn decoded_file_signatures_follow_numbering_and_external_aliases() {
         assert_eq!(
             cache.1.as_ref().unwrap().signature_hits,
             hits,
-            "extra={extra} id={id}"
+            "extra={extra} id={}",
+            id.0
         );
     }
 }
@@ -2202,8 +2204,7 @@ fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
             assert_eq!(ids.file(file), root);
             assert_eq!(ids.file_of(&root), clean.file_of(&root));
         }
-        for (i, item) in world.items.iter().enumerate() {
-            let id = ItemId(i as u32);
+        for (id, item) in world.items.iter() {
             assert_eq!(ids.item_identity(id), clean.item_identity(id));
             let Some(key) = clean.item_identity(id) else {
                 continue;
