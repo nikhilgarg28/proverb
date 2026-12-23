@@ -1,8 +1,10 @@
 # 18. Try blocks and their library protocol
 
 These rules and the revisions in chapter 6 are from
-[RFC 0002](../design/rfcs/0002-try-blocks.md), accepted. The declaration
-schema, laws and examples are in that RFC.
+[RFC 0002](../design/rfcs/0002-try-blocks.md), accepted. The trait's
+declaration and laws are from
+[RFC 0098](../design/rfcs/0098-try-laws-each-type-states.md), proposed,
+which replaces RFC 0002's `view`.
 
 The common associated-type Discard rule is accepted separately in
 chapter 7 (G6, RFC 0007). The Try declaration marks Output and
@@ -43,28 +45,35 @@ no target of return, break or continue; those exits bypass success wrapping.
 r[ops.try.trait]
 Only an explicit coherent implementation of the designated `std::ops::Try`
 permits a type to be an operand or destination of propagation. It declares
-Output, Residual, a pure total view from the carrier's model to the model
-of `Branch<Output, Residual>`, and the by-value methods
-branch, from_output and from_residual with the contracts in RFC 0002.
+Output, Residual, the by-value methods branch, from_output and
+from_residual, and two logic members that state what those methods prove:
+`took(s, b)`, of a value `s` taken apart as the `Branch<Output, Residual>`
+`b`, and `made(b, r)`, of a value `r` built from `b`. Both take models and
+give a `Prop`. Each type writes its own.
 The methods require no additional ambient permissions or stronger
 preconditions and grant no extra ambient permissions. The same requirements
 apply to standard and user-defined types; matching member names is insufficient.
 
 r[ops.try.laws]
-Try::branch must return a branch whose model is the view of its input's
-model. Try::from_output and Try::from_residual must return a carrier whose
-view is respectively Continue or Break of the input's model. Implementations prove these postconditions by ordinary body
-checking. The resulting round-trip laws hold for returning executions;
-no model fact supplies a permission, termination guarantee or new trust.
+`branch` gives `took(self, b)` of the branch `b` it returns. `from_output(x)`
+gives `made(Branch::Continue(x), r)` and `from_residual(x)` gives
+`made(Branch::Break(x), r)` of the value `r` it returns. Implementations
+prove these postconditions by ordinary body checking, so a type cannot state
+more than its methods establish. They hold for returning executions. The
+trait relates `took` and `made` in no other way: that `?` on a value built by
+`from_output(x)` continues with `x` follows for a type whose own statements
+say so. No model fact supplies a permission, termination guarantee or new
+trust.
 
 r[ops.try.standard]
 Option<T> implements Try with Output T and a distinct NoneResidual;
 Some continues and None breaks. Result<T,E> implements it with Output T
 and ResultResidual<E>, an owning wrapper of E; Ok continues and Err breaks.
 The constructors reverse these mappings. The wrappers have different nominal
-identities, so absence is never silently converted to an error. Checked pure
-Option::try_view and Result::try_view lemmas publish the respective mapping
-equations; clients use them without unfolding file-opaque view bodies.
+identities, so absence is never silently converted to an error. Their
+contracts are restated opened: a continuing `?` gives `s === Some(x)` or
+`s === Ok(x)`, a breaking one `s === None` or `s === Err(e.error)`, and the
+constructors give the same equations of what they build.
 
 ## Exits and joins
 

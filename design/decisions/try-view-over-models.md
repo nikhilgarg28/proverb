@@ -7,3 +7,4 @@
 - **Serves:** P1
 - **Recorded in:** **PR only**
 - **Audit:** **B2**
+- **Superseded by:** [each-type-states-what-try-proves](each-type-states-what-try-proves.md)
