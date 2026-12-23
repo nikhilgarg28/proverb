@@ -179,8 +179,12 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                             // j < i < 1048576. Both sums fit the input array for
                             // the whole match. Only the logical end needs testing.
                             while len < 258 {
-                                if i + len >= end { break; }
-                                if x[i + len] != x[j + len] { break; }
+                                if i + len >= end {
+                                    break;
+                                }
+                                if x[i + len] != x[j + len] {
+                                    break;
+                                }
                                 len = len + 1;
                             }
                         }

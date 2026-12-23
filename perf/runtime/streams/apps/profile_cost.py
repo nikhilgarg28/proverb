@@ -31,9 +31,9 @@ def stages(driver, root, previous):
         control = control.replace("            let len = next - (p as usize);",
                                   "            if next > upper { return 4294967295; }\n"
                                   "            let len = next - (p as usize);")
-        control = control.replace("            out = transfer(&x, &mut y, start, out, i-start);",
+        control = control.replace("            out = transfer(&x, &mut y, start, out, i - start);",
                                   "            if i < start { return 4294967295; }\n"
-                                  "            out = transfer(&x, &mut y, start, out, i-start);")
+                                  "            out = transfer(&x, &mut y, start, out, i - start);")
         variants = [("original", old), ("guarded", control), ("contract", new), ("compact", compact)]
         for r in range(len(variants)):
             for key, source in variants[r:] + variants[:r]:

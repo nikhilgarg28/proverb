@@ -56,8 +56,8 @@ def check(root, driver):
     print(calls, "boundary and reference checks")
     rows, tape = [text for _, _, text in programs()]
     mutations = [(rows, "@(start <= r), "), (tape, ", @(r <= end)"),
-                 (source("buffer", "span"), ", @(src + len <= 2097152)"),
-                 (source("buffer", "span"), ", @(dst + len <= 2097152)")]
+                 (source("buffer", "span"), "        @(src + len <= 2097152),\n"),
+                 (source("buffer", "span"), "        @(dst + len <= 2097152),\n")]
     path = root / "negative.prvb"
     for text, fact in mutations:
         assert text.count(fact) == 1

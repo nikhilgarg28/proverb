@@ -1,14 +1,18 @@
 fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
-    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
     let end = n as usize;
     let mut i = 0usize;
     let mut out = 0usize;
     // Filter valid (group, reading) pairs and emit sums for all 256 groups.
     let mut sums = [0u32; 256];
     while i < end {
-        if i >= 2097151 || i + 1 >= end { return 4294967295; }
+        if i >= 2097151 || i + 1 >= end {
+            return 4294967295;
+        }
         let key = x[i] as usize;
-        let reading = x[i+1] as u32;
+        let reading = x[i + 1] as u32;
         if reading != 255 {
             sums[key] = sums[key].wrapping_add(reading);
         }
@@ -18,9 +22,9 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: 
         let v = sums[out];
         let j = out * 4;
         y[j] = u8::truncate(v);
-        y[j+1] = u8::truncate(v >> 8);
-        y[j+2] = u8::truncate(v >> 16);
-        y[j+3] = u8::truncate(v >> 24);
+        y[j + 1] = u8::truncate(v >> 8);
+        y[j + 2] = u8::truncate(v >> 16);
+        y[j + 3] = u8::truncate(v >> 24);
         out = out + 1;
     }
     1024

@@ -8,21 +8,29 @@ fn contains(w: u64, c: u8) -> bool {
 }
 
 fn find(x: &[u8; 2097152], start: usize, end: usize, a: u8, b: u8, c: u8) -> (r: usize)
-needs(@(start <= end), @(end <= 2097152)) gives(@(start <= r), @(r <= end)) {
+    needs(@(start <= end), @(end <= 2097152))
+    gives(@(start <= r), @(r <= end))
+{
     let mut p = start;
     let mut bound: @(p <= end) = _;
     let mut lower: @(start <= p) = _;
     while p < end {
-        if p + 8 > end { break; }
+        if p + 8 > end {
+            break;
+        }
         let w = word(&x, p);
-        if contains(w, a) || contains(w, b) || contains(w, c) { break; }
+        if contains(w, a) || contains(w, b) || contains(w, c) {
+            break;
+        }
         p = p + 8;
         bound = _;
         lower = _;
     }
     while p < end {
         let v = x[p];
-        if v == a || v == b || v == c { break; }
+        if v == a || v == b || v == c {
+            break;
+        }
         p = p + 1;
         bound = _;
         lower = _;

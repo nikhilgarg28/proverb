@@ -4,9 +4,13 @@ fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, _capacity: u32, _s
     let mut i = 0u32;
     let mut total = 0u32;
     while i < n {
-        if (i >> 16) != 0 { return 0; }
+        if (i >> 16) != 0 {
+            return 0;
+        }
         let j = (i & 65535) as usize;
-        if j >= 2097152 { return 0; }
+        if j >= 2097152 {
+            return 0;
+        }
         let c = x[j];
         total = total.wrapping_add(c as u32);
         i = i + 1;

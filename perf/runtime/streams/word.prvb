@@ -1,6 +1,8 @@
 // Eight bytes in little-endian order. Callers check the logical end.
 fn word(x: &[u8; 2097152], i: usize) -> u64 {
-    if i >= 2097145 { return 0; }
+    if i >= 2097145 {
+        return 0;
+    }
     let mut j = 0usize;
     let mut w = 0u64;
     while j < 8 {

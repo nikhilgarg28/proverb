@@ -6,7 +6,9 @@ fn process(x: &[u8; 2097152], _y: &mut [u8; 2097152], n: u32, _capacity: u32, _s
     while i < n {
         let j = i as usize;
         let c = x[j];
-        if c == 123 || c == 125 || c == 91 || c == 93 || c == 44 || c == 58 { total = total.wrapping_add(1); }
+        if c == 123 || c == 125 || c == 91 || c == 93 || c == 44 || c == 58 {
+            total = total.wrapping_add(1);
+        }
         i = i + 1;
     }
     total

@@ -31,9 +31,9 @@ def source(name, variant):
         if variant == "guarded":
             span = (DIR / "guarded.prvb").read_text()
         elif variant == "inline":
-            span = span.replace(" || dst + len >", " { return 2097153; }\n    if dst + len >")
+            span = span.replace(" || dst + len >", " {\n        return 2097153;\n    }\n    if dst + len >")
             span = span[span.index("fn transfer"):].replace(
-                "    append(&x, &mut y, src, dst, len)", span.split(")) {\n")[1].split("\n}")[0])
+                "    append(&x, &mut y, src, dst, len)", span.split(")\n{\n")[1].split("\n}")[0])
             span = span.replace("    let mut i", "    let a: @(src + len <= 2097152) = _;\n    let b: @(dst + len <= 2097152) = _;\n    let mut i")
         elif variant in ("invariant", "local"):
             span = span.replace("    while", "    let mut bound: @(i <= len) = _;\n    while")
@@ -73,7 +73,7 @@ def build(args):
                     start = time.monotonic_ns()
                     core.write_bytes(subprocess.check_output([args.driver, "elab", path, "--core"], env=env))
                     middle = time.monotonic_ns()
-                    raw = subprocess.check_output([args.driver, "erase", core], env=env)
+                    raw = subprocess.check_output([args.driver, "erase", "--plan", "facts", core], env=env)
                     ir.write_text(json.dumps(json.loads(raw, object_hook=integers)))
                     stop = time.monotonic_ns()
                     times = subprocess.check_output([probe, ir, obj, "native", "timings"], env=env).split()

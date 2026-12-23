@@ -18,7 +18,8 @@ from bench import CAP, FAIL, HERE, adapter, command, corpus, integers, load
 
 BAD = 1 << 31
 CONTRACT = " needs(@(start < end), @(end <= 2097152), @(limit <= 2097152))"
-GUARD = "        if start >= end || end > 2097152 || limit > 2097152 { return 4294967295; }\n"
+GUARD = ("        if start >= end || end > 2097152 || limit > 2097152 {\n"
+         "            return 4294967295;\n        }\n")
 MODES = ("structural", "decoded")
 
 
@@ -66,7 +67,7 @@ def compile_pv(root, driver, probe, key, path):
     core.write_text(command(driver, "elab", path, "--core",
                             env=dict(os.environ, RUST_MIN_STACK="16777216")))
     elapsed = time.perf_counter_ns()
-    program = json.loads(command(driver, "erase", core), object_hook=integers)
+    program = json.loads(command(driver, "erase", "--plan", "facts", core), object_hook=integers)
     ir.write_text(json.dumps(program))
     erased = time.perf_counter_ns()
     work = command(probe, ir, obj, "native", "timings").split()

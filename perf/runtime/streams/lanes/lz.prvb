@@ -5,7 +5,9 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, _capacity: u32, _st
     while i < n {
         let j = i as usize;
         let c = x[j];
-        if c != y[j] { return i; }
+        if c != y[j] {
+            return i;
+        }
         i = i + 1;
     }
     n

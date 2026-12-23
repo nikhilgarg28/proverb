@@ -10,7 +10,16 @@ fn put24(y: &mut [u8; 2097152], i: usize, v: u32) {
 
 // Preserve negative zero and trailing fractional zeros. Up to 19 mantissa
 // digits fit in u64. Store the adjusted exponent in two's complement.
-fn decimal(x: &[u8; 2097152], y: &mut [u8; 2097152], start: u32, end: u32, dst: u32, limit: u32) -> u32 needs(@(start < end), @(end <= 2097152), @(limit <= 2097152)) {
+fn decimal(
+    x: &[u8; 2097152],
+    y: &mut [u8; 2097152],
+    start: u32,
+    end: u32,
+    dst: u32,
+    limit: u32,
+) -> u32
+    needs(@(start < end), @(end <= 2097152), @(limit <= 2097152))
+{
     let i = dst as usize;
     if i > 2097139 || dst.wrapping_add(13) > limit {
         return 4294967295;
@@ -75,30 +84,46 @@ fn decimal(x: &[u8; 2097152], y: &mut [u8; 2097152], start: u32, end: u32, dst: 
 }
 
 fn unescape(c: u32) -> u32 {
-    if c == 98 { return 8; }
-    if c == 102 { return 12; }
-    if c == 110 { return 10; }
-    if c == 114 { return 13; }
-    if c == 116 { return 9; }
+    if c == 98 {
+        return 8;
+    }
+    if c == 102 {
+        return 12;
+    }
+    if c == 110 {
+        return 10;
+    }
+    if c == 114 {
+        return 13;
+    }
+    if c == 116 {
+        return 9;
+    }
     c
 }
 
 fn multibyte(y: &mut [u8; 2097152], out: u32, c: u32, limit: u32) -> u32 {
     let i = out as usize;
     if c < 2048 {
-        if i >= 2097151 || out.wrapping_add(2) > limit { return 4294967295; }
+        if i >= 2097151 || out.wrapping_add(2) > limit {
+            return 4294967295;
+        }
         y[i] = u8::truncate(192 | (c >> 6));
         y[i + 1] = u8::truncate(128 | (c & 63));
         return out.wrapping_add(2);
     }
     if c < 65536 {
-        if i >= 2097150 || out.wrapping_add(3) > limit { return 4294967295; }
+        if i >= 2097150 || out.wrapping_add(3) > limit {
+            return 4294967295;
+        }
         y[i] = u8::truncate(224 | (c >> 12));
         y[i + 1] = u8::truncate(128 | ((c >> 6) & 63));
         y[i + 2] = u8::truncate(128 | (c & 63));
         return out.wrapping_add(3);
     }
-    if i >= 2097149 || out.wrapping_add(4) > limit { return 4294967295; }
+    if i >= 2097149 || out.wrapping_add(4) > limit {
+        return 4294967295;
+    }
     y[i] = u8::truncate(240 | (c >> 18));
     y[i + 1] = u8::truncate(128 | ((c >> 12) & 63));
     y[i + 2] = u8::truncate(128 | ((c >> 6) & 63));
@@ -106,17 +131,32 @@ fn multibyte(y: &mut [u8; 2097152], out: u32, c: u32, limit: u32) -> u32 {
     out.wrapping_add(4)
 }
 
-fn emit_byte(y: &mut [u8; 2097152], out: u32, c: u32, limit: u32) -> u32 needs(@(limit <= 2097152)) {
+fn emit_byte(y: &mut [u8; 2097152], out: u32, c: u32, limit: u32) -> u32
+    needs(@(limit <= 2097152))
+{
     let i = out as usize;
-    if out >= limit { return 4294967295; }
+    if out >= limit {
+        return 4294967295;
+    }
     y[i] = u8::truncate(c);
     out.wrapping_add(1)
 }
 
-fn decoded_string(x: &[u8; 2097152], y: &mut [u8; 2097152], start: u32, end: u32, dst: u32, limit: u32) -> u32 needs(@(start < end), @(end <= 2097152), @(limit <= 2097152)) {
+fn decoded_string(
+    x: &[u8; 2097152],
+    y: &mut [u8; 2097152],
+    start: u32,
+    end: u32,
+    dst: u32,
+    limit: u32,
+) -> u32
+    needs(@(start < end), @(end <= 2097152), @(limit <= 2097152))
+{
     let mut p = start.wrapping_add(1);
     let mut out = dst.wrapping_add(3);
-    if out > limit { return 4294967295; }
+    if out > limit {
+        return 4294967295;
+    }
     let stop = end - 1;
     while p < stop {
         if copy8(&x, &mut y, p, out, stop, limit) {
@@ -137,7 +177,8 @@ fn decoded_string(x: &[u8; 2097152], y: &mut [u8; 2097152], start: u32, end: u32
                     p = p.wrapping_add(4);
                     if high >= 55296 && high < 56320 {
                         let low = hex4(&x, p.wrapping_add(2), end);
-                        let scalar = 65536u32.wrapping_add(((high & 1023).wrapping_shl(10)) | (low & 1023));
+                        let scalar =
+                            65536u32.wrapping_add(((high & 1023).wrapping_shl(10)) | (low & 1023));
                         p = p.wrapping_add(6);
                         out = multibyte(&mut y, out, scalar, limit);
                     } else {
@@ -150,13 +191,24 @@ fn decoded_string(x: &[u8; 2097152], y: &mut [u8; 2097152], start: u32, end: u32
                 }
             }
         }
-        if out > limit { return out; }
+        if out > limit {
+            return out;
+        }
     }
     put24(&mut y, dst as usize, out.wrapping_sub(dst).wrapping_sub(3));
     out
 }
 
-fn record(x: &[u8; 2097152], y: &mut [u8; 2097152], tag: u32, start: u32, end: u32, dst: u32, limit: u32, mode: u32) -> u32 {
+fn record(
+    x: &[u8; 2097152],
+    y: &mut [u8; 2097152],
+    tag: u32,
+    start: u32,
+    end: u32,
+    dst: u32,
+    limit: u32,
+    mode: u32,
+) -> u32 {
     let i = dst as usize;
     let next = dst.wrapping_add(7);
     if i > 2097145 || next > limit {
@@ -166,7 +218,9 @@ fn record(x: &[u8; 2097152], y: &mut [u8; 2097152], tag: u32, start: u32, end: u
     put24(&mut y, i + 1, start);
     put24(&mut y, i + 4, end);
     if mode == 1 {
-        if start >= end || end > 2097152 || limit > 2097152 { return 4294967295; }
+        if start >= end || end > 2097152 || limit > 2097152 {
+            return 4294967295;
+        }
         if tag == 34 || tag == 107 {
             return decoded_string(&x, &mut y, start, end, next, limit);
         }
@@ -190,15 +244,25 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
     let mut child = true;
     while p < n {
         let mut close = 0u32;
-        if depth > 0 && depth <= 128 { close = stack[depth - 1]; }
+        if depth > 0 && depth <= 128 {
+            close = stack[depth - 1];
+        }
         if child && close == 125 {
-            if byte(&x, p, n) != 34 { return 0x80000000 | p; }
+            if byte(&x, p, n) != 34 {
+                return 0x80000000 | p;
+            }
             let key = quoted(&x, p, n);
-            if key == 0 { return 0x80000000 | p; }
+            if key == 0 {
+                return 0x80000000 | p;
+            }
             out = record(&x, &mut y, 107, p, key, out, limit, mode);
-            if out >= 0x80000000 { return out; }
+            if out >= 0x80000000 {
+                return out;
+            }
             p = space(&x, key, n);
-            if byte(&x, p, n) != 58 { return 0x80000000 | p; }
+            if byte(&x, p, n) != 58 {
+                return 0x80000000 | p;
+            }
             p = space(&x, p.wrapping_add(1), n);
         }
         let start = p;
@@ -207,7 +271,9 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
         if child {
             child = false;
             if c == 91 || c == 123 {
-                if depth >= 128 { return 0x80000000 | p; }
+                if depth >= 128 {
+                    return 0x80000000 | p;
+                }
                 stack[depth] = c.wrapping_add(2);
                 depth = depth + 1;
                 p = p.wrapping_add(1);
@@ -219,23 +285,33 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, mode: u
                 } else {
                     p = atom(&x, p, n, c);
                 }
-                if p == 0 { return 0x80000000 | start; }
+                if p == 0 {
+                    return 0x80000000 | start;
+                }
             }
         } else {
-            if depth == 0 { return 0x80000000 | p; }
+            if depth == 0 {
+                return 0x80000000 | p;
+            }
             if c == 44 {
                 child = true;
                 p = space(&x, p.wrapping_add(1), n);
                 continue;
             }
-            if c != close { return 0x80000000 | p; }
+            if c != close {
+                return 0x80000000 | p;
+            }
             depth = depth - 1;
             p = p.wrapping_add(1);
         }
         out = record(&x, &mut y, tag, start, p, out, limit, mode);
-        if out >= 0x80000000 { return out; }
+        if out >= 0x80000000 {
+            return out;
+        }
         p = space(&x, p, n);
     }
-    if depth != 0 || child { return 0x80000000 | n; }
+    if depth != 0 || child {
+        return 0x80000000 | n;
+    }
     out
 }

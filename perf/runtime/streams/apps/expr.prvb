@@ -1,5 +1,7 @@
 fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: u32) -> u32 {
-    if n > 2097152 || limit != 2097152 { return 4294967295; }
+    if n > 2097152 || limit != 2097152 {
+        return 4294967295;
+    }
     let end = n as usize;
     let mut i = 0usize;
     let mut out = 0usize;
@@ -8,20 +10,28 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: 
     let mut product = 1u32;
     let mut last = 10u8;
     while i < end {
-        if i >= 2097152 { return 4294967295; }
+        if i >= 2097152 {
+            return 4294967295;
+        }
         if x[i] == 32 {
             i = i + 1;
         } else {
             let start = i;
             let mut v = 0u32;
             while i < end {
-                if i >= 2097152 { return 4294967295; }
+                if i >= 2097152 {
+                    return 4294967295;
+                }
                 let c = x[i] as u32;
-                if c < 48 || c > 57 { break; }
+                if c < 48 || c > 57 {
+                    break;
+                }
                 v = v.wrapping_mul(10).wrapping_add(c.wrapping_sub(48));
                 i = i + 1;
             }
-            if i == start || i >= end || i >= 2097152 { return 4294967295; }
+            if i == start || i >= end || i >= 2097152 {
+                return 4294967295;
+            }
             last = x[i];
             i = i + 1;
             product = product.wrapping_mul(v);
@@ -29,19 +39,25 @@ fn process(x: &[u8; 2097152], y: &mut [u8; 2097152], n: u32, limit: u32, _mode: 
                 sum = sum.wrapping_add(product);
                 product = 1;
                 if last == 10 {
-                    if out >= 2097149 { return 4294967295; }
+                    if out >= 2097149 {
+                        return 4294967295;
+                    }
                     y[out] = u8::truncate(sum);
-                    y[out+1] = u8::truncate(sum >> 8);
-                    y[out+2] = u8::truncate(sum >> 16);
-                    y[out+3] = u8::truncate(sum >> 24);
+                    y[out + 1] = u8::truncate(sum >> 8);
+                    y[out + 2] = u8::truncate(sum >> 16);
+                    y[out + 3] = u8::truncate(sum >> 24);
                     out = out + 4;
                     sum = 0;
                 } else {
-                    if last != 43 { return 4294967295; }
+                    if last != 43 {
+                        return 4294967295;
+                    }
                 }
             }
         }
     }
-    if last != 10 { return 4294967295; }
+    if last != 10 {
+        return 4294967295;
+    }
     u32::truncate(out)
 }
