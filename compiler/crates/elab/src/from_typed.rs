@@ -7290,7 +7290,13 @@ impl<'a> Body<'a> {
             snapshot: self.tys.snapshot_type(base.node, elem)?,
             len,
         };
-        self.covering.push(covering.clone());
+        if !self
+            .covering
+            .iter()
+            .any(|c| c.array == covering.array && c.hi == covering.hi)
+        {
+            self.covering.push(covering.clone());
+        }
         Ok(Some(covering))
     }
 

@@ -1167,44 +1167,44 @@ fn views_of_a_whole_array_share_their_facts() {
     for body in [
         // one loan after another
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[..]); {search}(&a[..], &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); {search}(&a[..], &key); }}"
         ),
         // before a view is named, while it is, and after it ends
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[..]); let v = &a[..]; {search}(&v, &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &a[..]; {search}(&v, &key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[..]); let v = &mut a[..]; {search}(&v, &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); let v = &mut a[..]; {search}(&v, &key); }}"
         ),
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key); }}"
         ),
         format!(
-            "fn f<const N: usize>(a: &mut [u32; N]) {{
-                 {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &2u32);
+            "fn f<const N: usize>(a: &mut [u32; N], key: u32) {{
+                 {{ let v = &mut a[..]; sort(&mut v) }} {search}(&a[..], &key);
              }}"
         ),
         // a view of a view, and of part of one
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b;
-                 let v = &mut a[..]; sort(&mut v); let w = &v[..]; {search}(&w, &2u32);
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
+                 let v = &mut a[..]; sort(&mut v); let w = &v[..]; {search}(&w, &key);
              }}"
         ),
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b;
-                 let v = &mut a[..]; let w = &mut v[1..]; sort(&mut w); {search}(&w, &2u32);
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b;
+                 let v = &mut a[..]; let w = &mut v[1..]; sort(&mut w); {search}(&w, &key);
              }}"
         ),
         format!(
-            "fn f(g: &mut Grid) {{
-                 let v = &mut g.rows[1][..]; sort(&mut v); {search}(&v, &2u32);
+            "fn f(g: &mut Grid, key: u32) {{
+                 let v = &mut g.rows[1][..]; sort(&mut v); {search}(&v, &key);
              }}"
         ),
         // the view keeps the array's length, whatever a callee says
-        "fn f(b: [u32; 3]) { let mut a = b; let v = &mut a[..]; touch(&mut v); three(&v); }"
+        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(&mut v); three(&v); }"
             .to_owned(),
         // an element written through the view is the array's
-        "fn f(b: [u32; 3]) { let mut a = b; { let v = &mut a[..]; v[0] = 9; } nine(a[0]); }"
+        "fn f() { let mut a = [7u32, 1u32, 2u32]; { let v = &mut a[..]; v[0] = 9; } nine(a[0]); }"
             .to_owned(),
     ] {
         let report = proverb_testkit::litmus::report(&program(&body));
@@ -1213,17 +1213,21 @@ fn views_of_a_whole_array_share_their_facts() {
     }
     for body in [
         // a write between the two
-        format!("fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[..]); a[0] = 9; {search}(&a[..], &2u32); }}"),
-        // only part of the array was sorted
-        format!("fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[0..2]); {search}(&a[..], &2u32); }}"),
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; {{ let v = &mut a[0..2]; sort(&mut v) }} {search}(&a[..], &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); a[0] = 9; {search}(&a[..], &key); }}"
+        ),
+        // only part of the array was sorted
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[0..2]); {search}(&a[..], &key); }}"
+        ),
+        format!(
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; {{ let v = &mut a[0..2]; sort(&mut v) }} {search}(&a[..], &key); }}"
         ),
         // the callee does not say what it left
         format!(
-            "fn f(b: [u32; 3]) {{ let mut a = b; sort(&mut a[..]); touch(&mut a[..]); {search}(&a[..], &2u32); }}"
+            "fn f(b: [u32; 3], key: u32) {{ let mut a = b; sort(&mut a[..]); touch(&mut a[..]); {search}(&a[..], &key); }}"
         ),
-        "fn f(b: [u32; 3]) { let mut a = b; a[1] = 9; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
+        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
             .to_owned(),
     ] {
         let report = proverb_testkit::litmus::report(&program(&body));
