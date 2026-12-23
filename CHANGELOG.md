@@ -13,6 +13,17 @@ only the current rules; the history lives here.
   take it. A helper that takes the permission and gives it back is now
   accepted.
 
+### Named results are one dependent tuple (RFC 0077, accepted, being built)
+
+- A function's named results are the parts of one dependent tuple in every
+  function, logical parts included, and its body returns all of them
+  (`fn.result.logical`, `fn.contract.return`). The exception for `std`'s
+  keys is gone, so any type can implement `Scope` or `ScopeMut` with a key
+  of its own.
+- An implementation names its parameters, results and indices as it likes.
+  None is taken for a name of the trait's member (`core.check.trait`), and a
+  Core signature binds each name once (`core.syntax.functions`).
+
 ### Equal snapshots give equal models (RFC 0110, accepted, being built)
 
 - From `snap!(a) === snap!(b)`, a hole knows `a === b` (`logic.hole.fact`).
