@@ -36,8 +36,8 @@ pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
 use proverb_syntax::hash::FastSet;
 use proverb_syntax::{Diagnostic, Parsed, Span};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Source nodes for an assumption in its lexically enclosing marked function.
 /// These identify source syntax only. Core must still check the proposition
@@ -350,9 +350,10 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
         files
     };
     let across = resolve::across_files(&world, done_modules);
+    let spaces: Box<_> = world.items.iter().map(|_| OnceLock::new()).collect();
     let mut files: Vec<FileNames> = in_parallel(world.files.len(), threads, |i| match prefix {
         Some(p) if i < done_files => p.files[i].clone(),
-        _ => resolve::file(&world, FileId(i as u32)),
+        _ => resolve::file(&world, FileId(i as u32), &spaces),
     });
     for (output, imports) in files.iter_mut().skip(done_files).zip(import_files) {
         let uses = output.uses.edit();

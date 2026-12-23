@@ -1308,6 +1308,17 @@ impl<'t> Node<'t> {
         }
     }
 
+    /// The one node or token directly inside this node, if there is just one.
+    #[inline]
+    pub fn only_child(self) -> Option<Node<'t>> {
+        let first = self.index + 1;
+        if first == self.next() {
+            return None;
+        }
+        let child = self.cursor().at(first);
+        child.ends(self).then_some(child)
+    }
+
     /// The first child of a kind.
     pub fn child(self, kind: Kind) -> Option<Node<'t>> {
         self.children().find(|c| c.kind() == kind)

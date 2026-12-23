@@ -15,7 +15,7 @@ use crate::package::{FileId, Item, ItemId, ItemKind, ModuleId, Vis, World, name_
 use crate::{File, FileNames};
 use proverb_syntax::hash::{FastMap, FastSet};
 use proverb_syntax::{Diagnostic, Kind, Node, Source, Span};
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum LocalKind {
@@ -272,6 +272,9 @@ enum DeclarationSite {
     Block,
 }
 
+/// For each item, the namespaces of its arguments, once a file has asked.
+type ArgumentSpaces = [OnceLock<Arc<[bool]>>];
+
 struct R<'w> {
     w: &'w World,
     id: FileId,
@@ -281,8 +284,10 @@ struct R<'w> {
     blocks: Vec<BlockImports>,
     block_traits: Vec<(Span, FastSet<ItemId>)>,
     // These namespaces come from each declaration and its file's imports.
-    argument_spaces: FastMap<ItemId, Rc<[bool]>>,
-    qualified_argument_spaces: FastMap<(ItemId, Kind, &'w str), Rc<[bool]>>,
+    argument_spaces: FastMap<ItemId, Arc<[bool]>>,
+    qualified_argument_spaces: FastMap<(ItemId, Kind, &'w str), Arc<[bool]>>,
+    /// in place of `argument_spaces`, when every file is resolved
+    shared_spaces: Option<&'w ArgumentSpaces>,
     locals: Vec<(&'w str, Local)>,
     /// the locals of the declaration being resolved that are out of scope
     gone: Vec<(&'w str, Local)>,
@@ -594,9 +599,12 @@ pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileName
     names
 }
 
-pub(crate) fn file(w: &World, id: FileId) -> FileNames {
+pub(crate) fn file(w: &World, id: FileId, spaces: &ArgumentSpaces) -> FileNames {
     let f = w.file(id);
     let mut r = R::new(w, id);
+    r.shared_spaces = Some(spaces);
+    // about one node in eight is a name
+    r.uses.reserve(f.parsed.tree.len() / 8);
     let root = f.parsed.tree.root();
     for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
         r.import(import);
@@ -644,6 +652,7 @@ impl<'w> R<'w> {
             block_traits: Vec::new(),
             argument_spaces: FastMap::default(),
             qualified_argument_spaces: FastMap::default(),
+            shared_spaces: None,
             locals: Vec::new(),
             gone: Vec::new(),
             branch_names: Vec::new(),
@@ -872,32 +881,36 @@ impl<'w> R<'w> {
         self.leave(scope);
     }
 
-    fn argument_namespaces(&mut self, def: Def) -> Rc<[bool]> {
-        let item = match def {
-            Def::Item(id) => {
-                if let Some(spaces) = self.argument_spaces.get(&id) {
-                    return Rc::clone(spaces);
-                }
-                Some(id)
-            }
-            _ => None,
+    fn argument_namespaces(&mut self, def: Def) -> Arc<[bool]> {
+        let Def::Item(id) = def else {
+            return self.find_argument_namespaces(def).into();
         };
+        if let Some(shared) = self.shared_spaces {
+            let spaces = &shared[id.0 as usize];
+            return spaces
+                .get_or_init(|| self.find_argument_namespaces(def).into())
+                .clone();
+        }
+        if let Some(spaces) = self.argument_spaces.get(&id) {
+            return spaces.clone();
+        }
+        let spaces: Arc<[bool]> = self.find_argument_namespaces(def).into();
+        self.argument_spaces.insert(id, spaces.clone());
+        spaces
+    }
+
+    fn find_argument_namespaces(&self, def: Def) -> Vec<bool> {
         // an alias with parameters of its own takes their arguments, as
         // `Node<a>` for `type Node<a: AllocId> = Any<..>`; one without
         // passes its arguments to what it names
-        let own = item.filter(|&id| {
+        let own = matches!(def, Def::Item(id) if {
             let item = self.w.item(id);
-            item.kind == ItemKind::Type
-                && self
-                    .w
-                    .file(item.file)
-                    .parsed
-                    .tree
-                    .node(item.node)
-                    .child(Kind::Generics)
-                    .is_some()
+            item.kind == ItemKind::Type && {
+                let tree = &self.w.file(item.file).parsed.tree;
+                tree.node(item.node).child(Kind::Generics).is_some()
+            }
         });
-        let spaces: Rc<[bool]> = match own.map_or_else(|| self.canonical(def), Def::Item) {
+        match if own { def } else { self.canonical(def) } {
             Def::Item(id) => {
                 let item = self.w.item(id);
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
@@ -914,11 +927,6 @@ impl<'w> R<'w> {
             }
             _ => vec![],
         }
-        .into();
-        if let Some(id) = item {
-            self.argument_spaces.insert(id, Rc::clone(&spaces));
-        }
-        spaces
     }
 
     fn declared_argument_namespaces(
@@ -930,19 +938,33 @@ impl<'w> R<'w> {
         let Some(generics) = declaration.child(Kind::Generics) else {
             return vec![];
         };
-        let mut resolver = Self::imported_file(self.w, file);
-        for group in [enclosing, Some(generics)].into_iter().flatten() {
-            for param in group.children() {
-                if let Some(name) = param.child(Kind::Ident) {
-                    resolver.type_namespace = true;
-                    resolver.bind(name, LocalKind::Generic);
-                }
-            }
-        }
-        generics
+        let params = generics
             .children()
-            .filter(|param| matches!(param.kind(), Kind::GenericParam | Kind::ConstParam))
-            .map(|param| resolver.generic_type(param))
+            .filter(|param| matches!(param.kind(), Kind::GenericParam | Kind::ConstParam));
+        // only a bound needs the names of the declaration's own file
+        let mut resolver = None;
+        params
+            .map(|param| {
+                if param.kind() == Kind::ConstParam {
+                    return false;
+                }
+                let Some(bounds) = param.child(Kind::Bounds) else {
+                    return true;
+                };
+                let resolver = resolver.get_or_insert_with(|| {
+                    let mut resolver = Self::imported_file(self.w, file);
+                    for group in [enclosing, Some(generics)].into_iter().flatten() {
+                        for param in group.children() {
+                            if let Some(name) = param.child(Kind::Ident) {
+                                resolver.type_namespace = true;
+                                resolver.bind(name, LocalKind::Generic);
+                            }
+                        }
+                    }
+                    resolver
+                });
+                resolver.bounds_name_type(bound_paths(bounds))
+            })
             .collect()
     }
 
@@ -951,14 +973,14 @@ impl<'w> R<'w> {
         interface: Def,
         member: Node<'w>,
         kind: Kind,
-    ) -> Rc<[bool]> {
+    ) -> Arc<[bool]> {
         let Def::Item(id) = self.canonical(interface) else {
-            return Rc::default();
+            return Arc::default();
         };
         let name = self.text(member);
         let key = (id, kind, name);
         if let Some(spaces) = self.qualified_argument_spaces.get(&key) {
-            return Rc::clone(spaces);
+            return spaces.clone();
         }
         let item = self.w.item(id);
         let file = self.w.file(item.file);
@@ -982,9 +1004,8 @@ impl<'w> R<'w> {
                 )
             })
             .unwrap_or_default();
-        let spaces: Rc<[bool]> = spaces.into();
-        self.qualified_argument_spaces
-            .insert(key, Rc::clone(&spaces));
+        let spaces: Arc<[bool]> = spaces.into();
+        self.qualified_argument_spaces.insert(key, spaces.clone());
         spaces
     }
 
@@ -2927,13 +2948,13 @@ impl<'w> R<'w> {
         }
         // where the syntax is wrong, a name may be the parser's guess
         let span = n.span();
-        let broken = n.has_error()
-            || self
-                .f
-                .parsed
-                .diags
-                .iter()
-                .any(|d| (span.start..=span.end).contains(&d.primary.span.start));
+        let reported = &self.f.parsed.diags;
+        debug_assert!(!reported.is_empty() || !n.has_error());
+        let broken = !reported.is_empty()
+            && (n.has_error()
+                || reported
+                    .iter()
+                    .any(|d| (span.start..=span.end).contains(&d.primary.span.start)));
         self.gone.clear();
         let quiet = self.quiet;
         self.quiet = quiet || broken;
@@ -3249,6 +3270,14 @@ impl<'w> R<'w> {
     }
 
     fn path_type(&mut self, n: Node<'w>) -> Def {
+        // Most paths are one name with nothing else to resolve in it.
+        if let Some(segment) = n.only_child()
+            && segment.kind() == Kind::PathSeg
+            && let Some(name) = segment.only_child()
+            && is_name(name.kind())
+        {
+            return self.path(&[name], false);
+        }
         let mut segments = n
             .children()
             .filter(|c| c.kind() == Kind::PathSeg)
@@ -3259,7 +3288,7 @@ impl<'w> R<'w> {
             names.extend(segments);
             self.path(&names, absolute_path(n))
         } else {
-            // Most paths are one name: resolve them without a heap allocation.
+            // resolved without a heap allocation
             self.path(first.as_slice(), absolute_path(n))
         };
         // type arguments and logical indices are ordinary uses
@@ -3688,7 +3717,10 @@ impl<'w> R<'w> {
 
     fn children(&mut self, n: Node<'w>) {
         for c in n.children() {
-            self.walk(c);
+            // half of a tree is tokens, which hold nothing to resolve
+            if !c.is_token() {
+                self.walk(c);
+            }
         }
     }
 
@@ -3843,7 +3875,7 @@ impl<'w> R<'w> {
                             member = Some(child);
                         }
                         Kind::GenericArgs => {
-                            let spaces = member.map_or_else(Rc::default, |name| {
+                            let spaces = member.map_or_else(Arc::default, |name| {
                                 self.qualified_argument_namespaces(interface, name, kind)
                             });
                             self.arguments_in(child, &spaces);
