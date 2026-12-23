@@ -8194,20 +8194,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
-                                    self.find_primitive_method(kind, &shown, &name, last)
+                                    self.find_primitive_method(receiver, &shown, &name, last)
                                 } else {
                                     Method::Unknown
                                 }
                             }),
-                        kind @ (Kind::Int(_)
+                        Kind::Int(_)
                         | Kind::Nat
                         | Kind::LogicInt
                         | Kind::Bool
                         | Kind::Char
                         | Kind::Float(_)
-                        | Kind::Tuple(_)) => {
+                        | Kind::Tuple(_) => {
                             let shown = self.show(receiver);
-                            self.find_primitive_method(kind, &shown, &name, last)
+                            self.find_primitive_method(receiver, &shown, &name, last)
                         }
                         _ => Method::Unknown,
                     };
@@ -8267,12 +8267,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let receiver = self.mk(kind);
                         return self.call_trait_member(n, last, fid, &args, &[receiver]);
                     }
-                    return match self.find_primitive_method(kind, shown, &name, last) {
+                    let receiver = self.mk(kind);
+                    return match self.find_primitive_method(receiver, shown, &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
                         Method::Member(fid) => {
-                            let receiver = self.mk(kind);
                             self.call_member_of(n, last, fid, &args, receiver, None)
                         }
                         Method::Unknown => self.unchecked_args(&args),
@@ -10006,18 +10006,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Concrete integer members use the same declarations for both call forms.
     fn find_primitive_method(
         &mut self,
-        kind: Kind,
+        receiver: Ty,
         shown: &str,
         name: &str,
         at: Node<'r>,
     ) -> Method {
-        let methods = self
-            .cx
-            .sigs
+        let sigs = self.cx.sigs;
+        let mut methods = sigs
             .primitive_methods
-            .get(&kind.method_key())
-            .and_then(|m| m.get(name));
-        let Some(methods) = methods else {
+            .get(&self.kind(receiver).method_key())
+            .and_then(|m| m.get(name))
+            .map_or(&[][..], |found| found.as_slice());
+        // The key of a sequence has no element or length, so a name can have
+        // methods of `[u8]` and of `[u16]` here (`mod.method.clash`).
+        let applicable: Vec<_>;
+        if methods.len() > 1 {
+            applicable = methods
+                .iter()
+                .filter(|(fid, owner)| {
+                    owner
+                        .or(sigs.fns[fid.0 as usize].owner)
+                        .is_none_or(|owner| {
+                            let head = sigs.impls[owner.0 as usize].self_ty;
+                            crate::coherence::receiver_may_match(sigs, &self.tys, head, receiver)
+                        })
+                })
+                .copied()
+                .collect();
+            methods = &applicable;
+        }
+        if methods.is_empty() {
             // RFC 0003 conversions and universal place/static accessors are
             // outside this stage's concrete declaration coverage.
             if matches!(
@@ -10386,15 +10404,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.absorb(rty);
                 self.unchecked_args(&args)
             }
-            kind @ (Kind::Int(_)
+            Kind::Int(_)
             | Kind::Bool
             | Kind::Char
             | Kind::Float(_)
             | Kind::Tuple(_)
             | Kind::Array(..)
-            | Kind::Slice(_)) => {
+            | Kind::Slice(_) => {
                 let shown = self.show(rty);
-                let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
+                let (fid, owner) = match self.find_primitive_method(rty, &shown, &name, name_tok) {
                     Method::Fn(fid, owner) => (fid, owner),
                     Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
                         return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
