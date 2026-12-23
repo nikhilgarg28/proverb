@@ -235,6 +235,12 @@ Byte order is a fact about the target, as pointer width is
 checks on a little-endian target and fails on a big-endian one. Code that
 must mean the same on both stores `[u8; 4]` and uses `from_le_bytes`.
 
+This makes the order of a scalar's bytes in memory part of what a backend
+promises. Where the C compiler has no 128-bit integer, the C backend uses a
+struct of two `u64`, today with the high half first on every target. Its
+fields must follow the target's byte order before a `u128` has any of the
+three traits.
+
 ### Transmute (`transmute.value`)
 
 ```proverb
@@ -401,11 +407,12 @@ recommendations. The build, once they are decided, in order:
 1. Two corrections to today's layout rule, in Lean first and then in the
    backends and the proof rule: scalar alignments from the target, and
    `Option<Ptr<T>>` as a nullable pointer. Today a scalar is aligned to its
-   width, which C does not do for `u64` on i686 (4) or `u128` on armv7 and
-   s390x (8).
+   width, which C does not do for `u64` on i686 (4) or `u128` on s390x
+   (8). The nullable pointer is being built in PR 521.
 2. `repr`, tag values and `offset_of!`, in the same order, with the front
    end.
-3. The three traits, their derives and their logical members, with the
+3. The C backend's portable `u128` in the target's byte order, then the
+   three traits, their derives and their logical members, with the
    round-trip laws proved in Lean.
 4. `transmute_valid` in Core and the backends, `transmute` and
    `try_transmute` on top.
