@@ -1028,6 +1028,21 @@ impl<'t> Node<'t> {
         }
     }
 
+    /// Copy this entire subtree into a file where its text stands `by`
+    /// bytes further on.
+    pub(crate) fn append_moved(self, output: &mut Vec<Elem>, by: i64) {
+        let base = output.len() as u32;
+        output.extend((self.index..self.next()).map(|i| {
+            let e = self.tree.element(i);
+            Elem {
+                kind: e.kind,
+                start: (i64::from(e.start) + by) as u32,
+                end: (i64::from(e.end) + by) as u32,
+                next: e.next - self.index + base,
+            }
+        }));
+    }
+
     #[inline]
     pub fn kind(self) -> Kind {
         self.tree.read(self.index, |e| e.kind)

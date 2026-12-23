@@ -3,8 +3,10 @@
 use super::{Options, ResolverInputs, Timings, callbacks};
 use crate::pipeline::{Failure, Result};
 use crate::testing::ReportWrapper;
-use proverb_syntax::{Kind, Parsed, SourceText};
-use std::collections::HashSet;
+use proverb_syntax::{Kind, Node, Parsed, SourceText};
+use std::collections::{HashMap, HashSet};
+
+mod splice;
 
 pub(super) enum Expanded {
     /// No callback literal is left to expand. The inputs are not resolved.
@@ -20,6 +22,7 @@ pub(super) enum Expanded {
 #[derive(Default)]
 pub(super) struct ExpansionSession(Option<Expansion>);
 
+#[derive(Clone)]
 struct Expansion {
     from: ResolverInputs,
     from_wrappers: Vec<Vec<ReportWrapper>>,
@@ -29,14 +32,17 @@ struct Expansion {
 }
 
 /// What an edit is compared with, to tell that it leaves an expansion alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trace {
-    /// For each file that was rewritten, where each of its functions started
-    /// and where it starts now.
-    functions: Vec<Option<Vec<(u32, u32)>>>,
+    /// For each file that was rewritten, where each of its declarations
+    /// started and where it starts now, and last where its source ended.
+    /// The generated items follow.
+    places: Vec<Option<Vec<(u32, u32)>>>,
     /// The names of functions whose callers are rewritten with them, or
-    /// whose bodies are copied, and every import alias.
+    /// whose bodies are copied.
     names: HashSet<String>,
+    /// What each import alias can stand for, by the names in its path.
+    aliases: HashMap<String, HashSet<String>>,
 }
 
 impl Trace {
@@ -46,32 +52,46 @@ impl Trace {
         }
     }
 
-    /// An alias is another way to write any of the names.
-    fn name_aliases(&mut self, inputs: &ResolverInputs) {
-        let files = inputs.sources.iter().flat_map(|s| &s.files);
-        for ((_, text), parsed) in files.zip(&inputs.parsed) {
-            let renames = |n: &proverb_syntax::Node<'_>| {
-                n.kind() == Kind::UseTree && n.child(Kind::As).is_some()
-            };
-            for tree in parsed.tree.all().filter(renames) {
-                for name in tree.children().filter(|n| n.kind() == Kind::Ident) {
-                    self.name(name.text(text));
-                }
+    /// Whether a name can be one of the functions that expansion treats
+    /// together with their callers. An alias can stand for another alias.
+    fn shares(&self, name: &str) -> bool {
+        fn shares(trace: &Trace, name: &str, depth: usize) -> bool {
+            trace.names.contains(name)
+                || (trace.aliases.get(name)).is_some_and(|names| {
+                    depth == 0 || names.iter().any(|name| shares(trace, name, depth - 1))
+                })
+        }
+        shares(self, name, 8)
+    }
+
+    /// Record the import aliases of a file.
+    fn alias(&mut self, parsed: &Parsed, text: &SourceText) {
+        let uses = parsed.tree.root().children();
+        let uses = uses.filter(|n| n.kind() == Kind::UseItem);
+        let renames = |n: &Node<'_>| n.kind() == Kind::UseTree && n.child(Kind::As).is_some();
+        for tree in uses.flat_map(Node::subtree).filter(renames) {
+            let names = tree.children().filter(|n| n.kind() == Kind::Ident);
+            let mut names = names.map(|n| n.text(text).to_owned()).collect::<Vec<_>>();
+            if let Some(alias) = names.pop() {
+                self.aliases.entry(alias).or_default().extend(names);
             }
         }
     }
 
-    /// Record a file's functions before its first rewriting.
-    pub(super) fn begin(&mut self, slot: usize, tree: &proverb_syntax::Tree) {
-        if self.functions.len() <= slot {
-            self.functions.resize(slot + 1, None);
+    /// Record a file's declarations before its first rewriting.
+    pub(super) fn begin(&mut self, slot: usize, tree: &proverb_syntax::Tree, len: usize) {
+        if self.places.len() <= slot {
+            self.places.resize(slot + 1, None);
         }
-        self.functions[slot]
-            .get_or_insert_with(|| tree.function_starts().map(|at| (at, at)).collect());
+        self.places[slot].get_or_insert_with(|| {
+            let items = tree.root().children().flat_map(splice::declarations);
+            let starts = items.map(|n| n.span().start).chain([len as u32]);
+            starts.map(|at| (at, at)).collect()
+        });
     }
 
     pub(super) fn moved(&mut self, slot: usize, translate: &dyn Fn(u32) -> u32) {
-        for (_, at) in self.functions[slot].iter_mut().flatten() {
+        for (_, at) in self.places[slot].iter_mut().flatten() {
             *at = translate(*at);
         }
     }
@@ -81,114 +101,251 @@ impl Trace {
     /// its body is then read or changed by the expansion.
     fn ignores(&self, parsed: &Parsed, text: &SourceText, at: u32) -> Option<bool> {
         let (item, _) = parsed.tree.function_at(at)?;
+        self.ignores_item(item, text)
+    }
+
+    fn ignores_item(&self, item: Node<'_>, text: &SourceText) -> Option<bool> {
         let span = item.span();
         let source = text.slice(span.start as usize..span.end as usize)?;
-        // Generated names avoid those written anywhere in the file.
-        if source.contains("Proverb") {
+        if callbacks::crowds(source) {
             return Some(false);
         }
-        let mut nodes = (item.index()..item.end_index()).map(|i| parsed.tree.node(i));
-        Some(nodes.all(|n| match n.kind() {
+        Some(item.subtree().all(|n| match n.kind() {
             Kind::ClosureExpr | Kind::ClosureType => false,
             Kind::Ident => {
                 let name = n.span().start - span.start..n.span().end - span.start;
-                !(self.names).contains(&source[name.start as usize..name.end as usize])
+                !self.shares(&source[name.start as usize..name.end as usize])
             }
             _ => true,
         }))
     }
 }
 
+/// A file whose declarations changed.
+struct Edited<'a> {
+    slot: usize,
+    old: splice::File<'a>,
+    new: splice::File<'a>,
+    /// The old file expanded.
+    to: splice::File<'a>,
+    changes: splice::Changes<'a>,
+}
+
+/// One file of the next expansion.
+struct Update {
+    slot: usize,
+    parsed: Parsed,
+    text: SourceText,
+    wrappers: Vec<ReportWrapper>,
+    places: Option<Vec<(u32, u32)>>,
+}
+
+impl ResolverInputs {
+    fn texts(&self) -> impl Iterator<Item = &SourceText> {
+        let files = self.sources.iter().flat_map(|s| &s.files);
+        files.map(|(_, text)| text)
+    }
+}
+
 impl Expansion {
-    /// Follow edits that each stay inside the body of one function that the
-    /// expansion ignores, before and after the edit. Every signature is as
-    /// it was, so each other function expands as before.
-    fn advance(&mut self, inputs: &ResolverInputs, wrappers: &[Vec<ReportWrapper>]) -> Option<()> {
+    /// Follow edits to the inputs. A function that writes a callback comes
+    /// back as it is in the source, for another expansion of the result.
+    fn advance(&self, inputs: &ResolverInputs, wrappers: &[Vec<ReportWrapper>]) -> Option<Self> {
         if !self.from.same_packages(inputs) {
             return None;
         }
-        let mut old_files = self.from.sources.iter_mut().flat_map(|s| &mut s.files);
-        let mut new_files = inputs.sources.iter().flat_map(|s| &s.files);
-        let mut to_files = self.to.sources.iter_mut().flat_map(|s| &mut s.files);
-        for (i, new) in inputs.parsed.iter().enumerate() {
-            let old = &mut self.from.parsed[i];
-            let to = &mut self.to.parsed[i];
-            let (_, old_text) = old_files.next()?;
-            let (_, new_text) = new_files.next()?;
-            let (_, to_text) = to_files.next()?;
+        let mut updates = Vec::new();
+        let mut changed = Vec::new();
+        let texts = self.from.texts().zip(inputs.texts()).zip(self.to.texts());
+        for (slot, ((old_text, new_text), to_text)) in texts.enumerate() {
+            let (old, new) = (&self.from.parsed[slot], &inputs.parsed[slot]);
             if old_text == new_text && same_parse(old, new) {
                 continue;
             }
-            let edit = new_text.change_since(old_text)?;
-            let at = u32::try_from(edit.start).ok()?;
-            if !old.diags.is_empty()
-                || !new.diags.is_empty()
-                || !self.trace.ignores(old, old_text, at)?
-                || !self.trace.ignores(new, new_text, at)?
-            {
-                return None;
+            let file = |parsed, text| splice::File { parsed, text };
+            let to = file(&self.to.parsed[slot], to_text);
+            let (old, new) = (file(old, old_text), file(new, new_text));
+            if let Some(update) = self.edit(slot, old, new, to.text, wrappers) {
+                updates.push(update);
+                continue;
             }
-            // The declarations around the body are the same only if the tree
-            // says so: it is the old one, or its revision in one function.
-            let body = new.tree.body_since(&old.tree);
-            let token = new.tree.edit_since(&old.tree);
-            if body.is_none() && token.is_none() && !new.tree.shares_layout(&old.tree) {
-                return None;
-            }
-            let functions = self.trace.functions.get_mut(i).and_then(Option::as_mut);
-            let Some(functions) = functions else {
-                *to = new.clone();
-                *to_text = new_text.clone();
-                if let Some((to, new)) = self.to_wrappers.get_mut(i).zip(wrappers.get(i)) {
-                    to.clone_from(new);
-                }
-                (*old, *old_text) = (new.clone(), new_text.clone());
+            changed.push(Edited {
+                slot,
+                old,
+                new,
+                to,
+                changes: splice::Changes::between(&self.trace, old, new)?,
+            });
+        }
+        if !self.unread(inputs, &changed)? {
+            return None;
+        }
+        for file in &changed {
+            let (slot, new) = (file.slot, file.new);
+            let wrappers = wrappers.get(slot).map_or(&[][..], Vec::as_slice);
+            let places = self.trace.places.get(slot).and_then(Option::as_ref);
+            updates.push(match places {
+                Some(places) => splice::splice(file, places, wrappers)?,
+                None => Update {
+                    slot,
+                    parsed: new.parsed.clone(),
+                    text: new.text.clone(),
+                    wrappers: wrappers.to_vec(),
+                    places: None,
+                },
+            });
+        }
+        let mut next = self.clone();
+        for file in &changed {
+            next.trace.alias(file.new.parsed, file.new.text);
+        }
+        (next.from, next.from_wrappers) = (inputs.clone(), wrappers.to_vec());
+        next.to.organization.clone_from(&inputs.organization);
+        updates.sort_unstable_by_key(|u| u.slot);
+        let mut updates = updates.into_iter().peekable();
+        let ResolverInputs {
+            sources, parsed, ..
+        } = &mut next.to;
+        let texts = sources.iter_mut().flat_map(|s| &mut s.files);
+        for (slot, (_, text)) in texts.enumerate() {
+            let Some(update) = updates.next_if(|u| u.slot == slot) else {
                 continue;
             };
-            let next = functions.partition_point(|&(start, _)| start <= at);
-            let (start, now) = *functions.get(next.checked_sub(1)?)?;
-            let by = i64::from(now) - i64::from(start);
-            let grown = i64::try_from(new_text.len()).ok()? - i64::try_from(old_text.len()).ok()?;
-            let end = usize::try_from(i64::try_from(edit.end).ok()? + grown).ok()?;
-            let place = |at: usize| usize::try_from(i64::try_from(at).ok()? + by).ok();
-            let text = to_text.splice(
-                &to.tree,
-                place(edit.start)?..place(edit.end)?,
-                new_text.slice(edit.start..end)?,
-            )?;
-            if body.is_some() || token.is_some() {
-                let (tree, token) = match token {
-                    Some(token) => {
-                        let token = token.moved(by)?;
-                        (to.tree.project_edit(token)?, token)
+            (parsed[slot], *text) = (update.parsed, update.text);
+            if let Some(wrappers) = next.to_wrappers.get_mut(slot) {
+                *wrappers = update.wrappers;
+            }
+            if let Some(places) = next.trace.places.get_mut(slot) {
+                *places = update.places;
+            }
+        }
+        Some(next)
+    }
+
+    /// Whether no function that expansion reads names anything that changed.
+    fn unread(&self, inputs: &ResolverInputs, changed: &[Edited<'_>]) -> Option<bool> {
+        let names: HashSet<&str> = (changed.iter())
+            .flat_map(|file| file.changes.names.iter().copied())
+            .collect();
+        let part = |c: char| c.is_alphanumeric() || c == '_';
+        for (slot, source) in inputs.texts().enumerate() {
+            let text: &str = source;
+            let tree = &inputs.parsed[slot].tree;
+            let written = changed.iter().find(|file| file.slot == slot);
+            for name in &names {
+                for (at, _) in text.match_indices(name) {
+                    let (before, after) = (&text[..at], &text[at + name.len()..]);
+                    if before.ends_with(part) || after.starts_with(part) {
+                        continue;
                     }
-                    None => {
-                        let token = body?.bytes().moved(by)?;
-                        (new.tree.project_body_by(&old.tree, &to.tree, by)?, token)
+                    let at = at as u32;
+                    let around = |n: &Node<'_>| n.span().start <= at && at < n.span().end;
+                    let item = match tree.function_at(at) {
+                        Some((item, _)) => item,
+                        // A comment, or a declaration of another target,
+                        // is not in the tree.
+                        None => match tree.root().children().find(around) {
+                            Some(item) => item,
+                            None => continue,
+                        },
+                    };
+                    let start = item.span().start;
+                    if !written.is_some_and(|file| file.changes.written.contains(&start))
+                        && !self.trace.ignores_item(item, source)?
+                    {
+                        return Some(false);
                     }
-                };
-                let body = tree.body_since(&to.tree);
-                for wrapper in self.to_wrappers.get_mut(i).into_iter().flatten() {
-                    wrapper.project(token, body);
-                }
-                if let Some(ordinals) = &mut to.ordinals {
-                    for (start, _) in std::sync::Arc::make_mut(ordinals) {
-                        *start = token.span(proverb_syntax::Span::new(*start, *start)).start;
-                    }
-                }
-                to.tree = tree;
-                for (from, to) in &mut functions[next..] {
-                    *from = u32::try_from(i64::from(*from) + grown).ok()?;
-                    *to = u32::try_from(i64::from(*to) + grown).ok()?;
                 }
             }
-            *to_text = text;
-            (*old, *old_text) = (new.clone(), new_text.clone());
         }
-        self.to.organization.clone_from(&inputs.organization);
-        self.from.organization.clone_from(&inputs.organization);
-        self.from_wrappers = wrappers.to_vec();
-        Some(())
+        Some(true)
+    }
+
+    /// Follow an edit that stays inside the body of one function that the
+    /// expansion ignores, before and after the edit. Every signature is as
+    /// it was, so each other function expands as before.
+    fn edit(
+        &self,
+        slot: usize,
+        old: splice::File<'_>,
+        new: splice::File<'_>,
+        to_text: &SourceText,
+        wrappers: &[Vec<ReportWrapper>],
+    ) -> Option<Update> {
+        let (old, old_text) = (old.parsed, old.text);
+        let (new, new_text) = (new.parsed, new.text);
+        let edit = new_text.change_since(old_text)?;
+        let at = u32::try_from(edit.start).ok()?;
+        if !old.diags.is_empty()
+            || !new.diags.is_empty()
+            || !self.trace.ignores(old, old_text, at)?
+            || !self.trace.ignores(new, new_text, at)?
+        {
+            return None;
+        }
+        // The declarations around the body are the same only if the tree
+        // says so: it is the old one, or its revision in one function.
+        let body = new.tree.body_since(&old.tree);
+        let token = new.tree.edit_since(&old.tree);
+        if body.is_none() && token.is_none() && !new.tree.shares_layout(&old.tree) {
+            return None;
+        }
+        let Some(places) = self.trace.places.get(slot).and_then(Option::as_ref) else {
+            return Some(Update {
+                slot,
+                parsed: new.clone(),
+                text: new_text.clone(),
+                wrappers: wrappers.get(slot).cloned().unwrap_or_default(),
+                places: None,
+            });
+        };
+        let mut to = self.to.parsed[slot].clone();
+        let mut wrappers = self.to_wrappers.get(slot).cloned().unwrap_or_default();
+        let mut places = places.clone();
+        let next = places.partition_point(|&(start, _)| start <= at);
+        let (start, now) = places[next.checked_sub(1)?];
+        let by = i64::from(now) - i64::from(start);
+        let grown = i64::try_from(new_text.len()).ok()? - i64::try_from(old_text.len()).ok()?;
+        let end = usize::try_from(i64::try_from(edit.end).ok()? + grown).ok()?;
+        let place = |at: usize| usize::try_from(i64::try_from(at).ok()? + by).ok();
+        let text = to_text.splice(
+            &to.tree,
+            place(edit.start)?..place(edit.end)?,
+            new_text.slice(edit.start..end)?,
+        )?;
+        if body.is_some() || token.is_some() {
+            let (tree, token) = match token {
+                Some(token) => {
+                    let token = token.moved(by)?;
+                    (to.tree.project_edit(token)?, token)
+                }
+                None => {
+                    let token = body?.bytes().moved(by)?;
+                    (new.tree.project_body_by(&old.tree, &to.tree, by)?, token)
+                }
+            };
+            let body = tree.body_since(&to.tree);
+            for wrapper in &mut wrappers {
+                wrapper.project(token, body);
+            }
+            if let Some(ordinals) = &mut to.ordinals {
+                for (start, _) in std::sync::Arc::make_mut(ordinals) {
+                    *start = token.span(proverb_syntax::Span::new(*start, *start)).start;
+                }
+            }
+            to.tree = tree;
+            for (from, to) in &mut places[next..] {
+                *from = u32::try_from(i64::from(*from) + grown).ok()?;
+                *to = u32::try_from(i64::from(*to) + grown).ok()?;
+            }
+        }
+        Some(Update {
+            slot,
+            parsed: to,
+            text,
+            wrappers,
+            places: Some(places),
+        })
     }
 }
 
@@ -250,16 +407,35 @@ impl ExpansionSession {
             self.0 = None;
             return Ok(Expanded::Ready(inputs));
         }
-        let last = self.0.take().and_then(|mut last| {
-            let same = last.from_wrappers == *wrappers && last.from.same(&inputs);
-            (same || last.advance(&inputs, wrappers).is_some()).then_some(last)
+        let last = self.0.as_ref().and_then(|last| {
+            if last.from_wrappers == *wrappers && last.from.same(&inputs) {
+                return Some(last.clone());
+            }
+            last.advance(&inputs, wrappers)
         });
-        timings.reuse(
-            "callback-expansion",
-            usize::from(last.is_some()),
-            usize::from(last.is_none()),
-        );
-        if let Some(last) = last {
+        if let Some(mut last) = last {
+            // Only the functions that changed have callbacks left. The rest
+            // is as a whole expansion of the new inputs would leave it.
+            let whole = !requires_expansion(&last.to.parsed);
+            timings.reuse("callback-expansion", 1, usize::from(!whole));
+            if !whole {
+                let expanded = expand_callbacks(
+                    options,
+                    Some(prefix),
+                    last.to,
+                    &mut last.to_wrappers,
+                    &mut last.trace,
+                )?;
+                match expanded {
+                    Expanded::Ready(to) if !requires_expansion(&to.parsed) => last.to = to,
+                    // The callback is not valid yet. A later edit of it
+                    // follows the last expansion that was complete.
+                    expanded => {
+                        *wrappers = last.to_wrappers;
+                        return Ok(expanded);
+                    }
+                }
+            }
             // Debug builds repeat every expansion that they reuse.
             if options.verify_incremental || cfg!(debug_assertions) {
                 last.verify(options, prefix, inputs, wrappers.clone())?;
@@ -269,13 +445,16 @@ impl ExpansionSession {
             self.0 = Some(last);
             return Ok(Expanded::Ready(inputs));
         }
+        timings.reuse("callback-expansion", 0, 1);
         let (from, from_wrappers) = (inputs.clone(), wrappers.clone());
         let mut trace = Trace::default();
         let expanded = expand_callbacks(options, Some(prefix), inputs, wrappers, &mut trace)?;
         if let Expanded::Ready(to) = &expanded
             && !requires_expansion(&to.parsed)
         {
-            trace.name_aliases(&from);
+            for (parsed, text) in from.parsed.iter().zip(from.texts()) {
+                trace.alias(parsed, text);
+            }
             self.0 = Some(Expansion {
                 from,
                 from_wrappers,
@@ -305,16 +484,47 @@ impl Expansion {
         if requires_expansion(&fresh.parsed) {
             return Ok(());
         }
-        let files = |inputs: &ResolverInputs| {
-            let files = inputs.sources.iter().flat_map(|s| s.files.clone());
-            files.collect::<Vec<_>>()
-        };
         let same = wrappers == self.to_wrappers
-            && files(&fresh) == files(&self.to)
-            && (fresh.parsed.iter().zip(&self.to.parsed)).all(|(a, b)| same_parse(a, b));
+            && (fresh.texts().zip(self.to.texts()).enumerate()).all(|(slot, texts)| {
+                let parsed = (&fresh.parsed[slot], &self.to.parsed[slot]);
+                let source = |trace: &Trace| {
+                    let places = trace.places.get(slot).and_then(Option::as_ref);
+                    places.map(|places| places.last().map_or(0, |&(_, end)| end))
+                };
+                match (source(trace), source(&self.trace)) {
+                    (None, _) => texts.0 == texts.1 && same_parse(parsed.0, parsed.1),
+                    (Some(a), Some(b)) => {
+                        a == b
+                            && parsed.0.ordinals == parsed.1.ordinals
+                            && outline(parsed.0, texts.0, a) == outline(parsed.1, texts.1, b)
+                    }
+                    (Some(_), None) => false,
+                }
+            });
         same.then_some(())
             .ok_or_else(|| Failure::mismatch("callback expansion"))
     }
+}
+
+/// The text and the declarations of an expanded file up to `end`, and then
+/// its generated items in the order of their texts. An expansion that
+/// follows an edit adds these in another order.
+fn outline<'a>(parsed: &Parsed, text: &'a SourceText, end: u32) -> impl PartialEq + 'a {
+    let declaration = |item: Node<'_>| {
+        let span = item.span();
+        let nodes = item.subtree().map(|n| {
+            let (at, len) = (n.span().start - span.start, n.subtree().size_hint().0);
+            (n.kind() as u16, at, n.span().end - span.start, len)
+        });
+        let text = &text[span.start as usize..span.end as usize];
+        (text, nodes.collect::<Vec<_>>())
+    };
+    let items = parsed.tree.root().children();
+    let (source, generated): (Vec<_>, Vec<_>) = items.partition(|n| n.span().start < end);
+    let source = source.into_iter().map(declaration).collect::<Vec<_>>();
+    let mut generated = generated.into_iter().map(declaration).collect::<Vec<_>>();
+    generated.sort_unstable();
+    (&text[0..end as usize], source, generated)
 }
 
 fn requires_expansion(parsed: &[proverb_syntax::Parsed]) -> bool {
@@ -360,7 +570,7 @@ pub(super) fn expand_callbacks(
             options.target,
             &|sigs| callbacks::readers(&provisional, sigs, start),
         );
-        let names = callbacks::Names::new(&checked.sigs, start);
+        let names = callbacks::Names::new(&provisional, &checked.sigs, start);
         let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, &names, start);
         if provisional.errors() != 0 {
             return Ok(Expanded::Rejected(Box::new(provisional)));

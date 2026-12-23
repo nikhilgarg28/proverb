@@ -1,7 +1,8 @@
 //! Token quotation for built-in macros. Input subtrees and interpolated
 //! identifiers keep their token boundaries. Only literal template fragments
 //! pass through the lexer. The parser consumes the resulting tokens directly.
-use crate::{Kind, Node, Tree, lex, parser::P};
+use crate::{Kind, Node, SourceText, Tree, lex, parser::P, tree::Elem};
+use std::ops::Range;
 
 /// A stream owns one slab of token spellings. Offsets refer to that slab,
 /// just like the lexer's tokens. Splicing copies ranges, never individual
@@ -302,6 +303,80 @@ pub fn expand_expressions(
     parsed.comments.clear();
     *text = source;
     true
+}
+
+/// A file put together from whole declarations of other revisions of it.
+/// Nothing is parsed again: a generated declaration can hold tokens that no
+/// source spells.
+pub struct Assembly {
+    elems: Vec<Elem>,
+    text: String,
+    /// The file and the nodes inside it that are still being filled.
+    open: Vec<usize>,
+}
+
+impl Assembly {
+    /// Begin a file like the one that `root` is.
+    pub fn new(root: Node<'_>) -> Self {
+        let mut result = Self {
+            elems: Vec::with_capacity(root.subtree().size_hint().0),
+            text: String::with_capacity(root.span().end as usize),
+            open: Vec::new(),
+        };
+        result.open(root);
+        result
+    }
+
+    /// The index and the position of what is added next.
+    pub fn end(&self) -> (u32, u32) {
+        (self.elems.len() as u32, self.text.len() as u32)
+    }
+
+    /// Add part of a file with the nodes in it, which have the same parent.
+    pub fn copy<'a>(
+        &mut self,
+        text: &SourceText,
+        bytes: Range<u32>,
+        nodes: impl IntoIterator<Item = Node<'a>>,
+    ) {
+        let by = self.text.len() as i64 - i64::from(bytes.start);
+        for node in nodes {
+            debug_assert!(bytes.start <= node.span().start && node.span().end <= bytes.end);
+            node.append_moved(&mut self.elems, by);
+        }
+        text.visit(bytes.start as usize..bytes.end as usize, |part| {
+            self.text.push_str(part);
+        });
+    }
+
+    /// Add text that belongs to no node.
+    pub fn space(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+
+    /// Begin a node like this one. What is added next goes inside it.
+    pub fn open(&mut self, node: Node<'_>) {
+        self.open.push(self.elems.len());
+        self.elems.push(Elem {
+            kind: node.kind(),
+            start: self.text.len() as u32,
+            end: 0,
+            next: 0,
+        });
+    }
+
+    /// End the node that was begun last where the text now ends.
+    pub fn close(&mut self) {
+        let next = self.elems.len() as u32;
+        let node = &mut self.elems[self.open.pop().expect("a node is open")];
+        (node.end, node.next) = (self.text.len() as u32, next);
+    }
+
+    pub fn finish(mut self) -> (Tree, String) {
+        self.close();
+        assert!(self.open.is_empty(), "every node inside the file is closed");
+        (Tree::new(self.elems), self.text)
+    }
 }
 
 /// Lower a closure parameter to a callable interface shared by declarations,

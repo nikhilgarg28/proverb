@@ -730,30 +730,81 @@ pub(super) struct Round<'a> {
     pub(super) names: &'a Names,
 }
 
+/// What every generated name begins with. The other names that expansion
+/// writes are parameters and bindings of its own functions.
+const GENERATED: [&str; 5] = [
+    "ProverbBorrow",
+    "ProverbCallback",
+    "ProverbFn",
+    "ProverbLocal",
+    "ProverbPointer",
+];
+
+/// Whether a source writes something that a generated name has to avoid.
+/// Such a name depends on everything in its file.
+pub(super) fn crowds(text: &str) -> bool {
+    let bindings = ["ProverbIndex", "proverb_outer_self", "_ignored"];
+    (GENERATED.iter().chain(&bindings)).any(|name| text.contains(name))
+}
+
+/// The generated names in a piece of expanded text, in order.
+pub(super) fn generated(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("Proverb").filter_map(|(at, _)| {
+        let name = &text[at..];
+        GENERATED.iter().find(|kind| name.starts_with(**kind))?;
+        let end = name.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        Some(&name[..end.unwrap_or(name.len())])
+    })
+}
+
 /// Names for generated items, `kind` with the function that writes the
-/// callback and the callback's place in it. An edit of one function leaves
-/// the names of every other function's items as they were.
+/// callback and the callback's place in it. An edit of one declaration
+/// leaves the names that belong to every other one as they were.
 pub(super) struct Names {
-    /// Which of its file's functions of the same name each function is.
-    ordinals: HashMap<(FileId, u32), u32>,
+    /// What tells each function of a file with callbacks from the others of
+    /// its name: what it is a member of, and its place among equals.
+    owners: HashMap<(FileId, u32), String>,
 }
 
 impl Names {
-    pub(super) fn new(sigs: &Sigs, first: usize) -> Self {
+    pub(super) fn new(resolved: &Resolved, sigs: &Sigs, first: usize) -> Self {
+        let file = |id: FileId| resolved.world.file(id);
         let mut functions = (sigs.fns.beside_image())
-            .filter(|(_, f)| f.file.0 as usize >= first)
-            .map(|(_, f)| (f.file.0, f.node, f.name.as_str()))
+            .filter(|(_, f)| f.file.0 as usize >= first && file(f.file).parsed.tree.has_callbacks())
+            .map(|(_, f)| (f.file.0, f.node, f))
             .collect::<Vec<_>>();
-        functions.sort_unstable();
-        let mut seen: HashMap<(u32, &str), u32> = HashMap::new();
-        let ordinals = (functions.into_iter())
-            .map(|(file, node, name)| {
-                let next = seen.entry((file, name)).or_default();
+        functions.sort_unstable_by_key(|&(file, node, _)| (file, node));
+        let mut heads: HashMap<(FileId, u32), String> = HashMap::new();
+        let mut seen: HashMap<(u32, String, &str), u32> = HashMap::new();
+        let owners = (functions.into_iter())
+            .map(|(id, node, f)| {
+                let owner = match (f.owner, f.trait_owner) {
+                    (Some(id), _) => {
+                        let owner = &sigs.impls[id.0 as usize];
+                        Some((owner.file, owner.node))
+                    }
+                    (None, Some(id)) => {
+                        let owner = resolved.world.item(id);
+                        Some((owner.file, owner.node))
+                    }
+                    (None, None) => None,
+                };
+                let head = owner.map(|(id, node)| {
+                    let head = heads.entry((id, node)).or_insert_with(|| {
+                        let file = file(id);
+                        let node = file.parsed.tree.node(node);
+                        let head = proverb_syntax::identity::head(node, &file.text);
+                        blake3::hash(head.as_bytes()).to_hex()[..8].to_owned()
+                    });
+                    head.clone()
+                });
+                let head = head.unwrap_or_default();
+                let next = seen.entry((id, head.clone(), &f.name)).or_default();
                 *next += 1;
-                ((FileId(file), node), *next - 1)
+                ((f.file, node), format!("{head}_{}", *next - 1))
             })
             .collect();
-        Self { ordinals }
+        Self { owners }
     }
 
     /// The name for what stands at the node `at` of the function's file,
@@ -767,8 +818,9 @@ impl Names {
     }
 
     fn site(&self, f: &FnSig, at: u32) -> String {
-        let ordinal = self.ordinals.get(&(f.file, f.node)).copied().unwrap_or(0);
-        format!("{ordinal}_{}_{}", at - f.node, f.name)
+        let owner = self.owners.get(&(f.file, f.node));
+        let owner = owner.map_or("_0", String::as_str);
+        format!("{owner}_{}_{}", at - f.node, f.name)
     }
 }
 
@@ -956,7 +1008,7 @@ pub(super) fn lower(
         if changes.is_empty() {
             continue;
         }
-        trace.begin(slot, &p.tree);
+        trace.begin(slot, &p.tree, text.len());
         changed |= text.edit_string(|text| {
             expand_expressions(p, text, changes, |indices, translate| {
                 trace.moved(slot, translate);

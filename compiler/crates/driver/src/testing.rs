@@ -55,6 +55,23 @@ impl ReportWrapper {
         self.span = Span::new(translate(self.span.start), translate(self.span.end));
     }
 
+    /// The node of the test, and a position in its generated caller.
+    pub(crate) fn sites(&self) -> (u32, u32) {
+        (self.declaration, self.report_start)
+    }
+
+    /// The same bridge where the test is another node and the generated
+    /// caller stands `by` bytes further on.
+    pub(crate) fn placed(&self, declaration: u32, by: i64) -> Self {
+        let moved = |at: u32| (i64::from(at) + by) as u32;
+        Self {
+            declaration,
+            report_start: moved(self.report_start),
+            span: Span::new(moved(self.span.start), moved(self.span.end)),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn address(&mut self, tree: &proverb_syntax::Tree) {
         self.declaration = tree.address(self.declaration);
     }

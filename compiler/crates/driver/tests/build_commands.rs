@@ -8195,15 +8195,17 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
     let args = ["test", "--session", "--verify-incremental", "--timings"];
     let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
     target("first", "x.wrapping_add(k)", 41);
-    let (kept, new) = ((1, 0), (0, 1));
+    let (kept, new, edited) = ((1, 0), (0, 1), (1, 1));
+    let mut last = "";
     for (body, result, success, expansions) in [
         ("x.wrapping_add(k)", 41, true, [new, new]),
         ("x.wrapping_add(k)", 41, true, [kept, kept]),
-        ("x.wrapping_mul(k)", 40, true, [kept, new]),
-        ("x.missing(k)", 40, false, [kept, new]),
-        ("x.wrapping_mul(k)", 40, true, [kept, new]),
+        ("x.wrapping_mul(k)", 40, true, [kept, edited]),
+        ("x.missing(k)", 40, false, [kept, edited]),
+        // back to the last expansion that was complete
         ("x.wrapping_mul(k)", 40, true, [kept, kept]),
-        ("x.wrapping_mul(k)", 41, false, [kept, new]),
+        ("x.wrapping_mul(k)", 40, true, [kept, kept]),
+        ("x.wrapping_mul(k)", 41, false, [kept, edited]),
     ] {
         target("second", body, result);
         let (events, done) = request();
@@ -8214,7 +8216,8 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
             expansions,
             "{body}"
         );
-        if expansions == [kept, kept] {
+        // The same source as in the request before.
+        if std::mem::replace(&mut last, body) == body {
             let resolved = revision_counts(stages, "resolved-environment");
             assert!(resolved.iter().all(|&count| count == kept), "{resolved:?}");
         }
@@ -8249,7 +8252,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     };
     let args = ["test", "--session", "--timings"];
     let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
-    let (kept, new) = ((1, 0), (0, 1));
+    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let same = "n.wrapping_add(6u32)";
     w.write("src/lib.prvb", file("mod inner;", same));
     w.write("src/inner.prvb", file("", same));
@@ -8276,9 +8279,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             ("n.missing(6u32)", false, kept),
             ("let m = 7u32; m", true, kept),
             // a callback, then a call that takes one, then neither
-            ("let g = [n] |x| x.wrapping_add(n); g(6u32)", true, new),
-            ("let g = [n] |x| x.wrapping_add(n); g(5u32)", false, new),
-            ("n.wrapping_add(6u32)", true, new),
+            ("let g = [n] |x| x.wrapping_add(n); g(6u32)", true, own),
+            ("let g = [n] |x| x.wrapping_add(n); g(5u32)", false, own),
+            ("n.wrapping_add(6u32)", true, kept),
             (
                 "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
                 true,
@@ -8293,15 +8296,196 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             let stages = done["stages"].as_array().unwrap();
             assert_eq!(done["success"], success, "{name}: {body}: {events:?}");
             let counts = revision_counts(stages, "callback-expansion");
-            // An invalid library stops the request before the test target,
-            // which is then two edits behind.
+            // An invalid library stops the request before the test target.
             let expected = match body {
                 "n.missing(6u32)" => vec![kept],
-                "let m = 7u32; m" => vec![kept, new],
                 _ => vec![expansions; 2],
             };
             assert_eq!(counts, expected, "{name}: {body}");
         }
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
+/// Declarations come, go and move around functions with callbacks. Only a
+/// function that changed is expanded again, and only if it has a callback.
+/// A debug build repeats each expansion that was kept and compares it.
+#[test]
+fn chapter13_live_callbacks_follow_edits_of_declarations() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
+    // Pieces of one file. An edit replaces some of them for one request.
+    let pieces = [
+        ("head", ""),
+        (
+            "nested",
+            "fn nested(n: u32) -> u32 {
+                 let f = [n] |x| { let g = [x] |y| y.wrapping_add(x); g(n).wrapping_add(1u32) };
+                 f(1u32)
+             }",
+        ),
+        ("apply", "fn apply(f: |u32| -> u32) -> u32 { f(2u32) }"),
+        ("struct", "struct Held { n: u32 }"),
+        (
+            "inherent",
+            "impl Held {
+                 fn first(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_mul(n); f(2u32) }
+                 fn second(&self) -> u32 { self.n }
+             }",
+        ),
+        ("trait", "trait Shown { fn shown(&self) -> u32; }"),
+        (
+            "interface",
+            "impl Shown for Held {
+                 fn shown(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_add(n); f(4u32) }
+             }",
+        ),
+        ("plain", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
+        ("user", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
+        (
+            "test",
+            "#[test] fn total() -> Result<(), u32> {
+                 let held = Held { n: 3u32 };
+                 let k = nested(1u32).wrapping_add(user(5u32)).wrapping_add(plain(1u32));
+                 let f = [k] |x| x.wrapping_add(k);
+                 Err(f(held.first().wrapping_add(held.second()).wrapping_add(held.shown())))
+             }",
+        ),
+        ("tail", ""),
+    ];
+    let file = |edits: &[(&str, &str)]| {
+        let mut out = String::new();
+        for (name, text) in pieces {
+            let edit = edits.iter().find(|(edited, _)| *edited == name);
+            out.push_str(edit.map_or(text, |(_, text)| text));
+            out.push('\n');
+        }
+        out
+    };
+    let base = 3 + 10 + 2 + 6 + 3 + 7;
+    let args = ["test", "--session", "--timings", "total"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    // of the library, and of its tests
+    let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
+    w.write("src/lib.prvb", file(&[]));
+    request();
+    let plain_twice = "fn plain(n: u32, m: u32) -> u32 { n.wrapping_add(m) }";
+    type Step<'a> = (&'a [(&'a str, &'a str)], u32, [(u64, u64); 2]);
+    let steps: &[Step<'_>] = &[
+        (&[("tail", "// only a comment")], base, kept),
+        (&[("head", "// a comment that moves every line\n\n")], base, kept),
+        // functions without a callback, before and after the others
+        (&[("head", "fn early() -> u32 { 1u32 }")], base, kept),
+        (
+            &[
+                ("head", "fn early() -> u32 { 1u32 }"),
+                ("tail", "fn late() -> u32 { early() }"),
+            ],
+            base,
+            kept,
+        ),
+        (&[], base, kept),
+        // one with a callback comes, changes and goes again
+        (
+            &[("tail", "fn late(n: u32) -> u32 { let f = [n] |x| x.wrapping_add(n); f(1u32) }")],
+            base,
+            own,
+        ),
+        (
+            &[("tail", "fn late(n: u32) -> u32 { let f = [n] |x| x.wrapping_mul(n); f(1u32) }")],
+            base,
+            own,
+        ),
+        (&[], base, kept),
+        // callbacks of a free function and of both kinds of method
+        (
+            &[("nested", "fn nested(n: u32) -> u32 { let f = [n] |x| x.wrapping_add(n); f(1u32) }")],
+            base - 1,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[(
+                "inherent",
+                "impl Held {
+                     fn zeroth(&self) -> u32 { 0u32 }
+                     fn first(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_mul(n); f(3u32) }
+                     fn second(&self) -> u32 { self.n.wrapping_add(self.zeroth()) }
+                 }",
+            )],
+            base + 3,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[(
+                "interface",
+                "impl Shown for Held {
+                     fn shown(&self) -> u32 { let n = self.n; let f = [n] |x| x.wrapping_add(n); f(5u32) }
+                 }",
+            )],
+            base + 1,
+            own,
+        ),
+        (&[], base, own),
+        // a signature, with the caller that has to follow it
+        (
+            &[
+                ("plain", plain_twice),
+                (
+                    "test",
+                    "#[test] fn total() -> Result<(), u32> { Err(plain(1u32, 1u32)) }",
+                ),
+            ],
+            2,
+            kept,
+        ),
+        (&[], base, [(1, 0), (1, 1)]),
+        // other declarations that nothing with a callback names
+        (
+            &[(
+                "tail",
+                "use std::option::Option as Maybe; struct Late { n: Maybe<u32> } const LATE: u32 = 1u32;",
+            )],
+            base,
+            kept,
+        ),
+        (&[], base, kept),
+        // another name of the function that callers are expanded with
+        (&[("tail", "use self::apply as given;")], base, new),
+        (&[], base, new),
+        // another test, in front of the one that writes a callback
+        (&[("head", "#[test] fn totally() {}")], base, kept),
+        (&[], base, kept),
+        // Functions change places.
+        (
+            &[
+                ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
+                ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
+            ],
+            base,
+            kept,
+        ),
+        (&[], base, kept),
+        // what every caller is expanded with, and a type
+        (
+            &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
+            base + 5,
+            new,
+        ),
+        (&[], base, new),
+        (&[("struct", "#[derive(Copy)] struct Held { n: u32 }")], base, new),
+    ];
+    for (edits, code, expansions) in steps {
+        w.write("src/lib.prvb", file(edits));
+        let (events, done) = request();
+        let total = |e: &&Value| e["event"] == "finished" && e["code"] == *code;
+        assert!(events.iter().any(|e| total(&e)), "{edits:?}: {events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        let counts = revision_counts(stages, "callback-expansion");
+        assert_eq!(counts, *expansions, "{edits:?}");
     }
     drop(request);
     child.wait().unwrap();
