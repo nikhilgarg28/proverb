@@ -1,0 +1,44 @@
+//~ question: Where is the error when an inner block's place is refilled from the outer block's?
+//~ spec: ops.using.deed
+//~ rfc: 0109
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _seal: () }
+
+impl<k: Nat> Fungible for Pass<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+pub struct Gate { n: u32 }
+
+impl Scope for Gate {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = Pass<3>;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) gives(Pass<3>, @(x === self.n)) {
+        let p: Pass<3> = Pass { _seal: () };
+        (3, self.n) # (p, _)
+    }
+    fn exit<k: Nat>(&self) needs(p: Pass<3>) { let Pass { _seal } = p; }
+}
+
+fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go }
+fn relay(go: bool) -> bool needs(p: Pass<3>) gives(Pass<3>) { go # (p) }
+
+fn bad(a: &Gate, b: &Gate) -> u32 {
+    using a as x {
+        using b as y {
+            let ended = end<3>(true);
+            let went = relay(true);
+            y
+        }
+    } //~ error[P0316]: the outer block's permission went to the inner block
+}
+
+fn main() {}
