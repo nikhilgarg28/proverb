@@ -1,6 +1,6 @@
 //~ question: Does `linear` stop at a goal that takes 64 facts about 65 atoms?
 //~ spec: logic.hole.linear.facts
-//~ rfc: 0047
+//~ rfc: 0122
 
 logic fn chain(
     x0: Nat, x1: Nat, x2: Nat, x3: Nat, x4: Nat, x5: Nat, x6: Nat, x7: Nat,

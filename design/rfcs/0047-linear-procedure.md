@@ -35,8 +35,7 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
 - **Terms.** Numerals, atoms, `+`, `-` and numeral products. Everything
   else is an atom, compared as written once numerals are evaluated.
 - **Facts.** The closure from the goal's atoms over the comparisons in
-  scope, plus `0 <= x` for `Nat` atoms. At most 64 facts and 64 atoms
-  (amended 2026-12-24; 32 of each as accepted).
+  scope, plus `0 <= x` for `Nat` atoms. At most 32 facts and 32 atoms.
 - **Splits.** On `!(a === b)` and on `Nat` `a - b`. At most 3 splits.
 - **Method.** Omega's equality step (gcd check, then substitution through a unit coefficient), then Fourier–Motzkin with gcd tightening; no dark or grey shadows, as Lean's `omega` also does without them. At most 256 rows. Complete
   over the rationals with tightening. Refutations that need the omega
@@ -66,7 +65,6 @@ See `logic.hole.linear` and its sub-rules in `spec/05-logic.md`. In short:
 | `logic.hole.linear.never` | `litmus/logic-hole/linear-no-unfold.reject.prvb`, `litmus/logic-hole/linear-implies-fact.reject.prvb` |
 | `logic.hole.fact` | `litmus/logic-hole/or-fact-cases.accept.prvb`, `litmus/logic-hole/constructor-facts.accept.prvb` |
 | `logic.hole.linear.fail` | `litmus/logic-hole/linear-nonlinear.reject.prvb` |
-| the limit of 64 atoms (`logic.hole.linear.facts`) | `litmus/logic-hole/linear-64-atoms.accept.prvb`, `litmus/logic-hole/linear-65-atoms.reject.prvb` |
 
 ## Interactions
 

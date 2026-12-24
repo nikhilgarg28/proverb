@@ -5,5 +5,5 @@
 - **Rules or area:** `logic.hole.linear.facts`
 - **Source:** project thread "Fix gaps in proving index bounds" (2026-12-24 12:02Z), chosen over keeping 32 and over counting only the atoms left once equations are solved
 - **Serves:** —
-- **Recorded in:** spec, RFC 0047
+- **Recorded in:** spec, RFC 0122
 - **Audit:** C8
