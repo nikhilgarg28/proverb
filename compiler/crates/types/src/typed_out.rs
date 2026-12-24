@@ -2529,36 +2529,17 @@ impl<'a> Emit<'a> {
         })
     }
 
-<<<<<<< HEAD
-    /// What meets each of `bounds`, the bounds of a declaration of `logic`
-    /// alone or not: in the order that its typed tree has them, those of
-    /// each type parameter together.
-    fn impl_refs(
-        &mut self,
-        at: Node<'_>,
-        found: &[CallImpl],
-        bounds: &[crate::items::TraitApplication],
-        logic: bool,
-    ) -> R<Vec<t::ImplRef>> {
-        let mut order: Vec<usize> = (0..found.len()).collect();
-        if found.len() == bounds.len() {
-            order.sort_by_key(|&k| {
-                owner_param(self.sigs, &self.view, bounds[k].receiver, logic).unwrap_or(usize::MAX)
-            });
-        }
-        order
-            .into_iter()
-            .map(|k| self.impl_ref(at, &found[k]))
-=======
     /// What meets each of a declaration's `bounds`, given in their order,
-    /// as its typed tree lists them: by type parameter, the `projected`
-    /// types a function's bounds are on after those it declares, and each
-    /// parameter's in the order written (`Self::type_params`). A `where`
-    /// clause can bound an earlier parameter after a later one.
+    /// as its typed tree lists them: by type parameter ([`owner_param`], of a
+    /// declaration of `logic` alone or not), the `projected` types a
+    /// function's bounds are on after those it declares, and each parameter's
+    /// in the order written (`Self::type_params`). A `where` clause can bound
+    /// an earlier parameter after a later one.
     fn impl_refs<'c>(
         &mut self,
         at: Node<'_>,
         bounds: &[crate::items::TraitApplication],
+        logic: bool,
         projected: &[Ty],
         met: impl ExactSizeIterator<Item = &'c CallImpl>,
     ) -> R<Vec<t::ImplRef>> {
@@ -2566,9 +2547,10 @@ impl<'a> Emit<'a> {
             return unsupported(at, "a requirement met by none of the bounds declared");
         }
         let mut order: Vec<_> = bounds.iter().zip(met).collect();
-        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
-            Kind::Param(i) => (0, i as usize),
-            _ => (
+        let owner = |b: Ty| owner_param(self.sigs, &self.view, b, logic);
+        order.sort_by_key(|(b, _)| match owner(b.receiver) {
+            Some(i) => (0, i),
+            None => (
                 1,
                 projected
                     .iter()
@@ -2595,7 +2577,6 @@ impl<'a> Emit<'a> {
                 let found = found.as_ref().map(|f| self.impl_ref(at, f)).transpose()?;
                 Ok((bound, found))
             })
->>>>>>> refs/tmp/pr345
             .collect()
     }
 
@@ -2629,9 +2610,11 @@ impl<'a> Emit<'a> {
             }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
+                let imp = &self.sigs.impls[id.0 as usize];
                 let crate::items::ImplSig {
                     generics, bounds, ..
-                } = &self.sigs.impls[id.0 as usize];
+                } = imp;
+                let logic = logic_impl(self.sigs, imp);
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2650,16 +2633,7 @@ impl<'a> Emit<'a> {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-<<<<<<< HEAD
-                    impls: self.impl_refs(
-                        at,
-                        nested,
-                        &self.sigs.impls[id.0 as usize].bounds,
-                        logic_impl(self.sigs, &self.sigs.impls[id.0 as usize]),
-                    )?,
-=======
-                    impls: self.impl_refs(at, bounds, &[], nested.iter())?,
->>>>>>> refs/tmp/pr345
+                    impls: self.impl_refs(at, bounds, logic, &[], nested.iter())?,
                 }
             }
         })
@@ -2785,12 +2759,8 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Hole,
             });
         }
-<<<<<<< HEAD
-        let impls = self.impl_refs(n, found, &sig.bounds, sig.logic)?;
-=======
         let projected = crate::items::projected(self.sigs, sig);
-        let impls = self.impl_refs(n, &sig.bounds, &projected, found.iter())?;
->>>>>>> refs/tmp/pr345
+        let impls = self.impl_refs(n, &sig.bounds, sig.logic, &projected, found.iter())?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic
