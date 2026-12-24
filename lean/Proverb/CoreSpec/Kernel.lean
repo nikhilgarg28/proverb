@@ -1154,6 +1154,11 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
 
+/-- The type with each index free in its terms, `i` outside the type and
+under `d` binders in it, replaced by `f i d` (`Ty::map_free`). -/
+def mapFreeTy (f : Nat → Nat → KTm) (T : Ty) : Ty :=
+  T.mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
+
 /-- Element `i` of the tuple `elems`, outside the tuple: each element before
 it that it mentions as a bound variable named by its position, as a
 struct's field names an earlier one (`types.tuple.dependent`). Inside
@@ -1161,7 +1166,7 @@ element `i`, `bound k` is element `i - 1 - k`. `name` gives an element
 another name. -/
 def tupleElement (elems : List Ty) (i : Nat) (name : Nat → String := fun k => fieldName (toString k)) : Ty :=
   let f (j d : Nat) : KTm := if j < i then .var (name (i - 1 - j)) else .bound (j - i + d)
-  (elems.getD i .never).mapAt (fun d t => t.mapFree f d) (fun d A => A.mapFree f d) 0
+  mapFreeTy f (elems.getD i .never)
 abbrev Bound := CoreSpec.Bound KTm KTy
 
 
@@ -1841,20 +1846,30 @@ partial def heldBy : Ty → List String
   | .array T _ | .slice T => heldBy T
   | _ => []
 
+/-- Whether a value of the type holds one of an associated type, whose
+struct or enum the type as it is written does not name. -/
+partial def holdsProjection : Ty → Bool
+  | .assoc .. => true
+  | .named _ Ts _ | .tuple Ts .. => Ts.any holdsProjection
+  | .array T _ | .slice T => holdsProjection T
+  | _ => false
+
+/-- The types of the fields of the struct or enum `n`, as it declares them. -/
+def Program.fieldTypes (P : Program) (n : String) : List Ty :=
+  match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
+  | some d, _ => d.fields.map (·.2)
+  | _, some d => d.variants.flatMap (·.2)
+  | _, _ => []
+
 /-- The structs and enums that the fields of those in `start` name,
 themselves or through the fields of the declarations they name. `names`
 says what a field's type names. -/
 def Program.reached (P : Program) (names : Ty → List String) (start : List String) :
     List String := Id.run do
-  let fields (m : String) : List Ty :=
-    match P.structs.find? (·.name == m), P.enums.find? (·.name == m) with
-    | some d, _ => d.fields.map (·.2)
-    | _, some d => d.variants.flatMap (·.2)
-    | _, _ => []
   let mut seen : List String := []
   let mut next := start
   for _ in [:P.structs.length + P.enums.length + 1] do
-    let found := (next.flatMap fields).flatMap names
+    let found := (next.flatMap P.fieldTypes).flatMap names
     next := found.eraseDups.filter (!seen.contains ·)
     seen := seen ++ next
   seen
@@ -1864,12 +1879,15 @@ through the fields of the declarations they mention. -/
 def Program.mentionsItself (P : Program) (n : String) : Bool :=
   (P.reached mentioned [n]).contains n
 
-/-- Whether a value of type `T` holds one of a struct with its own model, in
-a field or an element at any depth. -/
+/-- Whether a value of type `T` may hold one of a struct with its own model,
+in a field or an element at any depth. One of an associated type may: a
+declaration does not say which type that is at its arguments. -/
 def Program.holdsOwn (P : Program) (T : Ty) : Bool :=
   let own := (P.structs.filter (·.own.isSome)).map (·.name)
   let here := heldBy T
-  !own.isEmpty && (here.any own.contains || (P.reached heldBy here).any own.contains)
+  let held := here ++ P.reached heldBy here
+  !own.isEmpty && (held.any own.contains || holdsProjection T ||
+    held.any fun n => (P.fieldTypes n).any holdsProjection)
 
 /-- Whether a walk in the fields of the types `inside` is in those of `T`
 already: at the same arguments, or at others when its declaration mentions
@@ -2301,19 +2319,17 @@ partial def EnumDecl.variantsAt (P : Program) (image model read : Ty → KTm) (d
     some (d.variants.map fun v => (v.1, v.2.map (·.subst types (KTm.subst σ) (KTy.subst σ))))
   else none
 
-/-- The model function of a struct or enum that holds a value whose model is
-not read from its snapshot alone, such as one of a struct with its own model
-(`Program.holdsOwn`): its model's constructor at the model of each field,
-proofs left out (`types.logical.model.structural`). A snapshot's shape does
-not say what a type argument of its parts was, so the conversion is built
-while the types are at hand. The terms still go through the kernel's check.
-Explicit arguments avoid restarting shape construction at full fuel. -/
+/-- The model function of a struct, enum or tuple that holds a value whose
+model is not read from its snapshot alone, such as one of a struct with its
+own model (`Program.holdsOwn`): its model's constructor at the model of each
+field, proofs left out (`types.logical.model.structural`). A snapshot's shape
+does not say what a type argument of its parts was, so the conversion is
+built while the types are at hand. The terms still go through the kernel's
+check. Explicit arguments avoid restarting shape construction at full fuel. -/
 partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : Ty → Option KTm) (convert : Ty → KTm) (T : Ty) : Option KTm := do
-  let .named n ts is := T | none
   guard (P.holdsOwn T)
   let s ← shape T
   let dom := KTm.shapeTy s
-  let args ← modelArgs shape model ts
   -- the model of `x`, a snapshot of a value of the type `U`
   let modelAt (U : Ty) (x : KTm) : KTm :=
     match U with
@@ -2322,28 +2338,42 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
       | some M => .model x M
       | none => x
     | _ => .app (convert U) x
-  if let some e := P.enums.find? (·.name == n) then
-    let m ← e.model
-    let vs ← e.variantsAt P (imageWith shape) (modelWith shape model) convert ts
-    let arms := vs.map fun (v, us) =>
-      let parts := us.mapIdx fun i u => modelAt u (.bound (us.length - 1 - i))
-      let body := apps (c (m ++ "." ++ v)) (args ++ parts)
-      us.foldr (fun u b => .lam (imageWith shape u) b) body
-    let r := KTm.lam dom (apps (c m) args)
-    return .lam dom (.cases s (.bound 0) r 1 (.ofList arms))
-  let d ← P.structs.find? (·.name == n)
-  let m ← d.model
-  let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) convert ts is
-    (bound := true)
-  let parts := (fields.mapIdx fun j (f, U) => (j, f, U)).filterMap fun (j, f, U) =>
-    if d.proofs.contains f then none else
-      -- a field before it, which its type names by its binder, is that
-      -- field of the value
-      let place (i lvl : Nat) : KTm :=
-        if i < j then .field (.bound lvl) ((fields.map (·.1)).getD (j - 1 - i) "")
-        else .bound (i - j + 1 + lvl)
-      some (modelAt (U.subst [] (KTm.mapFree place 0) (KTy.mapFree place 0)) (.field (.bound 0) f))
-  return .lam dom (apps (c (m ++ ".mk")) (args ++ parts))
+  -- the models of the fields `fs` of the value, the binder here
+  let parts (fs : List (String × Ty)) (isProof : String → Bool) : List KTm :=
+    (fs.mapIdx fun j (f, U) => (j, f, U)).filterMap fun (j, f, U) =>
+      if isProof f then none else
+        -- a field before it, which its type names by its binder, is that
+        -- field of the value
+        let place (i lvl : Nat) : KTm :=
+          if i < j then .field (.bound lvl) ((fs.map (·.1)).getD (j - 1 - i) "")
+          else .bound (i - j + 1 + lvl)
+        some (modelAt (mapFreeTy place U) (.field (.bound 0) f))
+  match T with
+  | .tuple Us ps =>
+    -- none where the tuple is seen by its snapshot
+    let some (.shapeTy r) := model T | none
+    let fs := Us.mapIdx fun i U => (toString i, U)
+    return .lam dom (.record (r.lift 1 0) (.ofList (parts fs (ps.map toString).contains)))
+  | .named n ts is =>
+    let args ← modelArgs shape model ts
+    let argsUnder (k : Nat) := args.map (·.lift k 0)
+    if let some e := P.enums.find? (·.name == n) then
+      let m ← e.model
+      let vs ← e.variantsAt P (imageWith shape) (modelWith shape model) convert ts
+      let arms := vs.map fun (v, us) =>
+        let under (k : Nat) := mapFreeTy fun i lvl => .bound (i + k + lvl)
+        let k := us.length
+        let fields := us.mapIdx fun i u => modelAt (under (k + 1) u) (.bound (k - 1 - i))
+        let body := apps (c (m ++ "." ++ v)) (argsUnder (k + 1) ++ fields)
+        (us.mapIdx fun i u => imageWith shape (under (i + 1) u)).foldr .lam body
+      let r := KTm.lam (dom.lift 1 0) (apps (c m) (argsUnder 2))
+      return .lam dom (.cases (s.lift 1 0) (.bound 0) r 1 (.ofList arms))
+    let d ← P.structs.find? (·.name == n)
+    let m ← d.model
+    let fields ← d.fieldsBound.fieldsAt P (imageWith shape) (modelWith shape model) convert ts is
+      (bound := true)
+    return .lam dom (apps (c (m ++ ".mk")) (argsUnder 1 ++ parts fields d.proofs.contains))
+  | _ => none
 
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
@@ -2381,6 +2411,10 @@ partial def modelFnWith (P : Program) (shape : Ty → Option Shape) (model : Ty 
       if P.within inside T' then structural T' else
       (composedModel P shape model (modelFnWith P shape model (T' :: inside) k) T').getD (structural T')
     | _, _ => structural T'
+  | T'@(.tuple ..) =>
+    match k with
+    | k + 1 => (composedModel P shape model (modelFnWith P shape model inside k) T').getD (structural T')
+    | 0 => structural T'
   | T' => structural T'
   where
   structural (T : Ty) : KTm :=

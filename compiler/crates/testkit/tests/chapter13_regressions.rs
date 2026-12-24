@@ -3164,6 +3164,56 @@ fn a_struct_s_own_model_beside_a_pointer() {
     );
 }
 
+/// A fact about every `T`, taken at a struct whose own model is not its
+/// fields in order: the value the fact is about holds the struct in a tuple,
+/// a tuple's tuple, a struct, and one in the other, and its model reads the
+/// struct's own. At the fields in order the fact would prove `false`.
+#[test]
+fn a_generic_fact_at_a_struct_with_its_own_model_reads_that_model() {
+    let types = "use std::logical::{Model, ModelOf, Snap}; \
+                 #[derive(Logical, Copy)] pub struct Two { x: Nat, y: Nat } \
+                 struct Flip { a: Nat, b: Nat } \
+                 impl Model for Flip { \
+                     type M = Two; \
+                     logic fn model(s: Snap<Self>) -> Two { Two { x: s.b, y: s.a } } \
+                 } \
+                 struct Wrap<T> { v: T, n: u8 } \
+                 struct Holds<T> { p: (T, u8), n: u8 }";
+    // the type at `T`, where its value of `T` and its `u8`s are, and its model
+    for (ty, value, [n, k], model) in [
+        ("(T, u8)", ".0", [".1", ".1"], "(p, n)"),
+        ("(u8, T)", ".1", [".0", ".0"], "(n, p)"),
+        ("((T, u8), u8)", ".0 .0", [".0 .1", ".1"], "((p, n), k)"),
+        ("Wrap<T>", ".v", [".n", ".n"], "Wrap { v: p, n: n }"),
+        (
+            "(Wrap<T>, u8)",
+            ".0 .v",
+            [".0 .n", ".1"],
+            "(Wrap { v: p, n: n }, k)",
+        ),
+        (
+            "Holds<T>",
+            ".p.0",
+            [".p.1", ".n"],
+            "Holds { p: (p, n), n: k }",
+        ),
+    ] {
+        let at = |x: &str, y: &str| {
+            let concrete = ty.replace('T', "Flip");
+            format!(
+                "{types} fn made<T>(t: &{ty}, p: ModelOf<T>, n: Nat, k: Nat, \
+                 h: @(t{value} === p), i: @(t{n} === n), j: @(t{k} === k)) \
+                 -> @(t === {model}) {{ _ }} \
+                 fn f(t: &{concrete}) {{ \
+                     let e = made(&t, Two {{ x: t{value}.{x}, y: t{value}.{y} }}, t{n}, t{k}, _, _, _); \
+                 }}"
+            )
+        };
+        expect_accepted(&at("b", "a"));
+        expect_source_error(&at("a", "b"), "P0312");
+    }
+}
+
 /// A value whose type holds a proof has a model wherever the proof sits:
 /// in an enum's payload, a list's element or a tuple's component, and
 /// where the proof is about a field before it. A changed value is told
