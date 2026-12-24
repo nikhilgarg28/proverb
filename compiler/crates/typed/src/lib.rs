@@ -1242,6 +1242,33 @@ pub enum PrimOp {
     Neg,
 }
 
+impl PrimOp {
+    /// The operation of logic on the models of two numbers that this one is
+    /// on the numbers. `!` is none: it is another operation on a `bool`.
+    pub fn in_logic(self) -> Option<LogicOp> {
+        Some(match self {
+            PrimOp::Add => LogicOp::Add,
+            PrimOp::Sub => LogicOp::Sub,
+            PrimOp::Mul => LogicOp::Mul,
+            PrimOp::Div => LogicOp::Div,
+            PrimOp::Rem => LogicOp::Rem,
+            PrimOp::Shl => LogicOp::Shl,
+            PrimOp::Shr => LogicOp::Shr,
+            PrimOp::BitAnd => LogicOp::BitAnd,
+            PrimOp::BitOr => LogicOp::BitOr,
+            PrimOp::BitXor => LogicOp::BitXor,
+            PrimOp::Eq => LogicOp::Eq,
+            PrimOp::Ne => LogicOp::Ne,
+            PrimOp::Lt => LogicOp::Lt,
+            PrimOp::Le => LogicOp::Le,
+            PrimOp::Gt => LogicOp::Gt,
+            PrimOp::Ge => LogicOp::Ge,
+            PrimOp::Neg => LogicOp::Neg,
+            PrimOp::Not => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BindMode {
