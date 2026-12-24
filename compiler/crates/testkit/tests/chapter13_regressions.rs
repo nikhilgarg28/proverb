@@ -3244,3 +3244,39 @@ fn a_recursive_call_finds_its_proof_arguments() {
         }
     }
 }
+
+/// A struct's own model replaces its structural one inside a tuple too
+/// (`types.logical.model.replace`). `parts` is true of every `T`; read at
+/// `Flip` with the tuple's first component taken field by field, it gave
+/// `t.0.a === t.0.b`, and so `false`.
+#[test]
+fn a_tuple_does_not_read_a_struct_past_its_own_model() {
+    let parts = "use std::logical::{Model, ModelOf, Snap};
+         fn parts<T>(t: &(T, u8), p: ModelOf<T>, r: ModelOf<T>, n: Nat, h: @(t === (p, n)), k: @(t.0 === r)) -> @(p === r) { _ }";
+    expect_accepted(&format!(
+        "{parts} fn f(t: &(u16, u8)) {{ let _h = parts(&t, t.0, t.0, t.1, _, _); }}"
+    ));
+    expect_source_error(
+        &format!(
+            "{parts}
+             #[derive(Logical, Copy)]
+             pub struct Pair {{ x: Nat, y: Nat }}
+             struct Flip {{ a: Nat, b: Nat }}
+             impl Model for Flip {{
+                 type M = Pair;
+                 logic fn model(s: Snap<Self>) -> Pair {{ Pair {{ x: s.b, y: s.a }} }}
+             }}
+             logic fn first(p: Pair, q: Pair, h: @(p === q)) -> @(p.x === q.x) {{ _ }}
+             fn equal(t: &(Flip, u8)) -> @(t.0.a === t.0.b) {{
+                 let e = parts(&t, Pair {{ x: t.0.a, y: t.0.b }}, Pair {{ x: t.0.b, y: t.0.a }}, t.1, _, _);
+                 first(Pair {{ x: t.0.a, y: t.0.b }}, Pair {{ x: t.0.b, y: t.0.a }}, e)
+             }}
+             fn absurd() -> @(false) {{
+                 let t = (Flip {{ a: 1, b: 2 }}, 3u8);
+                 let e = equal(&t);
+                 _
+             }}"
+        ),
+        "P0312",
+    );
+}
