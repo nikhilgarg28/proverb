@@ -7872,10 +7872,22 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
             Err("P0250"),
             None,
         ),
+        // The edit before had an error, so both are followed.
         (
             &[("{ hidden(n) }\nlogic", "{ n === 5u32 }\nlogic")],
             Ok(22),
-            None,
+            Some(2),
+        ),
+        (&[("alone(n: u32)", "alone(n: bool)")], Err("P0200"), None),
+        (&[("{ self.x } fn", "{ self.x + } fn")], Err("P0010"), None),
+        (&[("{ self.x + } fn", "{ self.y } fn")], Err("P0200"), None),
+        (
+            &[
+                ("{ self.y } fn", "{ self.x } fn"),
+                ("alone(n: bool)", "alone(n: u32)"),
+            ],
+            Ok(22),
+            Some(3),
         ),
         // What a function promises, which its caller needs.
         (
@@ -7912,7 +7924,7 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
             Err(code) => assert_eq!(error.expect(what)["code"], code, "{what}"),
         }
         let stages = done["stages"].as_array().unwrap();
-        for s in stages.iter().filter(|_| again.is_some()) {
+        for s in stages.iter().filter(|_| !edits.is_empty()) {
             if s["stage"] == "resident-bodies" || s["stage"] == "elaboration-ready" {
                 assert_eq!(s["sparse"], true, "{what}: {s}");
             }
@@ -7921,6 +7933,51 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
         if let Some(again) = again {
             assert_eq!(ready.expect(what)["visited"], again, "{what}");
         }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// A session can start from a program with errors. What it finds of the rest
+/// is kept until the program is right, whatever is edited before that.
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"wrong\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // How many declarations are checked, and the errors or the result.
+    for (point, sum, other, visited, expected) in [
+        ("x: u32", "p.x + true", "7", 4, Err(1)),
+        // The error stays, beside another function's edit.
+        ("x: u32", "p.x + true", "8", 2, Err(1)),
+        ("x: u32", "p.x + true", "true", 2, Err(2)),
+        // An edit of the type, then of what still has an error.
+        ("x: u64", "p.x + true", "9", 4, Err(2)),
+        ("x: u64", "u32::truncate(p.x)", "9", 4, Ok(12)),
+        ("x: u64", "u32::truncate(p.x)", "10", 1, Ok(13)),
+    ] {
+        let source = format!(
+            "struct Point {{ {point} }}
+            fn sum(p: Point) -> u32 {{ {sum} }}
+            fn other() -> u32 {{ {other} }}
+            fn made() -> u32 {{ sum(Point {{ x: 3 }}) }}
+            #[test] fn report() -> Result<(), u32> {{ Err(made().wrapping_add(other())) }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, done) = request();
+        let errors = events.iter().filter(|e| e["severity"] == "error").count();
+        let code = events.iter().find(|e| e["event"] == "finished");
+        match expected {
+            Ok(code_expected) => assert_eq!(code.unwrap()["code"], code_expected, "{events:?}"),
+            Err(count) => assert_eq!(errors, count, "{events:?}"),
+        }
+        let stages = done["stages"].as_array().unwrap();
+        let checked = stages.iter().find(|s| s["stage"] == "resident-bodies");
+        assert_eq!(checked.unwrap()["visited"], visited, "{source}");
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));

@@ -66,8 +66,9 @@ impl Index {
         }
     }
 
-    /// Report each signature that breaks the rule.
-    pub fn check(&self, resolved: &Resolved, sigs: &Sigs, files: &mut [FileTypes]) {
+    /// Report each signature that breaks the rule. Returns their functions.
+    pub fn check(&self, resolved: &Resolved, sigs: &Sigs, files: &mut [FileTypes]) -> Vec<FnId> {
+        let mut exposing = Vec::new();
         for (&caller, uses) in &self.uses {
             let signature = &sigs.fns[caller.0 as usize];
             let name = &signature.name;
@@ -85,8 +86,12 @@ impl Index {
                     "state the fact using visible names and open the definition inside the proof",
                 ))
             });
-            files[signature.file.0 as usize].diags.extend(reports);
+            let diags = &mut files[signature.file.0 as usize].diags;
+            let before = diags.len();
+            diags.extend(reports);
+            exposing.extend((diags.len() > before).then_some(caller));
         }
+        exposing
     }
 
     /// Whether the rule holds wherever one of these functions has a part,

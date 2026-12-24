@@ -1298,69 +1298,109 @@ fn run(
             reads,
         }
     };
-    // A change set is usable only against its direct parent, whose
-    // declarations are still in place, or that was taken on to the
-    // declarations of this revision. If any summary changed, run ordinary
-    // reduction before publishing anything.
+    // What was left to check is usable only with the declarations of this
+    // revision. If anything else is needed, run ordinary reduction before
+    // publishing anything.
     let patch = || {
         let source = resolved.body_revision()?;
         let current = current.as_ref()?;
-        let (old, base) = (prior?, parent?);
-        let edits: Vec<usize> = match unchecked {
-            None => {
-                let edits = source.changes_since(&base.source)?;
-                let index = |at| base.positions.get(at).copied();
-                edits.iter().map(index).collect::<Option<_>>()?
-            }
-            Some(unchecked) => {
-                let valid = |reader: &&advance::Reader| {
-                    // Only what a check read is compared.
-                    let Job::Function(i) = reader.job else {
-                        return false;
-                    };
-                    let export = old.exports[i].as_ref().filter(|_| reader.checked);
-                    let entry = export.map(|export| &export.entry);
-                    entry.is_some_and(|e| current.list(&e.keys) == Some(e.revision))
-                };
-                let readers = unchecked.readers.iter().filter(|reader| !valid(reader));
-                let written = unchecked.written.iter().copied();
-                let index = |job: Job| {
-                    let at = match job {
-                        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
-                        Job::Header(header) => header.source(resolved, &sigs),
-                        Job::Associated(..) | Job::Struct(_) => return None,
-                    };
-                    base.positions.get(&at).copied()
-                };
-                written
-                    .chain(readers.map(|reader| reader.job))
-                    .map(index)
-                    .collect::<Option<_>>()?
-            }
+        let (old, base, unchecked) = (prior?, parent?, unchecked?);
+        if !source.same(&base.source) {
+            return None;
+        }
+        let valid = |reader: &&advance::Reader| {
+            // Only what a check read is compared.
+            let Job::Function(i) = reader.job else {
+                return false;
+            };
+            let export = old.exports[i].as_ref().filter(|_| reader.checked);
+            let entry = export.map(|export| &export.entry);
+            entry.is_some_and(|e| current.list(&e.keys) == Some(e.revision))
         };
-        let moved = source.movement();
+        let readers = unchecked.readers.iter().filter(|reader| !valid(reader));
+        let left = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
+        let index = |job: Job| {
+            let at = match job {
+                Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+                Job::Header(header) => header.source(resolved, &sigs),
+                Job::Associated(..) | Job::Struct(_) => return None,
+            };
+            base.positions.get(&at).copied()
+        };
+        let edits: Vec<usize> = left.map(index).collect::<Option<_>>()?;
         // The jobs find what they do on their own, so that an edit of what
         // many functions use has every core.
         let found = proverb_resolve::in_parallel(edits.len(), threads, |k| {
             Some(compute(edits[k], false, None))
         });
+        let mut found: Vec<Found> = found.into_iter().collect::<Option<_>>()?;
         let mut next = base.clone();
         next.incremental.revisions = table.as_ref()?.clone();
         let mut memo = old.fork();
         memo.namespace = namespace;
         let mut reused = 0;
         let mut functions = 0;
-        let mut warnings = Vec::new();
+        let mut failed = false;
         let mut calls = Vec::new();
-        let mut exposed = Vec::new();
         let mut changes = Vec::new();
+        for (&index, found) in edits.iter().zip(&mut found) {
+            next.reports.jobs.remove(&index);
+            let given = std::mem::take(&mut found.result.diags);
+            failed |= given.iter().any(|(_, d)| !d.is_warning());
+            if !given.is_empty() {
+                next.reports.jobs.insert(index, given);
+            }
+            if let Job::Function(i) = jobs[index] {
+                let at = (sigs.fns[i].file, sigs.fns[i].node);
+                calls.push((at, i));
+                next.calls[i] = std::mem::take(&mut found.result.callees);
+                let exposure = std::mem::take(&mut found.result.exposure);
+                next.expose(FnId(i as u32), exposure);
+            }
+        }
+        let gone = unchecked.gone.iter();
+        let edited: Vec<_> = (calls.iter())
+            .map(|&(at, i)| (at, &base.calls[i][..], &next.calls[i][..]))
+            .chain(gone.map(|(at, calls)| (*at, &calls[..], &[][..])))
+            .collect();
+        let imports = &base.reports.imports;
+        next.reports.imports = imports.revise(resolved, &sigs, &edited, &next.calls);
+        let changed: Vec<_> = calls.iter().map(|&(_, i)| FnId(i as u32)).collect();
+        failed |= !next.exposures.allows(resolved, &sigs, &changed);
+        if failed {
+            // The next revision goes on from the last one without errors,
+            // with all of this still to check.
+            let mut files = next.reports.files(resolved);
+            next.exposures.check(resolved, &sigs, &mut files);
+            files.iter_mut().for_each(FileTypes::order);
+            memo.visited = edits.len();
+            memo.sparse = true;
+            memo.snapshot = Some(base.clone());
+            memo.unchecked = Some(unchecked.clone());
+            memo.readers = old.readers.lock().unwrap().take().into();
+            let checked = Checked {
+                files: Arc::new(files),
+                export_revision: ExportRevision::default(),
+                sigs: sigs.clone(),
+                bodies: vec![],
+                exported: Some(Pages::default()),
+                exported_functions: 0,
+                reused_exports: 0,
+                exported_calls: Some(next.calls),
+                logical: vec![],
+                associated: vec![],
+                structs: FastMap::default(),
+                revisions: next.revisions,
+                identities: Some(identities.clone()),
+                incremental: Some(next.incremental),
+            };
+            return Some((checked, memo, replay::Reuse::default()));
+        }
         for (&index, found) in edits.iter().zip(found) {
-            let mut found = found?;
             let tree = found.tree?;
             if tree.is_err() {
                 return None;
             }
-            warnings.push((index, std::mem::take(&mut found.result.diags)));
             // One can read what is another now, and say the same.
             let mut replace = |site, tree: &typed_out::SharedTree, end, inputs| {
                 let old = next.trees[index].1.as_ref().ok();
@@ -1387,19 +1427,15 @@ fn run(
             let prior = old.exports[i].as_ref();
             let bytes = |export: &Arc<replay::Export>| export.entry.wire.bytes.len();
             memo.bytes -= prior.map_or(0, bytes);
-            calls.push((at, i));
-            exposed.push((FnId(i as u32), std::mem::take(&mut found.result.exposure)));
             let Some((export, _)) = found.output else {
                 // It has no body, so that what follows reads its header.
-                let bodyless = unchecked.is_some() && found.status.is_none();
-                if !bodyless {
+                if found.status.is_some() {
                     return None;
                 }
                 replace(at, &tree, found.signature, None);
                 next.trees[index].1 = tree;
                 memo.entries[i] = None;
                 memo.exports[i] = None;
-                next.calls[i] = found.result.callees;
                 next.reads[index] = found.reads;
                 next.revisions[i] = None;
                 next.incremental.body_keys[i] = None;
@@ -1407,7 +1443,6 @@ fn run(
                 continue;
             };
             let (key, outcome) = found.status?;
-            next.calls[i] = found.result.callees;
             let bodies = current.bodies(&export.entry.keys)?;
             if !bodies.is_empty() {
                 Arc::make_mut(&mut next.read).extend(bodies);
@@ -1432,33 +1467,8 @@ fn run(
             next.incremental.body_keys[i] = found.used;
             next.incremental.contents[i] = found.text;
         }
-        for (id, uses) in &exposed {
-            next.expose(*id, uses);
-        }
-        let changed: Vec<_> = exposed.iter().map(|(id, _)| *id).collect();
-        // A whole check reports what breaks the rule.
-        if !next.exposures.allows(resolved, &sigs, &changed) {
-            return None;
-        }
-        next.source = source.clone();
-        let gone = unchecked.iter().flat_map(|u| u.gone_keys.iter().copied());
-        let declared = unchecked.is_some();
-        next.revision = (base.revision).next(moved.is_some(), declared, changes, gone);
-        for (index, _) in &warnings {
-            next.reports.jobs.remove(index);
-        }
-        if let Some(moved) = moved {
-            next.reports.project(moved)?;
-        }
-        let given = warnings.into_iter().filter(|(_, given)| !given.is_empty());
-        next.reports.jobs.extend(given);
-        let gone = unchecked.iter().flat_map(|unchecked| &unchecked.gone);
-        let calls: Vec<_> = (calls.iter())
-            .map(|&(at, i)| (at, &base.calls[i][..], &next.calls[i][..]))
-            .chain(gone.map(|(at, calls)| (*at, &calls[..], &[][..])))
-            .collect();
-        let imports = &base.reports.imports;
-        next.reports.imports = imports.revise(resolved, &sigs, &calls, &next.calls);
+        let gone = unchecked.gone_keys.iter().copied();
+        next.revision = (base.revision).next(unchecked.moved, unchecked.declared, changes, gone);
         // The next revision asks who reads what. Nothing below fails.
         let mut readers = old.readers.lock().unwrap().take();
         if let Some(readers) = &mut readers {
@@ -1479,7 +1489,8 @@ fn run(
             }
         }
         memo.readers = readers.into();
-        if !base.reports.is_empty() || !next.reports.is_empty() {
+        let reported = base.files.iter().any(|file| !file.diags.is_empty());
+        if reported || !next.reports.is_empty() {
             next.files = Arc::new(next.reports.files(resolved));
         }
         let hits = next.functions - functions;
@@ -1487,7 +1498,7 @@ fn run(
         let functions = next.functions;
         memo.hits = hits + reused;
         memo.visited = edits.len();
-        memo.relocated_exports = if moved.is_some() { hits } else { 0 };
+        memo.relocated_exports = if unchecked.moved { hits } else { 0 };
         memo.sparse = true;
         memo.snapshot = Some(next.clone());
         Some((
@@ -1515,7 +1526,8 @@ fn run(
         ))
     };
     if let Some((checked, mut memo, bodies)) = patch() {
-        if cfg!(debug_assertions) && unchecked.is_some() {
+        let beyond = |left: &advance::Unchecked| left.declared || checked.errors() != 0;
+        if cfg!(debug_assertions) && unchecked.is_some_and(beyond) {
             let plan = Bodies::Export(None);
             let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
             checked.assert_same(&fresh);
@@ -1623,6 +1635,12 @@ fn run(
         vec![]
     };
     let mut reports = live::Reports::default();
+    let mut failed = Vec::new();
+    let site = |job: Job| match job {
+        Job::Header(header) => header.source(resolved, &sigs),
+        Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+        Job::Associated(..) | Job::Struct(_) => unreachable!("a job of an export"),
+    };
     let only_jobs_report = files.iter().all(|f| f.diags.is_empty());
     let mut body_keys: Vec<_> = (0..count).map(|_| None).collect();
     let mut contents = vec![None; count];
@@ -1693,8 +1711,20 @@ fn run(
                 if let Some(slot) = job_reads.get_mut(index) {
                     *slot = reads;
                 }
+                let mut tree = tree;
+                let mut refused = false;
                 if resident.is_some() && !r.diags.is_empty() {
                     reports.jobs.insert(index, r.diags.clone());
+                    refused = r.diags.iter().any(|(_, d)| !d.is_warning());
+                }
+                if export && refused {
+                    // A session keeps the rest, and checks this again.
+                    failed.push(jobs[index]);
+                    let (_, node) = site(jobs[index]);
+                    tree = Some(Err(typed_out::Unsupported::new(
+                        node,
+                        "a declaration with an error",
+                    )));
                 }
                 for (file, d) in r.diags {
                     files[file.0 as usize].diags.push(d);
@@ -1728,7 +1758,7 @@ fn run(
                             trees.push((sigs.fns[i].file.0, tree));
                             exported_functions += 1;
                         }
-                        if let (Some(_), Some(current)) = (&resident, &current) {
+                        if let (Some(_), Some(current), false) = (&resident, &current, refused) {
                             match &used {
                                 Some(used) => note_read(current.bodies(used.keys())),
                                 // its reads were noted when it was checked
@@ -1782,7 +1812,8 @@ fn run(
             );
         }
     }
-    exposures.check(resolved, &sigs, &mut files);
+    let exposing = exposures.check(resolved, &sigs, &mut files);
+    failed.extend(exposing.into_iter().map(|id| Job::Function(id.0 as usize)));
     reports.imports = live::TraitImports::new(resolved, &sigs, callees.iter());
     for (file, d) in reports.imports.unused(resolved) {
         files[file.0 as usize].diags.push(d);
@@ -1790,13 +1821,19 @@ fn run(
     files.iter_mut().for_each(FileTypes::order);
     // A provisional tree cannot admit a partial target. This includes
     // errors found only after exposure and import checking.
+    let functions = exported_functions;
+    let mut partial = None;
     if let Some(trees) = &mut exported
         && has_errors(&files)
     {
-        trees.clear();
+        partial = Some(Pages::from(std::mem::take(trees)));
         exported_functions = 0;
         reused_exports = 0;
     }
+    let sites: Vec<_> = match &resident {
+        Some(_) if export => jobs.iter().map(|job| site(*job)).collect(),
+        _ => Vec::new(),
+    };
     let impl_equalities = cx.impl_equalities;
     let read = read.into_inner().unwrap();
     drop(current);
@@ -1826,27 +1863,27 @@ fn run(
     };
     if let Some(memo) = &mut resident {
         memo.visited = jobs.len();
-        let complete = only_jobs_report
-            && !has_errors(&checked.files)
-            && memo.declarations.is_some()
-            && checked.exported.as_ref().is_some_and(|trees| {
-                trees.len() == jobs.len() && trees.iter().all(|(_, tree)| tree.is_ok())
-            });
-        if let (true, Some(source), Some(trees), Some(calls), Some(inputs), Some(read)) = (
-            complete,
+        failed.sort_unstable();
+        failed.dedup();
+        let trees = partial.as_ref().or(checked.exported.as_ref());
+        let known = trees.filter(|trees| {
+            let stands = |(job, (_, tree)): (&Job, &typed_out::SharedExport)| {
+                tree.is_ok() || failed.binary_search(job).is_ok()
+            };
+            trees.len() == jobs.len() && jobs.iter().zip(trees.iter()).all(stands)
+        });
+        let known = known.filter(|_| only_jobs_report && memo.declarations.is_some());
+        if let (Some(trees), Some(source), Some(calls), Some(inputs), Some(read)) = (
+            known,
             resolved.body_revision(),
-            &checked.exported,
             &checked.exported_calls,
             &checked.incremental,
             read,
         ) {
-            let sites: Vec<_> = (jobs.iter())
-                .map(|job| match *job {
-                    Job::Header(header) => header.source(resolved, &checked.sigs),
-                    Job::Function(i) => (checked.sigs.fns[i].file, checked.sigs.fns[i].node),
-                    Job::Associated(..) | Job::Struct(_) => unreachable!("a job of an export"),
-                })
-                .collect();
+            memo.unchecked = (!failed.is_empty()).then(|| advance::Unchecked {
+                written: failed,
+                ..Default::default()
+            });
             memo.snapshot = Some(Snapshot {
                 source: source.clone(),
                 revision: checked.export_revision.clone(),
@@ -1862,7 +1899,7 @@ fn run(
                 calls: calls.clone(),
                 revisions: checked.revisions.clone(),
                 incremental: inputs.clone(),
-                functions: checked.exported_functions,
+                functions,
             });
         }
     }

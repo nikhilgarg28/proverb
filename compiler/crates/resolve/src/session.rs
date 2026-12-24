@@ -86,6 +86,10 @@ impl BodyRevision {
         }
     }
 
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.id, &other.id)
+    }
+
     /// Where the positions of a revision with the same declarations stand.
     pub fn displacement(&self, from: &DeclarationEpoch) -> Option<&Displacement> {
         let (epoch, change) = self.movement.as_ref()?;
