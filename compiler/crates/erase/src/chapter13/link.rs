@@ -5,10 +5,11 @@
 
 use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::FxMap;
+use proverb_core::intern::{FxMap, hash_of};
 use proverb_work::Pending;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::body::{LocalSlots, Lowered, lower, thunk_abi};
 use super::data;
@@ -21,10 +22,7 @@ use crate::Result;
 use crate::ir::*;
 
 pub(super) fn shard(inst: &Instance) -> u8 {
-    use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    inst.key.hash(&mut hash);
-    hash.finish() as u8
+    (hash_of(&inst.key) >> 56) as u8
 }
 
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
@@ -43,6 +41,10 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
     {
         return Err(unbounded(&inst.name));
     }
+    let slots = &mut item.slots;
+    slots.receivers = (slots.tables.iter())
+        .map(|(_, t)| cx.rty(t))
+        .collect::<Result<_>>()?;
     if !matches!(&inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
     }
@@ -87,7 +89,7 @@ pub(super) enum Roots<'a> {
 /// A function to lower, and the slot that calls of it already use.
 pub(super) type Job = (usize, Instance);
 
-/// Every table made for one receiver and trait, with its data slot.
+/// Every table made for one receiver, with its data slot.
 type Tables = Vec<(Table, usize)>;
 
 /// What the numbers of a linked program stand for. A session keeps it with
@@ -103,9 +105,9 @@ pub(super) struct Index {
     vacant: Vec<usize>,
     /// The slot of each runtime static by name, once it has one.
     sources: FxMap<String, usize>,
-    // Compare complete bounds within a receiver/trait bucket. Printed names
+    // Compare complete bounds within a receiver's bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    tables: FxMap<(RTy, Option<String>), Tables>,
+    tables: FxMap<RTy, Tables>,
     families: FxMap<String, Family>,
 }
 
@@ -131,6 +133,12 @@ impl Index {
     /// empty until [`Index::reuse`] hands it on.
     pub fn remove(&mut self, key: &InstanceKey) {
         self.functions.remove(key);
+        if let InstanceKey::Uncalled { r#trait, member } = key
+            && let Some(family) = self.families.get_mut(r#trait)
+            && let Some(at) = family.members.iter().position(|name| name == member)
+        {
+            family.uncalled[at] = None;
+        }
     }
 
     /// Forget the types and tables of declarations that say something else
@@ -140,12 +148,15 @@ impl Index {
         let gone = self.types.extract_if(|t, _| t.mentions(named));
         let types = gone.map(|(_, id)| id).collect();
         let mut data = vec![];
-        self.tables.retain(|(t, family), tables| {
-            let every = t.mentions(named) || family.as_ref().is_some_and(|name| named(name));
+        self.tables.retain(|t, tables| {
+            let every = t.mentions(named);
             tables.retain(|(table, slot)| {
                 let gone = every
                     || match table {
-                        Table::Members(b) => b.args.iter().any(|t| super::ty::mentions(t, named)),
+                        Table::Members(b) => {
+                            named(&b.r#trait)
+                                || b.args.iter().any(|t| super::ty::mentions(t, named))
+                        }
                         Table::Record => false,
                     };
                 if gone {
@@ -202,6 +213,9 @@ pub(super) struct Forgotten {
 struct Family {
     members: Vec<String>,
     called: Vec<bool>,
+    /// The function that stands for each member that is not called, once a
+    /// table has it.
+    uncalled: Vec<Option<usize>>,
     /// The data slot of each of its tables, and how to name its entries.
     tables: Vec<(usize, data::Members)>,
 }
@@ -214,9 +228,142 @@ impl Family {
             .collect();
         Ok(Self {
             called: vec![entries == Entries::All; members.len()],
+            uncalled: vec![None; members.len()],
             members,
             tables: vec![],
         })
+    }
+}
+
+/// A table before it has a slot.
+struct Drawing {
+    symbol: [u8; 32],
+    recipe: data::Recipe,
+}
+
+impl Drawing {
+    fn new(cx: &Cx<'_>, table: &Table, t: &Ty, rt: &RTy) -> Result<Self> {
+        let key = match table {
+            Table::Record => super::DataKey::Record(rt.clone()),
+            Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+        };
+        Ok(Self {
+            symbol: key.symbol(),
+            recipe: data::table(cx, table, t, rt.clone())?,
+        })
+    }
+}
+
+/// The tables that the bodies of a program refer to, each made once by the
+/// first worker that lowers such a body. The collector is a single thread,
+/// and all it has to do then is to give them slots.
+#[derive(Default)]
+struct Drawings(Mutex<FxMap<RTy, Vec<(Table, Slot)>>>);
+
+/// Locked until the table is made.
+type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
+
+impl Drawings {
+    fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
+        for ((table, t), rt) in l.tables.iter().zip(&l.receivers) {
+            let slot = Slot::default();
+            let mut value = slot.lock().unwrap();
+            {
+                let mut made = self.0.lock().unwrap();
+                if !made.contains_key(rt) {
+                    made.insert(rt.clone(), vec![]);
+                }
+                let made = made.get_mut(rt).expect("a receiver");
+                if made.iter().any(|(other, _)| other == table) {
+                    continue;
+                }
+                made.push((table.clone(), slot.clone()));
+            }
+            *value = Some(Drawing::new(cx, table, t, rt));
+        }
+    }
+
+    fn take(&self, table: &Table, rt: &RTy) -> Option<Result<Drawing>> {
+        let slot = {
+            let made = self.0.lock().unwrap();
+            let (_, slot) = made.get(rt)?.iter().find(|(other, _)| other == table)?;
+            slot.clone()
+        };
+        slot.lock().unwrap().take()
+    }
+}
+
+/// Equal values get the same number, on whichever threads they are met. The
+/// numbers are dense, but which value has which depends on the threads.
+struct Numbers<T> {
+    shards: [Mutex<FxMap<T, u32>>; 16],
+    next: AtomicU32,
+}
+
+impl<T> Default for Numbers<T> {
+    fn default() -> Self {
+        Self {
+            shards: Default::default(),
+            next: AtomicU32::new(0),
+        }
+    }
+}
+
+impl<T: Clone + Eq + std::hash::Hash> Numbers<T> {
+    fn of(&self, value: &T) -> u32 {
+        let shard = (hash_of(value) >> 60) as usize;
+        let mut shard = self.shards[shard].lock().unwrap();
+        if let Some(&number) = shard.get(value) {
+            return number;
+        }
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        shard.insert(value.clone(), number);
+        number
+    }
+}
+
+/// What the workers of one pass share. The collector is a single thread, so
+/// they do all that does not depend on the order of the bodies: they make
+/// the tables, and compare types and functions with those of other bodies.
+#[derive(Default)]
+struct Shared {
+    drawings: Drawings,
+    types: Numbers<RTy>,
+    functions: Numbers<InstanceKey>,
+}
+
+/// The numbers of what one body refers to, in the order of its own tables.
+pub(super) struct Numbered {
+    types: Vec<u32>,
+    callees: Vec<u32>,
+}
+
+impl Shared {
+    fn prepare(&self, cx: &Cx<'_>, l: &LocalSlots) -> Numbered {
+        self.drawings.make(cx, l);
+        let types = l.types.iter().map(|t| self.types.of(t));
+        let callees = l.callees.iter().map(|f| self.functions.of(&f.key));
+        Numbered {
+            types: types.collect(),
+            callees: callees.collect(),
+        }
+    }
+}
+
+/// What the collector found for each number so far.
+struct Found<T>(Vec<Option<T>>);
+
+impl<T: Copy> Found<T> {
+    fn get(&self, number: u32) -> Option<T> {
+        self.0.get(number as usize).copied().flatten()
+    }
+
+    fn set(&mut self, number: u32, value: T) {
+        let at = number as usize;
+        if self.0.len() <= at {
+            self.0.resize(at + 1, None);
+        }
+        self.0[at] = Some(value);
     }
 }
 
@@ -229,7 +376,7 @@ pub(super) fn link_with<M: Send>(
     plan: c::check::BodySchedule<'_>,
     mut replay: impl FnMut(&Instance) -> Option<Result<(Function, M)>>,
     produce: impl Fn(Instance) -> Result<(Function, M)> + Sync,
-    slots_of: impl Fn(&M) -> &LocalSlots,
+    slots_of: impl Fn(&M) -> &LocalSlots + Sync,
     mut retain: impl FnMut(usize, M),
 ) -> Result<(Program, Index)> {
     let mut index = Index::default();
@@ -237,7 +384,10 @@ pub(super) fn link_with<M: Send>(
         target: Some(cx.target),
         ..Program::default()
     });
+    let shared = Shared::default();
+    let alone = proverb_work::workers(plan.schedule.threads) == 1;
     let mut linker = Linker::new(cx, entries, &mut index, &mut program);
+    linker.drawings = Some(&shared.drawings);
     linker.scalars();
     let mut jobs = vec![];
     if let Roots::Selected(selected) = roots {
@@ -272,13 +422,18 @@ pub(super) fn link_with<M: Send>(
         jobs.into_iter(),
         |(_, inst)| shard(inst),
         |(_, inst)| inst.key.scheduling_key(plan),
-        |(_, inst)| replay(inst),
-        |(_, inst)| produce(inst),
+        |(_, inst)| Some(replay(inst)?.map(|(function, metadata)| (function, metadata, None))),
+        |(_, inst)| {
+            let (function, metadata) = produce(inst)?;
+            let numbered = (!alone).then(|| shared.prepare(cx, slots_of(&metadata)));
+            Ok((function, metadata, numbered))
+        },
         |slot, result, pending| {
-            let (function, metadata) = result?;
-            let imports = linker.discover(slots_of(&metadata), pending)?;
+            let (function, metadata, numbered) = result?;
+            let numbered = numbered.as_ref();
+            let imports = linker.discover(slots_of(&metadata), numbered, pending)?;
             if link_error.is_none() {
-                match linker.relocate(slot, function, slots_of(&metadata), &imports) {
+                match linker.relocate(slot, function, slots_of(&metadata), numbered, &imports) {
                     Ok(f) => {
                         retain(slot, metadata);
                         linker.image().functions.push(f);
@@ -319,6 +474,9 @@ pub(super) struct Linker<'a, 'p> {
     entries: Entries,
     index: &'a mut Index,
     program: &'a mut Arc<Program>,
+    drawings: Option<&'a Drawings>,
+    numbered_types: Found<Option<TypeId>>,
+    numbered_functions: Found<usize>,
     /// The types of data get their numbers after those of every function.
     data: Vec<(usize, Data)>,
     /// The data of the program as it was that got another value.
@@ -339,6 +497,9 @@ impl<'a, 'p> Linker<'a, 'p> {
             entries,
             index,
             program,
+            drawings: None,
+            numbered_types: Found(vec![]),
+            numbered_functions: Found(vec![]),
             data: vec![],
             changed: Default::default(),
             statics,
@@ -403,8 +564,24 @@ impl<'a, 'p> Linker<'a, 'p> {
     }
 
     /// Ask for what a body refers to.
-    pub fn discover(&mut self, l: &LocalSlots, pending: &mut Pending<Job>) -> Result<Imports> {
-        let callees = l.callees.iter().map(|i| self.import(i, pending)).collect();
+    pub fn discover(
+        &mut self,
+        l: &LocalSlots,
+        numbered: Option<&Numbered>,
+        pending: &mut Pending<Job>,
+    ) -> Result<Imports> {
+        let callees = match numbered {
+            None => l.callees.iter().map(|i| self.import(i, pending)).collect(),
+            Some(numbered) => (l.callees.iter().zip(&numbered.callees))
+                .map(|(callee, &number)| {
+                    self.numbered_functions.get(number).unwrap_or_else(|| {
+                        let slot = self.import(callee, pending);
+                        self.numbered_functions.set(number, slot);
+                        slot
+                    })
+                })
+                .collect(),
+        };
         for (name, member) in &l.members {
             let family = self.family(name)?;
             if std::mem::replace(&mut family.called[*member], true) {
@@ -424,54 +601,74 @@ impl<'a, 'p> Linker<'a, 'p> {
                 }
             }
         }
-        let tables = l
-            .tables
-            .iter()
-            .map(|(table, t)| self.table(table, t, pending))
+        let tables = (l.tables.iter().zip(&l.receivers))
+            .map(|((table, t), rt)| self.table(table, t, rt, pending))
             .collect::<Result<_>>()?;
         Ok(Imports { callees, tables })
     }
 
-    fn table(&mut self, table: &Table, t: &Ty, pending: &mut Pending<Job>) -> Result<usize> {
-        let cx = self.cx;
-        let rt = cx.rty(t)?;
-        let family = match table {
-            Table::Record => None,
-            Table::Members(b) => Some(&b.r#trait),
-        };
-        let bucket = (rt, family.cloned());
-        if let Some(found) = self.index.tables.get(&bucket)
+    fn table(
+        &mut self,
+        table: &Table,
+        t: &Ty,
+        rt: &RTy,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
+        if let Some(found) = self.index.tables.get(rt)
             && let Some((_, slot)) = found.iter().find(|(b, _)| b == table)
         {
             return Ok(*slot);
         }
-        let rt = bucket.0.clone();
-        let key = match table {
-            Table::Record => super::DataKey::Record(rt.clone()),
-            Table::Members(b) => super::DataKey::members(cx.st, rt.clone(), b)?,
+        let drawing = match self.drawings.and_then(|made| made.take(table, rt)) {
+            Some(drawing) => drawing?,
+            None => Drawing::new(self.cx, table, t, rt)?,
         };
-        let recipe = match family {
-            None => data::table(cx, table, t, rt, |_| false)?,
-            Some(name) => {
-                let called = &self.family(name)?.called;
-                data::table(cx, table, t, rt, |i| called[i])?
-            }
-        };
+        let Drawing { symbol, recipe } = drawing;
+        let entries = recipe.entries();
         let mut item = recipe.item;
-        for word in &mut item.init {
-            if let Operand::Function(i) = word {
-                *i = self.import(&recipe.imports[*i], pending);
-            }
+        for (at, word) in item.init.iter_mut().enumerate() {
+            let Operand::Function(i) = word else { continue };
+            *i = match &recipe.members {
+                Some((members, _)) if at < entries => self.entry(members, at, pending)?,
+                _ => self.import(&recipe.imports[*i - entries], pending),
+            };
         }
         let slot = self.reserve_data(Data::Table(recipe.types));
         let program = self.image();
         program.statics[slot] = item;
-        program.generated_data.insert(slot, key.symbol());
-        if let (Some(name), Some(members)) = (family, recipe.members) {
-            self.family(name)?.tables.push((slot, members));
+        program.generated_data.insert(slot, symbol);
+        if let Some((members, _)) = recipe.members {
+            let family = self.family(members.family())?;
+            family.tables.push((slot, members));
         }
-        let bucket = self.index.tables.entry(bucket).or_default();
-        bucket.push((table.clone(), slot));
+        let row = (table.clone(), slot);
+        match self.index.tables.get_mut(rt) {
+            Some(tables) => tables.push(row),
+            None => {
+                self.index.tables.insert(rt.clone(), vec![row]);
+            }
+        }
+        Ok(slot)
+    }
+
+    /// The function for one member in a new table.
+    fn entry(
+        &mut self,
+        members: &data::Members,
+        at: usize,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
+        let family = self.family(members.family())?;
+        if family.called[at] {
+            let entry = members.entry(&family.members[at]);
+            return Ok(self.import(&entry, pending));
+        }
+        if let Some(slot) = family.uncalled[at] {
+            return Ok(slot);
+        }
+        let stub = members.uncalled(&family.members[at]);
+        let slot = self.import(&stub, pending);
+        self.family(members.family())?.uncalled[at] = Some(slot);
         Ok(slot)
     }
 
@@ -504,6 +701,7 @@ impl<'a, 'p> Linker<'a, 'p> {
         slot: usize,
         mut f: Function,
         l: &LocalSlots,
+        numbered: Option<&Numbered>,
         imports: &Imports,
     ) -> Result<Function> {
         if let Some(symbol) = l.generated_symbol
@@ -519,11 +717,19 @@ impl<'a, 'p> Linker<'a, 'p> {
                 super::body::Data::Table(k) => imports.tables[*k],
             })
             .collect();
-        let types = l
-            .types
-            .iter()
-            .map(|t| self.id(t))
-            .collect::<Result<Vec<_>>>()?;
+        let types = match numbered {
+            None => l.types.iter().map(|t| self.id(t)).collect(),
+            Some(numbered) => (l.types.iter().zip(&numbered.types))
+                .map(|(t, &number)| {
+                    if let Some(id) = self.numbered_types.get(number) {
+                        return Ok(id);
+                    }
+                    let id = self.id(t)?;
+                    self.numbered_types.set(number, id);
+                    Ok(id)
+                })
+                .collect::<Result<Vec<_>>>(),
+        }?;
         let globals = &self.program.types;
         let ty = |id: TypeId| -> Result<TypeId> {
             types[id.0].ok_or_else(|| unsupported("a logical type where a value is needed"))

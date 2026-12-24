@@ -11,9 +11,11 @@ use proverb_core::chapter13::{self as c, Ty};
 pub(super) struct Recipe {
     pub item: Static,
     pub types: Vec<RTy>,
+    /// For a member table, how to name its entries, and how many it has.
+    /// They are its first words, and the first functions it refers to.
+    pub members: Option<(Members, usize)>,
+    /// The functions it refers to after those.
     pub imports: Vec<Instance>,
-    /// For a member table, how to name its entries.
-    pub members: Option<Members>,
 }
 
 /// The functions of one member table. Its first words are the trait's
@@ -27,6 +29,11 @@ pub(super) struct Members {
 }
 
 impl Members {
+    /// The name of the trait.
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
     pub fn entry(&self, member: &str) -> Instance {
         Instance {
             name: format!("{}.{member}", self.label),
@@ -40,7 +47,8 @@ impl Members {
         }
     }
 
-    fn uncalled(&self, member: &str) -> Instance {
+    /// What stands for a member that nothing calls through a table.
+    pub fn uncalled(&self, member: &str) -> Instance {
         Instance {
             name: format!("{}.{member}<uncalled>", self.family),
             types: vec![],
@@ -61,13 +69,29 @@ impl Recipe {
                 init: vec![],
             },
             types: vec![storage],
-            imports: vec![],
             members: None,
+            imports: vec![],
         }
     }
 
+    pub fn entries(&self) -> usize {
+        self.members.as_ref().map_or(0, |(_, count)| *count)
+    }
+
+    /// The functions it refers to, where every member has its own entry.
+    pub fn functions(&self, cx: &Cx<'_>) -> Result<Vec<Instance>> {
+        let mut functions = Vec::with_capacity(self.entries() + self.imports.len());
+        if let Some((members, _)) = &self.members {
+            let names = runtime_members(cx, &members.family)?;
+            functions.extend(names.iter().map(|(name, _)| members.entry(name)));
+        }
+        functions.extend(self.imports.iter().cloned());
+        Ok(functions)
+    }
+
     fn address(&mut self, instance: Instance) {
-        self.item.init.push(Operand::Function(self.imports.len()));
+        let function = self.entries() + self.imports.len();
+        self.item.init.push(Operand::Function(function));
         self.imports.push(instance);
     }
 
@@ -104,14 +128,7 @@ pub(super) fn source(s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
-/// `called` tells which of the trait's members get their own entry.
-pub(super) fn table(
-    cx: &Cx<'_>,
-    table: &Table,
-    t: &Ty,
-    rt: RTy,
-    called: impl Fn(usize) -> bool,
-) -> Result<Recipe> {
+pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recipe> {
     let Table::Members(bound) = table else {
         let mut out = Recipe::new(format!("record for {rt}"), RTy::Record(0));
         out.record(cx, t, rt);
@@ -123,8 +140,8 @@ pub(super) fn table(
         format!("{label} table for {rt}"),
         RTy::Table(family.clone()),
     );
-    let runtime = runtime_members(cx, family)?;
-    if !runtime.is_empty() {
+    let entries = runtime_members(cx, family)?.len();
+    if entries > 0 {
         let members = Members {
             family: family.clone(),
             label,
@@ -136,14 +153,8 @@ pub(super) fn table(
             // when it has no runtime value. Do not require its layout here.
             arguments: method_arguments(cx.st, &bound.args)?,
         };
-        for (i, (name, _)) in runtime.into_iter().enumerate() {
-            out.address(if called(i) {
-                members.entry(name)
-            } else {
-                members.uncalled(name)
-            });
-        }
-        out.members = Some(members);
+        out.item.init.extend((0..entries).map(Operand::Function));
+        out.members = Some((members, entries));
     }
     for a in &trait_decl(cx, family)?.assocs {
         let at = assoc_at(cx, bound, t, a);

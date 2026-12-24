@@ -277,6 +277,7 @@ pub struct DataRequest<'b, 'e, 'p> {
 pub struct LocalData<'e, 'p> {
     plan: &'e Erasure<'p>,
     recipe: super::data::Recipe,
+    functions: Vec<Instance>,
 }
 
 impl<'e, 'p> LocalBody<'e, 'p> {
@@ -307,14 +308,15 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         let cx = &self.plan.cx;
         let recipe = match self.item {
             DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
-            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?, |_| true)?,
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
             DataRef::Members(bound, t) => {
                 let table = Table::Members(bound.clone());
-                super::data::table(cx, &table, t, cx.rty(t)?, |_| true)?
+                super::data::table(cx, &table, t, cx.rty(t)?)?
             }
         };
         Ok(LocalData {
             plan: self.plan,
+            functions: recipe.functions(cx)?,
             recipe,
         })
     }
@@ -330,7 +332,7 @@ impl<'e, 'p> LocalData<'e, 'p> {
     /// Function operands index these requests, including witness thunks
     /// and drop routines. They can be materialized in any order.
     pub fn imports(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
-        self.recipe.imports.iter().map(|inst| Request {
+        self.functions.iter().map(|inst| Request {
             plan: self.plan,
             instance: inst.clone(),
         })

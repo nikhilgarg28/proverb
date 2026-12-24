@@ -506,8 +506,8 @@ impl Snapshot {
                 let Lowered {
                     function, slots: l, ..
                 } = &entry.body;
-                let imports = linker.discover(l, pending)?;
-                let function = linker.relocate(slot, function.clone(), l, &imports)?;
+                let imports = linker.discover(l, None, pending)?;
+                let function = linker.relocate(slot, function.clone(), l, None, &imports)?;
                 lowered += 1;
                 let new = affected.binary_search(&slot).is_err();
                 if new {

@@ -51,6 +51,9 @@ pub(crate) struct LocalSlots {
     pub(crate) callees: Vec<Instance>,
     /// The member tables it refers to, by trait and concrete type.
     pub(crate) tables: Vec<(super::Table, Ty)>,
+    /// The runtime type of the concrete type of each of `tables`, computed
+    /// by the lowering worker too.
+    pub(crate) receivers: Vec<RTy>,
     /// The members it calls through a table given at run time, each once:
     /// the trait and the entry's position.
     pub(crate) members: Vec<(String, usize)>,
@@ -2340,6 +2343,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 types: self.types,
                 callees: self.callees,
                 tables: self.tables,
+                receivers: vec![],
                 members: self.members,
                 data: self.data,
             },
