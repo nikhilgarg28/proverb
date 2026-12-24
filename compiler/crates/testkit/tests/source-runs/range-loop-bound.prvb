@@ -1,0 +1,48 @@
+//~ exit 42
+// A loop's ends need not be literals. What the body knows of `i` comes from
+// the range the loop starts from.
+fn sum(xs: &[u8]) -> u32 {
+    let mut total = 0u32;
+    for i in 0..xs.len() {
+        total = total.wrapping_add(xs[i] as u32);
+    }
+    total
+}
+
+fn sum_first(xs: &[u8], n: usize) -> u32
+    needs(@(n <= xs.len()))
+{
+    let mut total = 0u32;
+    for i in 0usize..n {
+        total = total.wrapping_add(xs[i] as u32);
+    }
+    total
+}
+
+fn rises(xs: &[u8]) -> u32 {
+    let mut count = 0u32;
+    for i in 1..xs.len() {
+        if xs[i - 1] < xs[i] {
+            count = count.wrapping_add(1);
+        }
+    }
+    count
+}
+
+fn between(from: i32, to: i32) -> u32 {
+    let mut count = 0u32;
+    for i in from..to {
+        let _above: @(from <= i) = _;
+        let _below: @(i < to) = _;
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+fn main() -> u32 {
+    let data = [5u8, 9u8, 6u8];
+    sum(&data[..])
+        .wrapping_add(sum_first(&data[..], 2))
+        .wrapping_add(rises(&data[..]))
+        .wrapping_add(between(-3, 4))
+}

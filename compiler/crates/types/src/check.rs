@@ -1501,6 +1501,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The type with every bound variable replaced.
     fn zonk(&mut self, t: Ty) -> Ty {
+        if self.tys.settled(t) {
+            return t;
+        }
         let t = self.shallow(t);
         let each = |s: &mut Self, l: List| {
             let parts: Vec<Ty> = s.tys.list(l).to_vec();
@@ -1760,9 +1763,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn projections_resolved(&mut self, t: Ty) -> Ty {
+        if self.tys.settled(t) {
+            return t;
+        }
         let t = self.shallow(t);
         fn contains(cx: &Fcx<'_, '_>, t: Ty) -> bool {
             let store = &cx.tys;
+            if store.settled(t) {
+                return false;
+            }
             match cx.kind(t) {
                 Kind::Associated(..) => true,
                 Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
