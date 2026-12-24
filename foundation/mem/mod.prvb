@@ -4,7 +4,8 @@
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
 
-use foundation::logical::{Nat, pow, pow2_pos, sym};
+use foundation::proof::Goal;
+use foundation::logical::{Nat, pow, pow2_pos};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
@@ -46,34 +47,22 @@ pub logic fn is_pow2(n: Nat) -> Prop {
 
 // Every power of two is one.
 pub logic fn pow2_is_pow2(k: Nat) -> @(is_pow2(pow(2, k))) {
-    rewrite is_pow2(pow(2, k))
-        => unfold!(is_pow2(pow(2, k)))
-        by prove!(is_pow2(pow(2, k)) === unfold!(is_pow2(pow(2, k))));
-    |h: @(forall |j: Nat| pow(2, k) !== pow(2, j))| {
-        let all: @(forall |j: Nat| pow(2, k) !== pow(2, j)) = h;
-        let d: @(pow(2, k) !== pow(2, k)) = all(k);
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(is_pow2))
 }
 
 // To show a power of two, show that not every exponent misses it.
 pub logic fn pow2_from(n: Nat, h: @(!(forall |k: Nat| n !== pow(2, k)))) -> @(is_pow2(n)) {
-    let p: @(!(forall |k: Nat| n !== pow(2, k))) = h;
-    rewrite is_pow2(n) => unfold!(is_pow2(n)) by prove!(is_pow2(n) === unfold!(is_pow2(n)));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // What being a power of two says: some exponent gives it.
 pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== pow(2, k))) {
-    let p: @(is_pow2(n)) = h;
-    rewrite is_pow2(n) => unfold!(is_pow2(n)) by prove!(is_pow2(n) === unfold!(is_pow2(n)));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // What equals a power of two is one.
 pub logic fn pow2_same(n: Nat, m: Nat, same: @(n === m), power: @(is_pow2(n))) -> @(is_pow2(m)) {
-    rewrite m => n by sym(same);
-    power
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // No power of two is zero.
@@ -93,8 +82,8 @@ pub logic fn pow2_some(n: Nat, power: @(is_pow2(n))) -> @(0 < n) {
 
 // `T`'s alignment is a power of two.
 pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
-    rewrite layout_align<T>() => pow(2, layout_log<T>()) by layout_align_pow<T>();
-    pow2_is_pow2(layout_log<T>())
+    let found = pow2_is_pow2(layout_log<T>());
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The size and alignment of `T` on the target, in bytes: constants of the

@@ -6,6 +6,7 @@
 // load, take and store relations check the live block's extent and alignment.
 // A store must cover every overlapping record, including those that start earlier.
 
+use foundation::proof::Goal;
 use foundation::logical::{
     Nat,
     funext,
@@ -32,7 +33,6 @@ use foundation::mem::{
     layout_size,
     layout_align,
     layout_count,
-    layout_size_mul,
     is_pow2,
     layout_align_is_pow2,
     pow2_from,
@@ -61,15 +61,12 @@ impl Loc {
     // A positive step changes the identity even at zero stride.
     pub logic fn elem_other<T: ?Discard>(a: Loc, j: Nat, pos: @(1 <= j)) -> @(a !== a.elem<T>(j)) {
         let index: @(a.elem<T>(j).cell() === a.cell() + j) = {
-            rewrite a.elem<T>(j)
-                => unfold!(a.elem<T>(j))
-                by prove!(a.elem<T>(j) === unfold!(a.elem<T>(j)));
             _
         };
         |e: @(a === a.elem<T>(j))| {
             let eq: @(a === a.elem<T>(j)) = e;
-            rewrite a.elem<T>(j) => a by sym(eq);
-            unreachable(_)
+            let known = sym(eq);
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
         }
     }
 
@@ -85,9 +82,6 @@ impl Loc {
 
     // Element 0 of a run is where the run starts.
     pub logic fn elem_zero<T: ?Discard>(a: Loc) -> @(a.elem<T>(0) === a) {
-        rewrite a.elem<T>(0)
-            => unfold!(a.elem<T>(0))
-            by prove!(a.elem<T>(0) === unfold!(a.elem<T>(0)));
         let z: @(0 * layout_size<T>() === 0) = zero_mul(layout_size<T>());
         let m: @(
             Loc {
@@ -112,15 +106,6 @@ impl Loc {
     pub logic fn elem_add<T: ?Discard>(a: Loc, k: Nat, i: Nat) -> @(
         a.elem<T>(k).elem<T>(i) === a.elem<T>(k + i)
     ) {
-        rewrite a.elem<T>(k).elem<T>(i)
-            => unfold!(a.elem<T>(k).elem<T>(i))
-            by prove!(a.elem<T>(k).elem<T>(i) === unfold!(a.elem<T>(k).elem<T>(i)));
-        rewrite a.elem<T>(k + i)
-            => unfold!(a.elem<T>(k + i))
-            by prove!(a.elem<T>(k + i) === unfold!(a.elem<T>(k + i)));
-        rewrite a.elem<T>(k)
-            => unfold!(a.elem<T>(k))
-            by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
         let d: @((k + i) * layout_size<T>() === k * layout_size<T>() + i * layout_size<T>()) =
             add_mul(k, i, layout_size<T>());
         loc_parts(
@@ -148,14 +133,12 @@ impl Loc {
     pub logic fn step_addr(a: Loc, size: Nat, k: Nat) -> @(
         a.step(size, k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k * size }
     ) {
-        rewrite a.step(size, k) => unfold!(a.step(size, k));
         _
     }
 
     pub logic fn step_cell(a: Loc, size: Nat, k: Nat) -> @(
         a.step(size, k).cell() === a.cell() + k
     ) {
-        rewrite a.step(size, k) => unfold!(a.step(size, k));
         _
     }
 
@@ -165,28 +148,11 @@ impl Loc {
     }
 
     pub logic fn byte_zero(a: Loc) -> @(a.byte(0) === a) {
-        rewrite a.byte(0) => a.step(1, 0) by prove!(a.byte(0) === unfold!(a.byte(0)));
         Loc::step_zero(a, 1)
     }
 
     // Byte `k` of the bytes from byte `j` is byte `j + k`.
     pub logic fn byte_add(a: Loc, j: Nat, k: Nat) -> @(a.byte(j).byte(k) === a.byte(j + k)) {
-        rewrite a.byte(j).byte(k)
-            => a.byte(j).step(1, k)
-            by prove!(a.byte(j).byte(k) === unfold!(a.byte(j).byte(k)));
-        rewrite a.byte(j) => a.step(1, j) by prove!(a.byte(j) === unfold!(a.byte(j)));
-        rewrite a.byte(j + k)
-            => a.step(1, j + k)
-            by prove!(a.byte(j + k) === unfold!(a.byte(j + k)));
-        rewrite a.step(1, j).step(1, k)
-            => unfold!(a.step(1, j).step(1, k))
-            by prove!(a.step(1, j).step(1, k) === unfold!(a.step(1, j).step(1, k)));
-        rewrite a.step(1, j + k)
-            => unfold!(a.step(1, j + k))
-            by prove!(a.step(1, j + k) === unfold!(a.step(1, j + k)));
-        rewrite a.step(1, j)
-            => unfold!(a.step(1, j))
-            by prove!(a.step(1, j) === unfold!(a.step(1, j)));
         loc_parts(
             a.addr.blk,
             a.addr.off + j * 1 + k * 1,
@@ -202,30 +168,22 @@ impl Loc {
     pub logic fn elem_byte<T: ?Discard>(a: Loc, k: Nat, one: @(layout_size<T>() === 1)) -> @(
         a.elem<T>(k) === a.byte(k)
     ) {
-        rewrite a.elem<T>(k)
-            => unfold!(a.elem<T>(k))
-            by prove!(a.elem<T>(k) === unfold!(a.elem<T>(k)));
-        rewrite a.byte(k) => a.step(1, k) by prove!(a.byte(k) === unfold!(a.byte(k)));
-        rewrite a.step(1, k)
-            => unfold!(a.step(1, k))
-            by prove!(a.step(1, k) === unfold!(a.step(1, k)));
-        rewrite layout_size<T>() => 1 by one;
+        let known: @(a.elem<T>(k) === unfold!(a.elem<T>(k))) = _;
+        let known2: @(a.byte(k) === a.step(1, k)) = _;
+        let known3: @(a.step(1, k) === unfold!(a.step(1, k))) = _;
+        let known4: @(layout_size<T>() === 1) = _;
         _
     }
 
     pub logic fn byte_addr(a: Loc, k: Nat) -> @(
         a.byte(k).addr() === Addr { blk: a.addr().blk, off: a.addr().off + k }
     ) {
-        rewrite a.byte(k) => a.step(1, k) by prove!(a.byte(k) === unfold!(a.byte(k)));
-        rewrite a.step(1, k).addr()
-            => Addr { blk: a.addr().blk, off: a.addr().off + k * 1 }
-            by Loc::step_addr(a, 1, k);
-        rewrite k * 1 => k;
-        _
+        let one: @(k * 1 === k) = _;
+        let known = Loc::step_addr(a, 1, k);
+        prove!(_) by |g: Goal| g.open(names!(Loc::byte)).substitute().check()
     }
 
     pub logic fn step_zero(a: Loc, size: Nat) -> @(a.step(size, 0) === a) {
-        rewrite a.step(size, 0) => unfold!(a.step(size, 0));
         let z: @(0 * size === 0) = zero_mul(size);
         let m: @(
             Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off + 0 * size }, cell: a.cell + 0 }
@@ -238,8 +196,6 @@ impl Loc {
     pub logic fn elem_step<T: ?Discard>(a: Loc, i: Nat) -> @(
         a.elem<T>(i) === a.step(layout_size<T>(), i)
     ) {
-        rewrite a.elem<T>(i) => unfold!(a.elem<T>(i));
-        rewrite a.step(layout_size<T>(), i) => unfold!(a.step(layout_size<T>(), i));
         _
     }
 }
@@ -257,8 +213,6 @@ logic fn loc_parts(
     Loc { addr: Addr { blk: b, off: o1 }, cell: c1 }
         === Loc { addr: Addr { blk: b, off: o2 }, cell: c2 }
 ) {
-    rewrite o1 => o2 by e1;
-    rewrite c1 => c2 by e2;
     _
 }
 
@@ -272,25 +226,16 @@ pub logic fn cell_at(blk: Nat, size: Nat, k: Nat) -> Loc {
 pub logic fn cell_at_blk(blk: Nat, size: Nat, k: Nat) -> @(
     cell_at(blk, size, k).addr().blk === blk
 ) {
-    rewrite cell_at(blk, size, k)
-        => unfold!(cell_at(blk, size, k))
-        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
 pub logic fn cell_at_off(blk: Nat, size: Nat, k: Nat) -> @(
     cell_at(blk, size, k).addr().off === k * size
 ) {
-    rewrite cell_at(blk, size, k)
-        => unfold!(cell_at(blk, size, k))
-        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
 pub logic fn cell_at_cell(blk: Nat, size: Nat, k: Nat) -> @(cell_at(blk, size, k).cell() === k) {
-    rewrite cell_at(blk, size, k)
-        => unfold!(cell_at(blk, size, k))
-        by prove!(cell_at(blk, size, k) === unfold!(cell_at(blk, size, k)));
     _
 }
 
@@ -299,15 +244,6 @@ impl Loc {
     pub logic fn carved_elem<T: ?Discard>(i: Nat, n: Nat, j: Nat) -> @(
         cell_at(i, n, 0).elem<T>(j) === cell_at(i, layout_size<T>(), j)
     ) {
-        rewrite cell_at(i, n, 0).elem<T>(j)
-            => unfold!(cell_at(i, n, 0).elem<T>(j))
-            by prove!(cell_at(i, n, 0).elem<T>(j) === unfold!(cell_at(i, n, 0).elem<T>(j)));
-        rewrite cell_at(i, n, 0)
-            => unfold!(cell_at(i, n, 0))
-            by prove!(cell_at(i, n, 0) === unfold!(cell_at(i, n, 0)));
-        rewrite cell_at(i, layout_size<T>(), j)
-            => unfold!(cell_at(i, layout_size<T>(), j))
-            by prove!(cell_at(i, layout_size<T>(), j) === unfold!(cell_at(i, layout_size<T>(), j)));
         let zero = zero_mul(n);
         loc_parts(i, 0 * n + j * layout_size<T>(), j * layout_size<T>(), 0 + j, j, _, _)
     }
@@ -322,8 +258,7 @@ pub logic fn same_blocks(a: Loc, b: Loc, d: @(a.addr().blk !== b.addr().blk)) ->
         b,
         |e: @(a === b)| {
             let k: @(a.addr().blk !== b.addr().blk) = d;
-            rewrite a => b by e;
-            unreachable(_)
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
         },
     )
 }
@@ -366,7 +301,6 @@ pub logic fn rec_of<T: ?Discard>(v: Snap<T>, copyable: bool) -> Rec {
 pub logic fn record_width<T: ?Discard>(v: Snap<T>, cp: bool) -> @(
     rec_of(v, cp).width === layout_size<T>()
 ) {
-    rewrite rec_of(v, cp) => unfold!(rec_of(v, cp));
     _
 }
 
@@ -408,23 +342,17 @@ pub logic fn multiple(n: Nat, a: Nat) -> Prop {
 #[decreases(i)]
 logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
     if decide!(i === 0) {
-        rewrite i => 0 by prove!(i === 0);
-        rewrite 0 * n => 0 by zero_mul(n);
-        rewrite 0 * a => 0 by zero_mul(a);
-        zero_mul(n * a)
+        let known = zero_mul(n);
+        let known2 = zero_mul(a);
+        let known3 = zero_mul(n * a);
+        prove!(_) by |g: Goal| g.substitute().check()
     } else {
         let k: Nat = i - 1;
         let e: @(k + 1 === i) = _;
         let ih: @(k * (n * a) === (k * n) * a) = mul_assoc(k, n, a);
-        let step: @((k + 1) * (n * a) === ((k + 1) * n) * a) = {
-            rewrite (k + 1) * n => k * n + n by succ_mul(k, n);
-            rewrite (k * n + n) * a => k * n * a + n * a by add_mul(k * n, n, a);
-            rewrite (k + 1) * (n * a) => k * (n * a) + n * a by succ_mul(k, n * a);
-            rewrite k * (n * a) => (k * n) * a by ih;
-            _
-        };
-        rewrite k + 1 => i by e;
-        step
+        let step: @((k + 1) * (n * a) === ((k + 1) * n) * a) = prove!(_)
+            by |g: Goal| g.simplify(names!(succ_mul, add_mul)).check();
+        foundation::logical::subst(e, |q: Nat| q * (n * a) === (q * n) * a, step)
     }
 }
 
@@ -433,20 +361,17 @@ logic fn mul_assoc(i: Nat, n: Nat, a: Nat) -> @(i * (n * a) === (i * n) * a) {
 pub logic fn offset_multiple<T: ?Discard>(i: Nat) -> @(
     multiple(i * layout_size<T>(), layout_align<T>())
 ) {
-    rewrite multiple(i * layout_size<T>(), layout_align<T>())
-        => unfold!(multiple(i * layout_size<T>(), layout_align<T>()));
-    |h: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>())| {
-        let all: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>()) = h;
-        let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) =
-            all(i * layout_count<T>());
-        let yes: @(i * layout_size<T>() === (i * layout_count<T>()) * layout_align<T>()) = {
-            rewrite layout_size<T>()
-                => layout_count<T>() * layout_align<T>()
-                by layout_size_mul<T>();
-            mul_assoc(i, layout_count<T>(), layout_align<T>())
+    let opened: @(unfold!(multiple(i * layout_size<T>(), layout_align<T>()))) =
+        |h: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>())| {
+            let all: @(forall |q: Nat| i * layout_size<T>() !== q * layout_align<T>()) = h;
+            let no: @(i * layout_size<T>() !== (i * layout_count<T>()) * layout_align<T>()) =
+                all(i * layout_count<T>());
+            let yes: @(i * layout_size<T>() === (i * layout_count<T>()) * layout_align<T>()) = {
+                mul_assoc(i, layout_count<T>(), layout_align<T>())
+            };
+            unreachable(_)
         };
-        unreachable(_)
-    }
+    opened
 }
 
 // The two forms are equivalent to divisibility (Machine.blockAligned_iff).
@@ -462,23 +387,22 @@ pub logic fn block_alignment<T: ?Discard>(
     enough: @(layout_align<T>() <= al),
 ) -> @(block_aligned(al, layout_align<T>())) {
     let valid = layout_align_is_pow2<T>();
-    rewrite block_aligned(al, layout_align<T>()) => unfold!(block_aligned(al, layout_align<T>()));
-    _
+    prove!(_) by |g: Goal| g.search(names!(block_aligned))
 }
 
 pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req)) -> @(
     block_aligned(al, req)
 ) {
     let factor: @(multiple(al, req)) = {
-        rewrite multiple(al, req) => unfold!(multiple(al, req));
-        |h: @(forall |q: Nat| al !== q * req)| {
-            let all: @(forall |q: Nat| al !== q * req) = h;
-            let no: @(al !== k * req) = all(k);
-            unreachable(_)
-        }
+        let opened: @(unfold!(multiple(al, req))) =
+            |h: @(forall |q: Nat| al !== q * req)| {
+                let all: @(forall |q: Nat| al !== q * req) = h;
+                let no: @(al !== k * req) = all(k);
+                unreachable(_)
+            };
+        opened
     };
-    rewrite block_aligned(al, req) => unfold!(block_aligned(al, req));
-    _
+    prove!(_) by |g: Goal| g.search(names!(block_aligned))
 }
 
 // ---------------------------------------------------------------------
@@ -486,18 +410,17 @@ pub logic fn block_factor(al: Nat, req: Nat, k: Nat, eq: @(al === k * req)) -> @
 // ---------------------------------------------------------------------
 
 pub logic fn multiple_of(n: Nat, a: Nat, k: Nat, e: @(n === k * a)) -> @(multiple(n, a)) {
-    rewrite multiple(n, a) => unfold!(multiple(n, a));
-    |h: @(forall |q: Nat| n !== q * a)| {
-        let all: @(forall |q: Nat| n !== q * a) = h;
-        let no: @(n !== k * a) = all(k);
-        unreachable(_)
-    }
+    let found: @((unfold!(multiple(n, a)))) =
+        |h: @(forall |q: Nat| n !== q * a)| {
+            let all: @(forall |q: Nat| n !== q * a) = h;
+            let no: @(n !== k * a) = all(k);
+            unreachable(_)
+        };
+    found
 }
 
 logic fn multiple_says(n: Nat, a: Nat, h: @(multiple(n, a))) -> @(!(forall |k: Nat| n !== k * a)) {
-    let p: @(multiple(n, a)) = h;
-    rewrite multiple(n, a) => unfold!(multiple(n, a));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn multiple_zero(a: Nat) -> @(multiple(0, a)) {
@@ -507,23 +430,24 @@ pub logic fn multiple_zero(a: Nat) -> @(multiple(0, a)) {
 pub logic fn multiple_add(m: Nat, n: Nat, a: Nat, x: @(multiple(m, a)), y: @(multiple(n, a))) -> @(
     multiple(m + n, a)
 ) {
-    rewrite multiple(m + n, a) => unfold!(multiple(m + n, a));
-    |h: @(forall |q: Nat| m + n !== q * a)| {
-        let all: @(forall |q: Nat| m + n !== q * a) = h;
-        let left: @(!(forall |k: Nat| m !== k * a)) = multiple_says(m, a, x);
-        let none: @(forall |k: Nat| m !== k * a) =
-            |k: Nat| |e: @(m === k * a)| {
-                let right: @(!(forall |j: Nat| n !== j * a)) = multiple_says(n, a, y);
-                let no: @(forall |j: Nat| n !== j * a) =
-                    |j: Nat| |f: @(n === j * a)| {
-                        let sum: @((k + j) * a === k * a + j * a) = add_mul(k, j, a);
-                        let not: @(m + n !== (k + j) * a) = all(k + j);
-                        unreachable(_)
-                    };
-                unreachable(_)
-            };
-        unreachable(_)
-    }
+    let found: @((unfold!(multiple(m + n, a)))) =
+        |h: @(forall |q: Nat| m + n !== q * a)| {
+            let all: @(forall |q: Nat| m + n !== q * a) = h;
+            let left: @(!(forall |k: Nat| m !== k * a)) = multiple_says(m, a, x);
+            let none: @(forall |k: Nat| m !== k * a) =
+                |k: Nat| |e: @(m === k * a)| {
+                    let right: @(!(forall |j: Nat| n !== j * a)) = multiple_says(n, a, y);
+                    let no: @(forall |j: Nat| n !== j * a) =
+                        |j: Nat| |f: @(n === j * a)| {
+                            let sum: @((k + j) * a === k * a + j * a) = add_mul(k, j, a);
+                            let not: @(m + n !== (k + j) * a) = all(k + j);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    found
 }
 
 // A multiple of a multiple.
@@ -534,30 +458,31 @@ pub logic fn multiple_through(
     x: @(multiple(n, b)),
     y: @(multiple(b, a)),
 ) -> @(multiple(n, a)) {
-    rewrite multiple(n, a) => unfold!(multiple(n, a));
-    |h: @(forall |q: Nat| n !== q * a)| {
-        let all: @(forall |q: Nat| n !== q * a) = h;
-        let left: @(!(forall |k: Nat| n !== k * b)) = multiple_says(n, b, x);
-        let none: @(forall |k: Nat| n !== k * b) =
-            |k: Nat| |e: @(n === k * b)| {
-                let right: @(!(forall |j: Nat| b !== j * a)) = multiple_says(b, a, y);
-                let no: @(forall |j: Nat| b !== j * a) =
-                    |j: Nat| |f: @(b === j * a)| {
-                        let not: @(n !== (k * j) * a) = all(k * j);
-                        let same: @(k * b === (k * j) * a) = scaled(k, b, j, a, f);
-                        let outer: @(n === k * b) = e;
-                        let yes: @(n === (k * j) * a) = trans(outer, same);
-                        unreachable(_)
-                    };
-                unreachable(_)
-            };
-        unreachable(_)
-    }
+    let opened: @(unfold!(multiple(n, a))) =
+        |h: @(forall |q: Nat| n !== q * a)| {
+            let all: @(forall |q: Nat| n !== q * a) = h;
+            let left: @(!(forall |k: Nat| n !== k * b)) = multiple_says(n, b, x);
+            let none: @(forall |k: Nat| n !== k * b) =
+                |k: Nat| |e: @(n === k * b)| {
+                    let right: @(!(forall |j: Nat| b !== j * a)) = multiple_says(b, a, y);
+                    let no: @(forall |j: Nat| b !== j * a) =
+                        |j: Nat| |f: @(b === j * a)| {
+                            let not: @(n !== (k * j) * a) = all(k * j);
+                            let same: @(k * b === (k * j) * a) = scaled(k, b, j, a, f);
+                            let outer: @(n === k * b) = e;
+                            let yes: @(n === (k * j) * a) = trans(outer, same);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    opened
 }
 
 logic fn scaled(k: Nat, b: Nat, j: Nat, a: Nat, f: @(b === j * a)) -> @(k * b === (k * j) * a) {
-    rewrite b => j * a by f;
-    mul_assoc(k, j, a)
+    let found = mul_assoc(k, j, a);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn rem_multiple(n: Nat, a: Nat, p: @(0 < a), e: @(n % a === 0)) -> @(multiple(n, a)) {
@@ -589,8 +514,8 @@ logic fn multiple_rem(n: Nat, a: Nat, p: @(0 < a), m: @(multiple(n, a))) -> @(n 
 #[decreases(j)]
 logic fn pow2_divides(i: Nat, j: Nat, h: @(i <= j)) -> @(multiple(pow(2, j), pow(2, i))) {
     if decide!(i === j) {
-        rewrite i => j by prove!(i === j);
-        multiple_of(pow(2, j), pow(2, j), 1, _)
+        let found = multiple_of(pow(2, j), pow(2, j), 1, _);
+        prove!(_) by |g: Goal| g.search(names!())
     } else {
         let dec: @(pred(j) + 1 === j) = pred_pos(j, _);
         let less: @(multiple(pow(2, pred(j)), pow(2, i))) = pow2_divides(i, pred(j), _);
@@ -598,8 +523,8 @@ logic fn pow2_divides(i: Nat, j: Nat, h: @(i <= j)) -> @(multiple(pow(2, j), pow
             let next = pow2_next(j, pred(j), dec);
             _
         };
-        rewrite pow(2, j) => pow(2, pred(j)) + pow(2, pred(j)) by twice;
-        multiple_add(pow(2, pred(j)), pow(2, pred(j)), pow(2, i), less, less)
+        let found = multiple_add(pow(2, pred(j)), pow(2, pred(j)), pow(2, i), less, less);
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 }
 
@@ -610,28 +535,30 @@ pub logic fn pow2_multiple(
     y: @(is_pow2(small)),
     le: @(small <= big),
 ) -> @(multiple(big, small)) {
-    rewrite multiple(big, small) => unfold!(multiple(big, small));
-    |h: @(forall |q: Nat| big !== q * small)| {
-        let not: @(!multiple(big, small)) =
-            |m: @(multiple(big, small))| {
-                let says: @(!(forall |q: Nat| big !== q * small)) = multiple_says(big, small, m);
-                let all: @(forall |q: Nat| big !== q * small) = h;
-                unreachable(_)
-            };
-        let left: @(!(forall |j: Nat| big !== pow(2, j))) = pow2_says(big, x);
-        let none: @(forall |j: Nat| big !== pow(2, j)) =
-            |j: Nat| |e: @(big === pow(2, j))| {
-                let right: @(!(forall |i: Nat| small !== pow(2, i))) = pow2_says(small, y);
-                let no: @(forall |i: Nat| small !== pow(2, i)) =
-                    |i: Nat| |f: @(small === pow(2, i))| {
-                        let m: @(multiple(big, small)) =
-                            pow2_multiple_at(big, small, i, j, e, f, le);
-                        unreachable(_)
-                    };
-                unreachable(_)
-            };
-        unreachable(_)
-    }
+    let found: @((unfold!(multiple(big, small)))) =
+        |h: @(forall |q: Nat| big !== q * small)| {
+            let not: @(!multiple(big, small)) =
+                |m: @(multiple(big, small))| {
+                    let says: @(!(forall |q: Nat| big !== q * small)) =
+                        multiple_says(big, small, m);
+                    let all: @(forall |q: Nat| big !== q * small) = h;
+                    unreachable(_)
+                };
+            let left: @(!(forall |j: Nat| big !== pow(2, j))) = pow2_says(big, x);
+            let none: @(forall |j: Nat| big !== pow(2, j)) =
+                |j: Nat| |e: @(big === pow(2, j))| {
+                    let right: @(!(forall |i: Nat| small !== pow(2, i))) = pow2_says(small, y);
+                    let no: @(forall |i: Nat| small !== pow(2, i)) =
+                        |i: Nat| |f: @(small === pow(2, i))| {
+                            let m: @(multiple(big, small)) =
+                                pow2_multiple_at(big, small, i, j, e, f, le);
+                            unreachable(_)
+                        };
+                    unreachable(_)
+                };
+            unreachable(_)
+        };
+    found
 }
 
 logic fn pow2_multiple_at(
@@ -644,9 +571,8 @@ logic fn pow2_multiple_at(
     le: @(small <= big),
 ) -> @(multiple(big, small)) {
     let order: @(i <= j) = pow2_order(i, j, _);
-    rewrite big => pow(2, j) by e;
-    rewrite small => pow(2, i) by f;
-    pow2_divides(i, j, order)
+    let found = pow2_divides(i, j, order);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn pow2_order(i: Nat, j: Nat, h: @(pow(2, i) <= pow(2, j))) -> @(i <= j) {
@@ -700,42 +626,13 @@ logic fn common_align_is(al: Nat, off: Nat) -> @(
 
 // What the definition says at a power of two.
 logic fn common_align_one(al: Nat, off: Nat, one: @(al <= 1)) -> @(common_align(al, off) === al) {
-    rewrite common_align(al, off)
-        => if decide!(al <= 1) {
-            al
-        } else {
-            if decide!(off % al === 0) {
-                al
-            } else {
-                common_align(al / 2, off)
-            }
-        }
-        by common_align_is(al, off);
-    rewrite decide!(al <= 1) => true;
-    _
+    prove!(_) by |g: Goal| g.search(names!(common_align_is))
 }
 
 logic fn common_align_hit(al: Nat, off: Nat, more: @(1 < al), h: @(off % al === 0)) -> @(
     common_align(al, off) === al
 ) {
-    rewrite common_align(al, off)
-        => if decide!(al <= 1) {
-            al
-        } else {
-            if decide!(off % al === 0) {
-                al
-            } else {
-                common_align(al / 2, off)
-            }
-        }
-        by common_align_is(al, off);
-    if decide!(al <= 1) {
-        unreachable(_)
-    } else {
-        rewrite decide!(al <= 1) => false;
-        rewrite decide!(off % al === 0) => true;
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(common_align_is))
 }
 
 logic fn common_align_miss(
@@ -746,30 +643,15 @@ logic fn common_align_miss(
     e: @(al === 2 * half),
     h: @(off % al !== 0),
 ) -> @(common_align(al, off) === common_align(half, off)) {
-    rewrite common_align(al, off)
-        => if decide!(al <= 1) {
-            al
-        } else {
-            if decide!(off % al === 0) {
-                al
-            } else {
-                common_align(al / 2, off)
-            }
-        }
-        by common_align_is(al, off);
-    if decide!(al <= 1) {
-        unreachable(_)
-    } else {
-        rewrite decide!(al <= 1) => false;
-        if decide!(off % al === 0) {
-            unreachable(_)
-        } else {
-            rewrite decide!(off % al === 0) => false;
-            let two: @(al / 2 === half) = _;
-            rewrite al / 2 => half by two;
-            _
-        }
-    }
+    let known = common_align_is(al, off);
+    let some: @(decide!(al <= 1) === false) = _;
+    let miss: @(decide!(off % al === 0) === false) = _;
+    let open: @(common_align(al, off) === common_align(al / 2, off)) = prove!(_)
+        by |g: Goal| g.search(names!());
+    let two: @(al / 2 === half) = _;
+    let same: @(common_align(al / 2, off) === common_align(half, off)) =
+        foundation::logical::congr(two, |q: Nat| common_align(q, off));
+    _
 }
 
 // It is a power of two and divides `off`.
@@ -781,22 +663,18 @@ logic fn common_align_pow(e: Nat, off: Nat) -> @(
     let own: @(is_pow2(pow(2, e))) = pow2_is_pow2(e);
     if decide!(e === 0) {
         let one: @(pow(2, e) === 1) = {
-            rewrite e => 0 by prove!(e === 0);
-            pow_zero(2)
+            let found = pow_zero(2);
+            prove!(_) by |g: Goal| g.substitute().check()
         };
-        rewrite common_align(pow(2, e), off) => pow(2, e) by common_align_one(pow(2, e), off, _);
         let m: @(multiple(off, pow(2, e))) = multiple_of(off, pow(2, e), off, _);
-        _
+        prove!(_) by |g: Goal| g.open(names!(common_align_one)).check()
     } else {
         let dec: @(pred(e) + 1 === e) = pred_pos(e, _);
         let next: @(pow(2, e) === 2 * pow(2, pred(e))) = pow2_next(e, pred(e), dec);
         let some: @(1 <= pow(2, pred(e))) = pow2_pos(pred(e));
         if decide!(off % pow(2, e) === 0) {
-            rewrite common_align(pow(2, e), off)
-                => pow(2, e)
-                by common_align_hit(pow(2, e), off, _, _);
             let m: @(multiple(off, pow(2, e))) = rem_multiple(off, pow(2, e), _, _);
-            _
+            prove!(_) by |g: Goal| g.open(names!(common_align_hit)).check()
         } else {
             let less: @(
                 is_pow2(common_align(pow(2, pred(e)), off))
@@ -804,10 +682,7 @@ logic fn common_align_pow(e: Nat, off: Nat) -> @(
                     && common_align(pow(2, pred(e)), off) <= pow(2, pred(e))
             ) =
                 common_align_pow(pred(e), off);
-            rewrite common_align(pow(2, e), off)
-                => common_align(pow(2, pred(e)), off)
-                by common_align_miss(pow(2, e), off, pow(2, pred(e)), _, next, _);
-            _
+            prove!(_) by |g: Goal| g.search(names!(common_align_miss))
         }
     }
 }
@@ -834,20 +709,20 @@ pub logic fn common_align_ok(al: Nat, off: Nat, p: @(is_pow2(al))) -> @(
             },
         );
     let divides: @(multiple(off, common_align(al, off))) = {
-        rewrite multiple(off, common_align(al, off))
-            => unfold!(multiple(off, common_align(al, off)));
-        |h: @(forall |k: Nat| off !== k * common_align(al, off))| {
-            let none: @(forall |e: Nat| al !== pow(2, e)) =
-                |e: Nat| |q: @(al === pow(2, e))| {
-                    let facts = common_align_at(al, off, e, q);
-                    let one: @(multiple(off, common_align(al, off))) = _;
-                    let says: @(!(forall |k: Nat| off !== k * common_align(al, off))) =
-                        multiple_says(off, common_align(al, off), one);
-                    let all: @(forall |k: Nat| off !== k * common_align(al, off)) = h;
-                    unreachable(_)
-                };
-            unreachable(_)
-        }
+        let opened: @(unfold!(multiple(off, common_align(al, off)))) =
+            |h: @(forall |k: Nat| off !== k * common_align(al, off))| {
+                let none: @(forall |e: Nat| al !== pow(2, e)) =
+                    |e: Nat| |q: @(al === pow(2, e))| {
+                        let facts = common_align_at(al, off, e, q);
+                        let one: @(multiple(off, common_align(al, off))) = _;
+                        let says: @(!(forall |k: Nat| off !== k * common_align(al, off))) =
+                            multiple_says(off, common_align(al, off), one);
+                        let all: @(forall |k: Nat| off !== k * common_align(al, off)) = h;
+                        unreachable(_)
+                    };
+                unreachable(_)
+            };
+        opened
     };
     let under: @(common_align(al, off) <= al) = if decide!(common_align(al, off) <= al) {
         _
@@ -866,8 +741,8 @@ logic fn common_align_at(al: Nat, off: Nat, e: Nat, q: @(al === pow(2, e))) -> @
     is_pow2(common_align(al, off)) && multiple(off, common_align(al, off))
         && common_align(al, off) <= al
 ) {
-    rewrite al => pow(2, e) by q;
-    common_align_pow(e, off)
+    let found = common_align_pow(e, off);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Any power of two that divides both divides it.
@@ -881,46 +756,40 @@ logic fn common_align_over(
 ) -> @(pow(2, i) <= common_align(pow(2, e), off)) {
     if decide!(e === 0) {
         let one: @(pow(2, e) === 1) = {
-            rewrite e => 0 by prove!(e === 0);
-            pow_zero(2)
+            let found = pow_zero(2);
+            prove!(_) by |g: Goal| g.substitute().check()
         };
-        rewrite common_align(pow(2, e), off) => pow(2, e) by common_align_one(pow(2, e), off, _);
-        rewrite i => e by prove!(i === e);
-        _
+        let known3 = common_align_one(pow(2, e), off, _);
+        prove!(_) by |g: Goal| g.search(names!(common_align_one))
     } else {
         let dec: @(pred(e) + 1 === e) = pred_pos(e, _);
         let next: @(pow(2, e) === 2 * pow(2, pred(e))) = pow2_next(e, pred(e), dec);
         let some: @(1 <= pow(2, pred(e))) = pow2_pos(pred(e));
         if decide!(off % pow(2, e) === 0) {
-            rewrite common_align(pow(2, e), off)
-                => pow(2, e)
-                by common_align_hit(pow(2, e), off, _, _);
-            pow2_keeps(i, e, le)
+            let found = pow2_keeps(i, e, le);
+            prove!(_) by |g: Goal| g.open(names!(common_align_hit)).check()
         } else {
             let ne: @(i !== e) =
                 |q: @(i === e)| {
                     let same: @(i === e) = q;
                     let own: @(multiple(off, pow(2, e))) = {
-                        rewrite e => i by sym(same);
-                        m
+                        let found = m;
+                        prove!(_) by |g: Goal| g.search(names!())
                     };
                     let zero: @(off % pow(2, e) === 0) = multiple_rem(off, pow(2, e), _, own);
                     unreachable(_)
                 };
             let less: @(pow(2, i) <= common_align(pow(2, pred(e)), off)) =
                 common_align_over(pred(e), off, i, _, m);
-            rewrite common_align(pow(2, e), off)
-                => common_align(pow(2, pred(e)), off)
-                by common_align_miss(pow(2, e), off, pow(2, pred(e)), _, next, _);
-            less
+            let found = less;
+            prove!(_) by |g: Goal| g.search(names!(common_align_miss))
         }
     }
 }
 
 logic fn pow2_keeps(i: Nat, j: Nat, h: @(i <= j)) -> @(pow(2, i) <= pow(2, j)) {
     if decide!(i === j) {
-        rewrite i => j by prove!(i === j);
-        _
+        prove!(_) by |g: Goal| g.search(names!())
     } else {
         let more: @(2 * pow(2, i) <= pow(2, j)) = pow2_grows(i, j, _);
         _
@@ -986,9 +855,12 @@ logic fn common_align_most_at(
     m: @(multiple(off, d)),
 ) -> @(d <= common_align(al, off)) {
     let order: @(i <= e) = pow2_order(i, e, _);
-    rewrite al => pow(2, e) by x;
-    rewrite d => pow(2, i) by y;
-    common_align_over(e, off, i, order, _)
+    let known: @(pow(2, e) === pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
+    let known2: @(pow(2, i) === pow(2, i)) = prove!(_) by |g: Goal| g.search(names!());
+    let known3: @(pow(2, i) <= pow(2, e)) = prove!(_) by |g: Goal| g.search(names!());
+    let known4: @(multiple(off, pow(2, i))) = prove!(_) by |g: Goal| g.search(names!());
+    let found = common_align_over(e, off, i, order, _);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The same predicate works on a Corp's visible blocks and on raw memory.
@@ -1018,9 +890,6 @@ pub logic fn fits_of<T: ?Discard>(
         }
     ),
 ) -> @(fits<T>(m, a)) {
-    rewrite fits<T>(m, a) => unfold!(fits<T>(m, a));
-    rewrite fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>())
-        => unfold!(fits_in(m.raw.blocks, a, layout_size<T>(), layout_align<T>()));
     h
 }
 
@@ -1068,41 +937,21 @@ pub logic fn covers_of(
     from: @(a.off <= b.off),
     to: @(b.off < a.off + span(width)),
 ) -> @(covers(a, width, b) === true) {
-    rewrite covers(a, width, b) => unfold!(covers(a, width, b));
-    rewrite decide!(a.blk === b.blk) => true;
-    rewrite decide!(a.off <= b.off) => true;
-    rewrite decide!(b.off < a.off + span(width)) => true;
-    _
+    prove!(_) by |g: Goal| g.search(names!(covers))
 }
 
 pub logic fn covers_is(a: Addr, width: Nat, b: Addr, h: @(covers(a, width, b) === true)) -> @(
     a.blk === b.blk && a.off <= b.off && b.off < a.off + span(width)
 ) {
-    rewrite covers(a, width, b) => unfold!(covers(a, width, b));
-    if decide!(a.blk === b.blk) {
-        if decide!(a.off <= b.off) {
-            if decide!(b.off < a.off + span(width)) {
-                _
-            } else {
-                unreachable(_)
-            }
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(covers))
 }
 
 pub logic fn span_none(width: Nat, z: @(width === 0)) -> @(span(width) === 1) {
-    rewrite span(width) => unfold!(span(width));
     _
 }
 
 pub logic fn span_some(width: Nat, z: @(width !== 0)) -> @(span(width) === width) {
-    rewrite span(width) => unfold!(span(width));
-    rewrite decide!(width === 0) => false by ne_decide(width, 0, z);
-    _
+    prove!(_) by |g: Goal| g.open(names!(span, ne_decide)).check()
 }
 
 // A range covers the address it is at.
@@ -1123,20 +972,7 @@ logic fn overlap_is(
     width: Nat,
     h: @(overlaps(left, size, right, width) === true),
 ) -> @(size !== 0 && right < left + size && left < right + span(width)) {
-    rewrite overlaps(left, size, right, width) => unfold!(overlaps(left, size, right, width));
-    if decide!(0 < size) {
-        if decide!(right < left + size) {
-            if decide!(left < right + span(width)) {
-                _
-            } else {
-                unreachable(_)
-            }
-        } else {
-            unreachable(_)
-        }
-    } else {
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(overlaps))
 }
 
 logic fn ranges_apart(
@@ -1188,11 +1024,11 @@ pub logic fn apart_misses(
     if same(a, b) {
         let theirs = covers_start(b.addr(), width);
         let n: @(covers(b.addr(), width, a.addr()) === false) = no(a.addr())(mine);
-        rewrite a => b by same_eq(a, b, _);
-        unreachable(_)
+        let known3 = same_eq(a, b, _);
+        unreachable(prove!(_) by |g: Goal| g.search(names!()))
     } else {
-        rewrite store_hits(a, size, b, width) => unfold!(store_hits(a, size, b, width));
-        rewrite same(a, b) => false;
+        let known: @(store_hits(a, size, b, width) === unfold!(store_hits(a, size, b, width))) = _;
+        let known2: @(same(a, b) === false) = _;
         if decide!(a.addr.blk === b.addr.blk) {
             let clear: @(overlaps(a.addr().off, size, b.addr().off, width) === false) =
                 ranges_apart(a.addr(), size, b.addr(), width, _, no);
@@ -1235,14 +1071,7 @@ pub logic fn clearable_record(
     prior: @((m.recs)(b) === Option::Some(r)),
     hit: @(store_hits(a, size, b, r.width) === true),
 ) -> @(r.copyable === true) {
-    rewrite clearable(m, a, size) => unfold!(clearable(m, a, size));
-    let check: @(
-        forall |l: Loc|
-            forall |old: Rec|
-                (m.recs)(l) === Option::Some(old) && store_hits(a, size, l, old.width) === true
-                    ==> old.copyable === true
-    ) = safe;
-    check(b)(r)(_)
+    prove!(_) by |g: Goal| g.search(names!(clearable))
 }
 
 logic fn keep_record(a: Loc, size: Nat, b: Loc, old: Option<Rec>) -> Option<Rec> {
@@ -1286,26 +1115,13 @@ pub logic fn misses_of(
                 (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
     ),
 ) -> @(misses(m, a, size)) {
-    rewrite misses(m, a, size) => unfold!(misses(m, a, size));
     h
 }
 
 pub logic fn clear_of_misses(m: Mem, a: Loc, size: Nat, h: @(misses(m, a, size))) -> @(
     clearable(m, a, size)
 ) {
-    rewrite misses(m, a, size) => unfold!(misses(m, a, size));
-    let miss: @(
-        forall |b: Loc|
-            forall |r: Rec|
-                (m.recs)(b) === Option::Some(r) ==> store_hits(a, size, b, r.width) === false
-    ) = h;
-    rewrite clearable(m, a, size) => unfold!(clearable(m, a, size));
-    |b: Loc| |r: Rec| |
-        hit: @((m.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true),
-    | {
-        let d: @(store_hits(a, size, b, r.width) === false) = miss(b)(r)(_);
-        unreachable(_)
-    }
+    prove!(_) by |g: Goal| g.search(names!(misses, clearable))
 }
 
 logic fn keep_missed(
@@ -1316,33 +1132,14 @@ logic fn keep_missed(
     h: @(forall |r: Rec| old === Option::Some(r) ==> store_hits(a, size, b, r.width) === false),
 ) -> @(keep_record(a, size, b, old) === old) {
     match old {
-        Option::None => {
-            rewrite keep_record(a, size, b, Option::None)
-                => unfold!(keep_record(a, size, b, Option::None));
-            _
-        },
-        Option::Some(r) => {
-            let d: @(store_hits(a, size, b, r.width) === false) = h(r)(_);
-            rewrite keep_record(a, size, b, Option::Some(r))
-                => if store_hits(a, size, b, r.width) {
-                    Option::None
-                } else {
-                    Option::Some(r)
-                }
-                by prove!(
-                    keep_record(a, size, b, Option::Some(r))
-                        === unfold!(keep_record(a, size, b, Option::Some(r)))
-                );
-            rewrite store_hits(a, size, b, r.width) => false by d;
-            _
-        },
+        Option::None => prove!(_) by |g: Goal| g.search(names!(keep_record)),
+        Option::Some(_r) => prove!(_) by |g: Goal| g.search(names!(keep_record)),
     }
 }
 
 pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.width))) -> @(
     after_store(m, a, fresh) === with_rec(m, a, Option::Some(fresh))
 ) {
-    rewrite misses(m, a, fresh.width) => unfold!(misses(m, a, fresh.width));
     let miss: @(
         forall |b: Loc|
             forall |r: Rec|
@@ -1352,11 +1149,14 @@ pub logic fn after_misses(m: Mem, a: Loc, fresh: Rec, h: @(misses(m, a, fresh.wi
         |b: Loc| keep_missed(a, fresh.width, b, (m.recs)(b), miss(b));
     let recs: @((|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b))) === m.recs) =
         funext(|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b)), m.recs, eq);
-    rewrite after_store(m, a, fresh) => unfold!(after_store(m, a, fresh));
-    rewrite (|b: Loc| keep_record(a, fresh.width, b, (m.recs)(b))) => m.recs by recs;
-    match m {
+    let flat: @(Mem { raw: m.raw, tags: m.tags, recs: m.recs } === m) = match m {
         Mem { raw: _raw, tags: _tags, recs: _recs } => _,
-    }
+    };
+    let whole: @(
+        with_rec(Mem { raw: m.raw, tags: m.tags, recs: m.recs }, a, Option::Some(fresh))
+            === with_rec(m, a, Option::Some(fresh))
+    ) = prove!(_) by |g: Goal| g.substitute().check();
+    prove!(_) by |g: Goal| g.open(names!(after_store)).substitute().check()
 }
 
 // Exact observation is a relation. The proposed result must match the
@@ -1497,10 +1297,7 @@ logic fn ne_decide(i: Nat, j: Nat, d: @(i !== j)) -> @(decide!(i === j) === fals
 
 // A location is itself.
 pub logic fn same_refl(a: Loc) -> @(same(a, a) === true) {
-    rewrite same(a, a) => unfold!(same(a, a)) by prove!(same(a, a) === unfold!(same(a, a)));
-    rewrite decide!(a.addr.blk === a.addr.blk) => true by eq_decide(a.addr.blk, a.addr.blk, _);
-    rewrite decide!(a.addr.off === a.addr.off) => true by eq_decide(a.addr.off, a.addr.off, _);
-    eq_decide(a.cell, a.cell, _)
+    prove!(_) by |g: Goal| g.simplify(names!(same, eq_decide)).check()
 }
 
 // A location is built from its parts.
@@ -1529,9 +1326,6 @@ logic fn loc_mk_eq(
     Loc { addr: Addr { blk: p, off: o }, cell: i }
         === Loc { addr: Addr { blk: q, off: r }, cell: j }
 ) {
-    rewrite p => q by f1;
-    rewrite o => r by f2;
-    rewrite i => j by f3;
     _
 }
 
@@ -1551,65 +1345,32 @@ pub logic fn same_eq(a: Loc, b: Loc, h: @(same(a, b) === true)) -> @(a === b) {
                     b === Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
                 ) =
                     loc_eta(b);
-                rewrite a
-                    => Loc { addr: Addr { blk: a.addr.blk, off: a.addr.off }, cell: a.cell }
-                    by la;
-                rewrite b
-                    => Loc { addr: Addr { blk: b.addr.blk, off: b.addr.off }, cell: b.cell }
-                    by lb;
-                loc_mk_eq(
-                    a.addr.blk,
-                    b.addr.blk,
-                    a.addr.off,
-                    b.addr.off,
-                    a.cell,
-                    b.cell,
-                    e1,
-                    e2,
-                    e3,
-                )
+                let found =
+                    loc_mk_eq(
+                        a.addr.blk,
+                        b.addr.blk,
+                        a.addr.off,
+                        b.addr.off,
+                        a.cell,
+                        b.cell,
+                        e1,
+                        e2,
+                        e3,
+                    );
+                prove!(_) by |g: Goal| g.search(names!())
             } else {
                 let d3: @(a.cell !== b.cell) = _;
-                let f: @(same(a, b) === false) = {
-                    rewrite same(a, b)
-                        => unfold!(same(a, b))
-                        by prove!(same(a, b) === unfold!(same(a, b)));
-                    rewrite decide!(a.addr.blk === b.addr.blk)
-                        => true
-                        by eq_decide(a.addr.blk, b.addr.blk, e1);
-                    rewrite decide!(a.addr.off === b.addr.off)
-                        => true
-                        by eq_decide(a.addr.off, b.addr.off, e2);
-                    rewrite decide!(a.cell === b.cell) => false by ne_decide(a.cell, b.cell, d3);
-                    _
-                };
+                let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
                 unreachable(_)
             }
         } else {
             let d2: @(a.addr.off !== b.addr.off) = _;
-            let f: @(same(a, b) === false) = {
-                rewrite same(a, b)
-                    => unfold!(same(a, b))
-                    by prove!(same(a, b) === unfold!(same(a, b)));
-                rewrite decide!(a.addr.blk === b.addr.blk)
-                    => true
-                    by eq_decide(a.addr.blk, b.addr.blk, e1);
-                rewrite decide!(a.addr.off === b.addr.off)
-                    => false
-                    by ne_decide(a.addr.off, b.addr.off, d2);
-                _
-            };
+            let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
             unreachable(_)
         }
     } else {
         let d1: @(a.addr.blk !== b.addr.blk) = _;
-        let f: @(same(a, b) === false) = {
-            rewrite same(a, b) => unfold!(same(a, b)) by prove!(same(a, b) === unfold!(same(a, b)));
-            rewrite decide!(a.addr.blk === b.addr.blk)
-                => false
-                by ne_decide(a.addr.blk, b.addr.blk, d1);
-            _
-        };
+        let f: @(same(a, b) === false) = prove!(_) by |g: Goal| g.search(names!(same));
         unreachable(_)
     }
 }
@@ -1634,9 +1395,6 @@ pub logic fn with_rec_recs(m: Mem, a: Loc, r: Option<Rec>) -> @(
             (m.recs)(b)
         }
 ) {
-    rewrite with_rec(m, a, r)
-        => unfold!(with_rec(m, a, r))
-        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
@@ -1648,55 +1406,15 @@ pub logic fn with_rec_other(
     b: Loc,
     d: @(same(a, b) === false),
 ) -> @((with_rec(m, a, r).recs)(b) === (m.recs)(b)) {
-    rewrite with_rec(m, a, r).recs
-        => |c: Loc| if same(a, c) {
-            r
-        } else {
-            (m.recs)(c)
-        }
-        by with_rec_recs(m, a, r);
-    rewrite (
-        |c: Loc| if same(a, c) {
-            r
-        } else {
-            (m.recs)(c)
-        }
-    )(b)
-        => if same(a, b) {
-            r
-        } else {
-            (m.recs)(b)
-        }
-        by prove!(
-            (
-                |c: Loc| if same(a, c) {
-                    r
-                } else {
-                    (m.recs)(c)
-                }
-            )(b)
-                === if same(a, b) {
-                    r
-                } else {
-                    (m.recs)(b)
-                }
-        );
-    rewrite same(a, b) => false by d;
-    _
+    prove!(_) by |g: Goal| g.search(names!(with_rec_recs))
 }
 
 // Writing a record changes no block and no tag.
 pub logic fn with_rec_raw(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).raw === m.raw) {
-    rewrite with_rec(m, a, r)
-        => unfold!(with_rec(m, a, r))
-        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
 pub logic fn with_rec_tags(m: Mem, a: Loc, r: Option<Rec>) -> @(with_rec(m, a, r).tags === m.tags) {
-    rewrite with_rec(m, a, r)
-        => unfold!(with_rec(m, a, r))
-        by prove!(with_rec(m, a, r) === unfold!(with_rec(m, a, r)));
     _
 }
 
@@ -1709,9 +1427,7 @@ pub logic fn alive_of(
     l: @(b.live === true),
 ) -> @(alive(m, a) === true) {
     let e2: @((m.raw.blocks)(a.addr.blk) === Option::Some(b)) = e;
-    rewrite alive(m, a) => unfold!(alive(m, a)) by prove!(alive(m, a) === unfold!(alive(m, a)));
-    rewrite live(m.raw, a.addr.blk) => Option::Some(b) by live_some(m.raw, a.addr.blk, b, e2, l);
-    _
+    prove!(_) by |g: Goal| g.search(names!(alive, live_some))
 }
 
 // A store may overwrite copies, but no part of a linear record.
@@ -1723,9 +1439,7 @@ pub logic fn store_of<T: ?Discard>(
     fit: @(fits<T>(m, a)),
     safe: @(clearable(m, a, layout_size<T>())),
 ) -> @(store(m, a, v, cp, stored(m, a, v, cp))) {
-    let out = stored(m, a, v, cp);
-    rewrite store(m, a, v, cp, out) => unfold!(store(m, a, v, cp, out));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 pub logic fn stored_record<T: ?Discard>(
@@ -1735,10 +1449,8 @@ pub logic fn stored_record<T: ?Discard>(
     cp: bool,
     miss: @(misses(m, a, layout_size<T>())),
 ) -> @(stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) {
-    rewrite stored(m, a, v, cp) => unfold!(stored(m, a, v, cp));
     let width: @(rec_of(v, cp).width === layout_size<T>()) = record_width(v, cp);
     let d: @(misses(m, a, rec_of(v, cp).width)) = {
-        rewrite rec_of(v, cp).width => layout_size<T>() by width;
         miss
     };
     after_misses(m, a, rec_of(v, cp), d)
@@ -1753,49 +1465,12 @@ pub logic fn take_stored<T: ?Discard>(
     fit: @(fits<T>(m, a)),
     e: @((m.recs)(a) === Option::Some(rec_of(v, cp))),
 ) -> @(take(m, a, v, cp, with_rec(m, a, Option::None))) {
-    let out = with_rec(m, a, Option::None);
-    rewrite take(m, a, v, cp, out) => unfold!(take(m, a, v, cp, out));
-    rewrite observe(m, a, v, cp) => unfold!(observe(m, a, v, cp));
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The record just written is the one read back.
 pub logic fn with_rec_same(m: Mem, a: Loc, r: Option<Rec>) -> @((with_rec(m, a, r).recs)(a) === r) {
-    rewrite with_rec(m, a, r).recs
-        => |b: Loc| if same(a, b) {
-            r
-        } else {
-            (m.recs)(b)
-        }
-        by with_rec_recs(m, a, r);
-    rewrite (
-        |b: Loc| if same(a, b) {
-            r
-        } else {
-            (m.recs)(b)
-        }
-    )(a)
-        => if same(a, a) {
-            r
-        } else {
-            (m.recs)(a)
-        }
-        by prove!(
-            (
-                |b: Loc| if same(a, b) {
-                    r
-                } else {
-                    (m.recs)(b)
-                }
-            )(a)
-                === if same(a, a) {
-                    r
-                } else {
-                    (m.recs)(a)
-                }
-        );
-    rewrite same(a, a) => true by same_refl(a);
-    _
+    prove!(_) by |g: Goal| g.search(names!(with_rec_recs, same_refl))
 }
 
 // A freshly stored record witnesses its own observation.
@@ -1803,7 +1478,6 @@ pub logic fn observe_stored<T: ?Discard>(m: Mem, a: Loc, v: Snap<T>, c: bool) ->
     observe(with_rec(m, a, Option::Some(rec_of(v, c))), a, v, c)
 ) {
     let r = Option::Some(rec_of(v, c));
-    rewrite observe(with_rec(m, a, r), a, v, c) => unfold!(observe(with_rec(m, a, r), a, v, c));
     with_rec_same(m, a, r)
 }
 
@@ -1820,34 +1494,20 @@ logic fn not_lt(x: Nat, y: Nat, le: @(x <= y)) -> @(decide!(y < x) === false) {
 logic fn separate(size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
     overlaps(j * size, size, k * size, size) === false
 ) {
-    rewrite overlaps(j * size, size, k * size, size)
-        => unfold!(overlaps(j * size, size, k * size, size));
     if decide!(size === 0) {
-        rewrite decide!(0 < size) => false;
-        _
+        prove!(_) by |g: Goal| g.search(names!(overlaps))
     } else {
-        rewrite decide!(0 < size) => true;
-        let width: @(span(size) === size) = {
-            rewrite span(size) => unfold!(span(size));
-            rewrite decide!(size === 0) => false by ne_decide(size, 0, _);
-            _
-        };
-        rewrite span(size) => size by width;
+        let known = span_some(size, _);
+        let some: @(decide!(0 < size) === true) = _;
         if decide!(j < k) {
-            rewrite decide!(k * size < j * size + size)
-                => false
-                by not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
-            _
+            let ends = not_lt(j * size + size, k * size, cell_ends_inside(j, k, size, _));
+            prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
         } else {
-            rewrite decide!(j * size < k * size + size)
-                => false
-                by not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
+            let ends = not_lt(k * size + size, j * size, cell_ends_inside(k, j, size, _));
             if decide!(k * size < j * size + size) {
-                rewrite decide!(k * size < j * size + size) => true;
-                _
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
             } else {
-                rewrite decide!(k * size < j * size + size) => false;
-                _
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
             }
         }
     }
@@ -1861,44 +1521,29 @@ logic fn miss_of(
     other: @(same(a, b) === false),
     gap: @(overlaps(a.addr.off, size, b.addr.off, width) === false),
 ) -> @(store_hits(a, size, b, width) === false) {
-    rewrite store_hits(a, size, b, width) => unfold!(store_hits(a, size, b, width));
-    rewrite same(a, b) => false by other;
-    if decide!(a.addr.blk === b.addr.blk) {
-        _
-    } else {
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(store_hits))
 }
 
 // Two cells of a run never overlap, wherever the run starts.
 logic fn apart_from(base: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) -> @(
     overlaps(base + j * size, size, base + k * size, size) === false
 ) {
-    rewrite overlaps(base + j * size, size, base + k * size, size)
-        => unfold!(overlaps(base + j * size, size, base + k * size, size));
     if decide!(size === 0) {
-        rewrite decide!(0 < size) => false;
-        _
+        prove!(_) by |g: Goal| g.search(names!(overlaps))
     } else {
-        rewrite decide!(0 < size) => true;
-        rewrite span(size) => size by span_some(size, _);
+        let known = span_some(size, _);
+        let some: @(decide!(0 < size) === true) = _;
         if decide!(j < k) {
             let ends: @(j * size + size <= k * size) = cell_ends_inside(j, k, size, _);
-            rewrite decide!(base + k * size < base + j * size + size)
-                => false
-                by not_lt(base + j * size + size, base + k * size, _);
-            _
+            let known2 = not_lt(base + j * size + size, base + k * size, _);
+            prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
         } else {
             let ends: @(k * size + size <= j * size) = cell_ends_inside(k, j, size, _);
-            rewrite decide!(base + j * size < base + k * size + size)
-                => false
-                by not_lt(base + k * size + size, base + j * size, _);
+            let known2 = not_lt(base + k * size + size, base + j * size, _);
             if decide!(base + k * size < base + j * size + size) {
-                rewrite decide!(base + k * size < base + j * size + size) => true;
-                _
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
             } else {
-                rewrite decide!(base + k * size < base + j * size + size) => false;
-                _
+                prove!(_) by |g: Goal| g.open(names!(overlaps)).substitute().check()
             }
         }
     }
@@ -1917,15 +1562,12 @@ impl Loc {
                 |e: @(a.step(size, j) === a.step(size, k))| {
                     let p: @(a.step(size, j).cell() === a.cell() + j) = Loc::step_cell(a, size, j);
                     let q: @(a.step(size, k).cell() === a.cell() + k) = Loc::step_cell(a, size, k);
-                    rewrite a.step(size, j) => a.step(size, k) by e;
-                    unreachable(_)
+                    unreachable(prove!(_) by |g: Goal| g.search(names!()))
                 },
             );
         let gap: @(
             overlaps(a.step(size, j).addr.off, size, a.step(size, k).addr.off, size) === false
         ) = {
-            rewrite a.step(size, j) => unfold!(a.step(size, j));
-            rewrite a.step(size, k) => unfold!(a.step(size, k));
             apart_from(a.addr.off, size, j, k, d)
         };
         miss_of(a.step(size, j), size, a.step(size, k), size, off, gap)
@@ -1942,28 +1584,15 @@ pub logic fn distinct_cells(i: Nat, size: Nat, j: Nat, k: Nat, d: @(j !== k)) ->
             |e: @(cell_at(i, size, j) === cell_at(i, size, k))| {
                 let p: @(cell_at(i, size, j).cell() === j) = cell_at_cell(i, size, j);
                 let q: @(cell_at(i, size, k).cell() === k) = cell_at_cell(i, size, k);
-                rewrite cell_at(i, size, j) => cell_at(i, size, k) by e;
-                unreachable(_)
+                unreachable(prove!(_) by |g: Goal| g.search(names!()))
             },
         );
     let eq: @(
         store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
             === overlaps(j * size, size, k * size, size)
-    ) = {
-        rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
-            => unfold!(store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size));
-        rewrite same(cell_at(i, size, j), cell_at(i, size, k)) => false by off;
-        rewrite cell_at(i, size, j).addr.blk => i by cell_at_blk(i, size, j);
-        rewrite cell_at(i, size, k).addr.blk => i by cell_at_blk(i, size, k);
-        rewrite cell_at(i, size, j).addr.off => j * size by cell_at_off(i, size, j);
-        rewrite cell_at(i, size, k).addr.off => k * size by cell_at_off(i, size, k);
-        rewrite decide!(i === i) => true by eq_decide(i, i, _);
-        _
-    };
-    rewrite store_hits(cell_at(i, size, j), size, cell_at(i, size, k), size)
-        => overlaps(j * size, size, k * size, size)
-        by eq;
-    separate(size, j, k, d)
+    ) = prove!(_) by |g: Goal| g.simplify(names!(store_hits)).check();
+    let found = separate(size, j, k, d);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // A record in another block is never cleared by this store.
@@ -1976,10 +1605,7 @@ pub logic fn misses_block(
 ) -> @(store_hits(a, size, b, width) === false) {
     let off = same_blocks(a, b, d);
     let diff: @(a.addr.blk !== b.addr.blk) = d;
-    rewrite store_hits(a, size, b, width) => unfold!(store_hits(a, size, b, width));
-    rewrite same(a, b) => false by off;
-    rewrite decide!(a.addr.blk === b.addr.blk) => false by ne_decide(a.addr.blk, b.addr.blk, diff);
-    _
+    prove!(_) by |g: Goal| g.open(names!(store_hits, ne_decide)).check()
 }
 
 logic fn indexed_miss(
@@ -1994,16 +1620,14 @@ logic fn indexed_miss(
     different: @(a !== b),
 ) -> @(store_hits(a, size, b, size) === false) {
     let no: @(same(a, b) === false) = same_other(a, b, different);
-    rewrite a => cell_at(i, size, j) by first;
-    rewrite b => cell_at(i, size, k) by next;
     let d: @(j !== k) =
         |e: @(j === k)| {
             let yes: @(same(cell_at(i, size, k), cell_at(i, size, k)) === true) =
                 same_refl(cell_at(i, size, k));
-            rewrite j => k by e;
-            unreachable(_)
+            unreachable(prove!(_) by |g: Goal| g.search(names!()))
         };
-    distinct_cells(i, size, j, k, d)
+    let found = distinct_cells(i, size, j, k, d);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Two indexed cells, even at stride zero, can only collide at equal indices.
@@ -2019,12 +1643,11 @@ pub logic fn neighbors(
 ) -> @(store_hits(a, size, b, width) === false) {
     if decide!(a.addr().blk === b.addr().blk) {
         let blk: @(a.addr().blk === b.addr().blk) = _;
-        let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = {
-            rewrite a.addr().blk => b.addr().blk by blk;
-            _
-        };
-        rewrite width => size by equal;
-        indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different)
+        let addr: @(a === cell_at(b.addr().blk, size, a.cell())) = prove!(_)
+            by |g: Goal| g.substitute().check();
+        let found =
+            indexed_miss(a, b, b.addr().blk, size, a.cell(), b.cell(), addr, next, different);
+        prove!(_) by |g: Goal| g.search(names!())
     } else {
         misses_block(a, size, b, width, _)
     }

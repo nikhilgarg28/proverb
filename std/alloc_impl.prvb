@@ -122,7 +122,6 @@ impl Fungible for NoPages {
 
 impl NoPages {
     logic fn is() -> @(<NoPages as Allocator>::id() === Issuer::Nobody) {
-        rewrite <NoPages as Allocator>::id() => unfold!(<NoPages as Allocator>::id());
         _
     }
 }

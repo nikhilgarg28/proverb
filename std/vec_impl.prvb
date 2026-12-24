@@ -4,6 +4,7 @@
 // Updating a slot must restore both proofs before the borrow ends.
 // The allocator receipt and capacity stay with the enclosing Vec.
 
+use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::State;
 use foundation::logical;
@@ -39,23 +40,19 @@ logic fn carry<p: Prop>(h: @(p)) -> @(p) {
 
 // A proof under an equation of its proposition.
 logic fn carried<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
-    rewrite q => p by logical::sym(same);
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
-    rewrite p => q by same;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
-    rewrite n => 0 by none;
     _
 }
 
 logic fn no_elements<X: Logical + Copy>(l: List<X>, none: @(l === List::Nil)) -> @(len(l) === 0) {
-    rewrite l => List::Nil by none;
-    len_nil<X>()
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Name the logical count before using it as a dependent index.
@@ -64,7 +61,6 @@ logic fn as_count(n: Nat) -> Nat {
 }
 
 logic fn count_eq(i: Nat) -> @(as_count(i) === i) {
-    rewrite as_count(i) => unfold!(as_count(i));
     _
 }
 
@@ -86,12 +82,10 @@ logic fn retyped_size(
     sized: @(n === count * old),
     width: @(old === next),
 ) -> @(n === count * next) {
-    rewrite next => old by logical::sym(width);
-    sized
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn zero_bytes(cap: Nat, size: Nat, zero: @(size === 0)) -> @(cap * size === 0) {
-    rewrite size => 0 by zero;
     _
 }
 
@@ -102,13 +96,11 @@ logic fn capacity_bytes(
     eq: @(c === cap),
     zero: @(cap * size === 0),
 ) -> @(c * size === 0) {
-    rewrite c => cap by eq;
-    zero
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn pushed<X: Logical + Copy>(
@@ -119,8 +111,7 @@ logic fn pushed<X: Logical + Copy>(
     kept: @(ready === before),
     step: @(after === append(ready, List::Cons(x, List::Nil))),
 ) -> @(after === append(before, List::Cons(x, List::Nil))) {
-    rewrite before => ready by logical::sym(kept);
-    step
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // One element more at the end of `before` is one more in the count.
@@ -130,8 +121,8 @@ logic fn grown_len<X: Logical + Copy>(
     x: X,
     step: @(after === append(before, List::Cons(x, List::Nil))),
 ) -> @(len(after) === len(before) + 1) {
-    rewrite after => append(before, List::Cons(x, List::Nil)) by step;
-    logical::len_snoc(before, x)
+    let found = logical::len_snoc(before, x);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn replaced_len<X: Logical + Copy>(
@@ -141,8 +132,8 @@ logic fn replaced_len<X: Logical + Copy>(
     x: X,
     step: @(after === set(before, i, x)),
 ) -> @(len(after) === len(before)) {
-    rewrite after => set(before, i, x) by step;
-    logical::len_set(before, i, x)
+    let found = logical::len_set(before, i, x);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn spare_room(
@@ -154,9 +145,7 @@ logic fn spare_room(
     capped: @(c === cap),
     room: @(l < c),
 ) -> @(i < cap) {
-    rewrite i => l by logical::sym(counted);
-    rewrite cap => c by logical::sym(capped);
-    room
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 fn below_capacity(
@@ -170,11 +159,7 @@ fn below_capacity(
     gives(@(ok ==> l < c))
 {
     if i < cap {
-        let room: @(l < c) = {
-            rewrite l => i by counted;
-            rewrite c => cap by capped;
-            _
-        };
+        let room: @(l < c) = _;
         true
     } else {
         false
@@ -274,9 +259,7 @@ logic fn moved_prefix<T: ?Discard>(
     dst: @(after === ys),
     moved: @(logical::take(ys, k) === logical::take(xs, k)),
 ) -> @(logical::take(after, k) === logical::take(before, k)) {
-    rewrite after => ys by dst;
-    rewrite before => xs by logical::sym(src);
-    moved
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 fn move_run<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat, k: Nat>(
@@ -342,8 +325,7 @@ logic fn aligned_for(
     measured: @(align === required),
     allocated: @(got >= align),
 ) -> @(required <= got) {
-    rewrite required => align by logical::sym(measured);
-    allocated
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn measured_bytes(
@@ -354,8 +336,7 @@ logic fn measured_bytes(
     measured: @(width === sz),
     product: @(size === cap * width),
 ) -> @(size === cap * sz) {
-    rewrite sz => width by logical::sym(measured);
-    product
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn grown_bytes(
@@ -368,9 +349,7 @@ logic fn grown_bytes(
     product: @(size === cap * sz),
     allocated: @(n === size),
 ) -> @(c * sz === n) {
-    rewrite c => cap by eq;
-    rewrite n => size by allocated;
-    logical::sym(product)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn same_live<T: ?Discard>(
@@ -379,8 +358,7 @@ logic fn same_live<T: ?Discard>(
     same: @(xs === ys),
     live: @(all_init(ys)),
 ) -> @(all_init(xs)) {
-    rewrite xs => ys by same;
-    live
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn positive_block(
@@ -400,21 +378,17 @@ logic fn positive_block(
 logic fn empty_block(c: Nat, sz: Nat, n: Nat, cap: @(c === 0), area: @(n === c * sz)) -> @(
     n === 0
 ) {
-    rewrite n => c * sz by area;
-    rewrite c => 0 by cap;
-    logical::zero_mul(sz)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn zst_block(c: Nat, sz: Nat, n: Nat, size: @(sz === 0), area: @(n === c * sz)) -> @(
     n === 0
 ) {
-    rewrite n => c * sz by area;
-    zero_bytes(c, sz, size)
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @(x === a) {
-    rewrite x => y by cast;
-    at
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // An empty model forces the initialized prefix to have length zero.
@@ -425,9 +399,7 @@ logic fn zero_length<X: Logical + Copy>(
     size: @(len(xs) === n),
     empty: @(xs === List::Nil),
 ) -> @(n === 0) {
-    rewrite n => len(xs) by logical::sym(size);
-    rewrite xs => List::Nil by empty;
-    len_nil<X>()
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn skip_zero<X: Logical + Copy>(xs: List<X>) -> @(skip(xs, 0) === xs) {
@@ -444,8 +416,7 @@ logic fn all_empty<X: Logical + Copy>(
     same: @(ys === xs),
     free: @(every_is(ys, v)),
 ) -> @(every_is(xs, v)) {
-    rewrite xs => ys by logical::sym(same);
-    free
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn empty_slots<X: Logical + Copy>(
@@ -456,8 +427,8 @@ logic fn empty_slots<X: Logical + Copy>(
     empty: @(every_is(skip(xs, n), hole)),
 ) -> @(every_is(xs, hole)) {
     let whole: @(skip(xs, n) === xs) = {
-        rewrite n => 0 by zero;
-        skip_zero(xs)
+        let found = skip_zero(xs);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     all_empty(xs, skip(xs, n), hole, whole, empty)
 }
@@ -634,8 +605,7 @@ logic fn issued_to(
     was: @(n > 0 ==> i === a),
     same: @(a === b),
 ) -> @(n > 0 ==> i === b) {
-    rewrite b => a by logical::sym(same);
-    was
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // The values the cells hold, in order.
@@ -656,8 +626,7 @@ logic fn prepend_eq<X: Logical + Copy>(
     v: X,
     eq: @(after === append(before, List::Cons(v, List::Nil))),
 ) -> @(List::Cons(x, after) === append(List::Cons(x, before), List::Cons(v, List::Nil))) {
-    rewrite after => append(before, List::Cons(v, List::Nil)) by eq;
-    logical::sym(logical::append_cons(x, before, List::Cons(v, List::Nil)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn prepend_step<X: Logical + Copy>(
@@ -670,9 +639,7 @@ logic fn prepend_step<X: Logical + Copy>(
     b: @(ys === before),
     step: @(after === append(before, List::Cons(v, List::Nil))),
 ) -> @(xs === append(ys, List::Cons(v, List::Nil))) {
-    rewrite xs => after by a;
-    rewrite ys => before by b;
-    step
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn values_prepend<T: ?Discard>(
@@ -693,17 +660,18 @@ logic fn values_prepend<T: ?Discard>(
             let a: @(values(List::Cons(slot, after)) === List::Cons(x, values(after))) = _;
             let b: @(values(List::Cons(slot, before)) === List::Cons(x, values(before))) = _;
             let step = prepend_eq(x, values(after), values(before), v, eq);
-            rewrite s => Slot::Init(x) by same;
-            prepend_step(
-                values(List::Cons(slot, after)),
-                values(List::Cons(slot, before)),
-                List::Cons(x, values(after)),
-                List::Cons(x, values(before)),
-                v,
-                a,
-                b,
-                step,
-            )
+            let found =
+                prepend_step(
+                    values(List::Cons(slot, after)),
+                    values(List::Cons(slot, before)),
+                    List::Cons(x, values(after)),
+                    List::Cons(x, values(before)),
+                    v,
+                    a,
+                    b,
+                    step,
+                );
+            prove!(_) by |g: Goal| g.substitute().check()
         },
     }
 }
@@ -721,14 +689,6 @@ logic fn values_snoc<T: ?Discard>(
 ) {
     match xs {
         List::Nil => {
-            rewrite append(List::Nil, List::Cons(last, List::Nil))
-                => List::Cons(last, List::Nil)
-                by logical::append_nil(List::Cons(last, List::Nil));
-            rewrite values<T>(List::Nil) => List::Nil by prove!(values<T>(List::Nil) === List::Nil);
-            rewrite append(List::Nil, List::Cons(v, List::Nil))
-                => List::Cons(v, List::Nil)
-                by logical::append_nil(List::Cons(v, List::Nil));
-            rewrite last => Slot::Init(v) by slot;
             _
         },
         List::Cons(s, rest) => {
@@ -738,9 +698,6 @@ logic fn values_snoc<T: ?Discard>(
                     === append(values(rest), List::Cons(v, List::Nil))
             ) =
                 values_snoc<T>(rest, last, v, slot, _);
-            rewrite append(List::Cons(s, rest), List::Cons(last, List::Nil))
-                => List::Cons(s, append(rest, List::Cons(last, List::Nil)))
-                by logical::append_cons(s, rest, List::Cons(last, List::Nil));
             values_prepend<T>(s, append(rest, List::Cons(last, List::Nil)), rest, v, _, ih)
         },
     }
@@ -757,7 +714,6 @@ logic fn values_step<T: ?Discard>(
             let slot: Snap<Slot<T>> = Slot::Init(x);
             let step: @(values(List::Cons(slot, rest)) === List::Cons(x, values(rest))) = _;
             let size = len_cons(x, values(rest));
-            rewrite values(List::Cons(slot, rest)) => List::Cons(x, values(rest)) by step;
             _
         },
     }
@@ -789,7 +745,6 @@ logic fn same_values<T: ?Discard>(
     ys: List<Snap<Slot<T>>>,
     h: @(xs === ys),
 ) -> @(values(xs) === values(ys)) {
-    rewrite xs => ys by h;
     _
 }
 
@@ -800,8 +755,8 @@ logic fn appended_values<T: ?Discard>(
     step: @(xs === append(ys, List::Cons(filled<T>(x), List::Nil))),
     full: @(all_init(ys)),
 ) -> @(values(xs) === append(values(ys), List::Cons(x, List::Nil))) {
-    rewrite xs => append(ys, List::Cons(filled<T>(x), List::Nil)) by step;
-    values_snoc<T>(ys, filled<T>(x), x, filled_is<T>(x), full)
+    let found = values_snoc<T>(ys, filled<T>(x), x, filled_is<T>(x), full);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 // Keep arithmetic on the run independent of the allocator and receipt.
@@ -816,8 +771,7 @@ logic fn prefix_len<T: ?Discard>(
 ) -> @(len(values(logical::take(slots, l))) === l) {
     let prefix = len_take(slots, l, _);
     let live = values_len(logical::take(slots, l), full);
-    rewrite len(values(logical::take(slots, l))) => len(logical::take(slots, l)) by live;
-    prefix
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
@@ -849,8 +803,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         measured: @(len(Self::elems(v)) === v.l),
         counted: @(v.l === n),
     ) -> @(n === len(Self::elems(v))) {
-        rewrite len(Self::elems(v)) => v.l by measured;
-        logical::sym(counted)
+        prove!(_) by |g: Goal| g.search(names!())
     }
 
     logic fn capacity_fits(
@@ -861,8 +814,7 @@ impl<T: ?Discard, A: ?Discard + Allocator> Vec<T, A> {
         counted: @(v.l === n),
         fits: @(n <= cap),
     ) -> @(len(Self::elems(v)) <= cap) {
-        rewrite len(Self::elems(v)) => n by logical::sym(Self::length_is(v, n, measured, counted));
-        fits
+        prove!(_) by |g: Goal| g.learn(names!(Self::length_is)).check()
     }
 
     fn len(&self) -> (n: usize) gives(@(n === len(Self::elems(snap!(self))))) {
@@ -1652,42 +1604,34 @@ logic fn split_set<X: Logical + Copy>(
         },
         List::Cons(x, rest) => {
             let tail = logical::take(rest, logical::pred(l));
-            rewrite logical::take(List::Cons(x, rest), l)
-                => List::Cons(x, tail)
-                by logical::take_cons_pos(x, rest, l, _);
-            rewrite skip(List::Cons(x, rest), l)
-                => skip(rest, logical::pred(l))
-                by logical::skip_cons_pos(x, rest, l, _);
-            if decide!(i === 0) {
-                rewrite set(List::Cons(x, rest), i, y)
-                    => List::Cons(y, rest)
-                    by logical::set_head(x, rest, i, y, _);
-                rewrite set(List::Cons(x, tail), i, y)
-                    => List::Cons(y, tail)
-                    by logical::set_head(x, tail, i, y, _);
-                let a = logical::take_cons_pos(y, rest, l, _);
-                let b = logical::skip_cons_pos(y, rest, l, _);
-                _
-            } else {
-                let p = logical::pred_pos(l, _);
-                let q = logical::pred_pos(i, _);
-                let size = len_cons(x, rest);
-                let ih = split_set(rest, logical::pred(l), logical::pred(i), y, _, _);
-                let after = set(rest, logical::pred(i), y);
-                rewrite set(List::Cons(x, rest), i, y)
-                    => List::Cons(x, after)
-                    by logical::set_tail(x, rest, i, y, _);
-                rewrite set(List::Cons(x, tail), i, y)
-                    => List::Cons(x, set(tail, logical::pred(i), y))
-                    by logical::set_tail(x, tail, i, y, _);
-                rewrite logical::take(List::Cons(x, after), l)
-                    => List::Cons(x, logical::take(after, logical::pred(l)))
-                    by logical::take_cons_pos(x, after, l, _);
-                rewrite skip(List::Cons(x, after), l)
-                    => skip(after, logical::pred(l))
-                    by logical::skip_cons_pos(x, after, l, _);
-                _
-            }
+            let known3: @(
+                logical::take(set(List::Cons(x, rest), i, y), l) === set(List::Cons(x, tail), i, y)
+                    && skip(set(List::Cons(x, rest), i, y), l) === skip(rest, logical::pred(l))
+            ) = {
+                if decide!(i === 0) {
+                    let a = logical::take_cons_pos(y, rest, l, _);
+                    let b = logical::skip_cons_pos(y, rest, l, _);
+                    _
+                } else {
+                    let p = logical::pred_pos(l, _);
+                    let q = logical::pred_pos(i, _);
+                    let size = len_cons(x, rest);
+                    let ih = split_set(rest, logical::pred(l), logical::pred(i), y, _, _);
+                    prove!(_)
+                        by |g: Goal| g.substitute()
+                            .simplify(
+                                names!(
+                                    logical::set_tail,
+                                    logical::take_cons_pos,
+                                    logical::skip_cons_pos
+                                ),
+                            )
+                            .check()
+                }
+            };
+            prove!(_)
+                by |g: Goal| g.simplify(names!(logical::take_cons_pos, logical::skip_cons_pos))
+                    .check()
         },
     }
 }
@@ -1698,7 +1642,6 @@ logic fn values_cons<T: ?Discard>(
     rest: List<Snap<Slot<T>>>,
     e: @(s === Slot::Init(x)),
 ) -> @(values<T>(List::Cons(s, rest)) === List::Cons(x, values(rest))) {
-    rewrite s => Slot::Init(x) by e;
     _
 }
 
@@ -1721,36 +1664,26 @@ logic fn update_known<T: ?Discard>(
         && values(set(List::Cons(old, rest), i, filled<T>(v)))
             === set(values(List::Cons(old, rest)), i, v)
 ) {
-    rewrite values(List::Cons(old, rest))
-        => List::Cons(x, values(rest))
-        by values_cons<T>(old, x, rest, ok);
+    let whole = values_cons<T>(old, x, rest, ok);
     if decide!(i === 0) {
-        rewrite set(List::Cons(old, rest), i, filled<T>(v))
-            => List::Cons(filled<T>(v), rest)
-            by logical::set_head(old, rest, i, filled<T>(v), _);
-        rewrite set(List::Cons(x, values(rest)), i, v)
-            => List::Cons(v, values(rest))
-            by logical::set_head(x, values(rest), i, v, _);
         let taken = filled_is<T>(v);
         let live = cons_init<T>(filled<T>(v), _, rest, full);
         let view = values_cons<T>(filled<T>(v), v, rest, taken);
-        _
+        let first: @(
+            set(List::Cons(old, rest), i, filled<T>(v)) === List::Cons(filled<T>(v), rest)
+        ) = _;
+        let second: @(set(List::Cons(x, values(rest)), i, v) === List::Cons(v, values(rest))) = _;
+        prove!(_) by |g: Goal| g.substitute().substitute().check()
     } else {
         let after = set(rest, logical::pred(i), filled<T>(v));
         let pos: @(1 <= i) = _;
         let holds: @(all_init(after) && values(after) === set(values(rest), logical::pred(i), v)) =
             updated(pos);
         let view: @(values(after) === set(values(rest), logical::pred(i), v)) = _;
-        rewrite set(List::Cons(old, rest), i, filled<T>(v))
-            => List::Cons(old, after)
-            by logical::set_tail(old, rest, i, filled<T>(v), _);
-        rewrite set(List::Cons(x, values(rest)), i, v)
-            => List::Cons(x, set(values(rest), logical::pred(i), v))
-            by logical::set_tail(x, values(rest), i, v, _);
-        rewrite values(List::Cons(old, after))
-            => List::Cons(x, values(after))
-            by values_cons<T>(old, x, after, ok);
-        rewrite values(after) => set(values(rest), logical::pred(i), v) by view;
+        let known5: @(set(List::Cons(old, rest), i, filled<T>(v)) === List::Cons(old, after)) =
+            logical::set_tail(old, rest, i, filled<T>(v), _);
+        let known6 = logical::set_tail(x, values(rest), i, v, _);
+        let known7 = values_cons<T>(old, x, after, ok);
         let live: @(all_init(List::Cons(old, after))) = cons_init<T>(old, _, after, _);
         _
     }
@@ -1836,24 +1769,11 @@ logic fn head_pair<T: ?Discard>(
     tail_ok: @(1 <= i ==> same_head<T>(skip(rest, logical::pred(i)), skip(vs, logical::pred(i)))),
 ) -> @(same_head<T>(skip(List::Cons(slot, rest), i), skip(List::Cons(x, vs), i))) {
     if decide!(i === 0) {
-        rewrite skip(List::Cons(slot, rest), i)
-            => List::Cons(slot, rest)
-            by logical::skip_cons_zero(slot, rest, i, _);
-        rewrite skip(List::Cons(x, vs), i)
-            => List::Cons(x, vs)
-            by logical::skip_cons_zero(x, vs, i, _);
-        rewrite same_head<T>(List::Cons(slot, rest), List::Cons(x, vs))
-            => unfold!(same_head<T>(List::Cons(slot, rest), List::Cons(x, vs)));
-        e
+        prove!(_) by |g: Goal| g.learn(names!(same_head)).check()
     } else {
-        rewrite skip(List::Cons(slot, rest), i)
-            => skip(rest, logical::pred(i))
-            by logical::skip_cons_pos(slot, rest, i, _);
-        rewrite skip(List::Cons(x, vs), i)
-            => skip(vs, logical::pred(i))
-            by logical::skip_cons_pos(x, vs, i, _);
         let pos: @(1 <= i) = _;
-        tail_ok(pos)
+        let found = tail_ok(pos);
+        prove!(_) by |g: Goal| g.simplify(names!(logical::skip_cons_pos)).check()
     }
 }
 
@@ -1869,11 +1789,10 @@ logic fn head_known<T: ?Discard>(
     ),
 ) -> @(same_head<T>(skip(List::Cons(slot, rest), i), skip(values(List::Cons(slot, tail)), i))) {
     let step: @(values(List::Cons(slot, tail)) === List::Cons(x, values(tail))) = {
-        rewrite slot => Slot::Init(x) by eq;
         _
     };
-    rewrite values(List::Cons(slot, tail)) => List::Cons(x, values(tail)) by step;
-    head_pair<T>(slot, x, rest, values(tail), i, eq, tail_ok)
+    let found = head_pair<T>(slot, x, rest, values(tail), i, eq, tail_ok);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn head_step<T: ?Discard>(
@@ -1915,12 +1834,8 @@ logic fn head_at<T: ?Discard>(
             ) =
                 logical::take_cons_pos(s, rest, l, _);
             let tail = logical::take(rest, logical::pred(l));
-            let full: @(all_init(List::Cons(s, tail))) = {
-                rewrite List::Cons(s, tail)
-                    => logical::take(List::Cons(s, rest), l)
-                    by logical::sym(cut);
-                live
-            };
+            let full: @(all_init(List::Cons(s, tail))) =
+                logical::subst(cut, |q: List<Snap<Slot<T>>>| all_init(q), live);
             let ok = init_cons<T>(s, tail, full);
             let size = len_cons(s, rest);
             let p = logical::pred_pos(l, _);
@@ -1935,8 +1850,8 @@ logic fn head_at<T: ?Discard>(
                     let q = logical::pred_pos(i, pos);
                     head_at<T>(rest, logical::pred(l), logical::pred(i), _, _, _)
                 };
-            rewrite logical::take(List::Cons(s, rest), l) => List::Cons(s, tail) by cut;
-            head_step<T>(s, rest, tail, i, _, ih)
+            let found = head_step<T>(s, rest, tail, i, _, ih);
+            prove!(_) by |g: Goal| g.substitute().check()
         },
     }
 }
@@ -1965,9 +1880,9 @@ logic fn read_heads<T: ?Discard>(
             },
             List::Cons(v, tail) => {
                 let ok: @(unfold!(same_head<T>(List::Cons(s, rest), List::Cons(v, tail)))) = h;
-                rewrite get(xs, i) # (bx) => s by logical::get_from_suffix(xs, i, s, rest, bx, a);
-                rewrite get(vs, i) # (bv) => v by logical::get_from_suffix(vs, i, v, tail, bv, b);
-                ok
+                let known3 = logical::get_from_suffix(xs, i, s, rest, bx, a);
+                let known4 = logical::get_from_suffix(vs, i, v, tail, bv, b);
+                prove!(_) by |g: Goal| g.search(names!(logical::get_from_suffix))
             },
         },
     }
@@ -1986,8 +1901,8 @@ logic fn selected<T: ?Discard>(
     view: @(vs === values(logical::take(xs, l))),
 ) -> @(get(xs, i) # (bx) === Slot::Init(get(vs, i) # (bound))) {
     let h: @(same_head<T>(skip(xs, i), skip(vs, i))) = {
-        rewrite vs => values(logical::take(xs, l)) by view;
-        head_at<T>(xs, l, i, _, fits, live)
+        let found = head_at<T>(xs, l, i, _, fits, live);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     read_heads<T>(xs, vs, i, skip(xs, i), skip(vs, i), _, _, bx, bound, h)
 }
@@ -2031,8 +1946,7 @@ logic fn slot_or_of<T: ?Discard>(
     v: Snap<T>,
     h: @(s === Slot::Init(x)),
 ) -> @(slot_or<T>(s, v) === x) {
-    rewrite s => Slot::Init(x) by h;
-    prove!(slot_or<T>(Slot::Init(x), v) === unfold!(slot_or<T>(Slot::Init(x), v)))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // What a run's claim says of its `n` slots: the first `l` hold values and
@@ -2120,14 +2034,7 @@ logic fn updated_run<T: ?Discard>(
             prefix_index(i, l, len(logical::take(xs, l)), small, size),
             full,
         );
-    rewrite ys => set(xs, i, filled<T>(v)) by step;
-    rewrite logical::take(set(xs, i, filled<T>(v)), l)
-        => set(logical::take(xs, l), i, filled<T>(v))
-        by updated_prefix(xs, l, i, filled<T>(v), small, b);
-    rewrite skip(set(xs, i, filled<T>(v)), l)
-        => skip(xs, l)
-        by kept_suffix(xs, l, i, filled<T>(v), small, b);
-    _
+    prove!(_) by |g: Goal| g.substitute().open(names!(updated_prefix, kept_suffix)).check()
 }
 
 logic fn updated_live<T: ?Discard>(
@@ -2180,7 +2087,6 @@ logic fn shape_of<T: ?Discard>(
     full: @(all_init(logical::take(slots, l))),
     empty: @(every_is(skip(slots, l), snap!(Slot::Uninit))),
 ) -> @(live_shape<T>(slots, n, l)) {
-    rewrite live_shape<T>(slots, n, l) => unfold!(live_shape<T>(slots, n, l));
     _
 }
 
@@ -2191,7 +2097,6 @@ logic fn live_state<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> Snap<Live<T>> {
 logic fn state_slots<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> @(
     live_state<T>(slots).slots === slots
 ) {
-    rewrite live_state<T>(slots) => unfold!(live_state<T>(slots));
     _
 }
 
@@ -2203,7 +2108,6 @@ logic fn live_filled<T: ?Discard>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> Snap<
 logic fn filled_slots<T: ?Discard>(c: Snap<Live<T>>, i: Nat, v: Snap<T>) -> @(
     live_filled<T>(c, i, v).slots === set(c.slots, i, filled<T>(v))
 ) {
-    rewrite live_filled<T>(c, i, v) => unfold!(live_filled<T>(c, i, v));
     state_slots<T>(set(c.slots, i, filled<T>(v)))
 }
 
@@ -2294,38 +2198,47 @@ logic fn may_write_live<T: ?Discard>(
         |v: Snap<T>| live_filled<T>(c, i, v),
     )
 ) {
-    rewrite q => a.elem<T>(i) by here;
-    corp::may_write_of<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
-        c,
-        (a, n, l),
-        a.elem<T>(i),
-        old,
-        |v: Snap<T>| live_filled<T>(c, i, v),
-        |v: Snap<T>| write_shape<T>(
+    let found: @(
+        corp::may_write<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
             c,
-            live_filled<T>(c, i, v),
-            a,
-            n,
-            l,
-            i,
-            v,
-            filled_slots<T>(c, i, v),
-            small,
-            fit,
-            count,
-            full,
-            empty,
-        ),
-        |v: Snap<T>| heap::run_writes<T>(
-            a,
-            c.slots,
-            i,
+            (a, n, l),
+            (a.elem<T>(i)),
             old,
-            v,
-            bound,
-            logical::trans(at, logical::sym(filled_is<T>(old))),
-        ),
-    )
+            |v: Snap<T>| live_filled<T>(c, i, v),
+        )
+    ) =
+        corp::may_write_of<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(
+            c,
+            (a, n, l),
+            a.elem<T>(i),
+            old,
+            |v: Snap<T>| live_filled<T>(c, i, v),
+            |v: Snap<T>| write_shape<T>(
+                c,
+                live_filled<T>(c, i, v),
+                a,
+                n,
+                l,
+                i,
+                v,
+                filled_slots<T>(c, i, v),
+                small,
+                fit,
+                count,
+                full,
+                empty,
+            ),
+            |v: Snap<T>| heap::run_writes<T>(
+                a,
+                c.slots,
+                i,
+                old,
+                v,
+                bound,
+                logical::trans(at, logical::sym(filled_is<T>(old))),
+            ),
+        );
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn may_read_live<T: ?Discard>(
@@ -2340,8 +2253,16 @@ logic fn may_read_live<T: ?Discard>(
     bound: @(i < len(c.slots)),
     at: @(get(c.slots, i) # (bound) === Slot::Init(v)),
 ) -> @(corp::may_read<T, HeapStake, Heap, (Loc, Nat, Nat), Live<T>>(c, (a, n, l), q, v)) {
-    rewrite q => a.elem<T>(i) by here;
-    heap::run_reads<T>(a, c.slots, i, v, bound, logical::trans(at, logical::sym(filled_is<T>(v))))
+    let found =
+        heap::run_reads<T>(
+            a,
+            c.slots,
+            i,
+            v,
+            bound,
+            logical::trans(at, logical::sym(filled_is<T>(v))),
+        );
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn live_within<T: ?Discard>(
@@ -2354,8 +2275,8 @@ logic fn live_within<T: ?Discard>(
     here: @(p === a),
     bound: @(i < len(c.slots)),
 ) -> @(corp::within<Heap>(Live::stake(c, (a, n, l)), p.elem<T>(i), layout_size<T>())) {
-    rewrite p => a by here;
-    heap::run_within<T>(a, c.slots, i, bound)
+    let found = heap::run_within<T>(a, c.slots, i, bound);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // What any write leaves of the elements.
@@ -2376,21 +2297,26 @@ logic fn replaces<T: ?Discard>(
         live_elems<T>(live_filled<T>(c, i, v), l) === set(es, i, v)
             && len(live_elems<T>(live_filled<T>(c, i, v), l)) === len(es)
 ) {
-    rewrite es => live_elems<T>(c, l) by same;
-    |v: Snap<T>| replaced_at<T>(
-        c,
-        live_filled<T>(c, i, v),
-        n,
-        l,
-        i,
-        v,
-        filled_slots<T>(c, i, v),
-        small,
-        fit,
-        count,
-        full,
-        empty,
-    )
+    let found: @(
+        forall |v: Snap<T>|
+            live_elems<T>(live_filled<T>(c, i, v), l) === set((live_elems<T>(c, l)), i, v)
+                && len(live_elems<T>(live_filled<T>(c, i, v), l)) === len((live_elems<T>(c, l)))
+    ) =
+        |v: Snap<T>| replaced_at<T>(
+            c,
+            live_filled<T>(c, i, v),
+            n,
+            l,
+            i,
+            v,
+            filled_slots<T>(c, i, v),
+            small,
+            fit,
+            count,
+            full,
+            empty,
+        );
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn replaced_at<T: ?Discard>(
@@ -2562,8 +2488,8 @@ logic fn made_slots<T: ?Discard>(
     slots: List<Snap<Slot<T>>>,
     e: @(c === live_state<T>(slots)),
 ) -> @(c.slots === slots) {
-    rewrite c => live_state<T>(slots) by e;
-    state_slots<T>(slots)
+    let found = state_slots<T>(slots);
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn shape_at<T: ?Discard>(
@@ -2578,8 +2504,8 @@ logic fn shape_at<T: ?Discard>(
     empty: @(every_is(skip(slots, l), snap!(Slot::Uninit))),
 ) -> @(Live::holds(c, (a, n, l))) {
     let shape: @(live_shape<T>(c.slots, n, l)) = {
-        rewrite c.slots => slots by held;
-        shape_of<T>(slots, n, l, count, full, empty)
+        let found = shape_of<T>(slots, n, l, count, full, empty);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     shape
 }
@@ -2591,8 +2517,7 @@ logic fn full_is<T: ?Discard>(
     same: @(xs === ys),
     full: @(all_init(logical::take(ys, l))),
 ) -> @(all_init(logical::take(xs, l))) {
-    rewrite xs => ys by same;
-    full
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn empty_is<T: ?Discard>(
@@ -2602,8 +2527,7 @@ logic fn empty_is<T: ?Discard>(
     same: @(xs === ys),
     empty: @(every_is(skip(ys, l), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, l), snap!(Slot::Uninit))) {
-    rewrite xs => ys by same;
-    empty
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 fn unpack_run<T: ?Discard, a: Loc, n: Nat, l: Nat>(run: LiveRun<T, a, n, l>) -> (
@@ -2856,8 +2780,8 @@ fn element_at<T: ?Discard, a: Loc, n: Nat, l: Nat>(
         # (ok);
     let moved: @(q.loc() === ptr.loc().elem<T>(i)) = _;
     let out: @(q.loc() === a.elem<T>(i)) = {
-        rewrite a => ptr.loc() by logical::sym(base);
-        _
+        let step: @(a === ptr.loc()) = logical::sym(base);
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     q
 }
@@ -2871,8 +2795,7 @@ logic fn live_at_length<T: ?Discard>(
     eq: @(i === j),
     live: @(all_init(logical::take(xs, j))),
 ) -> @(all_init(logical::take(xs, i))) {
-    rewrite i => j by eq;
-    live
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn spare_at_length<T: ?Discard>(
@@ -2882,8 +2805,7 @@ logic fn spare_at_length<T: ?Discard>(
     eq: @(i === j),
     free: @(every_is(skip(xs, j), snap!(Slot::Uninit))),
 ) -> @(every_is(skip(xs, i), snap!(Slot::Uninit))) {
-    rewrite i => j by eq;
-    free
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn one_more<T: ?Discard>(
@@ -2901,8 +2823,8 @@ logic fn one_more<T: ?Discard>(
 ) -> @(
     values(logical::take(xs, i)) === append(values(logical::take(ys, j)), List::Cons(v, List::Nil))
 ) {
-    rewrite i => j + 1 by eq;
-    appended_values<T>(logical::take(xs, j + 1), logical::take(ys, j), v, step, full)
+    let found = appended_values<T>(logical::take(xs, j + 1), logical::take(ys, j), v, step, full);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The heap operations relate the underlying slots. Transport that
@@ -2923,11 +2845,7 @@ logic fn run_added<T: ?Discard, a: Loc, n: Nat, i: Nat, j: Nat>(
     let exact: @(
         values(logical::take(LiveRun::slots(longer), i))
             === append(values(logical::take(LiveRun::slots(shorter), j)), List::Cons(v, List::Nil))
-    ) = {
-        rewrite LiveRun::slots(longer) => xs by left;
-        rewrite LiveRun::slots(shorter) => ys by right;
-        step
-    };
+    ) = prove!(_) by |g: Goal| g.substitute().check();
     exact
 }
 

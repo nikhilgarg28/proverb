@@ -5,7 +5,8 @@
 // (`lean/Proverb/Machine/Corp.lean`), is that every Corp's books hold of
 // its blocks and of the join of the stakes of its live claims.
 
-use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide, upd, upd_other, upd_same};
+use foundation::proof::Goal;
+use foundation::bytes::{Addr, Block, fresh_bytes, upd, upd_other, upd_same};
 use foundation::logical::{Nat, Snap};
 use foundation::mem::layout_size;
 use foundation::marker::{Copy, Logical, Phantom, TypeId, Typed, typeid, id_eq, id_eq_of};
@@ -20,7 +21,6 @@ use foundation::typed::{
     stored,
     take,
     with_rec,
-    with_rec_raw,
     with_rec_tags,
     with_rec_same,
     with_rec_other,
@@ -60,7 +60,6 @@ pub logic fn view_blocks_at(m: Mem, t: TypeId, i: Nat) -> @(
             Option::None
         }
 ) {
-    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
     _
 }
 
@@ -72,7 +71,6 @@ pub logic fn view_recs_at(m: Mem, t: TypeId, l: Loc) -> @(
             Option::None
         }
 ) {
-    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
     _
 }
 
@@ -80,15 +78,7 @@ pub logic fn view_recs_at(m: Mem, t: TypeId, l: Loc) -> @(
 pub logic fn view_blocks_own(m: Mem, t: TypeId, i: Nat, g: @((m.tags)(i) === t)) -> @(
     (view(m, t).blocks)(i) === (m.raw.blocks)(i)
 ) {
-    rewrite (view(m, t).blocks)(i)
-        => if id_eq((m.tags)(i), t) {
-            (m.raw.blocks)(i)
-        } else {
-            Option::None
-        }
-        by view_blocks_at(m, t, i);
-    rewrite id_eq((m.tags)(i), t) => true by id_eq_of((m.tags)(i), t, g);
-    _
+    prove!(_) by |g: Goal| g.search(names!(view_blocks_at, id_eq_of))
 }
 
 pub logic fn view_blocks_other(
@@ -97,41 +87,19 @@ pub logic fn view_blocks_other(
     i: Nat,
     g: @(id_eq((m.tags)(i), t) === false),
 ) -> @((view(m, t).blocks)(i) === Option::None) {
-    rewrite (view(m, t).blocks)(i)
-        => if id_eq((m.tags)(i), t) {
-            (m.raw.blocks)(i)
-        } else {
-            Option::None
-        }
-        by view_blocks_at(m, t, i);
-    rewrite id_eq((m.tags)(i), t) => false by g;
-    _
+    prove!(_) by |g: Goal| g.search(names!(view_blocks_at))
 }
 
 pub logic fn view_recs_own(m: Mem, t: TypeId, l: Loc, g: @((m.tags)(l.addr().blk) === t)) -> @(
     (view(m, t).recs)(l) === (m.recs)(l)
 ) {
-    rewrite (view(m, t).recs)(l)
-        => if id_eq((m.tags)(l.addr().blk), t) {
-            (m.recs)(l)
-        } else {
-            Option::None
-        }
-        by view_recs_at(m, t, l);
-    rewrite id_eq((m.tags)(l.addr().blk), t) => true by id_eq_of((m.tags)(l.addr().blk), t, g);
-    _
+    prove!(_) by |g: Goal| g.search(names!(view_recs_at, id_eq_of))
 }
 
 // Writing a record changes no block of any view.
 pub logic fn view_rec_blocks(m: Mem, a: Loc, r: Option<Rec>, t: TypeId) -> @(
     view(with_rec(m, a, r), t).blocks === view(m, t).blocks
 ) {
-    rewrite view(with_rec(m, a, r), t)
-        => unfold!(view(with_rec(m, a, r), t))
-        by prove!(view(with_rec(m, a, r), t) === unfold!(view(with_rec(m, a, r), t)));
-    rewrite view(m, t) => unfold!(view(m, t)) by prove!(view(m, t) === unfold!(view(m, t)));
-    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
-    rewrite with_rec(m, a, r).raw => m.raw by with_rec_raw(m, a, r);
     _
 }
 
@@ -144,23 +112,7 @@ pub logic fn view_rec_other(
     l: Loc,
     d: @(same(a, l) === false),
 ) -> @((view(with_rec(m, a, r), t).recs)(l) === (view(m, t).recs)(l)) {
-    rewrite (view(with_rec(m, a, r), t).recs)(l)
-        => if id_eq((with_rec(m, a, r).tags)(l.addr().blk), t) {
-            (with_rec(m, a, r).recs)(l)
-        } else {
-            Option::None
-        }
-        by view_recs_at(with_rec(m, a, r), t, l);
-    rewrite (view(m, t).recs)(l)
-        => if id_eq((m.tags)(l.addr().blk), t) {
-            (m.recs)(l)
-        } else {
-            Option::None
-        }
-        by view_recs_at(m, t, l);
-    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
-    rewrite (with_rec(m, a, r).recs)(l) => (m.recs)(l) by with_rec_other(m, a, r, l, d);
-    _
+    prove!(_) by |g: Goal| g.open(names!(view_recs_at, with_rec_tags, with_rec_other)).check()
 }
 
 // The Corp that owns `a` sees the record written there.
@@ -171,17 +123,9 @@ pub logic fn view_rec_same(
     t: TypeId,
     g: @((m.tags)(a.addr().blk) === t),
 ) -> @((view(with_rec(m, a, r), t).recs)(a) === r) {
-    rewrite (view(with_rec(m, a, r), t).recs)(a)
-        => if id_eq((with_rec(m, a, r).tags)(a.addr().blk), t) {
-            (with_rec(m, a, r).recs)(a)
-        } else {
-            Option::None
-        }
-        by view_recs_at(with_rec(m, a, r), t, a);
-    rewrite with_rec(m, a, r).tags => m.tags by with_rec_tags(m, a, r);
-    rewrite (with_rec(m, a, r).recs)(a) => r by with_rec_same(m, a, r);
-    rewrite id_eq((m.tags)(a.addr().blk), t) => true by id_eq_of((m.tags)(a.addr().blk), t, g);
-    _
+    prove!(_)
+        by |g: Goal| g.simplify(names!(view_recs_at, with_rec_tags, with_rec_same, id_eq_of))
+            .check()
 }
 
 // The view of a Corp with no blocks.
@@ -216,21 +160,16 @@ pub logic fn drop_block(v: View, i: Nat) -> View {
 // What the views above hold.
 
 pub logic fn nothing_blocks(i: Nat) -> @((nothing().blocks)(i) === Option::None) {
-    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
     _
 }
 
 pub logic fn nothing_recs(l: Loc) -> @((nothing().recs)(l) === Option::None) {
-    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
     _
 }
 
 pub logic fn put_fresh_recs(v: View, i: Nat, n: Nat, al: Nat) -> @(
     put_fresh(v, i, n, al).recs === v.recs
 ) {
-    rewrite put_fresh(v, i, n, al)
-        => unfold!(put_fresh(v, i, n, al))
-        by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
     _
 }
 
@@ -238,9 +177,6 @@ pub logic fn put_fresh_same(v: View, i: Nat, n: Nat, al: Nat) -> @(
     (put_fresh(v, i, n, al).blocks)(i)
         === Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() })
 ) {
-    rewrite put_fresh(v, i, n, al)
-        => unfold!(put_fresh(v, i, n, al))
-        by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
     upd_same(
         v.blocks,
         i,
@@ -251,9 +187,6 @@ pub logic fn put_fresh_same(v: View, i: Nat, n: Nat, al: Nat) -> @(
 pub logic fn put_fresh_other(v: View, i: Nat, n: Nat, al: Nat, j: Nat, d: @(i !== j)) -> @(
     (put_fresh(v, i, n, al).blocks)(j) === (v.blocks)(j)
 ) {
-    rewrite put_fresh(v, i, n, al)
-        => unfold!(put_fresh(v, i, n, al))
-        by prove!(put_fresh(v, i, n, al) === unfold!(put_fresh(v, i, n, al)));
     upd_other(
         v.blocks,
         i,
@@ -264,62 +197,35 @@ pub logic fn put_fresh_other(v: View, i: Nat, n: Nat, al: Nat, j: Nat, d: @(i !=
 }
 
 pub logic fn drop_block_same(v: View, i: Nat) -> @((drop_block(v, i).blocks)(i) === Option::None) {
-    rewrite drop_block(v, i)
-        => unfold!(drop_block(v, i))
-        by prove!(drop_block(v, i) === unfold!(drop_block(v, i)));
     upd_same(v.blocks, i, Option::None)
 }
 
 pub logic fn drop_block_other(v: View, i: Nat, j: Nat, d: @(i !== j)) -> @(
     (drop_block(v, i).blocks)(j) === (v.blocks)(j)
 ) {
-    rewrite drop_block(v, i)
-        => unfold!(drop_block(v, i))
-        by prove!(drop_block(v, i) === unfold!(drop_block(v, i)));
     upd_other(v.blocks, i, Option::None, j, d)
 }
 
 pub logic fn drop_block_in(v: View, i: Nat, l: Loc, e: @(l.addr().blk === i)) -> @(
     (drop_block(v, i).recs)(l) === Option::None
 ) {
-    rewrite (drop_block(v, i).recs)(l)
-        => if decide!(l.addr().blk === i) {
-            Option::None
-        } else {
-            (v.recs)(l)
-        }
-        by prove!(
-            (drop_block(v, i).recs)(l)
-                === if decide!(l.addr().blk === i) {
-                    Option::None
-                } else {
-                    (v.recs)(l)
-                }
-        );
-    rewrite l.addr().blk => i by e;
-    rewrite decide!(i === i) => true by prove!(decide!(i === i) === true);
-    _
+    prove!(_) by |g: Goal| g.simplify(names!(drop_block)).check()
 }
 
 pub logic fn drop_block_out(v: View, i: Nat, l: Loc, d: @(l.addr().blk !== i)) -> @(
     (drop_block(v, i).recs)(l) === (v.recs)(l)
 ) {
-    rewrite (drop_block(v, i).recs)(l)
-        => if decide!(l.addr().blk === i) {
-            Option::None
-        } else {
-            (v.recs)(l)
-        }
-        by prove!(
-            (drop_block(v, i).recs)(l)
-                === if decide!(l.addr().blk === i) {
-                    Option::None
-                } else {
-                    (v.recs)(l)
-                }
-        );
-    rewrite decide!(l.addr().blk === i) => false by ne_decide(l.addr().blk, i, d);
-    _
+    let known: @(
+        (drop_block(v, i).recs)(l)
+            === if decide!(l.addr().blk === i) {
+                Option::None
+            } else {
+                (v.recs)(l)
+            }
+    ) = prove!(_) by |g: Goal| g.substitute().check();
+    let known2: @(decide!(l.addr().blk === i) === false) = prove!(_)
+        by |g: Goal| g.substitute().check();
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // A Corp is `Typed`: memory marks each block with the key of the Corp it was
@@ -468,8 +374,7 @@ pub logic fn exchanges_from<K: Corp>(
     e: @(x === z),
     h: @(exchanges<K>(z, y)),
 ) -> @(exchanges<K>(x, y)) {
-    rewrite x => z by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // Who hands out a block and takes it back (`mem.alloc.id`). `named` gives
@@ -706,21 +611,7 @@ pub logic fn reads_from_take<K: Corp, T: ?Discard>(
                             )
                     )
     ) = h;
-    rewrite reads<K, T>(x, a, v, cp) => unfold!(reads<K, T>(x, a, v, cp));
-    |m: Mem| |rest: <K as Corp>::Stake| |
-        ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
-    | {
-        let fact: @(
-            (m.tags)(a.addr().blk) === typeid<K>()
-                && take(m, a, v, cp, with_rec(m, a, Option::None))
-                && K::books(
-                    view(with_rec(m, a, Option::None), typeid<K>()),
-                    <<K as Corp>::Stake as Charter>::join(y, rest),
-                )
-        ) =
-            allow(m)(rest)(ok);
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(reads))
 }
 
 // A change of record type in one Corp's books. The two snapshots and
@@ -796,43 +687,43 @@ pub logic fn replaces_from_take_store<K: Corp, T: ?Discard, U: ?Discard>(
                             )
                     )
     ) = write;
-    rewrite replaces<K, T, U>(x, a, old, v, before, after, y)
-        => unfold!(replaces<K, T, U>(x, a, old, v, before, after, y));
-    |m: Mem| |rest: <K as Corp>::Stake| |
-        ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
-    | {
-        let removed: @(
-            (m.tags)(a.addr().blk) === typeid<K>()
-                && take(m, a, old, before, with_rec(m, a, Option::None))
-                && K::books(
+    let opened: @(unfold!(replaces<K, T, U>(x, a, old, v, before, after, y))) =
+        |m: Mem| |rest: <K as Corp>::Stake| |
+            ok: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+        | {
+            let removed: @(
+                (m.tags)(a.addr().blk) === typeid<K>()
+                    && take(m, a, old, before, with_rec(m, a, Option::None))
+                    && K::books(
+                        view(with_rec(m, a, Option::None), typeid<K>()),
+                        <<K as Corp>::Stake as Charter>::join(mid, rest),
+                    )
+            ) =
+                remove(m)(rest)(ok);
+            let clear: @(
+                K::books(
                     view(with_rec(m, a, Option::None), typeid<K>()),
                     <<K as Corp>::Stake as Charter>::join(mid, rest),
                 )
-        ) =
-            remove(m)(rest)(ok);
-        let clear: @(
-            K::books(
-                view(with_rec(m, a, Option::None), typeid<K>()),
-                <<K as Corp>::Stake as Charter>::join(mid, rest),
-            )
-        ) = _;
-        let installed: @(
-            (with_rec(m, a, Option::None).tags)(a.addr().blk) === typeid<K>()
-                && store(
-                    with_rec(m, a, Option::None),
-                    a,
-                    v,
-                    after,
-                    stored(with_rec(m, a, Option::None), a, v, after),
-                )
-                && K::books(
-                    view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()),
-                    <<K as Corp>::Stake as Charter>::join(y, rest),
-                )
-        ) =
-            install(with_rec(m, a, Option::None))(rest)(clear);
-        _
-    }
+            ) = _;
+            let installed: @(
+                (with_rec(m, a, Option::None).tags)(a.addr().blk) === typeid<K>()
+                    && store(
+                        with_rec(m, a, Option::None),
+                        a,
+                        v,
+                        after,
+                        stored(with_rec(m, a, Option::None), a, v, after),
+                    )
+                    && K::books(
+                        view(stored(with_rec(m, a, Option::None), a, v, after), typeid<K>()),
+                        <<K as Corp>::Stake as Charter>::join(y, rest),
+                    )
+            ) =
+                install(with_rec(m, a, Option::None))(rest)(clear);
+            _
+        };
+    opened
 }
 
 // Specializing to a single type recovers the ordinary mutable place law.
@@ -940,16 +831,11 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
                         ),
                     )
                 ) = h;
-                rewrite <<K as Corp>::Stake as Charter>::join(
-                    <<K as Corp>::Stake as Charter>::join(x, frame),
-                    rest,
+                foundation::logical::subst(
+                    <<K as Corp>::Stake as Charter>::assoc(x, frame, rest),
+                    |q: <K as Corp>::Stake| K::books(view(m, typeid<K>()), q),
+                    prior,
                 )
-                    => <<K as Corp>::Stake as Charter>::join(
-                        x,
-                        <<K as Corp>::Stake as Charter>::join(frame, rest),
-                    )
-                    by <<K as Corp>::Stake as Charter>::assoc(x, frame, rest);
-                _
             };
             let after: @(
                 (m.tags)(a.addr().blk) === typeid<K>()
@@ -963,16 +849,13 @@ pub logic fn takes_frame<K: Corp, T: ?Discard>(
                     )
             ) =
                 access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
-            rewrite <<K as Corp>::Stake as Charter>::join(
-                <<K as Corp>::Stake as Charter>::join(y, frame),
-                rest,
+            foundation::logical::subst(
+                foundation::logical::sym(<<K as Corp>::Stake as Charter>::assoc(y, frame, rest)),
+                |q: <K as Corp>::Stake| (m.tags)(a.addr().blk) === typeid<K>()
+                    && take(m, a, v, cp, with_rec(m, a, Option::None))
+                    && K::books(view(with_rec(m, a, Option::None), typeid<K>()), q),
+                after,
             )
-                => <<K as Corp>::Stake as Charter>::join(
-                    y,
-                    <<K as Corp>::Stake as Charter>::join(frame, rest),
-                )
-                by <<K as Corp>::Stake as Charter>::assoc(y, frame, rest);
-            after
         },
     )
 }
@@ -1042,16 +925,11 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
                         ),
                     )
                 ) = h;
-                rewrite <<K as Corp>::Stake as Charter>::join(
-                    <<K as Corp>::Stake as Charter>::join(x, frame),
-                    rest,
+                foundation::logical::subst(
+                    <<K as Corp>::Stake as Charter>::assoc(x, frame, rest),
+                    |q: <K as Corp>::Stake| K::books(view(m, typeid<K>()), q),
+                    prior,
                 )
-                    => <<K as Corp>::Stake as Charter>::join(
-                        x,
-                        <<K as Corp>::Stake as Charter>::join(frame, rest),
-                    )
-                    by <<K as Corp>::Stake as Charter>::assoc(x, frame, rest);
-                _
             };
             let after: @(
                 (m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp))
@@ -1064,16 +942,13 @@ pub logic fn stores_frame<K: Corp, T: ?Discard>(
                     )
             ) =
                 access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before);
-            rewrite <<K as Corp>::Stake as Charter>::join(
-                <<K as Corp>::Stake as Charter>::join(y, frame),
-                rest,
+            foundation::logical::subst(
+                foundation::logical::sym(<<K as Corp>::Stake as Charter>::assoc(y, frame, rest)),
+                |q: <K as Corp>::Stake| (m.tags)(a.addr().blk) === typeid<K>()
+                    && store(m, a, v, cp, stored(m, a, v, cp))
+                    && K::books(view(stored(m, a, v, cp), typeid<K>()), q),
+                after,
             )
-                => <<K as Corp>::Stake as Charter>::join(
-                    y,
-                    <<K as Corp>::Stake as Charter>::join(frame, rest),
-                )
-                by <<K as Corp>::Stake as Charter>::assoc(y, frame, rest);
-            after
         },
     )
 }
@@ -1177,7 +1052,6 @@ pub logic fn contains_of(
         }
     ),
 ) -> @(contains(v, a, size)) {
-    rewrite contains(v, a, size) => unfold!(contains(v, a, size));
     h
 }
 
@@ -1245,16 +1119,11 @@ pub logic fn within_frame<K: Corp>(
                         ),
                     )
                 ) = h;
-                rewrite <<K as Corp>::Stake as Charter>::join(
-                    <<K as Corp>::Stake as Charter>::join(x, frame),
-                    rest,
+                foundation::logical::subst(
+                    <<K as Corp>::Stake as Charter>::assoc(x, frame, rest),
+                    |q: <K as Corp>::Stake| K::books(v, q),
+                    prior,
                 )
-                    => <<K as Corp>::Stake as Charter>::join(
-                        x,
-                        <<K as Corp>::Stake as Charter>::join(frame, rest),
-                    )
-                    by <<K as Corp>::Stake as Charter>::assoc(x, frame, rest);
-                _
             };
             access(v)(<<K as Corp>::Stake as Charter>::join(frame, rest))(before)
         },
@@ -1376,16 +1245,13 @@ pub logic fn reads_frame<K: Corp, T: ?Discard>(
                     ),
                 )
             ) = h;
-            rewrite <<K as Corp>::Stake as Charter>::join(
-                <<K as Corp>::Stake as Charter>::join(x, frame),
-                rest,
-            )
-                => <<K as Corp>::Stake as Charter>::join(
-                    x,
-                    <<K as Corp>::Stake as Charter>::join(frame, rest),
-                )
-                by <<K as Corp>::Stake as Charter>::assoc(x, frame, rest);
-            access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(_)
+            let moved =
+                foundation::logical::subst(
+                    <<K as Corp>::Stake as Charter>::assoc(x, frame, rest),
+                    |q: <K as Corp>::Stake| K::books(view(m, typeid<K>()), q),
+                    prior,
+                );
+            access(m)(<<K as Corp>::Stake as Charter>::join(frame, rest))(moved)
         },
     )
 }
@@ -1560,11 +1426,11 @@ pub logic fn may_write_of<
             writes<K, T>(G::stake(x, i), a, old, v, copyable<T>(), G::stake(next(v), i))
     ),
 ) -> @(may_write<T, S, K, I, G>(x, i, a, old, next)) {
-    rewrite may_write<T, S, K, I, G>(x, i, a, old, next)
-        => unfold!(may_write<T, S, K, I, G>(x, i, a, old, next));
-    |v: Snap<T>| {
-        let g = good(v);
-        let w = ok(v);
-        _
-    }
+    let opened: @(unfold!(may_write<T, S, K, I, G>(x, i, a, old, next))) =
+        |v: Snap<T>| {
+            let g = good(v);
+            let w = ok(v);
+            _
+        };
+    opened
 }
