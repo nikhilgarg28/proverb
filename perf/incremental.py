@@ -233,7 +233,9 @@ def check(row, workload):
             observed = production["record_bytes"] + tests["record_bytes"] - shared
             if not observed <= cache["pinned_bytes"] <= cache["payload_bytes"]:
                 raise RuntimeError(f"lost pinned archive views {observed} {cache}")
-            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 2:
+            # Each target asks for the records of its functions at once, and
+            # then for the bodies that they name.
+            if cache["reads"] > 48 + extra_reads or cache["read_batches"] > 4:
                 raise RuntimeError(f"unbounded component reads {cache}")
             return
         production, tests = records(row, "resident-bodies")
