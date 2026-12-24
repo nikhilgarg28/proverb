@@ -7706,7 +7706,7 @@ impl Read {
 
     /// Whether it reads the logical variable `x`.
     fn mentions(&self, x: &str) -> bool {
-        let needs = self.needs.iter().map(|(_, need)| need);
+        let needs = self.needs.iter().map(|need| &need.prop);
         needs
             .chain([&self.term])
             .any(|t| t.any_var(&|y: &str| y == x))
