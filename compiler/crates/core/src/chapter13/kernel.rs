@@ -1718,6 +1718,14 @@ pub struct Kernel<'p> {
     pub scope: Vec<TyParam>,
 }
 
+/// An enum type with the shape of its snapshots, if it has one, which names
+/// the types of all its variants: a `case` builds it once for its arms.
+#[derive(Clone, Copy)]
+pub struct EnumAt<'t> {
+    ty: &'t Ty,
+    shape: Option<Shape>,
+}
+
 /// The snapshots of the scalar constants met so far, each built once in the
 /// store numbered `store`. An integer or a `char` carries the proof that it
 /// is in range, which is large next to the constant it is for, and the same
@@ -5996,8 +6004,14 @@ impl<'p> Kernel<'p> {
             .filter(|s| matches!(st.shape_view(*s), ShapeView::Enum { .. }))
     }
 
-    pub fn variant(&self, st: &mut Store, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
-        if let Ty::Bool = t {
+    /// The enum type `ty` for the values its variants make.
+    pub fn enum_at<'t>(&self, st: &mut Store, ty: &'t Ty) -> EnumAt<'t> {
+        let shape = self.enum_shape_of(st, ty);
+        EnumAt { ty, shape }
+    }
+
+    pub fn variant(&self, st: &mut Store, e: EnumAt, v: &str, ys: Vec<Tm>) -> Tm {
+        if let Ty::Bool = e.ty {
             return c(
                 st,
                 if v == "true" {
@@ -6008,18 +6022,18 @@ impl<'p> Kernel<'p> {
                 &[],
             );
         }
-        match self.enum_shape_of(st, t) {
+        match e.shape {
             Some(s) => mk::variant(st, s, v, &ys),
             None => mk::unrepresented(st, "an enum value"),
         }
     }
 
     /// `@(t === V(y..))` (`Logic.variantEq`).
-    pub fn variant_eq(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
-        if let Ty::Bool = ty {
-            return self.is_variant(st, ty, t, v);
+    pub fn variant_eq(&self, st: &mut Store, e: EnumAt, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
+        if let Ty::Bool = e.ty {
+            return self.is_variant(st, e.ty, t, v);
         }
-        match self.enum_shape_of(st, ty) {
+        match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
                 let w = mk::variant(st, s, v, &ys);

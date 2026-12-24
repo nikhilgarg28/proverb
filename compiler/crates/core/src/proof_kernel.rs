@@ -374,7 +374,7 @@ struct Kernel {
     checked_defs: HashMap<String, Arc<Definition>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
-    inductives: HashMap<String, inductive::Admitted>,
+    inductives: HashMap<String, Arc<inductive::Admitted>>,
     inductive_types: Memo<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
