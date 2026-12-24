@@ -51,6 +51,14 @@ only the current rules; the history lives here.
   `b === c`, and `p` from `decide!(p) === true`, and it reads an equation both ways
   (`logic.hole.goal`, `logic.hole.fact`).
 
+### A `using` block may use up its permission (RFC 0109, accepted, being built)
+
+- The block may pass the permission `enter` gave it by value. It must hold
+  one of the same type at every exit, whichever one it is
+  (`ops.using.deed`, `core.check.enter.pinned`). Before, only `exit` could
+  take it. A helper that takes the permission and gives it back is now
+  accepted.
+
 ### Declared propositions, `Or` and `Exists` (RFC 0070, accepted, being built)
 
 - A `prop` with arms, recursive ones included, is a declaration of the logic
