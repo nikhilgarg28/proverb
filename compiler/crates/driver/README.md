@@ -317,88 +317,64 @@ those permissions and is checked as an ordinary caller. Calling the test
 from source still requires the declared permissions. Invalid roots fail
 even for an ignored or filtered test.
 
-From `compiler/`, build the driver with one of these optional features.
+### Results on disk
 
-```sh
-cargo build --release -p proverb-driver --features kv
-cargo build --release -p proverb-driver --features jitter
-```
+The daemon has the results of earlier commands in memory. For the daemon
+that comes after it, it also writes them to a
+[Gravel database](../../../jitter/store/README.md#gravel) in
+`target/proverb-cache` of the workspace or standalone package: typed bodies
+and signatures, checked components, proof plans and compiled functions.
+A command that does not use the cache neither reads nor writes any of them.
 
-The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
-alone. The second also includes the [Jitter runtime](../../../jitter/README.md)
-on Linux x86-64. Set `PROVERB_KV_DIR` to a trusted, private
-directory on a local filesystem to persist intermediate and native artifacts.
-The default for an enabled persistent cache is [Gravel](../../../jitter/store/README.md#gravel-artifacts).
-One host owns the cache, sharing it across compiler workers and Jitter.
-If another process owns the directory, the driver warns and continues
-with ordinary file caches and in-memory Jitter. The host drains Gravel
-and syncs its WAL at process exit. No cross-shard transaction is required.
-
-Set `PROVERB_KV_BACKEND=lmdb` for multi-process access or to reuse an
-existing LMDB cache. The engines use separate subdirectories.
-Keep LMDB locking enabled. Never replace, truncate or edit its files while
-the environment is open. A missing setting keeps compiler file caches and
-uses in-memory storage for Jitter. A failed cache open emits a warning.
+- They are written while no command waits: after each command has its
+  answer, and when the daemon ends. A daemon that starts waits for the
+  one before it to finish that.
+- Every key names the compiler, the target and all that the result was
+  made from. Nothing is accepted because of what the database says. A
+  typed body is checked by Core again, and the kernel checks a proof that
+  was rebuilt with a stored plan.
+- The database has a size budget, `PROVERB_CACHE_BUDGET`. Over it, results
+  go in groups that were written together, the group that was read or
+  written longest ago first. What a daemon has in memory it does not read,
+  so that does not count as use.
+- If the folder is deleted or a file in it is damaged, the daemon begins a
+  new database. Without one it still works, and says so once.
 
 For typed bodies and module signatures, a source revision can have several
-recorded dependency lists. The type checker consults those lists
-for current answers. Each payload address includes the ordered queries
-and their answers. Equal answers to different queries, including empty
-implementation sets, cannot substitute for each other. Old payloads keyed
-only by answers miss automatically. No directory cleanup is needed.
+recorded dependency lists. The type checker consults those lists for
+current answers. Each key includes the ordered queries and their answers.
+Equal answers to different queries, including empty implementation sets,
+cannot substitute for each other.
 
-Package checks with the shared store can reuse cancellation plans for
-`by linear` and the automatic linear arithmetic fallback at a proof hole.
-The fallback includes required conjuncts, instantiated let bodies and
-the selected arm of a reducible match. Earlier rules such as transitivity
-still run first in automatic search.
-Speculative subgoals and diagnostic retries skip the store. The key
-includes the compiler and target context
-and the normalized signed rows. Each saved step identifies two rows,
-a pivot and a result. A hit rebuilds the derivation from the current
-premises. Fresh and replayed derivations share the weighted certificate
-builder and its canonical encoding for integer cuts. The kernel checks
-the resulting proof. If it declines the compact form, the canonical
-retry runs without hints. The v2 key separates these derivations from
-the earlier proof builder's row numbering.
-An unusable plan falls back to search. Single-file scripts skip this cache
-to avoid computing a compiler identity just for proof search.
-`--timings` reports these lookups under `linear-plan`.
-`--verify-incremental` compares the filled program or rejection against
-a serial check that does fresh search.
+A plan tells `by linear`, and the linear arithmetic that a proof hole falls
+back to, which rows to combine. Speculative subgoals and diagnostic retries
+do not look for one. The key has the normalized signed rows, and each saved
+step names two rows, a pivot and a result. A plan that does not work is
+replaced by a search. `--timings` reports these lookups under `linear-plan`.
 
-From a Proverb package, run these commands with the resulting driver on PATH.
+### Tests in memory
 
-```sh
-export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
-proverb test --verify-incremental --timings
-proverb test --jitter --timings
-proverb test --jitter --release --timings
-```
+On Linux x86-64 a development build runs tests without an executable, with
+[Jitter](../../../jitter/README.md). `--aot` writes one instead. With
+`--release`, `--jit` requests optimized code.
 
-`--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
-policy and requests optimized code. An existing matching executable normally
-takes precedence. For an AOT and Jitter comparison, use
-`--jitter --verify-incremental` to bypass that executable and exercise
-demand on eligible tests. Stored objects remain available.
-The driver checks the selected closure before it creates an image. Direct calls, unit, boolean, character, signed and unsigned
-integers through 128 bits, and struct and enum values are supported
-for a subset of operations. Internal callbacks can also take or return
-these values. Jitter can read and borrow immutable statics, including
-method tables with size, alignment and function entries. Each nonempty
-static has one address across readers in a process. The driver validates
-the selected initializers up front. The `jitter-data` row counts previously
-validated and freshly checked nonempty initializers. A verified selection
-with unchanged static inputs can reuse byte offsets and gate names.
-Each image gets its own deferred loaders and addresses.
-An initializer retains the verified
-program and shared layouts. Its first reader triggers the AOT byte writer.
-Function pointers in a table are the addresses of gates, so placing it
-compiles nothing. The image provides the
-[memory and division helpers](../../../jitter/README.md#embedding), the slot
-stack and the abort handler. A target with an external runtime binding or an unsupported
-instruction uses AOT. So does
-`--no-run`. A failure after launch never causes an AOT retry.
+The driver checks the selected closure before it creates an image. Direct
+calls, unit, boolean, character, signed and unsigned integers through 128
+bits, and struct and enum values are supported for a subset of operations.
+Internal callbacks can also take or return these values. Jitter can read
+and borrow immutable statics, including method tables with size, alignment
+and function entries. Each nonempty static has one address across readers
+in a process. The driver validates the selected initializers up front. The
+`jitter-data` row counts previously validated and freshly checked nonempty
+initializers. A verified selection with unchanged static inputs can reuse
+byte offsets and gate names. Each image gets its own deferred loaders and
+addresses. An initializer retains the verified program and shared layouts.
+Its first reader triggers the AOT byte writer. Function pointers in a table
+are the addresses of gates, so placing it compiles nothing. The image
+provides the [memory and division helpers](../../../jitter/README.md#embedding),
+the slot stack and the abort handler. A target with an external runtime
+binding or an unsupported instruction uses AOT. So does `--no-run`. A
+failure after launch never causes an AOT retry.
 
 In the timing report, `jitter-link` counts the functions that an earlier
 image already linked and those linked for this one, and `jitter-object`
@@ -422,7 +398,6 @@ functions. After a verified local patch, unchanged functions can reuse
 those recipes if all imported signatures and exports still match. A
 full relink discards the table, even if some native objects still hit.
 These counters exclude the earlier whole-target checks.
-The driver makes no persistent acceptance decisions from this store.
 
 Use `proverb test --json` for line-delimited compiler diagnostics and
 harness events in one stream. The harness option `-- --format json`
@@ -432,7 +407,7 @@ a build event and no guest is launched.
 ### Repeated test requests
 
 Run `proverb test --session --timings` to keep a Chapter 13 compiler in
-memory. Add `--jitter` for lazy execution. The package, filters, target and
+memory. The package, filters, target and
 profile come from the command line. Send one line containing `run` on
 standard input after saving an edit. Wait for a JSON line with
 `"event":"revision-complete"` before editing again. Its one-based revision
@@ -712,7 +687,7 @@ syntax never seeds the complete module parse cache.
 
 ### Typed revision pages
 
-A fresh Gravel session can restore a **typed revision snapshot**.
+A new daemon can restore a **typed revision snapshot** from the database.
 Each page covers up to 128 jobs in the current target configuration.
 Its key hashes the ordered file and declaration identities. The value
 holds portable body bytes, source digests and the dependency keys and
@@ -740,11 +715,10 @@ and `restart_loaded` counts slots requested by at least one consumer.
 for subsequent edits. Only a missing page
 or one with fewer than half its eligible inputs matching is repacked.
 Pages above 1 MiB are skipped. A warm target bypasses the page directory.
-LMDB and file caches keep their ordinary replay paths.
 
 The first load of a test target can seed its portable body directory
-from the corresponding production target. Both use the same KV item
-namespace. Each lookup checks the archive, declaration, content and
+from the corresponding production target. Both use the same item
+namespace in the database. Each lookup checks the archive, declaration, content and
 current dependency answers, then decodes in the test namespace. The
 sibling supplies no numbered exports, source positions, signature tables
 or proof decisions. Once initialized, each target advances independently.
@@ -762,10 +736,6 @@ only. For a changed program, the image starts with new slots in the memory
 of the same worker. A function whose fingerprint is as before needs no
 object, because its body is still there. New data has a new address, so its
 readers are linked again, from stored objects.
-
-Jitter shares a bounded in-memory
-artifact cache across requests by default. Set `PROVERB_KV_DIR` to
-retain artifacts across processes as well.
 
 For a differential check use `test --session --verify-incremental`.
 For each target that reaches live elaboration, a serial check starts

@@ -9,6 +9,9 @@ use std::{
 mod workspace;
 use workspace::Workspace;
 
+/// Where a package keeps the results of its builds.
+const DATABASE: &str = "target/proverb-cache/gravel-4-v1";
+
 fn success(out: Output) -> Output {
     assert!(
         out.status.success(),
@@ -2485,11 +2488,11 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_eq!(restored.status.code(), Some(7), "{}", text(&restored));
 
     let mut damaged = 0;
-    for context in fs::read_dir(w.0.join("target/proverb-cache/v1")).unwrap() {
-        let bodies = context.unwrap().path().join("typed-body");
-        if bodies.is_dir() {
-            for archive in fs::read_dir(bodies).unwrap() {
-                fs::write(archive.unwrap().path(), "corrupt").unwrap();
+    for shard in fs::read_dir(w.0.join(DATABASE)).unwrap() {
+        let shard = shard.unwrap().path();
+        if shard.is_dir() {
+            for file in fs::read_dir(shard).unwrap() {
+                fs::write(file.unwrap().path(), "corrupt").unwrap();
                 damaged += 1;
             }
         }
@@ -2498,6 +2501,10 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     let rebuilt = w.run(&args);
     assert_eq!(rebuilt.status.code(), Some(7), "{}", text(&rebuilt));
     assert_reuse(&rebuilt, "typed-body", 0, 3);
+    // It begins a new database for the results of this build.
+    let warm = w.run(&args);
+    assert_eq!(warm.status.code(), Some(7), "{}", text(&warm));
+    assert_reuse(&warm, "typed-body", 3, 0);
 }
 
 #[test]
@@ -2689,12 +2696,11 @@ fn a_test_build_reuses_every_body_outside_its_tests() {
     );
 }
 
-/// The item store keeps every text's entry within its size budget, and
-/// over it removes the least recently used: an entry this build used is
-/// never removed (RFC 0056, R4).
+/// The database keeps the result of every text within its size budget
+/// (RFC 0056, R4).
 #[test]
-fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
-    for (budget, removed) in [(None, 0), (Some("1"), 1)] {
+fn the_database_forgets_what_goes_over_its_budget() {
+    for budget in [None, Some("1")] {
         let w = Workspace::new();
         fs::create_dir(w.0.join("src")).unwrap();
         w.write("Proverb.toml", "[package]\nname = \"budget\"\n");
@@ -2712,16 +2718,15 @@ fn the_item_store_drops_its_least_recently_used_entries_over_budget() {
             if let Some(budget) = budget {
                 command.env("PROVERB_CACHE_BUDGET", budget);
             }
-            command.output().unwrap()
+            reuse_counts(&success(command.output().unwrap()), "typed-body")
         };
         lib("parse(parse(x))");
-        let (_, typed) = reuse_counts(&success(check()), "typed-body");
+        let (_, typed) = check();
         lib("parse((parse(x)))");
-        assert_reuse(&success(check()), "typed-body", typed - 1, 1);
-        // the first text of `twice` is still stored, unless the budget
-        // removed it as the oldest entry
+        let kept = |rows| if budget.is_none() { rows } else { 0 };
+        assert_eq!(check(), (kept(typed - 1), typed - kept(typed - 1)));
         lib("parse(parse(x))");
-        assert_reuse(&success(check()), "typed-body", typed - removed, removed);
+        assert_eq!(check(), (kept(typed), typed - kept(typed)));
     }
 }
 
@@ -5272,7 +5277,7 @@ fn chapter13_checks_unused_initializers() {
 #[test]
 fn chapter13_constructor_facts_require_sameness_across_edits() {
     let w = Workspace::new();
-    let run = |op: &str, cache: &str| {
+    let run = |op: &str| {
         w.write(
             "main.prvb",
             format!(
@@ -5280,14 +5285,14 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
                  fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
             ),
         );
-        w.command(&["check", "main.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
-            .output()
-            .unwrap()
+        w.run(&["check", "main.prvb"])
     };
-    success(run("===", "live"));
-    for cache in ["live", "cold"] {
-        let out = run("==", cache);
+    for forget in [false, true] {
+        success(run("==="));
+        if forget {
+            w.forget();
+        }
+        let out = run("==");
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(
             text(&out).contains("error[P0312]: cannot prove the condition required by this call"),
@@ -5295,7 +5300,7 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
             text(&out)
         );
     }
-    success(run("===", "live"));
+    success(run("==="));
 }
 
 #[test]
@@ -5457,7 +5462,7 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"proofs\"\n");
-    let check = |bound: &str, cache: &str, goal: &str, procedure: &str| {
+    let check = |bound: &str, goal: &str, procedure: &str| {
         w.write(
             "src/lib.prvb",
             format!(
@@ -5466,74 +5471,66 @@ fn chapter13_linear_plans_cross_processes_but_do_not_supply_facts() {
             }}"
             ),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(cache))
-            .output()
-            .unwrap()
+        w.run(&["check", "--timings", "--verify-incremental"])
     };
-    let first = success(check("b < c", "plans", "a < c", " by linear"));
+    let first = success(check("b < c", "a < c", " by linear"));
     assert_reuse(&first, "linear-plan", 0, 1);
-    let script = success(
-        w.command(&["check", "--timings", "src/lib.prvb"])
-            .env("PROVERB_KV_DIR", w.0.join("plans"))
-            .output()
-            .unwrap(),
-    );
-    // A script reads the same store. The kernel checks a plan it finds.
-    assert_reuse(&script, "linear-plan", 1, 0);
-    let second = success(check("b < c", "plans", "a < c", " by linear"));
+    let second = success(check("b < c", "a < c", " by linear"));
     assert_reuse(&second, "linear-plan", 1, 0);
     // Natural-number order already handles transitivity. A stored plan
     // must not displace the earlier rule.
-    let direct = success(check("b < c", "plans", "a < c", ""));
+    let direct = success(check("b < c", "a < c", ""));
     assert!(!text(&direct).contains("linear-plan"));
     // Two strict inequalities imply a gap of at least two. Both forms
     // now reach arithmetic with the same rows.
-    let gap = |bound, cache, procedure| check(bound, cache, "a + 2 <= c", procedure);
-    for (cache, first, second) in [("plans", " by linear", ""), ("auto", "", " by linear")] {
-        assert_reuse(&success(gap("b < c", cache, first)), "linear-plan", 0, 1);
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
-        for store in [cache, "fresh"] {
-            let bad = gap("c < b", store, second);
+    let gap = |bound, procedure| check(bound, "a + 2 <= c", procedure);
+    for (first, second) in [(" by linear", ""), ("", " by linear")] {
+        w.forget();
+        for forget in [false, true] {
+            let counts = reuse_counts(&success(gap("b < c", first)), "linear-plan");
+            assert_eq!(counts, if forget { (1, 0) } else { (0, 1) });
+            assert_reuse(&success(gap("b < c", second)), "linear-plan", 1, 0);
+            if forget {
+                w.forget();
+            }
+            let bad = gap("c < b", second);
             assert!(
                 !bad.status.success() && text(&bad).contains("P0312"),
                 "{}",
                 text(&bad)
             );
         }
-        assert_reuse(&success(gap("b < c", cache, second)), "linear-plan", 1, 0);
+        assert_reuse(&success(gap("b < c", second)), "linear-plan", 0, 1);
     }
     // A required conjunct shares the standalone plan. The other one
     // uses an existing premise without reading the store.
     let both = "a < b && a + 2 <= c";
-    assert_reuse(
-        &success(check("b < c", "plans", both, "")),
-        "linear-plan",
-        1,
-        0,
-    );
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, both, "");
+    assert_reuse(&success(check("b < c", both, "")), "linear-plan", 1, 0);
+    for forget in [false, true] {
+        if forget {
+            w.forget();
+        }
+        let bad = check("c < b", both, "");
         assert!(
             !bad.status.success() && text(&bad).contains("P0312"),
             "{}",
             text(&bad)
         );
     }
-    for cache in ["plans", "fresh"] {
-        let bad = check("c < b", cache, "a < c", " by linear");
+    for forget in [false, true] {
+        if forget {
+            w.forget();
+        }
+        let bad = check("c < b", "a < c", " by linear");
         assert!(
             !bad.status.success() && text(&bad).contains("P0312"),
             "{}",
             text(&bad)
         );
     }
-    assert_reuse(
-        &success(check("b < c", "plans", "a < c", " by linear")),
-        "linear-plan",
-        1,
-        0,
-    );
+    // Nothing is left of what was refused.
+    let last = success(check("b < c", "a < c", " by linear"));
+    assert_reuse(&last, "linear-plan", 0, 1);
 }
 
 #[test]
@@ -6115,24 +6112,25 @@ fn chapter13_rechecks_inherited_associated_types_after_a_trait_edit() {
          struct S {} impl Value<u32> for S {}
          fn read(x: <S as Value<u32>>::Output) -> u32 { x }",
     );
-    let run = |default: &str, directory: &str| {
+    let run = |default: &str| {
         w.write(
             "src/values.prvb",
             format!("pub(crate) trait Value<A> {{ type Output = {default}; }}"),
         );
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join(directory))
-            .output()
-            .unwrap()
+        w.run(&["check", "--timings", "--verify-incremental"])
     };
-    success(run("A", "live"));
-    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
-    for directory in ["live", "cold"] {
-        let out = run("bool", directory);
+    for forget in [false, true] {
+        success(run("A"));
+        assert_reuse(&success(run("A")), "typed-body", 1, 0);
+        if forget {
+            w.forget();
+        }
+        let out = run("bool");
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(text(&out).contains("P0200"), "{}", text(&out));
     }
-    assert_reuse(&success(run("A", "live")), "typed-body", 1, 0);
+    assert_eq!(reuse_counts(&success(run("A")), "typed-body").1, 1);
+    assert_reuse(&success(run("A")), "typed-body", 1, 0);
 }
 
 #[test]
@@ -6153,10 +6151,7 @@ fn chapter13_kv_remaps_logical_calls_and_rechecks_opened_equations() {
             if verify {
                 args.push("--verify-incremental");
             }
-            w.command(&args)
-                .env("PROVERB_KV_DIR", w.0.join("db"))
-                .output()
-                .unwrap()
+            w.command(&args).output().unwrap()
         };
         let cold = success(check("", "0", "Nat"));
         assert_reuse(&cold, "typed-body", 0, 2);
@@ -6187,12 +6182,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    let check = || {
-        w.command(&["check", "--timings", "--verify-incremental"])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
-            .output()
-            .unwrap()
-    };
+    let check = || w.run(&["check", "--timings", "--verify-incremental"]);
     w.write(
         "src/lib.prvb",
         "fn leaf() -> u32 { 1u32 } fn caller() -> u32 { leaf() }",
@@ -6200,12 +6190,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
-    let artifact = if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v == "lmdb") {
-        "db/lmdb-v1/data.mdb"
-    } else {
-        "db/gravel-4-v1/SHARDS"
-    };
-    assert!(w.0.join(artifact).exists());
+    assert!(w.0.join(DATABASE).join("SHARDS").exists());
     assert_reuse(&cold, "typed-export", 0, 2);
     let warm = success(check());
     assert_reuse(&warm, "typed-body", typed, 0);
@@ -6248,7 +6233,6 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
             "--format",
             "json",
         ])
-        .env("PROVERB_KV_DIR", w.0.join("db"))
         .output()
         .unwrap()
     };
@@ -6460,7 +6444,6 @@ fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
                 ]
                 .concat(),
             )
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{}", text(&out));
@@ -6597,7 +6580,6 @@ fn check_jitter_leaf_edit(rebuilt: usize, source: impl Fn(u32) -> String) {
                 ]
                 .concat(),
             )
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert!(!out.status.success());
@@ -6640,11 +6622,7 @@ fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Outp
     args.extend_from_slice(opts);
     args.extend(["--", "--format", "json"]);
     args.extend_from_slice(harness);
-    let out = w
-        .command(&args)
-        .env("PROVERB_KV_DIR", w.0.join("db"))
-        .output()
-        .unwrap();
+    let out = w.command(&args).output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
         .unwrap()
@@ -7047,7 +7025,6 @@ fn chapter13_jitter_keeps_the_objects_of_each_codegen_profile() {
                 "--profile",
                 profile,
             ])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", text(&out));
@@ -7104,7 +7081,7 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
 
 #[test]
 fn chapter13_live_eager_requests_check_edits_and_recover() {
-    exercise_live_requests(false, false);
+    exercise_live_requests(false, true);
 }
 
 #[cfg(jit)]
@@ -7319,9 +7296,6 @@ fn chapter13_live_second_generic_caller_relocates_only_itself() {
 
 #[test]
 fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
-    if std::env::var_os("PROVERB_KV_BACKEND").is_some_and(|v| v != "gravel") {
-        return;
-    }
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"sources\"\n");
@@ -7331,8 +7305,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     w.write("src/math.prvb", math);
     w.write("src/other.prvb", "pub fn answer() -> u32 { 9u32 }");
     let run = |line: &str, expected: Option<u64>| {
-        let mut command = w.command(&["test", "--session", "--timings"]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings"]);
         let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
         let (events, done) = request(line);
         drop(request);
@@ -7368,8 +7341,7 @@ fn chapter13_kv_source_revision_pins_the_module_set_and_checks_new_edges() {
     // frontend must never report it twice or publish a runnable revision.
     // Check recovery in the same process against the unedited disk source.
     let rejected = |jobs: &str| {
-        let mut command = w.command(&["test", "--session", "--timings", "-j", jobs]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings", "-j", jobs]);
         let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
         let (events, done) = request(&edit(id, "prove!(false) by compute; next()"));
         assert_eq!(done["success"], false);
@@ -7454,7 +7426,6 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
             ),
         );
     };
-    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
     for (value, ty, success, omitted) in [
         ("true", "u32", false, None), // failed checks leave no index
         ("3u32", "u32", true, None),
@@ -7464,8 +7435,7 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
         ("4u32", "u32", true, Some(3)),
     ] {
         write(value, ty);
-        let mut command = w.command(&["test", "--session", "--timings"]);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&["test", "--session", "--timings"]);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let (events, done) = request();
         assert_eq!(done["success"], success, "{events:?}");
@@ -7476,10 +7446,9 @@ fn chapter13_kv_restart_checks_changed_private_components_and_recovers() {
             .filter(|s| s["stage"] == "checked-components")
             .map(|s| s["omitted"].as_u64().unwrap())
             .collect::<Vec<_>>();
-        let expected = if gravel { omitted } else { None };
         assert_eq!(
             slices,
-            expected.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
+            omitted.map_or_else(Vec::new, |n| vec![n; if success { 2 } else { 1 }]),
             "{value}"
         );
         if value == "4u32" {
@@ -7510,7 +7479,6 @@ fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
         let output = w
             .command(&["check", "--timings-json", "report.json"])
             .args(flags)
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .output()
             .unwrap();
         assert_eq!(output.status.success(), ok, "{}", text(&output));
@@ -7522,11 +7490,10 @@ fn chapter13_kv_library_check_restarts_without_projecting_full_outputs() {
             .iter()
             .any(|s| s["stage"] == "checked-components")
     };
-    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
     assert!(!check("1u32", &[], true));
-    assert_eq!(check("true", &[], false), gravel);
+    assert!(check("true", &[], false));
     assert!(!check("true", &["--verify-incremental"], false));
-    assert_eq!(check("3u32", &[], true), gravel);
+    assert!(check("3u32", &[], true));
     assert!(!check("4u32", &["--types"], true));
     assert!(!check("b()", &[], true));
 }
@@ -7548,7 +7515,6 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
                 ),
             );
             let mut command = w.command(&["test", "--session", "--timings"]);
-            command.env("PROVERB_KV_DIR", w.0.join("db"));
             if verify {
                 command.arg("--verify-incremental");
             }
@@ -7573,21 +7539,14 @@ fn chapter13_kv_revision_pages_recheck_content_signatures_and_proofs() {
                 .clone()
         };
         let first = restart("Nat", "0", None);
-        let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
-        assert_eq!(first["restart_writes"], u64::from(gravel));
+        assert_eq!(first["restart_writes"], 1);
         let stale = restart("Nat", "1", Some("P0312"));
-        if gravel {
-            assert_eq!(stale["restart_matches"], 2, "{stale}");
-            assert_eq!(stale["restart_writes"], 0);
-        }
+        assert_eq!(stale["restart_matches"], 2, "{stale}");
+        assert_eq!(stale["restart_writes"], 0);
         let repaired = restart("Nat", "0", None);
-        if gravel {
-            assert_eq!(repaired["restart_matches"], 3);
-        }
+        assert_eq!(repaired["restart_matches"], 3);
         let invalid = restart("bool", "true", Some("P0200"));
-        if gravel {
-            assert_eq!(invalid["restart_matches"], 1);
-        }
+        assert_eq!(invalid["restart_matches"], 1);
         restart("Nat", "0", None);
     }
 }
@@ -7602,7 +7561,6 @@ fn chapter13_live_sibling_replay_rechecks_test_only_equations() {
         if verify {
             command.arg("--verify-incremental");
         }
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for value in [1, 0] {
             w.write(
@@ -7645,8 +7603,7 @@ fn chapter13_live_logical_exports_still_require_current_proofs() {
         if verify {
             args.push("--verify-incremental");
         }
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (code, value) in [(1, 0), (2, 0), (3, 1), (4, 0)] {
             w.write(
@@ -7688,8 +7645,7 @@ fn chapter13_live_relocates_node_exports_but_refreshes_byte_positions() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"relocated\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, value) in [11, 1234, 1235, 9, 11].into_iter().enumerate() {
         w.write("src/lib.prvb",format!("fn leaf() -> u32 {{ {value}u32 }} fn caller() -> u32 {{ leaf() }} #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"));
@@ -7735,8 +7691,7 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         // Same positions and token kinds throughout. Reverting a literal
         // can hit portable storage but must replace the last live tree.
@@ -7832,8 +7787,7 @@ fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"untaken\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, ty) in ["u32", "u64", "u32"].iter().enumerate() {
         w.write(
@@ -7867,8 +7821,7 @@ fn chapter13_live_exports_require_current_positions_and_headers() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (code, arg, pad, retain, moved) in [
             (11, "x", "", false, false),
@@ -7994,8 +7947,7 @@ fn chapter13_live_edits_stay_sparse_beside_contracts_texts_and_statics() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let mut source = PROVED_PROGRAM.to_string();
         for (from, to, code, sparse) in [
@@ -8037,8 +7989,7 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"valued\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (i, (limit, proved, holds)) in [(3, 3, true), (4, 3, false), (3, 3, true), (4, 4, true)]
         .into_iter()
@@ -8081,8 +8032,7 @@ fn chapter13_live_proofs_follow_the_strategies_that_find_them() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"found\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let base = [
         ("RUNS", "g.linear()"),
@@ -8185,8 +8135,7 @@ fn live_edits(program: &str, edits: &[LiveEdit<'_>]) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"declared\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let mut source = program.to_string();
     for &(edits, expected, again) in edits {
@@ -8417,8 +8366,7 @@ fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"wrong\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     // How many declarations are checked, and the errors or the result.
     for (point, sum, other, visited, expected) in [
@@ -8459,8 +8407,7 @@ fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"relative\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (body, code) in [
         ("1u32", Some(1)),
@@ -8508,8 +8455,7 @@ fn chapter13_live_generic_method_reenters_its_impl_scope() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"generic\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (i, body) in ["x", "Self::own(x)", "let y: T = x; y", "Self::bad(x)", "x"]
         .into_iter()
@@ -8557,8 +8503,7 @@ fn chapter13_live_methods_and_functions_share_mixed_module_revisions() {
         "src/lib.prvb",
         "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer()) }",
     );
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     let source = |read: &str, other: &str, id: &str| {
         format!(
@@ -8660,8 +8605,7 @@ fn chapter13_live_root_edit_preserves_external_modules_and_rechecks_moved_bindin
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"root_edit\"\n");
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     let mut run = |before: bool, arg: &str, helper: &str, code: u64| {
         let item = format!("fn pick() -> u32 {{ self::math::answer({arg}) }}");
@@ -8712,8 +8656,7 @@ fn chapter13_live_body_splices_survive_module_discovery() {
         "src/lib.prvb",
         "mod math;\n#[test] fn report() -> Result<(),u32> { Err(self::math::answer(3u32)) }",
     );
-    let mut cmd = w.command(&["test", "--session", "--timings", "report"]);
-    cmd.env("PROVERB_KV_DIR", w.0.join("db"));
+    let cmd = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_session(cmd, w.0.join("stderr"));
     for (i, (body, expected)) in [
         ("id(x)", 3),
@@ -8756,8 +8699,7 @@ fn chapter13_live_structural_edits_rebind_calls_and_recheck_obligations() {
             args.push("--verify-incremental");
         }
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         for (i, (body, code)) in [
             ("one(1u32)", Some(1)),
@@ -8818,7 +8760,7 @@ fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"stream\"\n");
-    let mut command = w.command(&[
+    let command = w.command(&[
         "test",
         "--session",
         "--verify-incremental",
@@ -8827,7 +8769,6 @@ fn chapter13_live_worker_checks_edited_callers_against_current_contracts() {
         "1",
         "report",
     ]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for code in 11..=15 {
         let need = code != 13;
@@ -9022,8 +8963,7 @@ fn chapter13_live_callbacks_expand_only_in_edited_targets() {
         );
     };
     let args = ["test", "--session", "--verify-incremental", "--timings"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     target("first", "x.wrapping_add(k)", 41);
     let (kept, new, edited) = ((1, 0), (0, 1), (1, 1));
@@ -9085,8 +9025,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
         )
     };
     let args = ["test", "--session", "--timings"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let same = "n.wrapping_add(6u32)";
@@ -9209,8 +9148,7 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
     };
     let base = 3 + 10 + 2 + 6 + 3 + 7;
     let args = ["test", "--session", "--timings", "total"];
-    let mut command = w.command(&args);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     // of the library, and of its tests
     let (kept, new, own) = ([(1, 0); 2], [(0, 1); 2], [(1, 1); 2]);
@@ -9429,8 +9367,7 @@ fn chapter13_live_function_lists_keep_other_results() {
         if verify {
             args.push("--verify-incremental");
         }
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let mut failed = false;
         // What is checked again, in the library and in its tests: what
@@ -9612,8 +9549,7 @@ fn chapter13_live_headers_reach_their_callers_alone() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"headers\"\n");
-    let mut command = w.command(&["test", "--session", "--timings"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings"]);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for (step, (text, expected)) in steps.into_iter().enumerate() {
         w.write("src/lib.prvb", text);
@@ -9817,8 +9753,7 @@ fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
         args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let base = "pub struct Data {}
             pub trait A { fn n(&self) -> u32; }
@@ -9862,8 +9797,7 @@ fn chapter13_live_bridge_slots_follow_relocated_tests() {
         let mut args = vec!["test", "--session", "--verify-incremental", "--timings"];
         args.push(if jitter { "--jit" } else { "--aot" });
         args.push("report");
-        let mut command = w.command(&args);
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let command = w.command(&args);
         let (mut child, mut request) = live_session(command, w.0.join("stderr"));
         let extra = "#[test] fn other() -> Result<(),u32> { Err(99u32) }";
         for (prefix, code) in [("", 11), ("", 12), (extra, 13), (extra, 14), ("", 15)] {
@@ -9890,8 +9824,7 @@ fn chapter13_live_source_ranges_are_revision_bound_and_do_not_modify_disk() {
     let source =
         "// β\nfn leaf() -> u32 { 7u32 } #[test] fn report() -> Result<(),u32> { Err(leaf()) }";
     w.write("src/lib.prvb", source);
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let command = w.command(&["test", "--session", "--timings", "report"]);
     let (mut child, mut request) = live_requests(command, w.0.join("stderr"));
     let start = source.find("7u32").unwrap();
     let edit = |base: usize, width: usize, text: &str| {
@@ -9997,7 +9930,6 @@ fn chapter13_live_rejects_stale_and_invalid_source_ranges_before_execution() {
     for (base, start, end) in [(0, 3, 5), (1, 4, 5), (1, 6, 5), (1, 0, 999)] {
         let mut child = w
             .command(&["test", "--session", "report"])
-            .env("PROVERB_KV_DIR", w.0.join("db"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -10067,7 +9999,7 @@ fn revision_counts(stages: &[Value], name: &str) -> Vec<(u64, u64)> {
         .collect::<Vec<_>>()
 }
 
-fn exercise_live_requests(jitter: bool, persistent: bool) {
+fn exercise_live_requests(jitter: bool, verify: bool) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
@@ -10075,14 +10007,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     if jitter {
         args.push("--jit");
     }
-    if persistent {
-        args.push("report");
-    }
-    // Check both targets against the serial implementation during eager
-    // and persistent runs. The memory-only runner exercises the default.
-    let verify = !jitter || persistent;
+    // Check both targets against the serial implementation.
     if verify {
-        args.push("--verify-incremental");
+        args.extend(["report", "--verify-incremental"]);
     }
     let comparisons = |stages: &[Value], elaborated: usize, admitted: usize, erased: usize| {
         for (name, count) in [
@@ -10099,12 +10026,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
     };
     let log = w.0.join("stderr");
-    let mut command = w.command(&args);
-    if persistent {
-        command.env("PROVERB_KV_DIR", w.0.join("db"));
-    } else {
-        command.env_remove("PROVERB_KV_DIR");
-    }
+    let command = w.command(&args);
     let (mut child, mut request) = live_session(command, log);
     let counts = revision_counts;
     let mut objects = 0;
@@ -11374,14 +11296,13 @@ fn accessor_fact_timing_is_a_caller_dependency() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    let mut command = w.command(&[
+    let command = w.command(&[
         "test",
         "--session",
         "--release",
         "--timings",
         "--verify-incremental",
     ]);
-    command.env_remove("PROVERB_KV_DIR");
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
     for fact in ["out === p", "final!(out) === final!(p)", "out === p"] {
         w.write(

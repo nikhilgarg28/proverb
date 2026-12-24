@@ -467,7 +467,9 @@ fn build(
     let entry = entry.transpose()?;
     #[cfg(jit)]
     let program = match entry {
-        Some(entry) if options.jit => link_in_memory(&verified, entry, options, timings, live)?,
+        Some(entry) if options.jit => {
+            link_in_memory(&verified, entry, loaded, options, timings, live)?
+        }
         _ => None,
     };
     #[cfg(not(jit))]
@@ -498,20 +500,21 @@ fn build(
 fn link_in_memory(
     verified: &proverb_codegen::VerifiedProgram,
     entry: proverb_codegen::Entry<'_>,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     live: Option<&mut Target>,
 ) -> Result<Option<Artifact>> {
-    use crate::jit::Resources;
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,
     };
     let kept = live.map(|target| target.jitter.clone());
-    let resources = kept.unwrap_or_else(|| Resources::new(false).into());
+    let resources = kept.unwrap_or_default();
+    let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let program = resources.link(verified, entry.function(), &native, threads, timings);
+    let program = resources.link(db, verified, entry.function(), &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program
         .map(|program| program.map(Artifact::Memory))

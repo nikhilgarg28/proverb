@@ -1,13 +1,10 @@
 //! Private local storage for versioned compiler records and native artifacts.
 #[cfg(feature = "gravel")]
 mod gravel;
-mod kv;
 #[cfg(feature = "gravel")]
 pub use bytes::Bytes as GravelView;
 #[cfg(feature = "gravel")]
 pub use gravel::{Gravel, GravelStats};
-#[cfg(feature = "lmdb")]
-mod lmdb;
 pub type Bytes = std::sync::Arc<[u8]>;
 pub type Key = [u8; 32];
 pub fn hash(fields: &[&[u8]]) -> Key {
@@ -21,9 +18,6 @@ pub fn hash(fields: &[&[u8]]) -> Key {
 
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
-pub use kv::{Batch, Kv};
-#[cfg(feature = "lmdb")]
-pub use lmdb::Lmdb;
 use std::{
     collections::{HashMap, VecDeque},
     io::{ErrorKind, Read, Write},

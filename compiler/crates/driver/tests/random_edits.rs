@@ -711,7 +711,6 @@ impl Live {
         let mut child = Command::new(env!("CARGO_BIN_EXE_proverb"))
             .current_dir(root)
             .env("PROVERB_CACHE_DIR", root.join("cache"))
-            .env("PROVERB_KV_DIR", root.join("db"))
             .args(["test", "--session", "--lib"])
             .args(cfg!(jit).then_some("--jit"))
             .stdin(Stdio::piped())

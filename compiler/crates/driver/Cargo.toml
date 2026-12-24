@@ -38,6 +38,8 @@ semver = "1"
 glob = "0.3"
 proverb-backend-llvm = { path = "../backend_llvm" }
 mimalloc = { version = "3.7.3", default-features = false }
+anyhow = "1"
+async-trait = "0.1"
 jitter-store = { path = "../../../jitter/store", features = ["gravel"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
 
@@ -49,7 +51,6 @@ proverb-testkit = { path = "../testkit" }
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 libc = "0.2"
 jitter = { path = "../../../jitter" }
-anyhow = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rayon-core = "1"

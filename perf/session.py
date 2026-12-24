@@ -63,10 +63,8 @@ def compiling(process, compiler, root, env):
     return int(daemon[1]) if daemon else process.pid
 
 
-def environment(root, sysroot, backend):
-    env = dict(os.environ, PROVERB_KV_DIR=str(root / "kv"), PROVERB_DAEMON_IDLE="0")
-    if backend:
-        env["PROVERB_KV_BACKEND"] = backend
+def environment(sysroot):
+    env = dict(os.environ, PROVERB_DAEMON_IDLE="0")
     if sysroot is not None:
         env["PROVERB_SYSROOT"] = str(sysroot)
     return env
@@ -361,11 +359,11 @@ def edits(args):
         yield source, value, None
 
 
-def measure(args, root, jitter, compiler, sysroot, backend):
+def measure(args, root, jitter, compiler, sysroot):
     (root / "src").mkdir(parents=True)
     (root / "Proverb.toml").write_text('[package]\nname = "suite"\n')
     mode = "jitter" if jitter else "aot"
-    env = environment(root, sysroot, backend)
+    env = environment(sysroot)
     with contextlib.ExitStack() as stack:
         process = None
         for i, (source, value, pos) in enumerate(edits(args)):
@@ -500,8 +498,7 @@ def compare(args, root, jitter):
     with contextlib.ExitStack() as stack:
         runs = {}
         for name, (compiler, sysroot) in versions.items():
-            run = measure(args, projects[name], jitter, compiler, sysroot,
-                          args.baseline_backend if name == "baseline" else None)
+            run = measure(args, projects[name], jitter, compiler, sysroot)
             runs[name] = stack.enter_context(contextlib.closing(run))
         for sample in range(args.samples + 1):
             # Alternate the first driver. Never time concurrent requests.
@@ -541,8 +538,6 @@ def main():
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--runner", choices=("aot", "jitter"), help="isolate one runner for paired controls")
     parser.add_argument("--baseline", type=Path, help="alternate edits with this compiler")
-    parser.add_argument("--baseline-backend", choices=["gravel", "lmdb"],
-                        help="select a different KV engine for the baseline process")
     parser.add_argument("--baseline-sysroot", type=Path, help="override PROVERB_SYSROOT for the baseline")
     parser.add_argument("--check-lazy-llvm", action="store_true",
                         help="require on Linux that a Cranelift session does not load LLVM")
@@ -598,8 +593,6 @@ def main():
     args.compiler = args.compiler.resolve(strict=True)
     if args.baseline:
         args.baseline = args.baseline.resolve(strict=True)
-    if args.baseline_backend and not args.baseline:
-        parser.error("--baseline-backend needs --baseline")
     if args.baseline_sysroot:
         if not args.baseline:
             parser.error("--baseline-sysroot requires --baseline")

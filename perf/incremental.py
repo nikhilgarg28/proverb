@@ -39,7 +39,7 @@ def check_timeline(row):
             if abs(gaps - trace["outside_session_ms"]) > 0.000002:
                 raise RuntimeError(f"unaccounted process time {trace}")
         names = {span["name"] for span in startup[0]["intervals"]}
-        required = {"identity", "prelude", "frontend-prefix", "instances"}
+        required = {"identity", "prelude", "frontend-prefix"}
         if "build-library" in names and row["sample"]:
             raise RuntimeError("rebuilt the shipped library on a fresh edit")
         if "build-library" not in names:
@@ -119,9 +119,6 @@ def check_timeline(row):
                 raise RuntimeError("recomputed bundled frontend with a prepared sysroot")
         if required - names or row["startup"]["covered_ms"] <= 0:
             raise RuntimeError(f"incomplete startup trace {required - names}")
-    for field in ("open_ns", "runtime_ns"):
-        if (field in row["cache"]) != starts:
-            raise RuntimeError(f"unexpected cache startup field {field}")
     # Only the pinned first edit can pipeline the test frontend. Never
     # require a particular scheduler interleaving or a minimum wall saving.
     fork = row["fresh"] and row["sample"] and row.get("ranges") and row["jobs"] > 1
@@ -157,18 +154,8 @@ def check_timeline(row):
     if required - phases.keys() or row["outside_ms"] < 0:
         raise RuntimeError(f"incomplete timing coverage {phases}")
     cache = row["cache"]
-    if cache["backend"] == "gravel":
-        prepare = row["fresh"] and row["sample"] and row.get("ranges")
-        records(row, "cache-join", int(bool(prepare)))
-        if (cache["prepared"] != (4 if prepare else 0)
-                or not int(bool(cache["reads"])) <= cache["read_shards"] <= 4
-                or cache["first_response_ns"] > cache["response_ns"]):
-            raise RuntimeError(f"unexpected shard recovery {cache}")
-        if (cache["response_ns"] + cache["decode_ns"] > cache["read_ns"]
-                or (not cache["hits"] and cache["payload_bytes"])):
-            raise RuntimeError(f"inconsistent cache breakdown {cache}")
-    if (cache["backend"] != os.getenv("PROVERB_KV_BACKEND", "gravel") or
-            cache.get("errors", 0) or cache.get("hits", 0) > cache.get("reads", 0)):
+    if (cache["backend"] != "gravel" or cache["errors"] or cache["hits"] > cache["reads"]
+            or (not cache["hits"] and cache["payload_bytes"])):
         raise RuntimeError(f"unexpected persistence path {cache}")
 
 
@@ -180,7 +167,7 @@ def check(row, workload, full):
         # The second target rechecks candidates from the first target.
         # Count those separately from the remaining cold store hits.
         n = row["functions"]
-        if cache["backend"] == "gravel" and not row.get("verify_incremental"):
+        if not row.get("verify_incremental"):
             # Two independent processes, one checked source base per target.
             # Only the active method, test, helpers and fixed headers survive.
             for stage in records(row, "checked-components"):
@@ -262,27 +249,26 @@ def check(row, workload, full):
         production, tests = records(row, "resident-bodies")
         if production["hits"] or tests["hits"] != n - 1 or tests["restart_pages"]:
             raise RuntimeError(f"unexpected sibling replay {production} {tests} {cache}")
-        if cache["backend"] == "gravel":
-            # A present page requires no batch prefetch. A changed row
-            # alone can consult the historical store by point lookup.
-            pages = (n + 2 + 127) // 128
-            if (production["restart_matches"] != n - 2 or production["restart_writes"]
-                    or production["restart_pages"] != pages):
-                raise RuntimeError(f"unexpected restart coverage {production}")
-            # Audit runs still allow no compiler batches. Jitter asks once
-            # whether an earlier process stored any object.
-            extra = int(row["mode"] == "jitter")
-            if not (cache["read_batches"] == 0 and cache["hits"] >= pages
-                    and cache["reads"] <= pages + 24 + extra):
-                raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
-            # The many literal functions share one portable payload per
-            # page, despite distinct source and signature dependencies.
-            # The edited method has a unique old body. No consumer needs it.
-            loaded = production["restart_loaded"]
-            available = production["restart_recipes"]
-            if not (0 < loaded < available <= pages + 5):
-                raise RuntimeError(f"expected demand-driven payloads {production}")
-            budget(row, "typed-body", (1, 2))
+        # A present page requires no batch prefetch. A changed row
+        # alone can consult the historical store by point lookup.
+        pages = (n + 2 + 127) // 128
+        if (production["restart_matches"] != n - 2 or production["restart_writes"]
+                or production["restart_pages"] != pages):
+            raise RuntimeError(f"unexpected restart coverage {production}")
+        # Audit runs still allow no compiler batches. Jitter asks once
+        # whether an earlier process stored any object.
+        extra = int(row["mode"] == "jitter")
+        if not (cache["read_batches"] == 0 and cache["hits"] >= pages
+                and cache["reads"] <= pages + 24 + extra):
+            raise RuntimeError(f"cold replay lost page or fallback budget {cache}")
+        # The many literal functions share one portable payload per
+        # page, despite distinct source and signature dependencies.
+        # The edited method has a unique old body. No consumer needs it.
+        loaded = production["restart_loaded"]
+        available = production["restart_recipes"]
+        if not (0 < loaded < available <= pages + 5):
+            raise RuntimeError(f"expected demand-driven payloads {production}")
+        budget(row, "typed-body", (1, 2))
         return
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
         budget(row, "resident-bodies", (0, 0), "restart_pages")
@@ -400,12 +386,11 @@ def main():
         run(args.compiler, "edit-method", size, 2, "--fresh")
         run(args.compiler, "edit-method", size, 2, "--fresh", "--verify-incremental")
         run(args.compiler, "edit-body", size, 2, "--fresh")
-    if os.getenv("PROVERB_KV_BACKEND", "gravel") == "gravel":
-        for workload in ("edit-method", "edit-body"):
-            run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
-        run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
-        run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
-            "--siblings", "128")
+    for workload in ("edit-method", "edit-body"):
+        run(args.compiler, workload, 4096, 2, "--modules", "--fresh", "--ranges")
+    run(args.compiler, "edit-method", 10000, 2, "--modules", "--fresh", "--ranges")
+    run(args.compiler, "edit-method", 4096, 2, "--modules", "--fresh", "--ranges",
+        "--siblings", "128")
     run(args.compiler, "edit-method", 1024, 2, "--modules", "--ranges")
     run(args.compiler, "edit-method", 127, 2, "--modules", "--ranges", "--verify-incremental")
     # Exercise both shared payloads and functions with distinct callee

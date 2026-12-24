@@ -80,18 +80,8 @@ pub(super) fn serve(
                 let _ = live.jitter.factory.prestart();
             });
         }
-        // An explicit base snapshot usually needs most of the shards.
-        // Keep ordinary filesystem discovery and live edits lazy.
-        let recovery = if i == 0 && live.modules.pinned() {
-            crate::kv::prepare()
-        } else {
-            None
-        };
         timings.mark("request");
         let result = super::run(options, flags, &mut timings, Some(live));
-        if let Some(finish) = recovery {
-            timings.measure("cache-join", finish);
-        }
         if options.timings {
             if options.standard.is_none() {
                 if i == 0 {
@@ -156,6 +146,7 @@ pub(super) fn serve(
         if io::stdout().flush().is_err() {
             return ExitCode::FAILURE;
         }
+        crate::kv::save();
     }
     last
 }

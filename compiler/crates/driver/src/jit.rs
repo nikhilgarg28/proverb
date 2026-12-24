@@ -4,6 +4,7 @@
 mod program;
 pub use program::Program;
 
+use crate::kv::Database;
 use crate::timings::Timings;
 use anyhow::{Context, Result, ensure};
 use jitter::{
@@ -131,14 +132,19 @@ pub struct Resources {
     pub(super) factory: ImageFactory,
     memory: Arc<Memory>,
     recipes: Mutex<BTreeMap<String, DataRecipe>>,
-    /// Whether functions come from the database too, and go there.
-    saved: bool,
-    runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
 }
 
 impl Default for Resources {
     fn default() -> Self {
-        Self::new(true)
+        // What a test can map beyond what the compiler starts with.
+        const MEMORY: u64 = 1 << 30;
+        Self {
+            idle: Mutex::default(),
+            last: Mutex::default(),
+            factory: ImageFactory::new("/proc/self/exe", MEMORY),
+            memory: Arc::default(),
+            recipes: Mutex::default(),
+        }
     }
 }
 
@@ -148,21 +154,6 @@ impl Drop for Resources {
     }
 }
 impl Resources {
-    /// Without `saved`, for a command that goes on from no earlier one.
-    pub(super) fn new(saved: bool) -> Self {
-        // What a test can map beyond what the compiler starts with.
-        const MEMORY: u64 = 1 << 30;
-        Self {
-            idle: Mutex::default(),
-            last: Mutex::default(),
-            factory: ImageFactory::new("/proc/self/exe", MEMORY),
-            memory: Arc::default(),
-            recipes: Mutex::default(),
-            saved,
-            runtime: OnceLock::new(),
-        }
-    }
-
     pub(super) fn retire(&self) {
         if let Some(runner) = self.idle.lock().expect("idle runner").take() {
             runner.close();
@@ -172,24 +163,12 @@ impl Resources {
         }
     }
 
-    fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
-        if self.saved
-            && let Some(db) = crate::kv::database()
-        {
-            return Ok((db.runtime.clone(), db.store()));
+    /// Where compiled functions go: into this database, if there is one.
+    fn store(&self, db: Option<&Arc<Database>>) -> Arc<dyn Store> {
+        match db {
+            Some(db) => db.clone(),
+            None => self.memory.clone(),
         }
-        let runtime = self
-            .runtime
-            .get_or_init(|| {
-                tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                    .map(Arc::new)
-            })
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok((runtime.clone(), self.memory.clone()))
     }
 }
 
@@ -224,7 +203,7 @@ pub struct Runner {
 
 impl Runner {
     pub fn prepare(
-        resources: &Resources,
+        (resources, db): (&Resources, Option<&Arc<Database>>),
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
@@ -324,7 +303,7 @@ impl Runner {
         });
         let program = View(compiler.clone());
         timings.mark("jitter-catalog");
-        let (runtime, store) = resources.get()?;
+        let (runtime, store) = (crate::kv::runtime()?, resources.store(db));
         let trace = trace_objects().then(jitter::Timings::default);
         let client = Client::new(runtime.handle().clone(), store, compiler.clone())?;
         let traced = match &trace {

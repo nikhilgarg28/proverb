@@ -11,9 +11,9 @@ A <path> to a .prvb file is a single-file package: its manifest is the
 file's `---proverb` frontmatter, and its lock and build output are kept in
 the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
 
-Results of checking each item are kept in target/ within a size budget:
+Results are also kept in target/ for later, within a size budget:
 PROVERB_CACHE_BUDGET (bytes, or with a K, M or G suffix; default 2G).
-Over it, the least recently used results are removed.
+Over it, the least recently used ones are removed.
 
   --profile dev|release       optimization profile (default: dev)
   --cache | --no-cache        go on from what earlier commands left in memory and in

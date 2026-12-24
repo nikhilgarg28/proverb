@@ -1057,7 +1057,7 @@ fn run_loaded(
     #[cfg(jit)]
     let (jitter, keep) = match live {
         Some(session) => (session.jitter.clone(), true),
-        None => (Arc::new(crate::jit::Resources::new(false)), false),
+        None => (Arc::default(), false),
     };
     for (target, checked) in pending.iter().zip(&programs) {
         let (loaded, config) = (&target.loaded.metadata, &target.options);
@@ -1656,6 +1656,7 @@ fn build(
             .map(|&i| loaded.tests[i].bridge.as_str())
             .collect();
         let started = std::time::Instant::now();
+        let resources = (resources, loaded.cache.as_ref().and_then(|c| c.database()));
         let result =
             crate::jit::Runner::prepare(resources, checked, &prepared, &wanted, &native, timings);
         timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);

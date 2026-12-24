@@ -2,6 +2,7 @@
 //! it can reach, and the process of the command goes on as that program. The
 //! next run links again only what changed.
 use super::{Resources, slot_storage, trace_objects};
+use crate::kv::Database;
 use crate::timings::Timings;
 use anyhow::{Context, Result};
 use jitter::{
@@ -261,7 +262,7 @@ impl Last {
 
 impl Kept {
     fn new(
-        resources: &Resources,
+        (resources, db): (&Resources, Option<&Arc<Database>>),
         verified: &VerifiedProgram,
         (function, entry): (usize, &str),
         options: &NativeOptions,
@@ -269,7 +270,7 @@ impl Kept {
         log: Option<&jitter::Timings>,
     ) -> Result<Self> {
         let backend = native::UnitBackend::new(options).map_err(anyhow::Error::msg)?;
-        let (runtime, store) = resources.get()?;
+        let (runtime, store) = (crate::kv::runtime()?, resources.store(db));
         let client = Client::new(runtime.handle().clone(), store, Arc::new(Backend(backend)))?;
         let mut symbols = Symbols::default();
         symbols.functions.give(function, || entry.to_owned());
@@ -330,6 +331,7 @@ impl Resources {
     /// nothing if the program needs more than linked units offer.
     pub fn link(
         &self,
+        db: Option<&Arc<Database>>,
         verified: &VerifiedProgram,
         function: usize,
         options: &NativeOptions,
@@ -359,7 +361,7 @@ impl Resources {
             Some(result) => result,
             None => {
                 let entry = (function, &entry[..]);
-                match Kept::new(self, verified, entry, options, threads, log.as_ref()) {
+                match Kept::new((self, db), verified, entry, options, threads, log.as_ref()) {
                     Ok(kept) => Ok(kept),
                     Err(e) => Err(e.downcast::<Unsupported>()?),
                 }

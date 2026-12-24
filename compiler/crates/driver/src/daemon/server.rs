@@ -202,6 +202,7 @@ impl Daemon {
                     match self.work(&command, request, &streams, session)? {
                         Some(outcome) => {
                             let _ = Reply::Ended(outcome).send(&command);
+                            crate::kv::save();
                             continue;
                         }
                         // As a process ends that panics. Its message went
