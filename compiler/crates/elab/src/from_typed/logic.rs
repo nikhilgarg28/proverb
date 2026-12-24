@@ -6602,7 +6602,11 @@ impl Types<'_> {
     }
 
     /// The decision of the proposition `p`; `None` where it has no decider.
-    fn decision(&self, p: &t::Expr, s: &mut Scope) -> R<Option<super::decision::Decision>> {
+    fn decision(
+        &self,
+        p: &t::Expr,
+        s: &mut Scope,
+    ) -> R<Option<super::decision::Decision<c::TmTree>>> {
         s.deciding = true;
         let marked = self.term(p, s)?;
         Ok(super::deciding::decide(self.env, &marked).ok())

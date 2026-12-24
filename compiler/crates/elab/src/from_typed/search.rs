@@ -34,7 +34,7 @@ use super::term::{
     Along, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq,
     bool_value, closed, each, eq_at, eq_parts, has_loose, head, head_const, is_const, is_nat,
     konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
-    under, value_parts,
+    under, value_parts, visit,
 };
 use super::{deciders, decisions, equations as steps};
 
@@ -3110,7 +3110,7 @@ fn derive_reporting(
         .or_else(|| nat_difference(k, st, l, goal))
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
-        .or_else(|| same_record(k, st, l, goal))
+        .or_else(|| same_record(k, st, l, goal, known))
         .or_else(|| cases_along(k, st, l, goal, known))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal, known))
@@ -3441,7 +3441,7 @@ fn from_decision(
     let decision = decisions::to_prove(k, st, d, value)?;
     let said = decision.said(st, value);
     let p = derive_t(k, st, l, said)?;
-    decision.goal(st, value, p)
+    Some(decision.goal(st, value, p))
 }
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
@@ -3459,7 +3459,7 @@ fn intro(
     }
     let h = format!("$intro{}", fresh(l, &["$intro"]));
     let mut inner = l.to_vec();
-    inner.push((h.clone(), prop(domain)));
+    inner.push((h.clone(), entry(st, domain)));
     // The body may use the hypothesis (`a && b` with `b` needing `a`).
     let var = mk::var(st, &h);
     let body = instantiate(st, body, var);
@@ -3573,6 +3573,14 @@ fn rewrite_within(
         if !is_const(st, ty, "Bool") && !case_pattern(k, st, v) && !only_projected(k, st, t, goal) {
             continue;
         }
+        // an `if` on `t` leaves the goal for one of its own branches, so a
+        // chain of these ends
+        if let Some((branch, prove)) = in_branch(st, goal, *e) {
+            let Some(p) = derive_t(k, st, l, branch) else {
+                continue;
+            };
+            return Some(prove(st, p));
+        }
         let (Some(body), Some(at)) = (abstract_term(st, goal, t, 1), rewrite_term(st, goal, t, v))
         else {
             continue;
@@ -3603,6 +3611,78 @@ fn rewrite_within(
         return Some(e.transport(st, body, p));
     }
     None
+}
+
+/// The goal with a logical `if` on `d`, one of whose branches reads its
+/// proof of the condition, replaced by the branch that `e`, `d = v`, takes,
+/// and what makes a proof of the goal from one of that. Such a branch is a
+/// term only while its `if` is on `d`, so the goal cannot be read with `d`
+/// alone at `v`. `None` where the goal has no such `if`.
+fn in_branch(
+    st: &mut Store,
+    goal: Tm,
+    e: Along,
+) -> Option<(Tm, impl use<> + FnOnce(&mut Store, Tm) -> Tm)> {
+    let Along { t: d, v, h, .. } = e;
+    let value = bool_value(st, v)?;
+    let refl = tm!(st, ["Eq.refl" @[1] ["Bool"] d]);
+    let mut on_d = vec![];
+    visit(st, goal, &mut |u, _| {
+        if !has_loose(st, u)
+            && let Some(("Bool.rec", levels, args)) = spine(st, u)
+            && levels == [1]
+            && let [motive, no, yes, on, at] = args[..]
+            && (on, at) == (d, refl)
+        {
+            on_d.push((u, [motive, no, yes]));
+        }
+        false
+    });
+    let mut reads_proof = |arm: Tm| match st.tm_view(arm) {
+        View::Lam { body, .. } => unshift(st, body, 1).is_none(),
+        _ => true,
+    };
+    let (found, [motive, no, yes]) =
+        (on_d.into_iter()).find(|(_, [_, no, yes])| reads_proof(*no) || reads_proof(*yes))?;
+    // the goal, with the `if` its bound variable
+    let open = abstract_term(st, goal, found, 0)?;
+    let branch = {
+        let taken = mk::app(st, if value { yes } else { no }, h);
+        let taken = beta_head(st, taken);
+        let taken = zeta_head(st, taken);
+        instantiate(st, open, taken)
+    };
+    // the goal with the `if` on `x`, under a proof of `d = x`
+    let on = |st: &mut Store, x: Tm| {
+        let branches = tm!(st, ["Bool.rec" @[1] motive no yes x {0}]);
+        instantiate(st, open, branches)
+    };
+    let motive = {
+        let x = mk::bound(st, 1);
+        let at_x = on(st, x);
+        tm!(st, [fun ["Bool"] [pi ["Eq" @[1] ["Bool"] d {0}] at_x]])
+    };
+    // the branch not taken, where `d` would have both values
+    let other = {
+        let v = bool_const(st, !value);
+        let at_other = on(st, v);
+        let lemma = if value {
+            "Bool.eq_true.ne"
+        } else {
+            "Bool.eq_false.ne"
+        };
+        let differ = konst(st, lemma);
+        let is = bool_eq(st, d, !value);
+        tm!(st, [fun is ["False.elim" @[0] at_other [differ d h {0}]]])
+    };
+    let prove = move |st: &mut Store, p: Tm| {
+        let is = bool_eq(st, d, value);
+        let p = shift(st, p, 1);
+        let p = mk::lam(st, is, p);
+        let (no, yes) = if value { (other, p) } else { (p, other) };
+        tm!(st, ["Bool.rec" @[0] motive no yes d refl])
+    };
+    Some((branch, prove))
 }
 
 /// A difference of naturals as an `Int`, `Int.subNatNat a b`, is the
@@ -4076,7 +4156,7 @@ fn compute_branch(
 
 /// Each occurrence of a read has a different fill slot. Within one
 /// statement reads of the same local observe the same version.
-fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
+pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
     fn normalized(st: &mut Store, t: Tm) -> Tm {
         let reads: Vec<(u32, Tm)> = t
             .holes(st)
@@ -5216,6 +5296,7 @@ fn same_record(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
+    known: &Facts,
 ) -> Option<Tm> {
     let [ty, x, y] = eq_parts(st, goal)?;
     let (s, xs) = record_value(k, st, l, x)?;
@@ -5246,10 +5327,13 @@ fn same_record(
         if has_loose(st, ty) {
             return None;
         }
-        // each field by the whole search: its facts are often halves of
-        // the components' `<==>` gives
+        // each field by a fact as it stands, else by the whole search: its
+        // facts are often halves of the components' `<==>` gives
         let eq = tm!(st, ["Eq" @[1] ty t v]);
-        let h = solve_t(k, st, l, eq)?;
+        let h = match known.iter().find(|(_, fact)| *fact == eq) {
+            Some(&(h, _)) => h,
+            None => solve_t(k, st, l, eq)?,
+        };
         Some(Along::new(ty, t, v, h))
     })?;
     let given = fields.iter().zip(ys).filter(|(f, _)| f.proof);

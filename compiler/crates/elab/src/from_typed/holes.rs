@@ -479,8 +479,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
         let mut ty = self.opened(st, ty);
         if self.marked {
-            let plain = super::deciding::plain(&c::tree::tree(st, ty));
-            ty = c::tree::id(st, &plain);
+            ty = super::deciding::unmarked(st, ty);
         }
         let mut domain = search::entry(st, ty);
         if let Some(value) = value {

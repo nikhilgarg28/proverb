@@ -10,7 +10,6 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 
-use super::deciders;
 use super::search::{self, Computed};
 
 /// The proposition `t`, as a logical type.
@@ -51,26 +50,6 @@ impl<'t> Decider<'t> {
     pub fn call(d: &'t c::TmTree) -> Option<Self> {
         let (name, _, args) = spine(d)?;
         Some(Self { name, args })
-    }
-
-    /// The decider that computes a comparison of numbers, `goal`
-    /// ([`deciders::of`]).
-    pub fn of(goal: &'t c::TmTree) -> Option<Self> {
-        let (head, levels, args) = spine(goal)?;
-        let (name, args) = match (head, args.as_slice()) {
-            ("Eq", &[ty, x, y]) if levels == [1] => match spine(ty)? {
-                (ty, _, of) if of.is_empty() => (deciders::of_equality(ty)?, vec![x, y]),
-                _ => return None,
-            },
-            (relation, &[x, y]) => (deciders::of_order(relation)?, vec![x, y]),
-            _ => return None,
-        };
-        Some(Self { name, args })
-    }
-
-    /// The `bool` itself.
-    pub fn term(&self) -> c::TmTree {
-        apps(konst(self.name), self.args.iter().map(|a| (*a).clone()))
     }
 
     /// The proposition it decides, from `h : d === true`.

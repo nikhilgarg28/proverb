@@ -19,6 +19,11 @@ use proverb_store::terms::Store;
 pub(super) struct Decider(Tm);
 
 impl Decider {
+    /// The call `d` of a decider.
+    pub fn call(st: &Store, d: Tm) -> Option<Decider> {
+        super::term::head_const(st, d).map(|_| Decider(d))
+    }
+
     /// The proposition it decides, from `h : d === true`.
     pub fn sound(self, st: &mut Store, h: Tm) -> Tm {
         self.lemma(st, "sound", h)
@@ -104,33 +109,25 @@ fn declared(
     unshift(st, prop, 1)
 }
 
-/// The decider of `=` on the numbers `ty`.
-pub(super) fn of_equality(ty: &str) -> Option<&'static str> {
-    match ty {
-        "Nat" => Some("Nat.beq"),
-        "Int" => Some("Int.beq"),
-        _ => None,
-    }
-}
-
-/// The decider of the order `relation` on numbers.
-pub(super) fn of_order(relation: &str) -> Option<&'static str> {
-    match relation {
-        "Nat.le" => Some("Nat.ble"),
-        "Int.le" => Some("Int.ble"),
-        "Int.lt" => Some("Int.blt"),
-        _ => None,
-    }
-}
-
 /// The decider that computes a comparison of numbers, `goal`: `Nat.le`,
 /// `Int.le`, `Int.lt`, and `=` on `Nat` and `Int`.
 pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
     let (name, [x, y]) = if let Some([ty, x, y]) = eq_parts(st, goal) {
-        (of_equality(mk::as_const(st, ty)?)?, [x, y])
+        let name = match mk::as_const(st, ty)? {
+            "Nat" => "Nat.beq",
+            "Int" => "Int.beq",
+            _ => return None,
+        };
+        (name, [x, y])
     } else {
         let (head, _, args) = spine(st, goal)?;
-        (of_order(head)?, args.try_into().ok()?)
+        let name = match head {
+            "Nat.le" => "Nat.ble",
+            "Int.le" => "Int.ble",
+            "Int.lt" => "Int.blt",
+            _ => return None,
+        };
+        (name, args.try_into().ok()?)
     };
     let d = konst(st, name);
     Some(Decider(tm!(st, [d x y])))
