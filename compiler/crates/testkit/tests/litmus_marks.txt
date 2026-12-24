@@ -701,8 +701,13 @@ ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
-ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
+ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
+ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
+ops-using/deed-gone-at-try.reject.prvb:37 P0316: reported
+ops-using/deed-gone-on-one-path.reject.prvb:35 P0311: reported
+ops-using/deed-hidden-in-struct.reject.prvb:17 P0316: reported
+ops-using/deed-of-outer-block.reject.prvb:38 P0316: reported
+ops-using/deed-same-type-outer.reject.prvb:41 P0316: reported
 ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
 ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
 ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
@@ -710,7 +715,7 @@ ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
 ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
-ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
+ops-using/using-deed-ended.reject.prvb:13 P0316: reported
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: this type
