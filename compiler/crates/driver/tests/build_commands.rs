@@ -9275,7 +9275,7 @@ fn strategies_read_the_fields_of_values() {
     let out = w.run(&["check"]);
     assert!(out.status.success(), "{}", text(&out));
 
-    let cases: [((&str, &str), &[&str]); 8] = [
+    let cases: [((&str, &str), &[&str]); 10] = [
         (
             ("    s.at.line === 4\n", "    s.at.line === 5\n"),
             &[
@@ -9312,6 +9312,20 @@ fn strategies_read_the_fields_of_values() {
                 "even(e).a === n\n) {\n    prove!(_) by |g: Goal| g.open",
             ),
             &["`check` could not prove `e.a === n`", "`e.at.line === n`"],
+        ),
+        (
+            (
+                "g.open(names!(line, deep)).check()",
+                "g.open(names!(line)).check()",
+            ),
+            &["`check` could not prove `deep(s) === s.at.line`"],
+        ),
+        (
+            (
+                "g.search(names!(pen_grey, grey))",
+                "g.open(names!(pen_grey)).check()",
+            ),
+            &["`check` could not prove `grey(p.shade) === 0`"],
         ),
         (
             (

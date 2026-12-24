@@ -1,6 +1,6 @@
 // Fields of run-time structs and of tuples in the goals and the facts of a
 // strategy, also of what a call gives.
-use std::logical::Snap;
+use std::logical::{ModelOf, Snap};
 use std::proof::Goal;
 
 pub struct Span {
@@ -191,6 +191,83 @@ fn read(s: Span) -> (r: u32) gives(@(same(snap!(s)).from === snap!(r))) {
     let _from: @(same(snap!(s)).from === snap!(r)) = prove!(_)
         by |g: Goal| g.open(names!(same)).check();
     r
+}
+
+// The model of a run-time struct, and of one in another.
+logic fn line(p: ModelOf<Place>) -> Nat {
+    p.line
+}
+
+logic fn deep(s: ModelOf<Span>) -> Nat {
+    s.at.line
+}
+
+fn modeled(s: Span) gives(@(line(s.at) === s.at.line), @(deep(s) === line(s.at))) {
+    let _line: @(line(s.at) === s.at.line) = prove!(_) by |g: Goal| g.open(names!(line)).check();
+    let _deep: @(deep(s) === line(s.at)) = prove!(_)
+        by |g: Goal| g.open(names!(line, deep)).check();
+}
+
+fn modeled_alike(s: Span, t: Span)
+    needs(@(same(snap!(s)) === snap!(t)))
+    gives(@(deep(s) === deep(t)))
+{
+    let _deep: @(deep(s) === deep(t)) = prove!(_) by |g: Goal| g.search(names!(same));
+}
+
+fn modeled_new(n: u32) -> (r: u32) gives(@(r === n)) {
+    let s = Span { from: 1, at: Place { line: n } };
+    let _deep: @(deep(s) === n) = prove!(_) by |g: Goal| g.open(names!(deep)).check();
+    n
+}
+
+// A struct whose field is an enum, alone and in another struct.
+enum Shade {
+    Plain,
+    Grey(u32),
+}
+
+struct Pen {
+    shade: Shade,
+    width: u32,
+}
+
+struct Tool {
+    pen: Pen,
+    id: u32,
+}
+
+logic fn grey(s: ModelOf<Shade>) -> Nat {
+    match s {
+        Shade::Plain => 0,
+        Shade::Grey(n) => n,
+    }
+}
+
+logic fn pen_grey(p: ModelOf<Pen>) -> Nat {
+    grey(p.shade)
+}
+
+logic fn tool_grey(t: ModelOf<Tool>) -> Nat {
+    pen_grey(t.pen)
+}
+
+logic fn same_tool(t: Snap<Tool>) -> Snap<Tool> {
+    t
+}
+
+fn plain(p: &Pen) needs(@(p.shade === Shade::Plain)) {
+    let _plain: @(pen_grey(p) === 0) = prove!(_) by |g: Goal| g.search(names!(pen_grey, grey));
+}
+
+fn shaded(t: &Tool, n: u32) needs(@(t.pen.shade === Shade::Grey(n))) {
+    let _shaded: @(tool_grey(t) === n) = prove!(_)
+        by |g: Goal| g.search(names!(tool_grey, pen_grey, grey));
+}
+
+fn alike_tools(a: &Tool, b: &Tool) needs(@(same_tool(snap!(a)) === snap!(b))) {
+    let _tools: @(tool_grey(a) === tool_grey(b)) = prove!(_)
+        by |g: Goal| g.search(names!(same_tool));
 }
 
 logic fn line_back(a: Snap<Place>, b: Snap<Place>, h: @(a === b)) -> @(b.line === a.line) {
