@@ -339,15 +339,7 @@ fn plain(
     let own = opened.equation(xs, &ty, &bool_ty(), &value, &bool);
     let ok = apps(
         konst("Bool.decides.along"),
-        [
-            xs.at(d),
-            bool,
-            call.clone(),
-            prop,
-            own,
-            equation,
-            proof,
-        ],
+        [xs.at(d), bool, call.clone(), prop, own, equation, proof],
     );
     let mut proved = vec![(
         ok_name(d),
