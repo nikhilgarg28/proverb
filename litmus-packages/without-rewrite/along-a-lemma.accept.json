@@ -1,0 +1,12 @@
+{
+  "question": "Is an equation that a lemma proves used by naming the lemma, and by calling it first?",
+  "spec": [
+    "logic.eq.replace"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn double(n: Nat) -> Nat { n + n }\n\nlogic fn double_is(n: Nat) -> @(double(n) === 2 * n) {\n    prove!(_) by |g: Goal| g.open(names!(double)).check()\n}\n\nlogic fn named(p: Nat -> Prop, n: Nat, h: @(p(2 * n))) -> @(p(double(n))) {\n    prove!(_) by |g: Goal| g.open(names!(double_is)).check()\n}\n\nlogic fn called(p: Nat -> Prop, n: Nat, h: @(p(2 * n))) -> @(p(double(n))) {\n    let e = double_is(n);\n    prove!(_) by |g: Goal| g.substitute().check()\n}\n"
+  }
+}

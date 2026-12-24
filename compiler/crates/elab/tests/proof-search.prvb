@@ -1,5 +1,5 @@
 // What the step `search` finds, one way of reasoning at a time.
-use std::logical::{len, List};
+use std::logical::{len, List, ModelOf};
 use std::proof::Goal;
 
 #[derive(Logical, Copy)]
@@ -504,4 +504,27 @@ fn last_small(xs: [u32; 4]) -> u32 {
         }
     }
     n
+}
+
+// A `match` on an enum is no read of a field, though an arm may give what the
+// constructor holds. A fact about a run-time enum says which arm it takes.
+#[derive(Copy)]
+enum Slot {
+    Empty,
+    Holds(u32),
+}
+
+logic fn in_slot(s: ModelOf<Slot>) -> Nat {
+    match s {
+        Slot::Empty => 0,
+        Slot::Holds(n) => n,
+    }
+}
+
+fn empty_holds(s: Slot) needs(@(s === Slot::Empty)) {
+    let _none: @(in_slot(s) === 0) = prove!(_) by |g: Goal| g.search(names!(in_slot));
+}
+
+fn full_holds(s: Slot, n: u32) needs(@(s === Slot::Holds(n))) {
+    let _some: @(in_slot(s) === n) = prove!(_) by |g: Goal| g.search(names!(in_slot));
 }
