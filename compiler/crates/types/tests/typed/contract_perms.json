@@ -65,7 +65,9 @@
     "contract_perms::impl#0dc0255548f93a4402e0ad7fee7a0324ab929cee6273a7077937e35c91f6caec",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
-    "std::perm::Abort"
+    "std::perm::Abort",
+    "std::perm::Fungible",
+    "std::perm::impl#581b042709f0b129e072808c17028fb5ec87508380b9c6bf4543af89c0a64da0"
   ],
   "file": 27,
   "module": "contract_perms",
@@ -90,6 +92,23 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "assoc_impls": [
+        [
+          "Token",
+          [
+            [
+              4,
+              {
+                "impl": {
+                  "path": 5,
+                  "args": [],
+                  "impls": []
+                }
+              }
+            ]
+          ]
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
