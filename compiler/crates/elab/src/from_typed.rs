@@ -45,6 +45,8 @@ fn listed_core(ls: Vec<(String, String)>) -> Vec<c::Listed> {
 }
 mod fuel;
 mod holes;
+mod kept;
+mod laws;
 
 /// Whether the hole `id` stands for a written proof met along the rewrites
 /// in force (the diagnostic reports it as that proof's mismatch).
@@ -179,6 +181,11 @@ pub struct Env {
     pub logic_fns: LayeredMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
     logic_types: LayeredMap<String, LogicSignature>,
+    /// The logic fns std declares without a body, by path: the prelude
+    /// definition each one is. Known from the headers, so a signature and
+    /// a body name such a fn alike.
+    #[serde(default)]
+    prelude_fns: LayeredMap<String, String>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, GiveCounts>,
@@ -265,6 +272,13 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    /// What meets each supertrait with an interface of the trait an
+    /// implementation implements, by the implementation's path: the
+    /// supertrait's path and its witness, over the implementation's
+    /// parameters as its own witness is. An implementation selected for
+    /// `T: Eq` gives what another's witness reads as `T: PartialEq`.
+    #[serde(default)]
+    super_witnesses: LayeredMap<String, Vec<(String, c::TmTree)>>,
     /// Run-time proof parameters by function path. A caller uses their
     /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
@@ -318,6 +332,29 @@ pub struct OwnModel {
 }
 
 impl Env {
+    /// The supertraits without arguments of the trait `path`, transitively.
+    fn supers_of(&self, path: &str) -> Vec<&str> {
+        let direct = |s: &str| self.simple_supers.get(s).into_iter().flatten();
+        let mut out: Vec<&str> = vec![];
+        let mut todo: Vec<&str> = direct(path).map(String::as_str).collect();
+        while let Some(s) = todo.pop() {
+            if !out.contains(&s) {
+                todo.extend(direct(s).map(String::as_str));
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// The name Core gives the trait `path`: the prelude's, for one bound
+    /// to it by language item.
+    pub fn core_trait(&self, path: &str) -> String {
+        self.bound
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| path.to_string())
+    }
+
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
     pub fn pow2_lemma(&self) -> Option<String> {
@@ -330,9 +367,14 @@ impl Env {
     /// that only elaborating the library's own bodies needs, like the
     /// stored library.
     pub fn freeze(&mut self) {
-        for def in self.logic_fns.values_mut() {
-            def.proof_sites = None;
-            def.adapter = None;
+        // a library read back holds neither, and to change an entry copies
+        // the whole map
+        let kept = |d: &LogicDef| d.proof_sites.is_some() || d.adapter.is_some();
+        if self.logic_fns.values().any(kept) {
+            for def in self.logic_fns.values_mut() {
+                def.proof_sites = None;
+                def.adapter = None;
+            }
         }
         self.adts.0.freeze();
         self.adts.1.freeze();
@@ -353,6 +395,7 @@ impl Env {
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
         self.simple_supers.freeze();
+        self.prelude_fns.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
         self.member_indices.freeze();
@@ -361,6 +404,7 @@ impl Env {
         self.dependent_results.freeze();
         self.result_tuples.freeze();
         self.witnesses.freeze();
+        self.super_witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
         self.trait_assocs.freeze();
@@ -429,6 +473,13 @@ pub struct Interface {
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
     pub wheres: Vec<Where>,
+    /// The supertraits whose dictionaries the interface takes after its
+    /// associated types (`TraitDecl::super_dicts`, `core.check.trait`), in
+    /// order: each one's path and its dictionary's type over the parameters
+    /// before it. Their variables, [`k::dict_name`] of `Self`, are the last
+    /// of `params`.
+    #[serde(default)]
+    pub supers: Vec<(String, c::TmTree)>,
 }
 
 /// A trait's bound `where X: J<..>` on a type that is not one of its
@@ -447,6 +498,10 @@ pub struct Where {
     pub assocs: Vec<String>,
     /// Whether `J` has an interface: then [`where_field`] is a field.
     pub field: bool,
+    /// The dictionaries of `J`'s supertraits that its interface takes at
+    /// `X`, over the interface's parameters (`core.check.trait`).
+    #[serde(default)]
+    pub dicts: Vec<c::TmTree>,
 }
 
 /// The field of a trait's interface holding the witness of its `k`th
@@ -462,24 +517,52 @@ pub fn where_assoc(k: usize, n: &str) -> String {
 }
 
 impl Interface {
+    /// Its parameters with their types, each over the parameters before
+    /// it: the trait's own, as `own` gives them, a type or for an
+    /// associated type with its own logical parameters a family over them
+    /// (`gen.assoc`); the hidden types of its `where` bounds, in `Type`;
+    /// then each supertrait's dictionary.
+    pub fn param_domains(&self, own: &[c::TmTree]) -> Vec<(String, c::TmTree)> {
+        let types = self.params.len() - self.supers.len();
+        self.params
+            .iter()
+            .enumerate()
+            .map(|(j, x)| {
+                let domain = match j.checked_sub(types) {
+                    Some(s) => self.supers[s].1.clone(),
+                    None => own.get(j).cloned().unwrap_or(c::TmTree::Sort { u: 1 }),
+                };
+                (x.clone(), domain)
+            })
+            .collect()
+    }
+
     /// The interface as Core's family of types: a function of its
-    /// parameters, each in `Type`, to the structure at them.
-    /// The interface as a function of its parameters, each of the type
-    /// `domains` gives: a type, or for an associated type with its own
-    /// logical parameters a family over them (`gen.assoc`).
-    fn family(&self, domains: &[c::TmTree]) -> c::TmTree {
-        let n = self.params.len() as u32;
+    /// parameters, each of the type [`Self::param_domains`] gives, to the
+    /// structure at them.
+    fn family(&self, own: &[c::TmTree]) -> c::TmTree {
         let whole = c::tree::apps(
             c::tree::c(&self.name, &[]),
-            (0..n).map(|j| c::TmTree::Bound { i: n - 1 - j }),
+            self.params.iter().map(|x| c::TmTree::Var { x: x.clone() }),
         );
-        domains
-            .iter()
+        self.param_domains(own)
+            .into_iter()
             .rev()
-            .fold(whole, |body, domain| c::TmTree::Lam {
-                domain: Box::new(domain.clone()),
-                body: Box::new(body),
+            .fold(whole, |body, (x, domain)| c::TmTree::Lam {
+                domain: Box::new(domain),
+                body: Box::new(search::abstract_var(&body, &x, 0).unwrap_or(body)),
             })
+    }
+
+    /// The values of its supertraits' dictionaries at the type parameter
+    /// `a` (`core.check.trait`): the variables Core gives `a`'s bounds.
+    fn super_dicts_at(&self, env: &Env, a: &str) -> Vec<c::TmTree> {
+        self.supers
+            .iter()
+            .map(|(s, _)| c::TmTree::Var {
+                x: c::kernel::dict_name(a, &env.core_trait(s)),
+            })
+            .collect()
     }
 }
 
@@ -716,6 +799,7 @@ impl Env {
             model_inductives: LayeredVec::new(),
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
+            prelude_fns: LayeredMap::new(),
             gives: LayeredMap::new(),
             accessors: LayeredSet::new(),
             element_projections: LayeredSet::new(),
@@ -742,6 +826,7 @@ impl Env {
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
             witnesses: LayeredMap::new(),
+            super_witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
@@ -846,6 +931,11 @@ impl Env {
                     inputs.logic.insert(path, inputs.functions.len());
                     inputs.functions.push((d, f));
                     let path = path.to_string();
+                    if f.body.is_none()
+                        && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
+                    {
+                        env.prelude_fns.insert(path.clone(), name.to_string());
+                    }
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     } else if f.attrs.lang.as_deref() == Some("list.get") {
@@ -1095,14 +1185,29 @@ impl Env {
         // An implementation's witness may hold those of the implementations
         // meeting its trait's `where` bounds: built in rounds.
         let mut pending = implementations;
+        let mut partial: Vec<_> = pending
+            .iter()
+            .filter(|(_, i, _)| !i.super_impls.is_empty())
+            .map(|&(d, i, _)| (d, i))
+            .collect();
         let mut collect_witnesses = |env: &mut Env| {
             // Retry this analysis with the witness when a local
             // aggregate's layout is not available in the first pass.
             for &(d, i, _) in &pending {
                 env.record_witness_snapshots(d, i);
             }
-            while !pending.is_empty() {
+            while !pending.is_empty() || !partial.is_empty() {
                 let mut found = vec![];
+                let mut supers = vec![];
+                partial.retain(|&(d, i)| {
+                    let path = d.path_of(d.path);
+                    let known = env.super_witnesses.get(path).map_or(0, Vec::len);
+                    let (met, all) = Types::new(env, d).super_witnesses(d.node, i);
+                    if met.len() > known {
+                        supers.push((path.to_string(), met));
+                    }
+                    !all
+                });
                 pending.retain(|&(d, i, tr)| {
                     let path = d.path_of(d.path);
                     if env.witnesses.contains_key(path) {
@@ -1134,10 +1239,11 @@ impl Env {
                     found.push((path.to_string(), w));
                     false
                 });
-                if found.is_empty() {
+                if found.is_empty() && supers.is_empty() {
                     break;
                 }
                 env.witnesses.extend(found);
+                env.super_witnesses.extend(supers);
             }
         };
         collect_witnesses(&mut env);
@@ -1471,7 +1577,7 @@ impl<'a> DeclarationIndex<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
     pub ty: c::TmTree,
-    pub value: c::TmTree,
+    pub value: kept::Kept,
     pub holes: Vec<holes::Hole>,
     #[serde(skip)]
     proof_sites: ProofSites,
@@ -1998,7 +2104,7 @@ fn elaborate_with_reads(
             let definition = proverb_core::proof_kernel::Definition {
                 r#type: lower(&ty)?,
                 name,
-                value,
+                value: value.into(),
                 opaque_body: opaque,
             };
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
@@ -2215,26 +2321,16 @@ fn elaborate_with_reads(
             let inductive = match iface {
                 Some(i) => {
                     let fields = i.members.clone();
-                    // the interface's own parameters past the trait's
-                    // (`where` bounds' hidden types, the receiver's
-                    // snapshot) are types
-                    let mut over = domains.clone();
-                    over.resize(i.params.len(), c::TmTree::Sort { u: 1 });
                     Some(tys.inductive_over(
                         &i.name,
-                        &i.params,
-                        &over,
+                        &i.param_domains(&domains),
                         vec![("mk".into(), fields)],
                     )?)
                 }
                 None => None,
             };
             let interface = match iface {
-                Some(i) => {
-                    let mut over = domains;
-                    over.resize(i.params.len(), c::TmTree::Sort { u: 1 });
-                    i.family(&over)
-                }
+                Some(i) => i.family(&domains),
                 None => trivial_interface(domains),
             };
             let interface = c::tree::id(st, &interface);
@@ -2251,9 +2347,18 @@ fn elaborate_with_reads(
                     }
                 }
             }
+            let super_dicts = iface
+                .map(|i| {
+                    i.supers
+                        .iter()
+                        .map(|(s, _)| c::Bound::new(env.core_trait(s)))
+                        .collect()
+                })
+                .unwrap_or_default();
             let trait_decl = c::TraitDecl {
                 assoc_bounds,
                 supers,
+                super_dicts,
                 name: bound.clone().unwrap_or(name),
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
@@ -2457,7 +2562,7 @@ fn elaborate_with_reads(
                 proverb_core::proof_kernel::Definition {
                     name,
                     r#type: lower(&ty)?,
-                    value: lower(&value)?,
+                    value: lower(&value)?.into(),
                     opaque_body: true,
                 },
             ]))
@@ -2523,6 +2628,7 @@ fn build_interface(
         laws: BTreeSet::new(),
         contract_calls: BTreeMap::new(),
         wheres: vec![],
+        supers: vec![],
     };
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
@@ -2537,15 +2643,22 @@ fn build_interface(
                 .map(|a| tys.image(d.node, *a))
                 .collect::<R<Vec<_>>>()
                 .ok()?;
+            let mut dicts = vec![];
             if field {
                 let ji = &env.interfaces[&j];
+                dicts = ji
+                    .supers
+                    .iter()
+                    .map(|(s, _)| where_super_dict(env, &path, &iface, &at, s))
+                    .collect::<Option<Vec<_>>>()?;
                 let ty = c::tree::apps(
                     c::tree::c(&ji.name, &[]),
                     std::iter::once(at.clone())
                         .chain(args.iter().cloned())
                         .chain(js.iter().map(|n| c::TmTree::Var {
                             x: model(&where_assoc(k, n)),
-                        })),
+                        }))
+                        .chain(dicts.iter().cloned()),
                 );
                 iface.members.push((where_field(k), ty));
             }
@@ -2555,6 +2668,7 @@ fn build_interface(
                 args,
                 assocs: js,
                 field,
+                dicts,
             });
         }
         env.interfaces.insert(path.clone(), iface.clone());
@@ -2614,10 +2728,129 @@ fn build_interface(
                 iface.assocs.push(RECEIVER_SNAPSHOT.into());
                 iface.params.push("Self".into());
             }
+            iface_supers(env, &path, &mut iface)?;
             Some(iface)
         }
         _ => None,
     }
+}
+
+/// The dictionary of the trait `s` at `at` that a `where` field of the
+/// trait `path` passes to its own trait's interface (`core.check.trait`):
+/// an earlier `where` field of `iface` for `s` at `at`, else the field for
+/// `s` at `at` of a supertrait's interface, projected from that
+/// supertrait's dictionary (which `iface_supers` then makes a parameter).
+/// `None` when neither has one.
+fn where_super_dict(
+    env: &Env,
+    path: &str,
+    iface: &Interface,
+    at: &c::TmTree,
+    s: &str,
+) -> Option<c::TmTree> {
+    let own = |w: &Where| w.field && w.r#trait == s && w.at == *at && w.args.is_empty();
+    if let Some(k) = iface.wheres.iter().position(own) {
+        return Some(c::TmTree::Var {
+            x: logic::field_var(&where_field(k)),
+        });
+    }
+    let mut seen: Vec<String> = vec![];
+    let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
+    while let Some(t) = todo.pop() {
+        if seen.contains(&t) {
+            continue;
+        }
+        todo.extend(env.simple_supers.get(&t).cloned().unwrap_or_default());
+        seen.push(t.clone());
+        let Some(ti) = env.interfaces.get(&t) else {
+            continue;
+        };
+        let Some(k) = ti.wheres.iter().position(own) else {
+            continue;
+        };
+        let field = where_field(k);
+        let idx = ti.members.iter().position(|(n, _)| *n == field)?;
+        let laws: Vec<bool> = ti
+            .members
+            .iter()
+            .map(|(n, _)| ti.laws.contains(n))
+            .collect();
+        // the supertrait's parameters are the same variables here
+        let vals: Vec<c::TmTree> = ti
+            .params
+            .iter()
+            .map(|x| c::TmTree::Var { x: x.clone() })
+            .collect();
+        return Some(logic::project_field(
+            &ti.name,
+            &ti.params,
+            &ti.members,
+            &laws,
+            &vals,
+            idx,
+            c::TmTree::Var {
+                x: c::kernel::dict_name("Self", &env.core_trait(&t)),
+            },
+        ));
+    }
+    None
+}
+
+/// The supertraits of the trait `path` whose dictionaries a member type of
+/// `iface` names, added to it after its associated types
+/// (`core.check.trait`): each after the supertraits its own interface
+/// takes, with its dictionary's type over `Self`'s model and theirs.
+/// `None` for a supertrait whose interface has other parameters.
+fn iface_supers(env: &Env, path: &str, iface: &mut Interface) -> Option<()> {
+    // every supertrait with an interface, transitively
+    let mut closure: Vec<String> = vec![];
+    let mut todo: Vec<String> = env.simple_supers.get(path).cloned().unwrap_or_default();
+    while let Some(s) = todo.pop() {
+        if closure.contains(&s) {
+            continue;
+        }
+        todo.extend(env.simple_supers.get(&s).cloned().unwrap_or_default());
+        closure.push(s);
+    }
+    fn add(env: &Env, s: &str, chosen: &mut Vec<String>) {
+        if chosen.iter().any(|c| c == s) {
+            return;
+        }
+        if let Some(si) = env.interfaces.get(s) {
+            for (t, _) in &si.supers {
+                add(env, t, chosen);
+            }
+        }
+        chosen.push(s.to_string());
+    }
+    let mut chosen = vec![];
+    for s in closure
+        .iter()
+        .filter(|s| env.interfaces.contains_key(s.as_str()))
+    {
+        let x = c::kernel::dict_name("Self", &env.core_trait(s));
+        if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
+            add(env, s, &mut chosen);
+        }
+    }
+    let me = c::TmTree::Var {
+        x: c::kernel::model_name("Self"),
+    };
+    for s in chosen {
+        let si = &env.interfaces[&s];
+        if si.params.len() != 1 + si.supers.len() {
+            return None;
+        }
+        let ty = c::tree::apps(
+            c::tree::c(&si.name, &[]),
+            std::iter::once(me.clone()).chain(si.super_dicts_at(env, "Self")),
+        );
+        iface
+            .params
+            .push(c::kernel::dict_name("Self", &env.core_trait(&s)));
+        iface.supers.push((s, ty));
+    }
+    Some(())
 }
 
 /// The logical family of a trait with no logical members or laws: over the
@@ -2881,7 +3114,7 @@ pub(crate) fn elaborate_program_over(
                 p.definitions.push(proverb_core::proof_kernel::Definition {
                     name: restate::name(&path),
                     r#type: lower(&adapter.0)?,
-                    value: lower(&adapter.1)?,
+                    value: lower(&adapter.1)?.into(),
                     opaque_body: true,
                 });
             }
@@ -3187,17 +3420,31 @@ fn fill_definitions(
         .collect();
     let names = names.chain(declared.iter().flatten().map(String::as_str));
     let mut order = order::AdmissionOrder::new(names, ready.len());
+    let owned = |name: &str, used: BTreeSet<&str>| {
+        (
+            name.to_owned(),
+            used.into_iter()
+                .map(str::to_owned)
+                .collect::<BTreeSet<String>>(),
+        )
+    };
+    let mut uses: Vec<(String, BTreeSet<String>)> = vec![];
     for d in &ready {
         let mut used = constants(&d.r#type);
         used.extend(constants(&d.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        uses.push(owned(&d.name, used));
     }
     for d in &pending {
         let mut used = holes::constants(&d.def.ty);
         used.extend(holes::constants(&d.def.value));
         used.remove(d.name.as_str());
-        order.push(used);
+        uses.push(owned(&d.name, used));
+    }
+    let impls: Vec<&c::Impl> = p.impls.iter().collect();
+    laws::order_after_laws(&mut uses, &laws::law_groups(st, &impls));
+    for (_, used) in &uses {
+        order.push(used.iter().map(String::as_str).collect());
     }
     for d in &propositions {
         order.push(d.uses());
@@ -3315,14 +3562,14 @@ fn fill_definitions(
             let mut defs = vec![proverb_core::proof_kernel::Definition {
                 name: fuel::body_name(&name),
                 r#type: lower(&fuel::body_type(shape))?,
-                value: functional.clone(),
+                value: functional.clone().into(),
                 opaque_body: false,
             }];
             for f in fuel::definitions(&name, shape) {
                 defs.push(proverb_core::proof_kernel::Definition {
                     name: f.name,
                     r#type: lower(&f.ty)?,
-                    value: lower(&f.value)?,
+                    value: lower(&f.value)?.into(),
                     opaque_body: false,
                 });
             }
@@ -3344,7 +3591,7 @@ fn fill_definitions(
                         let d = proverb_core::proof_kernel::Definition {
                             name: t.name,
                             r#type: lower(&t.ty)?,
-                            value: lower(&t.value)?,
+                            value: lower(&t.value)?.into(),
                             opaque_body: false,
                         };
                         if k.admit_definition(st, d.clone()).is_err() {
@@ -3366,7 +3613,7 @@ fn fill_definitions(
                                 let d = proverb_core::proof_kernel::Definition {
                                     name: n,
                                     r#type: c::tree::lower_closed(&ty).ok()?,
-                                    value: c::tree::lower_closed(&v).ok()?,
+                                    value: c::tree::lower_closed(&v).ok()?.into(),
                                     opaque_body: false,
                                 };
                                 k.admit_definition(st, d.clone()).ok()?;
@@ -3394,7 +3641,7 @@ fn fill_definitions(
         }
         let d = proverb_core::proof_kernel::Definition {
             r#type: lower(&def.ty)?,
-            value: lower(&value)?,
+            value: lower(&value)?.into(),
             name,
             opaque_body: def.opaque,
         };
@@ -4568,10 +4815,7 @@ impl Types<'_> {
 
     /// [`Self::path`] of a declaration by its path.
     fn core_name(&self, path: &str) -> String {
-        match self.env.bound.get(path) {
-            Some(core) => core.clone(),
-            None => path.to_string(),
-        }
+        self.env.core_trait(path)
     }
 
     /// `a` stands for a logical type, its own model: a type parameter of
@@ -4726,7 +4970,10 @@ impl Types<'_> {
             *id == interface
                 && matches!(
                     name.as_str(),
-                    "logic.partial_equiv" | "logic.equiv" | "logic.total_order"
+                    "logic.partial_equiv"
+                        | "logic.equiv"
+                        | "logic.exact_equiv"
+                        | "logic.total_order"
                 )
         }) {
             match self.d.ty(id) {

@@ -17,11 +17,28 @@ pub trait Model {
 #[attr(Lang { item: "logic.partial_equiv" })]
 pub trait PartialEquiv: Logical {
     logic fn equiv(a: Self, b: Self) -> Prop;
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a);
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
 }
 
 impl PartialEquiv for Nat {
     logic fn equiv(a: Nat, b: Nat) -> Prop {
         a === b
+    }
+
+    logic fn symm(a: Nat, b: Nat, h: @(a == b)) -> @(b == a) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        _
+    }
+
+    logic fn trans(a: Nat, b: Nat, c: Nat, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        _
     }
 }
 
@@ -29,23 +46,95 @@ impl PartialEquiv for Int {
     logic fn equiv(a: Int, b: Int) -> Prop {
         a === b
     }
+
+    logic fn symm(a: Int, b: Int, h: @(a == b)) -> @(b == a) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        _
+    }
+
+    logic fn trans(a: Int, b: Int, c: Int, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        _
+    }
 }
 
 impl PartialEquiv for bool {
     logic fn equiv(a: bool, b: bool) -> Prop {
         a === b
     }
+
+    logic fn symm(a: bool, b: bool, h: @(a == b)) -> @(b == a) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        _
+    }
+
+    logic fn trans(a: bool, b: bool, c: bool, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        _
+    }
 }
 
-// Reflexivity adds the direction from sameness to equivalence.
+// Reflexivity adds the direction from sameness to equivalence
+// (`gen.std.logical.refl`).
 #[attr(Lang { item: "logic.equiv" })]
-pub trait Equiv: PartialEquiv {}
+pub trait Equiv: PartialEquiv {
+    logic fn refl(a: Self) -> @(a == a);
+}
 
-impl Equiv for Nat {}
+impl Equiv for Nat {
+    logic fn refl(a: Nat) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for Int {}
+impl Equiv for Int {
+    logic fn refl(a: Int) -> @(a == a) {
+        _
+    }
+}
 
-impl Equiv for bool {}
+impl Equiv for bool {
+    logic fn refl(a: bool) -> @(a == a) {
+        _
+    }
+}
+
+// A type whose `==` is its sameness: equivalent values are the same value
+// (`gen.std.exact-equiv`).
+#[attr(Lang { item: "logic.exact_equiv" })]
+pub trait ExactEquiv: Equiv {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b);
+}
+
+impl ExactEquiv for Nat {
+    logic fn exact(a: Nat, b: Nat, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for Int {
+    logic fn exact(a: Int, b: Int, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+impl ExactEquiv for bool {
+    logic fn exact(a: bool, b: bool, h: @(a == b)) -> @(a === b) {
+        _
+    }
+}
+
+// `a == b` read as `a === b` at an exact type, to rewrite with
+// (`gen.std.exact-equiv.helper`).
+pub logic fn exact<T: ExactEquiv, a: T, b: T>(h: @(a == b)) -> @(a === b) {
+    T::exact(a, b, h)
+}
 
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
@@ -588,13 +677,171 @@ logic fn list_equiv<T: PartialEquiv>(a: List<T>, b: List<T>) -> Prop {
     }
 }
 
+// `list_equiv` is symmetric, by induction on the lists
+logic fn list_symm<T: PartialEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(
+    list_equiv(b, a)
+) {
+    match a {
+        List::Nil => match b {
+            List::Nil => {
+                rewrite list_equiv(b, a) => unfold!(list_equiv(b, a));
+                _
+            },
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h;
+                let g: @(list_equiv(b, a)) = unreachable(_);
+                g
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h;
+                let g: @(list_equiv(b, a)) = unreachable(_);
+                g
+            },
+            List::Cons(y, ys) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                rewrite list_equiv(b, a) => unfold!(list_equiv(b, a));
+                let f: @(x == y && list_equiv(xs, ys)) = h;
+                let e: @(y == x) = T::symm(x, y, _);
+                let r: @(list_equiv(ys, xs)) = list_symm(xs, ys, _);
+                _
+            },
+        },
+    }
+}
+
+// `list_equiv` is transitive, by induction on the lists
+logic fn list_trans<T: PartialEquiv>(
+    a: List<T>,
+    b: List<T>,
+    c: List<T>,
+    h1: @(list_equiv(a, b)),
+    h2: @(list_equiv(b, c)),
+) -> @(list_equiv(a, c)) {
+    match a {
+        List::Nil => match b {
+            List::Nil => match c {
+                List::Nil => {
+                    rewrite list_equiv(a, c) => unfold!(list_equiv(a, c));
+                    _
+                },
+                List::Cons(_, _) => {
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    let f: @(true === false) = h2;
+                    let g: @(list_equiv(a, c)) = unreachable(_);
+                    g
+                },
+            },
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h1;
+                let g: @(list_equiv(a, c)) = unreachable(_);
+                g
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let f: @(true === false) = h1;
+                let g: @(list_equiv(a, c)) = unreachable(_);
+                g
+            },
+            List::Cons(y, ys) => match c {
+                List::Nil => {
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    let f: @(true === false) = h2;
+                    let g: @(list_equiv(a, c)) = unreachable(_);
+                    g
+                },
+                List::Cons(z, zs) => {
+                    rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                    rewrite list_equiv(b, c) => unfold!(list_equiv(b, c));
+                    rewrite list_equiv(a, c) => unfold!(list_equiv(a, c));
+                    let f1: @(x == y && list_equiv(xs, ys)) = h1;
+                    let f2: @(y == z && list_equiv(ys, zs)) = h2;
+                    let e: @(x == z) = T::trans(x, y, z, _, _);
+                    let r: @(list_equiv(xs, zs)) = list_trans(xs, ys, zs, _, _);
+                    _
+                },
+            },
+        },
+    }
+}
+
 impl<T: PartialEquiv> PartialEquiv for List<T> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         list_equiv(a, b)
     }
+
+    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a));
+        list_symm(a, b, h)
+    }
+
+    logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b));
+        rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c));
+        rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c));
+        list_trans(a, b, c, h1, h2)
+    }
 }
 
-impl<T: Equiv> Equiv for List<T> {}
+impl<T: Equiv> Equiv for List<T> {
+    logic fn refl(a: Self) -> @(a == a) {
+        list_refl(a)
+    }
+}
+
+logic fn list_refl<T: Equiv>(a: List<T>) -> @(list_equiv(a, a)) {
+    match a {
+        List::Nil => {
+            rewrite list_equiv(a, a) => unfold!(list_equiv(a, a));
+            _
+        }
+        List::Cons(x, xs) => {
+            rewrite list_equiv(a, a) => unfold!(list_equiv(a, a));
+            let e = T::refl(x);
+            let r = list_refl(xs);
+            _
+        },
+    }
+}
+
+impl<T: ExactEquiv> ExactEquiv for List<T> {
+    logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        list_exact(a, b, h)
+    }
+}
+
+logic fn list_exact<T: ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equiv(a, b))) -> @(a === b) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(_, _) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                _
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                _
+            }
+            List::Cons(y, ys) => {
+                rewrite list_equiv(a, b) => unfold!(list_equiv(a, b));
+                let hx = prove!(x == y);
+                let hr = prove!(list_equiv(xs, ys));
+                let e = T::exact(x, y, hx);
+                let r = list_exact(xs, ys, hr);
+                _
+            },
+        },
+    }
+}
 
 // the number of elements
 #[attr(Lang { item: "list.len" })]
@@ -1291,12 +1538,9 @@ pub logic fn join_at_split<X: Logical + Copy>(
     roundtrip(xs, i, h)
 }
 
-use std::logical::ModelOf as LogicalModel;
-
-// Total order up to logical equivalence (gen.std.logical). The explicit
-// model bound supplies the same equivalence operation inside each law.
+// Total order up to logical equivalence (gen.std.logical).
 #[attr(Lang { item: "logic.total_order" })]
-pub trait TotalOrder: Equiv where LogicalModel<Self>: PartialEquiv {
+pub trait TotalOrder: Equiv {
     logic fn le(a: Self, b: Self) -> Prop;
 
     logic fn le_decidable(a: Self, b: Self) -> @(Self::le(a, b) || !Self::le(a, b));
