@@ -78,6 +78,50 @@ fn sibling_tag_matches_keep_guard_order_across_payloads() {
 }
 
 #[test]
+fn a_matches_anywhere_in_a_condition_tells_both_sides_what_it_came_to() {
+    assert_source_returns_42(include_str!("source-runs/matches-conditions.prvb"));
+}
+
+#[test]
+fn a_matches_in_a_condition_states_no_more_than_it_came_to() {
+    for (body, code) in [
+        (
+            "if matches!(o, Option::Some(k) if k < 5) { prove!(matches!(o, Option::Some(k) if k < 4)); }",
+            "P0312",
+        ),
+        (
+            "if !matches!(o, Option::Some(k) if k < 5) { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 && matches!(o, Option::Some(_)) { } else { prove!(!matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if n > 1 || matches!(o, Option::Some(_)) { prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "if matches!(o, Option::Some(_)) { o = Option::None; prove!(matches!(o, Option::Some(_))); }",
+            "P0312",
+        ),
+        (
+            "while matches!(o, Option::Some(_)) { break; } prove!(!matches!(o, Option::Some(_)));",
+            "P0312",
+        ),
+        // a binding by reference holds the value while the guard runs
+        (
+            "if n > 1 && matches!(o, Option::Some(k) if { o = Option::None; k < 5 }) { }",
+            "P0307",
+        ),
+    ] {
+        let source =
+            format!("use std::option::Option;\nfn f(mut o: Option<u32>, n: u32) {{ {body} }}");
+        assert_eq!(first_code(&source), code, "{source}");
+    }
+}
+
+#[test]
 fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
     assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
 }
