@@ -910,8 +910,10 @@ Accepting the RFC changes these rules in their own chapters:
   of asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains `cfg!`, and still has no `if`:
   two constants, each with its `#[cfg]`, give one name two values. So the text of a signature says
   the same in every configuration, as far as the declarations that it names do.
-- `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
-  stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
+- `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in all code a label may stand
+  before a plain block too, which `break 'l` leaves. The block has no value then, and `continue`
+  does not name it. In asm code that is a jump (`asm.flow`), and an `asm` block does not see the
+  labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
   table.
 - `builtin.syntax` and `syntax.expr.builtin`: `addr!`, of one place, and `operand!`,

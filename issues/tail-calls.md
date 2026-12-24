@@ -1,0 +1,49 @@
+# Guaranteed tail calls
+
+- **Kind:** design
+- **Status:** later
+- **Blocks:** fast state machines and interpreters in ordinary code
+- **Rules:** `ops.reachable`, `fn.contract.return`
+
+## Scope
+
+A call that is the last thing a function does and gives its stack frame to the function it calls:
+
+```
+fn word(xs: &[u8], i: usize, n: u64) -> u64
+    needs(@(i <= xs.len()))
+{
+    ..
+    jump start(&xs, i + 1, n);
+}
+```
+
+A state machine is written today as a `loop` around a `match` on a state. Each round tests the state
+again, also where the code has just set it. With one function for each state, being in the function
+is the state, and each says what it needs in its own contract. With plain calls that overflows the
+stack: a scanner with three states did on a million bytes, in the development build and in a release
+build with the C backend.
+
+What it saves, as measured by others: 59% of the time of a Rust parser with
+[133 states](https://trifectatech.org/blog/improving-state-machine-code-generation/), 13% for
+[Zig's tokenizer](https://ziglang.org/download/0.14.0/release-notes.html), and
+[1 to 5%](https://blog.nelhage.com/post/cpython-tail-call/) for Python's interpreter. The scanner
+with three states, written in C with labels, took about 13% less time than as a loop.
+
+## Questions
+
+1. What has to happen before the jump: destructors, the end of borrows, blocks that clean up.
+2. A borrow of the function's own variables cannot be passed on. Which message says so?
+3. The guarantee of the function called has to prove that of the caller. Where does a proof that
+   needs a line go, as nothing stands after the jump?
+4. Which arguments are allowed? Those on the stack may not fit where the caller's were.
+5. Which backends can promise it? LLVM and Cranelift have a form for it. In C only some compilers
+   do.
+6. Would it be enough that the compiler goes straight to the next state where a loop sets a known one?
+
+## Log
+
+### 2026-12-24
+
+Raised with RFC 0121, whose labels take arguments that only proofs see. The owner agreed to keep
+those to asm code, and to look at tail calls in an RFC of their own.

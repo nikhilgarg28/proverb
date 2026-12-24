@@ -29,9 +29,11 @@ How does a program say exactly which instructions run, and still prove what it d
   nothing is lost (choice A1);
 - a pointer in a register gives no right to memory;
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
-  writing and cost no speed.
+  writing and cost no speed;
+- ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
+  arguments (choice A9). A guaranteed tail call, [tail-calls](tail-calls.md), is for a later RFC.
 
-Four choices are open. They are in order of how hard they are to change later. Six more follow from
+Three choices are open. They are in order of how hard they are to change later. Six more follow from
 what the owner has said, or are easy to change later, and hold unless the owner objects.
 
 ## To decide
@@ -81,20 +83,6 @@ Recommended: (a). A shipped routine uses 10 to 30 of them. It is an
 exception to "no glob imports", whose reason was compile time, and this is one fixed table. The
 price is that a reader has to know that `add` in asm code is the instruction, unless the program has
 an `asm fn` or a logic fn of that name.
-
-### A9. May ordinary code have a label on a plain block too?
-
-`'done: { if bad { break 'done; } .. }` jumps forward to the end of the block. About 6% of the
-scanned functions need it in asm code.
-
-- **(a) Yes, one rule for all code.** RFC 0097 (loop labels, PR 443) then changes: it leaves this
-  out today.
-- (b) Only in asm code.
-
-Recommended: (a). RFC 0097 leaves such labels out because nothing needed them, and says that they
-can be added. In ordinary code they would be a convenience, since an early `return` from a small
-function does the same. The reason for (a) is to have one rule and not two. This RFC is written for
-(b), so that it does not wait for RFC 0097.
 
 ## Defaults
 
@@ -183,3 +171,7 @@ relies on unchecked code. The last branch of a chain without a last `else` gave 
 builds that did not select it, and that is fixed. So are smaller gaps: which later `cfg!`s count,
 `!cfg!(..)`, constants, a guarantee with `if cfg!(..)`, a `while` in asm code, and the warning about
 unused names.
+
+The owner then asked whether jumps with arguments are of use outside asm code, and agreed to the
+answer: they are functions there. Ordinary code gets labels on plain blocks too, which decides A9 as
+(a), and tail calls are for a later RFC.

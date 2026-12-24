@@ -643,7 +643,7 @@ places, have none.
 | Constants | None. A constant's initializer calls no function (`const.expr`). An RFC that allows calls there has to refuse those that reach asm code. |
 | C interoperability | None. A C call stands between two blocks. A block may stand in an exported function. |
 | Diagnostics | A failed proof that a register is `Set` names the write, call or path that left it `Unset`. A read of too many bits names both counts. A proof that names a flag after a later instruction changed it reads the new flag, which is an easy mistake, so a failed proof about a flag names the instruction that wrote it last. A failed proof at a jump names the part and the jump. |
-| Loop labels (RFC 0097, draft) | Asm code uses its labels, and also allows one before a plain block, which RFC 0097 leaves out. An `asm` block is not left by a label outside it. Whether ordinary code gets labels on blocks too is [choice A9](../../issues/asm-code.md). |
+| Loop labels (RFC 0097, draft) | Asm code uses its labels. A label may also stand before a plain block, in all code, which the draft of RFC 0097 leaves out. An `asm` block is not left by a label outside it. |
 | Fixed layouts and transmute (RFC 0111, proposed) | `asm.reg.read` and `asm.mem.right` use its classes and `transmute.value`. |
 | The hints RFC (PR 366, to be numbered 0096) | No hint stands in asm code or before an `asm fn`: a hint is a preference, and here every instruction and its place is fixed. Moving a rare branch out of line has an attribute of its own, `#[out_of_line]`, that has to be obeyed. Hints stay useful for ordinary code. |
 | Machine model (RFC 0082) | It is sequential, so instructions that order memory between threads, atomic ones and non-temporal stores wait for a model with threads. |
@@ -682,6 +682,10 @@ places, have none.
   a borrow error.
 - **Labels alone, without `if` and loops.** They can express every loop. But a label knows only what
   it states, and a loop keeps what was known before it, so most code would get longer and no faster.
+- **Labels with contracts in ordinary code.** Their arguments would be run-time values there, since
+  no register holds them. That is a function that never returns to where it was called, and
+  functions have contracts already. So ordinary code keeps `break` and `continue`, and a guaranteed
+  [tail call](../../issues/tail-calls.md) may come later.
 - **Labels without a contract**, where the checker works out what holds at a label from all jumps to
   it. That takes rounds until nothing changes, and an error would show far from its cause.
 - **A name that selects, `asm x86_64 { .. } else asm aarch64 { .. }`.** It would be a second way to
@@ -734,8 +738,7 @@ places, have none.
 ## Unresolved questions
 
 The owner's choices are on [asm-code](../../issues/asm-code.md), each with a recommendation. The
-RFC is written for the recommended ones, except that A9 has labels on blocks in asm code only.
-They block the build.
+RFC is written for the recommended ones. They block the build.
 
 Implementation, each step a PR of its own after acceptance:
 
