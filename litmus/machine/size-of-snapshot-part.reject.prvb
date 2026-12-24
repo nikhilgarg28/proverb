@@ -1,0 +1,14 @@
+//~ question: Is a struct with a snapshot field as large as one with the value?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::logical::Snap;
+use foundation::mem::layout_size;
+
+struct P<T> { a: u32, b: T }
+
+logic fn same() -> @(layout_size<P<Snap<u32>>>() === layout_size<P<u32>>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

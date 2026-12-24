@@ -1,0 +1,45 @@
+//~ question: Is the size of an enum or a union rounded up to its alignment, and what does a Phantom enum take?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::marker::Phantom;
+use foundation::mem::layout_size;
+
+enum One {
+    A(u8),
+} // a `u32` tag and a byte
+union Bytes {
+    A(u8, u8, u8, u8, u8),
+    B(u32),
+}
+
+enum Color {
+    Red,
+    Green,
+} // the tag alone
+#[derive(Phantom)]
+enum Mark {
+    Here,
+} // no run-time representation
+
+logic fn one() -> @(layout_size<One>() === 8) {
+    _
+}
+
+logic fn bytes() -> @(layout_size<Bytes>() === 8) {
+    _
+}
+
+logic fn color() -> @(layout_size<Color>() === 4) {
+    _
+}
+
+logic fn mark() -> @(layout_size<Mark>() === 0) {
+    _
+}
+
+logic fn differ() -> @(layout_size<One>() !== layout_size<Color>()) {
+    _
+}
+
+fn main() {}
