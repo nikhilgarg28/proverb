@@ -154,7 +154,7 @@ pub struct ResidentBodies {
 /// The numbered inputs shared by resolution, checking and export. Body
 /// contents and dependency answers are deliberately outside this record.
 pub(crate) struct Declarations {
-    pub positions: std::sync::Arc<crate::items::PositionIndex>,
+    pub positions: std::sync::Arc<crate::revise::PositionIndex>,
     pub epoch: proverb_resolve::DeclarationEpoch,
     pub prefix: std::sync::Arc<Identities>,
     pub sigs: std::sync::Arc<crate::items::Sigs>,
@@ -200,6 +200,12 @@ impl Export {
             exposure: result.exposure.clone(),
             diags: result.diags.clone(),
         }
+    }
+
+    /// Everything that this read, and whether its check did.
+    pub fn read(&self) -> impl Iterator<Item = (&crate::keys::Key, bool)> {
+        let checked = self.entry.keys.iter().map(|key| (key, true));
+        checked.chain(self.reads.iter().map(|key| (key, false)))
     }
 
     pub fn summary(&self) -> FnResult {
@@ -843,14 +849,6 @@ impl Units {
         self.edges = edges;
     }
 
-    /// The unit whose declaration starts at `node`, and what kind it is.
-    pub(crate) fn root_at(&self, file: FileId, node: u32) -> Option<(usize, Kind)> {
-        let units = self.at.get(file.0 as usize)?;
-        let k = units.binary_search_by_key(&node, |&(start, _, _)| start);
-        let unit = units[k.ok()?].2 as usize;
-        Some((unit, self.kind[unit]?))
-    }
-
     pub(crate) fn kind(&self, unit: usize) -> Option<Kind> {
         self.kind[unit]
     }
@@ -865,19 +863,20 @@ impl Units {
         }
     }
 
-    /// Take away the unit of a function or an import that is gone. None for
-    /// any other. Its number stays empty.
-    fn remove(&mut self, unit: usize) -> Option<()> {
-        if !matches!(self.kind[unit], Some(Kind::FnItem | Kind::UseItem)) {
-            return None;
-        }
+    /// Take away the unit of a declaration that is gone. Its number stays
+    /// empty.
+    fn remove(&mut self, unit: usize) {
         self.name(unit, Vec::new());
         self.kind[unit] = None;
         self.identity[unit] = None;
         self.own[unit] = [0; 32];
         self.revision[unit] = [0; 32];
         self.bodies[unit].clear();
-        Some(())
+    }
+
+    /// How many units there are, and were.
+    pub(crate) fn len(&self) -> usize {
+        self.own.len()
     }
 
     /// These units and all whose headers name them, directly or not.
@@ -975,6 +974,16 @@ fn recursive_headers_share_one_ordered_key_and_count_dependencies_once() {
     units.close(vec![vec![1, 2], vec![0, 2], vec![2]]);
     assert_eq!(units.revision, again);
     assert_ne!(again[0], both);
+}
+
+/// Whether every function of a declaration at the root of a file, or of its
+/// members, has a body that declares nothing.
+fn stands_alone(decl: Node<'_>) -> bool {
+    let empty = |of: Node<'_>| of.declarations().next().is_none();
+    match decl.members() {
+        Some(members) => members.declarations().all(empty),
+        None => empty(decl),
+    }
 }
 
 /// File numbers only select candidates. A different revision, including
@@ -1160,10 +1169,10 @@ impl Revisions {
         }
     }
 
-    /// Go on to a revision that changed declarations of `files`, of which
-    /// only functions and imports: `written` has those that are still there
-    /// and read differently. Tells the units with another revision, new ones
-    /// included. None if anything else is new, or changed with these.
+    /// Go on to a revision that changed declarations of `files`: `written`
+    /// has those at the roots that are still there and read differently.
+    /// Tells the units with another revision, new ones included. None if a
+    /// body declares anything, or a name of what is gone is still written.
     pub(crate) fn revise(
         &mut self,
         resolved: &Resolved,
@@ -1203,9 +1212,7 @@ impl Revisions {
                     at.push((start, limit, unit));
                     continue;
                 }
-                let plain = matches!(decl.kind(), Kind::FnItem | Kind::UseItem)
-                    && decl.declarations().next().is_none();
-                if !plain {
+                if !stands_alone(decl) {
                     return None;
                 }
                 let uses = &resolved.files[id.0 as usize].uses;
@@ -1245,7 +1252,7 @@ impl Revisions {
             units.name(unit, named);
         }
         for &unit in &removed {
-            units.remove(unit)?;
+            units.remove(unit);
         }
         // Every name was resolved again, so a declaration that named one of
         // these is another one now.

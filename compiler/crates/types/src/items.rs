@@ -5,6 +5,7 @@
 
 use crate::codes;
 use crate::replay::{Reuse, Revisions, SourceCache};
+use crate::revise::{Pending, ReportReads};
 use crate::ty::{
     FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Interner, Kind, List, Std, Store,
     Ty,
@@ -525,12 +526,31 @@ pub(crate) struct TraitImpls {
     others: Vec<ImplId>,
 }
 
+/// Put an implementation into a list in the order of their numbers. Most
+/// come in that order.
+pub(crate) fn insert_impl(list: &mut Vec<ImplId>, id: ImplId) {
+    let at = match list.last() {
+        Some(last) if last.0 >= id.0 => list.partition_point(|other| other.0 < id.0),
+        _ => list.len(),
+    };
+    list.insert(at, id);
+}
+
 impl TraitImpls {
-    fn push(&mut self, receiver: Kind, id: ImplId) {
-        self.all.push(id);
+    pub(crate) fn insert(&mut self, receiver: Kind, id: ImplId) {
+        insert_impl(&mut self.all, id);
+        insert_impl(self.list(receiver), id);
+    }
+
+    pub(crate) fn remove(&mut self, receiver: Kind, id: ImplId) {
+        self.all.retain(|other| *other != id);
+        self.list(receiver).retain(|other| *other != id);
+    }
+
+    fn list(&mut self, receiver: Kind) -> &mut Vec<ImplId> {
         match receiver {
-            Kind::Adt(data, _) => self.of_data.entry(data).or_default().push(id),
-            _ => self.others.push(id),
+            Kind::Adt(data, _) => self.of_data.entry(data).or_default(),
+            _ => &mut self.others,
         }
     }
 
@@ -596,10 +616,13 @@ pub struct Sigs {
     /// of physical sharing, which can change after a mutable access.
     #[serde(skip)]
     pub(crate) done_fns: usize,
-    /// The functions that those passes still have to go through, in a live
-    /// session that changes only these.
+    /// The declarations that those passes still have to go through, in a
+    /// live session that changes only these.
     #[serde(skip)]
-    pub(crate) pending: Option<Vec<usize>>,
+    pub(crate) pending: Option<Pending>,
+    /// What the reports on declarations read, in a live session.
+    #[serde(skip)]
+    pub(crate) report_reads: ReportReads,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -668,7 +691,7 @@ pub struct Sigs {
     /// the one implementation's function of each (`gen.impl.no-blanket`),
     /// which a call names directly, as there is nothing to select.
     #[serde(skip)]
-    derived_methods: FastMap<String, FnId>,
+    pub(crate) derived_methods: FastMap<String, FnId>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -681,82 +704,6 @@ pub struct Sigs {
     /// the errors found in declarations, with their files
     #[serde(skip)]
     pub diags: Vec<(FileId, Diagnostic)>,
-}
-
-/// Absolute diagnostics still live on signatures. Index their owners once
-/// per declaration environment, including defaults filled in another file.
-#[derive(Clone, Default)]
-pub(crate) struct PositionIndex {
-    data: FastMap<FileId, Vec<ItemId>>,
-    /// the declared propositions
-    props: FastMap<FileId, Vec<ItemId>>,
-    anchors: std::sync::Arc<Vec<u32>>,
-    filled: FastMap<FileId, Vec<(usize, usize)>>,
-}
-
-impl PositionIndex {
-    pub(crate) fn new(sigs: &Sigs, first: usize, resolved: &Resolved) -> Self {
-        let mut index = Self::default();
-        for (&id, a) in &sigs.adts {
-            index.data.entry(a.file).or_default().push(id);
-        }
-        for (&id, _) in sigs.props.iter().filter(|(_, p)| p.arms.is_some()) {
-            let file = resolved.world.item(id).file;
-            index.props.entry(file).or_default().push(id);
-        }
-        let fns = &sigs.fns;
-        let mut anchors = vec![0; first];
-        for (i, f) in fns.indexed_from(first) {
-            anchors.push(
-                resolved
-                    .world
-                    .file(f.file)
-                    .parsed
-                    .tree
-                    .node(f.node)
-                    .span()
-                    .start,
-            );
-            for (j, d) in f.filled.iter().enumerate() {
-                index.filled.entry(d.file).or_default().push((i, j));
-            }
-        }
-        index.anchors = std::sync::Arc::new(anchors);
-        index
-    }
-
-    /// Forget functions that are gone or written again.
-    fn forget(&mut self, functions: &[usize]) {
-        for at in self.filled.values_mut() {
-            at.retain(|(i, _)| !functions.contains(i));
-        }
-    }
-
-    /// Take in functions that are new or written again.
-    fn add(&mut self, sigs: &Sigs, functions: &[usize], resolved: &Resolved) {
-        let anchors = std::sync::Arc::make_mut(&mut self.anchors);
-        anchors.resize(sigs.fns.len(), 0);
-        for &i in functions {
-            let f = sigs.fns.original(i).expect("a function of the table");
-            let tree = &resolved.world.file(f.file).parsed.tree;
-            anchors[i] = tree.node(f.node).span().start;
-            for (j, d) in f.filled.iter().enumerate() {
-                self.filled.entry(d.file).or_default().push((i, j));
-            }
-        }
-    }
-}
-
-/// What became of the functions at the roots of some files, in a revision
-/// that changes no other declaration that has a signature.
-pub(crate) struct FunctionChanges<'a> {
-    pub movement: Option<&'a proverb_resolve::Displacement>,
-    /// the files that have some of these functions
-    pub files: &'a [FileId],
-    pub gone: Vec<(FnId, ItemId)>,
-    /// each function with another signature
-    pub changed: Vec<(FnId, (FileId, u32))>,
-    pub added: Vec<(FileId, u32)>,
 }
 
 impl Sigs {
@@ -774,145 +721,6 @@ impl Sigs {
         self.derived_methods
             .iter()
             .map(|(name, &id)| (name.as_str(), id))
-    }
-
-    /// Follow declarations that only moved.
-    pub(crate) fn project_positions(
-        &mut self,
-        change: &proverb_resolve::Displacement,
-        index: &PositionIndex,
-        resolved: &Resolved,
-    ) -> Option<()> {
-        self.project_columns(change, index)?;
-        let tree = |file| (file, resolved.world.file(file).parsed.tree.clone());
-        let moved = change.files().map(tree);
-        self.fns.advance(index.anchors.clone(), moved);
-        Some(())
-    }
-
-    /// Those columns that hold positions outside the function table. All
-    /// others are indexed by nodes or declarations.
-    fn project_columns(
-        &mut self,
-        change: &proverb_resolve::Displacement,
-        index: &PositionIndex,
-    ) -> Option<()> {
-        for file in change.files() {
-            for id in index.data.get(&file).into_iter().flatten() {
-                let a = self.adts.get_mut(id)?;
-                a.class_span = change.project(file, a.class_span)?;
-                for f in &mut a.fields {
-                    f.span = change.project(file, f.span)?;
-                }
-                for v in &mut a.variants {
-                    v.span = change.project(file, v.span)?;
-                }
-            }
-            for id in index.props.get(&file).into_iter().flatten() {
-                for arm in self.props.get_mut(id)?.arms.iter_mut().flatten() {
-                    arm.span = change.project(file, arm.span)?;
-                }
-            }
-            // Filled defaults can refer to another file. Their sites follow
-            // their own file independently of the function's start.
-            for &(i, j) in index.filled.get(&file).into_iter().flatten() {
-                let default = &mut self.fns.original_mut(i)?.filled[j];
-                default.at = change.project(file, default.at)?;
-            }
-        }
-        Some(())
-    }
-
-    /// Go on to a revision in which only `changes` have other signatures:
-    /// collect these, and take them through each pass that looks at one
-    /// function at a time. The numbers of the new ones, or None if a pass
-    /// has something to report.
-    pub(crate) fn revise_functions(
-        &mut self,
-        changes: &FunctionChanges<'_>,
-        positions: &mut PositionIndex,
-        identities: std::sync::Arc<crate::identity::Identities>,
-        resolved: &Resolved,
-    ) -> Option<Vec<FnId>> {
-        let gone: Vec<_> = (changes.gone.iter()).map(|(id, _)| id.0 as usize).collect();
-        let replaced = changes.changed.iter().map(|(id, _)| id.0 as usize);
-        positions.forget(&gone.iter().copied().chain(replaced).collect::<Vec<_>>());
-        if let Some(movement) = changes.movement {
-            self.project_columns(movement, positions)?;
-        }
-        let reader = Reader::new(resolved);
-        let mut part = Sigs {
-            short_heads: self.short_heads.clone(),
-            ..Default::default()
-        };
-        let changed = changes.changed.iter().map(|&(_, at)| at);
-        for (file, node) in changed.chain(changes.added.iter().copied()) {
-            let decl = reader.node(file, node);
-            function(
-                &reader,
-                &mut part,
-                &self.aliases,
-                file,
-                decl,
-                &[],
-                None,
-                None,
-                None,
-            );
-            class_arguments(&mut part, &reader, file, decl);
-        }
-        if !part.diags.is_empty() {
-            return None;
-        }
-        let known = self.interner.written.len();
-        let from = part.interner;
-        let mut memo = FastMap::default();
-        let mut mv = |t: Ty| self.interner.import(&from, t, &mut memo);
-        let mut rows: Vec<FnSig> = part.fns.into_iter().collect();
-        rows.iter_mut().for_each(|f| import_function(f, &mut mv));
-        let written: Vec<_> = (from.written.iter())
-            .map(|&(t, file, node)| (mv(t), file, node))
-            .collect();
-        for (t, file, node) in written {
-            Store::written(&mut self.interner, t, file, node);
-        }
-        for (_, item) in &changes.gone {
-            self.fn_of_item.remove(item);
-        }
-        let numbers = (changes.changed.iter())
-            .map(|(id, _)| Some(id.0 as usize))
-            .chain(changes.added.iter().map(|_| None));
-        let now = (self.fns).revise(gone.iter().copied(), numbers.zip(rows));
-        let added = &now[changes.changed.len()..];
-        positions.add(self, &now, resolved);
-        let moved = changes.movement.iter().flat_map(|m| m.files());
-        let files = moved.chain(changes.files.iter().copied());
-        let trees = files.map(|file| (file, resolved.world.file(file).parsed.tree.clone()));
-        self.fns.advance(positions.anchors.clone(), trees);
-        for (&i, &(file, node)) in added.iter().zip(&changes.added) {
-            let item = identities.item_at(file, node)?;
-            self.fn_of_item.insert(item, FnId(i as u32));
-        }
-        let added = added.iter().map(|&i| FnId(i as u32)).collect();
-        self.identities = identities;
-        // Every file has been through the passes, and these functions not.
-        let done = std::mem::replace(&mut self.done_files, u32::MAX);
-        self.pending = Some(now);
-        inherit_bounds(self, resolved);
-        runtime_parameters_in_logic(self);
-        self.diags.extend(crate::finite::trait_values(
-            &reader,
-            &self.interner,
-            &self.held_inline,
-            &self.interner.written[known..],
-        ));
-        crate::implied_equalities(self);
-        crate::defaults::lower(&reader, self);
-        let found = crate::function_reports(&reader, self);
-        self.diags.extend(found);
-        self.pending = None;
-        self.done_files = done;
-        self.diags.is_empty().then_some(added)
     }
 
     /// Save only the columns of a portable file shard. In particular,
@@ -973,7 +781,7 @@ impl Sigs {
     /// The numbers of those functions.
     pub(crate) fn pending_ids(&self) -> Vec<usize> {
         match &self.pending {
-            Some(ids) => ids.clone(),
+            Some(pending) => pending.fns.clone(),
             None => {
                 let from = self.done_fns..self.fns.len();
                 from.filter(|&i| self.fns.lives(i)).collect()
@@ -981,9 +789,53 @@ impl Sigs {
         }
     }
 
-    /// Whether the passes over every declaration have been through `file`.
+    /// The numbers of the implementations that the passes still have to go
+    /// through.
+    pub(crate) fn pending_impls(&self) -> Vec<usize> {
+        match &self.pending {
+            Some(pending) => pending.impls.clone(),
+            None => {
+                let impls = self.impls.unrecorded().iter().enumerate();
+                let todo = impls.filter(|(_, imp)| !self.done(imp.file));
+                todo.map(|(i, _)| i).collect()
+            }
+        }
+    }
+
+    /// The structs, enums and unions that they still have to go through, in
+    /// order.
+    pub(crate) fn pending_adts(&self) -> Vec<ItemId> {
+        let mut ids: Vec<_> = match &self.pending {
+            Some(pending) => pending.adts.clone(),
+            None => {
+                let adts = self.adts.unrecorded().iter();
+                let todo = adts.filter(|(_, a)| !self.done(a.file));
+                todo.map(|(id, _)| *id).collect()
+            }
+        };
+        ids.sort_unstable_by_key(|id| id.0);
+        ids
+    }
+
+    /// The traits that they still have to go through, in order.
+    pub(crate) fn pending_traits(&self) -> Vec<ItemId> {
+        let mut ids: Vec<_> = match &self.pending {
+            Some(pending) => pending.traits.clone(),
+            None => {
+                let traits = self.traits.unrecorded().iter();
+                let todo = traits.filter(|(_, t)| !self.done(t.file));
+                todo.map(|(id, _)| *id).collect()
+            }
+        };
+        ids.sort_unstable_by_key(|id| id.0);
+        ids
+    }
+
+    /// Whether the passes over every declaration have been through `file`,
+    /// so that what they find there was found then. A live session tells
+    /// this of each declaration ([`Pending`]) and takes no finding.
     pub(crate) fn done(&self, file: FileId) -> bool {
-        file.0 < self.done_files
+        self.pending.is_none() && file.0 < self.done_files
     }
 
     /// The current share record schema binds only Charter models and witnesses.
@@ -2581,22 +2433,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     return None;
                 }
                 let kind = self.interner.kind(self.self_ty?);
-                let name = match kind {
+                match kind {
                     Kind::Adt(id, args) if self.interner.len(args) == 0 => {
-                        return Some(crate::associated::Root::Data(id));
+                        Some(crate::associated::Root::Data(id))
                     }
-                    Kind::Int(i) => i.name(),
-                    Kind::Bool => "bool",
-                    Kind::Char => "char",
-                    Kind::Str => "str",
-                    Kind::Float(32) => "f32",
-                    Kind::Float(64) => "f64",
-                    _ => return None,
-                };
-                BUILTIN
-                    .iter()
-                    .position(|(n, m, _)| *n == name && *m == "prim")
-                    .map(|i| crate::associated::Root::Primitive(i as u16))
+                    _ => crate::associated::primitive(kind),
+                }
             })
         {
             concrete_receiver = true;
@@ -2621,6 +2463,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     self.mk(k)
                 }
             };
+            if !self.body_locals {
+                self.heads.ask(root);
+            }
             let Some(interfaces) = self.heads.candidates(self.reader, self.file, root, name) else {
                 self.short_queries.pop();
                 return self.unknown();
@@ -3813,34 +3658,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     // The trait and implementation can come from independent shards.
     // Instantiate after folding module specs, before any body projection,
     // query or export. A written definition always wins, even if malformed.
-    for imp in sigs
-        .impls
-        .clients_mut()
-        .filter(|i| i.file.0 >= sigs.done_files)
-    {
-        let Some((Def::Item(id), _)) = &imp.interface else {
-            continue;
-        };
-        let (Some(tr), Some(args)) = (sigs.traits.get(id), &imp.interface_args) else {
-            continue;
-        };
-        if !tr.ordinary_parameters() || args.len() != tr.generics.len() {
-            continue;
-        }
-        let mut head = Vec::new();
-        for a in &tr.associated {
-            let Some(value) = a.value else { continue };
-            if a.logical || a.indexed || imp.associated.iter().any(|own| own.name == a.name) {
-                continue;
-            }
-            if head.is_empty() {
-                head.push(imp.self_ty);
-                head.extend_from_slice(args);
-            }
-            imp.inherited
-                .push((a.name.clone(), sigs.interner.subst(value, &head)));
-        }
-    }
+    inherit_values(&mut sigs);
     let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
@@ -3892,8 +3710,40 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs
 }
 
+/// The associated types that an implementation has by its trait's defaults.
+pub(crate) fn inherit_values(sigs: &mut Sigs) {
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls.unrecorded()[i];
+        let Some((Def::Item(id), _)) = &imp.interface else {
+            continue;
+        };
+        let (Some(tr), Some(args)) = (sigs.traits.get(id), &imp.interface_args) else {
+            continue;
+        };
+        if !tr.ordinary_parameters() || args.len() != tr.generics.len() {
+            continue;
+        }
+        let mut head = Vec::new();
+        let mut inherited = Vec::new();
+        for a in &tr.associated {
+            let Some(value) = a.value else { continue };
+            if a.logical || a.indexed || imp.associated.iter().any(|own| own.name == a.name) {
+                continue;
+            }
+            if head.is_empty() {
+                head.push(imp.self_ty);
+                head.extend_from_slice(args);
+            }
+            inherited.push((a.name.clone(), sigs.interner.subst(value, &head)));
+        }
+        if !inherited.is_empty() {
+            sigs.impls[i].inherited.extend(inherited);
+        }
+    }
+}
+
 /// The bounds that a logic function has by the supertraits of its own.
-fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
+pub(crate) fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
     for i in sigs.pending_ids() {
         let f = sigs.fns.original_mut(i).expect("a client's function");
         if !f.logic {
@@ -3940,7 +3790,7 @@ fn inherit_bounds(sigs: &mut Sigs, resolved: &Resolved) {
 /// type is the parameter itself, or a logical type built from it, needs
 /// the parameter to be `Logical`. A borrowed parameter is a place, read
 /// through its model or snapshot where it is used (`logic.capture`).
-fn runtime_parameters_in_logic(sigs: &mut Sigs) {
+pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
     let mut found = Vec::new();
     for f in sigs.pending_functions().filter(|f| f.logic) {
         let logical = |i: u32| -> bool {
@@ -4784,102 +4634,23 @@ fn merge(
         let (mut a, mut n, mut i, mut t, mut v, mut q) = (0, 0, 0, 0, 0, 0);
         for file in files {
             while let Some((_, adt)) = adts.get_mut(a).filter(|(_, adt)| adt.file == file) {
-                for b in &mut adt.bounds {
-                    b.receiver = mv(b.receiver);
-                    for t in &mut b.arguments {
-                        *t = mv(*t);
-                    }
-                }
-                for t in adt.logical_tys.iter_mut().flatten() {
-                    *t = mv(*t);
-                }
-                for e in &mut adt.equalities {
-                    e.projection = mv(e.projection);
-                    e.value = mv(e.value);
-                }
-                for index in &mut adt.indices {
-                    index.ty = mv(index.ty);
-                }
-                for f in &mut adt.fields {
-                    f.ty = mv(f.ty);
-                }
-                for v in &mut adt.variants {
-                    for t in &mut v.payload {
-                        *t = mv(*t);
-                    }
-                }
+                adt.map_types(&mut mv);
                 a += 1;
             }
             while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
-                import_function(f, &mut mv);
+                f.map_types(&mut mv);
                 f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
                 n += 1;
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
-                imp.self_ty = mv(imp.self_ty);
-                if let Some(args) = &mut imp.interface_args {
-                    for arg in args {
-                        *arg = mv(*arg);
-                    }
-                }
-                for t in &mut imp.interface_indices {
-                    *t = mv(*t);
-                }
-                for t in imp.logical_tys.iter_mut().flatten() {
-                    *t = mv(*t);
-                }
-                for b in &mut imp.bounds {
-                    b.receiver = mv(b.receiver);
-                    for t in &mut b.arguments {
-                        *t = mv(*t);
-                    }
-                }
-                for e in &mut imp.equalities {
-                    e.projection = mv(e.projection);
-                    e.value = mv(e.value);
-                }
-                for a in &mut imp.associated {
-                    a.value = a.value.map(&mut mv);
-                    a.indexed_value = a.indexed_value.map(&mut mv);
-                    for index in &mut a.indices {
-                        index.ty = mv(index.ty);
-                    }
-                    for b in &mut a.bounds {
-                        b.receiver = mv(b.receiver);
-                        for argument in &mut b.arguments {
-                            *argument = mv(*argument);
-                        }
-                    }
-                }
+                imp.map_types(&mut mv);
                 for m in &mut imp.methods {
                     m.0 += fn_base;
                 }
                 i += 1;
             }
             while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
-                for b in &mut tr.bounds {
-                    b.receiver = mv(b.receiver);
-                    for t in &mut b.arguments {
-                        *t = mv(*t);
-                    }
-                }
-                for e in &mut tr.equalities {
-                    e.projection = mv(e.projection);
-                    e.value = mv(e.value);
-                }
-                for a in &mut tr.associated {
-                    a.value = a.value.map(&mut mv);
-                    a.indexed_value = a.indexed_value.map(&mut mv);
-                    for index in &mut a.indices {
-                        index.ty = mv(index.ty);
-                    }
-                    for b in &mut a.bounds {
-                        b.receiver = mv(b.receiver);
-                        for argument in &mut b.arguments {
-                            *argument = mv(*argument);
-                        }
-                    }
-                }
+                tr.map_types(&mut mv);
                 for m in &mut tr.methods {
                     m.0 += fn_base;
                 }
@@ -4890,25 +4661,7 @@ fn merge(
                 v += 1;
             }
             while let Some((_, prop)) = props.get_mut(q).filter(|(id, _)| file_of(*id) == file) {
-                let witnesses = prop
-                    .arms
-                    .iter_mut()
-                    .flatten()
-                    .flat_map(|a| &mut a.witnesses);
-                for index in prop.params.iter_mut().chain(witnesses) {
-                    index.ty = mv(index.ty);
-                }
-                prop.result = mv(prop.result);
-                for b in &mut prop.bounds {
-                    b.receiver = mv(b.receiver);
-                    for argument in &mut b.arguments {
-                        *argument = mv(*argument);
-                    }
-                }
-                for e in &mut prop.equalities {
-                    e.projection = mv(e.projection);
-                    e.value = mv(e.value);
-                }
+                prop.map_types(&mut mv);
                 q += 1;
             }
         }
@@ -4965,38 +4718,112 @@ fn merge(
     out
 }
 
-/// Move the types of a function's signature into another interner.
-fn import_function(f: &mut FnSig, mv: &mut impl FnMut(Ty) -> Ty) {
-    for p in &mut f.params {
-        p.ty = mv(p.ty);
-    }
-    for entry in &mut f.contract_tys {
-        entry.ty = mv(entry.ty);
-    }
-    f.ret = mv(f.ret);
-    for filled in &mut f.filled {
-        filled.full = mv(filled.full);
-        for (_, _, t) in &mut filled.args {
-            *t = mv(*t);
-        }
-    }
-    f.self_ty = f.self_ty.map(&mut *mv);
-    f.written_receiver = f.written_receiver.map(&mut *mv);
-    for t in f.logical_tys.iter_mut().flatten() {
-        *t = mv(*t);
-    }
-    for b in &mut f.bounds {
+/// Move the types of bounds and of what they fix, such as into another
+/// interner.
+fn map_bounds(
+    bounds: &mut [TraitApplication],
+    equalities: &mut [Equality],
+    mv: &mut impl FnMut(Ty) -> Ty,
+) {
+    for b in bounds {
         b.receiver = mv(b.receiver);
-        for t in &mut b.arguments {
-            *t = mv(*t);
-        }
+        b.arguments.iter_mut().for_each(|t| *t = mv(*t));
     }
-    for t in &mut f.projected_copy {
-        *t = mv(*t);
-    }
-    for e in &mut f.equalities {
+    for e in equalities {
         e.projection = mv(e.projection);
         e.value = mv(e.value);
+    }
+}
+
+impl AdtSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        map_bounds(&mut self.bounds, &mut [], mv);
+        for t in self.logical_tys.iter_mut().flatten() {
+            *t = mv(*t);
+        }
+        map_bounds(&mut [], &mut self.equalities, mv);
+        for index in &mut self.indices {
+            index.ty = mv(index.ty);
+        }
+        for f in &mut self.fields {
+            f.ty = mv(f.ty);
+        }
+        for t in self.variants.iter_mut().flat_map(|v| &mut v.payload) {
+            *t = mv(*t);
+        }
+    }
+}
+
+impl AssociatedSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        self.value = self.value.map(&mut *mv);
+        self.indexed_value = self.indexed_value.map(&mut *mv);
+        for index in &mut self.indices {
+            index.ty = mv(index.ty);
+        }
+        map_bounds(&mut self.bounds, &mut [], mv);
+    }
+}
+
+impl TraitSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        map_bounds(&mut self.bounds, &mut self.equalities, mv);
+        self.associated.iter_mut().for_each(|a| a.map_types(mv));
+    }
+}
+
+impl ImplSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        self.self_ty = mv(self.self_ty);
+        for t in self.interface_args.iter_mut().flatten() {
+            *t = mv(*t);
+        }
+        let logical = self.logical_tys.iter_mut().flatten();
+        for t in self.interface_indices.iter_mut().chain(logical) {
+            *t = mv(*t);
+        }
+        map_bounds(&mut self.bounds, &mut self.equalities, mv);
+        self.associated.iter_mut().for_each(|a| a.map_types(mv));
+    }
+}
+
+impl PropSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        let arms = self.arms.iter_mut().flatten();
+        let witnesses = arms.flat_map(|a| &mut a.witnesses);
+        for index in self.params.iter_mut().chain(witnesses) {
+            index.ty = mv(index.ty);
+        }
+        self.result = mv(self.result);
+        map_bounds(&mut self.bounds, &mut self.equalities, mv);
+    }
+}
+
+impl FnSig {
+    pub(crate) fn map_types(&mut self, mv: &mut impl FnMut(Ty) -> Ty) {
+        for p in &mut self.params {
+            p.ty = mv(p.ty);
+        }
+        for entry in &mut self.contract_tys {
+            entry.ty = mv(entry.ty);
+        }
+        self.ret = mv(self.ret);
+        for filled in &mut self.filled {
+            filled.full = mv(filled.full);
+            for (_, _, t) in &mut filled.args {
+                *t = mv(*t);
+            }
+        }
+        self.self_ty = self.self_ty.map(&mut *mv);
+        self.written_receiver = self.written_receiver.map(&mut *mv);
+        for t in self.logical_tys.iter_mut().flatten() {
+            *t = mv(*t);
+        }
+        map_bounds(&mut self.bounds, &mut [], mv);
+        for t in &mut self.projected_copy {
+            *t = mv(*t);
+        }
+        map_bounds(&mut [], &mut self.equalities, mv);
     }
 }
 
@@ -5015,57 +4842,153 @@ pub(crate) fn index_impls(out: &mut Sigs) {
 /// `index_impls` for the `impl`s from `from` on, after those before it,
 /// which are indexed already: each list keeps `impl` order.
 fn index_impls_from(out: &mut Sigs, from: usize) {
-    for (i, imp) in out.impls.iter().enumerate().skip(from) {
-        if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
-            let receiver = out.interner.global_kind(imp.self_ty);
-            out.impls_of_trait
-                .entry(*trait_id)
-                .or_default()
-                .push(receiver, ImplId(i as u32));
-        }
-        if let Kind::Adt(adt, _) = out.interner.global_kind(imp.self_ty) {
-            out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
-        }
+    for i in from..out.impls.unrecorded().len() {
+        out.index_impl(i);
     }
-    for imp in out.impls.iter().skip(from).filter(|imp| imp.derived) {
-        for &f in &imp.methods {
-            let name = out.fns.name(f.0 as usize).to_owned();
-            out.derived_methods.insert(name, f);
+}
+
+/// The methods that an implementation gives the values of its type, by its
+/// trait's declarations where it has a trait.
+struct GivenMethods {
+    of: ImplId,
+    head: Kind,
+    methods: Vec<(String, SelectedMethod)>,
+}
+
+impl Sigs {
+    fn given_methods(&self, i: usize) -> Option<GivenMethods> {
+        let imp = &self.impls.unrecorded()[i];
+        let head = self.interner.global_kind(imp.self_ty);
+        let known = match head {
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never => {
+                true
+            }
+            Kind::Tuple(l) => self.interner.global_list(l).is_empty(),
+            Kind::Adt(..) => true,
+            _ => false,
+        };
+        if !known {
+            return None;
         }
-    }
-    for (i, imp) in out.impls.iter().enumerate().skip(from) {
-        let head = out.interner.global_kind(imp.self_ty);
-        let primitive = matches!(
+        let of = ImplId(i as u32);
+        let declaration = imp.interface.as_ref().and_then(|(def, _)| match def {
+            Def::Item(id) if imp.interface_args.is_some() => self.traits.get(id),
+            _ => None,
+        });
+        let (methods, owner) =
+            declaration.map_or((&imp.methods, None), |tr| (&tr.methods, Some(of)));
+        let named = |&f: &FnId| (self.fns.name(f.0 as usize).to_owned(), (f, owner));
+        Some(GivenMethods {
+            of,
             head,
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Float(_) | Kind::Str | Kind::Never
-        ) || matches!(head,Kind::Tuple(l) if out.interner.global_list(l).is_empty());
-        if primitive || matches!(head, Kind::Adt(..)) {
-            let implementation = ImplId(i as u32);
-            let declaration = imp.interface.as_ref().and_then(|(def, _)| match def {
-                Def::Item(id) if imp.interface_args.is_some() => out.traits.get(id),
-                _ => None,
-            });
-            let (methods, owner) = declaration.map_or((&imp.methods, None), |tr| {
-                (&tr.methods, Some(implementation))
-            });
-            for &f in methods {
-                let name = out.fns.name(f.0 as usize).to_owned();
-                if let Kind::Adt(adt, _) = head {
-                    out.adt_methods
-                        .entry(adt)
-                        .or_default()
-                        .entry(name)
-                        .or_default()
-                        .push((implementation, (f, owner)));
-                } else {
-                    std::sync::Arc::make_mut(out.primitive_methods.entry(head).or_default())
-                        .entry(name)
-                        .or_default()
-                        .push((f, owner));
+            methods: methods.iter().map(named).collect(),
+        })
+    }
+
+    /// Have an implementation be found by its trait, its type and its
+    /// methods.
+    pub(crate) fn index_impl(&mut self, i: usize) {
+        let id = ImplId(i as u32);
+        let imp = &self.impls.unrecorded()[i];
+        let receiver = self.interner.global_kind(imp.self_ty);
+        if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
+            let all = self.impls_of_trait.entry(*trait_id).or_default();
+            all.insert(receiver, id);
+        }
+        if let Kind::Adt(adt, _) = receiver {
+            insert_impl(self.impls_of.entry(adt).or_default(), id);
+        }
+        for &f in imp.methods.iter().filter(|_| imp.derived) {
+            let name = self.fns.name(f.0 as usize).to_owned();
+            self.derived_methods.insert(name, f);
+        }
+        let Some(GivenMethods { of, head, methods }) = self.given_methods(i) else {
+            return;
+        };
+        for (name, method) in methods {
+            if let Kind::Adt(adt, _) = head {
+                let named = self.adt_methods.entry(adt).or_default();
+                let named = named.entry(name).or_default();
+                let at = named.partition_point(|(other, _)| other.0 <= of.0);
+                named.insert(at, (of, method));
+            } else {
+                let named = self.primitive_methods.entry(head).or_default();
+                let named = std::sync::Arc::make_mut(named).entry(name).or_default();
+                let before = |(_, owner): &SelectedMethod| owner.is_none_or(|o| o.0 <= of.0);
+                let at = match method.1 {
+                    Some(_) => named.partition_point(before),
+                    None => named.len(),
+                };
+                named.insert(at, method);
+            }
+        }
+    }
+
+    /// Undo [`Sigs::index_impl`], while the row and its trait are as they
+    /// were then. Not for a derived trait's implementation.
+    pub(crate) fn unindex_impl(&mut self, i: usize) {
+        let id = ImplId(i as u32);
+        let imp = &self.impls.unrecorded()[i];
+        let receiver = self.interner.global_kind(imp.self_ty);
+        if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
+            let all = self.impls_of_trait.entry(*trait_id).or_default();
+            all.remove(receiver, id);
+        }
+        if let Kind::Adt(adt, _) = receiver {
+            let all = self.impls_of.entry(adt).or_default();
+            all.retain(|other| *other != id);
+        }
+        let Some(GivenMethods { of, head, methods }) = self.given_methods(i) else {
+            return;
+        };
+        for (name, method) in methods {
+            if let Kind::Adt(adt, _) = head {
+                let named = self.adt_methods.entry(adt).or_default();
+                if let Some(all) = named.get_mut(&name) {
+                    all.retain(|(other, _)| *other != of);
+                    if all.is_empty() {
+                        named.remove(&name);
+                    }
+                }
+            } else {
+                let named = self.primitive_methods.entry(head).or_default();
+                let named = std::sync::Arc::make_mut(named);
+                if let Some(all) = named.get_mut(&name) {
+                    all.retain(|other| *other != method);
+                    if all.is_empty() {
+                        named.remove(&name);
+                    }
                 }
             }
         }
     }
+}
+
+/// Add the signatures of one declaration at the root of a file to `sigs`.
+/// `item` is what it declares, if that has a name of its own.
+pub(crate) fn collect_declaration(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
+    item: Option<ItemId>,
+    file: FileId,
+    decl: Node<'_>,
+) {
+    match (decl.kind(), item) {
+        (K::FnItem, _) => {
+            function(reader, sigs, aliases, file, decl, &[], None, None, None);
+        }
+        (K::ImplItem, _) => implementation(reader, sigs, aliases, file, decl),
+        (_, Some(id)) => {
+            data(reader, sigs, aliases, id);
+            interface_names(reader, sigs, id);
+            interface(reader, sigs, aliases, id);
+            value(reader, sigs, aliases, id);
+            proposition(reader, sigs, aliases, id);
+        }
+        _ => {}
+    }
+    class_arguments(sigs, reader, file, decl);
 }
 
 fn implementation(

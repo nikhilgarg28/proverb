@@ -1,90 +1,109 @@
 //! What a live session keeps of type checking goes on to the next revision
 //! before that one is checked: each declaration that is still there keeps
-//! its number and what was found of it, and only the functions that differ,
-//! or that read what differs, are left to check.
+//! its number and what was found of it, and only the declarations that
+//! differ, or that read what differs, are left to check.
 //!
-//! This follows edits of function bodies anywhere, and functions and
-//! imports of a file that came, went or were written differently. After any
-//! other edit, every declaration is collected again.
+//! This follows edits of function bodies anywhere, and declarations at the
+//! roots of files, and their members, that came, went or were written
+//! differently. What it does not follow, such as a foreign declaration, is
+//! left to a whole check, which collects every declaration again.
 
 use crate::identity::{Identities, Identity};
-use crate::items::{FunctionChanges, Sigs};
 use crate::keys::Key;
-use crate::replay::{Declarations, Export, ResidentBodies, Revisions};
+use crate::record::Dep;
+use crate::replay::{Declarations, Export, Place, ResidentBodies, Revisions};
+use crate::revise::{Changes, Declared};
 use crate::ty::FastMap;
-use crate::typed_out::Unsupported;
+use crate::typed_out::{Header, Unsupported};
 use crate::{FnId, Job, Snapshot};
 use proverb_layered::Pages;
-use proverb_resolve::{BodyRevision, Displacement, FileId, Resolved};
+use proverb_resolve::{BodyRevision, Displacement, FileId, ItemId, Resolved};
 use proverb_syntax::{Kind, hash::FastSet};
 use std::sync::Arc;
 
-/// The functions of a revision that its snapshot does not tell of yet.
+/// The declarations of a revision that its snapshot does not tell of yet.
 pub(crate) struct Unchecked {
-    /// those with other text, and new ones
-    pub written: Vec<usize>,
+    /// The functions with other text, and all new declarations.
+    pub written: Vec<Job>,
     /// Those that read something that is another now, if only its place.
     /// What the check of one read may still say the same.
     pub readers: Vec<Reader>,
     /// The functions that are gone, with the calls that they made.
     pub gone: Vec<Gone>,
-    /// What those functions were filed under.
+    /// What everything that is gone was filed under.
     pub gone_keys: Vec<Identity>,
 }
 
 type Gone = ((FileId, u32), Vec<(u32, FnId)>);
 
-/// A function that read a declaration, and whether only its export did.
+/// A declaration that read another one, and whether the check of a function
+/// body did, so that comparing what it read tells if that still holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Reader {
-    pub function: usize,
-    pub export: bool,
+    pub job: Job,
+    pub checked: bool,
 }
 
-/// The functions that read each client declaration.
+/// The declarations that read each client declaration, and each set of
+/// implementations.
 #[derive(Default)]
 pub(crate) struct Readers(FastMap<Key, Vec<Reader>>);
 
 impl Readers {
-    pub fn new(identities: &Identities, exports: &Pages<Option<Arc<Export>>>) -> Self {
+    fn new(
+        identities: &Identities,
+        exports: &Pages<Option<Arc<Export>>>,
+        snapshot: &Snapshot,
+    ) -> Self {
         let mut readers = Self::default();
         for (i, export) in exports.iter().enumerate() {
             if let Some(export) = export {
-                readers.add(identities, i, export);
+                readers.add(identities, Job::Function(i), export.read());
+            }
+        }
+        for (job, reads) in snapshot.jobs.iter().zip(snapshot.reads.iter()) {
+            if let Some(reads) = reads {
+                readers.add(identities, *job, header_reads(reads));
             }
         }
         readers
     }
 
-    /// What a function reads that an edit can change. The standard library
-    /// is fixed, and implementations and types are collected again.
-    fn reads<'a>(
-        identities: &'a Identities,
-        function: usize,
-        export: &'a Export,
-    ) -> impl Iterator<Item = (Key, Reader)> + 'a {
-        let edited = |key: &Key| match key {
-            Key::Whole => true,
-            Key::Fn(id) | Key::Item(id) | Key::Body(id) => !identities.in_library(id),
+    /// Whether an edit can change what a key names. The standard library is
+    /// fixed, but for the implementations of its traits.
+    fn edited(identities: &Identities, key: &Key) -> bool {
+        match key {
+            Key::Whole | Key::ImplsOf(_) | Key::ImplsOfTrait(_) => true,
+            Key::Fn(id) | Key::Item(id) | Key::Impl(id) | Key::Body(id) => {
+                !identities.in_library(id)
+            }
             Key::File(id) => !identities.library_file(id),
-            _ => false,
-        };
-        let (check, export) = (export.entry.keys.iter(), export.reads.iter());
-        (check.map(|key| (key, false)))
-            .chain(export.map(|key| (key, true)))
-            .filter(move |(key, _)| edited(key))
-            .map(move |(&key, export)| (key, Reader { function, export }))
-    }
-
-    pub fn add(&mut self, identities: &Identities, function: usize, export: &Export) {
-        for (key, reader) in Self::reads(identities, function, export) {
-            self.0.entry(key).or_default().push(reader);
+            // Where one of these differs, everything is checked again.
+            Key::Std | Key::Derived(_) | Key::Imports(_) => false,
         }
     }
 
-    pub fn remove(&mut self, identities: &Identities, function: usize, export: &Export) {
-        for (key, reader) in Self::reads(identities, function, export) {
-            if let Some(readers) = self.0.get_mut(&key)
+    pub fn add<'a>(
+        &mut self,
+        identities: &Identities,
+        job: Job,
+        reads: impl Iterator<Item = (&'a Key, bool)>,
+    ) {
+        for (key, checked) in reads.filter(|(key, _)| Self::edited(identities, key)) {
+            let readers = self.0.entry(*key).or_default();
+            readers.push(Reader { job, checked });
+        }
+    }
+
+    pub fn remove<'a>(
+        &mut self,
+        identities: &Identities,
+        job: Job,
+        reads: impl Iterator<Item = (&'a Key, bool)>,
+    ) {
+        for (key, checked) in reads.filter(|(key, _)| Self::edited(identities, key)) {
+            let reader = Reader { job, checked };
+            if let Some(readers) = self.0.get_mut(key)
                 && let Some(i) = readers.iter().position(|r| *r == reader)
             {
                 readers.swap_remove(i);
@@ -95,6 +114,11 @@ impl Readers {
     fn of(&self, key: Key) -> &[Reader] {
         self.0.get(&key).map_or(&[], |readers| readers)
     }
+}
+
+/// What a declaration other than a checked body read.
+pub(crate) fn header_reads(reads: &[Key]) -> impl Iterator<Item = (&Key, bool)> {
+    reads.iter().map(|key| (key, false))
 }
 
 impl ResidentBodies {
@@ -192,98 +216,122 @@ impl ResidentBodies {
         // own check read, is left to a whole check.
         let node = |(file, node): (FileId, u32)| world.file(file).parsed.tree.node(node);
         for &at in &edit.bodies {
-            let whole = node(at).declarations().next().is_some()
-                || revisions.body_declares(at)
-                || !base.positions.contains_key(&at);
-            if whole {
+            if node(at).declarations().next().is_some() || revisions.body_declares(at) {
                 return None;
             }
         }
-        let kind = |&(file, node): &(FileId, u32)| Some(revisions.units.root_at(file, node)?.1);
-        let mut imports = Vec::new();
+        let read = |at: &(FileId, u32)| base.read.contains(at);
+        let mut stood = edit.bodies.iter().chain(&edit.changed).chain(&edit.removed);
+        if stood.any(read) {
+            return None;
+        }
+
+        // The declarations at the roots of the files that hold these.
+        let mut written = FastSet::default();
         let mut gone = Vec::new();
-        for at in &edit.removed {
-            match kind(at)? {
-                Kind::FnItem => gone.push(*at),
-                Kind::UseItem => imports.push(at.0),
-                _ => return None,
+        let mut imports = Vec::new();
+        for &at in edit.changed.iter().chain(&edit.removed) {
+            let Place::Unit(unit) = revisions.place(at.0, at.1)? else {
+                return None;
+            };
+            let unit = unit as usize;
+            let root = (at.0, revisions.units.root[unit]);
+            let kind = revisions.units.kind(unit)?;
+            if kind == Kind::UseItem {
+                imports.push(at.0);
+            }
+            if at == root && edit.removed.contains(&at) {
+                let item = revisions.identities.item_at(at.0, at.1);
+                gone.push(Declared::new(root, kind, item));
+            } else {
+                written.insert(root);
             }
         }
-        let mut changed = Vec::new();
-        for at in &edit.changed {
-            match kind(at)? {
-                Kind::FnItem => changed.push(*at),
-                Kind::UseItem => imports.push(at.0),
-                _ => return None,
-            }
-        }
-        let mut added = Vec::new();
         for &at in &edit.added {
-            match node(at).kind() {
-                Kind::FnItem => added.push(at),
-                Kind::UseItem => imports.push(at.0),
-                _ => return None,
+            let mut root = node(at);
+            while let Some(parent) = root.parent().filter(|parent| parent.index() != 0) {
+                root = parent;
             }
+            if root.kind() == Kind::UseItem {
+                imports.push(at.0);
+            }
+            written.insert((at.0, root.index()));
         }
-        let has_body = |at: &(FileId, u32)| {
-            let block = node(*at).child(Kind::Block);
-            block.is_some_and(|block| !crate::check::elided(block))
+        let foreign = |d: &Declared| match d.item {
+            Some(id) => {
+                let data = sigs.adts.unrecorded().get(&id);
+                data.is_some_and(|a| a.foreign)
+                    || sigs.foreign_aliases.unrecorded().contains_key(&id)
+            }
+            None => false,
         };
-        if !changed.iter().chain(&added).all(has_body)
-            || (edit.bodies.iter().chain(&changed).chain(&gone)).any(|at| base.read.contains(at))
-        {
+        if !gone.iter().all(|d| followed(d.kind)) || gone.iter().any(foreign) {
             return None;
         }
 
         let mut identities = std::mem::take(&mut revisions.identities);
         let ids = Arc::make_mut(&mut identities);
-        let mut dropped = Vec::new();
+        let mut filed = FastMap::default();
+        let went: FastSet<_> = gone.iter().map(|d| (d.file, d.node)).collect();
         for change in ids.revise(world, &files) {
-            match change.before {
-                Some((identity, item)) if change.now.is_none() && gone.contains(&change.at) => {
-                    let function = *sigs.fn_of_item.get(&item?)?;
-                    dropped.push((change.at, identity, function, item?));
+            // What came or went did so with a declaration at hand.
+            let known = match (change.before, change.now) {
+                (Some((identity, _)), None) => {
+                    filed.insert(change.at, identity);
+                    match revisions.place(change.at.0, change.at.1)? {
+                        Place::Unit(unit) => {
+                            let root = (change.at.0, revisions.units.root[unit as usize]);
+                            went.contains(&root) || written.contains(&root)
+                        }
+                        _ => false,
+                    }
                 }
-                None if added.contains(&change.at) => {}
-                _ => return None,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if !known {
+                return None;
             }
         }
-        if dropped.len() != gone.len() {
-            return None;
-        }
-        let written: FastSet<_> = edit.changed.iter().copied().collect();
-        let dependents = revisions.revise(resolved, identities.clone(), &files, &written)?;
+        let before = revisions.units.len();
+        let units = revisions.revise(resolved, identities.clone(), &files, &written)?;
         if !(imports.iter()).all(|&file| {
             let module = world.file(file).module;
             revisions.same_module_traits(resolved, module)
         }) {
             return None;
         }
-        for &unit in &dependents {
+        let mut collect = Vec::new();
+        let mut known = Vec::new();
+        for unit in units {
             let root = (revisions.units.file[unit], revisions.units.root[unit]);
-            match revisions.units.kind(unit)? {
-                Kind::FnItem if has_body(&root) => {}
-                Kind::UseItem => {}
-                _ => return None,
+            let kind = revisions.units.kind(unit)?;
+            if kind == Kind::UseItem {
+                continue;
+            }
+            let decl = node(root);
+            if !followed(kind) || kind != Kind::FnItem && decl.child(Kind::Extern).is_some() {
+                return None;
+            }
+            let declared = Declared::new(root, kind, identities.item_at(root.0, root.1));
+            collect.push(declared);
+            if unit < before {
+                known.push(declared);
             }
         }
+        if collect.iter().any(foreign) {
+            return None;
+        }
 
-        let function = |sigs: &Sigs, at: (FileId, u32)| {
-            Some((*sigs.fn_of_item.get(&identities.item_at(at.0, at.1)?)?, at))
-        };
-        let changes = FunctionChanges {
+        let changes = Changes {
             movement: source.movement(),
             files: &files,
-            gone: (dropped.iter())
-                .map(|&(_, _, function, item)| (function, item))
-                .collect(),
-            changed: (changed.iter())
-                .map(|&at| function(sigs, at))
-                .collect::<Option<_>>()?,
-            added,
+            collect,
+            gone,
         };
-        let numbers = sigs.revise_functions(
+        let revised = sigs.revise(
             &changes,
+            &known,
             Arc::make_mut(&mut saved.positions),
             identities.clone(),
             resolved,
@@ -294,112 +342,207 @@ impl ResidentBodies {
 
         // Whose checks and exports the edit can reach.
         let index = self.readers.get_mut().expect("no check panicked");
-        let index = index.get_or_insert_with(|| Readers::new(&identities, &self.exports));
+        let index = index.get_or_insert_with(|| Readers::new(&identities, &self.exports, base));
         let mut keys = vec![Key::Whole];
         keys.extend(files.iter().map(|&file| Key::File(identities.file(file))));
-        let units = dependents
-            .iter()
-            .filter_map(|&unit| revisions.units.identity[unit]);
-        for id in units.chain(dropped.iter().map(|(_, id, _, _)| *id)) {
-            keys.extend([Key::Fn(id), Key::Item(id)]);
+        let mut declared = |id: Identity| keys.extend([Key::Fn(id), Key::Item(id), Key::Impl(id)]);
+        for d in &changes.collect {
+            declared(identities.of(d.file, d.node)?);
         }
+        for id in &revised.collected {
+            let f = sigs.fns.original(id.0 as usize)?;
+            declared(identities.of(f.file, f.node)?);
+        }
+        filed.values().for_each(|id| declared(*id));
+        for set in &revised.sets {
+            let key = |id| identities.item(world, id);
+            // One of a type or a trait that is gone has no reader left.
+            match *set {
+                Dep::ImplsOf(id) if world.items.get(id.0 as usize).is_some() => {
+                    keys.push(Key::ImplsOf(key(id)?));
+                }
+                Dep::ImplsOfTrait(id) if world.items.get(id.0 as usize).is_some() => {
+                    keys.push(Key::ImplsOfTrait(key(id)?));
+                }
+                _ => {}
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
         let readers: FastSet<Reader> = (keys.iter())
             .flat_map(|key| index.of(*key).iter().copied())
             .collect();
 
-        // The tables by number, with nothing yet of the new functions.
-        let gone_keys = dropped.iter().map(|(_, id, _, _)| *id).collect();
-        let mut gone_calls = Vec::new();
-        for (at, _, function, _) in dropped {
-            let i = function.0 as usize;
+        // The tables by number, with nothing yet of the new declarations.
+        let mut unchecked = Unchecked {
+            written: Vec::new(),
+            readers: Vec::new(),
+            gone: Vec::new(),
+            gone_keys: Vec::new(),
+        };
+        for &(at, id) in &revised.gone {
+            let i = id.0 as usize;
             if let Some(export) = self.exports[i].take() {
-                index.remove(&identities, i, &export);
+                index.remove(&identities, Job::Function(i), export.read());
                 self.bytes -= export.entry.wire.bytes.len();
             }
             self.entries[i] = None;
-            base.remove(at, i, sigs)?;
-            gone_calls.push((at, std::mem::take(&mut base.calls[i])));
+            base.remove(at, index, &identities)?;
+            unchecked
+                .gone
+                .push((at, std::mem::take(&mut base.calls[i])));
+            unchecked.gone_keys.push(*filed.get(&at)?);
         }
-        for (&id, &at) in numbers.iter().zip(&changes.added) {
+        for d in changes.gone.iter().filter(|d| d.kind != Kind::FnItem) {
+            let at = (d.file, d.node);
+            if base.positions.contains_key(&at) {
+                base.remove(at, index, &identities)?;
+                unchecked.gone_keys.push(*filed.get(&at)?);
+            }
+        }
+        for &(at, id) in &revised.added {
             assert_eq!(self.entries.len(), id.0 as usize);
             self.entries.push(None);
             self.exports.push(None);
-            base.add(at, id);
+            base.calls.push(Vec::new());
+            base.revisions.push(None);
+            base.incremental.body_keys.push(None);
+            base.incremental.contents.push(None);
+            let job = Job::Function(id.0 as usize);
+            base.add(at, job);
+            unchecked.written.push(job);
+        }
+        for d in &changes.collect {
+            let at = (d.file, d.node);
+            let header = match (d.kind, d.item) {
+                (Kind::ImplItem, _) => (revised.added_impls.iter())
+                    .find(|(added, _)| *added == at)
+                    .map(|(_, id)| Header::Impl(id.0 as usize)),
+                (_, Some(id)) => Header::item(resolved, sigs, id),
+                _ => None,
+            };
+            if let Some(header) = header
+                && !base.positions.contains_key(&at)
+            {
+                base.add(at, Job::Header(header));
+                unchecked.written.push(Job::Header(header));
+            }
         }
         let locations = &mut base.incremental.locations;
         match Arc::get_mut(locations) {
-            Some(places) => places.revise(
-                &gone,
-                numbers.iter().copied().zip(changes.added.iter().copied()),
-            ),
+            Some(places) => places.revise(&revised),
             None => *locations = Default::default(),
         }
 
-        let bodies = edit.bodies.iter().map(|at| base.function(at));
-        let mut written = bodies.collect::<Option<Vec<_>>>()?;
-        written.extend(changes.changed.iter().map(|(id, _)| id.0 as usize));
-        written.extend(numbers.iter().map(|id| id.0 as usize));
-        let known: FastSet<usize> = written.iter().copied().collect();
-        let mut readers: Vec<_> = (readers.into_iter())
-            .filter(|reader| {
-                !known.contains(&reader.function) && self.exports[reader.function].is_some()
-            })
+        for at in edit.bodies.iter().chain(&edit.changed) {
+            if node(*at).kind() == Kind::FnItem {
+                unchecked.written.push(base.jobs[*base.positions.get(at)?]);
+            }
+        }
+        // What a declaration without a body says is its own header.
+        for id in &revised.collected {
+            let i = id.0 as usize;
+            if self.exports[i].is_none() {
+                unchecked.written.push(Job::Function(i));
+            }
+        }
+        for d in changes.collect.iter().filter(|d| d.kind != Kind::FnItem) {
+            if let Some(&index) = base.positions.get(&(d.file, d.node)) {
+                unchecked.written.push(base.jobs[index]);
+            }
+        }
+        unchecked.written.sort_unstable();
+        unchecked.written.dedup();
+        let known: FastSet<Job> = unchecked.written.iter().copied().collect();
+        let lives = |reader: &Reader| match reader.job {
+            Job::Function(i) => sigs.fns.lives(i),
+            Job::Header(_) | Job::Associated(..) | Job::Struct(_) => true,
+        };
+        let readers = readers.into_iter();
+        unchecked.readers = readers
+            .filter(|reader| !known.contains(&reader.job) && lives(reader))
             .collect();
-        readers.sort_unstable_by_key(|reader| (reader.function, !reader.export));
-        readers.dedup_by_key(|reader| reader.function);
-        self.unchecked = Some(Unchecked {
-            written,
-            readers,
-            gone: gone_calls,
-            gone_keys,
-        });
+        let readers = &mut unchecked.readers;
+        readers.sort_unstable_by_key(|reader| (reader.job, reader.checked));
+        readers.dedup_by_key(|reader| reader.job);
+        self.unchecked = Some(unchecked);
         base.incremental.revisions = saved.revisions.clone();
         Some(())
     }
 }
 
-impl Snapshot {
-    /// The number of a function that can be checked on its own.
-    fn function(&self, at: &(FileId, u32)) -> Option<usize> {
-        match self.jobs[*self.positions.get(at)?] {
-            Job::Function(i) => Some(i),
-            _ => None,
+/// The declarations at the root of a file whose edits a session follows.
+fn followed(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::FnItem
+            | Kind::UseItem
+            | Kind::StructItem
+            | Kind::EnumItem
+            | Kind::UnionItem
+            | Kind::TraitItem
+            | Kind::ImplItem
+            | Kind::TypeItem
+            | Kind::ConstItem
+            | Kind::StaticItem
+            | Kind::PropItem
+            | Kind::PermItem
+    )
+}
+
+impl Declared {
+    fn new((file, node): (FileId, u32), kind: Kind, item: Option<ItemId>) -> Self {
+        Self {
+            file,
+            node,
+            kind,
+            item,
         }
     }
+}
 
-    /// Take away the export of a function that is gone. The last one has
+impl Snapshot {
+    /// Take away the export of a declaration that is gone. The last one has
     /// its place then.
-    fn remove(&mut self, at: (FileId, u32), function: usize, sigs: &Sigs) -> Option<()> {
+    fn remove(
+        &mut self,
+        at: (FileId, u32),
+        readers: &mut Readers,
+        identities: &Identities,
+    ) -> Option<()> {
         let positions = Arc::make_mut(&mut self.positions);
         let index = positions.remove(&at)?;
-        let jobs = Arc::make_mut(&mut self.jobs);
-        jobs.swap_remove(index);
+        let job = Arc::make_mut(&mut self.jobs).swap_remove(index);
+        let sites = Arc::make_mut(&mut self.sites);
+        sites.swap_remove(index);
         let _ = self.trees.swap_remove(index);
+        if let Some(reads) = self.reads.swap_remove(index) {
+            readers.remove(identities, job, header_reads(&reads));
+        }
         self.reports.jobs.remove(&index);
-        if let Some(Job::Function(moved)) = jobs.get(index) {
-            let f = sigs.fns.original(*moved)?;
-            positions.insert((f.file, f.node), index);
-            if let Some(found) = self.reports.jobs.remove(&jobs.len()) {
+        if let Some(moved) = sites.get(index) {
+            positions.insert(*moved, index);
+            if let Some(found) = self.reports.jobs.remove(&sites.len()) {
                 self.reports.jobs.insert(index, found);
             }
         }
-        self.revisions[function] = None;
-        self.incremental.body_keys[function] = None;
-        self.incremental.contents[function] = None;
-        self.functions -= 1;
+        if let Job::Function(i) = job {
+            self.revisions[i] = None;
+            self.incremental.body_keys[i] = None;
+            self.incremental.contents[i] = None;
+            self.functions -= 1;
+        }
         Some(())
     }
 
-    fn add(&mut self, at: (FileId, u32), id: FnId) {
+    fn add(&mut self, at: (FileId, u32), job: Job) {
         let index = self.jobs.len();
         Arc::make_mut(&mut self.positions).insert(at, index);
-        Arc::make_mut(&mut self.jobs).push(Job::Function(id.0 as usize));
-        let unchecked = Unsupported::new(at.1, "a function that was not checked yet");
+        Arc::make_mut(&mut self.jobs).push(job);
+        Arc::make_mut(&mut self.sites).push(at);
+        let unchecked = Unsupported::new(at.1, "a declaration that was not checked yet");
         self.trees.push((at.0.0, Err(unchecked)));
-        self.calls.push(Vec::new());
-        self.revisions.push(None);
-        self.incremental.body_keys.push(None);
-        self.incremental.contents.push(None);
-        self.functions += 1;
+        self.reads.push(None);
+        self.functions += usize::from(matches!(job, Job::Function(_)));
     }
 }

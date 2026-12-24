@@ -7115,7 +7115,8 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 }
 
 pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
-pub type SharedExport = (u32, Result<std::sync::Arc<t::TypedDecl>, Unsupported>);
+pub type SharedTree = Result<std::sync::Arc<t::TypedDecl>, Unsupported>;
+pub type SharedExport = (u32, SharedTree);
 
 /// Transfer the worker output without deep-copying a retained tree.
 pub fn into_shared(resolved: &Resolved, mut checked: crate::Checked) -> Vec<SharedExport> {

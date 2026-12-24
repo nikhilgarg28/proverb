@@ -73,17 +73,19 @@ pub(crate) struct LocationIndex {
 }
 
 impl LocationIndex {
-    /// Take functions away and add others.
-    pub(crate) fn revise(
-        &mut self,
-        gone: &[(FileId, u32)],
-        added: impl Iterator<Item = (FnId, (FileId, u32))>,
-    ) {
+    /// Take functions and implementations away, and add others.
+    pub(crate) fn revise(&mut self, revised: &crate::revise::Revised) {
         if let Some(functions) = self.functions.get_mut() {
-            for at in gone {
+            for (at, _) in &revised.gone {
                 functions.remove(at);
             }
-            functions.extend(added.map(|(id, at)| (at, Some(id))));
+            functions.extend(revised.added.iter().map(|&(at, id)| (at, Some(id))));
+        }
+        if let Some(impls) = self.implementations_at.get_mut() {
+            for (at, _) in &revised.gone_impls {
+                impls.remove(at);
+            }
+            impls.extend(revised.added_impls.iter().map(|&(at, id)| (at, Some(id))));
         }
     }
 }
@@ -203,8 +205,9 @@ impl<'a> Current<'a> {
         self.locations
             .implementations_at
             .get_or_init(|| {
-                let places = self.sigs.impls.unrecorded().iter();
-                locations((0..).map(ImplId).zip(places.map(|d| (d.file, d.node))))
+                let impls = (0..).map(ImplId).zip(self.sigs.impls.unrecorded());
+                let impls = impls.filter(|(_, d)| !d.gone());
+                locations(impls.map(|(id, d)| (id, (d.file, d.node))))
             })
             .get(&at)
             .copied()

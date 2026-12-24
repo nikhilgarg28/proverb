@@ -144,20 +144,31 @@ impl Exported {
         self,
         cache: Option<&mut ElaborationCache>,
     ) -> (proverb_types::Checked, Option<Replay<'_>>) {
-        (
-            self.checked,
-            cache.map(|cache| Replay {
+        let checked = self.checked;
+        let replay = cache.map(|cache| {
+            let headers = match &self.staged {
+                Some(_) => None,
+                None => cache
+                    .previous
+                    .as_ref()
+                    .and_then(|old| old.headers(&checked)),
+            };
+            Replay {
                 cache,
                 staged: self.staged,
+                headers,
                 client: None,
-            }),
-        )
+            }
+        });
+        (checked, replay)
     }
 }
 
 pub(crate) struct Replay<'a> {
     cache: &'a mut ElaborationCache,
     staged: Option<Staged>,
+    /// the header of each declaration, where no worker staged it
+    headers: Option<Headers>,
     client: Option<(Box<Env>, Arc<Env>)>,
 }
 
@@ -166,6 +177,7 @@ impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
         Self {
             cache,
             staged: None,
+            headers: None,
             client: None,
         }
     }
@@ -327,11 +339,22 @@ fn same_runtime_header(
     )
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Header {
     end: Option<SignatureEnd>,
     inputs: Option<BodyInputs>,
 }
+
+impl Header {
+    fn of(change: &proverb_types::Replacement) -> Self {
+        Self {
+            end: change.end,
+            inputs: change.inputs.clone(),
+        }
+    }
+}
+
+type Headers = FxMap<[u8; 32], Header>;
 
 struct Staged {
     snapshot: Option<Arc<()>>,
@@ -351,7 +374,9 @@ impl Staged {
 struct Snapshot {
     assembly: Option<Assembly>,
     /// whether the header of each entry is known
-    headers: bool,
+    headed: bool,
+    /// the export that this is of, once its program is assembled
+    version: Option<proverb_types::ExportVersion>,
     tag: Arc<()>,
     lineage: Vec<Layer>,
     // The immutable layer containing every term referenced by this env.
@@ -421,6 +446,17 @@ impl ElaborationCache {
 }
 
 impl Snapshot {
+    /// The headers of an export that edits the one that this is of.
+    fn headers(&self, checked: &proverb_types::Checked) -> Option<Headers> {
+        let edits = checked.edits_since(self.version.as_ref()?)?;
+        let kept = self.items.iter();
+        let mut headers: Headers = kept
+            .map(|(&key, entry)| (key, entry.header.clone()))
+            .collect();
+        headers.extend(edits.changed.iter().map(|c| (c.key, Header::of(c))));
+        Some(headers)
+    }
+
     fn same_store(&self, st: &Store) -> bool {
         // Numeric term IDs may repeat in a sibling layer.
         st.lineage()
@@ -484,9 +520,14 @@ pub(super) fn deliver(
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
-    let (mut cache, staged, client) = match replay {
-        Some(replay) => (Some(replay.cache), replay.staged, replay.client),
-        None => (None, None, None),
+    let (mut cache, staged, mut known, client) = match replay {
+        Some(replay) => (
+            Some(replay.cache),
+            replay.staged,
+            replay.headers,
+            replay.client,
+        ),
+        None => (None, None, None, None),
     };
     let mut previous = cache
         .as_deref_mut()
@@ -567,10 +608,11 @@ pub(super) fn deliver(
         next.reserve(decls.len());
     }
     let mut headers = slots.as_mut().map(|s| std::mem::take(&mut s.signatures));
-    let known = headers.is_some();
-    let mut header = |i: usize| match &mut headers {
-        Some(headers) => std::mem::take(&mut headers[i]),
-        None => Header::default(),
+    let headed = headers.is_some() || known.is_some();
+    let mut header = |i: usize| match (&mut headers, &mut known) {
+        (Some(headers), _) => std::mem::take(&mut headers[i]),
+        (None, Some(headers)) => headers.remove(&key(i)).unwrap_or_default(),
+        (None, None) => Header::default(),
     };
     let mut cursor = 0;
     let tracking = cache.is_some();
@@ -675,7 +717,8 @@ pub(super) fn deliver(
         cache.sparse = false;
         cache.previous = Some(Snapshot {
             assembly: None,
-            headers: known,
+            headed,
+            version: None,
             tag: Arc::new(()),
             lineage: st.lineage(),
             terms,

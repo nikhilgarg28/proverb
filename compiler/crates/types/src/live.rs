@@ -1,5 +1,6 @@
 //! What a live session keeps of the last revision of a target that checked,
 //! so that an edit inside functions checks only those functions again.
+use crate::keys::Key;
 use crate::ty::FastMap;
 use crate::{
     ExportRevision, FileTypes, FnId, Incremental, Job, items::Sigs, replay, typed_out::SharedExport,
@@ -20,8 +21,12 @@ pub(crate) struct Snapshot {
     pub revision: ExportRevision,
     pub files: Arc<Vec<FileTypes>>,
     pub jobs: Arc<Vec<Job>>,
-    /// The job of each function that can be checked again on its own.
+    /// The declaration that each job is about.
+    pub sites: Arc<Vec<(FileId, u32)>>,
+    /// The job of each declaration.
     pub positions: Arc<FastMap<(FileId, u32), usize>>,
+    /// What each job read, but for a function whose resident export tells.
+    pub reads: Pages<Option<Arc<[Key]>>>,
     /// The functions whose bodies another job read.
     pub read: Arc<FastSet<(FileId, u32)>>,
     pub reports: Reports,

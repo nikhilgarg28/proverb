@@ -150,7 +150,6 @@ impl Places {
 /// Unfilled assembly only. Admission is allowed to modify its own copy.
 /// The typed parent and the store lineage are independent requirements.
 pub(super) struct Assembly {
-    version: proverb_types::ExportVersion,
     library: c::Program,
     program: c::Program,
     origins: LayeredVec<FnOrigins>,
@@ -180,7 +179,7 @@ struct Edit<'a> {
 
 /// What the environment said of functions before an edit, and the names of
 /// those it says something else of now.
-struct Headers {
+struct Declared {
     before: Vec<(String, Called)>,
     now: Vec<String>,
 }
@@ -320,10 +319,13 @@ impl ElaborationCache {
         let Some(old) = &mut self.previous else {
             return;
         };
-        // Without a header per export, no edit can tell what it leaves
-        // alone. A name given twice is an error for a later stage to report.
-        if !old.headers
-            || !self.functions.cover(&program.fns, library.fns.len())
+        // Without a header per export, no edit can tell what it leaves alone.
+        if !old.headed {
+            return;
+        }
+        old.version = Some(version);
+        // A name given twice is an error for a later stage to report.
+        if !self.functions.cover(&program.fns, library.fns.len())
             || !self.bodies.cover(&program.bodies, library.bodies.len())
             || !self.statics.cover(&program.statics, library.statics.len())
             || !self.origins.cover(origins, 0)
@@ -352,7 +354,6 @@ impl ElaborationCache {
         program.share_clients();
         origins.share_clients();
         old.assembly = Some(Assembly {
-            version,
             library: library.clone(),
             program: program.clone(),
             origins: origins.clone(),
@@ -376,7 +377,7 @@ impl ElaborationCache {
     ) -> Option<R<(c::Program, LayeredVec<FnOrigins>)>> {
         let old = self.previous.as_mut()?;
         let assembly = old.assembly.as_ref()?;
-        let edits = checked.edits_since(&assembly.version)?;
+        let edits = checked.edits_since(old.version.as_ref()?)?;
         if !old.same_store(st) || old.base.as_deref() != Some(base) || &assembly.library != library
         {
             return None;
@@ -472,7 +473,7 @@ impl ElaborationCache {
             self.functions.revise(&mut program.fns, &old, sigs);
             self.bodies.revise(&mut program.bodies, &old, bodies);
         }
-        assembly.version = checked.export_version();
+        old.version = Some(checked.export_version());
         // Core fills its own copy. Point updates detach only the relevant pages.
         let output = (program.clone(), assembly.origins.clone());
         if !complete {
@@ -488,10 +489,7 @@ impl ElaborationCache {
             let entry = Entry {
                 // Functions stand after everything else, in any order.
                 position: usize::MAX,
-                header: Header {
-                    end: Some(change.end),
-                    inputs: Some(change.inputs.clone()),
-                },
+                header: Header::of(change),
                 input: change.tree.clone(),
                 output: new.item,
                 dependencies: new.dependencies,
@@ -540,7 +538,7 @@ impl Snapshot {
         let mut changed = Vec::with_capacity(edits.changed.len());
         for change in edits.changed {
             let before = self.items.get(&change.key);
-            let end = Some(change.end);
+            let end = change.end;
             let same = before.is_some_and(|entry| {
                 entry.header.end == end && same_runtime_header(&entry.input, &change.tree, end)
             });
@@ -567,7 +565,7 @@ impl Snapshot {
 
     /// Have the environment say what each function declares now. All of them
     /// come before any body, which can call any of them.
-    fn declare(&mut self, st: &mut Store, edits: &Edits) -> Headers {
+    fn declare(&mut self, st: &mut Store, edits: &Edits) -> Declared {
         let declared = || edits.changed.iter().filter(|edit| edit.declared);
         let env = Arc::make_mut(&mut self.env);
         let before = (edits.gone.iter())
@@ -594,11 +592,11 @@ impl Snapshot {
             *st = Store::over_sealed(sealed.clone());
             self.terms = Some(sealed);
         }
-        Headers { before, now }
+        Declared { before, now }
     }
 
     /// Undo [`Snapshot::declare`].
-    fn withdraw(&mut self, headers: Headers) {
+    fn withdraw(&mut self, headers: Declared) {
         if headers.before.is_empty() && headers.now.is_empty() {
             return;
         }

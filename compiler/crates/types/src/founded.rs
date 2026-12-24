@@ -7,6 +7,7 @@
 
 use crate::codes;
 use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
+use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K, Span};
@@ -439,7 +440,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
+    for i in sigs.pending_impls() {
+        let imp = &sigs.impls[i];
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -572,8 +574,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    // a cycle through a done file's trait is only of done files' traits
-    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
+    out.extend(cycles);
     Founded {
         diags: out,
         rejected,
@@ -716,10 +717,10 @@ fn definition(
 }
 
 /// `core.check.trait.acyclic`: the traits a trait requires, through its
-/// supertraits and `where` clause, never lead back to it.
+/// supertraits and `where` clause, never lead back to it. The traits on a
+/// cycle name each other, so all of them are still to go through if one is.
 fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HashSet<ItemId>) {
-    let mut ids: Vec<ItemId> = sigs.traits.keys().copied().collect();
-    ids.sort_by_key(|id| id.0);
+    let ids = sigs.pending_traits();
     let index: std::collections::HashMap<ItemId, usize> =
         ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let edges: Vec<Vec<usize>> = ids
@@ -833,10 +834,9 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for (i, imp) in sigs.impls.iter().enumerate() {
-        if sigs.done(imp.file) {
-            continue;
-        }
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
             continue;
         };

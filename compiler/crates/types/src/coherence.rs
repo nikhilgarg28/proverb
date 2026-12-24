@@ -4,6 +4,7 @@
 use crate::{
     codes,
     items::{GenericKind, ImplSig, Reader, Sigs},
+    revise::Row,
     ty::{FastMap, Kind, Store, Ty},
 };
 use proverb_resolve::{Def, FileId, ItemId};
@@ -189,9 +190,9 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
         && let [of] = sigs.interner.global_list(list)
         && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
         && world.module(world.item(id).module).package == owning_crate
-        && !sigs.impls.iter().any(|other| {
-            matches!(other.interface, Some((Def::Item(t), _)) if t == model)
-                && matches!(sigs.interner.global_kind(other.self_ty), Kind::Adt(other_id, _) if other_id == id)
+        && !sigs.impls_of_trait.get(&model).into_iter().flat_map(|all| all.iter()).any(|other| {
+            let receiver = sigs.impls[other.0 as usize].self_ty;
+            matches!(sigs.interner.global_kind(receiver), Kind::Adt(other_id, _) if other_id == id)
         })
     {
         return None;
@@ -241,11 +242,27 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
 /// library, replay its earlier heads in declaration order on the first
 /// client implementation of that trait. The prefix already owns its
 /// diagnostics. Full collection and spec folding with a detached table
-/// have no frozen layer and visit every row as before.
-fn inputs(sigs: &Sigs) -> impl Iterator<Item = (usize, &ImplSig)> {
+/// have no frozen layer and visit every row as before. A live session
+/// visits those that could overlap one that it still has to go through.
+fn inputs(sigs: &Sigs) -> Box<dyn Iterator<Item = (usize, &ImplSig)> + '_> {
+    let impls = sigs.impls.unrecorded();
+    if let Some(pending) = &sigs.pending {
+        let mut rows = pending.impls.clone();
+        for imp in pending.impls.iter().map(|&i| &impls[i]) {
+            if let Some((Def::Item(id), _)) = &imp.interface
+                && let Some(all) = sigs.impls_of_trait.get(id)
+            {
+                let near = all.for_receiver(sigs.interner.global_kind(imp.self_ty));
+                rows.extend(near.map(|id| id.0 as usize));
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        return Box::new(rows.into_iter().map(|i| (i, &impls[i])));
+    }
     let (library, clients) = sigs.impls.unrecorded().layers();
     let mut seeded = FastMap::default();
-    clients.enumerate().flat_map(move |(i, imp)| {
+    Box::new(clients.enumerate().flat_map(move |(i, imp)| {
         let earlier = match &imp.interface {
             Some((Def::Item(id), _)) if !library.is_empty() && seeded.insert(*id, ()).is_none() => {
                 &sigs.impls_of_trait[id][..]
@@ -258,7 +275,7 @@ fn inputs(sigs: &Sigs) -> impl Iterator<Item = (usize, &ImplSig)> {
             .take_while(|&index| index < library.len())
             .map(|index| (index, &library[index]))
             .chain(std::iter::once((library.len() + i, imp)))
-    })
+    }))
 }
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
@@ -273,6 +290,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     }
     let mut groups: FastMap<ItemId, Group> = FastMap::default();
     for (index, imp) in inputs(sigs) {
+        let _row = sigs.report_reads.note(Row::Impl(index));
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };

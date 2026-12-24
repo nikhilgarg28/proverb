@@ -193,6 +193,30 @@ pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
     (result, deps)
 }
 
+/// Records what is read until it is dropped, and then tells `found` of it,
+/// as [`scoped`] does for a function.
+pub(crate) struct Recording<F: FnMut(&[Dep])> {
+    outer: Option<Scope>,
+    found: F,
+}
+
+impl<F: FnMut(&[Dep])> Recording<F> {
+    pub fn new(found: F) -> Self {
+        let outer = SCOPE.with(|scope| scope.borrow_mut().replace(Scope::new()));
+        Self { outer, found }
+    }
+}
+
+impl<F: FnMut(&[Dep])> Drop for Recording<F> {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        let inner = SCOPE.with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer));
+        let deps = inner.map(|scope| scope.deps).unwrap_or_default();
+        deps.iter().for_each(|&dep| record(dep));
+        (self.found)(&deps);
+    }
+}
+
 /// Whether a set the checker derives from the whole program holds `id`,
 /// recorded as a read of the whole set (`Dep::Derived`): 0 is the traits
 /// that require themselves, 1 the traits with invalid associated types.
