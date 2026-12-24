@@ -462,11 +462,12 @@ know the address.
 
 `fn.contract.determined`: "and not from an expected type" gains: "The exception is
 a type parameter that occurs in the type of the function's result, and in no
-entry of `needs` or `gives` but proofs, `@(P)`. Where the call fixes it in neither
-way and it has no default, its type is found as for a function without a
-contract, from the type the result must have or from how the result is used.
-Such an entry only states what must be proved or what is known. Which permission
-a call uses never depends on the call's context."
+entry of `needs` or `gives` but proofs, `@(P)`, nor in another parameter's
+default. Where the call fixes it in neither way and it has no default, its type
+is found as for a function without a contract, from the type the result must
+have or from how the result is used. Such an entry only states what must be
+proved or what is known. Which permission a call uses never depends on the
+call's context."
 
 `fn.contract.determined.gives`: "that occurrence cannot fix it from an expected
 type" gains "unless it is a type parameter that the entries mention only in
