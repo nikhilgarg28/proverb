@@ -1343,13 +1343,15 @@ impl<'a> Emit<'a> {
 
     /// The model of a runtime type, where this stage computes it: `Nat`
     /// for an unsigned integer and `char`, `Int` for a signed integer,
-    /// `bool` for `bool`. `None` for a logical type.
+    /// `bool` and a raw pointer as they are. `None` for a logical type.
     fn model_ty(&mut self, at: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
         let m = match self.view.kind(ty) {
             Kind::Int(i) if i.signed() => t::Ty::IntLogic,
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
             Kind::Bool => t::Ty::Bool,
+            // a raw pointer is read as itself: its address and its location
+            Kind::Std(crate::ty::Std::Ptr, _) => return Ok(Some(self.ty(at, ty)?)),
             k if k.logical() => return Ok(None),
             Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {
                 return Ok(None);

@@ -1,0 +1,150 @@
+//~ exit 42
+// An arena whose first page is lent by a `using` block, as a stack block
+// lends one: the block takes the page's `Fresh` in, and has it again when
+// it ends (`ops.using.deed`, RFC 0109).
+use foundation::corp::{AllocId, Fresh};
+use foundation::logical;
+use foundation::logical::Nat;
+use foundation::mem::{Loc, is_pow2};
+
+use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::lifetime::ScopeMut;
+use std::logical::ModelOf;
+use std::mem::StaticBlock;
+use std::ops::{abort, assert};
+use std::perm::{Abort, Globals, Heap};
+use std::vec::Vec;
+
+static mut PAGE: StaticBlock<1048576, 4096> = StaticBlock::uninit();
+
+#[derive(!Discard)]
+struct Page<b: Loc, f: AllocId> {
+    p: Ptr<u8>,
+    at: @(p.loc() === b),
+    block: Option<Fresh<b, 1048576, 4096, f>>,
+}
+
+impl<b: Loc, f: AllocId> ScopeMut for Page<b, f> {
+    type Key = Nat;
+
+    type Inside<k: Nat> = Ptr<u8>;
+
+    type Held<k: Nat> = Fresh<b, 1048576, 4096, f>;
+
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<Ptr<u8>>) -> Prop {
+        x.loc() === b
+    }
+
+    fn enter(&mut self) -> (k: Nat, x: Ptr<u8>)
+        gives(Fresh<b, 1048576, 4096, f>, @(x.loc() === b))
+    {
+        let p = self.p;
+        let at: @(p.loc() === b) = self.at;
+        let held = self.block;
+        self.block = None;
+        let Some(g) = held else {
+            loop {}
+        };
+        (0, p) # (g, at)
+    }
+
+    fn exit<k: Nat>(&mut self) needs(g: Fresh<b, 1048576, 4096, f>) {
+        let old = self.block;
+        self.block = Some(g);
+        match old {
+            Some(_o) => loop {},
+            None => {},
+        }
+    }
+}
+
+// Lists of growing length, written into and read back.
+fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+    let mut list: Vec<u32, A> = Vec::new();
+    let mut i: u32 = 0;
+    while i < count {
+        assert(list.try_push(i).is_ok());
+        i = i + 1;
+    }
+    let mut sum: u32 = 0;
+    while let Some(x) = list.pop() {
+        sum = sum.wrapping_add(x);
+    }
+    list.clear();
+    list.deinit();
+    sum
+}
+
+fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
+    needs(&Heap, &Abort, @(is_pow2(4096)))
+{
+    using <k0> page as p {
+        let raw =
+            Raw<b, 1048576>::adopt<
+                4096,
+                {
+                    f
+                },
+            >(p);
+        let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
+        let align: Nat = Bytes::block_align(snap!(raw.bytes));
+        let from: @(issuer === Issuer::Direct(f)) = _;
+        let of: @(align === 4096) = _;
+        let (k, arena) = Arena::new(raw, 1048576, 4096);
+        let source: @(k.source === Issuer::Direct(f)) = logical::trans(_, from);
+        let whole: @(k.align === 4096) = logical::trans(_, of);
+        let mut arena = arena;
+        let small = fill<Arena<k, b, 1048576>>(1000);
+        let large = fill<Arena<k, b, 1048576>>(140000);
+        if !arena.is_unused() {
+            abort()
+        }
+        let raw = arena.finish();
+        let issued: @(raw.ticket.issuer() === Issuer::Direct(f)) = logical::trans(_, source);
+        let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
+        let (_q, back) =
+            raw
+                .release<
+                    4096,
+                    {
+                        f
+                    },
+                >();
+        small == 499500 && large == 1209995408
+    }
+}
+
+impl<b: Loc, f: AllocId> Page<b, f> {
+    fn new(p: Ptr<u8>, block: Fresh<b, 1048576, 4096, f>) -> Self needs(at: @(p.loc() === b)) {
+        Page { p, at, block: Some(block) }
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort, Globals) {
+    match PAGE.acquire() {
+        None => 0,
+        Some((a, p, block, at)) => {
+            let mut page =
+                Page<
+                    a,
+                    {
+                        PAGE.id()
+                    },
+                >::new(p, block);
+            let ok = on_page(&mut page) && on_page(&mut page);
+            let Page { p: q, at: _at, block } = page;
+            match block {
+                Some(f) => {
+                    PAGE.release(q, f);
+                }
+                None => {},
+            }
+            if ok {
+                42
+            } else {
+                1
+            }
+        },
+    }
+}

@@ -356,8 +356,8 @@ fn declared_model(
 
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
-/// `char`, `Int` for a signed integer, the type itself for `bool` and a
-/// logical type, part by part for a tuple, and std's `List` of the
+/// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
+/// pointer and a logical type, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -396,6 +396,8 @@ fn structural_model(
         }
         Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.logical) => Some(t),
         k if k.logical() => Some(t),
+        // a raw pointer is read as itself: its address and its location
+        Kind::Std(Std::Ptr, _) => Some(t),
         _ => None,
     }
 }
