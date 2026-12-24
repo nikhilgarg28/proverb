@@ -1,0 +1,11 @@
+//~ question: Do two type parameters have one size when nothing says so?
+//~ spec: mach.value
+//~ rfc: 0112
+
+use foundation::mem::layout_size;
+
+logic fn same<T, U>() -> @(layout_size<T>() === layout_size<U>()) {
+    _ //~ error[P0312]: cannot prove
+}
+
+fn main() {}

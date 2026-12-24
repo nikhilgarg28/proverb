@@ -1,0 +1,40 @@
+//~ question: Is an enum of one pointer or nothing as large as the pointer, and does any other enum keep its tag?
+//~ spec: mach.value.size
+//~ rfc: 0112
+
+use foundation::logical::Snap;
+use foundation::mem::layout_size;
+
+struct Entry<T> {
+    at: Ptr<T>,
+    seen: Snap<u32>,
+} // `seen` takes no bytes
+enum Found<T> {
+    Missing,
+    At(Entry<T>),
+}
+
+enum Three<T> {
+    None,
+    Unknown,
+    At(Ptr<T>),
+}
+
+logic fn option<T>() -> @(layout_size<Option<Ptr<T>>>() === layout_size<Ptr<T>>()) {
+    _
+}
+
+logic fn wrapped<T>() -> @(layout_size<Found<T>>() === layout_size<usize>()) {
+    _
+}
+
+// null is taken by the inner `None`, so the outer one has a tag
+logic fn twice() -> @(layout_size<Option<Option<Ptr<u8>>>>() === 2 * layout_size<usize>()) {
+    _
+}
+
+logic fn three() -> @(layout_size<Three<u8>>() === 2 * layout_size<usize>()) {
+    _
+}
+
+fn main() {}
