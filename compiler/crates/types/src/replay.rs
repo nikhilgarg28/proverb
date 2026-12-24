@@ -1042,6 +1042,8 @@ struct CheckedBody {
     strategy_names: Vec<(u32, FnId)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    models: Vec<u32>,
+    to_int: Vec<u32>,
     prop_types: Vec<(u32, Vec<Ty>)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
@@ -1145,6 +1147,16 @@ pub(crate) fn encode_body(
         .collect::<Option<Vec<_>>>()?;
     let to_nat = body
         .to_nat
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let models = body
+        .models
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let to_int = body
+        .to_int
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
@@ -1307,6 +1319,8 @@ pub(crate) fn encode_body(
         strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
         prop_types,
         unwritten,
         opened,
@@ -1344,6 +1358,8 @@ pub(crate) fn decode_body(
         strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
         prop_types,
         unwritten,
         opened,
@@ -1393,6 +1409,8 @@ pub(crate) fn decode_body(
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let models = models.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let to_int = to_int.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let unwritten = unwritten
         .into_iter()
         .map(node)
@@ -1522,6 +1540,8 @@ pub(crate) fn decode_body(
         names: strategy_names,
         props,
         to_nat,
+        models,
+        to_int,
         prop_types,
         unwritten,
         opened,
