@@ -922,7 +922,7 @@ fn run(
             if saved.is_some() {
                 prior?.namespace
             } else {
-                Some(table.export_namespace(resolved, &sigs))
+                Some(table.export_namespace(resolved, &sigs, threads))
             }
         });
     let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
@@ -1628,8 +1628,9 @@ fn run(
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
         next.entries = vec![None; count].into();
-        next.namespace = namespace
-            .or_else(|| emit.then(|| table.as_ref().unwrap().export_namespace(resolved, &sigs)));
+        next.namespace = namespace.or_else(|| {
+            emit.then(|| (table.as_ref().unwrap()).export_namespace(resolved, &sigs, threads))
+        });
         next.exports = vec![None; count].into();
     }
     let mut revisions = if incremental.is_some() {
@@ -1767,22 +1768,22 @@ fn run(
     )
     .unwrap();
     if let (Some((cache, _, _, groups)), Some(memo)) = (batches, resident.as_mut()) {
-        for (group, jobs) in groups.into_iter().zip(jobs.chunks(WIDTH)) {
-            let Some(page) = group.into_inner() else {
-                continue;
-            };
+        let written = proverb_resolve::in_parallel(groups.len(), threads, |at| {
+            let start = at * WIDTH;
+            let jobs = &jobs[start..jobs.len().min(start + WIDTH)];
+            let entries = jobs.iter().map(|job| match *job {
+                Job::Function(i) => memo.entries[i].as_deref(),
+                _ => None,
+            });
+            (groups[at].get()).is_some_and(|page| page.publish(cache, entries))
+        });
+        memo.restart_writes += written.into_iter().filter(|written| *written).count();
+        for page in groups.iter().filter_map(|group| group.get()) {
             memo.restart_pages += 1;
             memo.restart_matches += page.matches();
             let (available, loaded) = page.recipe_counts();
             memo.restart_recipes += available;
             memo.restart_loaded += loaded;
-            memo.restart_writes += page.publish(
-                cache,
-                jobs.iter().map(|job| match *job {
-                    Job::Function(i) => memo.entries[i].as_deref(),
-                    _ => None,
-                }),
-            );
         }
     }
     let exposing = exposures.check(resolved, &sigs, &mut files);

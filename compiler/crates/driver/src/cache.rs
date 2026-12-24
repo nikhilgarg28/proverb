@@ -3,6 +3,7 @@ use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::kv::{Database, LinearPlans};
 use crate::manifest::{Resolution, Selected};
+use jitter_store::Bytes;
 use proverb_resolve::CrateEdges;
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
@@ -41,7 +42,7 @@ pub struct TargetCache {
     configuration_context: Digest,
     directory: PathBuf,
     /// The results of this build. It may still turn out to be wrong.
-    source: Mutex<HashMap<Digest, Vec<u8>>>,
+    source: Mutex<HashMap<Digest, Bytes>>,
 }
 
 pub(crate) fn proof_search(cache: Option<&TargetCache>) -> proverb_elab::from_typed::ProofSearch {
@@ -323,7 +324,7 @@ impl TargetCache {
     pub fn publish_source_artifacts(&self) {
         let rows = std::mem::take(&mut *self.source.lock().unwrap());
         if let Some(db) = &self.db {
-            db.publish(rows.into_iter().map(|(key, bytes)| (key, bytes.into())));
+            db.publish(rows);
         }
     }
 }
@@ -374,7 +375,7 @@ impl proverb_types::replay::BodyReader for TargetCache {
         let source = self.source.lock().unwrap();
         if !source.is_empty() {
             for (row, key) in read.iter_mut().zip(&keys).filter(|(row, _)| row.is_none()) {
-                *row = source.get(key).cloned();
+                *row = source.get(key).map(|bytes| bytes.to_vec());
             }
         }
         Some(read)
@@ -400,7 +401,8 @@ impl proverb_types::replay::SourceCache for TargetCache {
     ) -> Option<Vec<u8>> {
         let key = self.key(stage, &archive, &slot, &revision);
         let own = self.source.lock().unwrap().get(&key).cloned();
-        own.or_else(|| self.db.as_ref()?.read(key))
+        own.map(|bytes| bytes.to_vec())
+            .or_else(|| self.db.as_ref()?.read(key))
     }
 
     fn write(
@@ -412,6 +414,7 @@ impl proverb_types::replay::SourceCache for TargetCache {
         bytes: Vec<u8>,
     ) {
         let key = self.key(stage, &archive, &slot, &revision);
+        let bytes = Bytes::from(bytes);
         self.source.lock().unwrap().insert(key, bytes);
     }
 }

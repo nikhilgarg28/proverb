@@ -1,7 +1,7 @@
 //! Closure-typed parameters. Owned state travels in the ordinary callback
 //! record. A borrowed capture travels as a separate place parameter for the
 //! duration of the call, so the normal alias checker sees every loan.
-use super::{Edit, K, Node, Round, Tokens};
+use super::{Edit, K, Node, Round, Tokens, signature};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::quote;
 use proverb_types::{Body, FnId, Kind, Selected, View};
@@ -37,22 +37,26 @@ impl Scoped {
         checked: &Selected,
         start: usize,
     ) -> Self {
-        let fns = &checked.sigs.fns;
+        let sigs = &checked.sigs;
+        let tree = |file: FileId| &resolved.world.file(file).parsed.tree;
+        let files = scope.files.iter().filter(|&&file| {
+            let mut callbacks = tree(file).root().callbacks();
+            callbacks.any(|n| n.kind() == K::ClosureType)
+        });
+        let files: HashSet<_> = files.collect();
         let functions = scope.functions.iter();
-        let mut declaring = (functions.map(|&id| (id, &fns[id.0 as usize])))
-            .filter(|(_, f)| !f.logic && !f.erase)
+        let mut declaring = (functions.map(|&id| (id, signature(sigs, id))))
+            .filter(|(_, f)| !f.logic && !f.erase && files.contains(&f.file))
             .filter(|(_, f)| {
-                let tree = &resolved.world.file(f.file).parsed.tree;
-                let params = tree.node(f.node).child(K::Params);
-                tree.has_callbacks()
-                    && params.is_some_and(|ps| closure_parameters(ps).next().is_some())
+                let params = tree(f.file).node(f.node).child(K::Params);
+                params.is_some_and(|ps| closure_parameters(ps).next().is_some())
             })
             .map(|(id, f)| (f.file, id))
             .collect::<Vec<_>>();
         declaring.sort_by_key(|(file, id)| (file.0, id.0));
         let mut calls: HashMap<FnId, Vec<(FnId, u32)>> = HashMap::new();
         for &(_, id) in &declaring {
-            let f = &fns[id.0 as usize];
+            let f = signature(sigs, id);
             for id in [Some(id), f.restated_by, f.restates].into_iter().flatten() {
                 calls.entry(id).or_default();
             }
@@ -97,7 +101,7 @@ impl Scoped {
             ..
         } = round;
         let sigs = &checked.sigs;
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         let (file, start) = (f.file, self.start);
         let source = resolved.world.file(file);
         let tree = &source.parsed.tree;
@@ -113,7 +117,7 @@ impl Scoped {
             .children()
             .any(|p| p.kind() == K::Param && p.child(K::RefType).is_some());
         let argument = |caller: FnId, at: u32| {
-            let caller = &sigs.fns[caller.0 as usize];
+            let caller = signature(sigs, caller);
             let args = (resolved.world.file(caller.file).parsed.tree)
                 .node(at)
                 .child(K::Args)?;
@@ -149,7 +153,7 @@ impl Scoped {
             }
             return None;
         }
-        let signature = Signature {
+        let callee = Signature {
             resolved,
             file,
             site: file,
@@ -161,9 +165,9 @@ impl Scoped {
         };
         // Spec and implementation share one callback interface. The
         // callable declaration determines the public name and visibility.
-        let header = f.restates.map_or(f, |i| &checked.sigs.fns[i.0 as usize]);
+        let header = f.restates.map_or(f, |i| signature(&checked.sigs, i));
         let prefix = names.fresh("ProverbFn", header, header.node);
-        let (definition, mut declarations) = signature.variant(&prefix, &[], false)?;
+        let (definition, mut declarations) = callee.variant(&prefix, &[], false)?;
         if f.restates.is_some() {
             declarations = Tokens::default();
         }
@@ -180,11 +184,11 @@ impl Scoped {
                 continue;
             };
             let body = checked.body(caller)?;
-            let caller = &sigs.fns[caller.0 as usize];
+            let caller = signature(sigs, caller);
             let call = resolved.world.file(caller.file).parsed.tree.node(at);
             let site = Signature {
                 site: caller.file,
-                ..signature
+                ..callee
             };
             let prefix = format!("{prefix}From{}", names.site(caller, at));
             if let Some((edit, decl)) =

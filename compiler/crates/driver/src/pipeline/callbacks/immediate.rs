@@ -1,7 +1,7 @@
 //! Specialize a closure-typed call after checking its signature. Pass the
 //! places through private generic functions and a single-method trait.
 //! Ordinary checking then sees each loan at every step of the call chain.
-use super::{Edit, K, Node, Tokens, item_path};
+use super::{Edit, K, Node, Tokens, item_path, signature};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{expansion::Input, quote};
 use proverb_types::{Body, BodyCall, FnId, Kind, Mode, Selected};
@@ -24,12 +24,12 @@ pub(super) fn arity(n: Node<'_>) -> usize {
 /// as it is written.
 pub(super) fn fits(checked: &Selected, call: &BodyCall, pos: usize, literal: Node<'_>) -> bool {
     let sigs = &checked.sigs;
-    let callee = &sigs.fns[call.function.0 as usize];
+    let callee = signature(sigs, call.function);
     let formal = callee.params[pos].ty;
     let bound = callee.bounds.iter().find(|b| b.receiver == formal);
     let methods = bound.and_then(|b| Some(&sigs.traits.get(&b.interface)?.methods));
     methods.is_some_and(|methods| match methods.as_slice() {
-        [method] => sigs.fns[method.0 as usize].params.len() == arity(literal),
+        [method] => signature(sigs, *method).params.len() == arity(literal),
         _ => false,
     })
 }
@@ -146,7 +146,7 @@ pub(super) fn valid_body(
     .is_some_and(|uses| {
         uses.forwarded.iter().all(|(at, idx)| {
             body.calls.get(at).is_some_and(|call| {
-                let target = &checked.sigs.fns[call.function.0 as usize];
+                let target = signature(&checked.sigs, call.function);
                 declared(r, target, *idx) || immediate(checked, target, *idx)
             })
         })
@@ -230,12 +230,12 @@ pub(super) fn written_args(node: Node<'_>) -> Option<Node<'_>> {
 
 fn overrides(checked: &Selected, id: FnId) -> Vec<FnId> {
     let sigs = &checked.sigs;
-    let f = &sigs.fns[id.0 as usize];
+    let f = signature(sigs, id);
     let mut overrides = Vec::new();
     if let Some(id) = f.trait_owner {
         for imp in sigs.implementations(id) {
             for m in &sigs.impls[imp.0 as usize].methods {
-                let other = &sigs.fns[m.0 as usize];
+                let other = signature(sigs, *m);
                 if other.name == f.name && other.restated_by.is_none() {
                     overrides.push(*m);
                 }
@@ -257,7 +257,7 @@ fn receiver_types(
     helper: &Tokens,
     site: FileId,
 ) -> Option<Tokens> {
-    let target = &checked.sigs.fns[call.function.0 as usize];
+    let target = signature(&checked.sigs, call.function);
     if target.trait_owner.is_none() || target.inherited_generics <= 1 {
         return Some(Tokens::default());
     }
@@ -316,7 +316,7 @@ impl Chain<'_> {
             self.queue.len() - 1
         });
         let name = format!("{}Call{i}", self.prefix);
-        let f = &checked.sigs.fns[id.0 as usize];
+        let f = signature(&checked.sigs, id);
         let file = r.world.file(f.file);
         match file.parsed.tree.node(f.node).child(K::Ident) {
             Some(written) if i > 0 => Tokens::invented(name, written, &file.input(f.file)),
@@ -334,7 +334,7 @@ impl Chain<'_> {
         subst: impl Fn(u32) -> Option<Tokens> + Copy,
     ) -> Option<HashMap<u32, Tokens>> {
         let sigs = &checked.sigs;
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         let file = r.world.file(f.file);
         let tree = &file.parsed.tree;
         let text = &file.input(f.file);
@@ -355,9 +355,9 @@ impl Chain<'_> {
                 let args = node.child(K::Args)?;
                 let actual = args.children().filter(|a| !a.is_token()).nth(arg_pos)?;
                 let call = typed.calls.get(&at)?;
-                let sig = &sigs.fns[call.function.0 as usize];
+                let sig = signature(sigs, call.function);
                 let next = sig.restated_by.unwrap_or(call.function);
-                let target = &sigs.fns[next.0 as usize];
+                let target = signature(sigs, next);
                 let mut helper = self.enqueue(r, checked, next, arg_pos);
                 let marker = self.made(&format!("Types{}", self.names[&(next, arg_pos)]));
                 let mut first = Tokens::default();
@@ -455,7 +455,7 @@ impl Chain<'_> {
         let this = self.made("Receiver");
         let owner = self.made("Self");
         let sigs = &checked.sigs;
-        let f = &sigs.fns[id.0 as usize];
+        let f = signature(sigs, id);
         let file = r.world.file(f.file);
         let tree = &file.parsed.tree;
         let text = &file.input(f.file);
@@ -487,7 +487,7 @@ impl Chain<'_> {
         let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
             return None;
         };
-        let method = &sigs.fns[method.0 as usize];
+        let method = signature(sigs, *method);
         let uses = invocations(r, f, block, formal.decl, &method.name)?;
         let mut overrides = overrides(checked, id);
         // A free helper using the default body would bypass an override.
@@ -496,7 +496,7 @@ impl Chain<'_> {
         if !overrides.is_empty() {
             overrides.push(id);
             for entry_id in overrides {
-                let entry = &sigs.fns[entry_id.0 as usize];
+                let entry = signature(sigs, entry_id);
                 let source = r.world.file(entry.file);
                 let tree = &source.parsed.tree;
                 let text = &source.input(entry.file);
@@ -694,7 +694,7 @@ pub(super) fn expand(
         ..
     } = round;
     let sigs = &checked.sigs;
-    let owner = &sigs.fns[id.0 as usize];
+    let owner = signature(sigs, id);
     let site = owner.file;
     let caller = r.world.file(site);
     let src = &caller.input(site);
@@ -715,13 +715,11 @@ pub(super) fn expand(
     {
         return None;
     }
-    let signature = &sigs.fns[call.function.0 as usize];
-    if !immediate(checked, signature, pos) {
+    let named = signature(sigs, call.function);
+    if !immediate(checked, named, pos) {
         return None;
     }
-    let f = signature
-        .restated_by
-        .map_or(signature, |id| &sigs.fns[id.0 as usize]);
+    let f = named.restated_by.map_or(named, |id| signature(sigs, id));
     let formal = f.params.get(pos)?;
     let bound = f.bounds.iter().find(|b| b.receiver == formal.ty)?;
     let trait_item = r.world.item(bound.interface);
@@ -731,7 +729,7 @@ pub(super) fn expand(
     let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
         return None;
     };
-    let method = &sigs.fns[method.0 as usize];
+    let method = signature(sigs, *method);
     if method.logic || method.erase || method.receiver?.0 == Mode::Val {
         return None;
     }
@@ -828,7 +826,7 @@ pub(super) fn expand(
         site,
         siblings: Vec::new(),
     };
-    let target = signature.restated_by.unwrap_or(call.function);
+    let target = named.restated_by.unwrap_or(call.function);
     let name = chain.enqueue(r, checked, target, pos);
     let mut new_fn = Tokens::default();
     let mut index = 0;
@@ -871,7 +869,7 @@ pub(super) fn expand(
             || body
                 .calls
                 .get(&inner.index())
-                .is_some_and(|call| sigs.fns[call.function.0 as usize].ret_mode != Mode::Val);
+                .is_some_and(|call| signature(sigs, call.function).ret_mode != Mode::Val);
         if place || mode == Mode::Val {
             setup.splice(&quote!("let" [this] "=" [borrow] [value] ";"));
         } else {

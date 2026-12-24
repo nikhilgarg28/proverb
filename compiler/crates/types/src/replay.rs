@@ -1367,7 +1367,19 @@ impl Revisions {
     /// The exporter can read more than the body checker. Preserve all
     /// numbered signatures, syntax positions, resolutions and module layout
     /// across the target. Body spelling is separately validated per hit.
-    pub(crate) fn export_namespace(&self, resolved: &Resolved, sigs: &Sigs) -> Revision {
+    pub(crate) fn export_namespace(
+        &self,
+        resolved: &Resolved,
+        sigs: &Sigs,
+        threads: usize,
+    ) -> Revision {
+        // Those that no earlier revision has read.
+        let files = (0..resolved.world.files.len()).map(|i| FileId(i as u32));
+        let unread = |id: &FileId| self.signature_files[id.0 as usize].get().is_none();
+        let files: Vec<_> = files.filter(|id| !self.is_std(*id) && unread(id)).collect();
+        proverb_resolve::in_parallel(files.len(), threads, |i| {
+            self.signature_content(resolved, files[i]);
+        });
         let mut hash = Hasher::new();
         hash.update(&self.environment());
         for (i, file) in resolved.world.files.iter().enumerate() {
