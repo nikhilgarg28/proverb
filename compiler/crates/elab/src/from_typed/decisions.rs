@@ -11,7 +11,8 @@
 //! operands. The four directions come from that one proof. A decider alone
 //! keeps its own lemmas ([`deciders`]).
 
-use super::search::{bool_const, konst, spine, transport};
+use super::search::{bool_const, konst};
+use super::trees::{spine, transport};
 use super::{binding, deciders, equations};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::TmTree as Tm;

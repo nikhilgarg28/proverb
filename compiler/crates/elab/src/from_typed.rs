@@ -36,6 +36,7 @@ mod conditions;
 mod deciders;
 mod decisions;
 mod equations;
+mod trees;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -510,7 +511,7 @@ impl Interface {
             .rev()
             .fold(whole, |body, (x, domain)| c::TmTree::Lam {
                 domain: Box::new(domain),
-                body: Box::new(search::abstract_var(&body, &x, 0).unwrap_or(body)),
+                body: Box::new(trees::abstract_var(&body, &x, 0).unwrap_or(body)),
             })
     }
 
@@ -9882,12 +9883,12 @@ impl<'a> Body<'a> {
                     let open = opening::one_layer(env, &name, &def.value, spine.cloned().collect());
                     let marker = c::tree::var(WRAPPED);
                     match (
-                        search::abstract_term(&open, &marker, 0),
-                        search::abstract_term(&open, &marker, 1),
+                        trees::abstract_term(&open, &marker, 0),
+                        trees::abstract_term(&open, &marker, 1),
                     ) {
                         (Some(at), Some(motive)) => (
                             holes::instantiate(&at, &w.of),
-                            search::forward(&w.ty, &w.field, &w.of, &w.given, motive, value),
+                            trees::forward(&w.ty, &w.field, &w.of, &w.given, motive, value),
                         ),
                         _ => (body, value),
                     }

@@ -168,7 +168,8 @@ pub(super) fn stored(st: &mut Store, case: &Case, x: &T, y: &T, negative: &str) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::search::{occurs, prop};
+    use super::super::super::search::prop;
+    use super::super::super::trees::occurs;
     use super::*;
 
     #[test]

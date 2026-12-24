@@ -10,7 +10,8 @@
 //! goal and for a part of a connective ([`super::decisions`]).
 
 use super::holes::{instantiate, unshift};
-use super::search::{bool_const, konst, spine};
+use super::search::{bool_const, konst};
+use super::trees::spine;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{apps, eq};
