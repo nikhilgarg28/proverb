@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, may the test of a `while` in asm code be `cfg!`?",
+  "question": "On x86-64, may an `asm fn` set a register?",
   "spec": [
-    "asm.cond"
+    "asm.move"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::inc;\nfn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        while cfg!(false) { inc(&mut rax); }\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::Gpr;\nasm x86_64 fn one(d: &mut Gpr)\n    gives(@(final!(d) === Set(1)))\n{\n    d.set(1);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "the test of a `while` in asm code is a condition"
+    "contains": "an `asm fn` has no inputs of its own: write `mov(&mut d, 1)`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, is a register known to be `Set` after an `if` whose branches both write it, where no kept binding says so?",
+  "question": "On x86-64, is a register known to be `Set` after a block whose paths all write it, where no kept binding says so?",
   "spec": [
     "asm.reg.facts"
   ],
@@ -8,11 +8,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, equal, mov};\nfn pick(c: u64, x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(c);\n        cmp(rcx, 0);\n        if equal() { mov(&mut rax, x); } else { mov(&mut rax, y); }\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, equal, mov};\nfn pick(c: u64, x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(c);\n        cmp(rcx, 0);\n        'done: {\n            if equal() {\n                mov(&mut rax, x);\n                break 'done;\n            }\n            mov(&mut rax, y);\n        }\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing here proves that `rax` is `Set`: the branches of this `if` write it, and no kept binding carries what they prove"
+    "contains": "nothing here proves that `rax` is `Set`: the paths that meet here write it, and no kept binding carries what they prove"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

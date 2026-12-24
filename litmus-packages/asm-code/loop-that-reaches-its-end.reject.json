@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a loop go back to its top without a `continue`?",
+  "spec": [
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{below, cmp, sub};\nfn f(x: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        let mut set: @(matches!(rcx, Set(_))) = _;\n        loop {\n            cmp(rcx, 4);\n            if below() { break; }\n            sub(&mut rcx, 4);\n            set = _;\n        }\n        rcx.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the jump back to the top of this loop is not written: end it with `continue;`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

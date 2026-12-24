@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may a block set a register after an instruction?",
+  "spec": [
+    "asm.move",
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{adc, add};\nfn f(a: u64, b: u64, c: u64, d: u64) -> u64 {\n    asm x86_64 {\n        rax.set(a);\n        add(&mut rax, c);\n        rdx.set(b);\n        adc(&mut rdx, d);\n        rdx.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an input stands at the top of the block: write it before `add`, or load it with `mov(&mut rdx, b)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

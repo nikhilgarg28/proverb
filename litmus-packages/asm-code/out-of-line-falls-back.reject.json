@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may a branch out of line reach its end?",
+  "spec": [
+    "asm.flow.out-of-line"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, equal, inc, mov};\nfn f(x: u64) -> u64 {\n    asm x86_64 {\n        rax.set(x);\n        let mut set: @(matches!(rax, Set(_))) = _;\n        cmp(rax, 0);\n        #[out_of_line]\n        if equal() { inc(&mut rax); set = _; }\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the jump back from this branch is not written: put the `if` in a labelled block and end the branch with `break`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

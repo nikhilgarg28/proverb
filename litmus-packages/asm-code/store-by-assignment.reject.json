@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may asm code store a register with `=`?",
+  "spec": [
+    "asm.move",
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::inc;\nfn f(x: u64) -> u64 {\n    let mut y = 0u64;\n    asm x86_64 {\n        rax.set(x);\n        inc(&mut rax);\n        y = rax.get();\n    }\n    y\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a store is an instruction: write `mov_mem(&mut y, rax)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

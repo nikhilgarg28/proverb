@@ -35,6 +35,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - a contract of any function may speak of an address (choice A7). It asks for an aligned buffer with
   a logic fn of `std`, `aligned(xs.ptr(), 32)`;
 - in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
+- after its inputs at the top, asm code runs only instructions that it writes. So a `set` or a store
+  with `=` further down, `else` on a condition, and `while` are errors;
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
@@ -49,7 +51,7 @@ and hold unless the owner objects.
 | # | Default | Why | Later |
 |---|---|---|---|
 | A3 | A test is one conditional jump, `if below() { .. }`, and not an expression over flags | It names one instruction, as everything in asm code does | Can be added |
-| A4 | The language fixes which jumps `if` and `loop` become | Follows from "emitted exactly as written". `while` is two jumps a round, and a `loop` with its test at the end is one | Hard to change, so say so if you disagree |
+| A4 | The language fixes which jump each condition, `break` and `continue` becomes | Follows from "emitted exactly as written" | Hard to change, so say so if you disagree |
 | A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
 | A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
 | A8 | Left out: MMX and x87, scalable vectors, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions. The rest is rare in the scanned code | Fiber switches and atomics next, by need |
@@ -166,3 +168,11 @@ end of memory, so that a loop may step past the end of a buffer. It narrows the 
 pointer-integer casts": asm code can read a pointer's address as a number, and a number becomes a
 pointer again only by `rax.ptr(snap!(p))`, which names a pointer that the program already has in its
 proofs.
+
+The owner then asked whether asm code should refuse "any sort of instruction inside an ASM block
+that is not already written in ASM. So maybe x plus y should not be allowed. Similarly, if and loops
+may not be allowed as long as they require us to do some work that is not written in ASM." Operators
+were errors already. Four things still made the compiler add an instruction: a `set` between two
+instructions, a store with `=`, `else`, and the way back of a loop that does not end in its test,
+which a `while` always has. They are errors now, and `if` and `loop` stay, since they add nothing.
+Of the 225 examples 19 changed, most by a line or two.

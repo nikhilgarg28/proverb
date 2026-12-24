@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may the declaration of stack data give it a value?",
+  "spec": [
+    "asm.stack"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::mov;\nfn f() -> u64 {\n    asm x86_64 {\n        let s: u64 = 1;\n        mov(&mut rax, s);\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a store is an instruction: declare `let mut s: u64;` and write `mov_mem(&mut s, 1)`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

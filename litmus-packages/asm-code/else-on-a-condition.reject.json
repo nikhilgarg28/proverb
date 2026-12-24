@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may an `if` on a condition have an `else`?",
+  "spec": [
+    "asm.flow",
+    "asm.code"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, equal, mov};\nfn pick(c: u64, x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(c);\n        let mut set: @(rcx === Set(c)) = _;\n        cmp(rcx, 0);\n        if equal() { mov(&mut rcx, x); } else { mov(&mut rcx, y); }\n        rcx.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an `else` hides a jump: write a labelled block, and `break` out of it at the end of the first branch"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

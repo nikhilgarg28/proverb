@@ -1,7 +1,7 @@
 {
-  "question": "On x86-64, may an `asm fn` load the length of a slice that it was given only the right to?",
+  "question": "On x86-64, may an `asm fn` read the length of a slice that it was given only the right to?",
   "spec": [
-    "asm.move",
+    "asm.operand",
     "asm.fn"
   ],
   "rfc": "0121",
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::Gpr;\nasm x86_64 fn count(d: &mut Gpr, xs: &[u64])\n    gives(@(matches!(final!(d), Set(_))))\n{\n    d.set(xs.len() as u64);\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Gpr, mov};\nasm x86_64 fn count(d: &mut Gpr, xs: &[u64])\n    gives(@(matches!(final!(d), Set(_))))\n{\n    mov(&mut d, xs.len() as u64);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

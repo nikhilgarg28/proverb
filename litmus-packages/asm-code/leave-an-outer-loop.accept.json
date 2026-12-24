@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{add, equal, mov, sub};\nfn count(x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        mov(&mut rax, 0);\n        let mut regs: @(matches!(rax, Set(_)) && matches!(rcx, Set(_))) = _;\n        'all: loop {\n            rsi.set(y);\n            let mut left: @(matches!(rsi, Set(_))) = _;\n            loop {\n                add(&mut rax, 1);\n                sub(&mut rcx, 1);\n                regs = _;\n                if equal() { break 'all; }\n                sub(&mut rsi, 1);\n                left = _;\n                if equal() { break; }\n            }\n        }\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, equal, mov, sub};\nfn count(x: u64, y: u64) -> u64 {\n    asm x86_64 {\n        rcx.set(x);\n        mov(&mut rax, 0);\n        let mut regs: @(matches!(rax, Set(_)) && matches!(rcx, Set(_))) = _;\n        'all: loop {\n            mov(&mut rsi, y);\n            let mut left: @(matches!(rsi, Set(_))) = _;\n            loop {\n                add(&mut rax, 1);\n                sub(&mut rcx, 1);\n                regs = _;\n                if equal() { break 'all; }\n                sub(&mut rsi, 1);\n                left = _;\n                if equal() { break; }\n            }\n            continue;\n        }\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
