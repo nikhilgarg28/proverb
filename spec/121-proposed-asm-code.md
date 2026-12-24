@@ -189,8 +189,7 @@ a `R<U>` where it is larger. It emits nothing, and stands
 - after `&`, as an argument or in `let c = &cpu.rcx.read<u8>();`. Then `c` is the register as a `u8`
   for as long as it lasts, for a call that finds the register itself (`asm.fn.needs`), and the
   register still holds its `T`;
-- after `&mut`, in the same places. The register then holds what is read, and nothing more is known
-  of it.
+- after `&mut`, in the same places. The register then holds the `U`, as that `R<U, N>` or `R<U>`.
 
 The value is the `U` with those bytes, lowest first. It is a function of the register's snapshot, so
 an equation of two models, such as those of two NaNs, says nothing of it. Between unsigned integers
@@ -245,7 +244,8 @@ or a parameter. `e` is one of
 - a constant expression. An integer literal whose type nothing else gives is a `u64`;
 - `p.ptr()`, a `Ptr` to a place `p` whose indices are constant (`asm.mem.address`), of the
   element type for a slice or an array. One thing is known of it: read as a `usize`, it is
-  `addr!(p)`. `p` is a slice or has bytes. A type parameter `T` owes a proof of `0 < size_of<T>()`;
+  `addr!(p)`. `p` is a slice or has bytes. Where that depends on a parameter of the function, it takes a
+  proof;
 - `s.len()` for a slice `s`.
 
 In an `asm fn`, `p` and `s` are its stack data or a static, since a right to memory has no form at run
@@ -347,9 +347,9 @@ may read it at any point. An instruction reads its inputs before it writes
 r[asm.fn.needs]
 An entry of type `&mut R<..>`, `&mut R`, `&R<..>` or `R<..>` in the `needs` of an `asm fn`, for one
 register, one flag or `Flags`, is a register that the call does not write out. The call takes that
-register under the name it has where the call stands: the last alias that names it, or else the field
-of `cpu` of `cpu` or the parameter of the surrounding `asm fn`. That is a use of the alias. A flag is found in a `Flags`, and a `Flags` flag by
-flag. There is one or none. If there is none, the error says which register the signature lacks.
+register under the name it has where the call stands: the last alias that names it, which is a use of
+that alias, or else the field of `cpu` or the parameter of the surrounding `asm fn`. A flag is found
+in a `Flags`, and a `Flags` flag by flag. There is one or none. If there is none, the error says which register the signature lacks.
 
 The register must be as the entry says and free for the entry's mode, as if it were passed in
 parentheses. A list after `#` passes over these entries.
@@ -411,8 +411,8 @@ r[asm.operand]
 but no constant. `&mut Place<T>` takes what it can read and write, and `&mut Place`
 what it only writes. They are
 
-- a register that is a `R<T>` (`asm.reg.read`), written `cpu.r` or `cpu.r.read<T>()`, or either after
-  `&mut`: a general register where `T` is an integer, `bool`, `char` or a `Ptr`, and a vector
+- a register that is a `R<T>` (`asm.reg.read`), by any of its names, with `.read<T>()` after it or
+  not, and `&mut` before it or not: a general register where `T` is an integer, `bool`, `char` or a `Ptr`, and a vector
   register where `T` is a float or an array;
 - a frame place: `y`, `s[0]`, `&mut s[0]`. The instruction uses it in memory;
 - a memory operand, `a.mem(r)` (`asm.mem.right`);
@@ -486,17 +486,20 @@ use `p`, which may be lent, moved out, or without a value.
 `p` is one of these names, if it exists at run time, or a part of one:
 
 - a local variable, a by-value parameter, stack data or a static;
-- a parameter taken by `&` or `&mut` that is in memory, or an alias of a place in memory.
+- a parameter taken by `&` or `&mut` that is in memory, or an alias of a place in memory. One whose
+  type is a tuple may be a tuple of places that lie apart (`values.place.tuple`), so it is no such
+  name. Its components are, each for itself, and so on inwards.
 
 A part is reached by fields, and by elements and ranges of arrays and slices. An index or a range owes
 its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so `addr!` of
 it is an error: a result, a logical variable, a parameter of a logic fn, a register.
 
-An alias of such a name or a part of one has the address of that place. So does a parameter that a place is lent for, if the signature speaks of the address of the parameter or of a part of it: the
-call then passes a pointer to the place, never a copy. Any other alias or parameter has an address of its own, a new
-number for each binding and each call, and may be a copy (`values.modes.meaning`). So it is for what an
-accessor lends, a constant, a temporary, a tuple of places, what a pattern finds in an enum, and
-what a closure captures.
+An alias of such a name or a part of one has the address of that place. So does a parameter, or a
+component of one, that such a place is lent for, if the signature speaks of its address or a part's: the
+call then passes a pointer to the place, never a copy. Any other alias or parameter has an address of
+its own, a new number for each binding and each call, and may be a copy (`values.modes.meaning`). So
+it is for what an accessor lends, a constant, a temporary, a tuple of places lent for a type
+parameter, what a pattern finds in an enum, and what a closure captures.
 
 In the signature of a function or of a closure type, results and proof parameters included, `p` is a
 parameter taken by `&` or `&mut`, a static, or a part of one.
@@ -504,14 +507,16 @@ parameter taken by `&` or `&mut`, a static, or a part of one.
 `addr!(p)` evaluates to the address of its name plus the way to the part:
 
 - `i * size_of<T>()` for the element `i`, or a range from `i`, of a slice or an array of `T`;
-- the offset of a field of a struct or a tuple: a numeral where the layout gives one (`layout.repr`),
-  and otherwise a number that depends on nothing but the type and the field.
+- the offset of a field of a struct or a tuple: what `offset_of!` evaluates to where that is defined
+  (`layout.offset`), and otherwise a number that depends on nothing but the type and the field.
 
-`linear` has these facts, and no others, about what is left:
+`linear` has these facts, and no others, about each address and offset that the goal or a reached
+fact then has:
 
-- for the address of a name of `n` bytes, `0 < addr!(x)` and `addr!(x) + n + 4096 <= 2^64`. Where
-  `linear` proves `0 < n` without facts of the kind that follows, also `4096 <= addr!(x)` and
-  `addr!(x) % a === 0`, with `a` the alignment of its type. A slice of `T` has `s.len() * size_of<T>()` bytes;
+- for the address `x` of a name of `n` bytes, or of what is lent or aliased without a name, `0 < x` and
+  `x + n + 4096 <= 2^64`. Where `linear` proves the goal `0 < n` there without any fact of this
+  sentence, also `4096 <= x` and `x % a === 0`, with `a` the alignment of its type. A slice or an
+  array of `T` has its length times `size_of<T>()` bytes;
 - for an offset `k` that is no numeral, of a field of `m` bytes in a type of `n` bytes, `k + m <= n` and
   `k % a === 0`, with `a` the alignment of the field's type.
 
@@ -568,8 +573,8 @@ either mode.
 A permission to memory stands for the place it leads to: for a `Grant<T, l, f>`, `a.mem(&g)` and
 `a.mem(&mut g)` are the cell that `g.get` and `g.get_mut` lend, under what these need
 (`heap.grant`), with `a === l.addr()`. The one call that `p` may contain is `g.get(q)` or
-`g.get_mut(q)`, for a part of the cell: `a.mem(&g.get(q).next)`. Its address is `q.loc().addr()` plus
-the part's offset.
+`g.get_mut(q)`, for a part of the cell: `a.mem(&g.get(q).next)`. In asm code what it lends has the
+address `q.loc().addr()`, also as an argument of an `asm fn`.
 
 `l.addr()`, a logic fn of `foundation::mem`, is the address of the cell at a location `l`. It is a
 function of `l`, so equal locations have equal addresses. `l.elem<T>(i).addr()` evaluates to
@@ -734,6 +739,8 @@ Accepting the RFC changes these rules in their own chapters:
   makes a pointer of an integer."
 - `transmute.view` of chapter 111: its reason that no proof speaks of the address of a borrow
   goes.
+- `mach.value`: "No proof sees the order or the offsets" gains "but that a field is aligned for its
+  type and lies within the value (`asm.mem.address`)".
 - `mem.no-local-ptr`: "`p.ptr()` in asm code (`asm.move`) is a pointer without a permission."
 - `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
   and the facts that `asm.mem.address` states about every address join what is trusted.

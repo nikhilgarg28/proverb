@@ -123,3 +123,6 @@ The sixth, by one more, found that the rules for registers, joins and loops hold
 problems in the facts about addresses. Two of them proved `False` without any asm code. The facts are
 now about whole variables and borrows only, and a part's address is worked out from them. That
 replaced three rules.
+
+The seventh, by one more, found one serious problem in that rule: two slices that an accessor
+lends as a tuple have no fixed distance. Each part of a tuple that is lent now has an address of its own.
