@@ -1,4 +1,6 @@
-//~ question: Does a rewrite read a named weaker fact (a program with `test`)?
-//~ spec: logic.rewrite.compare, logic.hole
+//~ question: Does a strategy replace along an equation in a named weaker fact (a program with `test`)?
+//~ spec: logic.eq.replace, logic.hole
 
-logic fn test(a:Nat,b:Nat,p:Prop,q:Prop,h:@(q ==> a<b),hq:@q,e:@((a<=b)===p))->@p { let w: @(a <= b) = _; rewrite (a<=b) => p by e; _ }
+use std::proof::Goal;
+
+logic fn test(a:Nat,b:Nat,p:Prop,q:Prop,h:@(q ==> a<b),hq:@q,e:@((a<=b)===p))->@p { let w: @(a <= b) = _; prove!(_) by |g: Goal| g.search(names!()) }

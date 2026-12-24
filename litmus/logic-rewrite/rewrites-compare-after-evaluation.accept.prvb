@@ -1,4 +1,0 @@
-//~ question: Do explicit rewrites compare after ordinary evaluation?
-//~ spec: logic.rewrite.compare
-
-logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }

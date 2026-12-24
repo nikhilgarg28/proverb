@@ -23,7 +23,8 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
-    llvm: u32,
+    /// Whether to tell LLVM that borrowed slices can be read in full.
+    readable: bool,
     abi: Abi,
     allocas: String,
     body: String,
@@ -1016,7 +1017,9 @@ impl Lower<'_> {
             let ty = self.f.locals[a.local.0].ty;
             if a.mode != Mode::Value {
                 let place = format!("%a{next}");
-                if let Type::Slice(element) = self.p.types[ty.0] {
+                if self.readable
+                    && let Type::Slice(element) = self.p.types[ty.0]
+                {
                     self.readable(&place, element);
                 }
                 self.locals[a.local.0] = place;
@@ -1047,10 +1050,14 @@ impl Lower<'_> {
     }
     /// Tells LLVM that every element of a borrowed slice can be read, so that
     /// it may load several elements before a loop knows it needs them all.
+    ///
+    /// Only a function that runs a loop says so. A small one such as `get`
+    /// has no use for it, and once inlined into the loop of its caller it
+    /// would repeat the statement in every iteration. LLVM takes that for a
+    /// write, and does not vectorize a loop that writes and can stop early.
     fn readable(&mut self, slice: &str, element: TypeId) {
         let size = self.layouts[element.0].size;
-        // LLVM 19 accepts only a constant number of bytes here.
-        if size == 0 || self.llvm < 23 {
+        if size == 0 {
             return;
         }
         let elements = self.expr(format!("load ptr, ptr {slice}, align 1"));
@@ -1083,7 +1090,7 @@ pub(crate) fn function(
     prepared: &Prepared<'_>,
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
-    llvm: u32,
+    readable: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1096,7 +1103,7 @@ pub(crate) fn function(
         type_ids,
         layouts,
         f,
-        llvm,
+        readable,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),
