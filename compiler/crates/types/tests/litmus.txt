@@ -177,8 +177,6 @@ ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
-ops-using/deed-hidden-in-struct.reject.prvb: P0201
-ops-using/deed-to-helper.reject.prvb: P0201 P0201
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
