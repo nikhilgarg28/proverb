@@ -10,6 +10,8 @@ private def traitName (key : String) := "source trait " ++ key
 private def dataName (key : String) := "source data " ++ key
 private def atomName (key : String) := "source primitive " ++ key
 private def tupleName (n : Nat) := s!"source tuple {n}"
+private def arrayName := "source array"
+private def numberName (n : Nat) := s!"source number {n}"
 private def parameter (traitScope : Bool) (i : Nat) : String :=
   if traitScope && i == 0 then "Self" else s!"p{if traitScope then i-1 else i}"
 
@@ -18,6 +20,8 @@ inductive Dependency where
   | data (key : String)
   | tuple (arity : Nat)
   | atom (name : String)
+  | array
+  | number (n : Nat)
   | arrow
   deriving BEq, Inhabited
 
@@ -64,7 +68,11 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .tuple ts =>
     require (.tuple ts.length)
     return .apply (tupleName ts.length) (← ts.mapM (encode traitScope)) []
-  | .array t (some n) => return .array (← encode traitScope t) n
+  -- an array's length and a const argument stand where a type argument does
+  | .array t n =>
+    require .array
+    return .apply arrayName [← encode traitScope t, ← encode traitScope n] []
+  | .number n => require (.number n); return .named (numberName n)
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .fnPtr ps r false =>
@@ -101,11 +109,10 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
   let tf := w.files[fi]!
   let f := tf.src
   gs.toList.zipIdx |>.mapM fun (g,i) => do
-    if g.kind == .const then throw "logical or constant parameters are not represented in this source query"
-    -- a logical parameter (`k: Lifetime`) stands where a type argument
-    -- does in this reference's types; its values are copied and dropped
-    -- freely
-    if g.kind == .logical then return {name := parameter false i,copy := true,discard := true}
+    -- a logical parameter (`k: Lifetime`) and a const one stand where a type
+    -- argument does in this reference's types; their values are copied and
+    -- dropped freely
+    if g.kind != .type then return {name := parameter false i,copy := true,discard := true}
     let mut copy := false
     let mut discard := true
     for b in g.boundNodes do
@@ -152,7 +159,7 @@ private def genericBounds (w : World) (sc : TyScope) (traitScope : Bool) (logica
   let mut result := []
   for i in [:sc.generics.size] do
     -- a logical parameter's type (`k: Lifetime`) is no requirement
-    if sc.generics[i]!.kind == .logical then continue
+    if sc.generics[i]!.kind != .type then continue
     result := result ++ (← bounds w sc (.param i) sc.generics[i]!.boundNodes traitScope logical)
   return result
 
@@ -241,6 +248,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let f := tf.src
   if f.kind n != "TraitItem" then throw "unrepresented trait declaration"
   let gs := genericsOf w fi n
+  if gs.any (·.kind == .const) then throw "unrepresented const parameter of a trait"
   let ps ← parameters w fi gs
   let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type}
   let selfApp : TraitApplication := {
@@ -397,6 +405,14 @@ private partial def finish (w : World) : Build Unit := do
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := name != "str",plain := true}]}}
+    | .number n => modify fun s => {s with program := {s.program with structs :=
+        s.program.structs ++ [{name := numberName n,fields := [],copy := true,plain := true}]}}
+    | .array =>
+      -- its classes are its elements'
+      let ps := (List.range 2).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
+        {parameters := ps,definition := {
+          name := arrayName,fields := [("0",.param (parameter false 0))],copy := true,plain := true}}]}}
     | .arrow =>
       -- Logical functions retain the domain and codomain for matching.
       -- Their representation has no runtime fields or class requirements.
@@ -460,6 +476,9 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
 partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
   match t with
   | .named n =>
+    if n.startsWith "source number " then
+      let some n := (n.drop "source number ".length).toString.toNat? | throw "unknown source number"
+      return .number n
     if !n.startsWith "source primitive " then throw "unknown source atom"
     let name := (n.drop "source primitive ".length).toString
     if intNames.contains name then return .int name
@@ -491,12 +510,14 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     return .fnPtr params (← decode traitScope r) false
   | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
   | .slice u => return .slice (← decode traitScope u)
-  | .array u n => return .array (← decode traitScope u) (some n)
   | .apply n args [] =>
     let args ← args.mapM (decode traitScope)
     if n == "source arrow" then
       let [a,b] := args | throw "wrong source arrow arity"
       return .arrow a b
+    if n == arrayName then
+      let [a,b] := args | throw "wrong source array arity"
+      return .array a b
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
     if n.startsWith "source tuple " then
       let some arity := (n.drop "source tuple ".length).toString.toNat? | throw "unknown source tuple"

@@ -15,7 +15,8 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .str => some (.node "str" [])
   | .never => some (.node "!" [])
   | .tuple ts => do return .node "tuple" (← ts.mapM (headPattern w))
-  | .array t (some n) => do return .node s!"array:{n}" [← headPattern w t]
+  | .array t n => do return .node "array" [← headPattern w t, ← headPattern w n]
+  | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
   | .fnPtr ps r ext => do return .node s!"fn:{ext}" ((← ps.mapM (headPattern w)) ++ [← headPattern w r])
@@ -27,7 +28,6 @@ partial def headPattern (w : World) : Ty → Option Pattern
       let mut out := []
       for (g,t) in adt.generics.toList.zip args do
         if g.kind == .logical then continue
-        if g.kind == .const then return ← none
         out := out ++ [← headPattern w t]
       return .node k out
   | _ => none

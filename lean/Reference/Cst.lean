@@ -76,6 +76,10 @@ tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=
   f.kind n == "StructItem" && f.has n "PermWord"
 
+/-- The `const N: T` whose name is the token `decl`. -/
+def constParam (f : SFile) (decl : Nat) : Option Nat :=
+  (List.range decl).reverse.find? fun j => f.kind j == "ConstParam" && f.elems[j]!.next > decl
+
 /-- The type a parenthesized type `(T)` stands for; any other type is
 itself. -/
 partial def unparenthesized (f : SFile) (n : Nat) : Nat :=
