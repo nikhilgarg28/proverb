@@ -2982,13 +2982,16 @@ fn search_reads_the_laws_of_a_generic_implementation() {
     for item in ["Nat", "List<Nat>", "(Nat, bool)"] {
         expect_accepted(&make("", item, "a == b", "a === b"));
     }
-    expect_accepted(&make("<T: Copy + ExactEquiv>", "T", "a == b", "a === b"));
-    expect_accepted(&make("<T: Copy + Equiv>", "T", "a === b", "a == b"));
-    // the element's relation may hold of different values
-    expect_source_error(
-        &make("<T: Copy + Equiv>", "T", "a == b", "a === b"),
-        "P0312",
-    );
+    // the type parameter as the item, and inside a tuple's type
+    for item in ["T", "(T, Nat)"] {
+        expect_accepted(&make("<T: Copy + ExactEquiv>", item, "a == b", "a === b"));
+        expect_accepted(&make("<T: Copy + Equiv>", item, "a === b", "a == b"));
+        // the element's relation may hold of different values
+        expect_source_error(
+            &make("<T: Copy + Equiv>", item, "a == b", "a === b"),
+            "P0312",
+        );
+    }
 }
 
 /// `core.syntax.decls`: what a struct is given for its parameters is never

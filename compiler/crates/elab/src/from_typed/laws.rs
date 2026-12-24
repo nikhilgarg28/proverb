@@ -302,7 +302,7 @@ fn replace_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Tm {
             return Some(shift(st, to, depth));
         }
         match st.tm_view(u) {
-            View::App { .. } | View::Pi { .. } | View::Lam { .. } => None,
+            View::App { .. } | View::Pi { .. } | View::Lam { .. } | View::ShapeTy { .. } => None,
             _ => Some(u),
         }
     })
