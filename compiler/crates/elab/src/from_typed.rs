@@ -26,6 +26,7 @@ use std::fmt;
 use std::mem;
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::{Unfound, Why};
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -69,6 +70,7 @@ mod props;
 mod ranges;
 mod results;
 mod search;
+mod strategy;
 mod unused;
 
 use conditions::Knows;
@@ -1582,6 +1584,9 @@ pub struct LogicDef {
     pub ty: c::TmTree,
     pub value: kept::Kept,
     pub holes: Vec<holes::Hole>,
+    /// The proofs that its signature leaves to the search, definitions that
+    /// `ty` and `value` name.
+    pub signature: Vec<(String, LogicDef)>,
     #[serde(skip)]
     proof_sites: ProofSites,
     #[serde(skip)]
@@ -1641,7 +1646,8 @@ pub enum SourceMessage {
     Unsupported(Box<str>),
     Plain(&'static str),
     Text(Box<str>),
-    CannotCompute,
+    /// What a strategy was left with, or why it stopped.
+    Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry (`fn.contract.find`).
@@ -1690,13 +1696,13 @@ pub fn arithmetic_requirement(op: c::ArithOp, signed: bool, width: Option<u32>) 
 }
 
 impl SourceMessage {
-    pub fn render(&self, source: &str) -> String {
+    pub fn render(&self) -> String {
         match self {
             Self::Unsupported(what) => format!("the compiler does not support {what} yet"),
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
-            Self::CannotCompute => format!("cannot prove {source} by compute"),
+            Self::Unfound(e) => e.message.clone(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
             }
@@ -1706,17 +1712,6 @@ impl SourceMessage {
             Self::MissingEntry(ty) => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
-        }
-    }
-}
-
-impl SourceError {
-    fn cannot_compute(file: u32) -> Self {
-        Self {
-            file,
-            code: 312,
-            message: SourceMessage::CannotCompute,
-            help: "Computation uses no local facts. Omit `by compute` to search for a proof, or give one explicitly.".into(),
         }
     }
 }
@@ -1766,7 +1761,7 @@ impl Unproved {
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.diagnostic {
-            Some(d) => f.write_str(&d.message.render("this proposition")),
+            Some(d) => f.write_str(&d.message.render()),
             None if self.internal => write!(f, "{}", self.construct),
             None => write!(f, "the compiler does not support {} yet", self.construct),
         }
@@ -1818,11 +1813,10 @@ pub enum Elaborated {
     Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
     /// An implementation of a trait.
     Impl(c::Impl),
-    /// A logical definition with its checked equation when requested.
-    Definitions(Vec<proverb_core::proof_kernel::Definition>),
-    /// A `logic fn` whose body leaves proofs to the search: a definition
-    /// once they are found, after the definitions it uses.
-    Pending(Box<Pending>),
+    /// A logical definition with its checked equation when requested, and
+    /// what of it leaves proofs to the search: definitions once they are
+    /// found, after the definitions they use.
+    Definitions(Vec<proverb_core::proof_kernel::Definition>, Vec<Pending>),
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
@@ -1866,8 +1860,7 @@ impl Elaborated {
                     }
                 }
             }
-            Elaborated::Definitions(_)
-            | Elaborated::Pending(_)
+            Elaborated::Definitions(..)
             | Elaborated::Inductive(_)
             | Elaborated::Prop(_)
             | Elaborated::Nothing => {}
@@ -2047,6 +2040,7 @@ fn elaborate_with_reads(
                             chain,
                             bounds: body.bounds,
                             ranges: body.ranges,
+                            strategies: body.strategies,
                             returned: body.returned,
                             guarantees: body.guarantees,
                         },
@@ -2086,17 +2080,21 @@ fn elaborate_with_reads(
             Ok(Elaborated::Nothing)
         }
         t::DeclKind::LogicFn(f) => {
-            let def = match tys.definition(&name) {
+            let mut def = match tys.definition(&name) {
                 Some(v) => v.clone(),
                 None => tys.logic_fn(f, &local_names(f))?,
             };
+            let later = |(name, def)| Pending {
+                name,
+                file: d.file,
+                node: d.node,
+                def,
+            };
+            let signature = mem::take(&mut def.signature);
+            let mut pending: Vec<_> = signature.into_iter().map(later).collect();
             if !def.holes.is_empty() || def.fuel.is_some() {
-                return Ok(Elaborated::Pending(Box::new(Pending {
-                    name,
-                    file: d.file,
-                    node: d.node,
-                    def,
-                })));
+                pending.push(later((name, def)));
+                return Ok(Elaborated::Definitions(vec![], pending));
             }
             let LogicDef {
                 ty, value, opaque, ..
@@ -2129,9 +2127,9 @@ fn elaborate_with_reads(
                     arity,
                 )
                 .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
-                return Ok(Elaborated::Definitions(ds));
+                return Ok(Elaborated::Definitions(ds, pending));
             }
-            Ok(Elaborated::Definitions(vec![definition]))
+            Ok(Elaborated::Definitions(vec![definition], pending))
         }
         t::DeclKind::Static {
             ty,
@@ -2567,14 +2565,13 @@ fn elaborate_with_reads(
                     unsupported(d.node, "a proposition the proof checker does not represent")
                 })
             };
-            Ok(Elaborated::Definitions(vec![
-                proverb_core::proof_kernel::Definition {
-                    name,
-                    r#type: lower(&ty)?,
-                    value: lower(&value)?.into(),
-                    opaque_body: true,
-                },
-            ]))
+            let definition = proverb_core::proof_kernel::Definition {
+                name,
+                r#type: lower(&ty)?,
+                value: lower(&value)?.into(),
+                opaque_body: true,
+            };
+            Ok(Elaborated::Definitions(vec![definition], vec![]))
         }
         _ => unsupported(d.node, "this kind of declaration"),
     }
@@ -3219,13 +3216,13 @@ pub(crate) fn elaborate_program_over(
                 p.inductives.extend(interface);
             }
             Elaborated::Impl(i) => p.impls.push(i),
-            Elaborated::Definitions(ds) => {
+            Elaborated::Definitions(ds, later) => {
+                pending.extend(later);
                 for def in &ds {
                     sites.insert(def.name.clone(), (d.file, d.node));
                 }
                 p.definitions.extend(ds);
             }
-            Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Prop(prop) => propositions.push(*prop),
             Elaborated::Bound(b) => p.bound.extend(b),
@@ -3533,34 +3530,17 @@ fn fill_definitions(
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
         let value = c::tree::id(st, &def.value);
-        let value = match holes::fill(k.view(), st, value, &def.parameters) {
-            Ok(v) => Ok(c::tree::tree(st, v)),
-            Err(holes::Unfilled::Unproved { id, l, why }) => {
-                if let Some(failed) = holes::misstated(k.view(), st, &l)
-                    && let Some(error) = sources.failed_annotation(&name, &failed)
-                {
-                    return Err(error);
-                }
-                let h = def.holes.iter().find(|h| h.id == id);
-                Err(Unsupported {
-                    node: h.map(|h| h.node).unwrap_or(node),
-                    construct: "a proof".into(),
-                    internal: false,
-                    file: None,
-                    diagnostic: Some(
-                        Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                            why,
-                        }
-                        .into(),
-                    ),
-                })
+        let value = holes::fill(k.view(), st, value, &def.parameters).map_err(|e| {
+            if let holes::Unfilled::Unproved { l, .. } = &e
+                && let Some(failed) = holes::misstated(k.view(), st, l)
+                && let Some(error) = sources.failed_annotation(&name, &failed)
+            {
+                return error;
             }
-            Err(holes::Unfilled::Form) => {
-                unsupported(node, "a logic fn whose proofs stand under this form")
-            }
-        }?;
+            let form = "a logic fn whose proofs stand under this form";
+            unfilled(e, file, node, &def.holes, form)
+        })?;
+        let value = c::tree::tree(st, value);
         let lower = |t: &c::TmTree| {
             c::tree::lower_closed(t)
                 .or_else(|_| unsupported(node, "a logic fn the proof checker does not represent"))
@@ -3666,34 +3646,58 @@ fn fill_definitions(
         let (_, sig) = &mut p.fns[slot];
         let node = holes.first().map(|h| h.node).unwrap_or(t::NodeId(0));
         k.scope = sig.type_params.clone();
-        fill_sig(&k, st, sig).map_err(|e| match e {
-            holes::Unfilled::Unproved { id, why, .. } => {
-                let h = holes.iter().find(|h| h.id == id);
-                Unsupported {
-                    node: h.map(|h| h.node).unwrap_or(node),
-                    construct: "a proof".into(),
-                    internal: false,
-                    file: None,
-                    diagnostic: Some(
-                        Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                            why,
-                        }
-                        .into(),
-                    ),
-                }
-            }
-            holes::Unfilled::Form => Unsupported {
-                node,
-                construct: "a contract whose proofs stand under this form".into(),
-                internal: false,
-                file: None,
-                diagnostic: None,
-            },
+        fill_sig(&k, st, sig).map_err(|e| {
+            let form = "a contract whose proofs stand under this form";
+            unfilled(e, file, node, &holes, form)
         })?;
     }
     Ok(logic)
+}
+
+/// The error for a definition or contract with `holes`, one of them not
+/// filled. `form` says what is not supported where the walk stopped.
+fn unfilled(
+    e: holes::Unfilled,
+    file: u32,
+    node: t::NodeId,
+    holes: &[holes::Hole],
+    form: &'static str,
+) -> Unsupported {
+    let error = |node, construct: &'static str, diagnostic, internal| Unsupported {
+        node,
+        construct: construct.into(),
+        diagnostic,
+        internal,
+        file: None,
+    };
+    let (id, why) = match e {
+        holes::Unfilled::Unproved { id, why, .. } => (id, why),
+        holes::Unfilled::Form => return error(node, form, None, false),
+    };
+    let hole = holes.iter().find(|h| h.id == id);
+    let node = hole.map_or(node, |h| h.node);
+    let unproved = |why| {
+        let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
+        let e = Unproved { file, callee, why };
+        error(node, "a proof", Some(e.into()), false)
+    };
+    match why {
+        Some(Why::Strategy(e)) => {
+            let e = SourceError {
+                file,
+                code: e.code,
+                help: e.help.clone(),
+                message: SourceMessage::Unfound(e),
+            };
+            error(node, "a proof", Some(e), false)
+        }
+        Some(Why::Broken(what)) => Unsupported {
+            construct: String::from(what).into(),
+            ..error(node, "", None, true)
+        },
+        Some(Why::Note(note)) => unproved(Some(note.into())),
+        None => unproved(None),
+    }
 }
 
 /// The natural exponent `W - 1` for a positive width `W = e + 1`.
@@ -3871,21 +3875,21 @@ impl Sources<'_> {
         error: c::kernel::Unadmitted,
         at: Option<(u32, t::NodeId)>,
     ) -> Unsupported {
-        use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_VALUE};
+        use proverb_core::proof_kernel::{FailedBinding, WRONG_PROOF, WRONG_RESULT};
         let c::kernel::Unadmitted { decl, why, binding } = error;
         if let Some(FailedBinding::Leading(_, term) | FailedBinding::Nested(term)) = &binding
             && let Some(error) = self.failed_annotation(name, term)
         {
             return error;
         }
-        if why.ends_with(WRONG_VALUE)
+        if why.ends_with(WRONG_RESULT)
             && let Some((error, node)) = self.origin(name).and_then(FnOrigins::rejected_proof)
         {
             return wrong_proof(error, node);
         }
         let at = at.or_else(|| self.sites.get(name).copied());
         if let Some((file, node)) = at
-            && why.ends_with(WRONG_PROOF)
+            && (why.ends_with(WRONG_PROOF) || why.ends_with(WRONG_RESULT))
         {
             let error = SourceError {
                 file,
@@ -3993,7 +3997,9 @@ type Dependent<'a> = (&'a str, Option<(u32, t::NodeId)>, BTreeSet<&'a str>);
 /// that, through a helper or another trait's member at some type, needs
 /// that same implementation, can never be admitted. Reported at the first
 /// such definition written, with the chain of definitions it uses until
-/// it comes back. A definition naming itself is left to its own check.
+/// it comes back. A definition whose own strategy names or runs it is one
+/// (`logic.strategy.names`); any other that uses itself is left to its own
+/// check.
 fn logical_cycles(
     st: &Store,
     p: &c::Program,
@@ -4029,7 +4035,7 @@ fn logical_cycles(
         .collect();
     let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
-    let edges: Vec<Vec<usize>> = defs
+    let mut edges: Vec<Vec<usize>> = defs
         .iter()
         .map(|(name, _, used)| {
             used.iter()
@@ -4038,6 +4044,13 @@ fn logical_cycles(
                 .collect()
         })
         .collect();
+    for (i, d) in pending.iter().enumerate() {
+        let mut parts = [&d.def.ty, &d.def.value].into_iter();
+        if parts.any(|t| holes::requested(t).contains(d.name.as_str())) {
+            let i = p.definitions.len() + i;
+            edges[i].push(i);
+        }
+    }
     // the shortest way back to `from`, by breadth-first search
     let back_to = |from: usize| -> Option<Vec<usize>> {
         let mut prev = vec![None; defs.len()];
@@ -4074,10 +4087,20 @@ fn logical_cycles(
     let Some((file, node, path)) = on_cycle.into_iter().min_by_key(|(f, n, _)| (*f, n.0)) else {
         return Ok(());
     };
-    let names: Vec<String> = path.iter().map(|&i| readable(st, p, defs[i].0)).collect();
+    let declared = path.iter().any(|&i| i >= first_proposition);
+    // a proof in a signature is part of what the signature is of
+    let mut path: Vec<&str> = path
+        .iter()
+        .map(|&i| holes::signature_of(defs[i].0))
+        .collect();
+    path.dedup();
+    if path.len() > 1 && path.first() == path.last() {
+        path.pop();
+    }
+    let names: Vec<String> = path.iter().map(|name| readable(st, p, name)).collect();
     // A declared proposition is declared from what its conditions use
     // (`logic.prop.decl.mutual`).
-    if path.iter().any(|&i| i >= first_proposition) {
+    if declared && names.len() > 1 {
         let short: Vec<String> = names
             .iter()
             .map(|n| format!("`{}`", n.rsplit("::").next().unwrap_or(n)))
@@ -4108,6 +4131,23 @@ fn logical_cycles(
         .skip(2)
         .map(|n| format!(", which uses `{n}`"))
         .collect::<String>();
+    let (message, help) = match names.as_slice() {
+        [x] => (
+            SourceMessage::Text(format!("`{x}` depends on itself").into()),
+            format!(
+                "The strategy of a proof in `{x}` names `{x}` or runs it, and `{x}` is checked only once its proofs are found. Name what the proof needs in its place, or call `{x}` in the proof if it is recursive."
+            ),
+        ),
+        _ => (
+            SourceMessage::Plain(
+                "this logical definition depends on itself through the definitions it uses",
+            ),
+            format!(
+                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
+                names[0], names[1], names[0]
+            ),
+        ),
+    };
     Err(Unsupported {
         node,
         construct: "a proof".into(),
@@ -4116,15 +4156,8 @@ fn logical_cycles(
         diagnostic: Some(SourceError {
             file,
             code: crate::codes::LOGICAL_CYCLE.0,
-            message: SourceMessage::Plain(
-                "this logical definition depends on itself through the definitions it uses",
-            ),
-            help: format!(
-                "`{}` uses `{}`{chain}, which uses `{}` again. Prove one of them without the others, or override the default that closes the cycle.",
-                names[0],
-                names.get(1).unwrap_or(&names[0]),
-                names[0]
-            ),
+            message,
+            help,
         }),
     })
 }
@@ -5953,6 +5986,8 @@ pub struct Origins {
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
+    /// Where the strategy that fills a hole is written.
+    pub strategies: BTreeMap<u32, t::NodeId>,
     /// The holes of written proofs a return compares with the declared
     /// result along the rewrites in force (`logic.rewrite.compare`).
     pub returned: BTreeSet<u32>,
@@ -7064,6 +7099,8 @@ struct Body<'a> {
     bounds: BTreeMap<u32, t::NodeId>,
     /// The ranges whose bounds are facts of the block.
     ranges: Vec<t::NodeId>,
+    /// Where the strategy that fills a hole is written.
+    strategies: BTreeMap<u32, t::NodeId>,
     /// The written-proof holes a return compares with the result.
     returned: BTreeSet<u32>,
     /// The holes of the `gives` proved at the exits of a try block.
@@ -7398,11 +7435,7 @@ impl<'a> Body<'a> {
         let needs = template.needs();
         let (prop, _) = self.settle(template);
         let value = match value.kind {
-            t::ExprKind::Hole => {
-                let id = self.next_id;
-                self.next_id += 1;
-                c::TmTree::Hole { id }
-            }
+            t::ExprKind::Hole => self.hole_at(value.node)?,
             t::ExprKind::Lambda { .. } => self.logic_with_goal(value, Some(prop.clone()))?.0,
             _ => self.logic_term(value)?,
         };
@@ -7772,6 +7805,7 @@ impl<'a> Body<'a> {
             next_id: 0,
             bounds: BTreeMap::new(),
             ranges: vec![],
+            strategies: BTreeMap::new(),
             returned: BTreeSet::new(),
             guarantees: BTreeSet::new(),
             aliases: BTreeMap::new(),
@@ -8541,10 +8575,14 @@ impl<'a> Body<'a> {
         });
         let mut write = read.clone();
         element_steps(&mut write, &mut |_, proof| {
-            if let c::TmTree::Hole { id } = c::tree::tree(self.st, *proof) {
-                let id = holes::request(self.next_id, holes::procedure(id));
+            let hole = c::tree::tree(self.st, *proof);
+            if let Some(of) = hole.hole() {
+                let id = self.next_id;
                 self.next_id += 1;
-                *proof = self.id(&c::TmTree::Hole { id });
+                if let Some(&node) = self.strategies.get(&of) {
+                    self.strategies.insert(id, node);
+                }
+                *proof = self.id(&holes::renumbered(&hole, id));
             }
         });
         (read, write)
@@ -12868,7 +12906,8 @@ impl<'a> Body<'a> {
                             logic::Scope::in_body(&self.contract, &self.names, self.next_id);
                         scope.parts = parts;
                         let prop = self.tys.proof_type(h, &value, &mut scope)?;
-                        self.next_id = scope.next_id.unwrap_or(self.next_id);
+                        let (next, strategies) = scope.numbered();
+                        self.numbered(next, strategies);
                         let Some(at) = self.integer_snapshot(&hi) else {
                             return unsupported(e.node, "a range endpoint without a snapshot");
                         };
@@ -12956,7 +12995,8 @@ impl<'a> Body<'a> {
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
             s.parts = parts;
             let r#type = self.tys.entry_type(a.node, a.ty, &mut s)?;
-            self.next_id = s.next_id.unwrap_or(self.next_id);
+            let (next, strategies) = s.numbered();
+            self.numbered(next, strategies);
             logic::first_order_match(pattern, &r#type, &mut solved);
         }
         solved
@@ -13148,14 +13188,40 @@ impl<'a> Body<'a> {
     /// Evaluate explicit evidence only after the operands it refers to.
     /// The checker supplies the goal at the use site for a pending proof.
     fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
-        let procedure = match proof {
+        let hole = match proof {
             Some(t::PrimProof::Term(p)) => return self.logic_id(p),
-            Some(t::PrimProof::By(proc)) => Some(*proc),
-            None => None,
+            Some(t::PrimProof::By(node)) => self.hole_at(*node)?,
+            None => c::TmTree::Hole { id: self.next() },
         };
-        let id = holes::request(self.next_id, procedure);
+        Ok(self.id(&hole))
+    }
+
+    /// The number of a new hole or current value.
+    fn next(&mut self) -> u32 {
         self.next_id += 1;
-        Ok(self.id(&c::TmTree::Hole { id }))
+        self.next_id - 1
+    }
+
+    /// A hole that is left at `node`, for the strategy written there.
+    fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
+        let id = self.next();
+        if self.tys.d.strategy(node).is_none() {
+            return Ok(c::TmTree::Hole { id });
+        }
+        let parts = self.alias_parts();
+        let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        s.parts = parts;
+        s.stated = &self.stated;
+        let hole = self.tys.hole_at(id, node, &mut s)?;
+        let (next, strategies) = s.numbered();
+        self.numbered(next, strategies);
+        Ok(hole)
+    }
+
+    /// Take over what a scope of this body numbered.
+    fn numbered(&mut self, next: Option<u32>, strategies: Vec<(u32, t::NodeId)>) {
+        self.next_id = next.unwrap_or(self.next_id);
+        self.strategies.extend(strategies);
     }
 
     /// A call of the primitive operation `prim` on `args`; a proved one
@@ -13201,7 +13267,7 @@ impl<'a> Body<'a> {
             return self.logic_id(p);
         };
         let proof = self.logic_term(p)?;
-        if matches!(p.kind, t::ExprKind::Hole) {
+        if proof.hole().is_some() {
             return Ok(self.id(&proof));
         }
         // A fixed-width operation can also have a target-dependent
@@ -13282,7 +13348,8 @@ impl<'a> Body<'a> {
                 file: None,
             });
         }
-        self.next_id = scope.next_id.unwrap_or(self.next_id);
+        let (next, strategies) = scope.numbered();
+        self.numbered(next, strategies);
         let supplied = holes::subst_under(&supplied, &[(PRED.into(), tr::bound(0))]);
         let required = holes::subst_under(&required, &[(PRED.into(), tr::bound(1))]);
         let mut subst = vec![];
@@ -13898,9 +13965,8 @@ impl<'a> Body<'a> {
             && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
-            let id = self.next_id;
-            self.next_id += 1;
-            self.let_fact(x, &prop, &c::TmTree::Hole { id });
+            let hole = self.hole_at(e.node)?;
+            self.let_fact(x, &prop, &hole);
             return Ok(());
         }
         if matches!(e.kind, t::ExprKind::Lambda { .. })
@@ -13924,18 +13990,15 @@ impl<'a> Body<'a> {
             }
             t::ExprKind::Prove(p) => {
                 let (prop, opened) = self.logic_with_openings(p)?;
-                let value = opened
-                    .iter()
-                    .find_map(|o| o.equation(&prop))
-                    .unwrap_or_else(|| {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        if opened.is_empty() {
-                            c::TmTree::Hole { id }
-                        } else {
-                            holes::written(prop.clone(), id)
-                        }
-                    });
+                let known = match self.tys.d.strategy(e.node) {
+                    None => opened.iter().find_map(|o| o.equation(&prop)),
+                    Some(_) => None,
+                };
+                let value = match known {
+                    Some(proof) => proof,
+                    None if opened.is_empty() => self.hole_at(e.node)?,
+                    None => holes::written(prop.clone(), self.hole_at(e.node)?),
+                };
                 (prop, value, opened)
             }
             _ => {
@@ -14265,12 +14328,14 @@ impl<'a> Body<'a> {
         s.prerequisites = Some(vec![]);
         s.stated = &self.stated;
         let term = read(&self.tys, &mut s)?;
-        self.next_id = s.next_id.unwrap_or(self.next_id);
-        let needs = s.prerequisites.into_iter().flatten();
+        let openings = mem::take(&mut s.openings);
+        let needs = s.prerequisites.take().unwrap_or_default();
+        let (next, strategies) = s.numbered();
+        self.numbered(next, strategies);
         Ok(Read {
             term,
-            openings: s.openings,
-            needs: needs.collect(),
+            openings,
+            needs,
         })
     }
 
@@ -16208,7 +16273,8 @@ impl<'a> Body<'a> {
         };
         matches!(&e.kind, t::ExprKind::Call { callee, args, .. }
             if self.tys.env.unreachable_fns.contains(&self.tys.path(callee.item))
-                && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)))
+                && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)
+                    && self.tys.d.strategy(p.node).is_none()))
     }
 
     /// The test of a union's variant (`ops.union`): a union has no tag to

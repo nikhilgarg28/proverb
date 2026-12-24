@@ -14,6 +14,7 @@ mod by;
 pub(crate) mod chain;
 mod patterns;
 pub(crate) mod props;
+pub(crate) mod strategy;
 mod type_applications;
 mod unused;
 pub(crate) mod usefulness;
@@ -101,6 +102,9 @@ pub(crate) enum VarKind {
     Any,
     Int,
     Float,
+    /// what follows `by`: a proof or a strategy, which its type tells
+    /// (`logic.prove.strategy`)
+    Evidence,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -177,6 +181,15 @@ struct Local {
     origin: Origin,
 }
 
+/// A `_`, or a `prove!(_) by e`, whose place does not yet say that a proof
+/// is expected there.
+#[derive(Clone, Copy, Debug)]
+struct OpenHole {
+    span: Span,
+    ty: Ty,
+    prove: bool,
+}
+
 /// A type a destructure introduced (`gen.any.destructure`).
 #[derive(Clone, Copy, Debug)]
 struct Opened {
@@ -209,6 +222,17 @@ enum Origin {
     Alias,
     /// a binding of a `match` on a borrow
     Match,
+}
+
+/// What `<T as Tr>::f` names.
+struct QualifiedMember<'r> {
+    name: Node<'r>,
+    /// The trait's own declaration of it.
+    declared: FnId,
+    /// `T` and the arguments of `Tr`.
+    actual: Vec<Ty>,
+    /// The implementation, where no bound says that there is one.
+    implementation: Option<ImplId>,
 }
 
 /// What a method's name finds.
@@ -342,6 +366,8 @@ pub struct Body {
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     /// Primitive operation and operand node, indexed by call.
     pub builtins: FastMap<u32, (BuiltinOp, u32)>,
+    /// The logic fn each name of a `names!` is, by the name's node.
+    pub names: FastMap<u32, FnId>,
     /// Each scope a `using` block enters (`ops.using.head`), by the node
     /// the scope is named by: the block's statement, or a component of a
     /// tuple of places.
@@ -687,6 +713,11 @@ struct Fcx<'c, 'r> {
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
     builtins: FastMap<u32, (BuiltinOp, u32)>,
+    /// the logic fn each name of a `names!` is, by the name's node
+    names: FastMap<u32, FnId>,
+    /// inside a closure that is the strategy after `by`, where `names!` is
+    /// written (`logic.strategy.names`)
+    names_allowed: bool,
     /// where a `bool` stands for a proposition
     props: Vec<u32>,
     to_nat: Vec<u32>,
@@ -713,7 +744,7 @@ struct Fcx<'c, 'r> {
     /// each `_` that nothing expected to be a proof where it was checked,
     /// with its type: reported in [`Self::finish`] unless inference made
     /// it a proof (`types.tuple.dependent`)
-    open_holes: Vec<(Span, Ty)>,
+    open_holes: Vec<OpenHole>,
     /// checking the operation before a `by`: each type is recorded, for
     /// what it owes (`ops.by.ops`)
     by_operands: bool,
@@ -1038,6 +1069,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
             builtins: FastMap::default(),
+            names: FastMap::default(),
+            names_allowed: false,
             props: Vec::new(),
             to_nat: Vec::new(),
             prop_types: Vec::new(),
@@ -1617,7 +1650,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn fits(&self, var: u32, t: Ty) -> bool {
         let v = self.vars[var as usize];
         match v.kind {
-            VarKind::Any => true,
+            VarKind::Any | VarKind::Evidence => true,
             // a number written where a logical number is expected is one
             VarKind::Int => match self.tys.kind(t) {
                 Kind::Int(_) | Kind::Nat | Kind::LogicInt => true,
@@ -1902,12 +1935,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let (vi, vj) = (self.vars[i as usize].kind, self.vars[j as usize].kind);
                 let kind = match (vi, vj) {
                     (VarKind::Any, k) | (k, VarKind::Any) => k,
+                    (VarKind::Evidence, k) | (k, VarKind::Evidence) => k,
                     (k, l) if k == l => k,
                     _ => return false,
                 };
                 let numeral = match (vi, vj) {
-                    (VarKind::Any, _) => self.vars[j as usize].numeral,
-                    (_, VarKind::Any) => self.vars[i as usize].numeral,
+                    (VarKind::Any | VarKind::Evidence, _) => self.vars[j as usize].numeral,
+                    (_, VarKind::Any | VarKind::Evidence) => self.vars[i as usize].numeral,
                     _ => self.vars[i as usize].numeral && self.vars[j as usize].numeral,
                 };
                 self.vars[j as usize].kind = kind;
@@ -2145,7 +2179,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
                 VarKind::Float => "{float}".to_string(),
-                VarKind::Any => "_".to_string(),
+                VarKind::Any | VarKind::Evidence => "_".to_string(),
             },
             Kind::Unknown | Kind::Error => "_".to_string(),
             Kind::Any(l, b) => {
@@ -2369,6 +2403,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
         }
         d = self.default_notes(d, n, &[exp.ty, found]);
+        if let (Kind::Proof, Kind::Adt(id, _)) = (kw, kg)
+            && ["proof.proof", "proof.fact"]
+                .iter()
+                .any(|lang| self.cx.reader.is_lang(id, lang))
+        {
+            d = d
+                .note(format!("`{got}` describes a proof and is none"))
+                .help("only `prove!(..) by` makes a proof of what a strategy finds");
+        }
         if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
             d = self.int_help(d, n, from, to);
         }
@@ -3001,12 +3044,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
     /// only where the implementation is known and supplies the member.
-    fn unfold_access(
-        &mut self,
-        fid: FnId,
-        evidence: Option<&CallImpl>,
-        span: Span,
-    ) -> Option<FnId> {
+    /// `selected` is the implementation where `fid` is a trait's own
+    /// declaration of the member.
+    fn unfold_access(&mut self, fid: FnId, selected: Option<ImplId>, span: Span) -> Option<FnId> {
         use crate::logical_access::{Context, Denied, access};
         let sigs = self.cx.sigs;
         // where the callee is declared is part of its identity, read
@@ -3063,7 +3103,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // The first bound is the trait receiver. Coherence permits
                 // multiple disjoint implementations for the same constructor.
                 // Use this call's selection, including ordinary arguments.
-                let Some(CallImpl::Impl { id, .. }) = evidence else {
+                let Some(id) = selected else {
                     deny(
                         self,
                         "the call is resolved through a bound, so no implementation's body is known here".into(),
@@ -3075,11 +3115,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr) {
                     return None;
                 }
-                let Some(&target) = imp
-                    .methods
-                    .iter()
-                    .find(|m| sigs.fns[m.0 as usize].name == callee.name)
-                else {
+                let Some(target) = imp.supplies(sigs, &callee.name) else {
                     deny(
                         self,
                         format!(
@@ -3090,7 +3126,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return None;
                 };
-                (*id, target)
+                (id, target)
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
@@ -3730,7 +3766,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // `_` stands for a proof, or for the proposition expected, as in
         // `assume!(_)` (`logic.hole`); where nothing says that a proof is
         // expected, it stands for nothing (`types.tuple.dependent`)
-        for (span, ty) in std::mem::take(&mut self.open_holes) {
+        for OpenHole { span, ty, prove } in std::mem::take(&mut self.open_holes) {
             let ty = self.zonk(ty);
             // a type in error is reported already; one type checking does
             // not compute, such as a proof function's premise, is checked
@@ -3739,7 +3775,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 continue;
             }
             let d = match self.kind(ty) {
-                Kind::Proof | Kind::Prop => continue,
+                Kind::Proof => continue,
+                _ if prove => {
+                    self.nothing_due(span);
+                    continue;
+                }
+                Kind::Prop => continue,
                 Kind::Var(_) => Diagnostic::new(
                     codes::HOLE_NOT_PROOF,
                     "nothing says which proof this `_` stands for",
@@ -4182,8 +4223,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             else {
                 continue;
             };
-            let receiver = evidence.as_deref().and_then(|es| es.first());
-            if let Some(target) = self.unfold_access(*fid, receiver, span)
+            let selected = match evidence.as_deref().and_then(|es| es.first()) {
+                Some(CallImpl::Impl { id, .. }) => Some(*id),
+                _ => None,
+            };
+            if let Some(target) = self.unfold_access(*fid, selected, span)
                 && i < self.signature_unfolds
             {
                 self.exposure.push(Use::Opening(node, target));
@@ -4350,6 +4394,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 implementations,
                 call_input_indices: self.call_input_indices,
                 builtins: self.builtins,
+                names: self.names,
                 scopes: std::mem::take(&mut scopes),
                 props: {
                     let mut props = self.props;
@@ -5163,12 +5208,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             if let Some(&proof) = parts.get(2) {
-                let ty = s.mk(Kind::Proof);
-                let exp = Exp {
-                    ty,
-                    why: s.why(proof.span(), Reason::Said("`by` gives a proof")),
-                };
-                s.check(proof, Some(&exp));
+                s.evidence(proof);
             }
         });
         self.unit()
@@ -6553,23 +6593,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PathExpr
                 if let Some(exp) = exp
-                    && matches!(
-                        self.kind(self.shallow(exp.ty)),
-                        Kind::FnPtr(..) | Kind::Arrow(..)
-                    )
+                    && let expected = self.kind(self.shallow(exp.ty))
+                    && (matches!(expected, Kind::FnPtr(..) | Kind::Arrow(..))
+                        || self.asks_for_evidence(exp.ty))
                     && let Some(last) = last_segment(n)
                     && let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index())
                     && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id) =>
             {
-                match self.kind(self.shallow(exp.ty)) {
-                    Kind::Arrow(..) => self.logical_function_item(n, exp, fid),
-                    _ => self.function_pointer(n, exp, fid),
+                match expected {
+                    Kind::FnPtr(..) => self.function_pointer(n, exp, fid),
+                    _ => self.logical_function_item(n, exp, fid),
                 }
             }
             K::Lit => {
                 let t = self.lit(n);
                 self.expect(n, t, exp);
                 t
+            }
+            K::ClosureExpr
+                if self.logic
+                    && let Some(e) = exp
+                    && self.asks_for_evidence(e.ty) =>
+            {
+                self.evidence_closure(n, e)
             }
             // a closure where a proof is expected proves a `forall` or an
             // implication, one parameter per binder (`logic.prop.forall`)
@@ -6642,7 +6688,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(e) => e.ty,
                     None => self.fresh(VarKind::Any),
                 };
-                self.open_holes.push((n.span(), ty));
+                self.open_holes.push(OpenHole {
+                    span: n.span(),
+                    ty,
+                    prove: false,
+                });
                 ty
             }
             // `unfold!(f(args))`: a logical term of `f`'s result type, one
@@ -6678,9 +6728,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, b, exp);
                 b
             }
+            K::NamesExpr => {
+                let t = self.names_form(n);
+                self.expect(n, t, exp);
+                t
+            }
+            K::ProveExpr if strategy::proves_due(n) => self.due_proof(n, exp),
             K::ProveExpr | K::AssumeExpr => {
                 let prop = self.mk(Kind::Prop);
-                let proof = self.mk(Kind::Proof);
                 let parts = exprs(n);
                 self.logical(|s| match n.kind() {
                     K::ProveExpr => {
@@ -6691,12 +6746,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             };
                             s.check(*p, Some(&exp));
                         }
-                        if let Some(by) = parts.get(1).filter(|b| b.kind() != K::ComputeProof) {
-                            let exp = Exp {
-                                ty: proof,
-                                why: s.why(by.span(), Reason::Said("`by` gives a proof")),
-                            };
-                            s.check(*by, Some(&exp));
+                        if let Some(&by) = parts.get(1) {
+                            s.evidence(by);
                         }
                     }
                     K::AssumeExpr => {
@@ -8542,15 +8593,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(Def::Item(id)) = base
                     && self.cx.sigs.adts.contains_key(&id)
                 {
-                    let owner_type = callee
-                        .children()
-                        .filter(|n| n.kind() == K::PathSeg)
-                        .nth(names.len() - 2)
-                        .and_then(|path| path.child(K::GenericArgs))
-                        .map(|written| {
-                            self.type_lowerer()
-                                .applied_data(id, Some(written), written.span())
-                        });
+                    let owner_type = self.qualifier_type(callee, id);
                     match self.find_method(id, &name, last, true, owner_type) {
                         Method::Fn(fid, owner) => {
                             return self
@@ -8594,6 +8637,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => self.call_value(callee, last, &args),
         }
+    }
+
+    /// The type `Vec<u8>` of a path `Vec<u8>::f` through the item `id`,
+    /// where the path writes its arguments.
+    fn qualifier_type(&mut self, path: Node<'r>, id: ItemId) -> Option<Ty> {
+        let segments: Vec<_> = path.children().filter(|n| n.kind() == K::PathSeg).collect();
+        let [.., qualifier, _] = segments.as_slice() else {
+            return None;
+        };
+        let written = qualifier.child(K::GenericArgs)?;
+        Some(
+            self.type_lowerer()
+                .applied_data(id, Some(written), written.span()),
+        )
     }
 
     /// Whether a call names `enter` or `exit` of a scope trait, reported:
@@ -8702,50 +8759,51 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn qualified_call(&mut self, n: Node<'r>, callee: Node<'r>, args: &[Node<'r>]) -> Ty {
-        let types = callee
+        let Some(m) = self.qualified_member(callee) else {
+            self.unchecked_args(args);
+            return self.error_ty();
+        };
+        self.call_trait_member(n, m.name, m.declared, args, &m.actual)
+    }
+
+    /// The trait's member that `<T as Tr>::f` names, where something says
+    /// that `T` implements `Tr`, or an error.
+    fn qualified_member(&mut self, path: Node<'r>) -> Option<QualifiedMember<'r>> {
+        let types = path
             .children()
             .filter(|c| is_type_node(c.kind()))
             .collect::<Vec<_>>();
         let [receiver, trait_path] = types.as_slice() else {
-            return self.error_ty();
+            return None;
         };
-        let Some(name) = callee.child(K::Ident) else {
-            return self.error_ty();
-        };
+        let name = path.child(K::Ident)?;
         let Some(Def::Item(interface)) =
             last_segment(*trait_path).and_then(|t| self.cx.reader.def(self.file, t.index()))
         else {
-            self.unchecked_args(args);
             self.report(Diagnostic::new(
                 codes::NO_MEMBER,
                 "this qualifier does not name a trait",
                 trait_path.span(),
                 "expected a trait declaration",
             ));
-            return self.error_ty();
+            return None;
         };
         if self.direct_scope_call(interface, name) {
-            return self.error_ty();
+            return None;
         }
         let Some(tr) = self.cx.sigs.traits.get(&interface) else {
-            self.unchecked_args(args);
             self.report(Diagnostic::new(
                 codes::NO_MEMBER,
                 "this qualifier does not name a trait",
                 trait_path.span(),
                 "expected a trait declaration",
             ));
-            return self.error_ty();
+            return None;
         };
         let receiver_node = *receiver;
         let receiver = self.lower(*receiver);
         let receiver = self.projections_resolved(receiver);
-        let Some(arguments) =
-            self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)
-        else {
-            self.unchecked_args(args);
-            return self.error_ty();
-        };
+        let arguments = self.trait_arguments(*trait_path, last_args(*trait_path), &tr.generics)?;
         let explicit = self.f.bounds.iter().any(|b| {
             b.interface == interface && b.receiver == receiver && b.arguments == arguments
         });
@@ -8769,6 +8827,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let actual_tuple = self.mk(Kind::Tuple(list));
         let mut candidates = 0;
+        let mut only = None;
         for id in self
             .cx
             .sigs
@@ -8788,6 +8847,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let head = self.mk(Kind::Tuple(list));
             if crate::coherence::receiver_may_match(self.cx.sigs, &self.tys, head, actual_tuple) {
                 candidates += 1;
+                only = (candidates == 1).then_some(*id);
             }
         }
         let member = tr
@@ -8834,8 +8894,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("implement the trait for the type, or call a member it implements"),
             );
-            self.unchecked_args(args);
-            return self.error_ty();
+            return None;
         }
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
@@ -8854,11 +8913,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 )
                 .help("declare the required trait bound or provide its unique implementation"),
             );
-            self.unchecked_args(args);
-            return self.error_ty();
+            return None;
         }
-        let member = member.unwrap();
-        self.call_trait_member(n, name, member, args, &actual)
+        Some(QualifiedMember {
+            name,
+            declared: member?,
+            actual,
+            implementation: only.filter(|_| !explicit),
+        })
     }
 
     fn trait_arguments(
@@ -11275,7 +11337,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 VarKind::Int => true,
                 VarKind::Float => !ints_only,
                 // nothing is known of it yet
-                VarKind::Any => true,
+                VarKind::Any | VarKind::Evidence => true,
             },
             _ => false,
         }
@@ -13793,7 +13855,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || f.ret_mode != Mode::Val
         {
             Some("does not have a nonempty list of value arguments and a value result")
-        } else if self.f.file == f.file && self.f.node == f.node {
+        } else if self.f.file == f.file
+            && self.f.node == f.node
+            // a strategy that its own definition runs is refused where it
+            // is run (`logic.strategy.names`)
+            && !self.asks_for_evidence(exp.ty)
+        {
             Some("is being defined here and must be called directly to check termination")
         } else {
             None

@@ -5,6 +5,7 @@
 //! has a name in logic (`ops.by.operands`, P0324). That `p` proves exactly
 //! the obligation (`ops.by.prop`) is the kernel's to check.
 
+use super::strategy::Evidence;
 use super::{Exp, Fcx, Reason, exprs, first_expr};
 use crate::codes;
 use crate::items::GenericKind;
@@ -289,35 +290,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    /// `p`: `_`, a procedure, or a proof term (checked as logical code).
+    /// `p`: `_`, a strategy, or a proof term, which is about operands that
+    /// have a name in logic (`ops.by.operands`).
     fn by_proof(&mut self, p: Node<'r>, target: Node<'r>, owed: bool) {
-        match p.kind() {
-            K::Hole | K::ComputeProof => {}
-            _ => {
-                let proof = self.mk(Kind::Proof);
-                let exp = Exp {
-                    ty: proof,
-                    why: self.why(p.span(), Reason::Said("`by` gives a proof")),
-                };
-                self.logical(|s| {
-                    s.check(p, Some(&exp));
-                });
-                if owed && let Some(bad) = self.unnamed_operand(target) {
-                    let shown = self.text[bad.span().start as usize..bad.span().end as usize]
-                        .trim()
-                        .to_string();
-                    self.report(
-                        Diagnostic::new(
-                            codes::UNNAMED_OPERAND,
-                            format!("the proof is about `{shown}`, which has no name in logic"),
-                            bad.span(),
-                            "an operand the proposition cannot name",
-                        )
-                        .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
-                        .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
-                    );
-                }
-            }
+        if self.evidence(p) == Evidence::Strategy || p.kind() == K::Hole {
+            return;
+        }
+        if owed && let Some(bad) = self.unnamed_operand(target) {
+            let shown = self.text[bad.span().start as usize..bad.span().end as usize]
+                .trim()
+                .to_string();
+            self.report(
+                Diagnostic::new(
+                    codes::UNNAMED_OPERAND,
+                    format!("the proof is about `{shown}`, which has no name in logic"),
+                    bad.span(),
+                    "an operand the proposition cannot name",
+                )
+                .note("a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name")
+                .help("bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`"),
+            );
         }
     }
 
