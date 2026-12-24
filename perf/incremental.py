@@ -159,7 +159,7 @@ def check_timeline(row):
         raise RuntimeError(f"unexpected persistence path {cache}")
 
 
-def check(row, workload, full):
+def check(row, workload):
     if not row["sample"]:
         return
     if row["fresh"]:
@@ -193,23 +193,13 @@ def check(row, workload, full):
             if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
                     or table["eager"] + table["decoded"] > 12):
                 raise RuntimeError(f"unrelated library statements decoded {table}")
-            # Require a small linked closure even if an implementation
-            # could reuse every one of the disconnected library roots.
+            # Only what the test reaches is lowered, however large the
+            # program is. No test is in the library as others use it.
             for name in ("erased-instance", "linked-instance", "verified-ir-body"):
-                for work, limit in zip(records(row, name), (8, 16), strict=True):
-                    if not 1 <= work["recomputed"] + work["reused"] <= limit:
-                        raise RuntimeError(f"unexpected projected closure {work}")
-            # Every omitted declaration here is a monomorphic free
-            # function. Compare against this build's complete revision,
-            # including library instances shared between the two targets.
-            for base, now, projection in zip(records(full, "erased-instance"),
-                                              records(row, "erased-instance"),
-                                              records(row, "checked-components"), strict=True):
-                saved = (base["reused"] + base["recomputed"]
-                         - now["reused"] - now["recomputed"])
-                # A skipped file also omits its parent mod declaration.
-                if saved < projection["omitted"] - row.get("siblings", 0):
-                    raise RuntimeError(f"only saved {saved} instances for {projection}")
+                library, tests = (work["recomputed"] + work["reused"]
+                                  for work in records(row, name))
+                if library or not 1 <= tests <= 16:
+                    raise RuntimeError(f"unexpected closure {name} {library} {tests}")
             extra_reads = 0
             if row.get("ranges"):
                 for stage in records(row, "checked-components"):
@@ -277,22 +267,24 @@ def check(row, workload, full):
     n = row["functions"]
     both = (1, 1)
     zero = (0, 0)
+    # Only the test target lowers anything, and only what its test reaches.
+    lowered = (0, 1)
     # Per-target upper bounds. session.py also checks each executable
     # result and exact reuse counts for the single-body workloads.
     typed, elab, core, erased, native = {
         "unchanged": (zero, zero, zero, zero, 0),
-        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, (n-2,)*2, 1),
+        "edit-many": ((n-2,)*2, (n-2,)*2, (n-2,)*2, lowered, 1),
         "edit-predicates": (both, both, zero, zero, 0),
-        "edit-signature": (None, (1, 2), (1, 2), (1, 2), 2),
+        "edit-signature": (None, (1, 2), (1, 2), (0, 2), 2),
         "edit-static": (None, both, both, zero, 0),
         "edit-generic-body": (both, both, both, (0, 2), 1),
-        "edit-generic-edge": (both, both, both, both, 3),
-    }.get(workload, (both, both, both, both, 1))
+        "edit-generic-edge": (both, both, both, (0, 3), 3),
+    }.get(workload, (both, both, both, lowered, 1))
     # A changed call edge demands the second helper for the first time.
-    # Returning to the first helper must reuse its native object.
+    # Returning to the first helper must reuse its body and native object.
     edge = workload in ("edit-method", "edit-body")
     if edge and row["sample"] == 1:
-        native = 2
+        erased, native = (0, 2), 2
     if typed is not None:
         budget(row, "resolved-environment", zero)
         budget(row, "typed-export", typed)
@@ -303,7 +295,7 @@ def check(row, workload, full):
         budget(row, stage, erased)
     if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
         # A retiring runner must release the old snapshot before patching.
-        budget(row, "published-function", (0, int(workload != "unchanged")))
+        budget(row, "published-function", erased)
     if row["mode"] == "jitter":
         if workload in ("unchanged", "edit-method", "edit-body", "check-leaf"):
             hit = int(workload == "unchanged")
@@ -360,13 +352,12 @@ def run(compiler, workload, size, samples=2, *extra):
         actual = [row["sample"] for row in rows if row["mode"] == mode]
         if actual != list(range(samples+1)):
             raise RuntimeError(f"{mode} incomplete sample sequence {actual}")
-    initial = {row["mode"]: row for row in rows if not row["sample"]}
     for row in rows:
         check_timeline(row)
     if "--verify-incremental" not in extra or ("--fresh" in extra and workload == "edit-method"):
         for row in rows:
             try:
-                check(row, workload, initial[row["mode"]])
+                check(row, workload)
             except (KeyError, RuntimeError) as error:
                 raise RuntimeError(f"{workload} {row['mode']} sample {row['sample']}: {error}") from error
 

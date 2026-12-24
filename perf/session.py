@@ -199,6 +199,10 @@ def check_leaf_replay(row):
     # All helpers live in the second module. Its groups are unchanged.
     groups = ((n - (4 if headers else 3) + 127) // 128 + other_files - 1
               if other_files else roots // 128)
+    # No test is in the library as others use it, so nothing of it is lowered.
+    # The first edit is the first to call its helper.
+    calls = row.get("edit_method") or row.get("edit_body")
+    erased = 2 if calls and row["sample"] == 1 else 1
     for stage, expected in [
         ("module-revisions", [(other_files, 1), (other_files + 1, 0)]),
         ("selected-source-groups", [(groups, 1)]),
@@ -209,7 +213,7 @@ def check_leaf_replay(row):
         ("typed-export", [(n - 2, 1), (n, 1)]),
         ("elaborated-decl", [(n - 2 + headers, 1), (n + headers, 1)]),
         ("checked-body", [(n - 2, 1), (n, 1)]),
-        ("erased-instance", [1, 1]),
+        ("erased-instance", [0, erased]),
         ("resident-bodies", [(True, True, 1)] * 2),
         ("elaboration-ready", [(True, 1)] * 2),
         ("admission-work", [(True, 1)] * 2),

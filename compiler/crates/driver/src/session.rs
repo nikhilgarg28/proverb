@@ -376,7 +376,11 @@ impl Target {
             })
         });
         let result = timings.measure("erase", || {
-            let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
+            // Of a program that is restored in part, chosen functions need
+            // nothing else, and all of them only the library.
+            let restored = loaded.restored_declarations.is_some();
+            let closed = (loaded.cache.as_ref()).is_some_and(|cache| cache.project_library);
+            let admitted = if closed || (restored && roots.is_some()) {
                 admitted.project_client()
             } else {
                 admitted

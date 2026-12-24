@@ -1021,9 +1021,10 @@ impl<'p> PendingRevision<'_, 'p> {
         self.erase_with_library(target, policy, threads, None)
     }
 
-    /// Collect every client root and its imports. Only for a body
-    /// projection of a previously verified target with a closed library.
-    /// Never apply or publish a whole-program patch across that boundary.
+    /// Collect chosen functions, or else every client root, and their
+    /// imports. For a body projection of a previously verified target, whose
+    /// library must be closed if nothing is chosen. Never apply or publish a
+    /// whole-program patch across that boundary.
     pub fn project_client(mut self) -> Self {
         self.last = None;
         self.projected = true;
@@ -1062,8 +1063,6 @@ impl<'p> PendingRevision<'_, 'p> {
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
         let wanted = only.as_ref().map(|Roots(only)| &**only);
         let whole = wanted.is_none();
-        // Chosen functions reach into the library only for what they call.
-        let projected = projected && whole;
         let mut signatures = Signatures::default();
         for (i, old) in edits.iter().flat_map(|delta| &delta.previous_signatures) {
             let new = checked.program.fns.get(*i);
