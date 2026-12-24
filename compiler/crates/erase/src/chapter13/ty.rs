@@ -9,9 +9,11 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use std::collections::HashSet;
 use std::fmt;
 
-use super::{Cx, unsupported};
+use super::link::too_large;
+use super::{Cx, misaligned, unsupported};
 use crate::Result;
 
 /// Search the runtime type structure without following erased logical
@@ -416,10 +418,16 @@ impl<'p> Cx<'p> {
                 if phantom {
                     return Ok(RTy::Erased);
                 }
-                RTy::Named {
+                let r = RTy::Named {
                     name: name.clone(),
                     args: all(args)?,
+                };
+                if let Some(n) = self.align_number(t)
+                    && proverb_target::alignment(n).is_none()
+                {
+                    return Err(misaligned(&r, n));
                 }
+                r
             }
             Ty::FnPtr { modes, params, ret } => RTy::FnPtr(
                 modes
@@ -441,6 +449,90 @@ impl<'p> Cx<'p> {
                 RTy::Package(Box::new(self.rty(body)?), self.package_groups(binders)?)
             }
             Ty::Logical { .. } => RTy::Erased,
+        })
+    }
+
+    /// Whether a type is made of a struct declared with a number that is no
+    /// alignment, or points to one (`Erase.misaligned`).
+    pub(crate) fn is_misaligned(&self, t: &Ty) -> bool {
+        self.finds_misaligned(t, &mut vec![])
+    }
+
+    /// [`Cx::is_misaligned`], but for the types in `seen`.
+    fn finds_misaligned(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        let may = |u: &Ty| {
+            matches!(u, Ty::Assoc { .. })
+                || matches!(u, Ty::Named { name, .. }
+                    if self.may_misalign().contains(name.as_str()))
+        };
+        if !any_component(t, &may) {
+            return false;
+        }
+        let t = self.close(t, &vec![]);
+        let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+        match &t {
+            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
+                any(std::slice::from_ref(u))
+            }
+            Ty::Any { body, .. } => any(std::slice::from_ref(body)),
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                any(std::slice::from_ref(ret)) || any(params)
+            }
+            Ty::Named { args, .. } => {
+                if seen.contains(&t) || too_large(args) {
+                    return false;
+                }
+                seen.push(t.clone());
+                let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+                self.align_number(&t)
+                    .is_some_and(|n| proverb_target::alignment(n).is_none())
+                    || any(args)
+                    || (self.struct_fields(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, u)| any(std::slice::from_ref(u)))
+                    || (self.enum_variants(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, us)| any(us))
+            }
+            _ => false,
+        }
+    }
+
+    /// The structs and enums that [`Cx::is_misaligned`] may hold for at some
+    /// arguments, whatever those are: a struct aligned to a parameter or to
+    /// no alignment, and all that name one. Most functions name none, so
+    /// their types are not expanded.
+    fn may_misalign(&self) -> &HashSet<&'p str> {
+        self.may_misalign.get_or_init(|| {
+            let mut found: HashSet<&'p str> = (self.p.structs.iter())
+                .filter(|d| match d.align {
+                    Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
+                    Some(Len::Param { .. }) => true,
+                    None => false,
+                })
+                .map(|d| d.name.as_str())
+                .collect();
+            let mut before = 0;
+            while before != found.len() {
+                before = found.len();
+                let names = |t: &Ty| {
+                    any_component(t, &|u| match u {
+                        Ty::Named { name, .. } => found.contains(name.as_str()),
+                        Ty::Assoc { .. } => true,
+                        _ => false,
+                    })
+                };
+                let structs = (self.p.structs.iter())
+                    .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
+                    .map(|d| d.name.as_str());
+                let enums = (self.p.enums.iter())
+                    .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
+                    .map(|d| d.name.as_str());
+                let more: Vec<_> = structs.chain(enums).collect();
+                found.extend(more);
+            }
+            found
         })
     }
 

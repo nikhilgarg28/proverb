@@ -115,6 +115,11 @@ partial def RTy.show : RTy → String
 
 def unsupported (what : String) : String := s!"the compiler does not support {what} yet"
 
+/-- The error of a program with a run-time type `t`, declared aligned to a
+number `n` that is no alignment (`layout.repr.align`). -/
+def misalignedError (t : RTy) (n : Nat) : String :=
+  s!"`{t.show}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+
 /-- Erasure selects implementations by receiver, trait and type arguments.
 Keep declaration order and coalesce repeated paths to the same application.
 Logical indices and associated equalities do not select implementations. -/
@@ -150,8 +155,11 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   -- a Phantom type has no runtime representation (`erase.phantom`)
   | t@(.named n as _) =>
     if isPhantom P t then pure .erased
-    else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then
-      return .named n (← as.mapM (rty P))
+    else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then do
+      let rt := .named n (← as.mapM (rty P))
+      if let some k := P.alignNumber t then
+        unless Kernel.isAlignment k do throw (misalignedError rt k)
+      return rt
     else throw (unsupported "a named type that is not a struct or an enum")
   | .fnPtr ms ps r => return .fnPtr ((ms.map IMode.ofMode).zip (← ps.mapM (rty P))) (← rty P r)
   | .externFn .. => throw (unsupported "a C function pointer")
@@ -905,6 +913,51 @@ def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
   if mentionsParam ty then pure (.fnPtr (ps ++ [(.value, bytePtr)]) (.tuple []))
   else pure (.fnPtr ps (← rty P ty))
 
+/-- The deepest type argument that a function or a declared type may take,
+and the most types one may be made of. A generic function that calls itself
+at ever larger types, or a struct that holds itself so, asks for instances
+without end. The type checker rejects both (`gen.recursion`), but Core does
+not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles a
+type and nests it only once more. -/
+def argumentDepth : Nat := 64
+def argumentSize : Nat := 65536
+
+/-- What is left of `size` after taking the types that `t` is made of, or
+nothing when `t` nests deeper than `depth` or is made of more. -/
+def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
+  | 0, _, _ | _, 0, _ => none
+  | d + 1, n + 1, t =>
+    let parts := match t with
+      | .ptr t | .array t _ | .slice t | .any _ _ t => [t]
+      | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts
+      | .fnPtr _ ps r | .externFn ps r => r :: ps
+      | _ => []
+    parts.foldlM (takeType d) n
+
+/-- Whether a type argument is over either limit. -/
+def tooLarge (args : List Kernel.Ty) : Bool :=
+  args.any fun t => (takeType argumentDepth argumentSize t).isNone
+
+/-- The error of a program that asks for instances at ever larger types. -/
+def everLarger (what : String) : String :=
+  s!"{what}, so it cannot be compiled once per type"
+
+/-- Whether a type is made of a struct declared with a number that is no
+alignment, or points to one, `seen` the types it is in. -/
+partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
+  let t := normTy P t
+  let made := fun ts => ts.any (misaligned · (t :: seen))
+  match t with
+  | .ptr t | .array t _ | .slice t | .any _ _ t => made [t]
+  | .tuple ts .. => made ts
+  | .fnPtr _ ps r | .externFn ps r => made (r :: ps)
+  | .named _ args _ =>
+    !seen.contains t && !tooLarge args &&
+      ((P.alignNumber t).any (!Kernel.isAlignment ·) || made args ||
+        made (((structFields P t).toOption.getD []).map (·.2)) ||
+        made (((enumVariants P t).toOption.getD []).flatMap (·.2)))
+  | _ => false
+
 /-- Whether the call `f`, in the body of a generic function whose type
 parameters are not known, needs what that function's shared body cannot
 give it: the member table of a bound at a type that is not a type parameter
@@ -962,7 +1015,9 @@ partial def dropTargets (t : Kernel.Ty) : List (Target KTm KTy) :=
 /-- A Closed type parameter requires specialization in every profile
 (`gen.any.compile`), and so does a const parameter: a shared body is not
 given its value. A declaration without a body has only its declared
-ABI, so there is no shared definition to call. Intrinsics lower directly.
+ABI, so there is no shared definition to call. A body that writes a type
+which is refused (`rty`) is specialized too, since a shared one need not
+lay it out. Intrinsics lower directly.
 Propagate these constraints and missing member tables to a fixed point
 along calls that would need the callee's shared body, those that ending a
 value of a type the function writes makes included. -/
@@ -977,9 +1032,10 @@ partial def forcedSpecialize : List String :=
     if more.isEmpty then forced else go (forced ++ more)
   let required := P.fns.filterMap fun (n, sig) =>
     if sig.erased || sig.intrinsic.isSome || sig.typeParams.isEmpty then none
-    else if sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) ||
-        (P.bodies.lookup n).isNone then some n
-    else none
+    else if sig.typeParams.any (fun p => p.const || sig.closed.contains p.name) then some n
+    else match P.bodies.lookup n with
+      | none => some n
+      | some b => if (sigTys sig ++ stmtTys b).any (misaligned P) then some n else none
   go required
 
 /-- The structs and enums of the program, as they are first met. -/
@@ -1009,35 +1065,6 @@ partial def sharedComponents (ts : List RTy) : List RTy :=
   ts.flatMap fun
     | .tuple (x :: xs) => sharedComponents (x :: xs)
     | t => [t]
-
-/-- The deepest type argument that a function or a declared type may take,
-and the most types one may be made of. A generic function that calls itself
-at ever larger types, or a struct that holds itself so, asks for instances
-without end. The type checker rejects both (`gen.recursion`), but Core does
-not, so erasure stops here. The depth alone is no bound: `(T, T)` doubles a
-type and nests it only once more. -/
-def argumentDepth : Nat := 64
-def argumentSize : Nat := 65536
-
-/-- What is left of `size` after taking the types that `t` is made of, or
-nothing when `t` nests deeper than `depth` or is made of more. -/
-def takeType : (depth size : Nat) → Kernel.Ty → Option Nat
-  | 0, _, _ | _, 0, _ => none
-  | d + 1, n + 1, t =>
-    let parts := match t with
-      | .ptr t | .array t _ | .slice t | .any _ _ t => [t]
-      | .tuple ts .. | .named _ ts _ | .assoc _ _ ts _ => ts
-      | .fnPtr _ ps r | .externFn ps r => r :: ps
-      | _ => []
-    parts.foldlM (takeType d) n
-
-/-- Whether a type argument is over either limit. -/
-def tooLarge (args : List Kernel.Ty) : Bool :=
-  args.any fun t => (takeType argumentDepth argumentSize t).isNone
-
-/-- The error of a program that asks for instances at ever larger types. -/
-def everLarger (what : String) : String :=
-  s!"{what}, so it cannot be compiled once per type"
 
 mutual
 /-- The IR type of a runtime type; none for a logical one. -/

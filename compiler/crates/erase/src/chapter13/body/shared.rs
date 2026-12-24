@@ -3187,7 +3187,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // name the adapter for the actual type arguments at this site.
         InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
     });
-    if concrete {
+    // No program is built with a value of a type that asks for no alignment.
+    // A shared body need not lay out what it points to.
+    body.written_types(&mut |t| concrete |= cx.is_misaligned(t));
+    if concrete || sig.signature_types().any(|t| cx.is_misaligned(t)) {
         return Some(Requirement::Concrete);
     }
     let mut ended = vec![];

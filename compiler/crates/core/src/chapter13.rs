@@ -1412,14 +1412,21 @@ pub struct StructDecl {
 }
 
 impl StructDecl {
-    /// The alignment in bytes that the struct is declared with, at the type
-    /// arguments `types`; none where it has no such declaration, it is no
-    /// [`proverb_target::alignment`], or it is not known.
-    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+    /// The number that the struct is declared aligned to, at the type
+    /// arguments `types`, where it is known.
+    pub fn align_number(&self, types: &[(String, Ty)]) -> Option<u64> {
         match self.align.as_ref()?.subst(types) {
-            Len::Lit { n } => proverb_target::alignment(n),
+            Len::Lit { n } => Some(n),
             Len::Param { .. } => None,
         }
+    }
+
+    /// The alignment in bytes that the struct is declared with, at the type
+    /// arguments `types`: that number if it is a
+    /// [`proverb_target::alignment`]. No program is built with a value of
+    /// the type if it is not.
+    pub fn declared_align(&self, types: &[(String, Ty)]) -> Option<u64> {
+        self.align_number(types).and_then(proverb_target::alignment)
     }
 }
 

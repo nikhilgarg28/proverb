@@ -1,6 +1,7 @@
 //! Erasure of the chapter 13 corpus (`litmus-chapter13/`): every program
-//! the checker accepts erases, and the IR it erases to passes the IR
-//! verifier the backends rely on.
+//! the checker accepts erases, but for those that a rule refuses to build
+//! (`not-built.tsv`), and the IR it erases to passes the IR verifier the
+//! backends rely on.
 
 use proverb_core::chapter13::{self as c, Fixture, Program};
 use proverb_erase::chapter13::{Checked13, erase};
@@ -40,6 +41,7 @@ fn programs() -> impl ExactSizeIterator<Item = (Store, String, Program)> {
 #[derive(Debug, Default)]
 struct Coverage {
     missing: Vec<String>,
+    refused: Vec<String>,
     eligible: usize,
     units: usize,
 }
@@ -143,7 +145,14 @@ fn every_accepted_program_erases_to_verified_ir() {
             let result = (|| -> Result<(), String> {
                 let plan =
                     Erasure::new(&checked, checked.target(), policy).map_err(|e| e.to_string())?;
-                let eager = verify_units(plan.collect(1).map_err(|e| e.to_string())?, totals)?;
+                let ir = match plan.collect(1) {
+                    Err(e) if e.refusal().is_some() => {
+                        totals.refused.push(format!("{e}\t{name}"));
+                        return Ok(());
+                    }
+                    ir => ir.map_err(|e| e.to_string())?,
+                };
+                let eager = verify_units(ir, totals)?;
                 if let Selection::Missing(binding) = &eager {
                     totals.missing.push(format!("{binding}\t{name}"));
                 }
@@ -186,12 +195,15 @@ fn every_accepted_program_erases_to_verified_ir() {
     // A change from one missing host binding to another, or a new
     // omission offset by a recovery, must be reviewed in every policy.
     let expected: Vec<_> = include_str!("missing-bindings.tsv").lines().collect();
+    let refused: Vec<_> = include_str!("not-built.tsv").lines().collect();
     for (totals, (closures, units)) in coverage
         .iter_mut()
         .zip([(290, 422), (290, 512), (290, 462)])
     {
         totals.missing.sort();
         assert_eq!(totals.missing, expected);
+        totals.refused.sort();
+        assert_eq!(totals.refused, refused);
         assert!(
             totals.eligible >= closures && totals.units >= units && totals.units >= totals.eligible,
             "{totals:?}"
@@ -257,6 +269,8 @@ fn programs_erase_for_a_32_bit_target() {
                         }
                     }
                 }
+                // `not-built.tsv`
+                Err(e) if e.refusal().is_some() => {}
                 Err(e) => failures.push(format!("{name}: {e}")),
             }
         }

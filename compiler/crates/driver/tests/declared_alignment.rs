@@ -47,11 +47,45 @@ fn main() -> u32 {
     if one != 1 || row != 3 || beside != 2 || align != 1 { return 4; }
     let (one, row, beside, align) = shared<u64, 2>();
     if one != 8 || row != 24 || beside != 16 || align != 8 { return 5; }
-    if align_of<At<u8, 100>>() != 1 { return 6; }
     42
 }
 "#;
     runs(&format!("{TYPES}{main}"));
+}
+
+/// No program is built with a type that is aligned to a number which is no
+/// alignment, be it that of a value, or one that is only pointed to.
+#[test]
+fn a_number_that_is_no_alignment_is_not_built() {
+    let program = |items: &str, main: &str| {
+        format!("{TYPES}{items}\nfn main() -> u32 {{\n    {main}\n    42\n}}")
+    };
+    // no value has the types that `behind` and `both` ask for
+    let items = "
+struct Behind<T, const A: usize> { p: Option<Ptr<At<T, A>>> }
+fn behind<T, const A: usize>() -> usize { size_of<Behind<T, A>>() }
+fn both<T>(_x: T) -> usize { size_of<Ptr<At<T, 48>>>() }
+fn borrowed<const A: usize>(at: &At<u8, A>) -> u8 { at.v }";
+    for (main, name, number) in [
+        ("let _a: At<u8, 100> = At { v: 1 };", "At<u8, 100>", "100"),
+        ("let _n = align_of<At<u8, 0>>();", "At<u8, 0>", "0"),
+        (
+            "let _n = size_of<Held<{1 << 29}>>();",
+            "Held<536870912>",
+            "536870912",
+        ),
+        ("let _n = behind<u32, 24>();", "At<u32, 24>", "24"),
+        ("let _n = both<u16>(7);", "At<u16, 48>", "48"),
+        (
+            "let a: At<u8, 6> = At { v: 1 }; let _b = borrowed<6>(&a);",
+            "At<u8, 6>",
+            "6",
+        ),
+    ] {
+        let message = format!("{name}` cannot be built: its alignment {number} is not a power");
+        refused(&program(items, main), "P0901", &message);
+    }
+    runs(&program(items, "if behind<u32, 32>() != 8 { return 1; }"));
 }
 
 /// A proof about a type whose alignment is a parameter knows neither the

@@ -4430,16 +4430,22 @@ def Program.prepareTypes (P : Program) : Chk Program := do
   let blocks := (P.statics.filter (·.init.isNone)).flatMap fun d => blockDefinitions P d.name d.ty
   return { P with definitions := P.definitions ++ defs ++ blocks }
 
-/-- The alignment in bytes that a struct type without parameters is declared
-with (`layout.repr.align`): none where it has no such declaration, or the
-number is not a power of two up to `2^29`. -/
-def Program.declaredAlign (P : Program) (T : Ty) : Option Nat := do
+/-- Whether a struct can be aligned to `n` (`layout.repr.align`). -/
+def isAlignment (n : Nat) : Bool := n == 2 ^ Nat.log2 n && n ≤ 2 ^ 28
+
+/-- The number that a struct type is declared aligned to, where it is known. -/
+def Program.alignNumber (P : Program) (T : Ty) : Option Nat := do
   let .named n args _ := T | none
   let d ← P.structs.find? (·.name == n)
   let .const (.lit a) := (CTy.const (← d.align) : Ty).subst ((d.typeParams.map (·.name)).zip args) id id
     | none
-  guard (a == 2 ^ Nat.log2 a && a ≤ 2 ^ 28)
   return a
+
+/-- The alignment in bytes that a struct type is declared with: that number
+if it is an alignment. No value has the type if it is not
+(`Erase.rty`). -/
+def Program.declaredAlign (P : Program) (T : Ty) : Option Nat :=
+  (P.alignNumber T).filter isAlignment
 
 /-- A const argument, and an array's length, is a number that fits `usize`
 or a const parameter of the declaration (`core.check.const`). -/
