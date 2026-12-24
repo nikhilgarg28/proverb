@@ -1,3 +1,4 @@
+//~ exit 42
 //! A loop or branch that writes one field of a struct leaves the others as
 //! they were (`core.check.join`, `elab.join`), with what is known of them.
 
