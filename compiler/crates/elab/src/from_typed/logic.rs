@@ -4827,7 +4827,7 @@ impl Types<'_> {
                     _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
                 };
                 let m = self.model_type(node, *elem)?;
-                if m == e {
+                if m == e && !self.models_itself(*elem) {
                     list
                 } else {
                     let f = c::TmTree::Lam {
@@ -4839,6 +4839,19 @@ impl Types<'_> {
             }
             _ => return unsupported(node, "the model of a value of this type"),
         })
+    }
+
+    /// A run-time type that has a model of the same type as its snapshot,
+    /// as `bool` has. Core maps each element of an array or a slice to its
+    /// model there too; it takes the list as it is only where the element
+    /// type has no model (`Kernel::model_of_ty`).
+    fn models_itself(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Bool => true,
+            t::Ty::Tuple(ts) => ts.is_empty() || ts.iter().any(|t| self.models_itself(*t)),
+            t::Ty::Adt { path, .. } => self.env.own_models.contains_key(self.d.path_of(*path)),
+            _ => false,
+        }
     }
 
     /// `unfold!(f(args))` (`logic.unfold.application`, RFC 0046): the

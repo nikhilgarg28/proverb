@@ -10180,6 +10180,29 @@ fn main() -> u32 needs(Abort) {
     }
 }
 
+/// An array or a slice whose elements are their own models.
+#[test]
+fn slices_of_bools_are_lent_and_read() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"bool_elements\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/bool-elements.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 #[test]
 fn callback_loans_scoped_mapper_requires_its_own_live_scope() {
     let w = Workspace::new();
