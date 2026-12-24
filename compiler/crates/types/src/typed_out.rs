@@ -3868,6 +3868,22 @@ impl<'a> Emit<'a> {
         self.def_at(tok)
     }
 
+    /// The variant `v` of the enum `id`, that `n` builds. An arm of a
+    /// proposition is none: it builds a proof only with an `@`
+    /// (`logic.prop.build`), and the tree of a program with that error is
+    /// still asked for.
+    fn enum_variant(
+        &self,
+        n: Node<'_>,
+        id: proverb_resolve::ItemId,
+        v: u32,
+    ) -> R<&'a crate::items::VariantSig> {
+        match self.sigs.adts.get(&id) {
+            Some(adt) => Ok(&adt.variants[v as usize]),
+            None => unsupported(n, "an arm of a proposition without its proof"),
+        }
+    }
+
     /// What resolution found the name at this token to be.
     /// The logical generics of `f`'s inherent `impl` that its signature never
     /// names, as `prior` and `old` for `Share::create` in `impl<C, prior,
@@ -4299,7 +4315,7 @@ impl<'a> Emit<'a> {
                         t::ExprKind::Lit(self.constant(n, id)?)
                     }
                     Some(Def::Variant(id, v)) => {
-                        let variant = &self.sigs.adts[&id].variants[v as usize];
+                        let variant = self.enum_variant(n, id, v)?;
                         if !variant.payload.is_empty() {
                             return unsupported(n, "a variant that holds values, as a function");
                         }
@@ -6735,7 +6751,7 @@ impl<'a> Emit<'a> {
             && f.kind() == K::PathExpr
             && let Some(Def::Variant(id, v)) = self.variant_def(f)
         {
-            let variant = &self.sigs.adts[&id].variants[v as usize];
+            let variant = self.enum_variant(n, id, v)?;
             let written: Vec<Node<'a>> = match n.child(K::Args) {
                 Some(list) => list.children().filter(|c| !c.is_token()).collect(),
                 None => Vec::new(),

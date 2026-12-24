@@ -515,6 +515,12 @@ logic-match-refine/enum-matches-evidence-variant-7.reject.prvb:4 P0312: reported
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb:4 P0200: reported
 logic-match-refine/enum-matches-evidence-variant-9.reject.prvb:20 P0312: wrong: reported on line 22
 logic-match-refine/enum-matches-evidence.reject.prvb:4 P0312: reported
+logic-prop/arm-without-proof.reject.prvb:14 P0293: reported
+logic-prop/arm-without-proof.reject.prvb:19 P0293: reported
+logic-prop/arm-without-proof.reject.prvb:23 P0293: reported
+logic-prop/arm-without-proof.reject.prvb:29 P0293: reported
+logic-prop/arm-without-proof.reject.prvb:33 P0293: reported
+logic-prop/arm-without-proof.reject.prvb:37 P0293: reported
 logic-prop/biconditional-both-directions-variant-2.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-3.reject.prvb:4 P0312: reported
 logic-prop/biconditional-both-directions-variant-4.reject.prvb:4 P0200: reported
