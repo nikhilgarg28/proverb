@@ -5990,10 +5990,16 @@ pub fn select_nth_unstable<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> 
 {
     let n = s.len();
     let bound: @(i < n) = _;
+    let count = n - (i + 1);
+    let pos: @(0 <= n - (i + 1)) = _;
+    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
     sort_unstable(&mut s);
     let sorted: List<Snap<T>> = snapshots<T>(snap!(s));
     let size: @(s.len() === n) = _;
+    // The bounds of the parts, before the facts about their contents.
+    let head: @(0 <= i && i <= s.len()) = _;
+    let tail: @(i + 1 <= n && n <= s.len()) = _;
     let len: @(length(sorted) === n) = _;
     let h: @(i < length(sorted)) = _;
     let perm: @(permutation(old, sorted)) = _;
@@ -6018,9 +6024,6 @@ pub fn select_nth_unstable<T: ?Discard + Model + Ord>(s: &mut [T], i: usize) -> 
                                 T::model(read_at(sorted, j, hj)),
                             )
     ) = _;
-    let count = n - (i + 1);
-    let pos: @(0 <= n - (i + 1)) = _;
-    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
     (s[..i], s[i], s[i + 1..n])
         # (
             _,
@@ -6102,11 +6105,17 @@ pub fn select_nth_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(
 {
     let n = s.len();
     let bound: @(i < n) = _;
+    let count = n - (i + 1);
+    let pos: @(0 <= n - (i + 1)) = _;
+    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
     let old: List<Snap<T>> = snapshots<T>(snap!(s));
     let mut compare = cmp;
     sort_unstable_by(&mut s, &mut compare);
     let sorted: List<Snap<T>> = snapshots<T>(snap!(s));
     let size: @(s.len() === n) = _;
+    // The bounds of the parts, before the facts about their contents.
+    let head: @(0 <= i && i <= s.len()) = _;
+    let tail: @(i + 1 <= n && n <= s.len()) = _;
     let len: @(length(sorted) === n) = _;
     let h: @(i < length(sorted)) = _;
     let perm: @(permutation(old, sorted)) = _;
@@ -6120,9 +6129,6 @@ pub fn select_nth_unstable_by<T: ?Discard + Model, F: SliceOrder<T>>(
             === sorted
     ) =
         join_at_split(sorted, model!(i), model!(n), h, len);
-    let count = n - (i + 1);
-    let pos: @(0 <= n - (i + 1)) = _;
-    let diff: @(count === (to_nat(n - (i + 1)) # (pos))) = _;
     (s[..i], s[i], s[i + 1..n])
         # (
             _,
