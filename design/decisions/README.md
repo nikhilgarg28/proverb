@@ -51,6 +51,8 @@ when it is out of date.
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |
 | [RFC 0080's build renames `Deed` to `Share` and holders to Corps](deed-renamed-share-holders-corps.md) | 2026-12-16 18:26Z | ch08, `corp.trait` | D152 |
 | [Default layout stays opaque to proofs; exact layout only under `repr(C)` and similar, as in Rust](default-layout-opaque.md) (superseded by [type-sizes-are-computed-in-proofs](type-sizes-are-computed-in-proofs.md)) | 2026-12-16 16:26Z | `mach.value` | D150 |
+| [A hole that knows `p ==> q` and `!q` knows `!p`](denied-conclusion-denies-the-premise.md) | 2026-12-24 02:55Z | `logic.hole.fact` | — |
+| [A denied `\|\|`, `&&` or comparison is read by its form, and feeds the next fact](denied-is-read-by-form.md) | 2026-12-24 03:28Z | `logic.hole.fact` | — |
 | [Dependent snapshot products in Core; shapes gain a proof form; a field's type may name earlier fields; proof-ness is a flag set by elaboration](dependent-snapshot-products-in-core.md) | 2026-12-16 06:09Z, 06:54Z, 07:26Z | Core | D108 |
 | [`*n` on a `&`/`&mut` parameter stays an error](deref-of-reference-parameter-is-error.md) | 2026-12-11 | ch03 | D53 |
 | [Decision 12: separate derive expansion from resolution; keep token templates selected by language item until library macros replace them; source diagnostics before legacy deletion](derive-expansion-separate-from-resolution.md) | 2026-12-15 | derive, diagnostics | D96 |
