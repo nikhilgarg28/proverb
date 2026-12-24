@@ -36,6 +36,7 @@ mod conditions;
 mod deciders;
 mod decisions;
 mod equations;
+mod term;
 mod trees;
 
 /// The places a join point lists, as the core writes them: none of their
