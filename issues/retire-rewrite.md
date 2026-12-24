@@ -65,3 +65,102 @@ themselves. W2 (a) was recommended. The owner chose (b): "Unfold makes sense tho
 once it's in the language we should permit its usage anywhere not just
 signatures". `unfold!(f(x))` is a term for the body of `f`, and a term may be written
 wherever a term may.
+
+### 2026-12-23, project thread "Build proof strategies"
+
+Step 2, for logic fns. Two sets of proofs were converted by hand and by script, on
+branch `claude/project-thread-uwy26i`: those about lifetimes, and the first 4,949
+lines of the heap's proofs from pull request 463, which have 136 lemmas with a
+`rewrite`. Work is counted in instructions of a release build on one thread, less
+the 1.13 billion that an empty package takes.
+
+| Proofs | Lines | Work to check |
+|---|---|---|
+| Lifetimes, with `rewrite` | 738 | 0.32 billion |
+| Lifetimes, a strategy for each `rewrite` | 511 | 0.35 billion, 10% more |
+| Lifetimes, one `search` for each lemma | 99 | 1.14 billion, 3.5 times as much |
+| Heap, with `rewrite` | 4,949 (4,353) | 11.6 billion |
+| Heap, with strategies | 2,290 | 14.3 billion, 23% more |
+
+The heap with `rewrite` was counted with 17 of its lemmas already converted, the
+4,353 lines, since the compiler refused those as written when the comparison began.
+
+132 of the 136 lemmas are left without a `rewrite`. Most are a single `search` that
+names the definitions and lemmas it needs. The extra work is spread over the terms
+that `search` builds, and no part of it stands out. How `search` is
+asked matters: for `distinct_cells`, one `search` with ten names takes 0.7 billion
+more than two, the first for an equation that the second then uses.
+
+No strategy was found for the other four:
+
+| Lemma | What is missing |
+|---|---|
+| `stride_of` | Replacing equals in a fact: the goal is about `n`, the lemma about `layout_size<T>()`, and `substitute` rewrites the goal only. `fact.with` does it in a strategy written for this |
+| `CellSides::none_of` | `search` does not see that a struct equals a literal when it learns so from what a call returns |
+| `coherent_swap`, `coherent_carve` | Not known. They are the longest, with 8 and 14 rewrites |
+
+So the proofs are less than half as long, and slower to check.
+
+Then the run-time fns, where a `rewrite` also reaches the proofs of `a + b` and of
+what the fn returns.
+
+- **std has 108, and needs none of them.** They are one statement in each shift, bit
+  and `!` operator of the twelve integer types, about the operator's own bound. With
+  all of them deleted std checks, on `main`'s compiler too. Pull request 576 deletes
+  them. Checking std takes 1.5% fewer instructions without them.
+- **Pull request 463 has 62, for the heap, `Box` and `Vec`.** Each stands in a named
+  proof, `let ok: @(..) = { rewrite ..; _ };`, so none uses the reach. Its std does not
+  run on a compiler with strategies yet, so they were not converted in place. They
+  have ten shapes, by the number of equations and by what follows. Each shape was
+  written in a small package, inside a run-time fn, with a `rewrite` and without.
+
+| Ten shapes, 12 times each | Lines | Work to check |
+|---|---|---|
+| With `rewrite` | 2,238 | 0.46 billion |
+| `substitute`, `open`, or a plain `_` | 1,806 | 0.48 billion, 5% more |
+| `search` | 1,794 | 0.61 billion, 33% more |
+
+Two of the ten need only `_`. Seven need one or two steps, and the one that goes
+on to use a lemma needs `search` with the lemma's name.
+
+This answers step 2 of the plan. Proofs come out shorter everywhere, and take from
+5% to 23% more work to check. Four lemmas still need `rewrite`. By the test that the
+plan set, as short and as fast, W1 (b) is recommended: `rewrite` stays, and
+strategies are used where they are shorter.
+
+### 2026-12-24, project thread "Build proof strategies"
+
+The owner picked W1 (b), then asked: "Wait - why did we reverse our position on
+rewrite? Why did you recommend to keep it instead of removing it". The figures above
+come from the search as it was before pull request 592, and most of the extra work
+was the search's own. So W1 is open again, and the proofs were converted and counted
+once more on top of 592.
+
+**Everything converts.** The four heap lemmas that had no strategy now have one:
+`search` passes a known value from one equation to the next, and reads what the
+propositions in a fact open to. In a copy of std, all 274 `rewrite`s that pull request
+576 left were converted, and std checks. That needed one addition, `names!` taking
+`<Self as PartialEquiv>::equiv`, since a tuple has no `Self::equiv`.
+
+Work is counted as before, less the 1.16 billion instructions of an empty package,
+and for std it is all of a check from nothing.
+
+| Proofs | Lines, with `rewrite` | Lines, without | Work, with | Work, without |
+|---|---|---|---|---|
+| Heap, 136 lemmas | 4,353 | 2,181 | 5.95 billion | 6.17 billion, 3.6% more |
+| Lifetimes | 738 | 511 | 0.285 billion | 0.275 billion, 3.7% less |
+| Ten run-time shapes, 12 times each | 2,238 | 1,806 | 0.37 billion | 0.42 billion, 15% more |
+| std, the five files that have a `rewrite` | 7,032 | 6,631 | 38.7 billion | 41.9 billion, 8.4% more |
+
+The extra work in std is mostly in the 88 proofs about `==` on tuples of up to
+twelve parts, which carry two dozen type parameters each, and no one step stands out. A
+program that uses std does not pay it, since std is checked when the compiler is
+built. Looking for its cause found two walks that read shared terms again and again.
+With both fixed, std without `rewrite` takes less work (41.9 billion) than std with it
+took before (44.0 billion).
+
+Not converted: the litmus examples, where 516 files have about 1,790 `rewrite`s, some
+of them there to test `rewrite` itself, and the rest of the heap branch.
+
+W1 (a), `rewrite` goes, is now the recommendation. No proof was found that needs it,
+proofs are shorter without it, and the extra work is small where programs pay it.
