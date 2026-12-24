@@ -385,8 +385,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     if binder.kind == GenericKind::Logical {
                         indices.push(match self.store.read_kind(argument) {
                             // a key of another opaque type than the parameter's
-                            other @ (Kind::ScopedIndex(_, actual)
-                            | Kind::LocalIndex(_, actual))
+                            other
+                            @ (Kind::ScopedIndex(_, actual) | Kind::LocalIndex(_, actual))
                                 if binder.opaque_index.is_some_and(|i| i != actual) =>
                             {
                                 other_index(other)

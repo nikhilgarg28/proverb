@@ -1,4 +1,4 @@
-//! A program run on every backend.
+//! A program run on every backend, or refused.
 
 use super::workspace::Workspace;
 
@@ -29,4 +29,19 @@ pub fn runs(source: &str) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// `program` is refused with `code`, and the message says `text`.
+#[allow(dead_code)]
+pub fn refused(program: &str, code: &str, text: &str) {
+    let w = Workspace::new();
+    w.write("main.prvb", program);
+    let out = w.run(&["check", "main.prvb"]);
+    let found = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{program}\n{found}");
+    assert!(
+        found.contains(&format!("error[{code}]")),
+        "{program}\n{found}"
+    );
+    assert!(found.contains(text), "{program}\n{found}");
 }

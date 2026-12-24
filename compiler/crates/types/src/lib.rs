@@ -2044,7 +2044,10 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             .collect();
         let mut seen = Vec::new();
         let arguments = imp.interface_args.as_deref().unwrap_or_default();
-        let heads = [(written.last(), std::slice::from_ref(&imp.self_ty)), (written.first(), arguments)];
+        let heads = [
+            (written.last(), std::slice::from_ref(&imp.self_ty)),
+            (written.first(), arguments),
+        ];
         for (at, types) in heads {
             let Some(at) = at else { continue };
             let mut consts = Vec::new();
@@ -2055,13 +2058,16 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             for a in consts {
                 let (message, label) = match sigs.interner.kind(a) {
                     Kind::Numeral(n) => (
-                        "a const argument in the head of an implementation is a const parameter".to_string(),
+                        "a const argument in the head of an implementation is a const parameter"
+                            .to_string(),
                         format!("this names the number {n}"),
                     ),
                     Kind::Param(i) if seen.contains(&a) => {
                         let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
                         (
-                            format!("the const parameter `{name}` is written twice in the head of an implementation"),
+                            format!(
+                                "the const parameter `{name}` is written twice in the head of an implementation"
+                            ),
                             format!("`{name}` stands for two const arguments"),
                         )
                     }

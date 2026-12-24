@@ -6954,8 +6954,8 @@ std/iter/api.prvb:
   2513:9 w: @(..)
   2514:9 s: @(..)
 std/inline.prvb:
-  40:30 s: <InlineBlock<N, ALIGN> as Model>::M
-  40:48 p: <Ptr<u8> as Model>::M
+  41:30 s: <InlineBlock<N, ALIGN> as Model>::M
+  41:48 p: <Ptr<u8> as Model>::M
 std/lifetime.prvb:
   28:20 s: Snap<Ref<k, T>>
   47:20 s: Snap<RefMut<k, T>>

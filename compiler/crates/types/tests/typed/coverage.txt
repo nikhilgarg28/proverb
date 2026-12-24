@@ -1,7 +1,6 @@
 11: a call whose implementations the compiler could not find
 10: a bound with a logical argument
 9: this type
-5: an unrestricted logical type parameter
 4: an operator on a type that is not primitive
 3: this logical expression (BangExpr)
 3: this static initializer

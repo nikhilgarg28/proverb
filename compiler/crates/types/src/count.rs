@@ -105,7 +105,11 @@ impl Evaluator<'_, '_> {
     fn literal(&self, n: Node<'_>) -> Result<u64, NoCount> {
         let text = self.reader.text(self.file);
         let Some(token) = n.child(K::Int) else {
-            let found = match n.children().find(|c| c.kind() != K::Minus).map(|c| c.kind()) {
+            let found = match n
+                .children()
+                .find(|c| c.kind() != K::Minus)
+                .map(|c| c.kind())
+            {
                 Some(K::True | K::False) => "a `bool`",
                 Some(K::Char) => "a `char`",
                 Some(K::Str) => "a `str`",
@@ -233,8 +237,12 @@ impl Evaluator<'_, '_> {
             "+" => self.fits(n, Some(wide_a + wide_b)),
             "*" => self.fits(n, wide_a.checked_mul(wide_b)),
             "-" => a.checked_sub(b).ok_or_else(|| self.none(n, "less than 0")),
-            "/" => a.checked_div(b).ok_or_else(|| self.none(n, "a division by 0")),
-            "%" => a.checked_rem(b).ok_or_else(|| self.none(n, "a division by 0")),
+            "/" => a
+                .checked_div(b)
+                .ok_or_else(|| self.none(n, "a division by 0")),
+            "%" => a
+                .checked_rem(b)
+                .ok_or_else(|| self.none(n, "a division by 0")),
             // `a << b` is `a * 2^b` (`ops.int.bits`)
             "<<" if a == 0 => Ok(0),
             "<<" => self.fits(n, (b < width).then(|| wide_a << b)),

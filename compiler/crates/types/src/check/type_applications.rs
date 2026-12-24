@@ -184,9 +184,7 @@ impl Fcx<'_, '_> {
             let found = match self.tys.kind(actual[i]) {
                 // a const parameter in a proof is its value's model
                 // (`types.param.const.value`)
-                Kind::Param(j)
-                    if self.f.generics.get(j as usize).is_some_and(|g| g.counts) =>
-                {
+                Kind::Param(j) if self.f.generics.get(j as usize).is_some_and(|g| g.counts) => {
                     if matches!(self.tys.kind(expected), Kind::Nat | Kind::Int(IntTy::Usize)) {
                         continue;
                     }

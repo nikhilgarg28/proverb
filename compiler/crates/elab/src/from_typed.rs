@@ -5881,12 +5881,17 @@ impl Types<'_> {
         let (_, model) = inputs.logic_fn(f)?;
         if args.len() != params.len()
             || args.len() != model.type_params.len()
-            || !args.iter().zip(*params).zip(&model.type_params).all(|((&arg, p), q)| {
-                let (t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n))) = self.d.ty(arg) else {
-                    return false;
-                };
-                *n == p.name && *n == q.name
-            })
+            || !args
+                .iter()
+                .zip(*params)
+                .zip(&model.type_params)
+                .all(|((&arg, p), q)| {
+                    let (t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n))) = self.d.ty(arg)
+                    else {
+                        return false;
+                    };
+                    *n == p.name && *n == q.name
+                })
         {
             return None;
         }
@@ -15945,13 +15950,11 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            K::Lit(_)
-            | K::ConstParam(_)
-            | K::Use { .. }
-            | K::FreshField { .. }
-            | K::FnItem(_) => c::RVal::Use {
-                o: self.operand(e)?,
-            },
+            K::Lit(_) | K::ConstParam(_) | K::Use { .. } | K::FreshField { .. } | K::FnItem(_) => {
+                c::RVal::Use {
+                    o: self.operand(e)?,
+                }
+            }
             K::Tuple(es) => c::RVal::Tuple {
                 elems: self.operands(es)?,
                 ty: None,

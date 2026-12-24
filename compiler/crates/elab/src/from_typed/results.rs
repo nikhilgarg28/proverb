@@ -127,10 +127,8 @@ impl Types<'_> {
         let mut impls = callee.impls.iter();
         for ((a, bounds), &u) in r.types.iter().zip(&r.bounds).zip(&callee.types) {
             if let t::Ty::Const(n) = self.d.ty(u) {
-                let terms = super::logic::const_terms(
-                    self.env.pointer_width,
-                    &super::logic::core_len(n),
-                );
+                let terms =
+                    super::logic::const_terms(self.env.pointer_width, &super::logic::core_len(n));
                 out.extend(super::logic::const_vars(a).into_iter().zip(terms));
                 continue;
             }

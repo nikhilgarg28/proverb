@@ -4,8 +4,7 @@
 mod runs;
 #[path = "common/workspace.rs"]
 mod workspace;
-use runs::runs;
-use workspace::Workspace;
+use runs::{refused, runs};
 
 const WORD: &str = r#"
 use foundation::corp::{AllocId, Fresh};
@@ -134,20 +133,6 @@ fn main() -> u32 needs(Heap, Abort) {
     );
 }
 
-/// `program` is refused with `code`, and the message says `text`.
-fn refused(program: &str, code: &str, text: &str) {
-    let w = Workspace::new();
-    w.write("main.prvb", program);
-    let out = w.run(&["check", "main.prvb"]);
-    let found = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{program}\n{found}");
-    assert!(
-        found.contains(&format!("error[{code}]")),
-        "{program}\n{found}"
-    );
-    assert!(found.contains(text), "{program}\n{found}");
-}
-
 /// The whole block is back at every way out of the `using` block, and the
 /// place it is in is not used, moved or entered meanwhile.
 #[test]
@@ -189,7 +174,7 @@ fn a_block_is_made_whole() {
         ("InlineBlock<4, 0>::new()", "P0312"),
         ("InlineBlock<4, 12>::new()", "P0312"),
         ("InlineBlock<4, { 1 << 29 }>::new()", "P0312"),
-        ("InlineBlock<4, 16> { bytes: 1, fits: _ }", "P0204"),
+        ("InlineBlock { bytes: 1, fits: _ }", "P0204"),
         ("std::inline::enter_inline(&mut b)", "P0102"),
     ] {
         refused(
@@ -215,29 +200,4 @@ fn a_block_goes_back_to_no_allocator() {
                 fn pool_free<a: Loc>(p: Ptr<u8>, f: Fresh<a, 4, 16, INLINE>);\n}\n\
                 fn main() {}";
     refused(&format!("{WORD}{free}"), "P0290", "an `InlineBlock`");
-}
-
-/// A struct's `repr` is written in its module's spec, in the spec's names
-/// (`mod.spec.fields`).
-#[test]
-fn a_struct_of_a_spec_is_aligned_as_the_spec_says() {
-    let module = |attribute: &str, own: &str, align: &str| {
-        format!(
-            "use foundation::mem::layout_align;\n\
-             spec mod cells {{\n    {attribute}\n    pub struct Cell<const A: usize> {{ .., }}\n}}\n\
-             impl mod cells {{\n    {own}\n    struct Cell<const B: usize> {{ x: u8 }}\n}}\n\
-             fn same() -> @(layout_align<cells::Cell<64>>() === {align}) {{ _ }}\n\
-             fn main() -> u32 {{ 42 }}"
-        )
-    };
-    let aligned = "#[repr(align(A))]";
-    runs(&module(aligned, "", "64"));
-    runs(&module("", "", "1"));
-    refused(&module(aligned, "", "1"), "P0312", "");
-    refused(&module("#[repr(align(24))]", "", "24"), "P0296", "24");
-    refused(
-        &module("", "#[repr(align(B))]", "64"),
-        "P0252",
-        "in the spec",
-    );
 }

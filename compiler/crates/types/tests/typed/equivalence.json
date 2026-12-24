@@ -5,7 +5,7 @@
     "foundation::logical::PartialEquiv",
     "foundation::logical::PartialEquiv::equiv"
   ],
-  "file": 48,
+  "file": 50,
   "module": "equivalence",
   "node": 9,
   "tys": [
@@ -141,7 +141,7 @@
     "foundation::logical::PartialEquiv",
     "foundation::logical::PartialEquiv::equiv"
   ],
-  "file": 48,
+  "file": 50,
   "module": "equivalence",
   "node": 67,
   "tys": [

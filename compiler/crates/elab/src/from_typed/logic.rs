@@ -10570,12 +10570,14 @@ mod specialization_tests {
         env.large_types.insert("Stake".into());
         let request = holes::request(0, None);
         for name in ["inner", "wrapper"] {
-            env.logic_generics
-                .insert(name.into(), vec![super::super::LogicGeneric {
+            env.logic_generics.insert(
+                name.into(),
+                vec![super::super::LogicGeneric {
                     name: "T".into(),
                     r#const: false,
                     bounds: vec![],
-                }]);
+                }],
+            );
             let (body, requests) = if name == "inner" {
                 (
                     c::TmTree::Hole { id: request },
@@ -10668,6 +10670,8 @@ mod specialization_tests {
 /// What a struct's field may name of an argument besides its first term, a
 /// type's snapshot type or a const argument's number, each where it is known
 /// (`Kernel.fieldsAt`).
+// one for each argument of the type at hand: not worth an allocation each
+#[expect(clippy::large_enum_variant)]
 enum ArgTerms {
     /// a type's model type, model function and layout
     Type {

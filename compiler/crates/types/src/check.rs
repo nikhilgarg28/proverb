@@ -2407,7 +2407,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
             }
             Kind::Slice(e) | Kind::Lent(e, _) => self.contains_ty(e, part),
-            Kind::Array(a, b) | Kind::Arrow(a, b) => self.contains_ty(a, part) || self.contains_ty(b, part),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => {
+                self.contains_ty(a, part) || self.contains_ty(b, part)
+            }
             Kind::FnPtr(l, r, _) => {
                 self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
                     || self.contains_ty(r, part)
@@ -8078,7 +8080,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 tys.list(l).iter().any(|&t| Self::fixes(tys, t, i))
             }
             Kind::Slice(e) | Kind::Lent(e, _) => Self::fixes(tys, e, i),
-            Kind::Array(a, b) | Kind::Arrow(a, b) => Self::fixes(tys, a, i) || Self::fixes(tys, b, i),
+            Kind::Array(a, b) | Kind::Arrow(a, b) => {
+                Self::fixes(tys, a, i) || Self::fixes(tys, b, i)
+            }
             Kind::FnPtr(l, r, _) => {
                 tys.list(l).iter().any(|&t| Self::fixes(tys, t, i)) || Self::fixes(tys, r, i)
             }

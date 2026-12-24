@@ -1,0 +1,99 @@
+//! `#[repr(align(..))]` in proofs and on every backend (`layout.repr.align`).
+
+#[path = "common/runs.rs"]
+mod runs;
+#[path = "common/workspace.rs"]
+mod workspace;
+use runs::{refused, runs};
+
+const TYPES: &str = "
+use foundation::mem::{align_of, is_pow2, layout_align, layout_size, size_of};
+use std::mem::Ptr;
+
+#[repr(align(A))]
+struct At<T, const A: usize> { v: T }
+#[repr(align(A))]
+struct Held<const A: usize> { p: Ptr<u32> }
+#[repr(align(A))]
+struct Empty<const A: usize> { bytes: [u8; 0] }
+";
+
+/// The bodies of `shared` and `optional` are compiled for alignments they
+/// do not know.
+#[test]
+fn each_instance_has_its_own_alignment() {
+    let main = r#"
+logic fn none() -> @(layout_size<Empty<16>>() === 0 && layout_align<Empty<16>>() === 1) { _ }
+logic fn null_is_none() -> @(layout_size<Option<Held<8>>>() === 8) { _ }
+logic fn tagged() -> @(layout_size<Option<Held<16>>>() === 32) { _ }
+logic fn no_power() -> @(layout_align<At<u8, 100>>() === 1) { _ }
+
+fn shared<T, const A: usize>() -> (usize, usize, usize, usize) {
+    let one = size_of<At<T, A>>();
+    let row = size_of<[At<T, A>; 3]>();
+    let beside = size_of<(u8, At<T, A>)>();
+    let align = align_of<(u8, At<T, A>)>();
+    (one, row, beside, align)
+}
+
+fn optional<const A: usize>() -> usize { size_of<Option<Held<A>>>() }
+
+fn main() -> u32 {
+    if size_of<Empty<16>>() != 0 || align_of<Empty<16>>() != 1 { return 1; }
+    if optional<8>() != 8 || optional<16>() != 32 { return 2; }
+    let (one, row, beside, align) = shared<u8, 32>();
+    if one != 32 || row != 96 || beside != 64 || align != 32 { return 3; }
+    let (one, row, beside, align) = shared<u8, 1>();
+    if one != 1 || row != 3 || beside != 2 || align != 1 { return 4; }
+    let (one, row, beside, align) = shared<u64, 2>();
+    if one != 8 || row != 24 || beside != 16 || align != 8 { return 5; }
+    if align_of<At<u8, 100>>() != 1 { return 6; }
+    42
+}
+"#;
+    runs(&format!("{TYPES}{main}"));
+}
+
+/// A proof about a type whose alignment is a parameter knows neither the
+/// alignment, nor whether a null pointer is left for `None`.
+#[test]
+fn an_unknown_alignment_is_not_computed() {
+    for claim in [
+        "<const A: usize>() -> @(layout_align<Held<A>>() === A)",
+        "<const A: usize>() -> @(layout_align<At<u8, A>>() === layout_align<u8>())",
+        "<const A: usize>() -> @(layout_size<Option<Held<A>>>() === 8)",
+        "<const A: usize>() -> @(layout_size<Option<Held<A>>>() === layout_size<Held<A>>())",
+        // a type without bytes is not aligned, and 100 is no alignment
+        "<const A: usize>(power: @(is_pow2(A))) -> @(layout_align<Empty<A>>() === A)",
+        "() -> @(layout_align<Empty<16>>() === 16)",
+        "() -> @(layout_align<At<u8, 100>>() === 100)",
+    ] {
+        let program = format!("{TYPES}logic fn claim{claim} {{ _ }}\nfn main() {{}}");
+        refused(&program, "P0312", "");
+    }
+}
+
+/// A struct's `repr` is written in its module's spec, in the spec's names
+/// (`mod.spec.fields`).
+#[test]
+fn a_struct_of_a_spec_is_aligned_as_the_spec_says() {
+    let module = |attribute: &str, own: &str, align: &str| {
+        format!(
+            "use foundation::mem::layout_align;\n\
+             spec mod cells {{\n    {attribute}\n    pub struct Cell<const A: usize> {{ .., }}\n}}\n\
+             impl mod cells {{\n    {own}\n    struct Cell<const B: usize> {{ x: u8 }}\n}}\n\
+             fn same() -> @(layout_align<cells::Cell<64>>() === {align}) {{ _ }}\n\
+             fn main() -> u32 {{ 42 }}"
+        )
+    };
+    let aligned = "#[repr(align(A))]";
+    runs(&module(aligned, "", "64"));
+    runs(&module("", "", "1"));
+    refused(&module(aligned, "", "1"), "P0312", "");
+    refused(&module("#[repr(align(24))]", "", "24"), "P0296", "24");
+    refused(
+        &module("", "#[repr(align(B))]", "64"),
+        "P0252",
+        "in the spec",
+    );
+}

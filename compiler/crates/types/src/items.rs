@@ -1906,9 +1906,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// (`layout.repr.align`). `foreign` is an `extern struct`, and `bytes`
     /// says that some field has bytes, as far as its declaration tells.
     fn declared_align(&mut self, name: &str, foreign: bool, bytes: bool, n: Node<'r>) -> Ty {
-        let wrong = |message: String, label: &str| {
-            Diagnostic::new(codes::REPR, message, n.span(), label)
-        };
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, n.span(), label);
         if foreign {
             return self.error(
                 wrong(
@@ -4716,7 +4715,11 @@ fn merge(
                         *t = mv(*t);
                     }
                 }
-                for t in adt.align.iter_mut().chain(adt.logical_tys.iter_mut().flatten()) {
+                for t in adt
+                    .align
+                    .iter_mut()
+                    .chain(adt.logical_tys.iter_mut().flatten())
+                {
                     *t = mv(*t);
                 }
                 for e in &mut adt.equalities {
