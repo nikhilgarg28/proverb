@@ -1,0 +1,64 @@
+//~ exit 42
+// Each call leaves a fact with two sides, and each index read a value with
+// the proof of its bound inside it. No proof here needs a side ruled out
+// except the bounds of the loop, so what is checked does not grow with
+// either.
+fn smaller(a: u32, b: u32) -> (r: u32)
+    gives(@(if decide!(a < b) { r === a } else { r === b }))
+{
+    if a < b { a } else { b }
+}
+
+fn last_of_smaller(xs: &[u32], x: u32, a: usize) -> u32 {
+    let mut s = x;
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    let p = smaller(s, x);
+    s = s.wrapping_add(p);
+    if a < xs.len() {
+        let k = a + 1;
+        let _fits: @(k <= xs.len()) = _;
+        xs[k - 1]
+    } else {
+        s
+    }
+}
+
+fn mixed(a: &[u32], b: &[u32], c: &[u32], n: usize) -> u32
+    needs(@(n <= a.len()), @(n <= b.len()), @(n <= c.len()))
+{
+    let mut s = 0u32;
+    for i in 0..n {
+        s = s.wrapping_add(a[i]);
+        s = s.wrapping_add(b[i]);
+        s = s.wrapping_add(c[i]);
+        if i > 0 {
+            s = s.wrapping_add(a[i - 1]);
+            s = s.wrapping_add(b[i - 1]);
+        }
+    }
+    s
+}
+
+fn main() -> u32 {
+    let a = [1u32, 2u32, 3u32];
+    let b = [4u32, 5u32, 6u32];
+    let c = [1u32, 1u32, 2u32];
+    // 6 + 15 + 4, and 3 + 9 for the elements before each
+    let sum = mixed(&a[..], &b[..], &c[..], 3);
+    // the third element, 3
+    let last = last_of_smaller(&a[..], 1, 2);
+    sum.wrapping_add(last).wrapping_add(2)
+}

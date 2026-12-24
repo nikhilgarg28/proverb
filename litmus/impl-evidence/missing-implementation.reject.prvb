@@ -1,0 +1,12 @@
+//~ question: Is a call rejected when its type argument has no implementation of the callee's bound?
+//~ spec: core.check.evidence, core.check.call
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+pub trait Measure: Logical {
+    logic fn measure(a: Self) -> Nat;
+}
+#[derive(Logical, Copy)]
+pub struct Bare { n: Nat }
+logic fn twice<T: Measure + Copy>(x: T) -> Nat { T::measure(x) + T::measure(x) }
+logic fn at_bare(b: Bare) -> Nat { twice(b) } //~ error[P0225]: Measure

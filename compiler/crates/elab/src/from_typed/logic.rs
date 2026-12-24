@@ -2470,7 +2470,7 @@ impl Types<'_> {
 
     // Fields are checked in the scope of their enclosing declaration.
     // Dictionary selection and associated type substitution must agree.
-    fn scope_params(&self) -> &[t::TyParam] {
+    pub(super) fn scope_params(&self) -> &[t::TyParam] {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
@@ -4661,6 +4661,7 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
+                ..
             } if indices.is_empty() => {
                 let args = args
                     .iter()

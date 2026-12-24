@@ -351,6 +351,11 @@ fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
 }
 
 #[test]
+fn facts_that_a_proof_does_not_need_do_not_slow_it() {
+    assert_source_returns_42(include_str!("source-runs/many-conditional-facts.prvb"));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
