@@ -1,6 +1,7 @@
 //~ question: Does an integer `max` use the primitive comparison's certificate?
 //~ spec: ops.compare.chain, fn.contract.return
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 trait Order {
     logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
@@ -13,13 +14,12 @@ impl Order for u32 {
         a <= b
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a <= a) by prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::below)).check()
     }
     fn compare(a: &u32, b: &u32) -> (r: bool)
         gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
-        rewrite Self::below(a,b) => (a <= b) by prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
-        rewrite Self::below(b,a) => (b <= a) by prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
+        let known: @(Self::below(a,b) <==> (a <= b)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        let known2: @(Self::below(b,a) <==> (b <= a)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
         a <= b
     }
 }
