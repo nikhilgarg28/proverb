@@ -419,7 +419,7 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
     // `ok : Prop := Bool.true`, a bool where a proposition is claimed.
     p.definitions.push(Definition {
         name: "ok".into(),
-        r#type: Term::Sort { level: 0 },
+        r#type: Term::Sort { level: 0 }.into(),
         value: k("Bool.true").into(),
         opaque_body: false,
     });

@@ -243,7 +243,7 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     local.definitions.push(Definition {
         name: "hidden".into(),
-        r#type: term("Bool"),
+        r#type: term("Bool").into(),
         value: term("Bool.true").into(),
         opaque_body: true,
     });
@@ -296,7 +296,7 @@ fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
     for name in ["hidden", "tail"] {
         p.definitions.push(Definition {
             name: name.into(),
-            r#type: term("Bool"),
+            r#type: term("Bool").into(),
             value: term("Bool.true").into(),
             opaque_body: true,
         });
@@ -700,7 +700,7 @@ fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
         ] {
             p.definitions.push(Definition {
                 name: name.into(),
-                r#type: term("Bool"),
+                r#type: term("Bool").into(),
                 value: term(value).into(),
                 opaque_body,
             });
@@ -740,7 +740,7 @@ fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let def = |name: &str, ty, value| Definition {
         name: name.into(),
-        r#type: term(ty),
+        r#type: term(ty).into(),
         value: term(value).into(),
         opaque_body: false,
     };
@@ -883,7 +883,7 @@ fn logic_left_by_elaboration_never_changes_the_verdict() {
     let term = |name| lower_closed(&constant(name, &[])).unwrap();
     let define = |name: &str, ty, value| Definition {
         name: name.into(),
-        r#type: term(ty),
+        r#type: term(ty).into(),
         value: term(value).into(),
         opaque_body: false,
     };

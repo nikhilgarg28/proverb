@@ -782,7 +782,7 @@ fn changed_equations_require_fresh_proofs_but_can_keep_the_same_ir() {
     for name in ["alias", "expected"] {
         p.definitions.push(Definition {
             name: name.into(),
-            r#type: term("Bool"),
+            r#type: term("Bool").into(),
             value: term("Bool.true").into(),
             opaque_body: false,
         });

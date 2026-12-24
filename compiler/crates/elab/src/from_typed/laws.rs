@@ -10,8 +10,10 @@
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::holes::{instantiate, shift};
+use super::order::Item;
 use super::search::{prop_of, spine};
 
 const PARTIAL: &str = "std::logical::PartialEquiv.interface";
@@ -727,52 +729,48 @@ pub(super) fn law_groups(st: &Store, impls: &[&c::Impl]) -> Vec<(Vec<String>, Ve
         .collect()
 }
 
-/// `uses`, each entry a definition's name and the names it uses, with the
-/// members of each law group added to the uses of a definition that names
-/// the group's relation, outside the group, where the member does not
-/// itself come to use that definition.
-pub(super) fn order_after_laws(
-    uses: &mut [(String, std::collections::BTreeSet<String>)],
-    groups: &[(Vec<String>, Vec<String>)],
+/// Adds the members of each law group to the uses of a definition that names
+/// the group's relation, outside the group, where the member does not itself
+/// come to use that definition.
+pub(super) fn order_after_laws<'a>(
+    items: &mut [Item<'a>],
+    groups: &'a [(Vec<String>, Vec<String>)],
 ) {
-    use std::collections::{BTreeMap, BTreeSet};
     if groups.is_empty() {
         return;
     }
-    let index: BTreeMap<String, usize> = uses
-        .iter()
-        .enumerate()
-        .map(|(i, (n, _))| (n.clone(), i))
-        .collect();
-    // whether `from` comes to use `to`
-    let reaches = |uses: &[(String, BTreeSet<String>)], from: usize, to: &str| {
+    let mut index: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, item) in items.iter().enumerate() {
+        index.extend(item.names.iter().map(|&n| (n, i)));
+    }
+    // whether the item `from` comes to use a name of the item `to`
+    let reaches = |items: &[Item<'_>], from: usize, to: usize| {
         let mut seen = BTreeSet::new();
         let mut stack = vec![from];
         while let Some(i) = stack.pop() {
-            if !seen.insert(i) {
-                continue;
+            if i == to {
+                return true;
             }
-            for u in &uses[i].1 {
-                if u == to {
-                    return true;
-                }
-                if let Some(&j) = index.get(u) {
-                    stack.push(j);
-                }
+            if seen.insert(i) {
+                stack.extend(items[i].uses.iter().filter_map(|u| index.get(u)));
             }
         }
         false
     };
-    for i in 0..uses.len() {
+    for i in 0..items.len() {
         for (members, relations) in groups {
-            let name = uses[i].0.clone();
-            if members.contains(&name) || !relations.iter().any(|r| uses[i].1.contains(r)) {
+            let Item { names, uses } = &items[i];
+            if members.iter().any(|m| names.contains(&m.as_str()))
+                || !relations.iter().any(|r| uses.contains(r.as_str()))
+            {
                 continue;
             }
             for m in members {
-                let Some(&j) = index.get(m) else { continue };
-                if !uses[i].1.contains(m) && !reaches(uses, j, &name) {
-                    uses[i].1.insert(m.clone());
+                let Some(&j) = index.get(m.as_str()) else {
+                    continue;
+                };
+                if !items[i].uses.contains(m.as_str()) && !reaches(items, j, i) {
+                    items[i].uses.insert(m);
                 }
             }
         }

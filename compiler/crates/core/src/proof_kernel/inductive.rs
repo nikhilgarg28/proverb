@@ -28,6 +28,7 @@
 
 use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A constructor: its name `T.c` and its closed type, a Pi type over the
 /// type's parameters then its fields, ending in the type at its parameters
@@ -56,6 +57,9 @@ pub struct Inductive {
 /// An admitted inductive declaration and the auxiliary types of its block.
 #[derive(Clone)]
 pub(super) struct Admitted {
+    /// The declaration, as this admission's own: a kernel that holds the
+    /// same one took it from here.
+    pub(super) source: Arc<Inductive>,
     params: u32,
     /// The parameters' types, each under the parameters before it.
     param_types: Vec<Term>,
@@ -498,6 +502,7 @@ impl Kernel {
         self.inductives.insert(
             i.name.clone(),
             Admitted {
+                source: Arc::new(i.clone()),
                 params: i.params,
                 param_types,
                 prop,

@@ -2924,7 +2924,8 @@ impl Types<'_> {
             return unsupported(node, "a logical member with `gives`");
         }
         let names = super::local_names(f);
-        Ok(self.logic_fn_parts(f, &names, false, Some(r#trait))?.ty)
+        let def = self.logic_fn_parts(f, &names, false, Some(r#trait))?;
+        Ok((*def.ty).clone())
     }
 
     /// An implementation's witness (`core.check.trait`): its trait's
@@ -3332,7 +3333,7 @@ impl PartialWitness<'_, '_> {
         {
             return unsupported(self.node, "a helper requiring the complete trait witness");
         }
-        let mut ty = def.ty.clone();
+        let mut ty = (*def.ty).clone();
         let mut value = (*def.value).clone();
         for arg in args {
             let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
@@ -6847,7 +6848,8 @@ impl Types<'_> {
         f: &t::FnDecl,
         names: &[String],
     ) -> R<super::LogicSignature> {
-        let ty = self.logic_fn_parts(f, names, false, None)?.ty;
+        let def = self.logic_fn_parts(f, names, false, None)?;
+        let ty = (*def.ty).clone();
         let (concrete, symbolic) =
             if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) && ty.any_var(&|x| x == super::PRED) {
                 let pred = t_::nat(u128::from(self.env.pointer_width - 1));
@@ -7199,7 +7201,7 @@ impl Types<'_> {
         Ok(super::LogicDef {
             proof_sites,
             adapter,
-            ty,
+            ty: ty.into(),
             value: value.into(),
             holes,
             fuel,
