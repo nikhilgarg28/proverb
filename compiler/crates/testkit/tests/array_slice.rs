@@ -32,6 +32,58 @@ fn main() -> u32 needs(Abort) {
     source::compare(text, "returns 42", false);
 }
 
+/// Every range of up to nine elements, reversed and rotated by every number of
+/// places: std swaps two halves from opposite ends, so an odd length keeps its
+/// middle element, and the elements after the range stay.
+#[test]
+fn reversing_and_rotating_a_range_moves_each_element() {
+    let text = r#"
+fn fresh() -> (xs: [u32; 9]) { [1u32, 2, 3, 4, 5, 6, 7, 8, 9] }
+fn reversed(n: usize) -> bool needs(@(n <= 9)) {
+    let mut xs = fresh();
+    let ys = fresh();
+    { let s = &mut xs[0..n]; s.reverse(); }
+    let mut i = 0usize;
+    while i < 9 {
+        if i < n { if xs[i] != ys[n - 1 - i] { return false; } } else { if xs[i] != ys[i] { return false; } }
+        i = i + 1;
+    }
+    true
+}
+fn rotated(n: usize, k: usize, left: bool) -> bool needs(@(n <= 9), @(k <= n)) {
+    let mut xs = fresh();
+    let ys = fresh();
+    { let s = &mut xs[0..n]; if left { s.rotate_left(k); } else { s.rotate_right(k); } }
+    let mut i = 0usize;
+    while i < 9 {
+        if i < n {
+            let mut from = if left { i + k } else { i + (n - k) };
+            if n <= from { from = from - n; }
+            if n <= from { return false; }
+            if xs[i] != ys[from] { return false; }
+        } else { if xs[i] != ys[i] { return false; } }
+        i = i + 1;
+    }
+    true
+}
+fn main() -> u32 {
+    let mut n = 0usize;
+    while n <= 9 {
+        if !reversed(n) { return 1; }
+        let mut k = 0usize;
+        while k <= n {
+            if !rotated(n, k, true) { return 2; }
+            if !rotated(n, k, false) { return 3; }
+            k = k + 1;
+        }
+        n = n + 1;
+    }
+    42
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
 /// One implementation for every array length: the evidence a call carries
 /// names the length, through arrays of arrays, a caller's own length and an
 /// associated type that is an array of it (`core.check.evidence`).
