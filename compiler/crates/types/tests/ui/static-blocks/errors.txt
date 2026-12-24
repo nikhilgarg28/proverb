@@ -17,9 +17,9 @@ error[P0204]: the field `key` of `StaticBlock` is visible only in its module and
    |
 11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
    |                                                                           ^^^ `key` is not visible here
-  ::: std/mem.prvb:53:5
+  ::: std/mem.prvb:54:5
    |
-53 |     key: Nat,
+54 |     key: Nat,
    |     --- declared private to its module and descendants
 
 error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module and descendants
@@ -27,9 +27,9 @@ error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module a
    |
 11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
    |                                                                                   ^^^^^ `bytes` is not visible here
-  ::: std/mem.prvb:54:5
+  ::: std/mem.prvb:55:5
    |
-54 |     bytes: Ptr<u8>,
+55 |     bytes: Ptr<u8>,
    |     ----- declared private to its module and descendants
 
 error[P0204]: the field `out` of `StaticBlock` is visible only in its module and descendants
@@ -37,9 +37,9 @@ error[P0204]: the field `out` of `StaticBlock` is visible only in its module and
    |
 11 | fn built(p: Ptr<u8>, q: Ptr<bool>) -> StaticBlock<64, 16> { StaticBlock { key: 0, bytes: p, out: q } }
    |                                                                                             ^^^ `out` is not visible here
-  ::: std/mem.prvb:55:5
+  ::: std/mem.prvb:56:5
    |
-55 |     out: Ptr<bool>,
+56 |     out: Ptr<bool>,
    |     --- declared private to its module and descendants
 
 error[P0204]: the method `reserve` of `StaticBlock` is visible only in its module and descendants
@@ -47,9 +47,9 @@ error[P0204]: the method `reserve` of `StaticBlock` is visible only in its modul
     |
  14 |     let _r = GOOD.reserve();
     |                   ^^^^^^^ `reserve` is not visible here
-   ::: std/mem.prvb:108:8
+   ::: std/mem.prvb:109:8
     |
-108 |     fn reserve(&self) -> Option<
+109 |     fn reserve(&self) -> Option<
     |        ------- declared here
 
 error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module and descendants
@@ -57,8 +57,8 @@ error[P0204]: the field `bytes` of `StaticBlock` is visible only in its module a
    |
 15 |     let _p = GOOD.bytes;
    |                   ^^^^^ `bytes` is not visible here
-  ::: std/mem.prvb:54:5
+  ::: std/mem.prvb:55:5
    |
-54 |     bytes: Ptr<u8>,
+55 |     bytes: Ptr<u8>,
    |     ----- declared private to its module and descendants
 

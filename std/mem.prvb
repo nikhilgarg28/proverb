@@ -6,13 +6,11 @@
 
 use foundation::corp::{AllocId, Fresh};
 use foundation::logical::Nat;
-use foundation::mem::{Loc, aligned, is_pow2, layout_align_is_pow2, pow2_same};
-use std::heap::Slot;
-use std::lifetime::ScopeMut;
-use std::logical::ModelOf;
+use foundation::mem::{Loc, aligned, is_pow2};
 use std::perm::Globals;
 
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
+pub use std::inline::{INLINE, InlineBlock};
 
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
@@ -138,79 +136,6 @@ impl<n: Nat, al: Nat> StaticBlock<n, al> {
         >,
     );
 }
-
-// `N` bytes aligned to `ALIGN` in the frame of the function that declares
-// them (`mem.stack-block`), which hold no value. A `using` block lends them,
-// and needs the whole block back at every exit.
-//
-//     let mut page = StackBlock<4096, 16>::new();
-//     using<a> &mut page as p { .. }
-#[repr(align(ALIGN))]
-pub struct StackBlock<const N: usize, const ALIGN: usize> {
-    bytes: Slot<[u8; N]>,
-    fits: @(N > 0 && is_pow2(ALIGN)),
-}
-
-// The origin of every stack block, which goes back to no allocator: only
-// this module knows the key, so nothing shows that an allocator's origin is
-// this one.
-pub const STACK: AllocId = AllocId::named(stack_key());
-
-logic fn stack_key() -> Nat {
-    1
-}
-
-impl<const N: usize, const ALIGN: usize> StackBlock<N, ALIGN> {
-    // A block has the alignment `ALIGN` if that is a power of two of at most
-    // 2^28.
-    pub fn new() -> Self needs(@(N > 0), same: @(layout_align<StackBlock<N, ALIGN>>() === ALIGN)) {
-        let power: @(is_pow2(ALIGN)) =
-            pow2_same(layout_align<Self>(), ALIGN, same, layout_align_is_pow2<Self>());
-        StackBlock { bytes: Slot::Uninit, fits: _ }
-    }
-}
-
-impl<const N: usize, const ALIGN: usize> ScopeMut for StackBlock<N, ALIGN> {
-    // Where the bytes are.
-    type Key = Loc;
-
-    type Inside<a: Loc> = Ptr<u8>;
-
-    type Held<a: Loc> = Fresh<a, N, ALIGN, STACK>;
-
-    logic fn entered<a: Loc>(s: ModelOf<Self>, p: ModelOf<Ptr<u8>>) -> Prop {
-        p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)
-    }
-
-    fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
-        gives(
-            Fresh<a, N, ALIGN, STACK>,
-            @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
-        )
-    {
-        let fits = self.fits;
-        let (a, p, block, at) = enter_stack(&mut self);
-        (a, p) # (block, _)
-    }
-
-    fn exit<a: Loc>(&mut self) needs(block: Fresh<a, N, ALIGN, STACK>) {
-        leave_stack(&mut self, block)
-    }
-}
-
-#[attr(Lang { item: "mem.enter_stack" })]
-fn enter_stack<const N: usize, const ALIGN: usize>(place: &mut StackBlock<N, ALIGN>) -> (
-    a: Loc,
-    p: Ptr<u8>,
-    block: Fresh<a, N, ALIGN, STACK>,
-    at: @(p.loc() === a && aligned(a, ALIGN)),
-);
-
-#[attr(Lang { item: "mem.leave_stack" })]
-fn leave_stack<a: Loc, const N: usize, const ALIGN: usize>(
-    place: &mut StackBlock<N, ALIGN>,
-    block: Fresh<a, N, ALIGN, STACK>,
-);
 
 #[path = "representation.prvb"]
 pub mod representation;

@@ -1214,12 +1214,12 @@ pub enum MemOp {
     /// out.
     ReserveStatic,
     ReturnStatic,
-    /// The bytes of a stack block, and back (`mem.stack-block`). Both take
+    /// The bytes of an inline block, and back (`mem.inline-block`). Both take
     /// the block by `&mut`: entering gives the address of that place, whose
     /// bytes are uninitialized from then on, and leaving has no run-time
     /// part.
-    EnterStack,
-    LeaveStack,
+    EnterInline,
+    LeaveInline,
 }
 
 /// The primitive operation a bodyless function is (`core.check.prim`).

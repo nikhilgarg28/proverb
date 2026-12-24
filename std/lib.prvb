@@ -50,6 +50,11 @@ impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
+pub spec mod inline;
+
+#[path = "inline_impl.prvb"]
+impl mod inline;
+
 pub mod lifetime;
 
 pub spec mod loans;

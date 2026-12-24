@@ -1,34 +1,34 @@
 import Proverb.CoreSpec.ConstParamLitmus
 
 /-!
-# Stack blocks (`mem.stack-block`)
+# Inline blocks (`mem.inline-block`)
 
 ```
 union Slot<T> { Empty, Full(T) }
 #[repr(align(A))]
-struct StackBlock<const N: usize, const A: usize> { bytes: Slot<[u8; N]> }
+struct InlineBlock<const N: usize, const A: usize> { bytes: Slot<[u8; N]> }
 struct Held<k: Nat> {}                     // linear, no run-time part
-fn enter<const N: usize, const A: usize>(self: &mut StackBlock<N, A>) -> (Ptr<u8>, Held<N>)
-fn leave<const N: usize, const A: usize>(self: &mut StackBlock<N, A>, h: Held<N>)
+fn enter<const N: usize, const A: usize>(self: &mut InlineBlock<N, A>) -> (Ptr<u8>, Held<N>)
+fn leave<const N: usize, const A: usize>(self: &mut InlineBlock<N, A>, h: Held<N>)
 ```
 
-A stack block is an ordinary struct, whose place is where its bytes are.
+An inline block is an ordinary struct, whose place is where its bytes are.
 `Held` stands for the `Fresh` the library's declarations give and take: that
 a block entered is left is the core's rule for any linear value.
 -/
-namespace Proverb.CoreSpec.Kernel.StackBlockLitmus
+namespace Proverb.CoreSpec.Kernel.InlineBlockLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 open Proverb.CoreSpec.Kernel.MemRunLitmus (unit memSig let_ op p_)
 open Proverb.CoreSpec.Kernel.GenericRunLitmus (int call T)
 open Proverb.CoreSpec.Kernel.StaticBlockLitmus (held)
 open Proverb.CoreSpec.Kernel.ConstParamLitmus (constParam lit N A bytes lenN)
 
-def block (n a : Ty) : Ty := .named "StackBlock" [n, a] []
+def block (n a : Ty) : Ty := .named "InlineBlock" [n, a] []
 def blockDecl : StructDecl :=
-  { name := "StackBlock", typeParams := [constParam "N", constParam "A"], fields := [("bytes", slot (bytes lenN))], plain := true
+  { name := "InlineBlock", typeParams := [constParam "N", constParam "A"], fields := [("bytes", slot (bytes lenN))], plain := true
     align := some (.param "A") }
 
-/-- `struct Beside<T> { first: T, block: StackBlock<64, 64> }` -/
+/-- `struct Beside<T> { first: T, block: InlineBlock<64, 64> }` -/
 def beside (t : Ty) : Ty := .named "Beside" [t] []
 def besideDecl : StructDecl :=
   { name := "Beside", typeParams := [{ name := "T" }], fields := [("first", T), ("block", block (lit 64) (lit 64))]
@@ -36,13 +36,13 @@ def besideDecl : StructDecl :=
 
 def enterSig : KernelLitmus.Sig :=
   { typeParams := [constParam "N", constParam "A"], params := [("self", .mut, block N A)]
-    ret := .owned (.tuple [.ptr u8, held (v "N")]), intrinsic := some (.mem .enterStack) }
+    ret := .owned (.tuple [.ptr u8, held (v "N")]), intrinsic := some (.mem .enterInline) }
 
 def leaveSig : KernelLitmus.Sig :=
   { typeParams := [constParam "N", constParam "A"], params := [("self", .mut, block N A), ("h", .val, held (v "N"))]
-    ret := .owned unit, intrinsic := some (.mem .leaveStack) }
+    ret := .owned unit, intrinsic := some (.mem .leaveInline) }
 
-/-- `let mut b = StackBlock::<n, a> { bytes: Slot::Empty }; rest` -/
+/-- `let mut b = InlineBlock::<n, a> { bytes: Slot::Empty }; rest` -/
 def new (b : String) (n a : Nat) (rest : S) : S :=
   let bytes := slot (bytes (.lit n))
   let_ s!"e{b}" bytes (.variant bytes "Empty" [] []) <|
@@ -119,6 +119,6 @@ def cases : List (TraitCase × Option Int) := [
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  cases.map fun (t, _) => (s!"stack blocks, {t.name}", traitProgram P t)
+  cases.map fun (t, _) => (s!"inline blocks, {t.name}", traitProgram P t)
 
-end Proverb.CoreSpec.Kernel.StackBlockLitmus
+end Proverb.CoreSpec.Kernel.InlineBlockLitmus

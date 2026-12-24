@@ -7407,15 +7407,19 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       | some g => logicalParamTy w sc g
       | none => (a.fields.find? (·.name == name)).map (·.ty)
     -- `#[repr(align(n))]`: a power of two of at most 2^28, on a struct with
-    -- a field with bytes and without C's layout (`layout.repr.align`)
-    if let some n := f.declaredAlign a.node then
+    -- a field with bytes and without C's layout (`layout.repr.align`),
+    -- written where its classes are (`mod.spec.fields`)
+    let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    let g := w.files[si]!.src
+    if let some n := g.declaredAlign decl then
+      let sc : TyScope := { file := si, generics := genericsOf w si decl, selfTy := none }
       let wrong := f.has a.node "Extern" || a.fields.all (·.logical) ||
         hasClass w a.file a.node "Logical" || hasClass w a.file a.node "Phantom" ||
         match readCount w sc n with
           | .ok (.number v) => v > 2 ^ 28 || v != 2 ^ v.log2
           | _ => false
-      let codes := if wrong then #["P0296"] else (countError w a.file n (some sc)).map (·.1)
-      out := out.modify a.file fun r => { r with errors := r.errors ++ codes.map (·, f.line n) }
+      let codes := if wrong then #["P0296"] else (countError w si n (some sc)).map (·.1)
+      out := out.modify si fun r => { r with errors := r.errors ++ codes.map (·, g.line n) }
     let mut visited := []
     let declared := boundsOf w sc
     for (_, t) in namedFields f a.node do

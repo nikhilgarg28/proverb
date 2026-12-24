@@ -1,0 +1,53 @@
+// Blocks of bytes that lie in the value itself: the implementation of
+// inline.prvb. A block is made only by `new`, so its fields always hold what
+// `enter_inline` needs.
+use foundation::mem::{layout_align_is_pow2, pow2_same};
+use std::heap::Slot;
+
+struct InlineBlock<const N: usize, const ALIGN: usize> {
+    bytes: Slot<[u8; N]>,
+    fits: @(N > 0 && is_pow2(ALIGN)),
+}
+
+logic fn origin() -> AllocId {
+    AllocId::named(1)
+}
+
+impl<const N: usize, const ALIGN: usize> InlineBlock<N, ALIGN> {
+    fn new() -> Self needs(@(N > 0), same: @(layout_align<InlineBlock<N, ALIGN>>() === ALIGN)) {
+        let power: @(is_pow2(ALIGN)) =
+            pow2_same(layout_align<Self>(), ALIGN, same, layout_align_is_pow2<Self>());
+        InlineBlock { bytes: Slot::Uninit, fits: _ }
+    }
+}
+
+impl<const N: usize, const ALIGN: usize> ScopeMut for InlineBlock<N, ALIGN> {
+    fn enter(&mut self) -> (a: Loc, p: Ptr<u8>)
+        gives(
+            Fresh<a, N, ALIGN, INLINE>,
+            @(p.loc() === a && aligned(a, ALIGN) && N > 0 && is_pow2(ALIGN)),
+        )
+    {
+        let fits = self.fits;
+        let (a, p, block, at) = enter_inline(&mut self);
+        (a, p) # (block, _)
+    }
+
+    fn exit<a: Loc>(&mut self) needs(block: Fresh<a, N, ALIGN, INLINE>) {
+        leave_inline(&mut self, block)
+    }
+}
+
+#[attr(Lang { item: "mem.enter_inline" })]
+fn enter_inline<const N: usize, const ALIGN: usize>(place: &mut InlineBlock<N, ALIGN>) -> (
+    a: Loc,
+    p: Ptr<u8>,
+    block: Fresh<a, N, ALIGN, INLINE>,
+    at: @(p.loc() === a && aligned(a, ALIGN)),
+);
+
+#[attr(Lang { item: "mem.leave_inline" })]
+fn leave_inline<a: Loc, const N: usize, const ALIGN: usize>(
+    place: &mut InlineBlock<N, ALIGN>,
+    block: Fresh<a, N, ALIGN, INLINE>,
+);

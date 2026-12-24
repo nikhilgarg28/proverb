@@ -1303,17 +1303,17 @@ impl Fx<'_, '_> {
             }
         }
         if let c::Intrinsic::Mem {
-            op: c::MemOp::LeaveStack,
+            op: c::MemOp::LeaveInline,
         } = i
         {
             return Ok(Value::Use(Operand::Unit));
         }
         if let c::Intrinsic::Mem {
-            op: c::MemOp::EnterStack,
+            op: c::MemOp::EnterInline,
         } = i
         {
             let ([ty], args) = (ins, args.as_slice()) else {
-                return Err(unsupported("a stack block operation without its place"));
+                return Err(unsupported("an inline block operation without its place"));
             };
             // a place without bytes is not passed
             let [Arg::Mutable(place)] = args else {

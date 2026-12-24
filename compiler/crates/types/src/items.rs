@@ -4117,12 +4117,11 @@ fn collect_file(
             span: class_span,
         } = declared_class(&reader, id);
         let (class_file, class_node) = world.attributed(id);
-        derive_arguments(
-            &reader,
-            class_file,
-            reader.node(class_file, class_node),
-            &mut sigs.diags,
-        );
+        let class_decl = reader.node(class_file, class_node);
+        derive_arguments(&reader, class_file, class_decl, &mut sigs.diags);
+        let align = proverb_syntax::declared_align(class_decl);
+        let spec_generics = (align.is_some() && class_file != file)
+            .then(|| read_generics(&reader, class_file, class_decl, &[]));
         let args: Vec<Ty> = (0..generics.len() as u32)
             .map(|i| sigs.interner.mk(Kind::Param(i)))
             .collect();
@@ -4251,14 +4250,20 @@ fn collect_file(
                 }
             }
         }
-        let align = proverb_syntax::declared_align(decl).map(|n| {
+        lower.equalities.clear();
+        let bounds = lower.bounds(decl);
+        let equalities = std::mem::take(&mut lower.equalities);
+        // written in the spec's names, if the struct is a spec's
+        // (`mod.spec.fields`)
+        if let Some(generics) = &spec_generics {
+            lower.file = class_file;
+            lower.generics = generics;
+        }
+        let align = align.map(|n| {
             let foreign = decl.child(K::Extern).is_some();
             let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
             lower.declared_align(&item.name, foreign, bytes, n)
         });
-        lower.equalities.clear();
-        let bounds = lower.bounds(decl);
-        let equalities = lower.equalities;
         sigs.adts.insert(
             id,
             AdtSig {

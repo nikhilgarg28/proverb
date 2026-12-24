@@ -5669,7 +5669,7 @@ fn mem_op_ok(
                 (Mode::Val, fresh),
             ],
         ) => static_block && unit && phantom(fresh),
-        (M::EnterStack, _, [(Mode::Mut, _)]) => {
+        (M::EnterInline, _, [(Mode::Mut, _)]) => {
             let bytes = |t: &Ty| {
                 matches!(t, Ty::Ptr { target } if matches!(**target,
                     Ty::Int { width: 8, signed: false, size: false }))
@@ -5677,7 +5677,7 @@ fn mem_op_ok(
             matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
                 if elems.iter().any(bytes) && block(ty, phantom))
         }
-        (M::LeaveStack, _, [(Mode::Mut, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
+        (M::LeaveInline, _, [(Mode::Mut, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }

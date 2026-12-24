@@ -353,7 +353,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .ptrCast => "ptr_cast"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .reserveStatic => "reserve_static" | .returnStatic => "return_static"
-      | .enterStack => "enter_stack" | .leaveStack => "leave_stack"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
       | .freshEmpty => "fresh_empty"
       | .sizeOf => "size_of" | .alignOf => "align_of"
   | .bits op => match op with
