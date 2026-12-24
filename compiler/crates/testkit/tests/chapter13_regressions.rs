@@ -1,7 +1,8 @@
 //! Chapter 13 regressions from the migration off the legacy compiler
 //! (ledger M1-*): each test pairs a recovered behavior with nearby
 //! programs that must still reject. Programs of the frozen legacy corpus
-//! they start from are kept unchanged in `tests/frozen`, one per input id.
+//! they start from are kept in `tests/frozen`, one per input id, as captured
+//! but for proofs that used `rewrite`, which now use strategies (RFC 0120).
 use proverb_testkit::litmus;
 
 #[test]
@@ -557,14 +558,13 @@ fn logical_requirements_apply_to_defaults_and_nominal_arguments() {
 #[test]
 fn a_decidable_natural_equality_selects_only_its_own_branch() {
     let source = r#"
+use std::proof::Goal;
 logic fn choose(n: Nat) -> Nat { if decide!(n === 0) { 42 } else { n } }
 logic fn zero() -> @(choose(0) === 42) {
-    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) by prove!(choose(0) === unfold!(choose(0)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(choose)).check()
 }
 logic fn nonzero() -> @(choose(3) === 3) {
-    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) by prove!(choose(3) === unfold!(choose(3)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(choose)).check()
 }
 "#;
     if let Some(e) = litmus::report(source).all().next() {
@@ -630,10 +630,10 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
     }
     let source = r#"
 use std::logical::ModelOf;
+use std::proof::Goal;
 logic fn f<T>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn g(x: u32) -> @(f<u32>(x) === x) {
-    rewrite f<u32>(x) => x by prove!(f<u32>(x) === unfold!(f<u32>(x)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(f)).check()
 }
 struct R { x: u32 }
 logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
@@ -1513,6 +1513,7 @@ fn binding_a_proof_field_keeps_its_record_identity() {
 #[test]
 fn shared_deed_validity_uses_explicit_record_equality() {
     let source = "use std::perm::{Asset, Charter, Share};
+        use std::proof::Goal;
         #[derive(Phantom, !Discard)]
         struct Right<R: ?Discard + Charter> {
             asset: Asset<R>,
@@ -1520,11 +1521,10 @@ fn shared_deed_validity_uses_explicit_record_equality() {
         }
         #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
             let eq = right.et;
-            rewrite right.e => R::empty() by eq;
             let valid = Share::validate(&right.owned);
-            _
+            prove!(_) by |g: Goal| g.search(names!())
         }";
-    let implicit = source.replace("rewrite right.e => R::empty() by eq;", "");
+    let implicit = source.replace("let eq = right.et;", "");
     expect_source_error(&implicit, "P0312");
     let missing = source.replace("let valid = Share::validate(&right.owned);", "");
     expect_source_error(&missing, "P0312");
@@ -2334,10 +2334,10 @@ fn a_logic_if_proves_by_cases_on_its_condition() {
 /// (`logic.prove`).
 #[test]
 fn a_proof_block_after_by_proves_the_stated_proposition() {
-    let decl = "logic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
+    let decl = "use std::proof::Goal;\nlogic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
     let accepted = [
         "fn f(x: u32) -> u32 { prove(x === x) by { _ }; x }",
-        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) by prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
+        "fn f(x: u32) -> u32 { prove(same(x, x)) by { prove!(_) by |g: Goal| g.open(names!(same)).check() }; x }",
     ];
     for body in accepted {
         let source = format!("{decl}{body}");
@@ -2437,7 +2437,7 @@ fn a_named_arm_keeps_the_value_it_was_written_about() {
 fn a_proof_closure_parameter_takes_the_binder_type() {
     for source in [
         "logic fn self_eq<A: Logical + Copy>() -> @(forall |x: A| x === x) { |x| _ }",
-        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y by h; _ } }",
+        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| _ }",
         "logic fn models<T: ?Discard>() -> @(forall |x: ModelOf<T>| x === x) { |x| _ }\n\
          fn same<T: Copy>(x: T) -> (r: T) gives(@(x === r)) { let all = models<T>(); prove(x === x) by all(x); x }",
     ] {
@@ -2627,7 +2627,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
         #[derive(Copy)] enum Maybe { Nothing, Value(u32) }\n\
         logic fn get(x: ModelOf<Maybe>, o: Nat) -> Nat { match x { Maybe::Nothing => o, Maybe::Value(n) => n } }\n";
     let accepted = format!(
-        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
+        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ let e: @(get(x, o) === match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) = prove!(get(x, o) === unfold!(get(x, o))); o }}"
     );
     if let Some(error) = litmus::report(&accepted).all().next() {
         panic!("{accepted}\n{}", error.rendered);
@@ -2635,7 +2635,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
     // another match than the body
     expect_source_error(
         &format!(
-            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
+            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ let e: @(get(x, o) === match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) = prove!(get(x, o) === unfold!(get(x, o))); o }}"
         ),
         "P0200",
     );
@@ -2645,8 +2645,9 @@ fn a_match_on_a_parameter_unfolds_as_written() {
 /// branch gives, as for `let h = if ..` (`logic.kept`, M1-610).
 #[test]
 fn a_proof_block_ending_in_an_if_takes_each_branch() {
-    let decl = "logic fn model(n: Nat) -> Nat { n }\n\
-        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }\n";
+    let decl = "use std::proof::Goal;\n\
+        logic fn model(n: Nat) -> Nat { n }\n\
+        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n }\n";
     let accepted = format!(
         "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ let a = learn(n); if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; prove(model(n) === n) by h; n }}"
     );
@@ -2777,7 +2778,7 @@ fn logical_values_and_proof_blocks_in_bodies() {
         ),
         "P0312",
     );
-    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }";
+    let learn = "use std::proof::Goal; logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n }";
     expect_accepted(&format!(
         "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; n }}"
     ));
