@@ -20,12 +20,12 @@ use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
 use super::super::linear::prove_id as linear;
-use super::super::{deciders, decisions};
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each, eq_at,
     eq_parts, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine, tm,
 };
+use super::super::{deciders, decisions};
 use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
