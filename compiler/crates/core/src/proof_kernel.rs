@@ -4381,8 +4381,6 @@ mod store_tests {
 
     const OTHER: &str = "it was checked in another environment";
 
-    /// What copies of an environment check, each in its own store, the
-    /// environment admits from their certificates, and can then use.
     /// A trial leaves nothing behind: what it admitted is unknown again, and
     /// so is every answer about it, also of terms the store held before.
     #[test]
@@ -4412,6 +4410,8 @@ mod store_tests {
         });
     }
 
+    /// What copies of an environment check, each in its own store, the
+    /// environment admits from their certificates, and can then use.
     #[test]
     fn a_copys_checked_definitions_are_admitted_from_certificates() {
         let mut st = Store::new();
@@ -4554,6 +4554,123 @@ mod store_tests {
         reserved.reserve([&"Hidden".to_string()]);
         let refused = reserved.with_store(&mut own, |e| e.admit_certified(&p));
         assert_eq!(refused.unwrap_err(), OTHER);
+    }
+
+    /// Two environments define `alias` with the same text over different
+    /// `n`. Neither it nor what names it moves from one to the other.
+    #[test]
+    fn a_certificate_counts_the_definition_and_not_its_text() {
+        let mut st = Store::new();
+        let base = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        let st = Arc::new(st);
+        let alias = Definition {
+            value: constant("n", &[]).into(),
+            ..number("alias", 0)
+        };
+        let with_n = |n: u32| {
+            let (mut env, mut own) = (base.fork(), Store::over_sealed(st.clone()));
+            env.with_store(&mut own, |e| e.admit(number("n", n)))
+                .unwrap();
+            (env, own)
+        };
+        let (mut two, mut own) = with_n(2);
+        two.with_store(&mut own, |e| {
+            e.admit(alias.clone()).unwrap();
+            e.admit(is_number("p", "alias", 2)).unwrap();
+        });
+        let (mut three, mut own) = with_n(3);
+        three.with_store(&mut own, |e| {
+            // only its value names `n`
+            let its = two.certified("alias").unwrap();
+            assert_eq!(e.admit_certified(&its).unwrap_err(), OTHER);
+            e.admit(alias).unwrap();
+            let p = two.certified("p").unwrap();
+            assert_eq!(e.admit_certified(&p).unwrap_err(), OTHER);
+        });
+    }
+
+    fn at(index: u32) -> Term {
+        Term::Bound { index }
+    }
+
+    /// `body` under a `Pi` of each of `domains`, outermost first.
+    fn pis(domains: Vec<Term>, body: Term) -> Term {
+        let over = |body, domain| Term::Pi {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        domains.into_iter().rev().fold(body, over)
+    }
+
+    /// `body` under a `Lam` of each of `domains`, outermost first.
+    fn lams(domains: Vec<Term>, body: Term) -> Term {
+        let over = |body, domain| Term::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        };
+        domains.into_iter().rev().fold(body, over)
+    }
+
+    /// Whether what a definition unfolds to depends on the context is
+    /// forgotten with the trial that admitted it. `cast` is first
+    /// `fun x y h z => z` and then a cast of `z` along `h : x = y`, which
+    /// goes away only where the context makes `x` and `y` equal: with
+    /// `x = f a` and `y = f b`, for `a` and `b` of a type with one value and
+    /// not for `a` and `b` in `Nat`.
+    #[test]
+    fn what_depends_on_the_context_is_forgotten_with_a_trial() {
+        let nat = || constant("Nat", &[]);
+        let equal = |x, y| apply(constant("Eq", &[1]), [nat(), x, y]);
+        let cast = |body| {
+            let domains = || vec![nat(), nat(), equal(at(1), at(0)), nat()];
+            Definition {
+                name: "cast".into(),
+                r#type: pis(domains(), nat()).into(),
+                value: lams(domains(), body).into(),
+                opaque_body: false,
+            }
+        };
+        let motive = lams(vec![nat(), equal(at(4), at(0))], nat());
+        let along = apply(
+            constant("Eq.rec", &[1, 1]),
+            [nat(), at(3), motive, at(0), at(2), at(1)],
+        );
+        // `fun f a b h z => refl : cast (f a) (f b) h z = z`
+        let goes_away = |name: &str, of: Term| {
+            let call = |f, x| apply(at(f), [at(x)]);
+            let domains = || {
+                let h = equal(call(2, 1), call(2, 0));
+                vec![
+                    pis(vec![of.clone()], nat()),
+                    of.clone(),
+                    of.clone(),
+                    h,
+                    nat(),
+                ]
+            };
+            let left = apply(
+                constant("cast", &[]),
+                [call(4, 3), call(4, 2), at(1), at(0)],
+            );
+            let refl = apply(constant("Eq.refl", &[1]), [nat(), at(0)]);
+            Definition {
+                name: name.into(),
+                r#type: pis(domains(), equal(left, at(0))).into(),
+                value: lams(domains(), refl).into(),
+                opaque_body: true,
+            }
+        };
+        let mut st = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+        env.with_store(&mut st, |e| {
+            e.start_trial();
+            e.admit(cast(at(0))).unwrap();
+            e.admit(goes_away("p", nat())).unwrap();
+            e.end_trial();
+            e.admit(cast(along)).unwrap();
+            e.admit(goes_away("p", constant("PUnit", &[1]))).unwrap();
+            assert!(e.admit(goes_away("q", nat())).is_err());
+        });
     }
 
     /// No certificate for what the environment did not check itself.
