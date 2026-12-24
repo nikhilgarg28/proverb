@@ -215,3 +215,10 @@ answered in the text. The ones that changed a rule:
 
 The build needs one more form that the compiler of PR 463 refuses (P0300): a required
 method of a trait with a bound on `Self`, as `view_mut` has.
+
+### 2026-12-24, main moved on
+RFC 0120 removes `rewrite`, so the three accept examples that had one are written
+without it (`transmute/two-bools-by-hand`, `transmute/view-slice` and the package
+`transmute/enum-value`). Nothing of RFC 0111 is built, so their new proofs were
+tried with stand-ins: the strategies on main's compiler at 72ff69a1c, and the steps
+that compute a size on the compiler of PR 463. No rule or choice changes.

@@ -7,9 +7,10 @@ use foundation::mem::layout_size;
 fn flat(p: &[[u32; 2]]) -> (n: &[u32])
     gives(@(n.len() === 2 * p.len()))
 {
-    rewrite layout_size<u32>() => 4;
-    rewrite layout_size<[u32; 2]>() => 8;
-    p.view_slice()
+    let n = &p.view_slice<u32>();
+    let out: @(n.len() * layout_size<u32>() === n.len() * 4) = _;
+    let of: @(p.len() * layout_size<[u32; 2]>() === p.len() * 8) = _;
+    n
 }
 
 fn main() {}
