@@ -17,7 +17,7 @@ fn a_frozen_definition_is_identical_to_its_stored_form() {
     let mut st = proverb_core::chapter13::new_store();
     let mut env = Env::of(&mut st, 64, &ds);
     let original = env.logic_fns.get("example::same").unwrap().clone();
-    let stored = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+    let stored = postcard::from_bytes(&postcard::to_allocvec(&original).unwrap()).unwrap();
     assert_ne!(original, stored);
     env.freeze();
     assert_eq!(env.logic_fns.get("example::same").unwrap(), &stored);
