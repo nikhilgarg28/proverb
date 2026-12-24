@@ -201,11 +201,20 @@ pub fn const_mark(path: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// The measure of `#[decreases(e)]` (`logic.fn.total`): the one attribute
-/// whose argument parses as an expression, so the only `Attr` with a node
-/// among its children; the others hold tokens alone.
+/// whose argument is an expression, so the only `Attr` with one among its
+/// children.
 pub fn decreases_measure(attr: Node<'_>) -> Option<Node<'_>> {
     if attr.kind() != Kind::Attr {
         return None;
     }
-    attr.children().find(|c| !c.is_token())
+    attr.children()
+        .find(|c| !c.is_token() && c.kind() != Kind::ReprAlign)
+}
+
+/// The alignment that a declaration asks for with `#[repr(align(e))]`
+/// (`layout.repr.align`).
+pub fn declared_align(decl: Node<'_>) -> Option<Node<'_>> {
+    let mut attrs = decl.children().filter(|c| c.kind() == Kind::Attr);
+    let align = attrs.find_map(|a| a.child(Kind::ReprAlign))?;
+    align.children().find(|c| !c.is_token())
 }

@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 mod platform;
-pub use platform::{COLUMNS, EVERY, Platform, values_in};
+pub use platform::{COLUMNS, EVERY, Platform, X86_FEATURES, values_in};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PointerWidth {
@@ -72,6 +72,13 @@ impl CModel {
             },
         }
     }
+}
+
+/// The alignment that a declaration asks for with the number `n`
+/// (`layout.repr.align`): none where it is not a power of two up to `2^28`,
+/// the most that C compilers take.
+pub fn alignment(n: u64) -> Option<u64> {
+    (n.is_power_of_two() && n <= 1 << 28).then_some(n)
 }
 
 /// How the target's C compiler aligns, in bytes, the scalars it does not

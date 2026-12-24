@@ -129,7 +129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
-                len: len.map(|n| n as usize),
+                len: self.kind(len).number().map(|n| n as usize),
             },
             Kind::Slice(elem) => Shape::Slice { elem, len: None },
             Kind::Adt(id, l) => {
@@ -500,7 +500,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .collect();
         let len = parts.len();
         // a pattern of the wrong length for its array has been reported
-        if let Kind::Array(_, Some(n)) = self.kind(ty)
+        if let Kind::Array(_, n) = self.kind(ty)
+            && let Some(n) = self.kind(n).number()
             && (len as u64 > n || (rest.is_none() && len as u64 != n))
         {
             *opaque = true;
@@ -563,6 +564,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), c) => {
                 let adt = &self.cx.sigs.adts[&id];
                 let (name, tuple, field_names) = match c {
+                    Ctor::Variant(i) if adt.variants[*i].unlisted => return "_".into(),
                     Ctor::Variant(i) => (adt.variants[*i].name.clone(), true, Vec::new()),
                     _ => (
                         adt.name.clone(),
@@ -661,6 +663,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "values no arm matches".to_string()
             },
         );
+        if let Kind::Adt(id, _) = self.kind(sty)
+            && let adt = &self.cx.sigs.adts[&id]
+            && adt.variants.iter().any(|v| v.unlisted)
+        {
+            d = d.note(format!(
+                "`{}` has other forms, which have no name: only `_` or a binding matches them",
+                adt.name
+            ));
+        }
         if missing.iter().any(|m| m.contains('_'))
             && matches!(self.kind(sty), Kind::Int(IntTy::Usize | IntTy::Isize))
         {
@@ -1121,7 +1132,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::SlicePat => {
                 let (elem, len) = match self.kind(ty) {
-                    Kind::Array(e, n) => (e, n),
+                    Kind::Array(e, n) => (e, self.kind(n).number()),
                     _ => return None,
                 };
                 for s in &subs {

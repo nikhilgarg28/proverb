@@ -736,7 +736,7 @@ perm-charter/charter-calls-before-erasure-variant-4.reject.prvb:62 P0200: report
 perm-charter/charter-creation-proof-variant-2.reject.prvb:56 P0200: reported
 perm-charter/charter-creation-proof-variant-3.reject.prvb:56 P0200: reported
 perm-charter/charter-laws-variant-2.reject.prvb:35 P0312: reported
-perm-charter/charter-member-trait-index.reject.prvb:81 P0224: not yet: a declaration with a logical or const parameter
+perm-charter/charter-member-trait-index.reject.prvb:81 P0224: not yet: a declaration with a logical parameter
 perm-charter/charter-proofs-branch-bindings-variant-2.reject.prvb:62 P0312: reported
 perm-charter/charter-proofs-branch-bindings-variant-4.reject.prvb:57 P0200: reported
 perm-charter/charter-result-tuples-variant-2.reject.prvb:34 P0200: reported
@@ -1283,6 +1283,6 @@ values-open/drop-type-overwritten-open.reject.prvb:14 P0304: reported
 values-open/drop-type-taken-by-pattern.reject.prvb:14 P0304: reported
 values-open/nested-stale-field.reject.prvb:8 P0313: wrong: reports P0312
 values-open/open-at-end-of-borrow.reject.prvb:7 P0306: stopped: P0100 on line 4
-values-open/stale-field.reject.prvb:12 P0313: not yet: a declaration with a logical or const parameter
+values-open/stale-field.reject.prvb:12 P0313: wrong: reports P0312
 values-open/states-differ-at-join.reject.prvb:7 P0305: wrong: reports P0100
 values-second-class/ref-not-storable.reject.prvb:4 P0217: reported

@@ -1,3 +1,4 @@
+agree	const parameters, a parameter's value is the argument's in a proof
 agree	static blocks, a block's address is itself
 check	kernel proofs, a needs proof at a call
 dict_of<Wrap<Pair>>	trait members, a generic implementation's witness from its parameter's, at an instance

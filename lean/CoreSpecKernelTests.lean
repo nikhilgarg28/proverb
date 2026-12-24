@@ -25,7 +25,9 @@ import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
+import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.StaticBlockLitmus
+import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -63,18 +65,6 @@ private def payloadShape : Shape :=
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
 #guard partOf (.setField (.var "r") "0" (.var "n")) (.field "0") == .var "n"
 #guard partOf (.setField (.var "r") "1" (.var "n")) (.field "0") == .field (.var "r") "0"
-
--- Only a length bound by this signature defers automatic root selection.
--- An unbound name must still reach layout validation.
-private def lengthSig : FnSig KTm KTy :=
-  { generic := [("N", .ty (.const "Nat" []))], ret := .owned .bool }
-
-#guard !Erase.hasOpenLength lengthSig
-#guard Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "N"))] }
-#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.lit 3))] }
-#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "M"))] }
-#guard Erase.hasOpenLength
-  { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
 
 -- Mirror the Rust admission test against Lean's native kernel. Packing
 -- succeeds only when the record lives above the payload universe.
@@ -249,6 +239,14 @@ private def wrapperChecks (env : Lean.Environment) : Bool :=
       (wrap (.int 32 false false) .bool) (bound outer)
   let s := intTy 32 false
   test s s && !test (c "Nat") s && !test s (c "Nat")
+
+/-- Whether `P` is refused, however it is compiled, since it has a run-time
+type that is declared with a number that is no alignment. -/
+def misaligned (P : Program) : Bool :=
+  [Erase.Specialization.alwaysSpecialize, .alwaysShare].all fun policy =>
+    match Erase.link P policy with
+    | .ok _ => false
+    | .error e => e.message.endsWith "is not a power of two of at most 2^28"
 
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
@@ -436,7 +434,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} layout, {t.name}: {got}"
-  for t in sizeCases do
+  for t in sizeCases ++ openAlignCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -450,7 +448,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} size, {t.name}: {got}"
-  for t in machineCases do
+  for t in machineCases ++ alignCases do
     let Q := machineProgram P t
     let (got, rule) := match Q.check with
       | .ok _ => ("ok", "ok")
@@ -461,9 +459,10 @@ def main : IO UInt32 := do
       match Erase.link Q policy with
       | .ok ir => IRRun.run ir
       | .error e => .stuck e.message
-    let runs := t.expect != "ok" || (Run.run Q "main" :: erased).all fun
+    let runs := t.expect != "ok" || (if t.built then Run.run Q "main" :: erased else [Run.run Q "main"]).all fun
       | .returned [.int n] => n == Int.ofNat t.n
       | _ => false
+    let runs := runs && (t.expect != "ok" || t.built || misaligned Q)
     let ok := rule == t.expect && runs
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} layout of a target, {t.name}: {got}{if runs then "" else ", and another number at run time"}"
@@ -488,7 +487,10 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} statics and primitives, {t.name}: {got}"
-  for (t, returned) in StaticBlockLitmus.cases do
+  for (group, P, t, returned) in StaticBlockLitmus.cases.map ("static blocks", P, ·) ++
+      ConstParamLitmus.cases.map ("const parameters", P, ·) ++
+      MemBlockLitmus.cases.map ("mem blocks", P, ·) ++
+      ConstParamLitmus.narrowCases.map ("const parameters", ConstParamLitmus.narrow P, ·) do
     let Q := traitProgram P t
     let (got, rule) := match Q.check with
       | .ok _ => ("ok", "ok")
@@ -505,7 +507,12 @@ def main : IO UInt32 := do
             | .error _ => false
     let ok := rule == t.expect && ran
     unless ok do bad := bad + 1
-    IO.println s!"{if ok then "ok  " else "FAIL"} static blocks, {t.name}: {got}{if ran then "" else ", and its run differs"}"
+    IO.println s!"{if ok then "ok  " else "FAIL"} {group}, {t.name}: {got}{if ran then "" else ", and its run differs"}"
+  for t in ConstParamLitmus.oddCases do
+    let Q := traitProgram (withDecls base) t
+    let ok := Q.check.isOk && misaligned Q
+    unless ok do bad := bad + 1
+    IO.println s!"{if ok then "ok  " else "FAIL"} not built, {t.name}"
   for t in filledCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
@@ -705,7 +712,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 21
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + StaticBlockLitmus.cases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + 21
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"
@@ -731,4 +738,4 @@ def main : IO UInt32 := do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)
+  pure (if bad == 0 && lost == 0 && all.length == filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length then 0 else 1)

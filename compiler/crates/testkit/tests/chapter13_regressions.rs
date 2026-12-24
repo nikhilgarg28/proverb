@@ -35,6 +35,28 @@ fn proof_search_cannot_supply_a_data_argument() {
     }
 }
 
+/// Each part of a `&&` fact is known, however deep it stands
+/// (`logic.hole.fact`): `a && b && ..` nests once for each part.
+#[test]
+fn every_part_of_a_long_conjunction_is_known() {
+    let given = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool";
+    for (part, known) in [("a", true), ("d", true), ("f", true), ("g", false)] {
+        for fact in [
+            "a && b && c && d && e && f",
+            "a && (b && (c && (d && (e && f))))",
+        ] {
+            let source = format!("logic fn part({given}, h: @({fact})) -> @({part}) {{ _ }}");
+            let report = litmus::report(&source);
+            let codes: Vec<_> = report.all().map(|e| e.code.clone()).collect();
+            assert_eq!(
+                codes,
+                if known { vec![] } else { vec!["P0312"] },
+                "{source}"
+            );
+        }
+    }
+}
+
 /// Decision 1 (`logic.decide`): a condition in logic is a `bool`. 026921's
 /// `if n === 0` is rejected with a fix-it; its migration `decide!(n === 0)`
 /// checks, and each branch knows the decision. A proposition with no
@@ -2993,6 +3015,32 @@ fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
     );
 }
 
+/// The laws of `==` at a generic type's implementation (`logic.hole.laws`).
+/// `List`'s relation is written for the slice `[T]`, whose model is the
+/// plain list, though a slice's snapshot also bounds the list's length.
+#[test]
+fn search_reads_the_laws_of_a_generic_implementation() {
+    let make = |bounds: &str, item: &str, given: &str, goal: &str| {
+        format!(
+            "use std::logical::{{List, Equiv, ExactEquiv}};
+             logic fn f{bounds}(a: List<{item}>, b: List<{item}>, h: @({given})) -> @({goal}) {{ _ }}"
+        )
+    };
+    for item in ["Nat", "List<Nat>", "(Nat, bool)"] {
+        expect_accepted(&make("", item, "a == b", "a === b"));
+    }
+    // the type parameter as the item, and inside a tuple's type
+    for item in ["T", "(T, Nat)"] {
+        expect_accepted(&make("<T: Copy + ExactEquiv>", item, "a == b", "a === b"));
+        expect_accepted(&make("<T: Copy + Equiv>", item, "a === b", "a == b"));
+        // the element's relation may hold of different values
+        expect_source_error(
+            &make("<T: Copy + Equiv>", item, "a == b", "a === b"),
+            "P0312",
+        );
+    }
+}
+
 /// `core.syntax.decls`: what a struct is given for its parameters is never
 /// read as one of its fields, however the caller spells it.
 #[test]
@@ -3380,5 +3428,80 @@ fn a_value_with_no_model_of_its_own_is_lent() {
          fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
     ] {
         expect_accepted(&format!("{uses} {program}"));
+    }
+}
+
+/// What a trait's logic cannot name of a supertrait yet is refused at the
+/// trait, before anything uses it: the snapshot type of an associated type,
+/// at any level.
+#[test]
+fn a_supertraits_snapshot_type_is_refused_at_the_trait() {
+    let own = "trait Base { type Key; }
+         trait Sub: Base { logic fn owns(k: Snap<<Self as Base>::Key>) -> Prop; }
+         trait Last: Sub { }";
+    let above = "trait Sub { type Key; logic fn owns(k: Snap<Self::Key>) -> Prop; }
+         trait Last: Sub { logic fn has(k: Snap<<Self as Sub>::Key>, h: @(Self::owns(k))) -> @(Self::owns(k)); }";
+    for program in [own, above] {
+        let source = format!("use std::logical::Snap;\n{program}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted");
+        assert_eq!(error.code, "P0300", "{}", error.rendered);
+        assert!(
+            error
+                .rendered
+                .contains("`Snap` of a supertrait's associated type"),
+            "{}",
+            error.rendered
+        );
+    }
+}
+
+/// A proof of one type parameter's fact is not one of another's, though
+/// both have the supertrait's type.
+#[test]
+fn a_supertraits_type_keeps_type_parameters_apart() {
+    let of = |s: &str| {
+        format!(
+            "use std::logical::ModelOf;
+             trait Base {{ type Key; }}
+             trait Sub: Base {{ logic fn owns(k: ModelOf<<Self as Base>::Key>) -> Prop; }}
+             fn f<S: Sub + Base<Key = u32>, T: Sub + Base<Key = u32>>(k: u32)
+             needs(h: @(S::owns(k))) gives(@({s}::owns(k))) {{ }}"
+        )
+    };
+    expect_accepted(&of("S"));
+    expect_source_error(&of("T"), "P0312");
+}
+
+/// A proof argument left out of a recursive call is found, as one of any
+/// other call is: beside the proof the recursion is on, and beside a measure.
+#[test]
+fn a_recursive_call_finds_its_proof_arguments() {
+    for (positive, call) in [("@(0 < k)", "k"), ("@(1 < k)", "(k - 1)")] {
+        let on_a_proof = format!(
+            "prop Reachable(from: Nat, to: Nat) {{
+                 Same => {{ from === to }}
+                 Via(middle: Nat) => {{ middle === from + 1 && Reachable(middle, to) }}
+             }}
+             logic fn le(a: Nat, b: Nat, k: Nat, h: {positive}, ab: @Reachable(a, b)) -> @(a <= b) {{
+                 match ab {{
+                     Reachable::Same @ eq => _,
+                     Reachable::Via(m) @ (next, rest) => {{ let h = le(m, b, {call}, _, rest); _ }}
+                 }}
+             }}"
+        );
+        let on_a_measure = format!(
+            "#[decreases(n)]
+             logic fn sum(n: Nat, k: Nat, h: {positive}) -> Nat {{
+                 if decide!(n == 0) {{ 0 }} else {{ k + sum(n - 1, {call}, _) }}
+             }}"
+        );
+        for program in [on_a_proof, on_a_measure] {
+            if call == "k" {
+                expect_accepted(&program);
+            } else {
+                expect_source_error(&program, "P0312");
+            }
+        }
     }
 }

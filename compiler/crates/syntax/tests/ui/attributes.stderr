@@ -4,7 +4,7 @@ error[P0020]: unknown attribute `inline`
 3 | #[inline]
   |   ^^^^^^ not an attribute of Proverb
   |
-  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `repr` and `attr`
 
 error[P0020]: unknown attribute `when`
  --> attributes.prvb:9:3
@@ -12,7 +12,7 @@ error[P0020]: unknown attribute `when`
 9 | #[when(test, derive(Copy))]
   |   ^^^^ not an attribute of Proverb
   |
-  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+  = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `repr` and `attr`
 
 error[P0017]: `#[model]` is no longer an attribute
   --> attributes.prvb:13:3
@@ -45,5 +45,5 @@ error[P0020]: unknown attribute `inline`
 24 | #[cfg_attr(false, inline)]
    |                   ^^^^^^ not an attribute of Proverb
    |
-   = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases` and `attr`
+   = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `repr` and `attr`
 

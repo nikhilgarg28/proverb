@@ -2033,8 +2033,8 @@ impl<'w> R<'w> {
             def = match def {
                 Def::Item(id) => {
                     let text = self.text(*name);
-                    match self.w.item(id).variants.iter().position(|(v, _)| v == text) {
-                        Some(i) => Def::Variant(id, i as u32),
+                    match self.w.item(id).variant(text, self.f.module) {
+                        Some(i) => Def::Variant(id, i),
                         None => Def::Member,
                     }
                 }
@@ -3211,9 +3211,17 @@ impl<'w> R<'w> {
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
+        if let Some(generics) = n.child(Kind::Generics) {
+            self.generics(generics);
+        }
+        // `#[repr(align(e))]` is over the struct's const parameters
+        // (`layout.repr.align`)
+        if let Some(align) = proverb_syntax::declared_align(n) {
+            self.walk(align);
+        }
         for c in n.children() {
             match c.kind() {
-                Kind::Generics => self.generics(c),
+                Kind::Generics => {}
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();
@@ -3816,12 +3824,7 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error
-            | Kind::Attr
-            | Kind::Vis
-            | Kind::UseItem
-            | Kind::TrustedNote
-            | Kind::ComputeProof => {}
+            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {

@@ -2,7 +2,7 @@ use rejected::files::{Open, Seen};
 use foundation::corp::{AllocId, Fresh};
 use foundation::mem::Loc;
 use std::heap::Grant;
-use std::mem::Ptr;
+use std::mem::{INLINE, Ptr};
 
 
 #[derive(!Discard)]
@@ -26,5 +26,8 @@ use "pool.h" {
     fn pool_slot() -> (a: Loc, p: Ptr<u32>, g: Grant<u32, a, 1>);
     trusted "pool_put: does not say which allocator's bytes these are"
     fn pool_put<a: Loc, from: AllocId>(p: Ptr<u8>, f: Fresh<a, 64, 8, from>)
+        needs(@(p.loc() === a));
+    trusted "pool_eat: takes the bytes of a mem block"
+    fn pool_eat<a: Loc>(p: Ptr<u8>, f: Fresh<a, 64, 8, INLINE>)
         needs(@(p.loc() === a));
 }

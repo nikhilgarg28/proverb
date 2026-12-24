@@ -9,9 +9,11 @@
 //! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
+use std::collections::HashSet;
 use std::fmt;
 
-use super::{Cx, unsupported};
+use super::link::too_large;
+use super::{Cx, misaligned, unsupported};
 use crate::Result;
 
 /// Search the runtime type structure without following erased logical
@@ -59,6 +61,8 @@ pub enum RTy {
     FnPtr(Vec<(crate::Mode, RTy)>, Box<RTy>),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
+    /// A const argument, which only a struct or an enum holds.
+    Const(u64),
     /// A logical type: nothing at run time.
     Erased,
     /// The member table of a trait: a function pointer per runtime member,
@@ -80,6 +84,14 @@ impl RTy {
 
     pub(crate) fn is_runtime(&self) -> bool {
         !matches!(self, RTy::Erased)
+    }
+}
+
+/// The number a const argument is in an instance.
+pub(super) fn number(n: &Len) -> Result<u64> {
+    match n {
+        Len::Lit { n } => Ok(*n),
+        Len::Param { .. } => Err(unsupported("an unsubstituted const parameter")),
     }
 }
 
@@ -137,6 +149,7 @@ impl fmt::Display for RTy {
                 write!(f, ") -> {r}")
             }
             RTy::Never => f.write_str("!"),
+            RTy::Const(n) => write!(f, "{n}"),
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
@@ -165,7 +178,7 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
         .collect())
 }
 
-impl Cx<'_> {
+impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -333,15 +346,18 @@ impl Cx<'_> {
         .impl_at_types(recv, i, args)
     }
 
-    /// Core's classes over the program's declarations, at closed types.
-    pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
+    /// Whether `t`, a normalized type, is plain: it has no cleanup and holds no
+    /// permission (`Kernel.isPlain`). A field can name an associated type,
+    /// so the types inside are normalized as Core does.
+    pub(crate) fn plain(&self, t: &Ty) -> bool {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
             traits: &self.p.traits,
             scope: &[],
-            norm: &|t: &Ty| t.clone(),
+            norm: &|t| self.norm(t, &[], &[]),
         }
+        .plain(t)
     }
 
     /// In the order of the shared ABI, including supertraits. Table
@@ -383,12 +399,8 @@ impl Cx<'_> {
             Ty::Char => RTy::Char,
             Ty::Float { width } => RTy::Float(*width),
             Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
-            Ty::Array { elem, len } => match len {
-                Len::Lit { n } => RTy::Array(Box::new(self.rty(elem)?), *n),
-                Len::Param { .. } => {
-                    return Err(unsupported("an array whose length is a parameter"));
-                }
-            },
+            Ty::Array { elem, len } => RTy::Array(Box::new(self.rty(elem)?), number(len)?),
+            Ty::Const { arg } => RTy::Const(number(arg)?),
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
             Ty::Str => RTy::Str,
             Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
@@ -409,10 +421,16 @@ impl Cx<'_> {
                 if phantom {
                     return Ok(RTy::Erased);
                 }
-                RTy::Named {
+                let r = RTy::Named {
                     name: name.clone(),
                     args: all(args)?,
+                };
+                if let Some(n) = self.align_number(t)
+                    && proverb_target::alignment(n).is_none()
+                {
+                    return Err(misaligned(&r, n));
                 }
+                r
             }
             Ty::FnPtr { modes, params, ret } => RTy::FnPtr(
                 modes
@@ -435,6 +453,103 @@ impl Cx<'_> {
             }
             Ty::Logical { .. } => RTy::Erased,
         })
+    }
+
+    /// Whether a type is made of a struct declared with a number that is no
+    /// alignment, or points to one (`Erase.misaligned`).
+    pub(crate) fn is_misaligned(&self, t: &Ty) -> bool {
+        self.finds_misaligned(t, &mut vec![])
+    }
+
+    /// [`Cx::is_misaligned`], but for the types in `seen`.
+    fn finds_misaligned(&self, t: &Ty, seen: &mut Vec<Ty>) -> bool {
+        let may = |u: &Ty| {
+            matches!(u, Ty::Assoc { .. })
+                || matches!(u, Ty::Named { name, .. }
+                    if self.may_misalign().contains(name.as_str()))
+        };
+        if !any_component(t, &may) {
+            return false;
+        }
+        let t = self.close(t, &vec![]);
+        let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+        match &t {
+            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => {
+                any(std::slice::from_ref(u))
+            }
+            Ty::Any { body, .. } => any(std::slice::from_ref(body)),
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                any(std::slice::from_ref(ret)) || any(params)
+            }
+            Ty::Named { args, .. } => {
+                if seen.contains(&t) || too_large(args) {
+                    return false;
+                }
+                seen.push(t.clone());
+                let mut any = |ts: &[Ty]| ts.iter().any(|u| self.finds_misaligned(u, seen));
+                self.align_number(&t)
+                    .is_some_and(|n| proverb_target::alignment(n).is_none())
+                    || any(args)
+                    || (self.struct_fields(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, u)| any(std::slice::from_ref(u)))
+                    || (self.enum_variants(&t).unwrap_or_default())
+                        .iter()
+                        .any(|(_, us)| any(us))
+            }
+            _ => false,
+        }
+    }
+
+    /// The structs and enums that [`Cx::is_misaligned`] may hold for at some
+    /// arguments, whatever those are: a struct aligned to a parameter or to
+    /// no alignment, and all that name one. Most functions name none, so
+    /// their types are not expanded.
+    fn may_misalign(&self) -> &HashSet<&'p str> {
+        self.may_misalign.get_or_init(|| {
+            let mut found: HashSet<&'p str> = (self.p.structs.iter())
+                .filter(|d| match d.align {
+                    Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
+                    Some(Len::Param { .. }) => true,
+                    None => false,
+                })
+                .map(|d| d.name.as_str())
+                .collect();
+            let mut before = 0;
+            while before != found.len() {
+                before = found.len();
+                let names = |t: &Ty| {
+                    any_component(t, &|u| match u {
+                        Ty::Named { name, .. } => found.contains(name.as_str()),
+                        Ty::Assoc { .. } => true,
+                        _ => false,
+                    })
+                };
+                let structs = (self.p.structs.iter())
+                    .filter(|d| d.fields.iter().any(|(_, t)| names(t)))
+                    .map(|d| d.name.as_str());
+                let enums = (self.p.enums.iter())
+                    .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
+                    .map(|d| d.name.as_str());
+                let more: Vec<_> = structs.chain(enums).collect();
+                found.extend(more);
+            }
+            found
+        })
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        let (s, e) = (
+            self.structs.get(name.as_str()),
+            self.enums.get(name.as_str()),
+        );
+        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
+        drop?.as_deref()
     }
 
     /// The fields of a struct type, as closed core types, in declaration order.

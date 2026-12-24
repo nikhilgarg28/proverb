@@ -75,8 +75,8 @@ pub struct TypeId(pub usize);
 /// and fibers it is one per thread or fiber.
 pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 
-/// The alignment of the slot stack's base, and the largest alignment a slot
-/// may ask for.
+/// The alignment of the slot stack's base. A slot aligned to more is placed
+/// by its address.
 pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Type {
@@ -107,6 +107,10 @@ pub struct Struct {
     /// The backend must not qualify a layout by silently losing logical fields.
     pub has_erased_fields: bool,
     pub fields: Vec<Field>,
+    /// The alignment in bytes that the struct is declared with, a power of
+    /// two (`layout.repr.align`). It counts where a value has bytes and its
+    /// fields would align it to less.
+    pub align: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Variant {
@@ -442,7 +446,7 @@ pub enum Value {
     /// offset it computes from witnesses.
     Offset(Operand, Operand),
     /// A slot of the slot stack of a size and an alignment (both `usize`,
-    /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
+    /// the alignment a power of two), as a pointer of the
     /// destination's type: storage for a value whose size a shared generic
     /// body knows only from a witness. Aborts when the stack is full.
     Slot(Operand, Operand),
@@ -813,8 +817,25 @@ impl Program {
     /// Whether a value of the type is one pointer and nothing else: a
     /// pointer, alone or in structs whose other fields have no bytes.
     pub fn is_pointer(&self, ty: TypeId) -> bool {
-        self.sole_payload(ty)
-            .is_some_and(|(_, t)| matches!(self.types[t.0], Type::Pointer(_)))
+        self.sole_pointer(ty).is_some()
+    }
+    /// The pointer that a value of the type is, with the path to it. It is
+    /// none in a struct declared with more than a pointer's alignment, which
+    /// has bytes besides the pointer's.
+    fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        let (path, pointer) = self.sole_payload(ty)?;
+        let word = u64::from(self.pointer_bits() / 8);
+        let mut t = ty;
+        for part in &path {
+            if let (Type::Struct(s), Proj::Field(i)) = (&self.types[t.0], part) {
+                let s = &self.structs[*s];
+                if s.align.is_some_and(|n| n > word) {
+                    return None;
+                }
+                t = s.fields[*i].ty;
+            }
+        }
+        matches!(self.types[pointer.0], Type::Pointer(_)).then_some((path, pointer))
     }
     /// How an enum of two variants is stored when one has no runtime
     /// payload and the other's runtime payload is one pointer: as that
@@ -840,10 +861,7 @@ impl Program {
             _ => return None,
         };
         let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
-        let (rest, pointer) = self.sole_payload(held)?;
-        if !matches!(self.types[pointer.0], Type::Pointer(_)) {
-            return None;
-        }
+        let (rest, pointer) = self.sole_pointer(held)?;
         let mut path = vec![Proj::Payload { variant, field }];
         path.extend(rest);
         Some(Nullable {

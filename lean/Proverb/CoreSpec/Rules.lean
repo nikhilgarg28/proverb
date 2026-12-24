@@ -46,6 +46,7 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | copy {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.copy p) [(rp, .shr)]
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
+  | param {S n} : OperandUses S (.param n) []
   | fnAddr {S g Ts is} : OperandUses S (.fnAddr g Ts is) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
@@ -448,8 +449,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
-      OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
+      OperandOk K D S o T t S1 → (D.copy T ∨ n = .lit 1) →
+      RValOk S (.repeated o n) (.array T n) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
@@ -560,7 +561,7 @@ def Place.noStatic : Place Tm LT → Bool
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ => true
+  | .const _ | .param _ => true
   | .fnAddr .. => false
 end
 

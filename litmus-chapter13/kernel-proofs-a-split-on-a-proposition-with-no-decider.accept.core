@@ -1,0 +1,50 @@
+#[plain]
+struct Pair { a: bool, b: bool }
+
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Tok { _seal: () }
+
+#[linear]
+struct LinTok { _seal: () }
+
+enum Opt { None, Some(bool) }
+
+fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
+
+fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
+
+fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
+
+#[intrinsic(abort)]
+fn abort(_: &Abort) -> (result: val !);
+
+#[erased]
+fn pass(t: Tok) -> (result: val Tok);
+
+fn main() -> (result: val bool) {
+    let e: @3876c4d4 := @bb99da07;
+    return (true)
+}
+
+@3876c4d4 := Or ((_: Nat) -> Nat.le #0 5) ((_: (_: Nat) -> Nat.le #0 5) -> False)
+@adf15df3 := (_: Eq.{1} Bool (Prop.classical ((_: Nat) -> Nat.le #0 5)) #0) -> @3876c4d4
+@e7a9cb32 := fun _: Bool => @adf15df3
+@fb4b95ff := Eq.{1} Bool (Prop.classical ((_: Nat) -> Nat.le #0 5)) Bool.false
+@30e5e249 := Or.inr ((_: Nat) -> Nat.le #0 5) ((_: (_: Nat) -> Nat.le #0 5) -> False) (Prop.classical.refute ((_: Nat) -> Nat.le #0 5) #0)
+@209c548b := fun _: @fb4b95ff => @30e5e249
+@721de9cc := Eq.{1} Bool (Prop.classical ((_: Nat) -> Nat.le #0 5)) Bool.true
+@08d8c501 := Or.inl ((_: Nat) -> Nat.le #0 5) ((_: (_: Nat) -> Nat.le #0 5) -> False) (Prop.classical.sound ((_: Nat) -> Nat.le #0 5) #0)
+@0de1ab69 := fun _: @721de9cc => @08d8c501
+@bb99da07 := Bool.rec.{0} @e7a9cb32 @209c548b @0de1ab69 (Prop.classical ((_: Nat) -> Nat.le #0 5)) (Eq.refl.{1} Bool (Prop.classical ((_: Nat) -> Nat.le #0 5)))

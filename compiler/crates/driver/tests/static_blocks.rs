@@ -5,7 +5,6 @@ mod runs;
 #[path = "common/workspace.rs"]
 mod workspace;
 use runs::runs;
-use workspace::Workspace;
 
 /// The Heap takes a static's block as it takes any allocator's, and a block
 /// that is out is not given out again until it is back.
@@ -174,17 +173,8 @@ const MAIN: &str = "fn main() -> u32 { 0 }";
 
 /// `program` is refused with `code`, and the message says `text`.
 fn refused(program: &str, code: &str, text: &str) {
-    let w = Workspace::new();
     let uses = "use std::mem::StaticBlock;\nuse std::perm::Globals;\n";
-    w.write("main.prvb", format!("{uses}{program}"));
-    let out = w.run(&["check", "main.prvb"]);
-    let found = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{program}\n{found}");
-    assert!(
-        found.contains(&format!("error[{code}]")),
-        "{program}\n{found}"
-    );
-    assert!(found.contains(text), "{program}\n{found}");
+    runs::refused(&format!("{uses}{program}"), code, text);
 }
 
 #[test]

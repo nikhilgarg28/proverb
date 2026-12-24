@@ -50,6 +50,11 @@ impl mod iter;
 
 pub use self::iter::Consume as IntoIterator;
 
+pub spec mod mem_block;
+
+#[path = "mem_block_impl.prvb"]
+impl mod mem_block;
+
 pub mod lifetime;
 
 pub spec mod loans;
@@ -66,6 +71,8 @@ pub mod range;
 pub mod option;
 
 pub mod perm;
+
+pub mod proof;
 
 pub mod result;
 

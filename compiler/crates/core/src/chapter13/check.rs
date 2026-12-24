@@ -26,10 +26,10 @@ use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
 };
-use crate::proof_kernel::CheckedLogicEnv;
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
 use super::error::{Cause, FieldIndex};
-pub use super::error::{CoreError, Rule};
+pub use super::error::{CoreError, Rule, Why};
 use super::functions::{Body, Functions, Slot};
 
 /// A rejection, with the rule that rejects.
@@ -308,9 +308,17 @@ struct BodyReads {
     // renaming any static invalidates the entire snapshot.
     statics: Vec<usize>,
     signatures: Vec<usize>,
+    /// The definitions whose bodies the proof strategies of this body ran
+    /// (`logic.strategy.crate`). Everything else reads an opaque definition
+    /// by its type.
+    ran: std::collections::BTreeSet<String>,
 }
 
 impl BodyReads {
+    fn is_empty(&self) -> bool {
+        self.statics.is_empty() && self.signatures.is_empty() && self.ran.is_empty()
+    }
+
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
@@ -330,6 +338,9 @@ pub struct SearchContext<'a, 'p> {
     /// The elaborator's opaque identifier for a single hole. For a
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
+    /// The hole as written, applied to its request, where it has one
+    /// (`logic.prove.strategy`). The checker does not look at a request.
+    pub request: Option<Tm>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut BodyReads,
 }
@@ -416,21 +427,21 @@ pub trait Search: Sync {
         a: &LogicalTy,
     ) -> Option<Tm>;
 
-    /// `solve`, or why it found nothing, in the program's words, when the
-    /// search can say (`logic.hole.linear.fail`). The reason is for the
-    /// diagnostic only: it changes no verdict.
+    /// `solve`, or why it found nothing, when the search can say
+    /// (`logic.hole.linear.fail`). The reason is for the diagnostic only:
+    /// it changes no verdict.
     fn solve_or_why(
         &self,
         context: SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, LogicalTy)],
         a: &LogicalTy,
-    ) -> Result<Tm, Option<String>> {
+    ) -> Result<Tm, Option<Why>> {
         self.solve(context, st, l, a).ok_or(None)
     }
 
     /// A term for each hole of `t`, a term with holes in it written where
-    /// a term of type `a` is wanted (`elab.hole`).
+    /// a term of type `a` is wanted (`elab.hole`), or why there is none.
     fn complete(
         &self,
         _context: SearchContext<'_, '_>,
@@ -438,8 +449,8 @@ pub trait Search: Sync {
         _l: &[(String, LogicalTy)],
         _t: &Tm,
         _a: &LogicalTy,
-    ) -> Option<Vec<(u32, Tm)>> {
-        None
+    ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
+        Err(None)
     }
 
     /// The proposition of a `let` that elaboration leaves a hole for, and
@@ -596,7 +607,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         self.term_here(s, proof, want).map_err(|err| {
             // A subgoal inside an explicit proof need not itself be a bound.
             if err.rule == Rule::ElabHole
-                && let View::Hole { id } = self.st.tm_view(*proof)
+                && let Some(id) = super::terms::hole(self.st, *proof)
             {
                 return err.because(Cause::MissingBounds(id));
             }
@@ -612,10 +623,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let t = t.fill(self.st, &vs);
         let mut context = SearchContext {
             hole: None,
+            request: None,
             kernel: self.k,
             reads: &mut self.reads,
         };
-        let View::Hole { id } = self.st.tm_view(t) else {
+        let Some(id) = super::terms::hole(self.st, t) else {
             let open: Vec<u32> = t.holes(self.st).into_iter().map(|(i, _)| i).collect();
             if open.is_empty() {
                 return Ok(t);
@@ -630,15 +642,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
-            let found = self
-                .search
-                .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
-            let Some(fs) = found else {
-                fail!(
-                    Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+            let found = match self.search {
+                Some(f) => f.complete(context, self.st, &s.logic, &t, a),
+                None => Err(None),
             };
+            let fs = found.map_err(|why| CoreError {
+                why: why.map(Box::new),
+                ..CoreError::new(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs",
+                )
+            })?;
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
         };
@@ -648,6 +662,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Ok(*p);
         }
         context.hole = Some(id);
+        context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
         let found = match self.search {
             Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
             None => Err(None),
@@ -690,6 +705,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             None => {
                 let context = SearchContext {
                     hole: Some(id),
+                    request: None,
                     kernel: self.k,
                     reads: &mut self.reads,
                 };
@@ -1223,6 +1239,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        need!(
+            super::kinds_match(type_params, &f.types),
+            Rule::CheckConst,
+            "a const argument stands for a type, or a type for a const argument"
+        );
         // Member signatures exclude the enclosing parameters. The default
         // retains their refinements, including associated equalities.
         if let super::Callee::Member {
@@ -1433,13 +1454,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             )
                         }
                     },
-                    Content::Moved => {
-                        fail!(
-                            Rule::CheckUnpack,
-                            Cause::UnavailableMove,
-                            "the field {f} of a moved-out place"
-                        )
-                    }
+                    c @ Content::Moved => Err(self.no_value(
+                        Rule::CheckUnpack,
+                        format!("the field {f} of a moved-out place"),
+                        &t,
+                        &c,
+                    )),
                     Content::AnyOpen(..) => fail!(
                         Rule::AnyOpen,
                         "the field {f} of an open trait value; its payload is p@any"
@@ -1449,10 +1469,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(
+                    return Err(self.no_value(
                         Rule::CheckElement,
-                        "an element of a place that is not whole"
-                    )
+                        "an element of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1481,7 +1503,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(Rule::CheckElement, "a range of a place that is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckElement,
+                        "a range of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1567,6 +1594,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// The error of a use that needs a value in a place of type `t` that has
+    /// the content `c`. It says why there is none where the program is the
+    /// cause: a value was moved out, or none was given. A `Copy` value stays
+    /// where it is, so its place was given none.
+    fn no_value(
+        &mut self,
+        rule: Rule,
+        detail: impl Into<String>,
+        t: &Ty,
+        c: &Content,
+    ) -> CoreError {
+        let error = CoreError::new(rule, detail);
+        match c {
+            Content::Moved if self.k.copy(self.st, t) => error.because(Cause::UnavailableCopy),
+            Content::Moved => error.because(Cause::UnavailableMove),
+            c if c.partly_moved() => error.because(Cause::PartlyMoved),
+            _ => error,
+        }
+    }
+
     /// `OperandOk`.
     fn operand(&mut self, s: State, o: &Operand) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
@@ -1596,14 +1643,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    let cause = if c.partly_moved() {
-                        Cause::PartlyMoved
-                    } else {
-                        Cause::UnavailableMove
-                    };
-                    return Err(
-                        CoreError::new(Rule::CheckMove, "the place is not whole").because(cause)
-                    );
+                    return Err(self.no_value(Rule::CheckMove, "the place is not whole", &t, &c));
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -1641,6 +1681,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "an unsized constant is not an operand"
                 );
                 Ok((t, k.const_(self.st, c), s))
+            }
+            Operand::Param { n } => {
+                let t = Ty::Int {
+                    width: k.usize(),
+                    signed: false,
+                    size: true,
+                };
+                let v = k.const_param(self.st, n);
+                let of = k.snap(self.st, &t);
+                need!(
+                    k.has_type(self.st, &s.logic, &v, &of),
+                    Rule::CheckConst,
+                    "{n} is not a const parameter in scope"
+                );
+                Ok((t, v, s))
             }
             Operand::FnAddr { g, types, indices } => {
                 let Some(sig) = k.sig(self.st, &super::Callee::Fn { g: g.clone() }) else {
@@ -1771,16 +1826,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_read(&s, &rp),
@@ -1798,16 +1849,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_write(&s, &rp),
@@ -1944,9 +1991,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
-                        if err.rule == Rule::ElabHole
-                            && matches!(self.st.tm_view(*t), View::Hole { .. })
-                        {
+                        if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
                             proof_argument_error(fs, err)
                         } else {
                             err
@@ -2369,6 +2414,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             let context = SearchContext {
                 hole: None,
+                request: None,
                 kernel: self.k,
                 reads: &mut self.reads,
             };
@@ -3085,15 +3131,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
-                    k.copy(self.st, &t) || *n == 1,
+                    k.copy(self.st, &t) || *n == super::Len::Lit { n: 1 },
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
-                let v = k.repeated(self.st, &t, &v, *n);
+                let v = k.repeated(self.st, &t, &v, n);
                 Ok((
                     Ty::Array {
                         elem: Box::new(t),
-                        len: super::Len::Lit { n: *n },
+                        len: n.clone(),
                     },
                     v,
                     s1,
@@ -3102,7 +3148,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckLen, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckLen, "the place is not whole", &t, &c));
                 };
                 need!(t.unsized_(), Rule::CheckLen, "not a slice or text");
                 need!(
@@ -3124,7 +3170,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (u, v, s1) = self.operand(s, o)?;
                 let (rp, t, c) = self.place(&s1, p)?;
                 let Content::Whole(old) = c else {
-                    fail!(Rule::CheckReplace, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckReplace,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
                 need!(
@@ -3827,7 +3878,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Destruct { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckDestruct, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckDestruct,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckDestruct, "not a struct")
@@ -4139,7 +4195,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckCase, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckCase, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.variants(self.st, &t) else {
                     fail!(Rule::CheckCase, "not an enum or a bool")
@@ -4180,7 +4236,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Select { p, v, proof, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckSelect, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckSelect, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
@@ -4498,7 +4554,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckHold, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckHold, "the place is not whole", &t, &c));
                 };
                 need!(
                     !*exclusive || !matches!(rp.root, Root::Stat(_)),
@@ -5003,6 +5059,7 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
                     && fs.type_params[lead.len()..] == msig.type_params[..]
                     && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                         q.name == r.name
+                            && q.r#const == r.r#const
                             && q.copy == r.copy
                             && q.maybe_linear == r.maybe_linear
                             && q.phantom == r.phantom
@@ -5135,12 +5192,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         let Some(&t) = impls.traits.get(i.r#trait.as_str()) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
-        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
-        let mut head = vec![];
+        let (mut head, mut const_head) = (vec![], vec![]);
         for t in std::iter::once(&i.ty).chain(&i.args) {
             super::kernel::ty_params_of(t, &mut head);
+            super::kernel::const_params_of(t, &mut const_head);
         }
-        if !vars.iter().all(|a| head.contains(a)) {
+        let placed = |q: &TyParam| match q.r#const {
+            true => const_head.contains(&q.name),
+            false => head.contains(&q.name),
+        };
+        if !i.type_params.iter().all(placed) {
             fail!(
                 Rule::CheckTrait,
                 "a parameter of an implementation of {} is not in its type or arguments",
@@ -5326,8 +5387,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             // The function takes the implementation's parameters first, as
             // it declares them, and its indices first among its logical
             // parameters.
-            if fs.type_params.len() < vars.len()
-                || fs.type_params[..vars.len()] != i.type_params[..]
+            if !fs.type_params.starts_with(&i.type_params)
                 || fs.generic.len() < i.indices.len()
                 || fs.generic[..i.indices.len()] != i.indices[..]
             {
@@ -5336,7 +5396,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                     "{f} does not take the parameters of its implementation first"
                 )
             }
-            fs.type_params.drain(..vars.len());
+            fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
@@ -5347,7 +5407,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
                 let value = default.as_ref()
                     .and_then(|d| projected_param(d, &u.name, &types))
-                    .unwrap_or_else(|| Ty::Param { name: v.name.clone() });
+                    .unwrap_or_else(|| v.arg());
                 types.push((u.name.clone(), value));
             }
             let mut lead = super::kernel::lead(st, t);
@@ -5365,7 +5425,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             // parameter and result types are compared, up to conversion, by
             // `entries_convert`
             let signature = if fs.params.len() == exp.params.len()
-                && fs.type_params.len() == exp.type_params.len()
+                && fs.type_params.iter().map(|q| q.r#const).eq(exp.type_params.iter().map(|q| q.r#const))
                 && fs.results == exp.results
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
@@ -5645,6 +5705,15 @@ fn mem_op_ok(
                 (Mode::Val, fresh),
             ],
         ) => static_block && unit && phantom(fresh),
+        (M::EnterInline, _, [(Mode::Mut, _)]) => {
+            let bytes = |t: &Ty| {
+                matches!(t, Ty::Ptr { target } if matches!(**target,
+                    Ty::Int { width: 8, signed: false, size: false }))
+            };
+            matches!(&sig.ret, FnResult::Owned { ty: ty @ Ty::Tuple { elems, .. } }
+                if elems.iter().any(bytes) && block(ty, phantom))
+        }
+        (M::LeaveInline, _, [(Mode::Mut, _), (Mode::Val, fresh)]) => unit && phantom(fresh),
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -7191,12 +7260,7 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
         };
         let this = Ty::Named {
             name: name.clone(),
-            args: ps
-                .iter()
-                .map(|q| Ty::Param {
-                    name: q.name.clone(),
-                })
-                .collect(),
+            args: ps.iter().map(TyParam::arg).collect(),
             indices: vec![],
         };
         let unit =
@@ -7484,6 +7548,8 @@ struct EnvironmentChanges {
     signatures: Vec<usize>,
     initializers: Vec<usize>,
     definitions: bool,
+    /// The opaque definitions with another body, where no other changed.
+    edited: Vec<String>,
 }
 
 impl EnvironmentChanges {
@@ -7492,13 +7558,14 @@ impl EnvironmentChanges {
     }
 
     fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
-        if self.definitions || (self.signatures.is_empty() && self.initializers.is_empty()) {
+        if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
         let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
         job.signature.as_ref().is_some_and(changed)
             || reads.get(job.name).is_some_and(|r| {
                 r.signatures.iter().any(changed)
+                    || self.edited.iter().any(|name| r.ran.contains(name))
                     || r.statics
                         .iter()
                         .any(|i| self.initializers.binary_search(i).is_ok())
@@ -7661,7 +7728,11 @@ impl Snapshot {
             && self.environment.reserved == p.reserved
     }
 
-    fn environment_changes(&self, p: &Program, same_logic: bool) -> Option<EnvironmentChanges> {
+    fn environment_changes(
+        &self,
+        p: &Program,
+        logic: &AdmissionReuse,
+    ) -> Option<EnvironmentChanges> {
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
@@ -7738,7 +7809,8 @@ impl Snapshot {
         Some(EnvironmentChanges {
             signatures,
             initializers,
-            definitions: !same_logic,
+            definitions: !logic.same_interface,
+            edited: logic.edited.clone(),
         })
     }
 }
@@ -7929,13 +8001,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let under = k.scoped(d.type_params.clone());
         let me = Ty::Named {
             name: d.name.clone(),
-            args: d
-                .type_params
-                .iter()
-                .map(|a| Ty::Param {
-                    name: a.name.clone(),
-                })
-                .collect(),
+            args: d.type_params.iter().map(TyParam::arg).collect(),
             indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
         };
         let Some(shape) = under.shape_of_ty(st, &me) else {
@@ -7944,6 +8010,10 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let mut xs = vec![];
         for a in &d.type_params {
             xs.push(mk::var(st, &a.name));
+            if a.r#const {
+                xs.push(mk::var(st, &super::kernel::fits_var(&a.name)));
+                continue;
+            }
             xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
@@ -8032,6 +8102,7 @@ fn check_program_bodies(
         defined,
     } = function_bodies(p, base)?;
     super::names::none_reserved(&functions, p)?;
+    super::consts::consts_ok(&functions, st, p, base)?;
     let p = &*super::any::prepare_types(&functions, st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
@@ -8070,7 +8141,7 @@ fn check_program_bodies(
         *out = Some(k.fork_logic());
     }
     let changes = old.and_then(|old| {
-        let delta = old.environment_changes(p, logic.same_interface)?;
+        let delta = old.environment_changes(p, &logic)?;
         // A signature change can change erased status or call expansion.
         // Recheck declarations and cycles even if no body reads the edit.
         let same_set = old.defined == defined;
@@ -8260,9 +8331,10 @@ fn check_job(
     search: Option<&dyn Search>,
 ) -> Chk<BodyResult> {
     let result = check_recorded(k, st, sig, body, search);
-    let signatures = k.take_signatures();
+    let (signatures, ran) = k.take_reads();
     let mut result = result?;
     result.reads.signatures = signatures;
+    result.reads.ran = ran;
     Ok(result)
 }
 
@@ -8280,7 +8352,7 @@ fn check_local(
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
-        if (!reads.statics.is_empty() || !reads.signatures.is_empty())
+        if !reads.is_empty()
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);
@@ -8332,7 +8404,7 @@ fn check_local(
                 move || {
                     let mut kernel = logic();
                     if tracking {
-                        kernel.record_signatures();
+                        kernel.record_reads();
                     }
                     move |i: usize| {
                         // A declaration's own terms, most of them its proofs
@@ -8343,7 +8415,7 @@ fn check_local(
                             kernel.scope.clear();
                             impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
                             // Only bodies record what they read.
-                            kernel.take_signatures();
+                            kernel.take_reads();
                             return Ok(None);
                         };
                         let job = &jobs[i];
@@ -8396,7 +8468,7 @@ fn check_local(
         impl_ok(&k, st, impls, i)?;
     }
     if tracking {
-        k.record_signatures();
+        k.record_reads();
     }
     for Body {
         signature: _,

@@ -40,7 +40,7 @@ pub struct TermId(pub u32);
 pub struct LocalId(pub u32);
 
 /// A syntax node of the declaration's file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub u32);
 
 /// One declaration with its tables. The crate holds no hash map, so the
@@ -79,6 +79,11 @@ pub struct TypedDecl {
     /// theirs, and one a bound of which nothing here is found to meet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
+    /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
+    /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
+    /// `check` finds every proof whose node has no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategies: Vec<(NodeId, Strategy)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,6 +181,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// `const N: usize`: its arguments are [`Ty::Const`]
+    /// (`types.param.const`). It has no bounds and no class of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub r#const: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -369,6 +378,9 @@ pub struct StructDecl {
     /// struct built, unpacked or taken apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
+    /// The number of `#[repr(align(n))]` (`layout.repr.align`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<LenKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -477,11 +489,18 @@ pub struct ImplDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
     /// What meets each supertrait with logical members of the implemented
-    /// trait at this implementation's type and arguments, by the
+    /// trait, and with associated types where that trait has logical
+    /// members, at this implementation's type and arguments, by the
     /// supertrait's path: the witness of an interface that takes its
-    /// dictionary takes it too (`core.check.trait`).
+    /// dictionary or names its types takes them too (`core.check.trait`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub super_impls: Vec<(PathId, ImplRef)>,
+    /// Each associated type of those supertraits at this implementation's
+    /// type, by the supertrait's path and its name, where the implemented
+    /// trait has logical members, which may name it. One with logical
+    /// parameters is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub super_types: Vec<(PathId, String, TyId)>,
     pub r#trait: Option<TraitRef>,
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
@@ -712,16 +731,31 @@ pub enum Link {
 #[serde(rename_all = "camelCase")]
 pub enum PrimProof {
     Term(Box<Expr>),
-    By(Procedure),
+    /// Found by the strategy at this node ([`TypedDecl::strategies`]).
+    By(NodeId),
 }
 
-/// Select only this procedure for an obligation. Search for an ordinary
-/// proof hole may use more facts than a named procedure admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What finds a proof (`logic.prove.strategy`), other than `check` of
+/// `std::proof`, which finds each that no entry of
+/// [`TypedDecl::strategies`] is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Procedure {
+pub enum Strategy {
+    /// `std::proof::compute`, by itself.
     Compute,
+    /// `std::proof::linear`, by itself.
     Linear,
+    /// A logical value of type `Goal -> Option<Proof>`, run on the goal.
+    Run(Box<Expr>),
+}
+
+/// A name in `names!(..)` (`logic.strategy.names`): a logic fn, whose
+/// result is a proof where it is a lemma.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrategyName {
+    pub path: PathId,
+    pub lemma: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -792,12 +826,16 @@ pub enum ExprKind {
         places: Vec<Expr>,
     },
 
+    /// A const parameter (`types.param.const.value`): its value, a `usize`,
+    /// in code that runs, and the number that it is, a `Nat`, in a proof.
+    ConstParam(String),
+
     // Construction.
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat {
         value: Box<Expr>,
-        len: u64,
+        len: LenKey,
     },
     Struct {
         fields: Vec<(String, Expr)>,
@@ -1097,8 +1135,11 @@ pub enum ExprKind {
     Final(LocalId),
     Take(Box<Expr>),
     /// `_` where a proof is expected: the proof is found later (the
-    /// kernel fills it). Its type is the proof type expected.
+    /// kernel fills it), by the strategy at its node. Its type is the
+    /// proof type expected.
     Hole,
+    /// `names!(f, ..)`, a `List<Name>` of what a strategy may use.
+    Names(Vec<StrategyName>),
     /// In an index of a type inside a tuple type with no names of its
     /// own, as a call's result (`types.tuple.dependent`): component
     /// `index` of the tuple type `depth` tuple types out from the innermost
@@ -1115,9 +1156,6 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
-    /// `prove!(p) by procedure` requires that procedure's certificate.
-    /// It cannot fall back to the search for an ordinary proof hole.
-    ByProcedure(Procedure, Box<Expr>),
     /// `prove!(P) by e`. The outer type requires P and the supplied
     /// expression retains its own type, even for another proof request.
     ByProof(Box<Expr>),
@@ -1342,6 +1380,10 @@ pub enum Ty {
         indices: Vec<TermId>,
     },
     Param(String),
+    /// A const argument (`types.arg.const`), which stands among the
+    /// arguments of a declaration where it has a const parameter. It is the
+    /// type of nothing.
+    Const(LenKey),
     /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
     /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
     /// type identity; at a call they are the callee's, read from its
@@ -1398,7 +1440,8 @@ pub enum IntTy {
     Usize,
 }
 
-/// An array length as part of a type's identity.
+/// A const argument as part of a type's identity, an array's length
+/// included: a number, or a const parameter by the name its `TyParam` has.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {
@@ -1428,6 +1471,12 @@ impl TypedDecl {
     pub fn path_of(&self, id: PathId) -> &str {
         &self.paths[id.0 as usize]
     }
+
+    /// What finds the proof at `node`; none for `check`.
+    pub fn strategy(&self, node: NodeId) -> Option<&Strategy> {
+        let at = self.strategies.binary_search_by_key(&node, |(n, _)| *n);
+        at.ok().map(|i| &self.strategies[i].1)
+    }
 }
 
 #[cfg(test)]
@@ -1443,6 +1492,7 @@ mod tests {
             langs: vec![],
             opened_bodies: vec![],
             type_impls: vec![],
+            strategies: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

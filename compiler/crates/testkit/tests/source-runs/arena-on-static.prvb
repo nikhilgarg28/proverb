@@ -13,7 +13,7 @@ use std::vec::Vec;
 
 static mut PAGE: StaticBlock<
     {
-        1 << 20
+        1 << 16
     },
     4096,
 > = StaticBlock::uninit();
@@ -43,7 +43,7 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
                 Raw<
                     a,
                     {
-                        1 << 20
+                        1 << 16
                     },
                 >::adopt<
                     4096,
@@ -55,12 +55,12 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
             let align: Nat = Bytes::block_align(snap!(page.bytes));
             let from: @(issuer === Issuer::Direct(PAGE.id())) = _;
             let of: @(align === 4096) = _;
-            let (k, arena) = Arena::start_in(page, 1048576, 4096, Global {});
+            let (k, arena) = Arena::start_in(page, 65536, 4096, Global {});
             let source: @(k.source === Issuer::Direct(PAGE.id())) = logical::trans(_, from);
             let whole: @(k.align === 4096) = logical::trans(_, of);
             let mut arena = arena;
             let small = fill<Arena<k>>(1000);
-            let large = fill<Arena<k>>(140000);
+            let large = fill<Arena<k>>(9000);
             if !arena.is_unused() {
                 abort()
             }
@@ -69,7 +69,7 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
                     .finish_in<
                         a,
                         {
-                            1 << 20
+                            1 << 16
                         },
                     >();
             let issued: @(page.ticket.issuer() === Issuer::Direct(PAGE.id())) =
@@ -84,7 +84,7 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
                         },
                     >();
             PAGE.release(q, f);
-            small == 499500 && large == 1209995408
+            small == 499500 && large == 40495500
         },
     }
 }

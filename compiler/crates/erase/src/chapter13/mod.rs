@@ -55,6 +55,19 @@ pub(crate) fn unsupported(what: &str) -> Error {
     }
 }
 
+/// The error of a program with a run-time type `t`, declared aligned to a
+/// number `n` that is no alignment (`layout.repr.align`).
+fn misaligned(t: &ty::RTy, n: u64) -> Error {
+    Error {
+        kind: ErrorKind::Refused,
+        function: None,
+        message: format!(
+            "`{t}` cannot be built: its alignment {n} is not a power of two of at most 2^28"
+        ),
+        path: vec![],
+    }
+}
+
 fn rejected(e: c::error::CoreError) -> Error {
     Error {
         kind: ErrorKind::Rejected,
@@ -179,6 +192,8 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     pub(crate) constraints: body::Constraints,
+    /// [`Cx::may_misalign`], once it is asked for.
+    may_misalign: std::sync::OnceLock<std::collections::HashSet<&'p str>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -239,6 +254,23 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// The number that a struct type is declared aligned to
+    /// (`Kernel.Program.alignNumber`).
+    fn align_number(&self, t: &c::Ty) -> Option<u64> {
+        let c::Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let d = self.structs.get(name.as_str())?;
+        d.align.as_ref()?;
+        d.align_number(&ty::bind(&d.type_params, args).ok()?)
+    }
+
+    /// The alignment in bytes that a struct type is declared with
+    /// (`layout.repr.align`, `Kernel.Program.declaredAlign`).
+    pub(crate) fn declared_align(&self, t: &c::Ty) -> Option<u64> {
+        self.align_number(t).and_then(proverb_target::alignment)
+    }
+
     fn new(
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
@@ -256,6 +288,7 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
+            may_misalign: Default::default(),
         };
         for decl in &p.statics {
             let bytes = |n: u64| {
@@ -340,6 +373,7 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
         .iter()
         .map(|a| c::TyParam {
             name: a.clone(),
+            r#const: false,
             bounds: vec![c::Bound::new(i)],
             maybe_linear: false,
             copy: false,
@@ -469,7 +503,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(String),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(String, Vec<u64>),
     SharedTupleGlue(usize),
 }
 

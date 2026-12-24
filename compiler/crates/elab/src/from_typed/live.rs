@@ -296,7 +296,7 @@ fn same_runtime_header(
     }
     macro_rules! compare {
         ($($field:ident),+ ; $($param:ident),+ $(,)?) => {{
-            let t::TypedDecl { kind, paths, tys, terms, type_impls, $($field),+ } = a;
+            let t::TypedDecl { kind, paths, tys, terms, type_impls, strategies, $($field),+ } = a;
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
@@ -308,6 +308,7 @@ fn same_runtime_header(
                 && prefix(paths,&b.paths,signature.map(|s|s.paths))
                 && prefix(tys,&b.tys,signature.map(|s|s.tys))
                 && prefix(terms,&b.terms,signature.map(|s|s.terms))
+                && prefix(strategies,&b.strategies,signature.map(|s|s.strategies))
                 && prefix(locals,&g.locals,signature.map(|s|s.locals))
                 && prefix(type_impls,&b.type_impls,signature.map(|s|s.type_impls))
                 && a.opened_bodies.iter().chain(a.langs.iter().map(|(p,_)|p))
@@ -747,6 +748,7 @@ mod tests {
             terms: original.terms.len(),
             locals: f.locals.len(),
             type_impls: original.type_impls.len(),
+            strategies: original.strategies.len(),
         });
         let suffix = t::PathId(original.paths.len() as u32);
         let mut left = original.clone();

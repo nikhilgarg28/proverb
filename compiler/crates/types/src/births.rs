@@ -18,6 +18,8 @@ use proverb_syntax::{Diagnostic, Kind as K, Span};
 /// The language items of the types the rules name (`mod.std.lang`).
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
+/// The origin of a `MemBlock`'s bytes, which no allocator takes back.
+const INLINE: &str = "mem.inline_origin";
 /// `trust.import.roots.give` says who may give and change these.
 const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
 
@@ -39,9 +41,10 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     };
     let mut given = sealed(&[FRESH, SHARE]);
     let mut changed = sealed(&[SHARE]);
-    let fresh = world
-        .lang_item(FRESH)
-        .and_then(|id| Some((id, sigs.adts.get(&id)?)));
+    let fresh = world.lang_item(FRESH).and_then(|id| {
+        let inline = world.lang_item(INLINE);
+        Some((Block { fresh: id, inline }, sigs.adts.get(&id)?))
+    });
     let mut origins = FastMap::default();
     let mut errors = vec![];
     for f in &sigs.fns {
@@ -79,11 +82,11 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Change)));
             }
             if mode == Mode::Val
-                && let Some((id, adt)) = fresh
+                && let Some((block, adt)) = fresh
                 && !sees_fields(reader, adt, f.file)
-                && let Some(open) = origin(sigs, id, ty, f, &mut origins)
+                && let Some(open) = origin(sigs, block, ty, f, &mut origins)
             {
-                errors.push((f.file, unnamed(at, &open)));
+                errors.push((f.file, taken(at, &open)));
             }
         }
     }
@@ -126,15 +129,26 @@ fn foreign(reader: &Reader<'_>, adt: &AdtSig, at: Span, does: Does) -> Diagnosti
     .help(help)
 }
 
-fn unnamed(at: Span, open: &Open) -> Diagnostic {
+fn taken(at: Span, open: &Open) -> Diagnostic {
+    let label = match open {
+        Open::Name(x) => format!("`{x}` can be any allocator"),
+        Open::Term => "the allocator here is not a named constant".to_string(),
+        Open::Inline => {
+            return Diagnostic::new(
+                codes::FOREIGN_PERMISSION,
+                "a trusted declaration cannot take the bytes of a `MemBlock`",
+                at,
+                "`INLINE` is not an allocator",
+            )
+            .note("the bytes are part of the block, and go back to it where its `using` block ends")
+            .help("lend them: take the `Fresh` by `&`");
+        }
+    };
     Diagnostic::new(
         codes::FOREIGN_PERMISSION,
         "a trusted declaration that takes a `Fresh` must name the allocator it goes back to",
         at,
-        match open {
-            Open::Name(x) => format!("`{x}` can be any allocator"),
-            Open::Term => "the allocator here is not a named constant".to_string(),
-        },
+        label,
     )
     .help(
         "declare the allocator, `const POOL: AllocId = AllocId::named(1);`, and write `POOL` as \
@@ -216,28 +230,37 @@ impl Sealed<'_, '_> {
     }
 }
 
-/// An allocator that a type does not fix.
+/// The items the origin of a block is read from.
+#[derive(Clone, Copy)]
+struct Block {
+    fresh: ItemId,
+    inline: Option<ItemId>,
+}
+
+/// An origin that a trusted declaration cannot take a block back for.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Open {
     /// the parameter or field it is
     Name(String),
     /// a term that is no name
     Term,
+    /// a `MemBlock`'s
+    Inline,
 }
 
 /// By the type, and which of its arguments are open.
 type Origins = FastMap<(ItemId, Vec<Option<Open>>), Option<Open>>;
 
 /// The allocator of a `Fresh` that `ty`, taken by `f` by value, holds in
-/// place, unless every one is a named constant.
-fn origin(sigs: &Sigs, fresh: ItemId, ty: Ty, f: &FnSig, found: &mut Origins) -> Option<Open> {
+/// place, unless every one is a named constant that can take it back.
+fn origin(sigs: &Sigs, block: Block, ty: Ty, f: &FnSig, found: &mut Origins) -> Option<Open> {
     let generics: Vec<_> = f
         .generics
         .iter()
         .map(|g| (g.kind == GenericKind::Logical).then(|| Open::Name(g.name.clone())))
         .collect();
     let names: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-    open_origin(sigs, fresh, ty, &generics, &names, found)
+    open_origin(sigs, block, ty, &generics, &names, found)
 }
 
 /// The same for a type where the generic parameters in scope stand for
@@ -245,14 +268,14 @@ fn origin(sigs: &Sigs, fresh: ItemId, ty: Ty, f: &FnSig, found: &mut Origins) ->
 /// fields that a type there may name.
 fn open_origin(
     sigs: &Sigs,
-    fresh: ItemId,
+    block: Block,
     ty: Ty,
     generics: &[Option<Open>],
     names: &[&str],
     found: &mut Origins,
 ) -> Option<Open> {
     let types = &sigs.interner;
-    let mut within = |t| open_origin(sigs, fresh, t, generics, names, found);
+    let mut within = |t| open_origin(sigs, block, t, generics, names, found);
     match types.global_kind(ty) {
         Kind::Param(i) => generics.get(i as usize).cloned().flatten(),
         Kind::Tuple(parts) => types.global_list(parts).iter().find_map(|&t| within(t)),
@@ -265,7 +288,7 @@ fn open_origin(
                 .zip(&adt.generics)
                 .map(|(&t, g)| match types.global_kind(t) {
                     _ if g.kind != GenericKind::Logical => within(t),
-                    Kind::Constant(_) => None,
+                    Kind::Constant(id) => (Some(id) == block.inline).then_some(Open::Inline),
                     Kind::Param(i) => generics.get(i as usize).cloned().flatten(),
                     Kind::ValueParam(i) | Kind::FieldParam(i) => {
                         names.get(i as usize).map(|x| Open::Name(x.to_string()))
@@ -274,7 +297,7 @@ fn open_origin(
                 })
                 .collect();
             // `Fresh<a, n, al, from>`
-            if id == fresh {
+            if id == block.fresh {
                 return args.pop().flatten();
             }
             let key = (id, args);
@@ -284,7 +307,7 @@ fn open_origin(
             found.insert(key.clone(), None);
             let fields: Vec<_> = adt.fields.iter().map(|f| f.name.as_str()).collect();
             let answer =
-                held(adt).find_map(|t| open_origin(sigs, fresh, t, &key.1, &fields, found));
+                held(adt).find_map(|t| open_origin(sigs, block, t, &key.1, &fields, found));
             found.insert(key, answer.clone());
             answer
         }

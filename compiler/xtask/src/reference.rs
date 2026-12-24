@@ -515,11 +515,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Kind::Array(e, n) => format!(
-            "[{}; {}]",
-            ty_text(v, w, e),
-            n.map_or("_".to_string(), |n| n.to_string())
-        ),
+        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, e), ty_text(v, w, n)),
         Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),

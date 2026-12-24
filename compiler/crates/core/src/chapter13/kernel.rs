@@ -106,6 +106,7 @@ pub fn super_dicts_at(t: &super::TraitDecl, recv: &Ty, args: &[Ty]) -> Vec<Bound
 pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     std::iter::once(TyParam {
         name: "Self".to_string(),
+        r#const: false,
         bounds: vec![Bound {
             r#trait: t.name.clone(),
             args: t
@@ -124,6 +125,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     })
     .chain(t.params.iter().map(|p| TyParam {
         name: p.clone(),
+        r#const: false,
         bounds: vec![],
         maybe_linear: false,
         copy: false,
@@ -253,7 +255,8 @@ pub fn embed(st: &mut Store, t: &Term) -> Tm {
 }
 
 /// An open kernel term under the binders `names` (the last innermost) as
-/// a term of the logic: its free indices name those binders.
+/// a term of the logic: its free indices name those binders. A part the
+/// term repeats is read once.
 fn embed_named_id(st: &mut Store, t: Tm, names: &[String]) -> Tm {
     super::terms::map_free(
         st,
@@ -885,85 +888,8 @@ impl Ty {
         })
     }
 
-    /// The type with each array length that is a parameter renamed; none
-    /// where `f` gives no name (`Kernel.renameLens`).
-    pub(super) fn rename_lens(&self, f: &dyn Fn(&str) -> Option<String>) -> Option<Ty> {
-        let one = |t: &Ty| t.rename_lens(f).map(Box::new);
-        let all = |ts: &[Ty]| {
-            ts.iter()
-                .map(|t| t.rename_lens(f))
-                .collect::<Option<Vec<_>>>()
-        };
-        Some(match self {
-            Ty::Ptr { target } => Ty::Ptr {
-                target: one(target)?,
-            },
-            Ty::Array { elem, len } => Ty::Array {
-                elem: one(elem)?,
-                len: match len {
-                    Len::Param { name } => Len::Param { name: f(name)? },
-                    Len::Lit { .. } => len.clone(),
-                },
-            },
-            Ty::Slice { elem } => Ty::Slice { elem: one(elem)? },
-            Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(elems)?,
-                proofs: proofs.clone(),
-            },
-            Ty::Named {
-                name,
-                args,
-                indices,
-            } => Ty::Named {
-                name: name.clone(),
-                args: all(args)?,
-                indices: indices.clone(),
-            },
-            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
-                modes: modes.clone(),
-                params: all(params)?,
-                ret: one(ret)?,
-            },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(params)?,
-                ret: one(ret)?,
-            },
-            Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                indices,
-            } => Ty::Assoc {
-                r#trait: r#trait.clone(),
-                name: name.clone(),
-                args: all(args)?,
-                indices: indices.clone(),
-            },
-            Ty::Any {
-                binders,
-                logicals,
-                body,
-            } => {
-                let bounds = |bounds: &[(String, Vec<Ty>)]| {
-                    bounds
-                        .iter()
-                        .map(|(i, args)| Some((i.clone(), all(args)?)))
-                        .collect::<Option<Vec<_>>>()
-                };
-                Ty::Any {
-                    binders: binders
-                        .iter()
-                        .map(|(bs, d)| Some((bounds(bs)?, *d)))
-                        .collect::<Option<_>>()?,
-                    logicals: logicals.clone(),
-                    body: one(body)?,
-                }
-            }
-            _ => self.clone(),
-        })
-    }
-
-    /// The type with type parameters replaced, its terms as they are.
+    /// The type with type and const parameters replaced, its terms as they
+    /// are.
     pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
         if types.is_empty() {
             return self.clone();
@@ -976,7 +902,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::Const { arg } => Ty::Const {
+                arg: arg.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
@@ -1050,7 +979,10 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.clone(),
+                len: len.subst(types),
+            },
+            Ty::Const { arg } => Ty::Const {
+                arg: arg.subst(types),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
@@ -1192,6 +1124,51 @@ pub fn layout_name(a: &str) -> String {
     format!("{a}::layout")
 }
 
+/// The logical variable for the proof that the const parameter `n`, a
+/// number, fits `usize` (`core.check.const`, `Kernel.fitsVar`).
+pub fn fits_var(n: &str) -> String {
+    format!("{n}::fits")
+}
+
+/// `usize`'s largest value at `width` bits.
+pub(super) fn usize_max(width: u32) -> u128 {
+    (1u128 << width) - 1
+}
+
+/// What the const parameter `a` brings into the logical context
+/// (`core.check.const`): the number, and the proof that it fits `usize`. The
+/// number is a `Nat`, as an array's length and an index of a type are, so
+/// that the types of a use are the ones written with its argument
+/// (`Kernel.constVarContext`).
+fn const_var_context(st: &mut Store, width: u32, a: &str) -> [(String, LogicalTy); 2] {
+    let nat = c(st, "Nat", &[]);
+    let fits = c(st, &fits_name(width, false), &[]);
+    let n = mk::var(st, a);
+    let fits = app(st, fits, n);
+    [
+        (a.to_string(), LogicalTy::Ty { r#type: nat }),
+        (fits_var(a), LogicalTy::Ty { r#type: fits }),
+    ]
+}
+
+/// A const argument's number (`Kernel.lenTm`).
+pub fn len_term(st: &mut Store, n: &Len) -> Tm {
+    match n {
+        Len::Lit { n } => mk::nat(st, n),
+        Len::Param { name } => mk::var(st, name),
+    }
+}
+
+/// What a const parameter `a` replaced by the argument `n` puts for the
+/// variables of [`const_var_context`] (`Kernel.constVarTerms`).
+fn const_var_terms(st: &mut Store, width: u32, a: &str, n: &Len) -> [(String, Tm); 2] {
+    let fits = match n {
+        Len::Lit { n } => embed(st, &numeral_le(u128::from(*n), usize_max(width))),
+        Len::Param { name } => mk::var(st, &fits_var(name)),
+    };
+    [(a.to_string(), len_term(st, n)), (fits_var(a), fits)]
+}
+
 /// The logical variables of the parameters `types` replaces by other type
 /// parameters, renamed to theirs, for [`Bound::subst_all`]
 /// (`Kernel.paramRenaming`). A parameter replaced by any other type keeps
@@ -1199,7 +1176,17 @@ pub fn layout_name(a: &str) -> String {
 pub(super) fn param_renaming(st: &mut Store, types: &[(String, Ty)]) -> Vec<(String, Tm)> {
     let mut out = vec![];
     for (a, t) in types {
-        let Ty::Param { name: b } = t else { continue };
+        let b = match t {
+            Ty::Param { name: b } => b,
+            Ty::Const {
+                arg: Len::Param { name: b },
+            } => {
+                out.push((a.clone(), mk::var(st, b)));
+                out.push((fits_var(a), mk::var(st, &fits_var(b))));
+                continue;
+            }
+            _ => continue,
+        };
         if a == b {
             continue;
         }
@@ -1585,6 +1572,13 @@ struct Declarations<'p> {
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
+/// What a checking worker read of the environment since it was last asked.
+#[derive(Default)]
+struct ReadLog {
+    signatures: RefCell<Vec<usize>>,
+    bodies: RefCell<std::collections::BTreeSet<String>>,
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1593,7 +1587,7 @@ pub struct Kernel<'p> {
     pub(super) program: &'p Program,
     declarations: std::sync::Arc<Declarations<'p>>,
     // Local to a checking worker, shared with scoped views used by search.
-    signature_reads: Option<Rc<RefCell<Vec<usize>>>>,
+    reads: Option<Rc<ReadLog>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -1606,7 +1600,7 @@ pub struct Kernel<'p> {
     /// Whether each struct or enum asked about has its own model or holds a
     /// value that does ([`Kernel::declares_own`]).
     own_inside: Rc<RefCell<std::collections::HashMap<String, bool>>>,
-    /// Each implementation's head as the kernel spells its image, its
+    /// Each implementation's head as the kernel spells its model, its
     /// parameters free, by the implementation's index, found when the
     /// search first reads a logical type by them ([`Kernel::logical_witness`]).
     head_images: Rc<RefCell<std::collections::HashMap<usize, Option<Rc<super::TmTree>>>>>,
@@ -1867,10 +1861,17 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
 }
 
 /// `t` is the pattern `p` with each of `vars` replaced, extending `s`
-/// (`Kernel.matchTy`, first-order matching).
+/// (`Kernel.matchTy`, first-order matching). A const parameter stands for a
+/// const argument as a type parameter stands for a type (`gen.impl.const`).
 pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
     match (p, t) {
-        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
+        (Ty::Param { name: a }, _)
+        | (
+            Ty::Const {
+                arg: Len::Param { name: a },
+            },
+            Ty::Const { .. },
+        ) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
             Some(u) => (u == t).then_some(()),
             None => {
                 s.push((a.clone(), t.clone()));
@@ -1879,7 +1880,8 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
         },
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            match_ty(vars, s, &const_arg(n), &const_arg(m))?;
             match_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => match_tys(vars, s, ps, ts),
@@ -1916,7 +1918,7 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
     }
 }
 
-/// Matches the image `p` of an implementation's head, its parameters free
+/// Matches the model `p` of an implementation's head, its parameters free
 /// variables named by `vars`, against the logical type `t`, under `depth`
 /// binders: a parameter takes the subterm at its place, which names none of
 /// the binders, the same one at each place.
@@ -2009,6 +2011,32 @@ pub fn match_tys(vars: &[&str], s: &mut Vec<(String, Ty)>, ps: &[Ty], ts: &[Ty])
     Some(())
 }
 
+/// `n` as an argument.
+fn const_arg(n: &Len) -> Ty {
+    Ty::Const { arg: n.clone() }
+}
+
+/// The const parameters a type mentions, as an argument or as the length of
+/// an array (`Kernel.constParamsOf`).
+pub fn const_params_of(t: &Ty, out: &mut Vec<String>) {
+    match t {
+        Ty::Const { arg } => out.extend(arg.param().map(str::to_string)),
+        Ty::Array { elem, len } => {
+            out.extend(len.param().map(str::to_string));
+            const_params_of(elem, out)
+        }
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } => const_params_of(t, out),
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            ts.iter().for_each(|t| const_params_of(t, out))
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            const_params_of(ret, out);
+            params.iter().for_each(|t| const_params_of(t, out))
+        }
+        _ => {}
+    }
+}
+
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
     match t {
@@ -2032,17 +2060,33 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<String>) {
 pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
     let is_var = |x: &str| vars.iter().any(|v| v == x);
     let walk = |t: &Ty, s: &Vec<(String, Ty)>| match t {
-        Ty::Param { name } if is_var(name) => lookup(s, name.as_str())
+        Ty::Param { name }
+        | Ty::Const {
+            arg: Len::Param { name },
+        } if is_var(name) => lookup(s, name.as_str())
             .cloned()
             .unwrap_or_else(|| t.clone()),
         _ => t.clone(),
     };
     let (a, b) = (walk(a, s), walk(b, s));
     match (&a, &b) {
-        (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
-            if is_var(x) && lookup(&*s, x.as_str()).is_none() =>
-        {
-            if *t == (Ty::Param { name: x.clone() }) {
+        // a const argument is a number or a const parameter
+        // (`gen.impl.const`)
+        (p @ Ty::Param { name: x }, t)
+        | (t, p @ Ty::Param { name: x })
+        | (
+            p @ Ty::Const {
+                arg: Len::Param { name: x },
+            },
+            t @ Ty::Const { .. },
+        )
+        | (
+            t @ Ty::Const { .. },
+            p @ Ty::Const {
+                arg: Len::Param { name: x },
+            },
+        ) if is_var(x) && lookup(&*s, x.as_str()).is_none() => {
+            if t == p {
                 return Some(());
             }
             let t = t.subst_types(s);
@@ -2060,7 +2104,8 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
         }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t }) => unify_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) if n == m => {
+        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
+            unify_ty(vars, s, &const_arg(n), &const_arg(m))?;
             unify_ty(vars, s, p, t)
         }
         (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => unify_tys(vars, s, ps, ts),
@@ -2117,12 +2162,11 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
         .type_params
         .iter()
         .map(|q| {
-            (
-                q.name.clone(),
-                Ty::Param {
-                    name: format!("{}'", q.name),
-                },
-            )
+            let apart = TyParam {
+                name: format!("{}'", q.name),
+                ..q.clone()
+            };
+            (q.name.clone(), apart.arg())
         })
         .collect();
     let vars: Vec<String> = i
@@ -2202,12 +2246,14 @@ pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
 /// a position takes the term there; every index must take one, and every
 /// other position must then be the same term (`gen.impl.coherence`:
 /// indices take no part in selecting it). Without `idx` only the positions
-/// in `ts` are read and none is required to agree.
+/// in `ts` are read and none is required to agree. `consts` are the terms of
+/// the implementation's const parameters, which an index may name.
 pub fn impl_indices(
     st: &mut Store,
     m: &super::Impl,
     ts: &[Ty],
     idx: Option<&[Tm]>,
+    consts: &[(String, Tm)],
 ) -> Option<Vec<(String, Tm)>> {
     let mut pairs = vec![];
     for (p, t) in std::iter::once(&m.ty).chain(&m.args).zip(ts) {
@@ -2230,7 +2276,8 @@ pub fn impl_indices(
             .indices
             .iter()
             .all(|(v, _)| lookup(&s, v.as_str()).is_some());
-        if !all || !pairs.iter().all(|(p, t)| p.subst(st, &s) == *t) {
+        let at: Vec<(String, Tm)> = consts.iter().chain(&s).cloned().collect();
+        if !all || !pairs.iter().all(|(p, t)| p.subst(st, &at) == *t) {
             return None;
         }
     }
@@ -2616,9 +2663,23 @@ impl<'p> Impls<'p, '_> {
             .chain(m.args.iter().cloned())
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
-        let iota = impl_indices(st, m, ts, idx)?;
+        let consts = self.const_terms(st, &s);
+        let iota = impl_indices(st, m, ts, idx, &consts)?;
         self.impl_bounds_hold(st, m, &s, &iota, idx.is_some())
             .then_some((s, iota))
+    }
+
+    /// The terms for the const parameters among those `types` replaces
+    /// (`Kernel.constTerms`).
+    fn const_terms(&self, st: &mut Store, types: &[(String, Ty)]) -> Vec<(String, Tm)> {
+        let width = self.program.pointer_width.unwrap_or(64);
+        let mut out = vec![];
+        for (a, t) in types {
+            if let Ty::Const { arg } = t {
+                out.extend(const_var_terms(st, width, a, arg));
+            }
+        }
+        out
     }
 
     /// An associated snapshot may mention an implementation parameter, one
@@ -2642,6 +2703,9 @@ impl<'p> Impls<'p, '_> {
         // an associated type with logical parameters is a function of them
         let mut variables: Vec<(String, Ty, Vec<Ty>)> = vec![];
         for (a, t) in types {
+            if matches!(t, Ty::Const { .. }) {
+                continue;
+            }
             variables.push((a.clone(), t.clone(), vec![]));
             let of_a = |x: &str| {
                 x.strip_prefix(a.as_str())
@@ -2675,6 +2739,7 @@ impl<'p> Impls<'p, '_> {
             }
         }
         let mut terms = indices.to_vec();
+        terms.extend(self.const_terms(st, types));
         let mut shapes = None;
         for (variable, t, over) in &variables {
             // what the variable's type gives each of its logical variables
@@ -2977,7 +3042,8 @@ impl<'p> Impls<'p, '_> {
             return Some((m, s, iota));
         }
         // the index step, on the selected implementation alone
-        let iota = impl_indices(st, m, &ts, idx)?;
+        let consts = self.const_terms(st, &s);
+        let iota = impl_indices(st, m, &ts, idx, &consts)?;
         self.impl_bounds_hold(st, m, &s, &iota, true)
             .then_some((m, s, iota))
     }
@@ -3115,7 +3181,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations: std::sync::Arc::new(declarations),
             env: Rc::new(RefCell::new(env)),
-            signature_reads: None,
+            reads: None,
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
@@ -3153,6 +3219,7 @@ impl<'p> Kernel<'p> {
     ) -> Vec<(String, LogicalTy)> {
         self.scoped(vec![TyParam {
             name: v.to_string(),
+            r#const: false,
             bounds,
             maybe_linear: false,
             copy: false,
@@ -3185,7 +3252,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations,
             env: Rc::new(RefCell::new(Ok(logic))),
-            signature_reads: None,
+            reads: None,
             held: Rc::default(),
             recursive: Rc::default(),
             own_inside: Rc::default(),
@@ -3203,7 +3270,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             declarations: self.declarations.clone(),
             env: Rc::clone(&self.env),
-            signature_reads: self.signature_reads.clone(),
+            reads: self.reads.clone(),
             held: Rc::clone(&self.held),
             recursive: Rc::clone(&self.recursive),
             own_inside: Rc::clone(&self.own_inside),
@@ -3214,6 +3281,11 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Whether `name` is one of the type parameters this kernel is under.
+    fn has_type_param(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name && !q.r#const)
+    }
+
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
     pub fn admission_error(&self) -> Option<Unadmitted> {
@@ -3222,6 +3294,47 @@ impl<'p> Kernel<'p> {
 
     pub fn inductives(&self) -> impl Iterator<Item = &'p crate::proof_kernel::Inductive> {
         self.program.inductives.iter()
+    }
+
+    /// The admitted inductive type `name`.
+    pub fn inductive(&self, name: &str) -> Option<&'p crate::proof_kernel::Inductive> {
+        self.inductives().find(|i| i.name == name)
+    }
+
+    /// The body of the admitted definition `name`, for elaboration to run
+    /// (`logic.strategy.run`). Reading it decides nothing.
+    pub fn body_of(&self, st: &mut Store, name: &str) -> Option<crate::proof_kernel::Term> {
+        let mut read = |name: &str| {
+            if let Some(reads) = &self.reads {
+                let mut bodies = reads.bodies.borrow_mut();
+                if !bodies.contains(name) {
+                    bodies.insert(name.to_string());
+                }
+            }
+        };
+        self.with_env(st, |env| {
+            env.body_of(name, &mut read).ok_or_else(String::new)
+        })
+        .ok()
+    }
+
+    /// The kernel term of `t` in the context `l`, as a tree, for elaboration
+    /// to run (`logic.strategy.run`): a variable is the index of its entry,
+    /// counted from the last.
+    pub fn lowered_in(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: Tm,
+    ) -> Result<Term, String> {
+        let names: Vec<String> = l.iter().map(|(x, _)| x.clone()).collect();
+        let scope = Scope {
+            inds: &self.program.inductives,
+            l,
+            names: &names,
+        };
+        let id = lower_id(st, &scope, &mut Memo::default(), t)?;
+        Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
     }
 
     /// The implementation-resolution view of this kernel, which needs no
@@ -3315,7 +3428,11 @@ impl<'p> Kernel<'p> {
             let (mut ts, mut ps) = (types.to_vec(), params.to_vec());
             for (x, y) in &captured {
                 if let Some(q) = own(x) {
-                    ts.push((x.clone(), Ty::Param { name: y.clone() }));
+                    let renamed = TyParam {
+                        name: y.clone(),
+                        ..q.clone()
+                    };
+                    ts.push((x.clone(), renamed.arg()));
                     ps.push(q.clone());
                 }
             }
@@ -3525,36 +3642,52 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The dictionary of the logical type `x` for the trait `i`, which has
-    /// no parameters: the witness of the implementation that applies
-    /// (`logic.hole.laws`); `None` when none does.
     /// The program being checked.
     pub fn program(&self) -> &'p Program {
         self.program
     }
 
+    /// The const argument whose number is the term `n`, where it is a
+    /// numeral or a const parameter in scope.
+    fn len_named(&self, n: &super::TmTree) -> Option<Len> {
+        match n {
+            super::TmTree::Nat { n } => Some(Len::Lit { n: n.parse().ok()? }),
+            super::TmTree::Var { x } => (self.scope.iter())
+                .any(|q| q.r#const && q.name == *x)
+                .then(|| Len::Param { name: x.clone() }),
+            _ => None,
+        }
+    }
+
+    /// The dictionary of the logical type `x` for the trait `i`, which has
+    /// no parameters: the witness of the implementation that applies
+    /// (`logic.hole.laws`); or the variable of a
+    /// bound in scope; `None` when there is neither.
     pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
-        let t = self.ty_of_image(st, x, i, FUEL);
+        let t = self.ty_of_model(st, x, i, FUEL);
         self.witness_of(st, Walk::TOP, &t, i, &[])
     }
 
     /// The logical type `x`, as the kernel spells it, as programs write it:
-    /// the image of the type [`Kernel::logical_witness`] finds it to be.
+    /// the model of the type [`Kernel::logical_witness`] finds it to be.
     pub fn written_type(&self, st: &mut Store, x: Tm, i: &str) -> Tm {
-        match self.ty_of_image(st, x, i, FUEL) {
+        match self.ty_of_model(st, x, i, FUEL) {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => r#type,
-            t => self.image(st, &t),
+            t => self.model_image(st, &t),
         }
     }
 
-    /// The type whose image is the logical type `x`, as far as the heads of
+    /// The type whose model is the logical type `x`, as far as the heads of
     /// `i`'s implementations without trait arguments spell it: the head of
-    /// the one implementation whose image matches `x`, at the types its
-    /// parameters' images match, found the same way; `x` itself as a
-    /// logical type where none or more than one matches.
-    fn ty_of_image(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
+    /// the one implementation whose model matches `x`, at the types its
+    /// parameters' models match, found the same way; a type parameter in
+    /// scope by its name; `x` itself as a logical type where none matches.
+    /// A const parameter is matched by its number.
+    /// A relation is over its type's model, not its snapshot: `[T]`'s model
+    /// is the plain list.
+    fn ty_of_model(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
         let logical = Ty::Logical {
             ty: LogicalTy::Ty { r#type: x },
         };
@@ -3562,12 +3695,15 @@ impl<'p> Kernel<'p> {
             return logical;
         }
         let xt = super::tree::tree(st, x);
-        // a variable, or a type no implementation's head spells
-        if !matches!(
-            xt,
-            super::TmTree::App { .. } | super::TmTree::Const { .. } | super::TmTree::ShapeTy { .. }
-        ) {
-            return logical;
+        match &xt {
+            super::TmTree::Var { x: v } if self.has_type_param(v) => {
+                return Ty::Param { name: v.clone() };
+            }
+            super::TmTree::App { .. }
+            | super::TmTree::Const { .. }
+            | super::TmTree::ShapeTy { .. } => {}
+            // any other variable, or a type no implementation's head spells
+            _ => return logical,
         }
         let mut found = None;
         // `i`'s implementations first; then any other's, the type being
@@ -3580,17 +3716,25 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+            let models: Vec<String> = (m.type_params.iter())
+                .map(|q| match q.r#const {
+                    true => q.name.clone(),
+                    false => model_name(&q.name),
+                })
+                .collect();
             let cached = self.head_images.borrow().get(&at).cloned();
             let head = match cached {
                 Some(h) => h,
                 None => {
-                    // the head's image as the kernel spells types, its
+                    // the head's model as the kernel spells types, its
                     // parameters types in its context
-                    let head = self.image(st, &m.ty);
+                    let head = self.model_image(st, &m.ty);
                     let sort = mk::sort(st, 1);
                     let ctx: Vec<(String, LogicalTy)> = vars
                         .iter()
-                        .map(|v| (v.to_string(), LogicalTy::Ty { r#type: sort }))
+                        .map(|v| v.to_string())
+                        .chain(models.iter().cloned())
+                        .map(|v| (v, LogicalTy::Ty { r#type: sort }))
                         .collect();
                     let h = self
                         .lowered(st, &ctx, head)
@@ -3603,9 +3747,18 @@ impl<'p> Kernel<'p> {
                 continue;
             };
             let mut s = vec![];
-            if !match_image(&vars, &mut s, &head, &xt, 0) || s.len() != vars.len() {
+            let pattern: Vec<&str> = models.iter().map(String::as_str).collect();
+            if !match_image(&pattern, &mut s, &head, &xt, 0) {
                 continue;
             }
+            // each parameter at what its model matched
+            let at = |(v, a): (&&str, &String)| {
+                let (_, u) = s.iter().find(|(b, _)| b == a)?;
+                Some((v.to_string(), u.clone()))
+            };
+            let Some(s) = vars.iter().zip(&models).map(at).collect::<Option<Vec<_>>>() else {
+                continue;
+            };
             found = Some((m, s));
             break;
         }
@@ -3613,18 +3766,27 @@ impl<'p> Kernel<'p> {
             return logical;
         };
         let mut sigma = vec![];
-        for (a, u) in s {
-            let u = super::tree::id(st, &u);
-            sigma.push((a, self.ty_of_image(st, u, i, fuel - 1)));
+        for ((a, u), q) in s.into_iter().zip(&m.type_params) {
+            let t = if q.r#const {
+                let Some(arg) = self.len_named(&u) else {
+                    return logical;
+                };
+                Ty::Const { arg }
+            } else {
+                let u = super::tree::id(st, &u);
+                self.ty_of_model(st, u, i, fuel - 1)
+            };
+            sigma.push((a, t));
         }
         m.ty.subst_types(&sigma)
     }
 
-    /// Type arguments as terms for the logical variables of the type
-    /// parameters `params` (`Kernel.typeTermsWith`): snapshot types, and with
-    /// `models` model types and model functions (`Kernel.typeModelTerms`),
-    /// for each parameter and each associated type of a bound it brings;
-    /// and the bounds' dictionaries. Without `models` they are what a
+    /// Arguments as terms for the logical variables of the parameters
+    /// `params` (`Kernel.typeTermsWith`): a const parameter's
+    /// ([`const_var_terms`]); snapshot types, and with `models` model types
+    /// and model functions (`Kernel.typeModelTerms`), for each type
+    /// parameter and each associated type of a bound it brings; and the
+    /// bounds' dictionaries. Without `models` they are what a
     /// declaration's field and payload types need for their shapes
     /// (`Kernel.typeTerms`).
     fn type_terms(
@@ -3646,6 +3808,10 @@ impl<'p> Kernel<'p> {
         };
         let mut out = vec![];
         for (a, t) in types {
+            if let Ty::Const { arg } = t {
+                out.extend(const_var_terms(st, self.usize(), a, arg));
+                continue;
+            }
             vars(st, &mut out, a.clone(), t);
             let Some(q) = params.iter().find(|q| &q.name == a) else {
                 continue;
@@ -3780,6 +3946,7 @@ impl<'p> Kernel<'p> {
             .collect();
         let fits = indices.len() == d.indices.len()
             && types.len() == d.type_params.len()
+            && super::kinds_match(&d.type_params, types)
             && d.type_params.iter().zip(types).all(|(q, t)| {
                 q.bounds.iter().all(|b| {
                     let b = b.subst(&sigma);
@@ -3794,6 +3961,9 @@ impl<'p> Kernel<'p> {
         // a logical field of type `ModelOf<a>` names `a::model`, the type
         // argument's model type (`types.logical.model`)
         for (a, t) in &types {
+            if matches!(t, Ty::Const { .. }) {
+                continue;
+            }
             let m = self.model_image_within(st, walk.at, t);
             s.push((model_name(a), m));
             // An opened field can call a generic logic function in its
@@ -3850,6 +4020,7 @@ impl<'p> Kernel<'p> {
             .zip(types.iter().cloned())
             .collect();
         let fits = types.len() == d.type_params.len()
+            && super::kinds_match(&d.type_params, types)
             && d.type_params.iter().zip(types).all(|(q, t)| {
                 q.bounds.iter().all(|b| {
                     let b = b.subst(&sigma);
@@ -4056,13 +4227,18 @@ impl<'p> Kernel<'p> {
     }
 
     /// What the model of a struct or enum takes for its type arguments:
-    /// each one's snapshot type and model type, the snapshot type again
-    /// where it has no model, as a pointer has none. A snapshot field names
+    /// a const one's number, and for a type its snapshot type and model
+    /// type, the snapshot type again where it has no model, as a pointer has
+    /// none. A snapshot field names
     /// the one, any other field the other
     /// (`types.logical.model.structural`).
     fn model_args(&self, st: &mut Store, at: &Within<'_>, args: &[Ty]) -> Option<Vec<Tm>> {
         let mut out = Vec::with_capacity(2 * args.len());
         for u in args {
+            if let Ty::Const { arg } = u {
+                out.push(len_term(st, arg));
+                continue;
+            }
             let snapshot = self.shape_within(st, at, u);
             let ty = Shape::as_type(st, snapshot);
             out.push(ty);
@@ -4094,6 +4270,10 @@ impl<'p> Kernel<'p> {
                 {
                     let mut sigma = vec![];
                     for (a, u) in d.type_params.iter().zip(args) {
+                        if let Ty::Const { arg } = u {
+                            sigma.extend(const_var_terms(st, self.usize(), &a.name, arg));
+                            continue;
+                        }
                         let s = self.shape_within(st, next, u);
                         let image = Shape::as_type(st, s);
                         let m = match self.model_within(st, next, u) {
@@ -4482,6 +4662,11 @@ impl<'p> Kernel<'p> {
                 {
                     let mut xs = vec![];
                     for (_, u) in d.type_params.iter().zip(args) {
+                        if let Ty::Const { arg } = u {
+                            let terms = const_var_terms(st, self.usize(), "", arg);
+                            xs.extend(terms.map(|(_, t)| t));
+                            continue;
+                        }
                         xs.push(self.image_within(st, at, u));
                         xs.push(self.model_image_within(st, at, u));
                         xs.push(self.model_fn_within(st, &walk.deeper(), at, u));
@@ -4617,10 +4802,19 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    /// The logical variables of the type parameters in scope.
+    /// The logical variables of the type and const parameters in scope: the
+    /// const ones first, since a bound may name one, in a type or an index;
+    /// then those of every type parameter and its bounds' associated types;
+    /// and then the bounds' dictionaries, whose types may name any of them
+    /// (`Kernel.scopeContext`). What is asked in a context is asked with
+    /// these before it.
     pub fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
-        for a in &self.scope {
+        for a in self.scope.iter().filter(|a| a.r#const) {
+            out.extend(const_var_context(st, self.usize(), &a.name));
+        }
+        let mut dicts = vec![];
+        for a in self.scope.iter().filter(|a| !a.r#const) {
             out.extend(type_var_context(st, self.usize(), &a.name));
             let me = Ty::Param {
                 name: a.name.clone(),
@@ -4670,7 +4864,7 @@ impl<'p> Kernel<'p> {
                         .collect();
                     // a supertrait's dictionary is the slot of that
                     // application among the parameter's bounds
-                    let dicts = super_dicts_at(t, &me, &b.args)
+                    let supers = super_dicts_at(t, &me, &b.args)
                         .iter()
                         .map(|s| {
                             let slot = slots
@@ -4681,15 +4875,16 @@ impl<'p> Kernel<'p> {
                         })
                         .collect();
                     let model = mk::var(st, &model_name(&a.name));
-                    out.push((
+                    dicts.push((
                         dict_name(&a.name, &key),
                         LogicalTy::Ty {
-                            r#type: dict_ty(st, t, model, args, assocs, dicts),
+                            r#type: dict_ty(st, t, model, args, assocs, supers),
                         },
                     ));
                 }
             }
         }
+        out.extend(dicts);
         out
     }
 
@@ -4781,6 +4976,10 @@ impl<'p> Kernel<'p> {
                 tele.names.push(x.clone());
                 more.push((t, value));
             }
+        }
+        // the entries just lowered are terms of the store as it is now
+        if !more.is_empty() {
+            tele.lineage = st.lineage();
         }
         let mut bad = false;
         let result = self.with_env(st, |env| {
@@ -5000,6 +5199,16 @@ impl<'p> Kernel<'p> {
         Some(embed_named_id(st, w.into(), &names))
     }
 
+    /// `t` as the kernel spells it, snapshot types as their runtime models.
+    pub fn lowered(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> Option<Tm> {
+        let (a, names) = self
+            .under(st, l, |scope, ids, env| {
+                Ok((interned(ids, env, scope, t)?, scope.names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named_id(st, a.into(), &names))
+    }
+
     /// The type `A` of `t` under `l`, and the universe `A` is in
     /// (`t : A : Sort w`); `None` when the kernel does not type `t`.
     pub fn type_of(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<(Tm, u32)> {
@@ -5011,16 +5220,6 @@ impl<'p> Kernel<'p> {
             })
             .ok()?;
         Some((embed_named_id(st, a.into(), &names), w))
-    }
-
-    /// `t` as the kernel spells it, snapshot types as their runtime models.
-    pub fn lowered(&self, st: &mut Store, l: &[(String, LogicalTy)], t: Tm) -> Option<Tm> {
-        let (a, names) = self
-            .under(st, l, |scope, ids, env| {
-                Ok((interned(ids, env, scope, t)?, scope.names.to_vec()))
-            })
-            .ok()?;
-        Some(embed_named_id(st, a.into(), &names))
     }
 
     /// The weak head normal form of `t` under `l`, named definitions
@@ -5593,10 +5792,20 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
-        match n {
-            Len::Lit { n } => mk::nat(st, n),
-            Len::Param { name } => mk::var(st, name),
-        }
+        len_term(st, n)
+    }
+
+    /// The content of the const parameter `n` as a value: the `usize` whose
+    /// model is its variable (`core.check.const`, `Kernel.constArg`).
+    pub fn const_param(&self, st: &mut Store, n: &str) -> Tm {
+        let (domain, range) = match int_parts(self.usize(), false) {
+            Ok(parts) => parts,
+            Err(why) => return mk::unrepresented(st, &why),
+        };
+        let (domain, range) = (embed(st, &domain), embed(st, &range));
+        let (value, fits) = (mk::var(st, n), mk::var(st, &fits_var(n)));
+        let mk = c(st, "PSigma.mk", &[1, 0]);
+        apps(st, mk, [domain, range, value, fits])
     }
 
     pub fn struct_(&self, st: &mut Store, t: &Ty, fs: &[(String, Tm)]) -> Tm {
@@ -5740,9 +5949,9 @@ impl<'p> Kernel<'p> {
     }
 
     /// `[t; n]`, of the element type `u`.
-    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: u64) -> Tm {
+    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: &Len) -> Tm {
         let e = self.image(st, u);
-        let n = mk::nat(st, n);
+        let n = len_term(st, n);
         let r = array_range(st, e, n);
         let rep = c(st, "List.replicate", &[]);
         let xs = apps(st, rep, [e, n, *t]);
@@ -5807,18 +6016,20 @@ impl<'p> Kernel<'p> {
 
     /// Begin recording only after global checks. The caller drains the
     /// worker's buffer at each body boundary, including on failure.
-    pub(super) fn record_signatures(&mut self) {
-        self.signature_reads = Some(Rc::default());
+    pub(super) fn record_reads(&mut self) {
+        self.reads = Some(Rc::default());
     }
 
-    pub(super) fn take_signatures(&self) -> Vec<usize> {
-        let Some(reads) = &self.signature_reads else {
-            return vec![];
+    /// The signatures read since the last call, by position, and the
+    /// definitions whose bodies a proof strategy ran.
+    pub(super) fn take_reads(&self) -> (Vec<usize>, std::collections::BTreeSet<String>) {
+        let Some(reads) = &self.reads else {
+            return Default::default();
         };
-        let mut indices = reads.take();
+        let mut indices = reads.signatures.take();
         indices.sort_unstable();
         indices.dedup();
-        indices
+        (indices, reads.bodies.take())
     }
 
     /// Ordinary and erased signatures in `Kernel.Program.sigs` order.
@@ -5834,9 +6045,9 @@ impl<'p> Kernel<'p> {
         };
         let row = self.functions().get(g)?;
         if let Some(index) = row.signature
-            && let Some(reads) = &self.signature_reads
+            && let Some(reads) = &self.reads
         {
-            let mut reads = reads.borrow_mut();
+            let mut reads = reads.signatures.borrow_mut();
             if reads.last() != Some(&index) {
                 reads.push(index);
             }
@@ -6199,7 +6410,7 @@ impl<'p> Kernel<'p> {
     }
 
     fn usize_max(&self) -> u128 {
-        (1u128 << self.usize()) - 1
+        usize_max(self.usize())
     }
 
     /// The same full layout check as a defined C entry. Unit is allowed
@@ -6413,6 +6624,32 @@ mod graph_tests {
         }
     }
 
+    /// A body's context whose terms are all the library's is still lowered to
+    /// terms of the body's own store.
+    #[test]
+    fn a_lowered_context_goes_with_the_store_it_was_lowered_in() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        let name = k.program.definitions.iter().next().unwrap().name.clone();
+        let nat = mk::c(&mut lib, "Nat", &[]);
+        let n = mk::var(&mut lib, "n");
+        let many = mk::nat(&mut lib, "123456789");
+        let prop = nat_lt(&mut lib, n, many);
+        let h = mk::var(&mut lib, "h");
+        let lib = std::sync::Arc::new(lib);
+        let holds = LogicalTy::Ty { r#type: prop };
+        let l = [
+            ("n".to_string(), LogicalTy::Ty { r#type: nat }),
+            ("h".to_string(), holds.clone()),
+        ];
+        for _ in 0..2 {
+            let st = &mut Store::over_sealed(lib.clone());
+            // another question comes first in the second body
+            k.statement(st, &name);
+            assert!(k.has_type(st, &l, &h, &holds));
+        }
+    }
+
     /// Two bodies each have a store over the library's, so an id one gave a
     /// term can be another term's in the other.
     #[test]
@@ -6449,6 +6686,32 @@ mod graph_tests {
             },
         )];
         assert!(k.same(st, &l, &n, &first) && !k.same(st, &l, &n, &second));
+    }
+
+    /// A context of the library's own terms is lowered in the store of the
+    /// body that first uses it, so the next body's cannot start from it.
+    #[test]
+    fn a_library_context_is_lowered_again_for_the_next_body() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        let nat = mk::c(&mut lib, "Nat", &[]);
+        let n = mk::var(&mut lib, "n");
+        let eq = mk::c(&mut lib, "Eq", &[1]);
+        // no term of the library's lowers to this one
+        let own = mk::nat(&mut lib, "987654321");
+        let add = mk::c(&mut lib, "Nat.add", &[]);
+        let more = apps(&mut lib, add, [n, own]);
+        let says = apps(&mut lib, eq, [nat, more, n]);
+        let l = [
+            ("n".to_string(), LogicalTy::Ty { r#type: nat }),
+            ("h".to_string(), LogicalTy::Ty { r#type: says }),
+        ];
+        let h = mk::var(&mut lib, "h");
+        let lib = std::sync::Arc::new(lib);
+        for body in 0..3 {
+            let st = &mut Store::over_sealed(lib.clone());
+            assert_eq!(k.check(st, &l, &h, &l[1].1), Ok(()), "body {body}");
+        }
     }
 
     #[test]

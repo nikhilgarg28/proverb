@@ -115,7 +115,7 @@ pub(super) fn table(cx: &Cx<'_>, table: &Table, t: &Ty, rt: RTy) -> Result<Recip
 /// `rt`: its drop glue, or the entry that does nothing when `t` has no
 /// cleanup.
 fn record_drop(cx: &Cx<'_>, t: &Ty, rt: &RTy) -> Instance {
-    if rt.is_runtime() && !cx.classes().plain(t) {
+    if rt.is_runtime() && !cx.plain(t) {
         Instance {
             name: RECORD_DROP.to_string(),
             types: vec![t.clone()],

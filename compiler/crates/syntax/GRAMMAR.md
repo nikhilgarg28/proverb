@@ -372,6 +372,11 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(align(ALIGN))]
+struct Aligned<T, const ALIGN: usize> {
+    value: T,
+}
+
 enum Maybe<T> {
     No,
     Yes(T),
@@ -530,6 +535,7 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
+    prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;

@@ -53,6 +53,9 @@ pub const UNTRUSTED_FOREIGN: Code = Code(231);
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
 pub const UNNAMED_OPERAND: Code = Code(324);
+/// `names!` outside the strategy after `by`, or with too many names
+/// (`logic.strategy.names`)
+pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
@@ -115,6 +118,11 @@ pub const FOREIGN_PERMISSION: Code = Code(290);
 /// a static block outside a `static mut`, or of a size or an alignment no
 /// block has (`static.mut.block`)
 pub const STATIC_BLOCK: Code = Code(291);
+pub const COMPUTED_CONST_ARGUMENT: Code = Code(294);
+pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
+/// A `repr` that does not fit its declaration (`layout.repr.align`), also
+/// reported where the attribute is read.
+pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
 /// RFC 0050 U2: a parameter nothing uses
@@ -166,6 +174,7 @@ pub const ALL: &[Code] = &[
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
+    NAMES_PLACE,
     DERIVE_ARGUMENT,
     UNREACHABLE,
     EMPTY_RANGE,
@@ -199,6 +208,9 @@ pub const ALL: &[Code] = &[
     TRY_CARRIER,
     FOREIGN_PERMISSION,
     STATIC_BLOCK,
+    COMPUTED_CONST_ARGUMENT,
+    CONST_ARGUMENT_IN_HEAD,
+    REPR,
     WITNESS_ESCAPES,
     PROOF_PARTS,
 ];

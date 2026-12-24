@@ -175,8 +175,8 @@ pub enum Kind {
     Str,
     /// a tuple; `()` is the empty one
     Tuple(List),
-    /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<u64>),
+    /// `[T; N]`; the length is a const argument
+    Array(Ty, Ty),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments
@@ -212,9 +212,10 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
-    /// A numeral given as a logical type argument (`types.param.index`):
-    /// `Right<7>`. Two are the same argument when they are the same
-    /// number.
+    /// A numeral given as a logical type argument (`types.param.index`),
+    /// `Right<7>`, or the number a const argument stands for
+    /// (`types.arg.const`), an array's length included. Two are the same
+    /// argument when they are the same number.
     Numeral(u64),
     /// A logical constant named as a logical type argument
     /// (`const.logical`, `types.param.index`): `Grant<T, a, FULL>`. Two
@@ -302,6 +303,14 @@ pub const HIDDEN_COPY: u8 = 2;
 pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
+    /// The number that a const argument is.
+    pub fn number(self) -> Option<u64> {
+        match self {
+            Kind::Numeral(n) => Some(n),
+            _ => None,
+        }
+    }
+
     /// A type with no runtime values: the logical numbers, propositions,
     /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
@@ -452,11 +461,12 @@ impl Interner {
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
                 Kind::FieldOf(_, _, ty)
                 | Kind::KeyPart(ty, _)
-                | Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
                 | Kind::Lent(ty, _) => in_scope(ty, i),
-                Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
+                Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+                    in_scope(a, i) && in_scope(b, i)
+                }
                 _ => true,
             }
         })
@@ -467,8 +477,11 @@ impl Interner {
     /// Stored results name declarations by identity (RFC 0056), so the
     /// arena is rewritten on the way out and on the way in. The arena's
     /// lookup tables are dropped: it is only read after this.
-    /// A scope key, a local or an argument written as an index names a node
-    /// in the enclosing function. Rebase it with the body even if only an earlier function changed.
+    ///
+    /// Some types of a body name a syntax node of its function: a scope's
+    /// key, a local, an argument. `node` moves them with the body, which is
+    /// the same after an edit above it, but not in the same place. Every
+    /// kind is listed, so that a new one has to say whether it does.
     pub(crate) fn map_items(
         &mut self,
         node: impl Fn(u32) -> Option<u32>,
@@ -487,11 +500,41 @@ impl Interner {
                 | Kind::LocalTerm(at)
                 | Kind::ArgTerm(at)
                 | Kind::FieldOf(at, ..) => *at = node(*at)?,
-                Kind::Adt(id, _) | Kind::Trait(id, _) => {
+                Kind::Adt(id, _) | Kind::Trait(id, _) | Kind::Constant(id) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
-                _ => {}
+                Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Std(..)
+                | Kind::Param(_)
+                | Kind::Never
+                | Kind::Var(_)
+                | Kind::Unknown
+                | Kind::Error
+                | Kind::Numeral(_)
+                | Kind::ValueParam(_)
+                | Kind::FieldParam(_)
+                | Kind::Component(..)
+                | Kind::KeyPart(..)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Any(..)
+                | Kind::Hidden(..)
+                | Kind::HiddenValue(_)
+                | Kind::Equal(..)
+                | Kind::BoundVar(..)
+                | Kind::FnPtr(..)
+                | Kind::Lent(..) => {}
             }
         }
         Some(())
@@ -610,7 +653,10 @@ pub(crate) fn import_type(
     }
     let kind = match from.kind(ty) {
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
-        Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
+        Kind::Array(e, n) => Kind::Array(
+            import_type(into, from, e, memo),
+            import_type(into, from, n, memo),
+        ),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
         Kind::Arrow(a, b) => Kind::Arrow(
             import_type(into, from, a, memo),
@@ -750,6 +796,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_at(e, values, named, depth);
+                let n = self.subst_at(n, values, named, depth);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -807,6 +854,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_own(e, decls, values);
+                let n = self.subst_own(n, decls, values);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -856,6 +904,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
+                let n = self.subst(n, args);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {

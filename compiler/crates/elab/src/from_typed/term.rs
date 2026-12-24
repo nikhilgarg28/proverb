@@ -305,6 +305,30 @@ pub(super) fn under(st: &mut Store, t: Tm, names: &[String]) -> Option<Tm> {
     })
 }
 
+/// `t`, written under the binders of `names`, outermost first, with each of
+/// their variables named: [`under`] undone.
+pub(super) fn open(st: &mut Store, t: Tm, names: &[String]) -> Tm {
+    let ids: Vec<Tm> = names.iter().rev().map(|x| mk::var(st, x)).collect();
+    if ids.is_empty() || !has_loose(st, t) {
+        return t;
+    }
+    replace(
+        st,
+        t,
+        &|st, id| st.info(id).closed(),
+        &mut |st, u, depth| {
+            let View::Bound { i } = st.tm_view(u) else {
+                return None;
+            };
+            let i = i.checked_sub(depth)?;
+            Some(match ids.get(i as usize) {
+                Some(x) => *x,
+                None => mk::bound(st, i - ids.len() as u32 + depth),
+            })
+        },
+    )
+}
+
 /// `body` in the scope of the definitions `defs`, outermost first, each a
 /// fresh name, its type and its value, which name those before it.
 pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Option<Tm> {
@@ -375,16 +399,43 @@ pub(super) fn rewrite_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Option<Tm
     Some(c::terms::instantiate(st, open, to))
 }
 
-/// `(fun x => b) a ..` with its head redexes reduced.
-pub(super) fn beta_head(st: &mut Store, mut t: Tm) -> Tm {
-    while let Some((f, a)) = app(st, t) {
-        let f = beta_head(st, f);
-        match st.tm_view(f) {
-            View::Lam { body, .. } => t = c::terms::instantiate(st, body, a),
-            _ => return mk::app(st, f, a),
+/// `body` with the variables of the binders just outside it replaced by
+/// `values`, the outermost binder's first, in one walk.
+fn instantiate_all(st: &mut Store, body: Tm, values: &[Tm]) -> Tm {
+    let n = values.len();
+    replace(st, body, &|_, _| false, &mut |st, u, depth| {
+        if st.info(u.0).loose() <= depth {
+            return Some(u);
         }
+        let View::Bound { i } = st.tm_view(u) else {
+            return None;
+        };
+        let out = (i - depth) as usize;
+        Some(match n.checked_sub(out + 1) {
+            Some(at) => c::terms::shift(st, values[at], depth),
+            None => mk::bound(st, i - n as u32),
+        })
+    })
+}
+
+/// `(fun x => b) a ..` with its head redexes reduced.
+pub(super) fn beta_head(st: &mut Store, t: Tm) -> Tm {
+    let mut t = t;
+    loop {
+        let (f, args) = mk::spine(st, t);
+        let (mut body, mut taken) = (f, 0);
+        while taken < args.len()
+            && let View::Lam { body: inner, .. } = st.tm_view(body)
+        {
+            (body, taken) = (inner, taken + 1);
+        }
+        if taken == 0 {
+            return t;
+        }
+        let (values, rest) = args.split_at(taken);
+        let reduced = instantiate_all(st, body, values);
+        t = mk::apps(st, reduced, rest.iter().copied());
     }
-    t
 }
 
 /// An equation `h : t = v` at the type `ty`, of universe `level`.
@@ -501,6 +552,20 @@ mod tests {
         let inner = mk::let_e(st, of_a, same, body_at);
         let expected = mk::let_e(st, outer, one, inner);
         assert_eq!(lets(st, body, &defs), Some(expected));
+    }
+
+    #[test]
+    fn opening_the_binders_undoes_closing_them() {
+        let st = &mut c::new_store();
+        let [a, b, f] = ["a", "b", "f"].map(|x| mk::var(st, x));
+        let names = ["a".to_string(), "b".to_string()];
+        let named = tm!(st, [fun a [f a b {0}]]);
+        let closed = under(st, named, &names).unwrap();
+        assert_eq!(closed, tm!(st, [fun {1} [f {2} {1} {0}]]));
+        assert_eq!(open(st, closed, &names), named);
+        // a binder outside those of `names` is counted without them
+        let t = tm!(st, [fun a [{3} {1}]]);
+        assert_eq!(open(st, t, &names), tm!(st, [fun a [{1} b]]));
     }
 
     #[test]

@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1019;
+const CORPUS_SIZE: usize = 1116;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -885,6 +885,7 @@ fn moving_a_signature_preserves_associated_bindings() {
     };
     sig.type_params.push(TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![Bound {
             r#trait: "Family".into(),
             args: vec![],
@@ -1875,6 +1876,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             name: "T".into(),
             maybe_linear: false,
             copy: false,
+            r#const: false,
             bounds: vec![Bound {
                 r#trait: tr.name.clone(),
                 args: vec![],
@@ -1892,6 +1894,73 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
         };
         assert_eq!(*r#type, dict_ty(st, &tr, me, vec![], expected, vec![]));
     }
+}
+
+/// The dictionary of a trait's bound may name an associated type of a
+/// supertrait, whose own slot comes after it: the scope has every type
+/// before the dictionaries.
+#[test]
+fn a_dictionary_names_a_supertraits_associated_type() {
+    use super::{
+        Bound, TraitDecl, Ty, TyParam,
+        kernel::{Kernel, assoc_name, dict_name, model_name},
+        terms::mk,
+    };
+    let st = &mut super::new_store();
+    let mut program = super::prelude().clone();
+    let decl = |interface, assoc: &str, supers| TraitDecl {
+        name: String::new(),
+        interface,
+        assocs: vec![assoc.into()],
+        assoc_params: vec![],
+        params: vec![],
+        indices: vec![],
+        maybe_linear_assocs: vec![],
+        copy_assocs: vec![],
+        assoc_bounds: vec![],
+        supers,
+        super_dicts: vec![],
+        members: vec![],
+        defaults: vec![],
+    };
+    let interface = mk::var(st, "interface");
+    let at = |name: &str, bindings| Bound {
+        r#trait: name.into(),
+        args: vec![],
+        indices: vec![],
+        bindings,
+    };
+    program.traits.push(TraitDecl {
+        name: "Base".into(),
+        ..decl(interface, "Key", vec![])
+    });
+    let key = |recv: &str| Ty::Assoc {
+        r#trait: "Base".into(),
+        name: "Key".into(),
+        args: vec![Ty::Param { name: recv.into() }],
+        indices: vec![],
+    };
+    program.traits.push(TraitDecl {
+        name: "Sub".into(),
+        ..decl(interface, "key", vec![at("Base", vec![])])
+    });
+    let k = Kernel::new(st, &program).scoped(vec![TyParam {
+        phantom: false,
+        name: "T".into(),
+        r#const: false,
+        maybe_linear: false,
+        copy: false,
+        bounds: vec![at("Sub", vec![("key".into(), key("T"))])],
+    }]);
+    let context = k.scope_context(st);
+    let place = |x: &str| context.iter().position(|(y, _)| y == x).unwrap();
+    let named = model_name(&assoc_name("T", "Base", "Key"));
+    let dict = place(&dict_name("T", "Sub"));
+    let super::LogicalTy::Ty { r#type } = context[dict].1 else {
+        panic!("missing dictionary type")
+    };
+    assert!(r#type.any_var(st, &|x| x == named));
+    assert!(place(&named) < dict);
 }
 
 #[test]

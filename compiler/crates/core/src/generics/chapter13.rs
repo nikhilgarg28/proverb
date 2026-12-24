@@ -1,7 +1,7 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
+use crate::chapter13::{Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
 use crate::chapter13::{Impl, Target, TraitDecl};
 use crate::intern::FxSet;
 use crate::layered::LayeredVec;
@@ -13,16 +13,20 @@ use std::sync::Arc;
 fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
     let nested = |t: &Ty| pattern(t, params, side);
     let all = |ts: &[Ty]| ts.iter().map(nested).collect::<Option<Vec<_>>>();
+    let param = |name: &str| {
+        let at = params.iter().position(|p| p.name == *name);
+        at.map(|i| variable(i, side))
+    };
+    let length = |n: &Len| match n {
+        Len::Lit { n } => Some(Pattern::Constructor(format!("const:{n}"), vec![])),
+        Len::Param { name } => param(name),
+    };
     let (head, children) = match t {
-        Ty::Param { name } => {
-            return params
-                .iter()
-                .position(|p| p.name == *name)
-                .map(|i| variable(i, side));
-        }
+        Ty::Param { name } => return param(name),
+        Ty::Const { arg } => return length(arg),
         Ty::Named { name, args, .. } => (format!("named:{name}"), all(args)?),
         Ty::Tuple { elems, .. } => ("tuple".into(), all(elems)?),
-        Ty::Array { elem, len } => (format!("array:{len:?}"), vec![nested(elem)?]),
+        Ty::Array { elem, len } => ("array".into(), vec![nested(elem)?, length(len)?]),
         Ty::Slice { elem } => ("slice".into(), vec![nested(elem)?]),
         Ty::Ptr { target } => ("ptr".into(), vec![nested(target)?]),
         Ty::FnPtr { modes, params, ret } => {

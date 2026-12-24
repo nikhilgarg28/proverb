@@ -6,13 +6,13 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
-use super::kernel::ty_params_of;
+use super::kernel::{const_params_of, ty_params_of};
 use crate::chapter13::{Program, Ty};
 
 type Chk<T> = Result<T, CoreError>;
 
 /// Each name and type parameter written in a type, each occurrence
-/// counted; logical types count nothing.
+/// counted; logical types and const arguments count nothing.
 fn size(t: &Ty) -> usize {
     match t {
         Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
@@ -22,7 +22,7 @@ fn size(t: &Ty) -> usize {
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
             1 + size(ret) + params.iter().map(size).sum::<usize>()
         }
-        Ty::Logical { .. } => 0,
+        Ty::Logical { .. } | Ty::Const { .. } => 0,
         _ => 1,
     }
 }
@@ -30,6 +30,12 @@ fn size(t: &Ty) -> usize {
 fn params(ts: &[Ty]) -> Vec<String> {
     let mut out = vec![];
     ts.iter().for_each(|t| ty_params_of(t, &mut out));
+    out
+}
+
+fn const_params(ts: &[Ty]) -> Vec<String> {
+    let mut out = vec![];
+    ts.iter().for_each(|t| const_params_of(t, &mut out));
     out
 }
 
@@ -107,7 +113,11 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                 "its type or arguments name an associated type".into(),
             );
         }
-        let in_head = params(&head);
+        let (in_head, const_in_head) = (params(&head), const_params(&head));
+        let among_head = |ts: &[Ty]| {
+            params(ts).iter().all(|a| in_head.contains(a))
+                && const_params(ts).iter().all(|a| const_in_head.contains(a))
+        };
         for q in &i.type_params {
             for b in &q.bounds {
                 let goal: Vec<Ty> = std::iter::once(Ty::Param {
@@ -122,7 +132,7 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                         format!("the bound {shown} names an associated type"),
                     );
                 }
-                if !params(&goal).iter().all(|a| in_head.contains(a)) {
+                if !among_head(&goal) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} names a parameter not in its type or arguments"),
@@ -143,10 +153,7 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                             format!("the binding {n} of {shown} names an associated type"),
                         );
                     }
-                    if !params(std::slice::from_ref(u))
-                        .iter()
-                        .all(|a| in_head.contains(a))
-                    {
+                    if !among_head(std::slice::from_ref(u)) {
                         return bad(
                             Rule::CheckImplFounded,
                             format!(

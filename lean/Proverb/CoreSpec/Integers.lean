@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Kernel
+import Proverb.CoreSpec.BoolLemmas
 import Proverb.CoreSpec.NatLemmas
 import Proverb.CoreSpec.LinLemmas
 
@@ -481,6 +482,24 @@ def refute (d : String) (T : N) (P : N → N → N) : ProofKernel.Definition :=
         [bool, dab, .lam "x" bool (.lam "_" (eqT bool dab (.v "x")) (isTrue (.v "x"))),
          ap (.c (d ++ ".complete")) [.v "a", .v "b", .v "h"], no, .v "f"]
 
+/-- What a value of `Prop.classical` says of its proposition, from the two
+halves of its law (`logic.classical`), in the form every decider has:
+`.sound` and `.complete` are the halves, and `.refute` follows. -/
+def classicalLemmas : List ProofKernel.Definition :=
+  let p : N := .v "p"
+  let value := .app (.c "Prop.classical") p
+  let half (side : String) := ap (.c side)
+    [.pi "_" (isTrue value) p, .pi "_" p (isTrue value), .app (.c "Prop.classical.law") p]
+  let lemma (name : String) (premise result : N) (proof : N) :=
+    defn ("Prop.classical." ++ name) (.pi "p" prop (.pi "_" premise result))
+      (.lam "p" prop (.lam "h" premise proof))
+  [lemma "sound" (isTrue value) p (.app (half "And.left") (.v "h")),
+   lemma "complete" p (isTrue value) (.app (half "And.right") (.v "h")),
+   lemma "refute" (eqT bool value no) (notT p) <| .lam "x" p <|
+     falseNeTrue <| ap (.c "Eq.rec" [0, 1])
+       [bool, value, .lam "b" bool (.lam "_" (eqT bool value (.v "b")) (isTrue (.v "b"))),
+        .app (half "And.right") (.v "x"), no, .v "h"]]
+
 /-- `False` from `h : true = false`. -/
 def trueNeFalse (h : N) : N :=
   ap (.c "Eq.rec" [0, 1])
@@ -893,6 +912,25 @@ def layoutEither : ProofKernel.Definition :=
       ifBytes R max b (nullable a)
         (casesBool R (isPointerOf max b) tagged (ifBytes R max a (marked max no b) tagged))
 
+/-- The exponent `k` of a power of two `n = 2^k` up to `2^28`, the largest
+alignment a program can ask for; 0 of any other number. -/
+def layoutExponent : ProofKernel.Definition :=
+  defn "Layout.exponent" (.pi "n" nat nat) <|
+    .lam "n" nat <| casesNat nat (.nat 28) (.nat 0) "k"
+      (casesBool nat (ap (.c "Nat.beq") [.v "n", npow (succ (.v "k"))]) (.v "less") (succ (.v "k"))) "less"
+
+/-- The layout `l` of a struct declared with the alignment `n`
+(`layout.repr.align`): aligned to `n` where it would be to less, its bytes
+rounded up to a multiple of that. One without bytes is as it was. -/
+def layoutAligned : ProofKernel.Definition :=
+  let (max, l) : N × N := (.v "max", .v "l")
+  let k := ap (.c "Layout.exponent") [.v "n"]
+  defn "Layout.aligned" (.pi "max" nat (.pi "n" nat (.pi "l" (layoutTy max) (layoutTy max)))) <|
+    .lam "max" nat <| .lam "n" nat <| .lam "l" (layoutTy max) <|
+      ifBytes (layoutTy max) max l l <|
+        casesBool (layoutTy max) (ap (.c "Nat.ble") [k, logOf max l])
+          (ap (.c "Layout.make") [max, k, units (ap (.c "Layout.size") [max, l]) k]) l
+
 /-- The layout of a trait value: its payload, of the layout `l`, and the
 member tables of its bounds, whose key is `K` (`Kernel.layoutTerm`).
 Nothing is known of it but that the two determine it. Its value is the
@@ -907,7 +945,7 @@ def layoutPackage : ProofKernel.Definition :=
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutFamily, layoutIsPointer, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
    layoutMake, layoutScalar, layoutMarked, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField,
-   layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutPackage]
+   layoutVariant, layoutWhole, layoutTagged, layoutEither, layoutExponent, layoutAligned, layoutPackage]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
 for a signed type its magnitude (`n` of `ofNat n` and `negSucc n`) at most
@@ -935,7 +973,8 @@ def definitions : List ProofKernel.Definition :=
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
-   Exported.merge NatLemmas.definitions LinLemmas.definitions
+  classicalLemmas ++
+   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions)
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

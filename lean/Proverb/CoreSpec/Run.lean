@@ -95,6 +95,10 @@ structure Heap where
   /-- The blocks of `machine` that are static blocks (`static.mut.block`):
   they live as long as the program, so nothing frees them. -/
   fixed : List Nat := []
+  /-- The places entered as mem blocks and not left (`mem.block`),
+  each with its block of `machine`. Its bytes are a block of their own here,
+  since a place has one cell per scalar and a block one per byte. -/
+  entered : List (Loc × Nat) := []
   /-- Where each static is stored. -/
   statics : List (String × Binding) := []
   fuel : Nat
@@ -119,6 +123,12 @@ structure Frame where
 frame's arguments and its associated types normalized. -/
 def close (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Kernel.Ty :=
   normTy P (T.subst fr.types id id)
+
+/-- A const argument as the number it is at run time. -/
+def constValue (fr : Frame) (n : Len) : M Nat :=
+  match n.subst fr.types with
+  | .lit n => pure n
+  | .param a => stuck s!"no value of the const parameter {a}"
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
@@ -222,6 +232,11 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
   | T@(.named n _ _) => do
     if let some vs := variantsOf P T then
       let ls ← vs.mapM fun v => bytesTuple P v.2
+      -- one pointer or nothing: the pointer, null for nothing
+      if let ([a, b], [x, y]) := (vs, ls) then
+        if !(P.enums.any fun d => d.name == n && d.union) then
+          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
+            return (P.usize / 8, P.usize / 8)
       let size := ls.foldl (fun k l => max k l.1) 0
       let align := ls.foldl (fun k l => max k l.2) 1
       if P.enums.any (fun d => d.name == n && d.union) then
@@ -231,9 +246,24 @@ partial def bytesOf (P : Kernel.Program) : Kernel.Ty → Except Stop (Nat × Nat
       let al := max 4 align
       return (alignUp (start + size) al, al)
     match fieldsOf P T with
-    | some fs => bytesTuple P (fs.map (·.2))
+    | some fs =>
+      let (size, align) ← bytesTuple P (fs.map (·.2))
+      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
+      return (alignUp size align, align)
     | none => throw (.stuck s!"no layout for {n}")
   | _ => throw (.stuck "no byte layout for an unsized, abstract or parameter type")
+
+/-- Whether one of the types is a pointer, alone or in structs that are
+aligned to no more, and the others have no bytes. -/
+partial def isPointer (P : Kernel.Program) (Ts : List Kernel.Ty) : Except Stop Bool := do
+  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
+  match sized with
+  | [.ptr _] => pure true
+  | [.tuple Ts ..] => isPointer P Ts
+  | [T] => match fieldsOf P T with
+    | some fs => return (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
+    | none => pure false
+  | _ => pure false
 
 end
 
@@ -332,7 +362,7 @@ def environment (g : String) (args : List (List Cell)) : M (Option (List Cell)) 
     pure (some [.ptr l.block 0])
   | "free", [[.ptr blk off]] =>
     let h ← get
-    if !(h.machine.any fun (b, al) => b == blk && al != 0) || h.fixed.contains blk || off != 0 then
+    if !(h.machine.any fun (b, al) => b == blk && al != 0) || h.fixed.contains blk || h.entered.any (·.2 == blk) || off != 0 then
       stuck "free of a pointer the allocator did not give"
     if (h.blocks[blk]?.bind id).isNone then stuck "free of a retired block"
     free ⟨blk, off⟩
@@ -464,6 +494,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
+  | .param n => return [.int (← constValue fr (.param n))]
   | .fnAddr g ts _ => pure [.fn g (ts.map (close P fr))]
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
@@ -617,6 +648,19 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     writeCells ⟨bytes, 0⟩ (List.replicate old.size .empty)
     writeCells ⟨flag, 0⟩ [.bool false]
     return .ret []
+  if op matches .enterInline | .leaveInline then
+    let .at l T _ :: _ := args | stuck "a mem block operation without its place"
+    if op == .enterInline then
+      if (← get).entered.any (·.1 == l) then stuck "a mem block entered twice"
+      let (size, align) ← bytesM P T
+      writeCells l (List.replicate (← sizeM P T) .empty)
+      let b := (← alloc (List.replicate size .empty)).block
+      modify fun h => { h with machine := (b, align) :: h.machine, entered := (l, b) :: h.entered }
+      return .ret [.ptr b 0]
+    let some (_, b) := (← get).entered.find? (·.1 == l) | stuck "a mem block left that was not entered"
+    modify fun h => { h with entered := h.entered.filter (·.1 != l) }
+    free ⟨b, 0⟩
+    return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
@@ -755,7 +799,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
-    pure ((List.replicate n cs).flatten)
+    pure ((List.replicate (← constValue fr n) cs).flatten)
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]

@@ -124,7 +124,7 @@ impl Side<'_> {
             }
             Kind::Tuple(l) => ("tuple".into(), store.global_list(l).to_vec()),
             Kind::Std(s, l) => (format!("{s:?}"), store.global_list(l).to_vec()),
-            Kind::Array(e, n) => (format!("array:{n:?}"), vec![e]),
+            Kind::Array(e, n) => ("array".into(), vec![e, n]),
             Kind::Slice(e) => ("slice".into(), vec![e]),
             Kind::Lent(e, mutable) => (format!("lent:{mutable}"), vec![e]),
             Kind::FnPtr(l, r, ext) => {

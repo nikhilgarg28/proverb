@@ -266,6 +266,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         }
         Kind::Array(e, n) => {
             let e = walk(sigs, store, own, e, depth + 1);
+            let n = walk(sigs, store, own, n, depth + 1);
             store.mk(Kind::Array(e, n))
         }
         Kind::Slice(e) => {
@@ -332,7 +333,7 @@ fn declared_model(
         if store.kind(store.at(head, i)) != Kind::Param(i as u32)
             || formal.kind != actual.kind
             || formal.opaque_index != actual.opaque_index
-            || (formal.opaque_index.is_none() && formal.kind != crate::items::GenericKind::Type)
+            || (formal.opaque_index.is_none() && formal.kind == crate::items::GenericKind::Logical)
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)

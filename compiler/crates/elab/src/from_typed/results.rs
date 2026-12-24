@@ -130,11 +130,11 @@ impl Types<'_> {
         let mut out = vec![];
         let mut impls = impls.into_iter();
         for ((a, bounds), &u) in names.iter().zip(bounds).zip(types) {
-            out.extend(
-                super::logic::type_vars(a)
-                    .into_iter()
-                    .zip(self.type_arg_terms(node, u)?),
-            );
+            let terms = self.arg_terms(node, u)?;
+            match self.d.ty(u) {
+                t::Ty::Const(_) => out.extend(super::logic::const_vars(a).into_iter().zip(terms)),
+                _ => out.extend(super::logic::type_vars(a).into_iter().zip(terms)),
+            }
             for (pos, tr) in bounds.iter().enumerate() {
                 let index = bounds[..pos].iter().filter(|i| *i == tr).count();
                 let Some(imp) = impls.next() else {

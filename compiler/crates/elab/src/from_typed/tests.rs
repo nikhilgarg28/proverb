@@ -244,6 +244,7 @@ impl B {
             langs: vec![],
             opened_bodies: vec![],
             type_impls: vec![],
+            strategies: vec![],
             path: me,
             paths: b.paths,
             file: 0,
@@ -665,6 +666,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: point,
         paths: b.paths.clone(),
         file: 0,
@@ -687,6 +689,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -697,6 +700,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: shape,
         paths: b.paths,
         file: 0,
@@ -1162,6 +1166,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1184,6 +1189,7 @@ fn generic_opt() -> t::TypedDecl {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: opt,
         paths: b.paths.clone(),
         file: 0,
@@ -1194,6 +1200,7 @@ fn generic_opt() -> t::TypedDecl {
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                r#const: false,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
@@ -1245,6 +1252,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1276,6 +1284,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     let slot = b.path("app::Slot");
     let param = t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1287,6 +1296,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: slot,
         paths: b.paths.clone(),
         file: 0,
@@ -1320,6 +1330,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -1360,6 +1371,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1377,6 +1389,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1488,6 +1501,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let two = b.path("app::Two");
     let param = t::TyParam {
         name: "T".into(),
+        r#const: false,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1499,6 +1513,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: two,
         paths: b.paths.clone(),
         file: 0,
@@ -1527,6 +1542,7 @@ fn moving_a_struct_field_out_drops_the_others() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -1570,6 +1586,7 @@ fn generic_choice() -> t::TypedDecl {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -1580,6 +1597,7 @@ fn generic_choice() -> t::TypedDecl {
         kind: t::DeclKind::Enum(t::EnumDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                r#const: false,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
@@ -1845,6 +1863,7 @@ fn a_trait_and_its_implementation_reach_core() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1875,6 +1894,7 @@ fn a_trait_and_its_implementation_reach_core() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1886,6 +1906,7 @@ fn a_trait_and_its_implementation_reach_core() {
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
+                r#const: false,
                 bounds: vec![t::TraitRef {
                     indices: vec![],
                     r#trait: size_trait,
@@ -1929,6 +1950,7 @@ fn a_trait_and_its_implementation_reach_core() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -1943,6 +1965,7 @@ fn a_trait_and_its_implementation_reach_core() {
             wheres: vec![],
             where_impls: vec![],
             super_impls: vec![],
+            super_types: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: size_trait,
@@ -2411,6 +2434,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2443,6 +2467,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path: me,
         paths: b.paths,
         file: 0,
@@ -2457,6 +2482,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
             wheres: vec![],
             where_impls: vec![],
             super_impls: vec![],
+            super_types: vec![],
             r#trait: Some(t::TraitRef {
                 indices: vec![],
                 r#trait: eqish,
@@ -3062,6 +3088,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
             t::DeclKind::Enum(t::EnumDecl {
                 type_params: vec![t::TyParam {
                     name: "A".into(),
+                    r#const: false,
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
@@ -3112,6 +3139,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 drop: None,
                 phantom: false,
                 sealed: None,
+                align: None,
             }),
         )
     };
@@ -3120,6 +3148,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path,
         paths: b.paths,
         file: 0,
@@ -3389,6 +3418,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3478,6 +3508,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3511,6 +3542,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             drop: None,
             phantom: false,
             sealed: None,
+            align: None,
         }),
     };
     let mut b = B::default();
@@ -3565,6 +3597,7 @@ fn nats_decl() -> t::TypedDecl {
         langs: vec![],
         opened_bodies: vec![],
         type_impls: vec![],
+        strategies: vec![],
         path,
         paths: b.paths,
         file: 0,
@@ -3941,6 +3974,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         .push(("Stake".into(), c::Ty::Param { name: "S".into() }));
     let param = |name: &str, bound| c::TyParam {
         name: name.into(),
+        r#const: false,
         bounds: vec![bound],
         copy: false,
         phantom: false,
@@ -3961,6 +3995,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
+        align: None,
     };
     // Merely spelling a type Holding cannot opt in.
     assert!(env.semantic_record(&source).is_none());

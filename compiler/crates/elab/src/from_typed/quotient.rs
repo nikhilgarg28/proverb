@@ -2,13 +2,20 @@
 //! written (owner decision of 2026-12-10: `%` acts as a call whose `gives`
 //! carry the facts; no rule yet).
 
-use super::term::{each, has_loose, tm};
+use super::term::{any, each, has_loose, tm};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 
 type Tm = c::Tm;
+
+/// Whether `t` names a quotient at all.
+pub(super) fn divides(st: &Store, t: Tm) -> bool {
+    any(st, t, &mut |t| {
+        matches!(mk::as_const(st, t), Some("Nat.mod" | "Nat.div"))
+    })
+}
 
 /// The quotients `a / m` and `a % m` written in `t` that mention no
 /// variable bound inside `t`, as `(a, m)`, each pair once, in the order

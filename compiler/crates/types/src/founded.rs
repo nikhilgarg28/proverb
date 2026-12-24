@@ -50,7 +50,7 @@ impl Measure {
 }
 
 /// The size of a type: the names and type parameters written in it, each
-/// occurrence counted; logical arguments count nothing.
+/// occurrence counted; logical and const arguments count nothing.
 fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
     let mut m = Measure::default();
     let list = |m: &mut Measure, l| {
@@ -69,7 +69,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
                 m.occurs[i as usize] = 1;
             }
         }
-        Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
+        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => {}
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
@@ -1113,13 +1113,14 @@ pub(crate) fn instance_evidence(
 /// What meets each supertrait with logical members of the trait an
 /// implementation implements, at its receiver and arguments, under its
 /// bounds: an interface may take those dictionaries (`core.check.trait`),
-/// so the implementation's witness takes them too. Each is the supertrait
-/// and its evidence, `None` where it is not met.
+/// so the implementation's witness takes them too. For a trait with an
+/// interface, also what meets each supertrait with associated types, which
+/// a logical member may name.
 pub(crate) fn super_evidence(
     sigs: &Sigs,
     store: &mut crate::ty::Types<'_>,
     id: crate::items::ImplId,
-) -> Vec<(ItemId, Option<crate::check::CallImpl>)> {
+) -> Vec<SuperEvidence> {
     let imp = &sigs.impls[id.0 as usize];
     let Some(app) = imp.application() else {
         return Vec::new();
@@ -1178,11 +1179,43 @@ pub(crate) fn super_evidence(
             });
         }
     }
-    goals.retain(|g| logical(sigs, store, &g.interface, 0));
-    goals
-        .into_iter()
-        .map(|g| (g.interface, solver.evidence(store, &g, 0)))
-        .collect()
+    let own = logical(sigs, store, &app.interface, 0);
+    let typed = |i: &ItemId| (sigs.traits.get(i)).is_some_and(|t| !t.associated.is_empty());
+    goals.retain(|g| logical(sigs, store, &g.interface, 0) || (own && typed(&g.interface)));
+    let mut out = vec![];
+    for g in goals {
+        let evidence = solver.evidence(store, &g, 0);
+        let mut types = vec![];
+        if own && typed(&g.interface) {
+            let of: Vec<Ty> = std::iter::once(g.receiver).chain(g.arguments).collect();
+            let (of, none) = (store.mk_list(&of), store.mk_list(&[]));
+            for a in &sigs.traits[&g.interface].associated {
+                // one with logical parameters is a family, not a type
+                if a.indexed {
+                    continue;
+                }
+                let t = store.mk(Kind::Associated(g.interface, a.token, of, none));
+                let t = crate::projection::direct(sigs, store, Some(id), t);
+                types.push((a.name.clone(), t));
+            }
+        }
+        out.push(SuperEvidence {
+            interface: g.interface,
+            evidence,
+            types,
+        });
+    }
+    out
+}
+
+/// What meets a supertrait of an implementation's trait at its receiver.
+pub(crate) struct SuperEvidence {
+    pub interface: ItemId,
+    /// `None` where it is not met.
+    pub evidence: Option<crate::check::CallImpl>,
+    /// The supertrait's associated types there, by name: none where the
+    /// implementation's trait has no interface.
+    pub types: Vec<(String, Ty)>,
 }
 
 /// Whether `actual` is `pattern` with its parameters replaced, the
@@ -1214,7 +1247,9 @@ pub(crate) fn matches(
             lists(p, a, subst) && lists(po, ao, subst)
         }
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
-        (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),
+        (Kind::Array(p, n), Kind::Array(a, m)) => {
+            matches(store, p, a, subst) && matches(store, n, m, subst)
+        }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
         (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {

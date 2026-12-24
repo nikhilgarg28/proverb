@@ -139,16 +139,14 @@ def alloc (n : Nat) : M Loc := do
   set { h with blocks := h.blocks.push (some (empty n)) }
   pure ⟨h.blocks.size, 0⟩
 
-/-- The bytes of the slot stack and the largest alignment a slot may ask
-for: `proverb_erase::SLOT_STACK_BYTES` and `SLOT_ALIGN`. -/
+/-- The bytes of the slot stack: `proverb_erase::SLOT_STACK_BYTES`. -/
 def slotStackBytes : Nat := 8 * 2 ^ 20
-def slotAlign : Nat := 16
 
 /-- A slot of `size` bytes at a multiple of `align` above the top. -/
 def slot (size align : Nat) : M Loc := do
   let h ← get
   let at_ := (h.slotTop + align - 1) / align * align
-  if align == 0 || align > slotAlign || at_ + size > slotStackBytes then throw .abort
+  if align == 0 || at_ + size > slotStackBytes then throw .abort
   let b ← match h.slotBlock with
     | some b => pure b
     | none => do
