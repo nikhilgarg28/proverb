@@ -33,7 +33,7 @@ mod direct;
 mod share;
 
 use super::binding;
-use super::term::{self, Tm, bind_var, bool_const, is_const, konst, tm};
+use super::term::{self, Along, Tm, bind_var, bool_const, is_const, konst, tm};
 use derivation::{Derivation, Step};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -1345,8 +1345,8 @@ impl<'a, 'k> Scope<'a, 'k> {
         Some(self.normal(st, value))
     }
 
-    /// A `Nat` atom's own facts: an integer snapshot's bound,
-    /// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
+    /// A `Nat` atom's own facts: an integer snapshot's bound, what the
+    /// natural of an `Int` is ([`to_nat_facts`]), and the model of a defined
     /// variable (`core.ctx`) equal to that of its value, one definition at a
     /// time (`Eq.refl`: the kernel unfolds the definition).
     fn nat_facts(&mut self, st: &mut Store, a: Tm, taken: &mut Vec<Fact>) {
@@ -1376,17 +1376,43 @@ impl<'a, 'k> Scope<'a, 'k> {
             same(st, value, taken);
         }
         sequence_length_facts(st, a, taken);
-        if to_nat
-            && let [d, h0] = args[..]
-            && let Some(("Int.subNatNat", ab)) = spine(st, d)
-            && let [m, s] = ab[..]
-            && let Some(h) = super::search::order_le(self.k, st, self.l, s, m)
-        {
-            let sum = add(st, a, s);
-            let eq = tm!(st, ["Int.toNat_subNatNat_add" m s h0 h]);
-            eq_facts(st, sum, m, eq, taken);
+        if to_nat && let [x, h] = args[..] {
+            to_nat_facts(st, a, x, h, taken);
         }
     }
+}
+
+/// What `a`, the natural `to_nat(x)` that `h : 0 <= x` makes of an `Int`, is
+/// by its own proof, with nothing looked up in the scope. The part of `x`
+/// below `0` is `0`, by the cases of `x`, and `a` is the other part, by
+/// computing. For a difference `m - s` of naturals the two are stated as one
+/// equation, `a + s = m`.
+fn to_nat_facts(st: &mut Store, a: Tm, x: Tm, h: Tm, out: &mut Vec<Fact>) {
+    let (pos, neg) = int_parts(st, x);
+    let (nat, zero) = (konst(st, "Nat"), num(st, 0));
+    let whole = tm!(st, ["Int.le" ["Int.ofNat" zero] {0}]);
+    let none = tm!(st, ["Eq" @[1] nat ["Lin.ineg" {1}] zero]);
+    let no_neg = tm!(st, ["Eq" @[1] nat ["Lin.ineg" ["Int.negSucc" {1}]] zero]);
+    let no_neg = tm!(st, ["Int.rec" @[0]
+        [fun ["Int"] [pi whole none]]
+        [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.ofNat" {0}]] ["Eq.refl" @[1] nat zero]]]
+        [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.negSucc" {0}]]
+            ["False.elim" @[0] no_neg {0}]]]
+        x h]);
+    if let Some(("Int.subNatNat", parts)) = spine(st, x)
+        && let [m, s] = parts[..]
+    {
+        // `pos + s = m + neg`, and `neg` is `0`
+        let sum = add(st, a, s);
+        let body = tm!(st, ["Eq" @[1] nat sum ["Nat.add" m {1}]]);
+        let split = tm!(st, ["Lin.subNatNat_pn" m s]);
+        let eq = Along::new(nat, neg, zero, no_neg).forward(st, body, split);
+        eq_facts(st, sum, m, eq, out);
+        return;
+    }
+    let refl = refl_nat(st, a);
+    eq_facts(st, a, pos, refl, out);
+    eq_facts(st, neg, zero, no_neg, out);
 }
 
 /// `PSigma.snd` at the universes and the arguments of `fst`, a
