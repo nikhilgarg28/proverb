@@ -53,8 +53,13 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_value(json.clone()))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(to_json(&mut st, &fixture), json, "{}", path.display());
-        let kind = if fixture.accept { "accept" } else { "reject" };
-        assert!(path.to_string_lossy().ends_with(&format!(".{kind}.json")));
+        // `check` is for the accepted programs that erasure cannot lower yet
+        let kinds: &[&str] = match fixture.accept {
+            true => &[".accept.json", ".check.json"],
+            false => &[".reject.json"],
+        };
+        let name = path.to_string_lossy();
+        assert!(kinds.iter().any(|kind| name.ends_with(kind)), "{name}");
         assert_eq!(
             fixture.accept,
             fixture.error.is_none(),

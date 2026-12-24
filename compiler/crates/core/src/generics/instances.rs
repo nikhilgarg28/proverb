@@ -457,12 +457,10 @@ impl<'p> Follow<'p> {
         self.start_with_asked();
         if !changed.is_empty() {
             for i in 0..self.kept.instances.len() {
-                if changed.contains(&self.kept.instances[i].function) {
-                    if let Err(refused) = self.follow(i as u32) {
-                        // reported by a check from the start
-                        drop(refused);
-                        return false;
-                    }
+                let follow = changed.contains(&self.kept.instances[i].function);
+                // a refusal is reported by a check from the start
+                if follow && self.follow(i as u32).is_err() {
+                    return false;
                 }
             }
         }
