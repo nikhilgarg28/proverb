@@ -536,7 +536,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
             "",
         ),
         ("false-alternatives", "2 <= 3", "4 <= 3"),
-        ("local-proof", "by (compute)", "by compute"),
+        ("local-proof", "by given", "by compute"),
         ("false-sum", "2 + 5 === 7", "2 + 5 === 8"),
     ] {
         let wrong = source.replace(before, after);
@@ -548,7 +548,7 @@ fn computation_uses_scoped_rewrites_and_checks_disjunctions() {
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{name}: {error}");
         assert!(
-            error.contains("P0312") && error.contains("by compute"),
+            error.contains("error[P0312]: cannot prove ") && error.contains(" by compute\n"),
             "{name}: {error}"
         );
     }

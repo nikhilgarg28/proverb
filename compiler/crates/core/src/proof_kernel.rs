@@ -32,16 +32,19 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
 /// The rejection of a definition whose value is not of its type.
 pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The same, where the claimed type is a proposition: the value is a proof
+/// of another one.
+pub const WRONG_RESULT: &str = "the value proves another proposition than the claimed one";
 /// The rejection of a defined variable of a context whose value is not of
 /// its type.
 pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
 /// A value whose inferred type is not its claimed one, whose sort is
-/// `sort`: for a proof, one of another proposition ([`WRONG_PROOF`]),
-/// which the diagnostic tells apart.
+/// `sort`: for a proof, one of another proposition, which the diagnostic
+/// tells apart.
 fn mismatch(sort: u32) -> String {
     if sort == 0 {
-        WRONG_PROOF.into()
+        WRONG_RESULT.into()
     } else {
         WRONG_VALUE.into()
     }
@@ -106,6 +109,8 @@ pub(crate) struct AdmissionReuse {
     pub count: usize,
     pub exact: bool,
     pub same_interface: bool,
+    /// With the same interface, the opaque definitions with another value.
+    pub edited: Vec<String>,
 }
 
 impl Definition {
@@ -2152,6 +2157,16 @@ impl CheckedLogicEnv {
             telescope: Context::default(),
         })
     }
+    /// The body of the admitted definition `name`, for elaboration to read:
+    /// it decides nothing. `read` is told each definition it is read from.
+    pub fn body_of(&mut self, name: &str, read: &mut dyn FnMut(&str)) -> Option<Term> {
+        unfold::body(name, &mut |name| {
+            read(name);
+            self.kernel.read_in(name).ok()?;
+            let value = self.kernel.definitions.get(name)?.value;
+            Some(self.kernel.output(value))
+        })
+    }
     /// Reserve the admitted inductive types `names` to the prelude: their
     /// constructors and recursor may not be named in what is checked or
     /// admitted from now on (`core.check.bound`).
@@ -2239,11 +2254,13 @@ impl CheckedLogicEnv {
                     count: prefix,
                     exact,
                     same_interface: exact,
+                    edited: vec![],
                 },
             ));
         }
         let mut reused = prefix;
         let mut same = true;
+        let mut edited = vec![];
         next.with_store(st, |env| {
             for d in suffix {
                 if same {
@@ -2256,6 +2273,9 @@ impl CheckedLogicEnv {
                         continue;
                     }
                     same = prior.is_some_and(|old| old.same_interface(d));
+                    if same {
+                        edited.push(d.name.clone());
+                    }
                 }
                 let mut binding = None;
                 env.admit_located(d.clone(), &mut binding)
@@ -2277,6 +2297,7 @@ impl CheckedLogicEnv {
                 count: reused,
                 exact: false,
                 same_interface,
+                edited,
             },
         ))
     }
