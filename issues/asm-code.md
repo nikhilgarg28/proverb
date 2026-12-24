@@ -17,7 +17,9 @@ How does a program say exactly which instructions run, and still prove what it d
 - an instruction is an `asm fn`, and asm code calls nothing but `asm fn`s;
 - `asm` is a keyword and needs no permission;
 - each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods that
-  read it as a signed number, a pointer and so on;
+  set it and that read it as a signed number, a pointer and so on;
+- in asm code a register is a place with its bare name, `rax`;
+- `cfg` says which architecture code is for, and `asm` has no form of its own for it;
 - the registers and flags that an instruction fixes are not written at a call;
 - a register that has not been written cannot be read;
 - where an instruction uses only a part of a number, the code says so, unless a proof shows that
@@ -56,16 +58,17 @@ aligned, never at address 0 (today an empty slice is), and not within 4096 bytes
 memory, so that a loop may step past the end of a buffer. A form for alignment alone was looked at,
 and needs the same rules.
 
-### A12. Do registers stand alone, and does `asm` name its architecture?
+### A12. Does `if cfg!(..)` leave out the branch that is not selected?
 
-- **(a) Both.** `asm x86_64 { rax = Set(x); .. } else asm aarch64 { .. } else { .. }`
-- (b) Registers alone, and the architecture by `#[cfg(target_arch = "..")]` around each block.
-- (c) Neither: `cpu.rax = Set(x);`, and `#[cfg]`.
+- **(a) Yes, in all code.** `if cfg!(target_arch = "x86_64") { asm { rax.set(x); .. } } else { .. }`
+- (b) No. `#[cfg(..)]` stands on each block, and the block for all other architectures lists those
+  that it is not for.
+- (c) No, and a new form selects one of several blocks, like Rust's `cfg_select!`.
 
-Recommended: (a). `cpu.` adds no safety. It kept the names of registers apart from those of
-variables, which matters on aarch64, where registers are called `x0` and `v1`. An error that asks to
-rename the variable does that too. The chain puts all versions under one contract, and a build for a
-CPU without a version names the block that lacks it.
+Recommended: (a). Today both branches of an `if cfg!(..)` are checked, as in Rust, so an ARM build
+would refuse `rax`. (a) adds no form. Its price is that a build no longer checks the other branch:
+the body of `if cfg!(debug_assertions)` is not checked in a release build. It changes `cfg.helpers`
+of RFC 0006. It works only where `cfg!(..)` stands in the `if` itself, alone or before `&&`.
 
 ### A11. How is a memory address written?
 
@@ -83,7 +86,7 @@ code.
 - **(a) Yes.** `adc(..)` works, as `rax` does.
 - (b) No. Each file lists them: `use std::arch::x86_64::{adc, add, mov, ..};`
 
-Recommended: (a). The twelve routines that a reviewer wrote use 10 to 30 of them each. It is an
+Recommended: (a). A shipped routine uses 10 to 30 of them. It is an
 exception to "no glob imports", whose reason was compile time, and this is one fixed table. The
 price is that a reader has to know that `add` in asm code is the instruction, unless the program has
 an `asm fn` or a logic fn of that name.
@@ -154,3 +157,13 @@ The ninth, by two more, looked at the rules in that form. One wrote nine routine
 attacked them, and proved `False` from a place in memory that counted as aligned. That, eight more
 gaps that he and the routines showed, among them pointers that may be absent and memory without a
 value, and what a part may use from the start of its block, are fixed.
+
+The owner agreed to registers by their bare names, asked for `rax.set(x)` in place of `rax =
+Set(x)`, and preferred `cfg` to a chain of `asm` blocks that name their architectures. A12 is now
+what that needs.
+
+The tenth, by two more, attacked the rules and went through every example. It found that a kept
+binding had no meaning at a part, that an argument of a jump through a table was checked too early,
+that an erased function could loop through parts, and that a write at an unknown index left old
+facts about partly written stack data. Three accepted examples lacked a fact or a line, and four
+refused ones had a second error. All are fixed.

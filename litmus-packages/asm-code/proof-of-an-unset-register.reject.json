@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f() {\n    asm x86_64 { prove!(matches!(rcx, Set(_))); }\n}\n"
+    "app/src/lib.prvb": "fn f() {\n    asm { prove!(matches!(rcx, Set(_))); }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
