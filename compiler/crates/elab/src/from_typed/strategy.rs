@@ -17,6 +17,7 @@
 //! the one that is due, or a part of one that a step takes apart.
 
 mod broad;
+mod fields;
 mod opening;
 mod run;
 mod show;
@@ -408,7 +409,7 @@ impl Host<'_, '_> {
                 self.weight += self.logic.size(p);
             }
         }
-        let want = self.logic.settle(want);
+        let want = self.logic.read(&l, want);
         self.goal(Goal {
             l,
             added: vec![],
@@ -593,7 +594,8 @@ impl Host<'_, '_> {
         let mut named = vec![];
         for f in facts {
             let x = self.fresh();
-            l.push((x.clone(), prop(f.says)));
+            let says = self.logic.named(&l, f.says);
+            l.push((x.clone(), prop(says)));
             added.push(Fact {
                 says: f.says,
                 proof: mk::var(self.logic.st, &x),
@@ -615,13 +617,13 @@ impl Host<'_, '_> {
         let (mut l, mut added) = (goal.l.clone(), goal.added.clone());
         if let Some((x, ty)) = x {
             let mut wider = (*l).clone();
-            wider.push((x.clone(), prop(ty)));
             if self.logic.is_prop(&l, ty) {
                 added.push(Fact {
                     says: self.logic.settle(ty),
                     proof: mk::var(self.logic.st, &x),
                 });
             }
+            wider.push((x, prop(self.logic.named(&l, ty))));
             l = Rc::new(wider);
         }
         self.goal(Goal {
@@ -683,7 +685,7 @@ impl Host<'_, '_> {
                 && self.logic.is_prop(&l, p)
             {
                 known.push(Fact {
-                    says: self.logic.settle(p),
+                    says: self.logic.read(&l, p),
                     proof: mk::var(self.logic.st, x),
                 });
             }
@@ -712,6 +714,7 @@ impl Host<'_, '_> {
 
     /// A proof of `want` as `_` finds it where `goal` stands.
     fn check(&mut self, l: &Context, want: Tm) -> Option<Tm> {
+        let want = self.logic.named(l, want);
         let (k, st) = (self.logic.k, &mut *self.logic.st);
         self.search.check(k, st, l, &prop(want))
     }
