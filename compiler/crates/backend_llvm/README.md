@@ -53,6 +53,10 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   `&`. Core rejects a call where another argument overlaps a place borrowed by
   `&mut` (`core.check.call`), so this needs no analysis here. A parameter of a
   foreign function carries no such promise.
+- A parameter borrowed by `&mut` is also `writable`, except a slice. A value
+  comes back to the place in any case (`values.modes.meaning`), so LLVM may
+  write there where the body doesn't. A loop that counts through a borrow only
+  for some elements then keeps the count in a register and uses SIMD.
 - Every element of a borrowed slice parameter is `dereferenceable`, so that a
   search may load several elements before it knows that it needs them all.
   Only a function that runs a loop, or calls one that does, says so. Inlined
