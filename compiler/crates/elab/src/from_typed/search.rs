@@ -1052,6 +1052,16 @@ fn split_fact(k: &c::kernel::Kernel<'_>, st: &mut Store, p: Tm, t: Tm, out: &mut
         split_fact(k, st, left, a, out);
         split_fact(k, st, right, b, out);
     }
+    // `true === b` is also `b === true`, which is how each step reads a `bool`.
+    if let Some([ty, value, b]) = eq_parts(st, t)
+        && is_const(st, ty, "Bool")
+        && bool_value(st, value).is_some()
+        && bool_value(st, b).is_none()
+    {
+        let e = Along::new(ty, value, b, p).back(st);
+        let turned = tm!(st, ["Eq" @[1] ty b value]);
+        split_fact(k, st, e.h, turned, out);
+    }
     // `b` known `true` (or `false`) is also the equation `b === true`,
     // which it is in the kernel: so the halves of a `<==>` about `b`
     // apply to it.
@@ -5797,15 +5807,14 @@ fn known_constructors(
     out
 }
 
-/// Whether `t` is a variable, or the model of a run-time place.
+/// Whether `t` is a variable, or the model of a run-time place, which at a
+/// `bool` or a `char` is the place's snapshot itself.
 fn named_value(st: &Store, t: Tm) -> bool {
-    fn place(st: &Store, mut t: Tm) -> bool {
-        while let View::Field { t: of, .. } = st.tm_view(t) {
-            t = of;
-        }
-        mk::as_var(st, t).is_some()
+    let mut place = modeled(st, t).unwrap_or(t);
+    while let View::Field { t: of, .. } = st.tm_view(place) {
+        place = of;
     }
-    mk::as_var(st, t).is_some() || modeled(st, t).is_some_and(|t| place(st, t))
+    mk::as_var(st, place).is_some()
 }
 
 /// The fact `g : f`, a match on a value that equations of `known` fix,
