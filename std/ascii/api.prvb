@@ -1,0 +1,182 @@
+use std::logical::List;
+use std::iter::{Generate, FromFn, Iter, from_fn};
+
+// A byte below 128, with the proof that it is one.
+#[derive(Copy)]
+pub struct Char {
+    byte: u8,
+    ascii: @(byte < 128),
+}
+
+impl Char {
+    // `None` for a byte of 128 or more.
+    pub fn from_u8(byte: u8) -> Option<Self>;
+
+    pub fn from_ascii(byte: u8) -> (c: Self) needs(@(byte < 128)) gives(@(c.byte === byte));
+
+    pub fn to_u8(self) -> (r: u8) gives(@(r === self.byte), @(r < 128));
+}
+
+// The byte with an ASCII capital letter made small.
+pub logic fn lowercase(b: Nat) -> Nat {
+    if decide!(65 <= b) {
+        if decide!(b <= 90) {
+            b + 32
+        } else {
+            b
+        }
+    } else {
+        b
+    }
+}
+
+// The byte with an ASCII small letter made capital.
+pub logic fn uppercase(b: Nat) -> Nat {
+    if decide!(97 <= b) {
+        if decide!(b <= 122) {
+            b % 97 + 65
+        } else {
+            b
+        }
+    } else {
+        b
+    }
+}
+
+// Space, tab, line feed, form feed or carriage return. As in Rust, a
+// vertical tab is none.
+pub logic fn whitespace(b: Nat) -> bool {
+    if decide!(b <= 13) {
+        if decide!(9 <= b) {
+            !decide!(b === 11)
+        } else {
+            false
+        }
+    } else {
+        decide!(b === 32)
+    }
+}
+
+// `text` without the whitespace at its start.
+pub logic fn trimmed_start(text: List<Nat>) -> List<Nat> {
+    match text {
+        List::Nil => List::Nil,
+        List::Cons(b, rest) => either(whitespace(b), trimmed_start(rest), List::Cons(b, rest)),
+    }
+}
+
+// `text` without the whitespace at its end.
+pub logic fn trimmed_end(text: List<Nat>) -> List<Nat> {
+    match text {
+        List::Nil => List::Nil,
+        List::Cons(b, rest) => put_before(b, trimmed_end(rest)),
+    }
+}
+
+// `b` and then `end`, a text already trimmed at its end. Whitespace is
+// dropped when nothing follows it.
+pub logic fn put_before(b: Nat, end: List<Nat>) -> List<Nat> {
+    match end {
+        List::Nil => either(whitespace(b), List::Nil, List::Cons(b, List::Nil)),
+        List::Cons(c, more) => List::Cons(b, List::Cons(c, more)),
+    }
+}
+
+pub logic fn either(first: bool, a: List<Nat>, b: List<Nat>) -> List<Nat> {
+    if first {
+        a
+    } else {
+        b
+    }
+}
+
+// What the methods of `u8` in `std::prim` prove about these.
+pub(crate) logic fn lowers(b: Nat, r: Nat, lo: @(65 <= b), hi: @(b <= 90), e: @(r === b + 32)) -> @(
+    r === lowercase(b)
+);
+
+pub(crate) logic fn stays_lower(b: Nat, out: @(b < 65 || 90 < b)) -> @(b === lowercase(b));
+
+pub(crate) logic fn raises(
+    b: Nat,
+    r: Nat,
+    lo: @(97 <= b),
+    hi: @(b <= 122),
+    e: @(r + 32 === b),
+) -> @(r === uppercase(b));
+
+pub(crate) logic fn stays_upper(b: Nat, out: @(b < 97 || 122 < b)) -> @(b === uppercase(b));
+
+pub(crate) logic fn is_white(
+    b: Nat,
+    h: @((9 <= b && b <= 10) || (12 <= b && b <= 13) || b === 32),
+) -> @(whitespace(b) === true);
+
+pub(crate) logic fn not_white(b: Nat, h: @(b < 9 || b === 11 || (13 < b && !(b === 32)))) -> @(
+    whitespace(b) === false
+);
+
+impl [u8] {
+    pub fn is_ascii(&self) -> (r: bool)
+        gives(@(r <==> (forall |j: Nat| j < self.len() ==> self[j] < 128)));
+
+    pub fn eq_ignore_ascii_case(&self, other: &[u8]) -> (r: bool)
+        gives(
+            @(r ==> self.len() === other.len()),
+            @(
+                self.len() === other.len()
+                    ==> (
+                        r
+                            <==> (
+                                forall |j: Nat|
+                                    j < self.len()
+                                        ==> j < other.len()
+                                            ==> lowercase(self[j]) === lowercase(other[j])
+                            )
+                    )
+            ),
+        );
+
+    pub fn make_ascii_lowercase(&mut self)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> j < final!(self).len() ==> final!(self)[j] === lowercase(self[j])
+            ),
+        );
+
+    pub fn make_ascii_uppercase(&mut self)
+        gives(
+            @(final!(self).len() === self.len()),
+            @(
+                forall |j: Nat|
+                    j < self.len()
+                        ==> j < final!(self).len() ==> final!(self)[j] === uppercase(self[j])
+            ),
+        );
+
+    pub fn trim_ascii(&self) -> (v: &[u8]) gives(@(trimmed_end(trimmed_start(self)) === v));
+
+    pub fn trim_ascii_start(&self) -> (v: &[u8]) gives(@(trimmed_start(self) === v));
+
+    pub fn trim_ascii_end(&self) -> (v: &[u8]) gives(@(trimmed_end(self) === v));
+}
+
+// The bytes of a short escape such as `\n`, of a printable byte as it is,
+// or of a hexadecimal escape such as `\x7f`.
+pub struct EscapeDefault {
+    byte: u8,
+    index: u8,
+}
+
+pub fn escape_default(byte: u8) -> Iter<FromFn<u8, EscapeDefault>, u8>;
+
+impl Generate for EscapeDefault {
+    type Output = u8;
+
+    type Needs = ();
+
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs);
+}

@@ -48,6 +48,7 @@ fn-accessor/mutable-payload-accessor-exclusive-variant-6.reject.prvb:15 P0307: r
 fn-accessor/mutable-payload-accessor-exclusive-variant-7.reject.prvb:9 P0312: reported
 fn-accessor/mutable-payload-accessor-exclusive-variant-8.reject.prvb:17 P0312: reported
 fn-accessor/mutable-payload-accessor-exclusive.reject.prvb:17 P0312: reported
+fn-accessor/release-proof.reject.prvb:10 P0312: reported
 fn-accessor/shared-accessor-temporaries-variant-2.reject.prvb:11 P0307: reported
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb:13 P0210: reported
 fn-accessor/shared-alias-and-exclusive-place.reject.prvb:8 P0307: reported
@@ -220,6 +221,7 @@ gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
 gen-member/qualified-unknown-trait-step.reject.prvb:6 P0100: reported
 gen-param/field-of-parameter.reject.prvb:8 P0203: reported
+gen-recursion/array-argument-grows.reject.prvb:9 P0237: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: reported
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: reported
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: reported
@@ -305,6 +307,13 @@ life-lend/shared-scope-key-variant-2.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-3.reject.prvb:4 P0234: reported
 life-lend/shared-scope-key-variant-4.reject.prvb:4 P0307: reported
 life-lend/shared-scope-key.reject.prvb:4 P0234: reported
+life-project/exclusive-static.reject.prvb:55 P0228: reported
+life-project/part-not-shown.reject.prvb:54 P0312: reported
+life-project/part-outlives-lifetime.reject.prvb:61 P0234: reported
+life-project/reference-by-hand.reject.prvb:8 P0204: reported
+life-project/shared-local.reject.prvb:48 P0315: reported
+life-project/shared-other-lifetime.reject.prvb:45 P0224: reported
+life-project/split-same-field.reject.prvb:39 P0307: reported
 logic-call-infer/bound-variable.reject.prvb:7 P0281: reported
 logic-call-infer/disagreeing-proofs.reject.prvb:7 P0312: reported
 logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
@@ -540,6 +549,7 @@ logic-prop/declared-props-arm-evidence-variant-7.reject.prvb:27 P0201: reported
 logic-prop/declared-props-arm-evidence-variant-8.reject.prvb:31 P0201: reported
 logic-prop/declared-props-arm-evidence-variant-9.reject.prvb:4 P0214: reported
 logic-prop/declared-props-arm-evidence.reject.prvb:30 P0214: reported
+logic-prop/forall-from-call.reject.prvb:15 P0312: reported
 logic-prop/implications-in-contracts-variant-2.reject.prvb:13 P0312: reported
 logic-prop/implications-in-contracts-variant-3.reject.prvb:26 P0312: reported
 logic-prop/implications-in-contracts-variant-4.reject.prvb:16 P0312: reported
@@ -664,6 +674,7 @@ name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: not yet: this type
+ops-index/index-mut-frame.reject.prvb:18 P0312: reported
 ops-int/arithmetic-diagnostics-member-variant-2.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member-variant-3.reject.prvb:4 P0224: reported
 ops-int/arithmetic-diagnostics-member.reject.prvb:4 P0224: reported
@@ -961,7 +972,7 @@ static-class/static-not-literal.reject.prvb:7 P0262: not yet: the compiler canno
 static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: the compiler cannot yet emit this initializer
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: the compiler cannot yet emit this initializer
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: the compiler cannot yet emit this initializer
-static-read/static-written.reject.prvb:7 P0228: not yet: the compiler cannot yet emit this initializer
+static-read/static-written.reject.prvb:7 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
@@ -1130,6 +1141,8 @@ types-param/param-used-twice.reject.prvb:6 P0310: reported
 types-param/proof-type-arguments.reject.prvb:5 P0300: reported
 types-param/runtime-type-not-logical-param.reject.prvb:5 P0225: reported
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
+types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
 types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100
 types-static/form-runtime-value.reject.prvb:6 P0200: stopped: P0100 on line 5

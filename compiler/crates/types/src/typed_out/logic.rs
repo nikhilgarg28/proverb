@@ -582,12 +582,30 @@ impl<'a> Emit<'a> {
     /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
     /// is within the list to be found (`logic.index`).
     fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let parts: Vec<_> = n.children().filter(|c| !c.is_token()).collect();
         let [base, idx] = parts[..] else {
             return unsupported(n, "an index with no base or no index");
         };
         if idx.kind() == K::RangeExpr {
-            return unsupported(n, "a range of a list in logical code");
+            let range = idx;
+            if range.child(K::DotDotEq).is_some() {
+                return unsupported(n, "an inclusive range in logical code");
+            }
+            let (lo, hi) = super::range_ends(range)?;
+            let base = self.term(base)?;
+            let start = lo.map(|v| self.term(v).map(Box::new)).transpose()?;
+            let end = hi.map(|v| self.term(v).map(Box::new)).transpose()?;
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: base.ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::IndexRange {
+                    base: Box::new(base),
+                    start,
+                    end,
+                    proof: None,
+                },
+            });
         }
         let Some(function) = self
             .resolved
@@ -695,6 +713,63 @@ impl<'a> Emit<'a> {
                 }
                 kind
             }
+            K::MethodCall
+                if let Some(&(
+                    op @ (crate::BuiltinOp::ArraySnapshots | crate::BuiltinOp::ArraySize),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let proof = op == crate::BuiltinOp::ArraySize;
+                let kind = t::ExprKind::Builtin {
+                    name: if proof {
+                        "array.size"
+                    } else {
+                        "array.snapshots"
+                    }
+                    .into(),
+                    args: vec![self.term(self.node(recv))?],
+                };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
+            K::MethodCall
+                if let Some(&(
+                    op @ (crate::BuiltinOp::SequenceUpdate | crate::BuiltinOp::SequenceSplice),
+                    recv,
+                )) = self.body.builtins.get(&n.index()) =>
+            {
+                let args: Vec<_> = n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|a| a.children())
+                    .filter(|c| !c.is_token())
+                    .collect();
+                let (start, end, value) = match (op, args.as_slice()) {
+                    (crate::BuiltinOp::SequenceUpdate, [i, x]) => (*i, None, *x),
+                    (crate::BuiltinOp::SequenceSplice, [lo, hi, xs]) => (*lo, Some(*hi), *xs),
+                    _ => return unsupported(n, "a malformed sequence update"),
+                };
+                let base = self.term(self.node(recv))?;
+                return Ok(t::Expr {
+                    node: t::NodeId(n.index()),
+                    ty: base.ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::SequenceWrite {
+                        base: Box::new(base),
+                        start: Box::new(self.term(start)?),
+                        end: end.map(|v| self.term(v).map(Box::new)).transpose()?,
+                        value: Box::new(self.term(value)?),
+                    },
+                });
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -784,7 +859,7 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether the typer typed `n` a proof.
-    fn is_proof(&self, n: Node<'a>) -> bool {
+    pub(super) fn is_proof(&self, n: Node<'a>) -> bool {
         self.body
             .exprs
             .get(&n.index())
@@ -1331,11 +1406,18 @@ impl<'a> Emit<'a> {
     /// runtime one as its model (`logic.capture`).
     fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
         if let Some(id) = self.const_local(n) {
-            return Ok(t::Expr {
-                node: t::NodeId(n.index()),
+            let node = t::NodeId(n.index());
+            let word = t::Expr {
+                node,
                 ty: self.locals[id.0 as usize].ty,
                 role: t::Role::Term,
                 kind: t::ExprKind::Local(id),
+            };
+            return Ok(t::Expr {
+                node,
+                ty: self.intern(t::Ty::Nat),
+                role: t::Role::Term,
+                kind: t::ExprKind::Model(Box::new(word)),
             });
         }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
@@ -2087,7 +2169,10 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding the compiler could not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            let ty = match p.proof_annotation() {
+                Some(pt) => self.proof_ty(pt)?,
+                None => self.ty(name, local.ty)?,
+            };
             binders.push(self.declare(name, name.text(self.text), ty, false));
         }
         let Some(body) = n

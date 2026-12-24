@@ -1,0 +1,261 @@
+use std::ascii::{self, lowercase, uppercase, whitespace};
+
+// The ASCII classes and case of a byte.
+impl u8 {
+    pub fn is_ascii(self) -> (r: bool) gives(@(r <==> (self <= 127))) {
+        if self <= 127 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_uppercase(self) -> (r: bool) gives(@(r <==> ((65 <= self && self <= 90)))) {
+        if self < 65 {
+            false
+        } else if self <= 90 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_lowercase(self) -> (r: bool) gives(@(r <==> ((97 <= self && self <= 122)))) {
+        if self < 97 {
+            false
+        } else if self <= 122 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_alphabetic(self) -> (r: bool)
+        gives(@(r <==> ((65 <= self && self <= 90) || (97 <= self && self <= 122))))
+    {
+        if self < 65 {
+            false
+        } else if self <= 90 {
+            true
+        } else if self < 97 {
+            false
+        } else if self <= 122 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_digit(self) -> (r: bool) gives(@(r <==> ((48 <= self && self <= 57)))) {
+        if self < 48 {
+            false
+        } else if self <= 57 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_alphanumeric(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (48 <= self && self <= 57) || (65 <= self && self <= 90)
+                            || (97 <= self && self <= 122)
+                    )
+            ),
+        )
+    {
+        if self < 48 {
+            false
+        } else if self <= 57 {
+            true
+        } else if self < 65 {
+            false
+        } else if self <= 90 {
+            true
+        } else if self < 97 {
+            false
+        } else if self <= 122 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_hexdigit(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (48 <= self && self <= 57) || (65 <= self && self <= 70)
+                            || (97 <= self && self <= 102)
+                    )
+            ),
+        )
+    {
+        if self < 48 {
+            false
+        } else if self <= 57 {
+            true
+        } else if self < 65 {
+            false
+        } else if self <= 70 {
+            true
+        } else if self < 97 {
+            false
+        } else if self <= 102 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_whitespace(self) -> (r: bool)
+        gives(
+            @(r <==> ((9 <= self && self <= 10) || (12 <= self && self <= 13) || self === 32)),
+            @(r === whitespace(self)),
+        )
+    {
+        if self < 9 {
+            let _white = ascii::not_white(self, _);
+            return false;
+        }
+        if self <= 10 {
+            let _white = ascii::is_white(self, _);
+            return true;
+        }
+        if self < 12 {
+            let _white = ascii::not_white(self, _);
+            return false;
+        }
+        if self <= 13 {
+            let _white = ascii::is_white(self, _);
+            return true;
+        }
+        if self < 32 {
+            let _white = ascii::not_white(self, _);
+            return false;
+        }
+        if self <= 32 {
+            let _white = ascii::is_white(self, _);
+            return true;
+        }
+        let _white = ascii::not_white(self, _);
+        false
+    }
+
+    pub fn is_ascii_control(self) -> (r: bool)
+        gives(@(r <==> (self <= 31 || self === 127)))
+    {
+        if self <= 31 {
+            true
+        } else if self < 127 {
+            false
+        } else if self <= 127 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_graphic(self) -> (r: bool) gives(@(r <==> ((33 <= self && self <= 126)))) {
+        if self < 33 {
+            false
+        } else if self <= 126 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_ascii_punctuation(self) -> (r: bool)
+        gives(
+            @(
+                r
+                    <==> (
+                        (33 <= self && self <= 47) || (58 <= self && self <= 64)
+                            || (91 <= self && self <= 96)
+                            || (123 <= self && self <= 126)
+                    )
+            ),
+        )
+    {
+        if self < 33 {
+            false
+        } else if self <= 47 {
+            true
+        } else if self < 58 {
+            false
+        } else if self <= 64 {
+            true
+        } else if self < 91 {
+            false
+        } else if self <= 96 {
+            true
+        } else if self < 123 {
+            false
+        } else if self <= 126 {
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn to_ascii_lowercase(self) -> (r: u8)
+        gives(
+            @((65 <= self && self <= 90) ==> r === self + 32),
+            @(!(65 <= self && self <= 90) ==> r === self),
+            @(r === lowercase(self)),
+        )
+    {
+        if self < 65 {
+            let _same = ascii::stays_lower(self, _);
+            return self;
+        }
+        if self > 90 {
+            let _same = ascii::stays_lower(self, _);
+            return self;
+        }
+        let r = self + 32;
+        let _letter: @(65 <= self && self <= 90) = _;
+        let _small: @(r === lowercase(self)) = ascii::lowers(self, r, _, _, _);
+        r
+    }
+
+    pub fn to_ascii_uppercase(self) -> (r: u8)
+        gives(
+            @((97 <= self && self <= 122) ==> r + 32 === self),
+            @(!(97 <= self && self <= 122) ==> r === self),
+            @(r === uppercase(self)),
+        )
+    {
+        if self < 97 {
+            let _same = ascii::stays_upper(self, _);
+            return self;
+        }
+        if self > 122 {
+            let _same = ascii::stays_upper(self, _);
+            return self;
+        }
+        let r = self - 32;
+        let _letter: @(97 <= self && self <= 122) = _;
+        let _capital: @(r === uppercase(self)) = ascii::raises(self, r, _, _, _);
+        r
+    }
+
+    pub fn eq_ignore_ascii_case(self, other: u8) -> (r: bool)
+        gives(@(r <==> lowercase(self) === lowercase(other)))
+    {
+        self.to_ascii_lowercase() == other.to_ascii_lowercase()
+    }
+
+    pub fn make_ascii_lowercase(&mut self) gives(@(final!(self) === lowercase(self))) {
+        self = self.to_ascii_lowercase();
+    }
+
+    pub fn make_ascii_uppercase(&mut self) gives(@(final!(self) === uppercase(self))) {
+        self = self.to_ascii_uppercase();
+    }
+}

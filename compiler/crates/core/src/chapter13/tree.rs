@@ -187,6 +187,36 @@ pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
     }
 }
 
+/// [`super::kernel::covers`], of terms as trees.
+pub fn covers(lo: &Tm, hi: &Tm, n: &Tm) -> bool {
+    /// The function and its arguments.
+    fn head(mut t: &Tm) -> (&Tm, Vec<&Tm>) {
+        let mut args = vec![];
+        while let Tm::App { f, a } = t {
+            args.push(&**a);
+            t = f;
+        }
+        args.reverse();
+        (t, args)
+    }
+    fn is(t: &Tm, x: &str) -> bool {
+        matches!(t, Tm::Const { name, .. } if &**name == x)
+    }
+    fn numeral(t: &Tm) -> &Tm {
+        if let (fst, args) = head(t)
+            && let [_, _, pair] = args[..]
+            && is(fst, "PSigma.fst")
+            && let (mk, args) = head(pair)
+            && let [_, _, n, _] = args[..]
+            && is(mk, "PSigma.mk")
+        {
+            return n;
+        }
+        t
+    }
+    *numeral(lo) == nat(0) && numeral(hi) == numeral(n)
+}
+
 /// The numeral `2^n`, for `n <= 128`.
 pub fn pow2(n: u32) -> Tm {
     let n = match 1u128.checked_shl(n) {
@@ -326,6 +356,14 @@ pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     )
 }
 
+/// The proof an array's snapshot `x` holds: its list has `n` elements.
+pub fn array_length(e: Tm, n: Tm, x: Tm) -> Tm {
+    apps(
+        c("PSigma.snd", &[1, 0]),
+        [list_ty(e.clone()), array_range(e, n), x],
+    )
+}
+
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// ([`super::kernel::slice_range`]).
 pub fn slice_range(width: u32, e: Tm) -> Tm {
@@ -341,8 +379,44 @@ pub fn slice_ty(width: u32, e: Tm) -> Tm {
     )
 }
 
-/// The list of a slice's snapshot `x`.
+/// The snapshot of the range `0..hi` covering the array with snapshot `x`
+/// (`Kernel::range`): the array's list, whose length `n` fits `usize`, as
+/// the snapshot `hi` of `n` does.
+pub fn whole_range(width: u32, e: Tm, n: Tm, x: Tm, hi: Tm) -> Tm {
+    let (domain, range) = match int_parts(width, false) {
+        Ok(p) => p,
+        Err(e) => return Tm::Unrepresented { what: e },
+    };
+    let snd = || c("PSigma.snd", &[1, 0]);
+    let xs = array_list(e.clone(), n.clone(), x.clone());
+    let len = list_len(e.clone(), xs.clone());
+    let had = apps(
+        snd(),
+        [list_ty(e.clone()), array_range(e.clone(), n.clone()), x],
+    );
+    let fits = apps(snd(), [embed(&domain), embed(&range), hi]);
+    let le = apps(c("Nat.le_of_eq'", &[]), [len.clone(), n.clone(), had]);
+    let h = apps(
+        c("Nat.le_trans", &[]),
+        [len, n, nat(u128::MAX >> (128 - width)), le, fits],
+    );
+    apps(
+        c("PSigma.mk", &[1, 0]),
+        [list_ty(e.clone()), slice_range(width, e), xs, h],
+    )
+}
+
+/// The list of a slice's snapshot `x`: of a pair as written, its first
+/// part.
 pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
+    if let Tm::App { f, .. } = &x
+        && let Tm::App { f, a: xs } = &**f
+        && let Tm::App { f, .. } = &**f
+        && let Tm::App { f, .. } = &**f
+        && matches!(&**f, Tm::Const { name, .. } if &**name == "PSigma.mk")
+    {
+        return (**xs).clone();
+    }
     apps(
         c("PSigma.fst", &[1, 0]),
         [list_ty(e.clone()), slice_range(width, e), x],
