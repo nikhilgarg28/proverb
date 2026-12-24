@@ -3,7 +3,7 @@
 use super::limits::limits;
 use super::mentions::Mentions;
 use super::{
-    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Policy, Roots,
+    Checked13, Cx, Erasure, Instance, InstanceKey, Key, Overridden, Policy, Roots,
     body::{Data, LocalSlots, Lowered},
     c, link, rejected,
 };
@@ -12,7 +12,7 @@ use proverb_core::intern::{FxMap, FxSet, Name};
 use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// A sequence of checks against the same live store. Consumers can pin
 /// an earlier revision's IR while later edits are being checked.
@@ -39,6 +39,8 @@ struct Checkpoint {
     target: Target,
     policy: Policy,
     constraints: super::body::Constraints,
+    /// If a body needed it.
+    overridden: Option<Arc<Overridden>>,
 }
 
 /// Local runtime bodies shared by targets built over one admitted library.
@@ -340,6 +342,8 @@ struct Entry {
     /// function that was not there.
     reads: Vec<Option<usize>>,
     statics: Vec<String>,
+    /// As in [`LocalSlots`].
+    defaults: Vec<(Name, Name)>,
 }
 
 /// The function positions at which lowering can read something new.
@@ -365,6 +369,7 @@ impl Entry {
             input,
             reads,
             statics: statics.collect(),
+            defaults: slots.defaults.clone(),
         }
     }
 
@@ -507,7 +512,7 @@ impl Snapshot {
         cx: &Cx<'_>,
         edits: &c::check::Changes,
         signatures: &Signatures,
-        constraints: &HashSet<String>,
+        (constraints, overridden): (&HashSet<String>, &Overridden),
     ) -> Vec<usize> {
         // A function that refers to a static has its type and the length
         // of a text in it.
@@ -541,6 +546,20 @@ impl Snapshot {
             let refers = entries().filter(|(_, entry)| entry.refers_to(&statics));
             slots.extend(refers.map(|(i, _)| i));
         }
+        if !overridden.is_empty() {
+            let calls = |entry: &Entry| entry.defaults.iter().any(|m| overridden.contains(m));
+            slots.extend(entries().filter(|(_, entry)| calls(entry)).map(|(i, _)| i));
+        }
+        // Whether a default can be shared decides how it is called.
+        for callee in constraints.iter().filter_map(|name| cx.fn_id(name)) {
+            let readers = self.readers.of.get(callee).into_iter().flatten();
+            let readers = readers.map(|&slot| slot as usize);
+            let calls = |slot: &usize| {
+                let entry = self.slots[*slot].as_ref();
+                entry.is_some_and(|entry| !entry.defaults.is_empty())
+            };
+            slots.extend(readers.filter(calls));
+        }
         slots.sort_unstable();
         slots.dedup();
         #[cfg(debug_assertions)]
@@ -551,12 +570,14 @@ impl Snapshot {
     }
 
     /// Forget what an edit replaced, and note what it asks to lower again.
+    /// The functions whose sharing it changed are given, and the members
+    /// that some implementation overrides now and none did, or the reverse.
     fn follow(
         &mut self,
         cx: &Cx<'_>,
         edits: &c::check::Changes,
         signatures: &Signatures,
-        constraints: &HashSet<String>,
+        (constraints, overridden): (&HashSet<String>, &Overridden),
     ) {
         let mut removed = vec![];
         if let Some(reached) = &edits.retyped {
@@ -568,7 +589,7 @@ impl Snapshot {
             let statics = reached.names.iter().filter(runtime);
             self.due.statics.extend(statics.cloned());
         }
-        let affected = self.affected(cx, edits, signatures, constraints);
+        let affected = self.affected(cx, edits, signatures, (constraints, overridden));
         for (_, old) in &edits.previous_signatures {
             let Some((name, old)) = old else { continue };
             let new = cx.fn_id(name).map(|i| &cx.p.fns[i].1);
@@ -993,11 +1014,13 @@ impl<C> LiveSession<C> {
         let rest = link.rest.take();
         let mut plan = Erasure::with(&checked, target, policy)?;
         plan.cx.constraints = super::Sharing::Complete(at.constraints);
+        plan.cx.overridden = at.overridden.map(OnceLock::from).unwrap_or_default();
         plan.cx.track_reads = true;
         let roots = (None, false);
         let linked = Snapshot::advance(rest, checked, &plan, roots, library, threads);
         link.at = Some(Checkpoint {
             constraints: plan.cx.constraints.into_complete(),
+            overridden: plan.cx.overridden.into_inner(),
             ..at
         });
         let (revision, mut rest) = linked?;
@@ -1231,13 +1254,24 @@ impl<'p> PendingRevision<'_, 'p> {
             return Ok(revision);
         }
 
-        let prior = known.map(|(at, delta)| (at.constraints, delta));
+        let (prior, before) = known.map_or((None, None), |(at, delta)| {
+            (Some((at.constraints, delta)), at.overridden)
+        });
         let (mut plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
         plan.cx.track_reads = true;
+        let mut overridden = Overridden::default();
+        if let Some(before) = before {
+            if reached.is_some() {
+                let now = plan.cx.overridden();
+                overridden.extend(before.symmetric_difference(now));
+            } else {
+                plan.cx.overridden = before.into();
+            }
+        }
         let cx = &plan.cx;
         if let Some(delta) = edits {
             for old in [&mut last, &mut rest].into_iter().flatten() {
-                old.follow(cx, delta, &signatures, &changed);
+                old.follow(cx, delta, &signatures, (&changed, &overridden));
             }
         }
         let functions = checked.functions.clone();
@@ -1254,6 +1288,7 @@ impl<'p> PendingRevision<'_, 'p> {
         publish.at = Some(Checkpoint {
             functions,
             constraints: plan.cx.constraints.into_complete(),
+            overridden: plan.cx.overridden.into_inner(),
             target,
             policy,
         });

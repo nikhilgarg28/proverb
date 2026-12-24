@@ -44,7 +44,7 @@ mod ty;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::lookup::declared;
-use proverb_core::intern::{FxMap, Interned, Interner, Name};
+use proverb_core::intern::{FxMap, FxSet, Interned, Interner, Name};
 use std::sync::Arc;
 
 use crate::{Error, ErrorKind, Program, Result};
@@ -206,6 +206,10 @@ pub(crate) struct Cx<'p> {
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
     constraints: Sharing,
+    entries: Entries,
+    /// Found when a body first calls a member with a default at a receiver
+    /// that only its caller knows.
+    overridden: std::sync::OnceLock<Arc<Overridden>>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -234,7 +238,30 @@ impl Sharing {
     }
 }
 
+/// The members with a default for which some implementation of their trait
+/// names a function of its own: the trait and the member.
+type Overridden = FxSet<(Name, Name)>;
+
 impl<'p> Cx<'p> {
+    fn overridden(&self) -> &Arc<Overridden> {
+        self.overridden.get_or_init(|| {
+            let traits = self.p.traits.iter().filter(|t| !t.defaults.is_empty());
+            let traits: FxMap<&str, _> = traits.map(|t| (&*t.name, &t.defaults)).collect();
+            let mut found = Overridden::default();
+            for i in &self.p.impls {
+                let Some(&defaults) = traits.get(&*i.r#trait) else {
+                    continue;
+                };
+                for (member, _) in &i.members {
+                    if c::kernel::lookup(defaults, member).is_some() {
+                        found.insert((Name::new(&i.r#trait), Name::new(member)));
+                    }
+                }
+            }
+            Arc::new(found)
+        })
+    }
+
     fn forced(&self, name: &str) -> bool {
         match &self.constraints {
             Sharing::Complete(graph) => graph.contains(name),
@@ -315,6 +342,8 @@ impl<'p> Cx<'p> {
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Sharing::Complete(Default::default()),
+            entries: Entries::All,
+            overridden: Default::default(),
         };
         for decl in &p.statics {
             let storage = match &decl.init {
@@ -752,7 +781,9 @@ pub enum Entries {
     /// model of erasure builds these tables.
     All,
     /// The members that some body of the program calls through a table.
-    /// Any other entry aborts, and nothing reads it.
+    /// Any other entry aborts, and nothing reads it. A member goes without
+    /// a table if every implementation leaves it to the trait's default:
+    /// what runs is that function, whatever the receiver.
     Called,
 }
 

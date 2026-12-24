@@ -61,6 +61,10 @@ pub(crate) struct LocalSlots {
     /// The members it calls through a table given at run time, each once:
     /// the trait and the entry's position.
     pub(crate) members: Vec<(Name, usize)>,
+    /// The members with a default that it calls at a receiver given at run
+    /// time, each once: the trait and the member. An implementation decides
+    /// whether such a call needs a table.
+    pub(crate) defaults: Vec<(Name, Name)>,
 }
 
 /// What a name stands for.
@@ -135,6 +139,7 @@ struct Fx<'a, 'p> {
     data: Vec<Data>,
     tables: Vec<TableAt>,
     members: Vec<(Name, usize)>,
+    defaults: Vec<(Name, Name)>,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -2284,6 +2289,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             evs: EvSubst::new(),
             tables: vec![],
             members: vec![],
+            defaults: vec![],
             data: vec![],
         }
     }
@@ -2394,6 +2400,7 @@ impl<'a, 'p> Fx<'a, 'p> {
                 tables: self.tables,
                 receivers: vec![],
                 members: self.members,
+                defaults: self.defaults,
                 data: self.data,
             },
         }

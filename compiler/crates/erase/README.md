@@ -111,6 +111,16 @@ names. The batch collector consumes the same initializers and relocates
 them into its single data address space. Exact bounds distinguish member
 tables even when their rendered names coincide.
 
+A driver asks for table entries only for members that some body calls
+through a table (`Entries::Called`). A shared body calls a member directly,
+without the table, when the trait has a default for it, no implementation in
+the program names another function, and the default's shared body can be
+given every table it asks for. `std` has many such defaults on iterators.
+Without this rule each iterator type of the program gets its own adapter for
+each of them. A session records which defaults a body asked about. It lowers
+the body again when an implementation starts or stops overriding one, or
+when an edit changes whether the default can be shared.
+
 ### Trait values
 
 In a runtime trait value the first field is the payload. Each hidden type

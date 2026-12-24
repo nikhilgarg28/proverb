@@ -8553,6 +8553,72 @@ fn chapter13_live_errors_keep_what_is_known_of_the_rest() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// A call through a bound goes straight to the trait's default while no
+/// implementation overrides it, and through the receiver's table otherwise.
+#[test]
+fn chapter13_live_calls_of_defaults_follow_overrides() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"defaults\"\n");
+    let command = w.command(&["test", "--session", "--verify-incremental", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let plain = "s.sides().wrapping_mul(2)";
+    // A shared body cannot make the table for `Held<S>`, so neither this
+    // function nor the default that calls it can be shared.
+    let specialized = "s.sides().wrapping_mul(count<Held<S>>())";
+    for (measure, one, two, expected) in [
+        (plain, "", "", 24),
+        (plain, "", "fn twice(&self) -> u32 { 7 }", 27),
+        (
+            plain,
+            "fn twice(&self) -> u32 { 5 }",
+            "fn twice(&self) -> u32 { 7 }",
+            57,
+        ),
+        (plain, "fn twice(&self) -> u32 { 5 }", "", 54),
+        (specialized, "fn twice(&self) -> u32 { 5 }", "", 58),
+        (specialized, "", "", 48),
+        (plain, "", "", 24),
+        (specialized, "", "", 48),
+        (plain, "", "", 24),
+        (plain, "fn special(&self) -> u32 { 1 }", "", 25),
+        (plain, "", "", 24),
+    ] {
+        let source = format!(
+            "trait Extra {{ fn extra(&self) -> u32; }}
+            trait Shape {{
+                fn sides(&self) -> u32;
+                fn twice(&self) -> u32 {{ measure(&self) }}
+                fn special(&self) -> u32 where Self: Extra {{ self.extra() }}
+            }}
+            trait Count {{ fn count() -> u32; }}
+            struct Held<T: ?Discard> {{ shape: T }}
+            impl<T: Shape + ?Discard> Count for Held<T> {{ fn count() -> u32 {{ 4 }} }}
+            fn count<C: Count + ?Discard>() -> u32 {{ C::count() }}
+            fn measure<S: Shape + ?Discard>(s: &S) -> u32 {{ {measure} }}
+            struct One {{}}
+            struct Two {{}}
+            impl Extra for One {{ fn extra(&self) -> u32 {{ 0 }} }}
+            impl Shape for One {{ fn sides(&self) -> u32 {{ 1 }} {one} }}
+            impl Shape for Two {{ fn sides(&self) -> u32 {{ 2 }} {two} }}
+            fn twice<S: Shape>(s: &S) -> u32 {{ s.twice() }}
+            fn special<S: Shape>(s: &S) -> u32 where S: Extra {{ s.special() }}
+            #[test] fn report() -> Result<(), u32> {{
+                let (one, two) = (One {{}}, Two {{}});
+                let both = twice(&one).wrapping_mul(10).wrapping_add(twice(&two));
+                Err(both.wrapping_add(special(&one)))
+            }}"
+        );
+        w.write("src/lib.prvb", &source);
+        let (events, _) = request();
+        let ran = events.iter().find(|e| e["event"] == "finished");
+        let ran = ran.unwrap_or_else(|| panic!("{events:?}"));
+        assert_eq!(ran["code"], expected, "{source}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
 #[test]
 fn chapter13_live_relative_headers_follow_moved_diagnostics_and_repair() {
     let w = Workspace::new();

@@ -115,7 +115,8 @@ impl<'p> Erasure<'p> {
             ));
         }
         let functions = checked.functions.clone();
-        let cx = Cx::new(checked.st, checked.program, target, functions)?;
+        let mut cx = Cx::new(checked.st, checked.program, target, functions)?;
+        cx.entries = policy.entries;
         Ok(Self { cx, policy })
     }
 

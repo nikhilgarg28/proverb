@@ -1026,6 +1026,15 @@ impl Fx<'_, '_> {
                 if self.shared.is_none() && !types.is_empty() {
                     return Err(unsupported("a trait value"));
                 }
+                if let Some(g) = self.common_default(r#trait, m)? {
+                    let sig = shared_sig(self.cx, self.read_sig(g))?;
+                    let types: Vec<Ty> = targs.iter().chain(&types).cloned().collect();
+                    if self.can_pass(&sig, &types, &f.evidence) {
+                        return self
+                            .call_shared_fn(g, &sig, &types, &f.evidence, args, dest)
+                            .map(Some);
+                    }
+                }
                 let table = self
                     .bound_table(name, r#trait, &targs[1..])
                     .ok_or_else(|| unsupported("a member call through a bound not declared"))?;
@@ -1106,15 +1115,28 @@ impl Fx<'_, '_> {
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
-                let (closed, out) = self.shared_fn_args(sig, &types, &evs, args)?;
-                let id = self.shared_callee(g);
-                self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
-                    Value::Call(id, args)
-                })
-                .map(Some)
+                self.call_shared_fn(g, sig, &types, &f.evidence, args, dest)
+                    .map(Some)
             }
         }
+    }
+
+    /// A call of the shared body of `g`, declared `sig`, at `types`.
+    fn call_shared_fn(
+        &mut self,
+        g: &str,
+        sig: &c::FnSig,
+        types: &[Ty],
+        evidence: &[c::Ev],
+        args: &[CArg],
+        dest: Option<Operand>,
+    ) -> Result<Value> {
+        let evs: Vec<c::Ev> = evidence.iter().map(|e| self.close_evidence(e)).collect();
+        let (closed, out) = self.shared_fn_args(sig, types, &evs, args)?;
+        let id = self.shared_callee(g);
+        self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
+            Value::Call(id, args)
+        })
     }
 
     /// The signature of a scope's `enter`. Where the scope is a type
@@ -2761,6 +2783,46 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         result,
         Some(body),
     ))
+}
+
+impl<'p> Fx<'_, 'p> {
+    /// The trait's default for a member, if a call at a receiver given at
+    /// run time runs its shared body whichever type that is: no
+    /// implementation names another function.
+    fn common_default(&mut self, r#trait: &str, m: &str) -> Result<Option<&'p str>> {
+        if self.shared.is_none() || self.cx.entries == super::super::Entries::All {
+            return Ok(None);
+        }
+        let Some(g) = c::kernel::lookup(&trait_decl(self.cx, r#trait)?.defaults, m) else {
+            return Ok(None);
+        };
+        let member = (Name::new(r#trait), Name::new(m));
+        if !self.defaults.contains(&member) {
+            self.defaults.push(member);
+        }
+        let primitive = self.read_sig(g).is_none_or(|sig| sig.intrinsic.is_some());
+        let common = !primitive && !self.cx.overridden().contains(&member);
+        Ok((common && !self.cx.forced(g)).then_some(g))
+    }
+
+    /// Whether this body has or can name the table of every bound that a
+    /// call at `types` passes ([`Self::table_of`]).
+    fn can_pass(&self, sig: &c::FnSig, types: &[Ty], evidence: &[c::Ev]) -> bool {
+        let Ok(s) = bind(&sig.type_params, types) else {
+            return false;
+        };
+        let evs: Vec<c::Ev> = evidence.iter().map(|e| self.close_evidence(e)).collect();
+        let es = c::kernel::evidence_for(&sig.type_params, &evs);
+        sig.type_params.iter().zip(types).all(|(p, t)| {
+            bound_refs(self.cx, p).iter().all(|b| {
+                let b = bound_at(self.cx, b, &sig.type_params, &s, &es, &self.scope);
+                match t {
+                    Ty::Param { name } => self.bound_table(name, &b.r#trait, &b.args).is_some(),
+                    _ => !mentions_param(t) && !b.args.iter().any(mentions_param),
+                }
+            })
+        })
+    }
 }
 
 /// Whether a call at `types`, with the evidence `evs` for the bounds of

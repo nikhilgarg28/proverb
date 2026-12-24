@@ -92,6 +92,8 @@ struct Impl {
     trait_name: String,
     struct_name: String,
     constant: u32,
+    /// what its own `twice` gives, in place of the trait's default
+    twice: Option<u32>,
 }
 
 /// One module of the package. Every name is unique in the package.
@@ -195,6 +197,7 @@ impl Package {
             trait_name,
             struct_name,
             constant,
+            twice: None,
         });
     }
 
@@ -281,7 +284,7 @@ impl Package {
     fn edit(&mut self, random: &mut Random) -> String {
         let functions = self.functions();
         let (m, f) = functions[random.below(functions.len())];
-        match random.below(13) {
+        match random.below(14) {
             0 => {
                 self.modules[m].functions[f].constant += 1;
                 "change a body".into()
@@ -390,6 +393,19 @@ impl Package {
                 module.functions.swap(f, other);
                 "reorder functions".into()
             }
+            12 => {
+                let mut impls: Vec<&mut Impl> =
+                    self.modules.iter_mut().flat_map(|m| &mut m.impls).collect();
+                if impls.is_empty() {
+                    return "nothing".into();
+                }
+                let i = random.below(impls.len());
+                if impls[i].twice.take().is_some() {
+                    return "leave a method to its default".into();
+                }
+                impls[i].twice = Some(random.below(100) as u32);
+                "override a default method".into()
+            }
             _ => {
                 let function = self.modules[m].functions.remove(f);
                 let to = random.below(self.modules.len());
@@ -403,7 +419,9 @@ impl Package {
         self.modules.iter().position(|m| {
             m.functions.iter().any(|f| f.name == name)
                 || m.structs.iter().any(|s| s.name == name)
-                || m.traits.iter().any(|t| t == name)
+                || m.traits
+                    .iter()
+                    .any(|t| t == name || name.strip_prefix("via") == Some(t))
         })
     }
 
@@ -458,7 +476,11 @@ impl Package {
             body += &format!("pub struct {} {{ {} }}\n", s.name, fields.join(", "));
         }
         for t in &module.traits {
-            body += &format!("pub trait {t} {{ fn get(&self) -> u32; }}\n");
+            body += &format!(
+                "pub trait {t} {{ fn get(&self) -> u32; \
+                 fn twice(&self) -> u32 {{ self.get().wrapping_mul(2u32) }} }}\n\
+                 pub fn via{t}<A: {t}>(x: &A) -> u32 {{ x.twice() }}\n"
+            );
         }
         for i in &module.impls {
             import(&i.trait_name);
@@ -469,8 +491,10 @@ impl Package {
             } else {
                 constant
             };
+            let own = |n| format!("fn twice(&self) -> u32 {{ {n}u32 }} ");
+            let own = i.twice.map(own).unwrap_or_default();
             body += &format!(
-                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} }}\n",
+                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} {own}}}\n",
                 i.trait_name, i.struct_name
             );
         }
@@ -488,10 +512,12 @@ impl Package {
             }
             if let Some(s) = &f.method {
                 import(s);
-                for i in self.modules.iter().flat_map(|m| &m.impls) {
-                    if i.struct_name == *s {
-                        import(&i.trait_name);
-                    }
+                let impls = self.modules.iter().flat_map(|m| &m.impls);
+                for i in impls.filter(|i| i.struct_name == *s) {
+                    import(&i.trait_name);
+                    let via = format!("via{}", i.trait_name);
+                    import(&via);
+                    value = add(value, &format!("{via}(&v)"));
                 }
                 let fields: Vec<String> = (0..self.fields_of(s))
                     .map(|i| format!("f{i}: 2u32"))
