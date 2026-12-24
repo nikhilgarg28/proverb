@@ -48,6 +48,9 @@ class ValidationScope(unittest.TestCase):
 
     def test_only_design_ranges_that_leave_ci_alone_skip_the_implementation_jobs(self):
         self.assertTrue(scope.skip_implementation(['spec/02-types.md', 'litmus/new.accept.prvb', 'issues/x.md']))
+        # a spike beside the design it informs, but not one alone
+        self.assertTrue(scope.skip_implementation(['design/rfcs/x.md', 'spikes/x/Try.lean']))
+        self.assertFalse(scope.design_only(['spikes/x/Try.lean']))
         self.assertFalse(scope.skip_implementation(['spec/02-types.md', '.github/workflows/ci.yml']))
         self.assertFalse(scope.skip_implementation(['spec/02-types.md', 'compiler/crates/types/src/check.rs']))
         self.assertFalse(scope.skip_implementation(['README.md']))
