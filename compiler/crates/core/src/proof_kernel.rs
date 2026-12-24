@@ -1560,6 +1560,8 @@ impl Kernel {
     /// variable ([`Context::entry`]), so a closed term has the same type in
     /// each, and two closed terms are equal in all or in none.
     fn context_of(&self, context: &Context, ts: &[Id]) -> ContextId {
+        // of a term it has not taken in, the kernel does not know the binders
+        debug_assert!(ts.iter().all(|t| self.taken(*t)));
         if ts.iter().all(|t| self.binders(*t) == 0) {
             ContextId::default()
         } else {
