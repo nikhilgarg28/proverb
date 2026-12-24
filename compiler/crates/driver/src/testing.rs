@@ -1629,10 +1629,6 @@ fn build(
     let interface = checked.interface();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
-    let wanted: std::collections::BTreeSet<_> = tests
-        .iter()
-        .map(|&i| loaded.tests[i].bridge.as_str())
-        .collect();
     let roots = loaded.tests.roots(checked, tests);
     let prepared = timings
         .measure("test-native-prepare", || {
@@ -1648,6 +1644,10 @@ fn build(
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
         let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
+        let wanted: std::collections::BTreeSet<_> = tests
+            .iter()
+            .map(|&i| loaded.tests[i].bridge.as_str())
+            .collect();
         let started = std::time::Instant::now();
         let result = crate::jit::Runner::prepare(
             &_flags.resources,
