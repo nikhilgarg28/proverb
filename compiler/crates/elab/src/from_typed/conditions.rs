@@ -449,7 +449,11 @@ impl Types<'_> {
     }
 }
 
-impl Body<'_> {
+/// What stands where a condition came to a value, given the value and, where
+/// asked for, the proof of that.
+type Branch<'b, 'f> = dyn FnMut(&mut Body<'b>, bool, Option<c::Tm>) -> R<()> + 'f;
+
+impl<'b> Body<'b> {
     /// The condition `e`, with what it states where a proof of that is
     /// `wanted`.
     fn condition<'e>(&mut self, e: &'e t::Expr, wanted: bool) -> Condition<'e> {
@@ -1104,15 +1108,15 @@ impl Body<'_> {
     /// The tests of the condition `e`, then what `branch` writes for each
     /// value of it, which ends the path. `name` proves in each what `e` came
     /// to, and where `proved` it is given a proof of that, if `e` states a
-    /// proposition. `when_not` is what else `branch` knows of a compound `e` where that
-    /// is false.
+    /// proposition. `when_not` is what else `branch` knows of a compound `e`
+    /// where that is false.
     pub(super) fn branches(
         &mut self,
         e: &t::Expr,
         name: Option<t::LocalId>,
         when_not: Knows,
         proved: bool,
-        branch: &mut dyn FnMut(&mut Self, bool, Option<c::Tm>) -> R<()>,
+        branch: &mut Branch<'b, '_>,
     ) -> R<()> {
         // the branch at the join point is the one that may know nothing
         let on = compound(e) && (when_not == Knows::Nothing || one_way(e));

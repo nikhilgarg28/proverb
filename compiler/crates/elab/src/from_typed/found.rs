@@ -7,8 +7,9 @@
 //! value matches the pattern or that it does not, and [`Body::found_proof`]
 //! writes its proof out of those, following the pattern. So the proof depends
 //! on what the path tested and on nothing else that is known of the value, and
-//! no search has to find it. Only a comparison that the path decided by
-//! another one (`x === 3` where it found `x === 5`) is left to the search.
+//! no search has to find it. Two parts are left to the search: a comparison
+//! that the path decided by another one (`x === 3` where it found `x === 5`),
+//! and a guard whose test does not itself prove what it states.
 
 use super::conditions::{lemma, not, tested};
 use super::term::{self, Along, app, args_of, beta_head, is_const};
