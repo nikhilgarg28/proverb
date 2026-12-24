@@ -302,7 +302,14 @@ impl Image {
         deadline: Instant,
         work: &mut Work,
     ) -> Result<Option<u64>> {
-        let address = self.demand(self.worker.space.number(entry)?, work)?;
+        // What took too long to compile is late however soon the rest is done.
+        let mut demand = |function| -> Result<Option<u64>> {
+            let address = self.demand(function, work)?;
+            Ok((Instant::now() < deadline).then_some(address))
+        };
+        let Some(address) = demand(self.worker.space.number(entry)?)? else {
+            return Ok(None);
+        };
         let (socket, peer) = Socket::pair()?;
         let worker = &self.worker.socket;
         let sent = worker.send(&[address, arg], &[peer.as_fd(), self.slots.fd().as_fd()]);
@@ -316,7 +323,10 @@ impl Image {
                 .recv()
                 .context("worker stopped before returning a result")?;
             match Event::read(event)? {
-                Event::Need(function) => socket.send(&[self.demand(function, work)?], &[])?,
+                Event::Need(function) => match demand(function)? {
+                    Some(address) => socket.send(&[address], &[])?,
+                    None => return Ok(None),
+                },
                 Event::Return(value) => return Ok(Some(value)),
                 Event::Abort(payload) => return Err(TestAbort(payload).into()),
             }
