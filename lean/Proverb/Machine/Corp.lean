@@ -55,13 +55,15 @@ def View.put {Vs : Values} (v : View Vs) (i : Nat) (b : Block Vs) : View Vs :=
     findings of this model: `born` also takes the block's alignment
     (without it the Heap cannot know a fresh block is aligned for a `T`),
     and `born_live` says the `born` stake is of a live block (without it
-    nothing says that a retire cannot fault).
+    nothing says that the block a retire names is there). A retire also
+    faults on a value that is not copyable: `CleanOnReturn` rules that out.
 
     No law says that the books still hold when a stake is gone. A claim is
     linear, so none ever goes, and with such a law `exchange` could turn a
     claim to anything into a claim to nothing: what it covers would be
     lost. A Corp's books may therefore say that all it holds is claimed
-    (`ByteHeap.Accounted`). -/
+    (`ByteHeap.Accounted`). No law asks them to: books that allow a value
+    nobody claims let a program lose that value. -/
 structure Corp (Vs : Values) (F : Family) (t : Nat) where
   books : View Vs → F.S t → Prop
   born : Addr → Nat → Nat → F.S t

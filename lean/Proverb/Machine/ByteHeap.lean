@@ -526,12 +526,14 @@ theorem claimed {v : View V} {x : Stake V} (h : books v x) (all : Accounted v x)
       simp only [Rec.key, Prod.mk.injEq] at key
       simp [Block.isAt, key.1, key.2] at this
 
-/-- The claim to a value cannot be left out of the books: whatever the other
-    claims, they do not account for the memory it is in. So no exchange gives
-    `empty` for it, or anything else that does not claim the value. -/
-theorem never_lost {v : View V} {x rest : Stake V} (h : books v (join x rest)) {l : Loc} {t : V.Ty}
-    {u : V.V} (e : x.cell l = .part t .one (some u)) : ¬ (books v rest ∧ Accounted v rest) := by
-  rintro ⟨ok, all⟩
+/-- An exchange cannot let go of a value: if books that hold with the whole
+    claim to it hold with `y` in its place, `y` wholly claims a value in the
+    same cell. -/
+theorem kept {v : View V} {x y rest : Stake V} (h : books v (join x rest)) {l : Loc} {t : V.Ty}
+    {u : V.V} (e : x.cell l = .part t .one (some u))
+    (k : books v (join y rest) ∧ Accounted v (join y rest)) :
+    ∃ t' u', y.cell l = .part t' .one (some u') := by
+  obtain ⟨ok, all⟩ := k
   obtain ⟨g, hg⟩ := cell_part (b := rest.cell l) (h.ok.2.2 l) e
   have free : rest.cell l = .none := cell_whole (by have := h.ok.2.2 l; rwa [show
     (join x rest).cell l = join (x.cell l) (rest.cell l) from rfl, e] at this)
@@ -544,8 +546,18 @@ theorem never_lost {v : View V} {x rest : Stake V} (h : books v (join x rest)) {
     | none => rw [k] at seen; split at seen <;> cases seen
   have at_l := List.find?_some hr
   simp only [Block.isAt, Bool.and_eq_true, beq_iff_eq] at at_l
-  obtain ⟨_, _, hc⟩ := claimed ok all hb (List.mem_of_find?_eq_some hr) (Prod.ext at_l.1 at_l.2)
-  rw [free] at hc; cases hc
+  obtain ⟨t', u', hc⟩ := claimed ok all hb (List.mem_of_find?_eq_some hr) (Prod.ext at_l.1 at_l.2)
+  rw [show (join y rest).cell l = join (y.cell l) (rest.cell l) from rfl, free] at hc
+  exact ⟨t', u', by rw [← hc]; exact (unit _).symm⟩
+
+/-- So the books do not hold with the claim to a value left out, and no
+    exchange gives `empty` for it. -/
+theorem never_lost {v : View V} {x rest : Stake V} (h : books v (join x rest)) {l : Loc} {t : V.Ty}
+    {u : V.V} (e : x.cell l = .part t .one (some u)) : ¬ (books v rest ∧ Accounted v rest) := by
+  intro k
+  have same : join (empty : Stake V) rest = rest := by rw [comm]; exact unit rest
+  obtain ⟨_, _, no⟩ := kept (y := empty) h e (by rw [same]; exact k)
+  cases no
 
 noncomputable def family (V : Values) (R : Nat → Type _) [∀ i, Charter (R i)] : Family where
   S := fun | 0 => Stake V | i+1 => R i

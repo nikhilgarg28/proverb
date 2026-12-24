@@ -379,7 +379,8 @@ pub trait Corp: Typed where Self::Stake: Charter {
         ),
     ) -> @(Self::books(drop_block(v, i), x));
 
-    // The born stake is of a live block, so a retire cannot fault.
+    // The born stake is of a live block. That nothing is left in it when it
+    // retires is `clean_on_return`.
     logic fn born_live(
         v: View,
         x: Self::Stake,
@@ -417,6 +418,24 @@ pub logic fn exchanges_by<K: Corp>(
     ),
 ) -> @(exchanges<K>(x, y)) {
     h
+}
+
+// What an exchange says of one memory and one rest.
+pub logic fn exchanges_at<K: Corp>(
+    x: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    e: @(exchanges<K>(x, y)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))) {
+    let all: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> K::books(v, <<K as Corp>::Stake as Charter>::join(y, rest))
+    ) = e;
+    all(v)(rest)(h)
 }
 
 // A stake exchanges for one equal to it: the same claim, its stake written

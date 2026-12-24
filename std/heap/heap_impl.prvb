@@ -12311,6 +12311,128 @@ logic fn swap_books(
     )
 }
 
+// Every record is of a cell that is claimed whole. The byte it starts at is
+// claimed, and lies under a run that the cell is one of.
+logic fn under_claimed(x: HeapStake, b: Addr, l: Loc, w: Nat, p: BytePart) -> @(
+    byte_held(p) === true
+        ==> allows(p, l, w) === true ==> run_ok(x, b, p) ==> cell_held((x.cell)(l)) === true
+) {
+    match p {
+        BytePart::Nothing => {
+            let no: @(byte_held(BytePart::Nothing) === false) = prove!(
+                byte_held(BytePart::Nothing) === unfold!(byte_held(BytePart::Nothing))
+            );
+            |held: @(byte_held(BytePart::Nothing) === true)| |_a| |_o| denied(
+                cell_held((x.cell)(l)) === true,
+                trans(sym(no), held),
+            )
+        }
+        BytePart::Bad => |_h| |ok: @(allows(BytePart::Bad, l, w) === true)| |
+            _o,
+        | BytePart::allows_bad(l, w, cell_held((x.cell)(l)) === true)(ok),
+        BytePart::Held(al, r, c) => match c {
+            Carve::Raw => |_h| |ok: @(allows(BytePart::Held(al, r, Carve::Raw), l, w) === true)| |
+                _o,
+            | denied(
+                cell_held((x.cell)(l)) === true,
+                trans(sym(BytePart::allows_raw(al, r, l, w)), ok),
+            ),
+            Carve::Cells(a, sz, count) => |_h| |
+                ok: @(allows(BytePart::Held(al, r, Carve::Cells(a, sz, count)), l, w) === true),
+            | |own: @(run_ok(x, b, BytePart::Held(al, r, Carve::Cells(a, sz, count))))| {
+                let q = BytePart::Held(al, r, Carve::Cells(a, sz, count));
+                let run: @(run_held(x, b, q, a, sz, count)) = {
+                    rewrite run_held(x, b, q, a, sz, count)
+                        => run_ok(x, b, q)
+                        by sym(run_ok_cells(x, b, al, r, a, sz, count));
+                    own
+                };
+                run_cells(x, b, q, a, sz, count, run, l)(
+                    BytePart::allows_only(al, r, a, sz, count, l, w)(ok),
+                )
+            },
+        },
+    }
+}
+
+logic fn run_cells(
+    x: HeapStake,
+    b: Addr,
+    p: BytePart,
+    a: Loc,
+    sz: Nat,
+    count: Nat,
+    h: @(run_held(x, b, p, a, sz, count)),
+    l: Loc,
+) -> @(in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true) {
+    rewrite run_held(x, b, p, a, sz, count) => unfold!(run_held(x, b, p, a, sz, count));
+    let all: @(
+        forall |l: Loc| in_run(l, a, sz, count) === true ==> cell_held((x.cell)(l)) === true
+    ) = _;
+    all(l)
+}
+
+logic fn rec_claimed(
+    v: View,
+    x: HeapStake,
+    h: @(hbooks(v, x)),
+    a: Loc,
+    r: Rec,
+    at: @((v.recs)(a) === Option::Some(r)),
+) -> @(cell_held((x.cell)(a)) === true) {
+    let says = agrees_of(v, x, h);
+    let k = accounted_of(v, x, h);
+    let u: @(used((v.recs)(a), (x.cell)(a), r.width) === true) = {
+        rewrite (v.recs)(a) => Option::Some(r) by at;
+        used_rec(r, (x.cell)(a))
+    };
+    let on = lives(v, x.cell, books_inside(v, x, says), a, r.width, u);
+    let ok: @(allows((x.byte)(a.addr()), a, r.width) === true) =
+        allowed(
+            v,
+            x.cell,
+            x.byte,
+            books_placed(v, x, says),
+            a,
+            r.width,
+            a.addr(),
+            u,
+            typed::covers_start(a.addr(), r.width),
+        );
+    under_claimed(x, a.addr(), a, r.width, (x.byte)(a.addr()))(
+        byte_accounted(v, x, k, a.addr())(on),
+    )(ok)(run_accounted(v, x, k, a.addr()))
+}
+
+logic fn none_held() -> @(cell_held(CellSides::nothing()) === false) {
+    prove!(cell_held(CellSides::nothing()) === unfold!(cell_held(CellSides::nothing())))
+}
+
+// So the claim to a full cell cannot be left out.
+logic fn full_missed(
+    v: View,
+    a: Loc,
+    sz: Nat,
+    al: Nat,
+    r: Rec,
+    rest: HeapStake,
+    h: @(hbooks(v, hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(r))), rest))),
+) -> @(!hbooks(v, rest)) {
+    let x = hjoin(one_cell(a, CellSides::whole(sz, al, Option::Some(r))), rest);
+    let facts = cell_facts(v, a, sz, al, Option::Some(r), rest, agrees_of(v, x, h));
+    let at: @((v.recs)(a) === Option::Some(r)) = _;
+    let free: @((rest.cell)(a) === CellSides::nothing()) = _;
+    |without: @(hbooks(v, rest))| {
+        let held: @(cell_held((rest.cell)(a)) === true) = rec_claimed(v, rest, without, a, r, at);
+        let none: @(cell_held((rest.cell)(a)) === false) = {
+            rewrite (rest.cell)(a) => CellSides::nothing() by free;
+            none_held()
+        };
+        let clash: @(false === true) = trans(sym(none), held);
+        unreachable(_)
+    }
+}
+
 impl Corp for Heap {
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
@@ -13338,6 +13460,60 @@ logic fn empty_misses(
             }
         };
     typed::misses_of(m, a, sz, miss)
+}
+
+logic fn full_rec<T: ?Discard>(v: Snap<T>) -> @(
+    rec_in<T>(filled<T>(v)) === Option::Some(rec_of(v, copyable<T>()))
+) {
+    rewrite filled<T>(v) => Slot::Init(v) by filled_is<T>(v);
+    prove!(rec_in<T>(Slot::Init(v)) === unfold!(rec_in<T>(Slot::Init(v))))
+}
+
+logic fn full_cell<T: ?Discard>(a: Loc, v: Snap<T>) -> @(
+    cell_of<T>(a, filled<T>(v))
+        === one_cell(
+            a,
+            CellSides::whole(
+                layout_size<T>(),
+                layout_align<T>(),
+                Option::Some(rec_of(v, copyable<T>())),
+            ),
+        )
+) {
+    rewrite cell_of<T>(a, filled<T>(v)) => unfold!(cell_of<T>(a, filled<T>(v)));
+    rewrite rec_in<T>(filled<T>(v)) => Option::Some(rec_of(v, copyable<T>())) by full_rec<T>(v);
+    _
+}
+
+logic fn full_books(
+    m: View,
+    x: HeapStake,
+    y: HeapStake,
+    rest: HeapStake,
+    same: @(x === y),
+    h: @(<Heap as Corp>::books(m, <HeapStake as Charter>::join(x, rest))),
+) -> @(hbooks(m, hjoin(y, rest))) {
+    rewrite y => x by sym(same);
+    rewrite <Heap as Corp>::books(m, <HeapStake as Charter>::join(x, rest))
+        => hbooks(m, <HeapStake as Charter>::join(x, rest))
+        by Heap::books_is(m, <HeapStake as Charter>::join(x, rest));
+    rewrite <HeapStake as Charter>::join(x, rest) => hjoin(x, rest) by HeapStake::join_is(x, rest);
+    h
+}
+
+logic fn cell_never_lost<T: ?Discard>(
+    a: Loc,
+    v: Snap<T>,
+    m: View,
+    rest: HeapStake,
+    h: @(<Heap as Corp>::books(m, <HeapStake as Charter>::join(cell_of<T>(a, filled<T>(v)), rest))),
+) -> @(!<Heap as Corp>::books(m, rest)) {
+    let r = rec_of(v, copyable<T>());
+    let full = one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::Some(r)));
+    let had: @(hbooks(m, hjoin(full, rest))) =
+        full_books(m, cell_of<T>(a, filled<T>(v)), full, rest, full_cell<T>(a, v), h);
+    rewrite <Heap as Corp>::books(m, rest) => hbooks(m, rest) by Heap::books_is(m, rest);
+    full_missed(m, a, layout_size<T>(), layout_align<T>(), r, rest, had)
 }
 
 impl Heap {

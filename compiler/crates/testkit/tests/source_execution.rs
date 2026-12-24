@@ -156,6 +156,13 @@ fn a_claim_to_a_heap_cell_is_not_exchanged_for_nothing() {
     assert!(error.contains("books_drop"), "{error}");
 }
 
+/// std proves that the Heap's books do not hold with the claim to a full cell
+/// missing, so no exchange gives nothing for one.
+#[test]
+fn the_heap_accounts_for_every_full_cell() {
+    assert_source_returns_42(include_str!("source-runs/heap-cell-always-claimed.prvb"));
+}
+
 #[test]
 fn an_implementation_names_the_indices_its_type_fixes() {
     let text = include_str!("../../elab/tests/implementation-indices.prvb");
