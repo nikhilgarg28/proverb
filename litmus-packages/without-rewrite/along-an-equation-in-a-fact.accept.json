@@ -1,0 +1,13 @@
+{
+  "question": "Is an equation used where its left side is in a fact, by `search` and by `subst`?",
+  "spec": [
+    "logic.eq.replace",
+    "logic.eq.use"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::subst;\nuse std::proof::Goal;\n\nlogic fn carried(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(a))) -> @(p(b)) {\n    prove!(_) by |g: Goal| g.search(names!())\n}\n\nlogic fn by_hand(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(a))) -> @(p(b)) {\n    subst(e, p, h)\n}\n"
+  }
+}

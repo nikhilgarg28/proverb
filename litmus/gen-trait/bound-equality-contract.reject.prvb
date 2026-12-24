@@ -2,6 +2,7 @@
 //~ spec: gen.std.equality, gen.trait.contract
 
 // file: app/main.prvb
+use std::proof::Goal;
 use std::cmp::PartialEq as Compare;
 use std::marker::{Copy, Discard};
 use std::logical::{False, ModelOf};
@@ -15,8 +16,7 @@ impl Compare for Badge {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => self.code === other.code by
-            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
+        let known: @(Self::equivalent(self, other) <==> self.code === other.code) = prove!(_) by |g: Goal| g.open(names!(Self::equivalent)).check();
         self.code != other.code
     }
 }
@@ -56,8 +56,7 @@ impl<T: Compare + ?Discard> Compare for Packet<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) by
-            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
+        let known: @(Self::equivalent(self, other) <==> T::equivalent(self.payload, other.payload)) = prove!(_) by |g: Goal| g.open(names!(Self::equivalent)).check();
         self.payload == other.payload
     }
 }
@@ -96,6 +95,7 @@ fn main() -> u32 {
 }
 
 // file: std/cmp/lib.prvb
+use std::proof::Goal;
 use std::logical::{False, ModelOf};
 
 // A checked relation used to isolate runtime comparison dispatch from the
@@ -112,8 +112,7 @@ impl PartialEq for bool {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => self === other by
-            prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
+        let known: @(Self::equivalent(self, other) <==> self === other) = prove!(_) by |g: Goal| g.open(names!(Self::equivalent)).check();
         self == other
     }
 }

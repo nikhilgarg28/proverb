@@ -1,9 +1,11 @@
 //~ question: Do nested control guards keep only their primitive dependencies (a program with `known`, `learn`)?
 //~ spec: logic.facts.flow, logic.capture
 
+use std::proof::Goal;
+
 
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n)));
+    let known2: @(known(n)) = prove!(_) by |g: Goal| g.open(names!(known)).check();
 }
  fn f(n:u32,c:bool) { { learn(n); if c { return; } else {} }; prove(known(n)); } //~ error[P0312]: cannot prove `(known(n))`
