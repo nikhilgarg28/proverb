@@ -4013,7 +4013,7 @@ impl<'p> Kernel<'p> {
     ) -> Result<Term, String> {
         let names: Vec<String> = l.iter().map(|(x, _)| x.clone()).collect();
         let scope = Scope {
-            inds: &self.program.inductives,
+            program: self.program,
             l,
             names: &names,
         };
@@ -5445,7 +5445,7 @@ impl<'p> Kernel<'p> {
         l: &[(String, LogicalTy)],
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
-        let inds = &self.program.inductives;
+        let program = self.program;
         let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
@@ -5478,7 +5478,7 @@ impl<'p> Kernel<'p> {
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
             let scope = Scope {
-                inds,
+                program,
                 l: &tele.full,
                 names: &tele.names,
             };
@@ -5507,7 +5507,7 @@ impl<'p> Kernel<'p> {
                 tele.ids.resize_with(at + 1, Ids::default);
             }
             let scope = Scope {
-                inds,
+                program,
                 l: &tele.full,
                 names: &tele.names,
             };
@@ -6881,7 +6881,7 @@ pub fn lower_closed(st: &mut Store, t: Tm) -> Result<Term, String> {
 /// variable named by one of them is that binder's index.
 pub fn lower_under(st: &mut Store, names: &[String], t: Tm) -> Result<Term, String> {
     let scope = Scope {
-        inds: &LayeredVec::new(),
+        program: &Program::default(),
         l: &[],
         names,
     };
@@ -6988,7 +6988,7 @@ mod graph_tests {
     fn compare(env: &mut CheckedLogicEnv, st: &mut Store, names: &[String], t: Tm) {
         env.with_store(st, |env| {
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                program: &Program::default(),
                 l: &[],
                 names,
             };
@@ -7063,7 +7063,7 @@ mod graph_tests {
         }
         env.with_store(st, |env| {
             let scope = Scope {
-                inds: &LayeredVec::new(),
+                program: &Program::default(),
                 l: &[],
                 names: &["x".into()],
             };

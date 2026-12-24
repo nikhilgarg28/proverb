@@ -1,25 +1,24 @@
 //~ question: Do scoped proofs in generic code run with dictionary and specialized calls?
 //~ spec: logic.facts.flow, elab.dictionary
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn early<T: ?Discard>(x: T,choose: bool) -> (r: T)
     gives(@(same<ModelOf<T>>(x,r))) {
     if choose {
         let result = identity<T>(x);
-        let equation = prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-        rewrite same<ModelOf<T>>(result,result) => (result === result) by equation;
+        let known: @(same<ModelOf<T>>(result,result)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
         prove(same<ModelOf<T>>(result,result));
         return result;
     } else {
         let result = identity<T>(x);
         prove(same<ModelOf<T>>(result,result)) by {
-            rewrite same<ModelOf<T>>(result,result) => (result === result) by prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-            _
+            prove!(_) by |g: Goal| g.open(names!(same)).check()
         };
         result
     }
@@ -28,12 +27,11 @@ fn scoped<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
     let result = identity<T>(x);
     {
         let inner = identity<T>(result);
-        rewrite same<ModelOf<T>>(inner,inner) => (inner === inner) by prove!(same<ModelOf<T>>(inner,inner) === unfold!(same<ModelOf<T>>(inner,inner)));
+        let known: @(same<ModelOf<T>>(inner,inner)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
         prove(same<ModelOf<T>>(inner,inner));
     };
     let exported: @(same<ModelOf<T>>(result,result)) = {
-        rewrite same<ModelOf<T>>(result,result) => (result === result) by prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(same)).check()
     };
     prove(same<ModelOf<T>>(result,result)) by exported;
     result
