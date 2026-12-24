@@ -30,4 +30,6 @@ fn renewed<T: ?Discard, a: Loc>(full: Grant<T, a, FULL>) -> (kept: Grant<T, a, F
     Grant::from_holding(s, again)
 }
 
-fn main() -> u32 { 0 }
+fn main() -> u32 {
+    0
+}

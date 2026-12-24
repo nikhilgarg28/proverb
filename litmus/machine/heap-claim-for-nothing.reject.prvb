@@ -9,14 +9,38 @@ use foundation::perm::Charter;
 use std::heap::{Grant, HeapStake, Slot, cell_of};
 use std::perm::Heap;
 
-// The books that hold with the cell claimed have to hold with it unclaimed.
+// Books that hold with `x` claimed would have to hold with `x` unclaimed. No
+// law of a Corp says so.
+logic fn without(
+    v: View,
+    x: HeapStake,
+    rest: HeapStake,
+    h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+) -> @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest))) {
+    let turned: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(rest, x))) = {
+        rewrite <HeapStake as Charter>::join(rest, x)
+            => <HeapStake as Charter>::join(x, rest)
+            by <HeapStake as Charter>::comm(rest, x);
+        h
+    };
+    let kept: @(<Heap as Corp>::books(v, rest)) =
+        <Heap as Corp>::books_drop(v, rest, x, turned); //~ error[P0203]: `books_drop`
+    rewrite <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest)
+        => <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
+        by <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
+    rewrite <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
+        => rest
+        by <HeapStake as Charter>::unit(rest);
+    kept
+}
+
 logic fn nothing_for(x: HeapStake) -> @(exchanges<Heap>(x, <HeapStake as Charter>::empty())) {
     exchanges_by<Heap>(
         x,
         <HeapStake as Charter>::empty(),
         |v: View| |rest: HeapStake| |
             h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
-        | _, //~ error[P0312]: no fact in scope proves
+        | without(v, x, rest, h),
     )
 }
 

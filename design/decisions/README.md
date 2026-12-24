@@ -14,7 +14,7 @@ when it is out of date.
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
 | [Every assignment installs the new value, then drops the old one, for locals, fields, elements and places reached through references alike](assignment-installs-then-drops.md) | 2026-12-18 08:34Z | `mach.assign`, `values.open.assign`, ch14 `p = e`, `values.element.move` | D160 |
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
-| [PROVISIONAL (agent): `trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-23 | `corp.trait` | — |
+| [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
 | [Bounded omega-style `linear` procedure in search with caps; certificate checked by kernel (RFC 0047)](bounded-linear-arithmetic-in-search.md) | 2026-12-10 | search | D41 |
 | [`copy`, `move` and `write_bytes` count elements of `T`, not bytes](bulk-operations-count-elements.md) | 2026-12-18 19:16Z | `mach.model` | D161 |
@@ -41,7 +41,7 @@ when it is out of date.
 | [Core join variable defined by common content (`join J[x -> v := t]`)](core-join-variable-by-common-content.md) | 2026-12-15 23:05Z | Core | D100 |
 | [Core `let` keeps its value](core-let-keeps-value.md) | 2026-12-12 20:18Z | Core | D68 |
 | [Core names primitive results SSA-style](core-names-primitive-results.md) | 2026-12-11 04:3xZ | Core | D52 |
-| [A Corp's Shares are RFC 0080's `Share` at one reserved asset per Corp (`corp_asset<C>()`): `create` never lands there, `update` is replaced by a books-keeping `exchange`, Shares stay affine and books must survive a dropped part of a stake (`books_drop`)](corp-shares-at-reserved-asset.md) | 2026-12-18 20:38Z | `corp.trait` | D164 |
+| [A Corp's Shares are RFC 0080's `Share` at one reserved asset per Corp (`corp_asset<C>()`): `create` never lands there, `update` is replaced by a books-keeping `exchange`, Shares stay affine and books must survive a dropped part of a stake (`books_drop`)](corp-shares-at-reserved-asset.md) (superseded by [Books account for every claim](books-account-for-every-claim.md) (the law `books_drop`; the reserved asset and `exchange` stay)) | 2026-12-18 20:38Z | `corp.trait` | D164 |
 | [Library Corps supply their own interpretation of machine memory and prove each access against it (expressiveness over a fixed base points-to)](corps-interpret-machine-memory.md) | 2026-12-16 10:33Z | `corp.trait` | D148 |
 | [Decision 1: `decide!(n === 0)` in a logical `if`](decide-in-logical-if.md) | 2026-12-15 19:05Z | ch05 | D86 |
 | [A logic fn that returns `Prop` declares its decider with an attribute, `#[decidable]` or `#[decidable(proof)]`, not with an `impl`](decider-is-an-attribute-on-the-fn.md) | 2026-12-23 11:09Z | `logic.decide.fn`, `logic.decide.fn.proof` (RFC 0113, D1) | — |
