@@ -3,8 +3,9 @@
 pub mod graph;
 mod indexed;
 pub use indexed::{map_items, try_for_each_index};
+use std::any::Any;
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, mpsc};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 pub fn workers(threads: usize) -> usize {
     match threads {
@@ -19,6 +20,11 @@ pub fn workers(threads: usize) -> usize {
 /// nothing to do. The bound keeps a slow first item from accumulating a
 /// whole program's worth of private term stores behind it.
 const AHEAD: usize = 64;
+
+/// How many results per worker the reducer takes at a time while all have
+/// enough to do. To wake it is a system call that can cost more than a small
+/// job.
+const TOGETHER: usize = 8;
 
 /// One pool per pass, with at most [`AHEAD`] outstanding items per worker.
 pub fn ordered<T: Send, E>(
@@ -98,30 +104,53 @@ pub fn discover_with_replay<J: Send, T: Send, E>(
     dispatch(roots, threads, replay, || || &work, publish)
 }
 
-/// The jobs that no worker has yet, the earliest first: it is the one that
-/// publication will wait for. Workers take one without a round trip to the
-/// reducer.
-struct Queue<J> {
-    state: Mutex<State<J>>,
+/// What the workers and the reducer share. Workers take a job without a
+/// round trip to the reducer.
+struct Queue<J, T> {
+    state: Mutex<State<J, T>>,
+    /// For workers without a job.
     ready: Condvar,
+    /// For the reducer.
+    done: Condvar,
+    workers: usize,
 }
 
-struct State<J> {
+struct State<J, T> {
+    /// Those that no worker has yet, the earliest first: it is the one that
+    /// publication will wait for.
     jobs: VecDeque<(usize, J)>,
     over: bool,
     /// The workers that wait for a job. Waking one is a system call, so
     /// nobody is woken when all are busy.
     idle: usize,
+    /// Those that the reducer has not taken yet.
+    results: Vec<(usize, T)>,
+    reducer: Reducer,
+    panic: Option<Box<dyn Any + Send>>,
 }
 
-impl<J> Queue<J> {
+#[derive(PartialEq)]
+enum Reducer {
+    /// It looks at the results again before it sleeps.
+    Awake,
+    /// It can publish nothing before this result.
+    Awaits(usize),
+    /// It sleeps on for more, although it could go on.
+    Ready,
+}
+
+impl<J, T> Queue<J, T> {
+    fn state(&self) -> MutexGuard<'_, State<J, T>> {
+        self.state.lock().unwrap()
+    }
+
     fn push(&self, jobs: &mut Vec<(usize, J)>) {
         let count = jobs.len();
         if count == 0 {
             return;
         }
         let idle = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state();
             state.jobs.extend(jobs.drain(..));
             state.idle
         };
@@ -130,32 +159,71 @@ impl<J> Queue<J> {
         }
     }
 
-    fn claim(&self) -> Option<(usize, J)> {
-        let mut state = self.state.lock().unwrap();
-        loop {
-            if state.over {
-                return None;
+    /// Hand in the result of one job and take the next.
+    fn claim(&self, result: Option<(usize, T)>) -> Option<(usize, J)> {
+        let mut state = self.state();
+        if let Some((index, result)) = result {
+            state.results.push((index, result));
+            if state.reducer == Reducer::Awaits(index) {
+                state.reducer = Reducer::Ready;
             }
-            if let Some(job) = state.jobs.pop_front() {
-                return Some(job);
-            }
+        }
+        let mut job = state.jobs.pop_front();
+        // The reducer may know more jobs, so they must not run out.
+        if state.reducer == Reducer::Ready
+            && (state.jobs.len() < self.workers || state.results.len() >= TOGETHER * self.workers)
+        {
+            state.reducer = Reducer::Awake;
+            self.done.notify_one();
+        }
+        while job.is_none() && !state.over {
             state.idle += 1;
             state = self.ready.wait(state).unwrap();
             state.idle -= 1;
+            job = state.jobs.pop_front();
         }
+        job.filter(|_| !state.over)
+    }
+
+    /// The reducer raises the panic of a worker, and never waits for a job
+    /// that is lost.
+    fn fail(&self, panic: Box<dyn Any + Send>) {
+        let mut state = self.state();
+        state.panic.get_or_insert(panic);
+        state.reducer = Reducer::Awake;
+        self.done.notify_one();
+    }
+
+    /// All results so far, the awaited one among them.
+    fn take(&self, awaited: usize, results: &mut Vec<(usize, T)>) {
+        let mut state = self.state();
+        if state.panic.is_none() && state.results.iter().all(|&(index, _)| index != awaited) {
+            state.reducer = Reducer::Awaits(awaited);
+            while state.reducer != Reducer::Awake {
+                state = self.done.wait(state).unwrap();
+            }
+        }
+        if let Some(panic) = state.panic.take() {
+            drop(state);
+            std::panic::resume_unwind(panic);
+        }
+        std::mem::swap(results, &mut state.results);
     }
 }
 
 // Wake all sleepers before the scope joins, even if publication fails
 // or a worker panic is resumed. Drop abandoned jobs outside the lock.
-struct Close<'a, J>(&'a Queue<J>);
+struct Close<'a, J, T>(&'a Queue<J, T>);
 
-impl<J> Drop for Close<'_, J> {
+impl<J, T> Drop for Close<'_, J, T> {
     fn drop(&mut self) {
         let _abandoned = {
-            let mut state = self.0.state.lock().unwrap();
+            let mut state = self.0.state();
             state.over = true;
-            std::mem::take(&mut state.jobs)
+            (
+                std::mem::take(&mut state.jobs),
+                std::mem::take(&mut state.results),
+            )
         };
         self.0.ready.notify_all();
     }
@@ -205,35 +273,38 @@ where
             jobs: VecDeque::new(),
             over: false,
             idle: 0,
+            results: Vec::new(),
+            reducer: Reducer::Awake,
+            panic: None,
         }),
         ready: Condvar::new(),
+        done: Condvar::new(),
+        workers: n,
     };
     std::thread::scope(|scope| {
         let _close = Close(&queue);
-        let (finished, done) = mpsc::channel();
         for _ in 0..n {
-            let finished = finished.clone();
             let init = fork();
             let queue = &queue;
             scope.spawn(move || {
-                let mut init = Some(init);
-                let mut worker = None;
-                while let Some((index, job)) = queue.claim() {
-                    // Forward panics so the reducer never waits for a lost claim.
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let run = || {
+                    let mut init = Some(init);
+                    let mut worker = None;
+                    let mut result = None;
+                    while let Some((index, job)) = queue.claim(result) {
                         let work = worker.get_or_insert_with(|| init.take().unwrap()());
-                        work(job)
-                    }));
-                    let failed = result.is_err();
-                    if finished.send((index, result)).is_err() || failed {
-                        break;
+                        result = Some((index, work(job)));
                     }
+                };
+                let run = std::panic::AssertUnwindSafe(run);
+                if let Err(panic) = std::panic::catch_unwind(run) {
+                    queue.fail(panic);
                 }
             });
         }
-        drop(finished);
         let mut next = start;
         let mut jobs = Vec::new();
+        let mut results = Vec::new();
         while start < pending.total {
             while next < pending.total && next - start < window {
                 let job = take(&mut pending);
@@ -250,11 +321,12 @@ where
             }
             queue.push(&mut jobs);
             // The next slot may already be complete, including a full
-            // window of hits with no workers producing messages.
+            // window of hits with no workers that hand in anything.
             if ready[start % window].is_none() {
-                let (index, result) = done.recv().unwrap();
-                let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-                ready[index % window] = Some(result);
+                queue.take(start, &mut results);
+                for (index, result) in results.drain(..) {
+                    ready[index % window] = Some(result);
+                }
             }
             while let Some(result) = ready[start % window].take() {
                 publish(start, result, &mut pending)?;
@@ -269,6 +341,7 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
 
     #[test]
     fn workers_keep_private_state_and_stop_after_a_panic() {
@@ -308,6 +381,38 @@ mod tests {
             .unwrap();
         });
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_reducer_sleeps_while_the_workers_have_enough_to_do() {
+        // How many results there are when the reducer that awaits the second
+        // one is woken.
+        let results = |jobs: usize| {
+            let queue = Queue {
+                state: Mutex::new(State {
+                    jobs: (0..jobs).map(|i| (i, i)).collect(),
+                    over: false,
+                    idle: 0,
+                    results: vec![],
+                    reducer: Reducer::Awaits(1),
+                    panic: None,
+                }),
+                ready: Condvar::new(),
+                done: Condvar::new(),
+                workers: 1,
+            };
+            let mut result = None;
+            loop {
+                result = queue.claim(result);
+                let state = queue.state();
+                if state.reducer == Reducer::Awake {
+                    break state.results.len();
+                }
+            }
+        };
+        assert_eq!(results(100), TOGETHER);
+        assert_eq!(results(5), 4);
+        assert_eq!(results(3), 2);
     }
 
     #[test]
@@ -381,8 +486,7 @@ mod tests {
 
     #[test]
     fn publish_before_join_and_bound_speculation_on_error() {
-        use std::sync::{Mutex, mpsc::channel};
-        let (send, receive) = channel();
+        let (send, receive) = mpsc::channel();
         let receive = Mutex::new(receive);
         let count = AtomicUsize::new(0);
         let result = ordered(

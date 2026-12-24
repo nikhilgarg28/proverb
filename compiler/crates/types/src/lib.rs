@@ -1556,11 +1556,12 @@ fn run(
             },
         );
     }
-    // Only a cold traversal batches. Keep the sparse dispatcher and live
-    // replay free of group allocation or speculative dependency lookups.
+    // Ask for the results of many functions at a time, unless the session has
+    // most of them: then nearly every group would be asked for in vain.
     const WIDTH: usize = 128;
     let batches = incremental.and_then(|(cache, revisions)| {
-        if prior.is_some_and(|p| !p.entries.is_empty()) || jobs.len() < 2 {
+        let known = prior.map_or(0, |p| p.entries.iter().flatten().count());
+        if jobs.len() < 2 || known * 2 > jobs.len() {
             return None;
         }
         cache.body_reader()?;
