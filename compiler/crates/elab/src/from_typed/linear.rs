@@ -1392,12 +1392,12 @@ fn to_nat_facts(st: &mut Store, a: Tm, x: Tm, h: Tm, out: &mut Vec<Fact>) {
     let (nat, zero) = (konst(st, "Nat"), num(st, 0));
     let whole = tm!(st, ["Int.le" ["Int.ofNat" zero] {0}]);
     let none = tm!(st, ["Eq" @[1] nat ["Lin.ineg" {1}] zero]);
-    let no_neg = tm!(st, ["Eq" @[1] nat ["Lin.ineg" ["Int.negSucc" {1}]] zero]);
+    let below = tm!(st, ["Eq" @[1] nat ["Lin.ineg" ["Int.negSucc" {1}]] zero]);
     let no_neg = tm!(st, ["Int.rec" @[0]
         [fun ["Int"] [pi whole none]]
         [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.ofNat" {0}]] ["Eq.refl" @[1] nat zero]]]
         [fun nat [fun ["Int.le" ["Int.ofNat" zero] ["Int.negSucc" {0}]]
-            ["False.elim" @[0] no_neg {0}]]]
+            ["False.elim" @[0] below {0}]]]
         x h]);
     if let Some(("Int.subNatNat", parts)) = spine(st, x)
         && let [m, s] = parts[..]
