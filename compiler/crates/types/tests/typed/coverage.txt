@@ -10,7 +10,6 @@
 3: an index that is not a parameter in scope
 3: this static initializer
 2: an `extern fn` pointer type
-2: an unrestricted logical type parameter
 2: this name as a value
 1: a call with a different number of arguments
 1: a permission field without checked indices

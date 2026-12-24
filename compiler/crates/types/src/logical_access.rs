@@ -7,8 +7,9 @@ use proverb_resolve::{ModuleId, World};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Constructor {
     Declaration(u32),
-    /// The structural model of a declaration, a logical type of its own.
-    Model(u32),
+    /// the structural model of a struct, tuple-struct or enum, a nominal
+    /// logical type of its own (`types.logical.model`, RFC 0044 T6)
+    StructuralModel(u32),
     Tuple(usize),
     Integer(IntTy),
     Float(u8),
