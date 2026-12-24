@@ -1,11 +1,11 @@
 //~ question: Is the standard lifetime an opaque logical value type?
 //~ spec: life.types, types.logical.opaque
 
+use std::proof::Goal;
 use std::lifetime::Lifetime as Key;
 
 logic fn keep<k: Key>(other: Key) -> Key { k }
 
 logic fn law(k: Key, other: Key) -> @(keep<k>(other) === k) {
-    rewrite keep<k>(other) => k by prove!(keep<k>(other) === unfold!(keep<k>(other)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(keep)).check()
 }

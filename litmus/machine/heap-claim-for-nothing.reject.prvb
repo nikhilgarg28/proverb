@@ -18,19 +18,13 @@ logic fn without(
     h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
 ) -> @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest))) {
     let turned: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(rest, x))) = {
-        rewrite <HeapStake as Charter>::join(rest, x)
-            => <HeapStake as Charter>::join(x, rest)
-            by <HeapStake as Charter>::comm(rest, x);
+        let known = <HeapStake as Charter>::comm(rest, x);
         h
     };
     let kept: @(<Heap as Corp>::books(v, rest)) =
         <Heap as Corp>::books_drop(v, rest, x, turned); //~ error[P0203]: `books_drop`
-    rewrite <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest)
-        => <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        by <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
-    rewrite <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        => rest
-        by <HeapStake as Charter>::unit(rest);
+    let known2 = <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
+    let known3 = <HeapStake as Charter>::unit(rest);
     kept
 }
 

@@ -1,0 +1,7 @@
+//~ question: Is arithmetic used to find that a conclusion is denied?
+//~ spec: logic.hole.fact, logic.hole.principle, logic.hole.linear.never
+//~ rfc: 0119
+
+logic fn far(x: Nat, y: Nat, h: @(y > 3 ==> x < 7), k: @(x >= 9)) -> @(y <= 3) {
+    _ //~ error[P0312]: no fact in scope proves
+}

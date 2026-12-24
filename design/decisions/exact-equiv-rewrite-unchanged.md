@@ -7,3 +7,4 @@
 - **Serves:** P1
 - **Recorded in:** RFC 0084 (PR #291), issues/exact-equivalence.md
 - **Audit:** —
+- **Superseded by:** [rewrite-is-removed](rewrite-is-removed.md) (what it says of `rewrite`; `exact(h)` stays)

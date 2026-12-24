@@ -1,20 +1,20 @@
 error[P0281]: nothing determines `a` in this call of `widen`
-  --> app/main.prvb:16:5
+  --> app/main.prvb:15:5
    |
  5 | logic fn widen<a: Int>(h: @(0 < a)) -> @(0 <= a) { _ }
    |          ----- declared here
 ...
-16 |     widen(p)
+15 |     widen(p)
    |     ^^^^^^^^ `a` is not written, and no proof argument finds it
 help: write it in `widen<..>`, or pass a proof whose stated proposition has the form the parameter's has, as written
 
 error[P0281]: nothing determines `a` in this call of `some_le`
-  --> app/main.prvb:22:14
+  --> app/main.prvb:21:14
    |
-20 | logic fn some_le<a: Nat>(h: @(forall |i: Nat| a <= i + a)) -> @(0 <= a) { _ }
+19 | logic fn some_le<a: Nat>(h: @(forall |i: Nat| a <= i + a)) -> @(0 <= a) { _ }
    |          ------- declared here
 ...
-22 |     let _q = some_le(p);
+21 |     let _q = some_le(p);
    |              ^^^^^^^^^^ `a` is not written, and no proof argument finds it
 help: write it in `some_le<..>`, or pass a proof whose stated proposition has the form the parameter's has, as written
 

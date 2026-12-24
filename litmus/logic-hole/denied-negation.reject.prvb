@@ -1,0 +1,8 @@
+//~ question: Is any proposition known where its negation is denied?
+//~ spec: logic.hole.fact
+//~ rfc: 0119
+
+// `!!p` proves `p` only where `p` can be decided
+logic fn twice(p: Prop, h: @(!!p)) -> @(p) {
+    _ //~ error[P0312]: no fact in scope proves
+}

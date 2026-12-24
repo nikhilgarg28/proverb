@@ -12,7 +12,6 @@ logic fn found(x: Int, p: @(pos(x))) -> @(pos(x)) {
 
 // matched as written: `pos(x)` is not `0 < a`
 logic fn written_form(x: Int, p: @(pos(x))) -> @(0 <= x) {
-    rewrite pos(x) => unfold!(pos(x));
     widen(p)
 }
 

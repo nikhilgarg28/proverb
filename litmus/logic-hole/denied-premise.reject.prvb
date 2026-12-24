@@ -1,0 +1,7 @@
+//~ question: Does a denied premise deny the conclusion?
+//~ spec: logic.hole.fact
+//~ rfc: 0119
+
+logic fn converse(p: Prop, x: Nat, h: @(p ==> x < 7), n: @(!p)) -> @(x >= 7) {
+    _ //~ error[P0312]: no fact in scope proves
+}

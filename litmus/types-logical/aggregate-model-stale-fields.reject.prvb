@@ -1,12 +1,13 @@
 //~ question: Are aggregate model certificates with changed fields or stale values rejected?
 //~ spec: types.logical.model, logic.version
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 #[derive(Copy)] struct Pair { n:u32, b:bool }
 #[derive(Copy)] struct Wrap<T:Copy> { value:T }
 logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => x === x by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {
@@ -24,8 +25,7 @@ fn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
 }
 fn choose(x:Pair,y:Pair,b:bool)->Pair {
     let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };
-    let h=prove!(same<ModelOf<Pair>>(r,r) === unfold!(same<ModelOf<Pair>>(r,r)));
-    rewrite same<ModelOf<Pair>>(r,r) => r === r by h;
+    let known: @(same<ModelOf<Pair>>(r,r)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     prove(same<ModelOf<Pair>>(r,r));
     r
 }
@@ -38,12 +38,12 @@ logic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(valu
 logic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }
 fn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {
     let n=p.n;
-    rewrite same<Nat>(p.n,n) => p.n === n by prove!(same<Nat>(p.n,n) === unfold!(same<Nat>(p.n,n)));
+    let known: @(same<Nat>(p.n,n)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     n
 }
 fn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {
     let value=p.value;
-    rewrite same<ModelOf<T>>(p.value,value) => p.value === value by prove!(same<ModelOf<T>>(p.value,value) === unfold!(same<ModelOf<T>>(p.value,value)));
+    let known: @(same<ModelOf<T>>(p.value,value)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     value
 }
 fn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {

@@ -1,9 +1,9 @@
-//~ question: Can a rewrite substitute along a == b at a type that is only Equiv?
-//~ spec: logic.hole.laws, logic.rewrite
+//~ question: Can a strategy replace along a == b at a type that is only Equiv?
+//~ spec: logic.hole.laws, logic.eq.replace
 //~ rfc: 0084
 
+use std::proof::Goal;
 use std::logical::Equiv;
 logic fn use_it<T: Copy + Equiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
-    rewrite a => b; //~ error[P0312]: no fact in scope proves
-    pa
+    prove!(_) by |g: Goal| g.search(names!()) //~ error[P0312]: the strategy found no proof
 }

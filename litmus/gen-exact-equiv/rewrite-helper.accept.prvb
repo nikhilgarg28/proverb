@@ -1,9 +1,10 @@
-//~ question: Can a rewrite use std::logical::exact to substitute along a == b?
+//~ question: Can a strategy use std::logical::exact to replace along a == b?
 //~ spec: gen.std.exact-equiv.helper
 //~ rfc: 0084
 
+use std::proof::Goal;
 use std::logical::{ExactEquiv, exact};
 logic fn use_it<T: Copy + ExactEquiv>(a: T, b: T, p: T -> Prop, h: @(a == b), pa: @(p(a))) -> @(p(b)) {
-    rewrite a => b by exact(h);
-    pa
+    let known = exact(h);
+    prove!(_) by |g: Goal| g.search(names!())
 }

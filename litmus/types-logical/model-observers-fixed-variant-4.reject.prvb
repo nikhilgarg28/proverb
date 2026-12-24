@@ -1,6 +1,7 @@
 //~ question: Are model observers that change fields or nominal receivers rejected (a program with `Wrap`, `number`, `alias`)?
 //~ spec: types.logical.model, gen.trait.logical
 
+use std::proof::Goal;
 use std::logical::{ModelOf,congr,subst};
 #[derive(Copy)] struct Pair { n:u32, other:u32 }
 #[derive(Copy)] struct Wrap<T:Copy> { value:T }
@@ -31,14 +32,14 @@ logic fn field_subst(p:ModelOf<Pair>,q:ModelOf<Pair>,h:@(p === q))->@(p.n === q.
 }
 fn field(p:Pair)->(r:u32) gives(@(number(p) === r)) {
   let n=p.n;
-  rewrite number(p) => p.other by prove!(number(p) === unfold!(number(p))); //~ error[P0200]: this logical expression does not have the required type
+  let known: @(number(p) === p.other) = prove!(number(p) === unfold!(number(p))); //~ error[P0200]: this logical expression does not have the required type
   n
 }
 fn wrapped(w:Wrap<Pair>)->(r:u32) gives(@(nested(w) === r)) {
     let p=w.value;
     let n=field(p);
-    rewrite nested(w) => w.value.n by prove!(nested(w) === unfold!(nested(w)));
-    rewrite number(p) => p.other by prove!(number(p) === unfold!(number(p)));
+    let known: @(nested(w) === w.value.n) = prove!(_) by |g: Goal| g.open(names!(nested, number)).check();
+    let known2: @(number(p) === p.other) = prove!(_) by |g: Goal| g.open(names!(nested, number)).check();
     n
 }
 fn main()->u32 { wrapped(Wrap { value:Pair { n:42, other:9 } }) }

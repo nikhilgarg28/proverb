@@ -1,10 +1,10 @@
 const PRELUDE: &str = r#"
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n)));
+    let fact: @(known(n)) = prove!(unfold!(known(n)));
 }
 fn learn_both(n: u32) -> () gives(@(known(n) && known(n))) {
-    rewrite known(n) => (n === n) by prove!(known(n) === unfold!(known(n)));
+    let fact: @(known(n)) = prove!(unfold!(known(n)));
 }
 "#;
 

@@ -333,6 +333,23 @@ fn a_failed_arithmetic_proof_says_why_it_stopped() {
             "fn f(a: u32, b: u32) { let h = prove!(a * b < 1); }\nfn main() {}".to_owned(),
             "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
         ),
+        (
+            "fn f(a: u32, b: u32) { let h = prove!(a * b < 1) by linear; }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // an index names the access, and still says why
+        (
+            "fn f(a: &[u32], i: usize, j: usize) -> u32 needs(@(0 < j)) { a[i / j] }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
+        // a proof in a logic fn is checked on another path
+        (
+            "logic fn f(x: Nat, y: Nat, h: @(x < y)) -> @(x * y < 5) { _ }\nfn main() {}"
+                .to_owned(),
+            "`linear` read 1 product, quotient or remainder of non-numeral terms as unknowns",
+        ),
     ];
     for (i, (text, why)) in cases.iter().enumerate() {
         let path = dir.join(format!("case{i}.prvb"));

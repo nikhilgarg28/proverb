@@ -1,0 +1,17 @@
+{
+  "question": "Is a value taken at a type with an equal argument when nothing says so?",
+  "spec": [
+    "logic.eq.replace",
+    "logic.transport"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Phantom, !Discard)]\nstruct Turn<n: Nat> { _seal: () }\n\nfn renamed<n: Nat, m: Nat>(t: Turn<n>, h: @(n === m)) -> Turn<m> { t }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `Turn<m>`, found `Turn<n>`"
+  }
+}

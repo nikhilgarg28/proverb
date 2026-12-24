@@ -20,12 +20,8 @@ logic fn only_rest(
         )
     ),
 ) -> @(<Heap as Corp>::books(m, rest)) {
-    rewrite <HeapStake as Charter>::join(<HeapStake as Charter>::empty(), rest)
-        => <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        by <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
-    rewrite <HeapStake as Charter>::join(rest, <HeapStake as Charter>::empty())
-        => rest
-        by <HeapStake as Charter>::unit(rest);
+    let known = <HeapStake as Charter>::comm(<HeapStake as Charter>::empty(), rest);
+    let known2 = <HeapStake as Charter>::unit(rest);
     h
 }
 

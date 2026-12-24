@@ -1,16 +1,16 @@
-//~ question: Does a rewrite whose source is not yet evaluated match the evaluated goal?
-//~ spec: logic.rewrite.compare
+//~ question: Is a call in the goal opened when its argument is not yet evaluated?
+//~ spec: logic.eq.replace
 //~ rfc: 0079
+
+use std::proof::Goal;
 
 logic fn identity(n: Nat) -> Nat { n }
 
 logic fn by_sum() -> @(identity(1) === 1) {
-    rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(identity)).check()
 }
 
 logic fn by_alias(n: Nat) -> @(identity(n) === n) {
     let alias = n;
-    rewrite identity(alias) => alias by prove!(identity(alias) === unfold!(identity(alias)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(identity)).check()
 }

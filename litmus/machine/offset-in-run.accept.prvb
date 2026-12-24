@@ -2,6 +2,7 @@
 //~ spec: ptr.offset
 //~ rfc: 0107
 
+use std::proof::Goal;
 use foundation::corp::{offset, valid, within, Claim, State};
 use foundation::logical::{len, List, Snap};
 use foundation::marker::Phantom;
@@ -24,11 +25,10 @@ impl<T: ?Discard> Cells<T> {
     {
         let count: @(unfold!(Self::holds(self, (a, n)))) = fits;
         let bound: @(k < len(self.slots)) = {
-            rewrite len(self.slots) => n by count;
-            low
+            prove!(_) by |g: Goal| g.substitute().check()
         };
-        rewrite Self::stake(self, (a, n)) => unfold!(Self::stake(self, (a, n)));
-        run_within<T>(a, self.slots, k, bound)
+        let found = run_within<T>(a, self.slots, k, bound);
+        prove!(_) by |g: Goal| g.open(names!(Self::stake)).check()
     }
 }
 
@@ -40,8 +40,7 @@ fn cell<T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, c: &Claim<Heap, (Loc, Nat), Cell
     let ok: @(within<Heap>(Cells::stake(c.state, (a, n)), p.loc().elem<T>(k), layout_size<T>())) = {
         let there: @(within<Heap>(Cells::stake(c.state, (a, n)), a.elem<T>(k), layout_size<T>())) =
             Cells::inside(c.state, a, n, k, fits, low);
-        rewrite p.loc() => a;
-        _
+        prove!(_) by |g: Goal| g.substitute().check()
     };
     offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, &c, k) # (ok)
 }

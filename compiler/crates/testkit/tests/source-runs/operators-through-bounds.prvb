@@ -3,6 +3,7 @@
 // member through the bound in scope (`ops.trait`); the bound of the
 // member is proved from the facts in scope. Each is checked here as
 // generic code: std's integer members do not have bodies yet.
+use std::proof::Goal;
 use std::logical::ModelOf;
 use std::ops::{Add, AddAssign, Assurance, Neg, Not, Shl};
 
@@ -59,8 +60,8 @@ impl Not for Flag {
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
-        rewrite Self::not_ok(self) => (self.n === self.n) by prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
-        rewrite Self::not_value(self) => self.n by prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
+        let ok: @(Self::not_ok(self)) = prove!(_) by |g: Goal| g.open(names!(Self::not_ok)).check();
+        let value: @(self.n === Self::not_value(self)) = prove!(_) by |g: Goal| g.open(names!(Self::not_value)).check();
         self.n
     }
 }
@@ -75,8 +76,7 @@ fn read<T: Not<Output = u32>>(x: T) -> (answer: u32)
 impl Flag {
     fn execute() -> u32 {
         let f = Flag { n: 42 };
-        rewrite <Flag as Not>::not_ok(f) => (f.n === f.n)
-            by prove!(<Flag as Not>::not_ok(f) === unfold!(<Flag as Not>::not_ok(f)));
+        let known: @(<Flag as Not>::not_ok(f)) = prove!(_) by |g: Goal| g.open(names!(<Flag as Not>::not_ok)).check();
         let evidence = prove!(<Flag as Not>::not_ok(f));
         read(f) # {h: evidence}
     }

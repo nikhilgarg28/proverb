@@ -17,7 +17,8 @@ A step of a hole proves its goal from the facts, or leaves other goals to prove.
   to name. Where several facts, or both sides of a `||` goal, fit, each is
   tried, and it does not matter which one succeeds.
 - **It proves nothing twice.** The goals it leaves are made of parts of the goal,
-  are the goal with a known value put in, or are the premise of a fact. It never
+  are the goal with a known value put in, or are what a fact's form asks for: its
+  premise, or the negation of its conclusion. It never
   leaves one goal to be proved more than once, each time under other facts. The
   only goal proved more than once is `False`, where `logic.hole.ruled-out` asks
   once for each side of a fact whether it is impossible.

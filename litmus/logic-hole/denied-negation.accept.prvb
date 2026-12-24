@@ -1,0 +1,36 @@
+//~ question: Is a comparison known where its negation is denied?
+//~ spec: logic.hole.fact, fn.contract.return
+//~ rfc: 0119
+
+fn differs(a: usize, b: usize) -> (r: bool)
+    gives(@(r <==> a != b))
+{
+    a != b
+}
+
+// `r` is `false`, so `!(a != b)` is known, and with it `a === b`
+fn get(v: &[u32], a: usize, b: usize) -> u32
+    needs(@(b < v.len()))
+{
+    if differs(a, b) {
+        return 0;
+    }
+    v[a]
+}
+
+fn at_run_time(v: &[u32], a: usize, b: usize, k: u32) -> u32
+    needs(@(b < v.len()))
+{
+    if k > 3 && a != b {
+        return 0;
+    }
+    if k > 3 { v[a] } else { 0 }
+}
+
+logic fn of_a_bool(b: bool, x: Nat, h: @(!b ==> x < 7), n: @(x >= 7)) -> @(b) {
+    _
+}
+
+logic fn of_an_implication(x: Nat, y: Nat, h: @(!(x < 7 ==> y < 5))) -> @(x + 1 < 8 && y + 1 >= 6) {
+    _
+}

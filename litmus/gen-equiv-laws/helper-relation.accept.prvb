@@ -2,6 +2,7 @@
 //~ spec: gen.std.logical.laws
 //~ rfc: 0084
 
+use std::proof::Goal;
 use std::logical::PartialEquiv;
 logic fn same_key(a: Nat, b: Nat) -> Prop { a === b }
 #[derive(Logical, Copy)]
@@ -9,19 +10,9 @@ pub struct J { key: Nat }
 impl PartialEquiv for J {
     logic fn equiv(a: J, b: J) -> Prop { same_key(a.key, b.key) }
     logic fn symm(a: J, b: J, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
-        rewrite same_key(a.key, b.key) => unfold!(same_key(a.key, b.key));
-        rewrite (b == a) => unfold!(Self::equiv(b, a));
-        rewrite same_key(b.key, a.key) => unfold!(same_key(b.key, a.key));
-        _
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv, same_key))
     }
     logic fn trans(a: J, b: J, c: J, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(Self::equiv(a, b));
-        rewrite same_key(a.key, b.key) => unfold!(same_key(a.key, b.key));
-        rewrite (b == c) => unfold!(Self::equiv(b, c));
-        rewrite same_key(b.key, c.key) => unfold!(same_key(b.key, c.key));
-        rewrite (a == c) => unfold!(Self::equiv(a, c));
-        rewrite same_key(a.key, c.key) => unfold!(same_key(a.key, c.key));
-        _
+        prove!(_) by |g: Goal| g.search(names!(Self::equiv, same_key))
     }
 }

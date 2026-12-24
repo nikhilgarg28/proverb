@@ -7,3 +7,4 @@
 - **Serves:** P1
 - **Recorded in:** RFC 0079
 - **Audit:** —
+- **Superseded by:** [rewrite-is-removed](rewrite-is-removed.md)

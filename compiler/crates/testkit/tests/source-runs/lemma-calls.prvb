@@ -2,12 +2,13 @@
 // A lemma is a logic fn whose result is a proof. Its body may leave the
 // proof to the search (`_`), here after unfolding `good`; a call of it in
 // a run-time body is a fact of the rest of the block.
+use std::proof::Goal;
+
 logic fn good(n: Nat) -> Prop { n < 100 }
 
 logic fn good_42() -> @(good(42)) {
     let h = prove!(good(42) === unfold!(good(42)));
-    rewrite good(42) => (42 < 100) by h;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn needs_good(x: u32) -> u32 needs(@(good(x))) { x }

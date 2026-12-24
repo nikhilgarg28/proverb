@@ -1,6 +1,6 @@
 // A type argument only proofs fix: `T` of `sym` appears in no value the
 // call is given, so elaboration finds it from `h`'s proposition.
-logic fn sym<T, a: T, b: T>(h: @(a === b)) -> @(b === a) { rewrite a => b by h; prove!(b === a) }
+logic fn sym<T, a: T, b: T>(h: @(a === b)) -> @(b === a) { prove!(b === a) }
 
 fn nat(x: u32, y: u32) needs(h: @(x === y)) {
     prove!(y === x) by sym(h);

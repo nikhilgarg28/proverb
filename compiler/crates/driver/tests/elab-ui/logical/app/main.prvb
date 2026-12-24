@@ -1,3 +1,5 @@
+use std::proof::Goal;
+
 logic fn reflexive(n: Nat) -> @(n === n) { _ }
 logic fn impossible(n: Nat) -> @(n === n + 1) { _ }
 logic fn value_hole(n: Nat) -> Nat { _ }
@@ -6,8 +8,8 @@ fn ratio(a: u32, b: u32) -> u32 { a / b }
 fn unpromised(n: u32) { prove(n === 0); }
 
 logic fn model(n: Nat) -> Nat { n }
-fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); 7 }
-fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); n = 7; n }
+fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); 7 }
+fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); n = 7; n }
 fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
 
 logic fn recursive_rewrite(n: Nat, h: @(n === n + 1)) -> @(n === n) {

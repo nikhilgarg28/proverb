@@ -1,7 +1,8 @@
+use std::proof::Goal;
 use std::logical::ModelOf;
 logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
+    let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     x
 }
 fn early<T: ?Discard>(x: T,choose: bool) -> (r: T)
@@ -9,14 +10,13 @@ fn early<T: ?Discard>(x: T,choose: bool) -> (r: T)
     if choose {
         let result = identity<T>(x);
         let equation = prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-        rewrite same<ModelOf<T>>(result,result) => (result === result) using equation;
+        let known: @(same<ModelOf<T>>(result,result)) = prove!(_) by |g: Goal| g.substitute().check();
         prove(same<ModelOf<T>>(result,result));
         return result;
     } else {
         let result = identity<T>(x);
         prove(same<ModelOf<T>>(result,result)) by {
-            rewrite same<ModelOf<T>>(result,result) => (result === result) using prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-            _
+            prove!(_) by |g: Goal| g.open(names!(same)).check()
         };
         result
     }
@@ -25,12 +25,11 @@ fn scoped<T: Copy>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(x,r))) {
     let result = identity<T>(x);
     {
         let inner = identity<T>(result);
-        rewrite same<ModelOf<T>>(inner,inner) => (inner === inner) using prove!(same<ModelOf<T>>(inner,inner) === unfold!(same<ModelOf<T>>(inner,inner)));
+        let known: @(same<ModelOf<T>>(inner,inner)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
         prove(same<ModelOf<T>>(inner,inner));
     };
     let exported: @(same<ModelOf<T>>(result,result)) = {
-        rewrite same<ModelOf<T>>(result,result) => (result === result) using prove!(same<ModelOf<T>>(result,result) === unfold!(same<ModelOf<T>>(result,result)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(same)).check()
     };
     prove(same<ModelOf<T>>(result,result)) by exported;
     result

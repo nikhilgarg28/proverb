@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "logic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { rewrite p(n) => (n === n) by prove!(p(n) === unfold!(p(n))); _ }\n"
+    "app/main.prvb": "use std::proof::Goal;\n\nlogic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { prove!(_) by |g: Goal| g.open(names!(p)).check() }\n"
   }
 }

@@ -2,10 +2,13 @@
 //! edge chooses two earlier rows and an axis. It supplies neither coefficients
 //! nor proof terms. Rebuild those from today's context and check the result
 //! in the kernel exactly as for fresh search.
-use super::{Derivation, ROWS, Row};
+use super::{Derivation, Row};
 use num_traits::{Signed, Zero};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+/// The most steps a plan has: a longer refutation is searched for again.
+const STEPS: usize = 4096;
 
 /// Storage for untrusted search hints. Losing a hint costs only search.
 pub trait PlanStore: Send + Sync {
@@ -66,7 +69,7 @@ impl Trace {
             needed.extend([x, y]);
             true
         });
-        if self.0.is_empty() || self.0.len() > ROWS {
+        if self.0.is_empty() || self.0.len() > STEPS {
             return None;
         }
         let mut bytes = Vec::with_capacity(self.0.len() * 8);
@@ -88,7 +91,7 @@ pub(super) fn replay(p: &mut Derivation, inputs: &[Row], bytes: &[u8]) -> Option
 
 fn replay_inner(p: &mut Derivation, inputs: &[Row], bytes: &[u8]) -> Option<Row> {
     let (steps, tail) = bytes.as_chunks::<8>();
-    if steps.len() > ROWS || !tail.is_empty() {
+    if steps.len() > STEPS || !tail.is_empty() {
         return None;
     }
     // Saved numbers label the original graph. The dense IDs returned by
@@ -98,7 +101,7 @@ fn replay_inner(p: &mut Derivation, inputs: &[Row], bytes: &[u8]) -> Option<Row>
     for chunk in steps {
         let word = |i: usize| u16::from_le_bytes([chunk[i], chunk[i + 1]]) as usize;
         let (id, x, y, j) = (word(0), word(2), word(4), word(6));
-        if id <= previous || p.steps.len() > ROWS {
+        if id <= previous {
             return None;
         }
         let get = |i| {
@@ -211,7 +214,7 @@ mod tests {
             bytes[..15].to_vec(),
             bad_axis,
             forward,
-            vec![0; 8 * (ROWS + 1)],
+            vec![0; 8 * (STEPS + 1)],
         ] {
             let mut p = derivation(&problem());
             assert!(replay(&mut p, &problem(), &bad).is_none());

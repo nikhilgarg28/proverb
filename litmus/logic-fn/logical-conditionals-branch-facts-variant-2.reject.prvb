@@ -1,4 +1,6 @@
 //~ question: Are logical conditionals that exchange or export branch facts rejected (a program with `same`, `leak`)?
 //~ spec: logic.fn, logic.facts.flow
 
-logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) by prove!(same(n) === unfold!(same(n))); prove(same(n)); n } else { n }; _ } //~ error[P0312]: cannot prove `@(same(n))`
+use std::proof::Goal;
+
+logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { let known: @(same(n)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); prove(same(n)); n } else { n }; _ } //~ error[P0312]: no fact in scope proves what this needs

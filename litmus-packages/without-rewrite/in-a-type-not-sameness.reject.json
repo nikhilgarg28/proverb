@@ -1,0 +1,17 @@
+{
+  "question": "Does `t by h` take a proof of `a == b` at a type whose `==` is not sameness?",
+  "spec": [
+    "logic.transport",
+    "logic.eq.replace"
+  ],
+  "rfc": "0120",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::logical::PartialEquiv;\nuse std::proof::Goal;\n\n#[derive(Logical, Copy)]\nstruct Tag { name: Nat, note: Nat }\n\nimpl PartialEquiv for Tag {\n    logic fn equiv(a: Self, b: Self) -> Prop { a.name === b.name }\n    logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {\n        prove!(_) by |g: Goal| g.search(names!(Self::equiv))\n    }\n    logic fn trans(a: Self, b: Self, c: Self, h: @(a == b), k: @(b == c)) -> @(a == c) {\n        prove!(_) by |g: Goal| g.search(names!(Self::equiv))\n    }\n}\n\n#[derive(Phantom, !Discard)]\nstruct Token<t: Tag> { _seal: () }\n\nfn renamed<a: Tag, b: Tag>(t: Token<a>, h: @(a == b)) -> Token<b> { t by h }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this proof does not prove an equality"
+  }
+}

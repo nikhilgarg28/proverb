@@ -1,4 +1,5 @@
 use std::logical::ModelOf;
+use std::proof::Goal;
 trait Identity {
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
     fn identity(x: Self) -> (r: Self) gives(@(x === x), @(Self::same(x,r)));
@@ -8,7 +9,7 @@ impl Identity for u32 {
     fn identity(x: u32) -> (r: u32)
         gives(@(x === x),
               @(other(x,r))) {
-        rewrite other(x,x) => (x === x) by prove!(other(x,x) === unfold!(other(x,x)));
+        let known: @(other(x,x)) = prove!(_) by |g: Goal| g.open(names!(other)).check();
         x
     }
 }

@@ -344,9 +344,32 @@ lengths ([logic.hole.length](#holes)).
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
 form: a part of a `&&` fact; a side of a `||` goal; the conclusion of a
-`==>` fact whose premise is known; and a goal that holds in each case of a
+`==>` fact whose premise is known; the negation of its premise where its
+conclusion is denied; and a goal that holds in each case of a
 `||` fact, or in each value of a `bool` atom that a fact mentions, each
 case with the facts it decides (a `bool` equation and a `||` goal included).
+Whether a premise is known, or a conclusion denied, is read by its form:
+
+| Proposition | Is known where | Is denied where |
+|---|---|---|
+| any `p` | `p` is a fact | `!p` is a fact |
+| `p && q` | `p` and `q` are known | `p` or `q` is denied |
+| `p \|\| q` | `p` or `q` is known | `p` and `q` are denied |
+| `p ==> q` | `p` is denied, or `q` is known | `p` is known and `q` is denied |
+| `!p` | `p` is denied | `p` is known |
+| `x === y` | `y === x` is a fact | `y !== x` is a fact |
+| `decide!(p) === true` | `p` is known | `p` is denied |
+| `b === false`, for a `bool` | `b === true` is denied | `b === true` is known |
+| a comparison, as `x < 7` | the negation of its opposite is a fact, as `!(x >= 7)` | its opposite is a fact, as `x >= 7` |
+
+A fact that is a negation gives facts in the same way: `!(p || q)` gives `!p`
+and `!q`; `!(p && q)` gives `!q` where `p` is known, and `!p` where `q` is;
+`!(p ==> q)` gives `p` and `!q`; and `!!p` gives `p`. The last two give `p`
+only where `p` is an equation or a comparison of numbers, or says that a
+`bool` is `true` or `false`. This is repeated with the facts it gives until
+there is nothing new. Nothing else denies a proposition, arithmetic
+included: with `p ==> x < 7` and `x >= 9`, `!p` is a fact only once `x >= 7`
+is stated.
 When a constructor is already known by sameness or by the current arm
 of an explicit match, a fact that matches on that value may be read at
 the determined arm. A single sameness fact relating a returned model
@@ -372,6 +395,10 @@ logic fn either(p: bool, q: bool, r: bool,
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
 
 fn same<T>(a: &T, b: &T, h: @(snap!(a) === snap!(b))) { prove!(a === b); }
+
+fn denied(x: u32, y: u32, h: @(y > 3 ==> x < 7)) {
+    if x >= 7 { prove!(y <= 3); }
+}
 ```
 
 r[logic.hole.length]

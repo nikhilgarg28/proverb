@@ -1,5 +1,5 @@
 {
-  "question": "Can a rewrite take the unfolding expression directly?",
+  "question": "Can a stated equation take the unfolding expression directly?",
   "spec": [
     "logic.unfold.application",
     "logic.unfold.scope"
@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { rewrite next(n) => unfold!(next(n)); _ }\n"
+    "app/main.prvb": "logic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(next(n) === n + 1) { prove!(next(n) === unfold!(next(n))) }\n"
   }
 }

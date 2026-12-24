@@ -2,9 +2,10 @@
 //~ spec: gen.trait.default, logic.unfold.privacy
 
 // file: library/definitions.prvb
+use std::proof::Goal;
 logic fn id(n: Nat) -> Nat { n }
 logic fn refl(n: Nat) -> @(n === n) { _ }
-pub trait Truth { logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) by prove!(id(n) === unfold!(id(n))); refl(id(n)) } }
+pub trait Truth { logic fn law(n: Nat) -> @(n === n) { let found = refl(id(n)); prove!(_) by |g: Goal| g.open(names!(id)).check() } }
 // file: library/client.prvb
 struct S {}
 impl Truth for S {}

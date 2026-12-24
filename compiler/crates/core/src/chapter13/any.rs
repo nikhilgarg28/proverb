@@ -165,10 +165,12 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Named {
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -184,11 +186,13 @@ impl Ty {
                 name,
                 args,
                 indices,
+                evidence,
             } => Ty::Assoc {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(st, args),
                 indices: tms(st, indices),
+                evidence: evidence.clone(),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -392,12 +396,14 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{name}<{}>", list(args, holes)?)),
         Ty::Assoc {
             r#trait,
             name,
             args,
             indices,
+            ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
         Ty::FnPtr { modes, params, ret } => {
             let ps = params

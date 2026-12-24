@@ -1,6 +1,7 @@
 //~ question: Does a generic `max` use checked comparison and reflexivity (a program with `Order`, `below`, `refl`)?
 //~ spec: gen.std.ordering, logic.eq
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 trait Order {
     logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
@@ -13,13 +14,12 @@ impl Order for bool {
         a === true ==> b === true
     }
     logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
-        rewrite Self::below(a,a) => (a === true ==> a === true) by prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::below)).check()
     }
     fn compare(a: &bool, b: &bool) -> (r: bool)
         gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
-        rewrite Self::below(a,b) => (a === true ==> b === true) by prove!(Self::below(a,b) === unfold!(Self::below(a,b)));
-        rewrite Self::below(b,a) => (b === true ==> a === true) by prove!(Self::below(b,a) === unfold!(Self::below(b,a)));
+        let known: @(Self::below(a,b) <==> (a === true ==> b === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
+        let known2: @(Self::below(b,a) <==> (b === true ==> a === true)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
         if a { true } else { b } //~ error[P0312]: no fact in scope proves what this needs
     }
 }

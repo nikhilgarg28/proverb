@@ -1,0 +1,15 @@
+//~ exit 42
+// The search sets large proofs inside a goal or a fact aside. The equation that
+// an `if` in logic carries is not one of them, however large the condition is:
+// the search knows the `if` by it.
+logic fn goal(a: Nat, b: Nat, c: Nat, x: Nat, h: @(x === 1),
+              k: @(a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b <= c))
+    -> @(if decide!(a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b <= c) { x === 1 }
+         else { x === 2 }) { _ }
+logic fn fact(a: Nat, b: Nat, c: Nat, x: Nat,
+              h: @(if decide!(a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b <= c) { x === 1 }
+                   else { x === 2 }),
+              k: @(a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b <= c))
+    -> @(x === 1) { _ }
+
+fn main() -> u32 { 42 }

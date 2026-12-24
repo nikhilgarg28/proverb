@@ -4,5 +4,6 @@
 // file: example/defs.prvb
 pub logic fn identity(n: Nat) -> Nat { n }
 // file: example/child/law.prvb
+use std::proof::Goal;
 use example::identity as alias;
-logic fn law(n: Nat) -> @(alias(n) === n) { rewrite alias(n) => (n) by prove!(alias(n) === unfold!(alias(n))); _ }
+logic fn law(n: Nat) -> @(alias(n) === n) { prove!(_) by |g: Goal| g.open(names!(alias)).check() }

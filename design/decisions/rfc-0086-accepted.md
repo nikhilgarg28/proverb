@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0086 (PR #313), issues/rewrite-proof-keyword.md R3
 - **Audit:** —
+- **Superseded by:** [rewrite-is-removed](rewrite-is-removed.md)

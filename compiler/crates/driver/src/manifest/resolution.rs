@@ -749,7 +749,7 @@ impl<'a> Closure<'a> {
                 };
                 let candidate = match &edge.source {
                     DependencySource::Local(candidate) => {
-                        sources.sibling(&path, candidate, lock).map_err(&origin)?;
+                        sources.sibling(&path, candidate, lock).map_err(origin)?;
                         candidate
                     }
                     DependencySource::Git(spec) => {
@@ -784,7 +784,7 @@ impl<'a> Closure<'a> {
                         sources,
                         None,
                     )
-                    .map_err(&origin)?;
+                    .map_err(origin)?;
                     if external
                         .workspace
                         .as_deref()

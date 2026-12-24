@@ -1,6 +1,7 @@
 //~ question: Is an implementation of `DecidableEq` rejected when it decides with itself?
 //~ spec: logic.decide.itself
 //~ rfc: 0113
+use std::proof::Goal;
 use std::logical::DecidableEq;
 
 #[derive(Logical, Copy)]
@@ -9,8 +10,7 @@ pub enum Color { Red, Green }
 impl DecidableEq for Color {
     logic fn same(a: Color, b: Color) -> bool { decide!(a === b) } //~ error[P0326]: `same` depends on itself
     logic fn decides(a: Color, b: Color) -> @(Color::same(a, b) === true <==> a === b) {
-        rewrite Color::same(a, b) => unfold!(Color::same(a, b));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Color::same)).check()
     }
 }
 

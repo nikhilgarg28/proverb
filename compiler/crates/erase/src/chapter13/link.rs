@@ -155,7 +155,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
             };
             let map: Vec<_> = l.callees.iter().map(&mut register).collect();
             let mut table_map = Vec::with_capacity(l.tables.len());
-            for (table, t) in &l.tables {
+            for (table, t, evidence) in &l.tables {
                 let rt = cx.rty(t)?;
                 let family = match table {
                     Table::Record => None,
@@ -173,7 +173,7 @@ pub(super) fn link_with<'a, M: Send, F: Send + Into<Candidate<'a>>>(
                         .program
                         .generated_data
                         .insert(data.len(), key.symbol());
-                    let mut recipe = data::table(cx, table, t, rt)?;
+                    let mut recipe = data::table(cx, table, t, evidence, rt)?;
                     for word in &mut recipe.item.init {
                         if let Operand::Function(i) = word {
                             *i = register(&recipe.imports[*i]);
@@ -298,6 +298,7 @@ fn to_ty(t: &RTy) -> Ty {
             name: name.clone(),
             args: all(args),
             indices: vec![],
+            evidence: Default::default(),
         },
         RTy::FnPtr(ps, r) => Ty::FnPtr {
             modes: ps

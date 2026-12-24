@@ -1,6 +1,7 @@
 //~ question: Do generic runtime contracts use abstract models?
 //~ spec: types.logical.model, fn.contract
 
-use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) by prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); x } fn main() -> u32 { identity<u32>(42) }
+use std::proof::Goal;
+use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { let known: @(same<ModelOf<T>>(x,x)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); x } fn main() -> u32 { identity<u32>(42) }
 
 //~ run: main() => 42

@@ -1,6 +1,8 @@
 //~ question: Does a boolean call result keep its capture across a branch and an overwrite?
 //~ spec: logic.capture, logic.version
 
+use std::proof::Goal;
+
 logic fn same(a: bool, b: bool) -> Prop { a === b }
-fn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) by prove!(same(b,b) === unfold!(same(b,b))); b }
+fn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { let known: @(same(b,b)) = prove!(_) by |g: Goal| g.open(names!(same)).check(); b }
 fn choose(b: bool) -> (r: bool) gives(@(same(r,b))) { let mut test = keep(b); let old = test; if test { test = false; } else { test = true; } old }

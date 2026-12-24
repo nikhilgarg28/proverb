@@ -1,0 +1,55 @@
+//~ exit 42
+// Each arm of the inner `match` proves that its answer says whether the two
+// values are equal. The values of both are known there, and a proof reads
+// them at once, so the arms are not checked once for each order of reading.
+use std::cmp::PartialEq;
+use std::logical::{Equiv, PartialEquiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)))]
+enum Step {
+    Stop,
+    Skip(u32),
+    Copy(u32, u32),
+    Blend(u32, u32, u32),
+    Wait(u32),
+    Jump(u32, u32),
+}
+
+impl PartialEq for Step {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        match &self {
+            Step::Stop => match &other {
+                Step::Stop => true,
+                _ => false,
+            },
+            Step::Skip(a0) => match &other {
+                Step::Skip(b0) => a0 == b0,
+                _ => false,
+            },
+            Step::Copy(a0, a1) => match &other {
+                Step::Copy(b0, b1) => a0 == b0 && a1 == b1,
+                _ => false,
+            },
+            Step::Blend(a0, a1, a2) => match &other {
+                Step::Blend(b0, b1, b2) => a0 == b0 && a1 == b1 && a2 == b2,
+                _ => false,
+            },
+            Step::Wait(a0) => match &other {
+                Step::Wait(b0) => a0 == b0,
+                _ => false,
+            },
+            Step::Jump(a0, a1) => match &other {
+                Step::Jump(b0, b1) => a0 == b0 && a1 == b1,
+                _ => false,
+            },
+        }
+    }
+}
+
+fn main() -> u32 {
+    let a = Step::Blend(1, 2, 3);
+    let b = Step::Blend(1, 2, 3);
+    let c = Step::Blend(1, 2, 4);
+    let d = Step::Copy(1, 2);
+    if a == b && !(a == c) && !(a == d) { 42 } else { 0 }
+}

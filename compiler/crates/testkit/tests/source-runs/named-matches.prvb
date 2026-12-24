@@ -1,0 +1,73 @@
+// `if h: matches!(e, p if g)`: `h` proves `matches!(e, p if G)`, `G` what `g`
+// states of `p`'s bindings, which are in scope there and nowhere else.
+//~ exit 42
+
+use std::option::Option;
+
+struct Point { x: u32, y: u32 }
+
+fn small(o: Option<u32>, bound: u32) -> u32 {
+    if h: matches!(o, Option::Some(k) if k < bound) {
+        let same: @(matches!(o, Option::Some(n) if n < bound)) = h;
+        match o {
+            Option::Some(n) => { prove!(n < bound); n }
+            Option::None => unreachable(_),
+        }
+    } else {
+        let not: @(!matches!(o, Option::Some(n) if n < bound)) = h;
+        99
+    }
+}
+
+// The guard says nothing of a binding.
+fn some(o: Option<u32>) -> bool {
+    if h: matches!(o, Option::Some(_k)) {
+        let same: @(matches!(o, Option::Some(_))) = h;
+        true
+    } else { false }
+}
+
+fn parts(o: Option<Point>) -> bool {
+    if h: matches!(o, Option::Some(p) if p.x < 5 && p.y != 0) {
+        let same: @(matches!(o, Option::Some(p) if p.x < 5 && p.y != 0)) = h;
+        true
+    } else { false }
+}
+
+// The guard names a binding and an outer local of the same name differently.
+fn shadowed(o: Option<u32>, k: u32) -> bool {
+    if h: matches!(o, Option::Some(k) if k != 5) {
+        let same: @(matches!(o, Option::Some(n) if n != 5)) = h;
+        k == 5
+    } else { false }
+}
+
+fn within(o: Option<u32>) -> bool {
+    if h: matches!(o, Option::Some(k @ 1..=9) if k != 5) {
+        let same: @(matches!(o, Option::Some(n @ 1..=9) if n != 5)) = h;
+        true
+    } else { false }
+}
+
+fn flag(o: Option<bool>) -> bool {
+    if h: matches!(o, Option::Some(b) if b) {
+        let same: @(matches!(o, Option::Some(b) if b === true)) = h;
+        true
+    } else { false }
+}
+
+fn letter(o: Option<char>) -> bool {
+    if h: matches!(o, Option::Some(c) if c != 'a') { true } else { false }
+}
+
+fn main() -> u32 {
+    if small(Option::Some(3), 5) != 3 || small(Option::Some(5), 5) != 99 { return 1; }
+    if small(Option::None, 5) != 99 { return 2; }
+    if !some(Option::Some(3)) || some(Option::None) { return 3; }
+    if !parts(Option::Some(Point { x: 4, y: 1 })) || parts(Option::Some(Point { x: 4, y: 0 })) { return 4; }
+    if !shadowed(Option::Some(4), 5) || shadowed(Option::Some(5), 5) { return 5; }
+    if !within(Option::Some(9)) || within(Option::Some(5)) || within(Option::Some(10)) { return 6; }
+    if !flag(Option::Some(true)) || flag(Option::Some(false)) || flag(Option::None) { return 7; }
+    if !letter(Option::Some('b')) || letter(Option::Some('a')) { return 8; }
+    42
+}

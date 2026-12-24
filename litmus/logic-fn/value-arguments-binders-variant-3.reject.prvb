@@ -1,11 +1,12 @@
 //~ question: Do logical value arguments keep their binders, and is it rejected when `key` is written as `other`?
 //~ spec: logic.fn, types.param.logical
 
+use std::proof::Goal;
+
 logic fn at_key<key: Nat>(other: Nat) -> Nat { key }
 
 logic fn key_is_kept<key: Nat>(other: Nat) -> @(at_key<key>(other) === key) {
-    rewrite at_key<key>(other) => key by prove!(at_key<key>(other) === unfold!(at_key<key>(other)));
-    _
+    prove!(_) by |g: Goal| g.open(names!(at_key)).check()
 }
 
 logic fn forward<T: Logical + Copy, key: Nat>(unused: T, other: Nat)

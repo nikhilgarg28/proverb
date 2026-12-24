@@ -1,10 +1,12 @@
 //~ question: Do implicit call proofs follow their scope (`if b { learn` written as `learn` and `else { 0 } }` removed)?
 //~ spec: logic.facts.flow, fn.contract.return
 
+use std::proof::Goal;
+
 
         logic fn P()->Prop { 0 === 0 }
         fn learn()->u32 gives(@(P())) {
-            rewrite P() => 0 === 0 by prove!(P() === unfold!(P()));
+            let known: @(P()) = prove!(_) by |g: Goal| g.open(names!(P)).check();
             7
         }
         fn need()->u32 needs(@(P())) { prove(P()); 7 }

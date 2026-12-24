@@ -1,6 +1,7 @@
 //~ question: Do named enum arm proofs check in logical and runtime bodies, and is it rejected when `Some(n)` is written as `None` (variant 5)?
 //~ spec: ops.match.named, logic.match.refine
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 #[derive(Copy)] enum E { None, Some(u32) }
 logic fn check_arms(x:ModelOf<E>)->Nat {
@@ -11,10 +12,10 @@ logic fn check_arms(x:ModelOf<E>)->Nat {
 }
 logic fn number(x:ModelOf<E>)->Nat { match x { E::None=>0, E::Some(n)=>n } }
 fn read(x:E)->(r:u32) gives(@(number(x) === r)) {
-    rewrite number(x) => (match x { E::None=>0, E::Some(n)=>n }) by prove!(number(x) === unfold!(number(x)));
+    let known: @(number(x) === match x { E::None=>0, E::Some(n)=>n }) = prove!(_) by |g: Goal| g.open(names!(number)).check();
     match x {
-        h: E::None => { rewrite x => E::None by h; 0 },
-        h: E::Some(n) => { rewrite x => E::None by h; n } //~ error[P0200]: the term does not have the expected logical type
+        h: E::None => 0,
+        h: E::Some(n) => { let e: @(x === E::None) = h; n } //~ error[P0200]: the term does not have the expected logical type
     }
 }
 fn main()->u32 { read(E::Some(42)) }

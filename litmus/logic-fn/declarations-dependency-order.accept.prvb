@@ -1,5 +1,7 @@
 //~ question: Are declarations checked in dependency order?
 //~ spec: core.check.generic-logic, logic.fn
 
-logic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) by prove!(identity(n) === unfold!(identity(n))); _ }
+use std::proof::Goal;
+
+logic fn law(n: Nat) -> @(identity(n) === n) { prove!(_) by |g: Goal| g.open(names!(identity)).check() }
 logic fn identity(n: Nat) -> Nat { n }

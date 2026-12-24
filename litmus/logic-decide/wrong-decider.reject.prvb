@@ -1,6 +1,7 @@
 //~ question: Is an implementation that calls different values the same rejected?
 //~ spec: gen.std.decidable-eq
 //~ rfc: 0113
+use std::proof::Goal;
 use std::logical::DecidableEq;
 
 #[derive(Logical, Copy)]
@@ -9,8 +10,7 @@ pub struct Pair { a: Nat, b: Nat }
 impl DecidableEq for Pair {
     logic fn same(x: Pair, y: Pair) -> bool { decide!(x.a === y.a) }
     logic fn decides(x: Pair, y: Pair) -> @(Pair::same(x, y) === true <==> x === y) {
-        rewrite Pair::same(x, y) => unfold!(Pair::same(x, y));
-        _ //~ error[P0312]: no fact in scope proves
+        prove!(_) by |g: Goal| g.search(names!(Pair::same)) //~ error[P0312]: the strategy found no proof
     }
 }
 

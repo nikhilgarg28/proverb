@@ -1,12 +1,13 @@
 //~ question: Do comparison certificates keep only the captured result, and is it rejected when `let old = test; test` is written as `test` and `old` is written as `test`?
 //~ spec: logic.capture, ops.compare.chain
 
+use std::proof::Goal;
 use std::logical::{False, ModelOf};
 logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b }
 logic fn less(a: Nat,b: Nat) -> Prop { a < b }
 logic fn before(a: bool,b: bool) -> Prop { a === false && b === true }
 fn equal(a: u32,b: u32) -> (r: bool)
     gives(@((r === true ==> same<Nat>(a,b)) && (r === false ==> (same<Nat>(a,b) ==> False)))) {
-    rewrite same<Nat>(a,b) => (a === b) by prove!(same<Nat>(a,b) === unfold!(same<Nat>(a,b)));
+    let known: @(same<Nat>(a,b) <==> (a === b)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     let mut test = a == b; test = a != b; test //~ error[P0312]: no fact in scope proves what this needs
 }
