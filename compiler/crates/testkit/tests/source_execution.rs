@@ -12,6 +12,13 @@ fn explicit_models_execute_in_both_profiles_and_all_backends() {
     assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
 }
 
+/// What a fact fixes a run-time number to is read into products and
+/// predicates, as it is for a logical variable.
+#[test]
+fn a_known_run_time_number_is_read_into_the_facts() {
+    assert_source_returns_42(include_str!("source-runs/known-run-time-numbers.prvb"));
+}
+
 #[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));

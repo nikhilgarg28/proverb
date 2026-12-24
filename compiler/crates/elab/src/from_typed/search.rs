@@ -362,7 +362,7 @@ fn continued(
         .rev()
         .find(|(x, a)| matches!(a, c::LogicalTy::Snap { .. }) && given.any_var(st, &|y| y == x))?;
     let branch = mk::var(st, branch);
-    let e = known_constructors(k, st, l)
+    let e = known_constructors(k, st, l, 0, &[])
         .into_iter()
         .find(|e| e.t == branch)?;
     let body = abstract_term(st, given, e.t, 1)?;
@@ -1136,9 +1136,20 @@ pub(super) fn facts(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
 ) -> Vec<(Tm, Tm)> {
+    facts_after(k, st, l, 0)
+}
+
+/// [`facts`] of the scope `l`, but for those that its first `from` entries
+/// state.
+fn facts_after(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    from: usize,
+) -> Vec<(Tm, Tm)> {
     let defs = definitions(st, l);
     let mut out = vec![];
-    for (h, b) in l.iter().rev() {
+    for (h, b) in l[from..].iter().rev() {
         let x = mk::var(st, h);
         if let Some(t) = prop_of(b) {
             let t = t.subst(st, &defs);
@@ -5815,17 +5826,23 @@ fn reads_at_known(
     goal: Tm,
 ) -> Vec<Read> {
     let mut reads: Vec<Read> = vec![];
+    let mut known = known_constructors(k, st, l, 0, &[]);
+    let mut done = 0;
     for n in 0..MATCH_ROUNDS {
         let (scope, goal) = match reads.last() {
             Some(r) => (&r.scope[..], r.goal),
             None => (l, goal),
         };
-        let known = known_constructors(k, st, scope);
         let prefix = format!("$known{n}:");
-        match read_along(k, st, scope, goal, &known, &prefix, read_at_known) {
-            Some(read) => reads.push(read),
-            None => break,
-        }
+        let eqs = &known[done..];
+        let Some(read) = read_along(k, st, scope, goal, eqs, &prefix, read_at_known) else {
+            break;
+        };
+        // only what this read states can fix a value that was not known
+        done = known.len();
+        let more = known_constructors(k, st, &read.scope, scope.len(), &known);
+        known.extend(more);
+        reads.push(read);
     }
     reads
 }
@@ -5860,17 +5877,22 @@ fn proved_as_read(st: &mut Store, reads: Vec<Read>, p: Tm) -> Option<Tm> {
 /// The values the facts in scope fix to a constructor by sameness, each as
 /// the equation `t = C(..)` with `t` a variable or the model of a run-time
 /// place, written either way round. One equation per value, the last in
-/// scope.
+/// scope. Left out are the facts that the first `from` entries of the scope
+/// state, and the values that `before` fixes.
 fn known_constructors(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
+    from: usize,
+    before: &[Along],
 ) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
-    for (h, b) in facts(k, st, l) {
+    for (h, b) in facts_after(k, st, l, from) {
         let Some([ty, x, y]) = eq_parts(st, b) else {
             continue;
         };
+        // a run-time constant's model is a projection of the value written out
+        let [x, y] = [x, y].map(|v| super::linear::projected(k, st, v).unwrap_or(v));
         let e = Along::new(ty, x, y, h);
         let e = if named_value(st, x) && case_pattern(k, st, y) {
             e
@@ -5880,7 +5902,7 @@ fn known_constructors(
             continue;
         };
         if occurs(st, e.t, e.v)
-            || out.iter().any(|o| {
+            || before.iter().chain(&out).any(|o| {
                 o.t == e.t
                     || modeled(st, e.t).is_some()
                         && modeled(st, o.t) == modeled(st, e.t)
@@ -5894,15 +5916,21 @@ fn known_constructors(
     out
 }
 
-/// Whether `t` is a variable, or the model of a run-time place.
+/// Whether `t` is a variable, or the model of a run-time place. That of an
+/// integer is the number it holds, its first component.
 fn named_value(st: &Store, t: Tm) -> bool {
+    fn number(st: &Store, t: Tm) -> Option<Tm> {
+        let [ty, _, of] = args_of(st, t, "PSigma.fst")?;
+        (is_const(st, ty, "Nat") || is_const(st, ty, "Int")).then_some(of)
+    }
     fn place(st: &Store, mut t: Tm) -> bool {
         while let View::Field { t: of, .. } = st.tm_view(t) {
             t = of;
         }
         mk::as_var(st, t).is_some()
     }
-    mk::as_var(st, t).is_some() || modeled(st, t).is_some_and(|t| place(st, t))
+    let of = modeled(st, t).or_else(|| number(st, t));
+    mk::as_var(st, t).is_some() || of.is_some_and(|of| place(st, of))
 }
 
 /// The fact `g : f`, a match on a value that equations of `known` fix,
