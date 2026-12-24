@@ -1,18 +1,6 @@
 const-item/const-static-text.accept.prvb: Static
 core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
-gen-equiv-laws/helper-cycle.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/helper-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/members-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/order-not-symmetric.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/parenthesized-relation.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/self-proof.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-equiv-laws/symm-missing.reject.prvb: P0105 P0105
-gen-exact-equiv/derive-inexact-field.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-exact-equiv/float-not-exact.reject.prvb: ModelOf
-gen-exact-equiv/key-only.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-exact-equiv/refl-missing.reject.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105
-gen-exact-equiv/refl-written.accept.prvb: P0105 P0105 P0105 P0105 P0105 P0105 P0105 P0105
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0103 P0110
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0103 Read Wrap Device
 gen-impl/std-dictionary-selection.reject.prvb: P0103 Read Wrap Other
@@ -104,7 +92,6 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
-ops-using/using-deed-ended.reject.prvb: end
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
 perm-struct/entry-fungible.accept.prvb: Fungible

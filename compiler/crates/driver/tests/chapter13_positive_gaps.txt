@@ -19,16 +19,11 @@ fn-contract/unit-inputs-before-erasure.accept.prvb P0300
 gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
 gen-equiv-laws/generic-symm.accept.prvb P0312
 gen-equiv-laws/generic-trans.accept.prvb P0312
-gen-equiv-laws/helper-relation.accept.prvb P0105
-gen-equiv-laws/members-written.accept.prvb P0105
-gen-equiv-laws/parenthesized-relation.accept.prvb P0105
-gen-exact-equiv/generic-bound.accept.prvb P0300
-gen-exact-equiv/goal-equiv.accept.prvb P0300
+gen-exact-equiv/generic-bound.accept.prvb P0312
+gen-exact-equiv/goal-equiv.accept.prvb P0312
 gen-exact-equiv/list.accept.prvb P0312
 gen-exact-equiv/option-model.accept.prvb P0312
-gen-exact-equiv/refl-written.accept.prvb P0105
-gen-exact-equiv/rewrite-helper.accept.prvb P0300
-gen-exact-equiv/runtime-branch.accept.prvb P0017
+gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-exact-equiv/struct-derive.accept.prvb P0312
 gen-exact-equiv/tuple-fact.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300
@@ -56,8 +51,6 @@ logic-decide/generic-lemma-at-nat.accept.prvb P0100
 logic-decide/known-values.accept.prvb P0100
 logic-decide/match-of-propositions.accept.prvb P0325
 logic-decide/named-condition.accept.prvb P0300
-logic-eq/equivalence-selected-relation.accept.prvb P0225
-logic-eq/equivalence-structural-model.accept.prvb P0225
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017
 logic-match-refine/arm-states-variable.accept.prvb P0225
@@ -67,7 +60,6 @@ logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
 machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
-machine/claim-own-wrapper.accept.prvb P0312
 machine/grant-read-write.accept.prvb P0100
 machine/halves-read.accept.prvb P0100
 machine/heap-cycle.accept.prvb P0100
@@ -85,6 +77,7 @@ ops-int/left-shift-overflow.accept.prvb P0312
 ops-pat/slice-ends.accept.prvb P0300
 ops-union/union-known-variant.accept.prvb P0312
 ops-using/deed-borrowed-by-helper.accept.prvb P0201
+ops-using/deed-issued-again.accept.prvb P0200
 ops-using/using-block-value.accept.prvb P0203
 ops-using/using-early-return.accept.prvb P0300
 ops-using/using-in-loop.accept.prvb P0300
@@ -175,7 +168,6 @@ type-numeric/integer-bytes.accept.prvb P0312
 type-numeric/lexicographic.accept.prvb P0312
 type-numeric/logical-division.accept.prvb P0312
 type-numeric/native-byte-roundtrip.accept.prvb P0312
-type-numeric/pointer-identity.accept.prvb P0300
 type-numeric/pointer-order.accept.prvb P0300
 type-numeric/rotate.accept.prvb P0312
 type-numeric/rotation-max-count.accept.prvb P0312
@@ -187,11 +179,11 @@ types-class/literal-generic.accept.prvb P0100
 types-class/literal-struct.accept.prvb P0100
 types-class/structural-enum.accept.prvb P0017
 types-class/structural-written-eq.accept.prvb P0017
-types-logical/model-of-opaque-element.accept.prvb P0100
+types-logical/model-of-opaque-element.accept.prvb P0300
 types-logical/recursive-proof-of-other-field.accept.prvb P0300
 types-logical/size-equation.accept.prvb P0300
 types-logical/snapshot-numeral-inferred.accept.prvb P0225
-types-param/linear-elements-consumed.accept.prvb P0100
+types-param/linear-elements-consumed.accept.prvb P0300
 types-static/address-for-c.accept.prvb P0100
 types-static/empty-text-address.accept.prvb P0100
 types-static/form-literals.accept.prvb P0100
@@ -207,7 +199,6 @@ values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0230
 values-alias/alias-returned-final.accept.prvb P0230
 values-alias/alias-slice.accept.prvb P0230
-values-element/fact-about-old-version-kept.accept.prvb P0312
 values-exclusive/access-ends-with-expression.accept.prvb P0224
 values-match/match-moves-per-arm.accept.prvb P0100
 values-modes/modes-at-call-site.accept.prvb P0300

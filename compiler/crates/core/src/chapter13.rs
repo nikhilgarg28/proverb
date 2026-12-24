@@ -1607,7 +1607,7 @@ impl Program {
         logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
                     d.opaque_body = true;
                 }
             }

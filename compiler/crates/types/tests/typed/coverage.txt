@@ -1,7 +1,6 @@
 11: a call whose implementations the compiler could not find
 11: this type
 10: a bound with a logical argument
-5: an unrestricted logical type parameter
 4: a declaration with a logical or const parameter
 4: an operator on a type that is not primitive
 3: this logical expression (BangExpr)
@@ -15,6 +14,5 @@
 1: a permission the compiler could not type
 1: a range of a value that is not an array or slice
 1: an assignment to something that is not a local or field
-1: deriving `Clone` for `Point`
 1: this expression (ClosureExpr)
 1: this name as a value

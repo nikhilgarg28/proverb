@@ -1324,7 +1324,7 @@ fn equation(
 }
 
 /// Reflexivity: an equation whose sides are the same up to conversion.
-fn reflexivity(
+pub(super) fn reflexivity(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
@@ -5435,7 +5435,7 @@ fn ex_falso(
     let falsity = konst(st, "False");
     // directly, so that this step, tried at every goal, never searches
     if goal == falsity {
-        return refuted(k, st, l, known);
+        return false_fact(k, st, l, known).or_else(|| refuted(k, st, l, known));
     }
     let p = false_fact(k, st, l, known)
         .or_else(|| decided_both_ways(k, st, l, true, known))
@@ -6075,7 +6075,8 @@ mod comparison_tests {
                     value: Term::Lam {
                         domain: sort(),
                         body: Box::new(Term::Bound { index: 0 }),
-                    },
+                    }
+                    .into(),
                     opaque_body,
                 });
         }
@@ -6430,7 +6431,8 @@ mod comparison_tests {
                 value: Term::Lam {
                     domain: sort(),
                     body: Box::new(Term::Bound { index: 0 }),
-                },
+                }
+                .into(),
                 opaque_body: false,
             });
         program.inductives.push(Inductive {

@@ -1,10 +1,16 @@
-//~ question: Is this rejected: using share ended?
-//~ spec: ops.using.deed
+//~ question: May a block end when its body used the permission up?
+//~ spec: ops.using.deed, core.check.release
+//~ rfc: 0109
 
-use std::lifetime::{Alive};
+use std::lifetime::{Alive, Lend, Lifetime};
+use std::perm::Abort;
 
-fn bad(set: &Set<u32>) {
-    using<k> set.lend() as r {
-        end(take Alive(k)); //~ error[P0316]: the exit at the end of the block has no share
-    }
+fn end<k: Lifetime>() needs(a: Alive<k>, &Abort) { abort!() }
+
+fn bad(n: &u32) needs(&Abort) {
+    using<k> n.lend() as r {
+        end<k>();
+    } //~ error[P0316]: the exit at the end of the block has no permission
 }
+
+fn main() {}

@@ -36,29 +36,29 @@ fn members(interface: &str) -> Option<(&'static [(usize, &'static str)], usize)>
     })
 }
 
-/// A law entry for each law field of each relation dictionary in `l`:
-/// its name, proposition and proof, the field projected from the
-/// dictionary.
+/// A law's name, proposition and proof.
+pub(super) type Entry = (String, Tm, Tm);
+
+/// A law entry for each law field of `x : a`, where that is a relation's
+/// dictionary, the field projected from it. They depend on `x` and `a`
+/// alone, so they hold wherever `x` is in scope.
 pub(super) fn entries(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-) -> Vec<(String, Tm, Tm)> {
-    let mut out = vec![];
-    for (x, a) in l {
-        if x.starts_with(LAW) {
-            continue;
-        }
-        let Some((name, _, params)) = prop_of(a).and_then(|ty| spine(st, ty)) else {
-            continue;
-        };
-        if members(name).is_none() {
-            continue;
-        }
-        let (name, dict) = (name.to_owned(), mk::var(st, x));
-        out.extend(law_fields(k, st, l, x, &name, &params, dict));
+    x: &str,
+    a: &c::LogicalTy,
+) -> Vec<Entry> {
+    if x.starts_with(LAW) {
+        return vec![];
     }
-    out
+    let Some((name, _, params)) = prop_of(a).and_then(|ty| spine(st, ty)) else {
+        return vec![];
+    };
+    if members(name).is_none() {
+        return vec![];
+    }
+    let (name, dict) = (name.to_owned(), mk::var(st, x));
+    law_fields(k, st, &[], x, &name, &params, dict)
 }
 
 /// The core name of each relation trait, by its interface.
@@ -75,7 +75,7 @@ pub(super) fn concrete_entries(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     goal: Tm,
-) -> Vec<(String, Tm, Tm)> {
+) -> Vec<Entry> {
     let mut atoms: Vec<(Tm, Tm)> = vec![];
     for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
         relations(st, p, &mut atoms);
@@ -168,7 +168,7 @@ fn literal_entries(
     x: &str,
     name: &str,
     dict: Tm,
-) -> Vec<(String, Tm, Tm)> {
+) -> Vec<Entry> {
     match literal(st, dict, name) {
         Some((params, _)) => law_fields(k, st, l, x, name, &params, dict),
         None => vec![],
@@ -249,7 +249,7 @@ fn law_fields(
     name: &str,
     params: &[Tm],
     dict: Tm,
-) -> Vec<(String, Tm, Tm)> {
+) -> Vec<Entry> {
     let mut out = vec![];
     let Some((laws, count)) = members(name) else {
         return out;
