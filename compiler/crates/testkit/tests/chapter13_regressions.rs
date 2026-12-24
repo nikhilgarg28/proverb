@@ -266,58 +266,26 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
     }
 }
 
-/// M1-24. An equation alone cannot transport a proof, and a rewrite
-/// already visited is not reapplied to a later rewrite's result.
+/// M1-24. An equation alone cannot transport a proof: the proof says that
+/// it reads the definition (`unfold!`).
 #[test]
-fn an_opening_does_not_install_a_rewrite() {
-    let mut reviewed = 0;
-    for id in ["7f242ccf78dfd63531f9", "e0536199c2539709439d"] {
-        let source = frozen_source(id);
-        let changes = match id {
-            "7f242ccf78dfd63531f9" => [
-                ("let h = prove!(relation(n) === unfold!(relation(n))); ", ""),
-                ("n === n", "n === 0"),
-                ("@(relation(n))", "@(relation(0))"),
-            ],
-            "e0536199c2539709439d" => [
-                (
-                    "rewrite first(n) => (n) by prove!(first(n) === unfold!(first(n))); ",
-                    "",
-                ),
-                (
-                    "rewrite second(n) => (first(n)) by prove!(second(n) === unfold!(second(n))); ",
-                    "",
-                ),
-                ("@(second(n) === n)", "@(second(n) === 0)"),
-            ],
-            _ => unreachable!(),
-        };
-        let explicit = if id.starts_with("7f242") {
-            source.replace("; _", "; rewrite relation(n) => (n === n) by h; _")
-        } else {
-            let first = changes[0].0;
-            let second = changes[1].0;
-            source.replace(&format!("{first}{second}"), &format!("{second}{first}"))
-        };
-        assert_ne!(source, explicit);
-        if let Some(error) = litmus::report(&explicit).all().next() {
-            panic!("{id}: {}", error.rendered);
-        }
-        for changed in std::iter::once(source.clone()).chain(changes.into_iter().map(
-            |(original, replacement)| {
-                let changed = source.replace(original, replacement);
-                assert_ne!(source, changed);
-                changed
-            },
-        )) {
-            let report = litmus::report(&changed);
-            let errors: Vec<_> = report.all().collect();
-            assert_eq!(errors.len(), 1, "{changed}");
-            assert_eq!(errors[0].code, "P0312", "{}", errors[0].rendered);
-        }
-        reviewed += 1;
+fn an_equation_alone_does_not_open_a_definition() {
+    let source = frozen_source("7f242ccf78dfd63531f9");
+    let opened = source.replace("; _", "; prove!(unfold!(relation(n)))");
+    assert_ne!(source, opened);
+    expect_accepted(&opened);
+    for (original, replacement) in [
+        ("", ""),
+        ("let h = prove!(relation(n) === unfold!(relation(n))); ", ""),
+        ("n === n", "n === 0"),
+        ("@(relation(n))", "@(relation(0))"),
+    ] {
+        let changed = source.replace(original, replacement);
+        let report = litmus::report(&changed);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{changed}");
+        assert_eq!(errors[0].code, "P0312", "{}", errors[0].rendered);
     }
-    assert_eq!(reviewed, 2);
 }
 
 #[test]
@@ -1249,8 +1217,7 @@ fn an_owned_permission_result_moves_the_named_token() {
 
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    proverb_testkit::archived::rewrite_proofs_after_by(&source)
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 fn expect_source_error(source: &str, code: &str) {
@@ -2542,33 +2509,6 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
     }
 }
 
-/// A rewrite applies to the facts in scope and to what is due
-/// (`logic.rewrite.compare`), not to what the hole search derives on its
-/// way: from `a < b` it can prove `a <= b`, but a goal `p` mentions no
-/// `a <= b` to rewrite. Legacy rewrote the search's derived weakening. The
-/// migration names the weaker fact first, so the rewrite reads it as `p`
-/// (M1-141). The frozen originals keep their legacy-only difference.
-#[test]
-fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
-    let old = "{ rewrite (a<=b) => p by e; _ }";
-    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p by e; _ }";
-    for id in ["ce64f6a70eca30da3a09", "ce98e70683b09eb6ae63"] {
-        let original = frozen_source(id);
-        expect_source_error(&original, "P0312");
-        let migrated = original.replace(old, new);
-        assert_ne!(migrated, original);
-        if let Some(error) = litmus::report(&migrated).all().next() {
-            panic!("{migrated}: {}", error.rendered);
-        }
-        // the named fact is what the rewrite reads: without it, no fact
-        let unnamed = migrated.replace("let w: @(a <= b) = _; ", "");
-        expect_source_error(&unnamed, "P0312");
-        // and the rewrite is what turns it into `p`
-        let unrewritten = migrated.replace("rewrite (a<=b) => p by e; ", "");
-        expect_source_error(&unrewritten, "P0312");
-    }
-}
-
 /// `match p {}` on a proof of `False` is `unreachable` wherever a value or
 /// proof is due, a logic fn's result included; on a proof of any other
 /// proposition it leaves that proposition's proofs unmatched (M1-609).
@@ -2834,53 +2774,6 @@ fn named_arms_prove_the_scrutinee_equals_the_pattern() {
     );
 }
 
-/// A written proof passed to a call, or given as a logic fn's value, is
-/// compared with what is due along the rewrites in force
-/// (`logic.rewrite.compare`); a wrong argument still fails.
-#[test]
-fn written_proofs_are_compared_along_rewrites() {
-    let law = |arg: &str| {
-        format!(
-            "logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }} \
-             logic fn take(n: Nat, h: @(same(n, n))) -> @(same(n, n)) {{ h }} \
-             logic fn law(n: Nat, h: @(n === n)) -> @(same(n, n)) {{ \
-             rewrite same(n, n) => (n === n) by prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
-        )
-    };
-    expect_accepted(&law("n"));
-    expect_source_error(&law("n + 1"), "P0312");
-    expect_accepted(
-        "logic fn id(n: Nat) -> Nat { n } logic fn refl(n: Nat) -> @(n === n) { _ } \
-         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) by prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
-    );
-}
-
-/// A conjunction is compared along the rewrites in force part by part
-/// when rewriting the whole would leave a part ill-typed (an equation of
-/// proofs whose proposition the rewrite names); a false part still fails.
-#[test]
-fn conjunctions_are_compared_along_rewrites_part_by_part() {
-    let identity = |second: &str| {
-        format!(
-            "use std::logical::ModelOf; \
-             trait Identity {{ logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)); \
-             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)); \
-             logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop; \
-             fn identity(x: Self) -> (r: Self) gives(@(Self::same(x, r) && {second})); }} \
-             impl Identity for u32 {{ \
-             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) by prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
-             logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)) {{ h }} \
-             logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {{ a === b }} \
-             fn identity(x: u32) -> (r: u32) gives(@(Self::same(x, r) && {second})) {{ \
-             rewrite Self::same(x, x) => (x === x) by prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
-        )
-    };
-    expect_accepted(&identity(
-        "(Self::keep(x, Self::refl(x)) === Self::refl(x))",
-    ));
-    expect_source_error(&identity("!Self::same(x, r)"), "P0312");
-}
-
 /// `unfold!` of a logic fn returning a proof whose body leaves proofs for
 /// the search: any two proofs of one proposition are the same, so the call
 /// stands for its body; a fn returning a value still needs its body.
@@ -2897,40 +2790,6 @@ fn unfolding_a_proof_whose_body_has_found_proofs() {
          let e = prove!(<State as Claims>::member(n) === unfold!(<State as Claims>::member(n))); \
          <State as Claims>::member(n) } }",
     );
-}
-
-/// A rewrite's sides are evaluated as the compared propositions are before
-/// they are matched (`logic.rewrite.compare`): a `let`'s variable is its
-/// value and numeral arithmetic is its numeral. A different value is not
-/// matched.
-#[test]
-fn rewrite_sides_are_evaluated_before_matching() {
-    let alias = |value: &str| {
-        format!(
-            "logic fn identity(n: Nat) -> Nat {{ n }} logic fn law(n: Nat) -> @(identity(n) === n) {{ \
-             let alias = {value}; rewrite identity(alias) => (alias) by prove!(identity(alias) === unfold!(identity(alias))); _ }}"
-        )
-    };
-    expect_accepted(&alias("n"));
-    expect_source_error(&alias("n + 1"), "P0312");
-    expect_accepted(
-        "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { \
-         rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
-    );
-}
-
-/// `prove(P);` as a statement adds the fact `P`, which a later rewrite
-/// moves as it moves a named proof (`logic.rewrite.compare`).
-#[test]
-fn an_unnamed_proved_fact_is_moved_along_a_rewrite() {
-    let law = |fact: &str| {
-        format!(
-            "logic fn t(a: Nat, b: Nat, p: Prop, h: @(a < b), e: @((a <= b) === p)) -> @p {{ \
-             prove({fact}); rewrite (a <= b) => p by e; _ }}"
-        )
-    };
-    expect_accepted(&law("a <= b"));
-    expect_source_error(&law("a < b"), "P0312");
 }
 
 /// Owner decision 3: implementations of two traits that use each other at

@@ -367,9 +367,8 @@ Named source logical definitions are opaque from their first admission.
 Each definition and its checked pointwise equation form an opaque dependent
 bundle with projection exports. `unfold!(f(args))` returns its exact instantiated
 `===` proof, with no ambient comparison effect. Nested helper calls remain opaque.
-Equation values may be bound, returned or passed to ordinary helpers. Source
-`rewrite ... by` accepts an equation expression directly and uses checked
-Eq.rec transport, in source order and within lexical scope. The standard names
+Equation values may be bound, returned or passed to ordinary helpers. A proof
+strategy replaces along them with checked Eq.rec transport. The standard names
 sym, trans, congr and subst construct checked Eq.rec terms from ordinary equality
 proofs; no bodyless theorem is admitted. Annotated logical closures supply
 predicates/functions, and proof-valued blocks and prove expressions are supported.
@@ -414,7 +413,7 @@ the separate finite-instantiation check. These certificates establish partial
 correctness at returns, not termination. Failed elaboration restores prior
 annotations rather than exposing temporary declarations or unfinished proofs.
 
-Runtime proof bindings, explicit `prove`, equation values and rewrites can follow
+Runtime proof bindings, explicit `prove` and equation values can follow
 locals, assignments and calls in represented lexical blocks and Boolean branches.
 Private lowering metadata maps each proof to its actual runtime boundary. An
 optional core plan supplies the current model values and declared call evidence;
@@ -425,7 +424,7 @@ admission. Functions without a guarantee use a constant-True internal predicate;
 this does not supply a caller with a new fact. Unit uses genuine `PUnit.{1}`,
 and an uncontracted call introduces only an unknown result of its model type.
 
-Anonymous facts and rewrites expire at their lexical block boundary. Explicit
+Anonymous facts expire at their lexical block boundary. Explicit
 proof exports retain their captured values. Shared source statements after
 continuing, nested and repeated Boolean branches check once under a joined
 context, then transport to every actual predecessor. Branch-private guarantees
@@ -467,13 +466,12 @@ chains can be supplied explicitly. This adds no kernel primitive or assumption.
 
 Logical `if` expressions with Boolean conditions check both arms and return one
 common result type, including generic logical values and proof values. Each arm
-receives only its own condition equation; its facts and rewrite directives end
-at that arm's block. An explicitly returned proof can be bound outside. The
+receives only its own condition equation; its facts end at that arm's block. An explicitly returned proof can be bound outside. The
 checked term eliminates Bool and discharges the local equation, using ordinary
 kernel terms. Inferred result types cannot retain a branch-local proof binder.
 Nested conditionals, declared trait defaults and common struct-model provenance
 are represented. Unfolding a logical selector exposes its expression as an
-ordinary equality; runtime callers can explicitly rewrite their branch condition
+ordinary equality; runtime callers can use it with their branch condition
 to prove the selected result. Proposition-valued conditions, missing-result
 arms and updates to outer logical proof bindings remain explicit unsupported
 cases. These expressions do not change opacity or add runtime code.
@@ -488,7 +486,7 @@ values after an operand changes; a later comparison uses the replacement values.
 Other integer widths and signed primitive comparison certificates remain pending.
 
 Proof search can weaken natural strict order to non-strict order with a checked
-Nat.le.rec term. Explicit rewrites apply to both the source and weakened fact.
+Nat.le.rec term.
 Fixed type-constructor heads prune impossible candidates without comparing their
 arguments or universe levels; proof irrelevance still uses kernel conversion.
 No primitive theorem, runtime check or proof tracking is added.
@@ -566,8 +564,8 @@ own lambdas without opening named source definitions.
 Proof-valued block initializers and kept-proof assignments lower their runtime
 prefix before checking the explicit final proof value. Nested blocks, branch
 joins, early returns and represented loops retain lexical scopes. Only the
-explicit named value survives the initializer; other learned facts and rewrite
-directives end with their block. Exported proofs can retain captures of runtime
+explicit named value survives the initializer; other learned facts end with
+their block. Exported proofs can retain captures of runtime
 locals that have left scope, without retargeting after a write. Discarded proof
 blocks check their value and export no fact. These paths use the existing checked
 proof-export event and ordinary final kernel certificates. Conditional proof

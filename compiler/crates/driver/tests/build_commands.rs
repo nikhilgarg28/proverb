@@ -9345,6 +9345,13 @@ fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
 }
 
+/// RFC 0120's examples: what replaces the statement `rewrite`, and what is
+/// said where one is still written.
+#[test]
+fn packages_without_rewrite_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("without-rewrite", &[]), 17);
+}
+
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
 /// any type, which only the built-in lending has today.
 #[test]

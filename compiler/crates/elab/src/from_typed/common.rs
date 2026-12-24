@@ -33,7 +33,7 @@ use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const PLACEHOLDER: &str = "$common";
+pub(super) const PLACEHOLDER: &str = "$common";
 
 /// Leave a join point's (or a loop exit's) parameters `params` a
 /// placeholder for its common facts, hole `id`: the parameter `$common{id}`

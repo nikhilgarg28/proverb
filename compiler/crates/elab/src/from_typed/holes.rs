@@ -19,14 +19,13 @@ use proverb_store::terms::Store;
 // (`super::strategy::request`).
 pub(super) const LIMIT: u32 = 1 << 30;
 
-/// A written proof met along the rewrites in force (`logic.rewrite.compare`):
-/// its hole is filled from that proof alone, which a marker fact names
-/// ([`super::search::WRITTEN_FACT`]).
-pub(super) fn written_proof(id: u32) -> u32 {
+/// The hole of the proof a `?` continues with (`ops.try.fact`), whose
+/// operand's fact a marker names ([`super::search::CONTINUED_FACT`]).
+pub(super) fn continued(id: u32) -> u32 {
     id | LIMIT
 }
 
-pub(super) fn is_written(id: u32) -> bool {
+pub(super) fn is_continued(id: u32) -> bool {
     id >= LIMIT
 }
 
@@ -555,7 +554,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             let goal = self.term(st, goal)?;
             let (hole, goal) = (self.opened(st, hole), self.opened(st, goal));
             let proof = self
-                .solve(st, id, hole, goal)
+                .solve(st, hole, goal)
                 .map_err(|why| Unfilled::Unproved {
                     id,
                     l: std::mem::take(&mut self.l),
@@ -597,17 +596,10 @@ impl<'a, 'p> Walk<'a, 'p> {
     /// `m`, and `a = q * m + r`) as it does in a body: they join the
     /// context the search reads, each bound by a `let` around the proof
     /// found.
-    fn solve(
-        &mut self,
-        st: &mut Store,
-        id: u32,
-        hole: c::Tm,
-        goal: c::Tm,
-    ) -> Result<c::Tm, Option<Why>> {
-        // `rewrite x => unfold!(f(y));` asks for `x === u` with `u` the body
-        // of `x`: true by conversion, so it needs none of the facts below
-        if !is_written(id)
-            && matches!(st.tm_view(hole), View::Hole { .. })
+    fn solve(&mut self, st: &mut Store, hole: c::Tm, goal: c::Tm) -> Result<c::Tm, Option<Why>> {
+        // `p === unfold!(p)` is true by conversion, so it needs none of the
+        // facts below
+        if matches!(st.tm_view(hole), View::Hole { .. })
             && let Some((_, [ty, ..])) = term::eq_at(st, goal)
             && matches!(st.tm_view(ty), View::Sort { u: 0 })
             && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
@@ -638,12 +630,10 @@ impl<'a, 'p> Walk<'a, 'p> {
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
         let goal = search::prop(goal);
-        let found = self.search.solution(id, hole, self.k, st, &l, &goal);
+        let found = self.search.solution(hole, self.k, st, &l, &goal);
         found
             .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
-            .map_err(|why| {
-                why.or_else(|| self.search.why(id, self.k, st, &l, &goal, &self.written))
-            })
+            .map_err(|why| why.or_else(|| self.search.why(self.k, st, &l, &goal, &self.written)))
     }
 
     /// The body of a binder of type `ty`, its variable a named local while

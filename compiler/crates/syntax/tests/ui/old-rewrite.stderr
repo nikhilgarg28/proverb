@@ -1,0 +1,99 @@
+error[P0017]: `rewrite` is no longer a statement: use `g.open(names!(double))`
+ --> old-rewrite.prvb:3:5
+  |
+3 |     rewrite double(n) => n + n by prove!(double(n) === unfold!(double(n)));
+  |     ^^^^^^^ not written so
+  |
+  = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.open(names!(double)).check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.open(names!(<T as Ord>::at_most))`
+ --> old-rewrite.prvb:7:5
+  |
+7 |     rewrite <T as Ord>::at_most(a, b) => a <= b by prove!(_ === unfold!(<T as Ord>::at_most(a, b)));
+  |     ^^^^^^^ not written so
+  |
+  = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.open(names!(<T as Ord>::at_most)).check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.open(names!(order::least))`
+ --> old-rewrite.prvb:8:5
+  |
+8 |     rewrite order::least<T>(a, b) => a by prove!(_ === unfold!(order::least<T>(a, b)));
+  |     ^^^^^^^ not written so
+  |
+  = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.open(names!(order::least)).check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.open(names!(..))`
+ --> old-rewrite.prvb:9:5
+  |
+9 |     rewrite a.least(b) => a by prove!(a.least(b) === unfold!(a.least(b)));
+  |     ^^^^^^^ not written so
+  |
+  = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.open(names!(..)).check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.substitute()`
+  --> old-rewrite.prvb:13:5
+   |
+13 |     rewrite a => b by h;
+   |     ^^^^^^^ not written so
+   |
+   = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.substitute().check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.substitute()`
+  --> old-rewrite.prvb:14:5
+   |
+14 |     rewrite a => b using h;
+   |     ^^^^^^^ not written so
+   |
+   = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.substitute().check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.substitute()`
+  --> old-rewrite.prvb:15:5
+   |
+15 |     rewrite a => b;
+   |     ^^^^^^^ not written so
+   |
+   = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.substitute().check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0017]: `rewrite` is no longer a statement: use `g.substitute()`
+  --> old-rewrite.prvb:16:5
+   |
+16 |     rewrite a
+   |     ^^^^^^^ not written so
+   |
+   = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.substitute().check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+
+error[P0010]: `rewrite` is a reserved word; expected `,` or `)` in the parameters
+  --> old-rewrite.prvb:18:21
+   |
+18 | logic fn not_a_name(rewrite: Nat) -> Nat { rewrite }
+   |                     ^^^^^^^ expected `,` or `)` in the parameters
+
+error[P0010]: expected `,` or `)` in the parameters, found `:`
+  --> old-rewrite.prvb:18:28
+   |
+18 | logic fn not_a_name(rewrite: Nat) -> Nat { rewrite }
+   |                            ^ expected `,` or `)` in the parameters
+
+error[P0010]: expected `:` and the parameter's type, found `)`
+  --> old-rewrite.prvb:18:33
+   |
+18 | logic fn not_a_name(rewrite: Nat) -> Nat { rewrite }
+   |                                 ^ expected `:` and the parameter's type
+
+error[P0017]: `rewrite` is no longer a statement: use `g.substitute()`
+  --> old-rewrite.prvb:18:44
+   |
+18 | logic fn not_a_name(rewrite: Nat) -> Nat { rewrite }
+   |                                            ^^^^^^^ not written so
+   |
+   = a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| g.substitute().check()`
+help: `g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both
+

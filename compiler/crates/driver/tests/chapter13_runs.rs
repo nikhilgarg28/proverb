@@ -569,8 +569,7 @@ fn dependent_permission_results_erase_after_checking() {
 /// strategies (RFC 0120).
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    proverb_testkit::archived::rewrite_proofs_after_by(&source)
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 /// Every frozen program in `tests/frozen`, with its id.
