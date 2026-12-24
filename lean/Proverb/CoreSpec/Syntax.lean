@@ -155,11 +155,14 @@ inductive Const where
   deriving Repr, DecidableEq, Inhabited
 
 /-- A place a join point or loop lists, `x -> v`: the variable `v` names
-the place's content in the join's body. Where every arrival leaves the
+the place's content in the join's body. The place is the local `place`, or
+with `fields` the field below it they lead to, `x.f -> v`: the rest of the
+local keeps what it holds at the statement. Where every arrival leaves the
 place one value, `x -> v := t` defines the variable as that value, and each
 arrival's content must convert to it (`core.check.join`). -/
 structure Listed (Tm : Type) where
   place : String
+  fields : List String := []
   var : String
   value : Option Tm := none
   deriving Repr, DecidableEq, Inhabited
@@ -189,6 +192,10 @@ inductive Operand (Tm LT : Type) where
   | const (c : Const)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
 end
+
+/-- The place that is listed. -/
+def Listed.at {Tm LT : Type} (xv : Listed Tm) : Place Tm LT :=
+  xv.fields.foldl .field (.loc xv.place)
 
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
 next place. A positive arity joins that many preceding children, in order.

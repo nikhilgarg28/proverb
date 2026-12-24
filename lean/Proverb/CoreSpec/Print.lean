@@ -241,7 +241,7 @@ when nothing is listed. -/
 def listed : List (Listed KTm) → String
   | [] => ""
   | xs => "[" ++ commas (xs.map fun xv =>
-      xv.place ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
+      ".".intercalate (xv.place :: xv.fields) ++ " -> " ++ xv.var ++ (match xv.value with | none => "" | some t => " := " ++ term t)) ++ "]"
 
 def params (ps : List (String × KTy)) : String :=
   "(" ++ commas (ps.map fun (y, A) => y ++ ": " ++ kty A) ++ ")"

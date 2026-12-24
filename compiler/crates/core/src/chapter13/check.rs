@@ -254,6 +254,18 @@ fn arm_facts(
     facts
 }
 
+/// Whether a listed place is the local `x` or a field below it.
+fn lists(listed: &[Listed], x: &str) -> bool {
+    listed.iter().any(|l| l.place == x)
+}
+
+fn listed_place(l: &Listed) -> RPlace {
+    RPlace {
+        root: Root::Loc(l.place.clone()),
+        path: l.fields.iter().cloned().map(RProj::Field).collect(),
+    }
+}
+
 /// The parameters that must be whole at a return, each with the name of its
 /// final content.
 fn mut_params(sig: &FnSig) -> Vec<Listed> {
@@ -581,7 +593,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// where it is declared.
     ///
     /// A listed place's current value is its listed variable, which each
-    /// arrival binds to the place's content there (`core.check.join`).
+    /// arrival binds to the place's content there (`core.check.join`), and
+    /// that of a local with listed fields has them at their variables.
     fn params_here(
         &mut self,
         s: &State,
@@ -594,18 +607,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 a.holes(self.st).into_iter().partition(|(_, y)| {
                     // With search disabled even a listed read must reach
                     // nows_here's rejection of unfilled Core.
-                    self.search.is_some()
-                        && y.as_ref()
-                            .is_some_and(|y| listed.iter().any(|l| l.place == *y))
+                    self.search.is_some() && y.as_ref().is_some_and(|y| lists(listed, y))
                 });
-            let mut vs: Vec<(u32, Tm)> = mine
-                .into_iter()
-                .filter_map(|(i, y)| {
-                    let y = y?;
-                    let l = listed.iter().find(|l| l.place == y)?;
-                    Some((i, mk::var(self.st, &l.var)))
-                })
-                .collect();
+            let mut vs: Vec<(u32, Tm)> = vec![];
+            if !mine.is_empty() {
+                let at = self.at_listed(s.clone(), listed)?;
+                for (i, y) in mine {
+                    if let Some(y) = y
+                        && let Some(Content::Whole(t)) = at.lookup(&y).map(|l| &l.content)
+                    {
+                        vs.push((i, *t));
+                    }
+                }
+            }
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
             out.push((x.clone(), a.fill(self.st, &vs)));
@@ -2111,30 +2125,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// `ListedWhole`.
     fn listed_whole(&mut self, s: &State, listed: &[Listed], mut inst: Inst) -> Chk<Inst> {
-        for Listed {
-            place: x,
-            var: v,
-            value,
-        } in listed
-        {
-            match s.lookup(x) {
-                Some(Local {
-                    content: Content::Whole(t),
-                    ..
-                }) => {
-                    if let Some(u) = value {
-                        need!(
-                            self.k.same(self.st, &s.logic, t, u),
-                            Rule::CheckJoin,
-                            "the content of {x} is not the value its variable is defined as"
-                        );
-                    }
-                    inst = inst.bind(v, *t)
-                }
-                _ => fail!(Rule::CheckJoin, "the place {x} is not whole"),
+        for l in listed {
+            let v = &l.var;
+            let Content::Whole(t) = self.place(s, &l.at())?.2 else {
+                fail!(Rule::CheckJoin, "the place {v} names is not whole")
+            };
+            if let Some(u) = &l.value {
+                need!(
+                    self.k.same(self.st, &s.logic, &t, u),
+                    Rule::CheckJoin,
+                    "the content of the place {v} names is not the value it is defined as"
+                );
             }
+            inst = inst.bind(v, t)
         }
         Ok(inst)
+    }
+
+    /// `s` once each listed place is written with the variable that names
+    /// its content.
+    fn at_listed(&mut self, mut s: State, listed: &[Listed]) -> Chk<State> {
+        for l in listed {
+            let v = var(self.st, &l.var);
+            s = self.writes(s, &listed_place(l), Content::Whole(v))?;
+        }
+        Ok(s)
     }
 
     /// `Mergeable`.
@@ -2147,13 +2162,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The unlisted locals of two states that differ, when the two have the
     /// same unlisted locals in the same order with the same types and
-    /// accesses.
-    fn differing(listed: &[Listed], s: &State, base: &State) -> Chk<Vec<String>> {
+    /// accesses. A local with listed fields must hold what it holds in
+    /// `base` but for them.
+    fn differing(&mut self, listed: &[Listed], s: &State, base: &State) -> Chk<Vec<String>> {
         fn unlisted<'a>(listed: &[Listed], st: &'a State) -> Vec<&'a (String, Local)> {
-            st.locals
-                .iter()
-                .filter(|e| !listed.iter().any(|l| l.place == e.0))
-                .collect()
+            st.locals.iter().filter(|e| !lists(listed, &e.0)).collect()
         }
         let mine = unlisted(listed, s);
         let theirs = unlisted(listed, base);
@@ -2169,6 +2182,43 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckJoin,
             "a local's type differs from that at the join point"
         );
+        need!(
+            listed
+                .iter()
+                .all(|l| match (s.lookup(&l.place), base.lookup(&l.place)) {
+                    (Some(a), Some(b)) => a.ty == b.ty && a.access == b.access,
+                    _ => false,
+                }),
+            Rule::CheckJoin,
+            "a listed local's type differs from that at the join point"
+        );
+        let mut parts = vec![];
+        for l in listed.iter().filter(|l| !l.fields.is_empty()) {
+            let (rp, _, c) = self.place(s, &l.at())?;
+            parts.push((rp, c));
+        }
+        if !parts.is_empty() {
+            let mut b = base.clone();
+            for (rp, c) in &parts {
+                b = self.writes(b, rp, c.clone())?;
+            }
+            for (x, l) in &s.locals {
+                if !parts.iter().any(|(rp, _)| rp.root == Root::Loc(x.clone())) {
+                    continue;
+                }
+                let same = match (&l.content, b.lookup(x).map(|l| &l.content)) {
+                    (Content::Whole(t), Some(Content::Whole(u))) => {
+                        self.k.same(self.st, &s.logic, t, u)
+                    }
+                    (c, d) => Some(c) == d,
+                };
+                need!(
+                    same,
+                    Rule::CheckJoin,
+                    "{x} differs from its state at the join point in a field that is not listed"
+                );
+            }
+        }
         Ok(mine
             .iter()
             .zip(&theirs)
@@ -2259,12 +2309,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 self.jump_args(s, inst, &args, &params)?;
                 let mut contents = vec![];
                 for l in &sig.listed {
-                    if let Some(Local {
-                        content: Content::Whole(t),
-                        ..
-                    }) = s.lookup(&l.place)
-                    {
-                        contents.push((*t, l.var.clone()));
+                    if let Content::Whole(t) = self.place(s, &l.at())?.2 {
+                        contents.push((t, l.var.clone()));
                     }
                 }
                 let edge = Edge {
@@ -2275,7 +2321,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
-        let d = Self::differing(&sig.listed, s, &sig.base)?;
+        let d = self.differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
             .iter()
@@ -2380,13 +2426,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let found = if edges.is_empty() {
             Common::default()
         } else {
-            let typed = listed
-                .iter()
-                .filter_map(|l| {
-                    let ty = &base.lookup(&l.place)?.ty;
-                    Some((l.var.clone(), self.k.snap(self.st, ty)))
-                })
-                .collect();
+            let mut typed = vec![];
+            for l in listed {
+                let ty = self.place(base, &l.at())?.1;
+                typed.push((l.var.clone(), self.k.snap(self.st, &ty)));
+            }
             let join = CommonJoin {
                 name,
                 visible: &visible,
@@ -2427,10 +2471,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             // a value the kernel cannot type where the join stands defines
             // nothing (`Enters` would reject it): the variable stays free
-            let Some(place) = base.lookup(&l.place) else {
-                continue;
-            };
-            let a = k.snap(self.st, &place.ty);
+            let ty = self.place(base, &l.at())?.1;
+            let a = k.snap(self.st, &ty);
             if !k.has_type(self.st, &base.logic, &t, &a) {
                 continue;
             }
@@ -2532,7 +2574,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         need!(
             shaped.iter().all(|e| e.1.partly_moved()
-                && !listed.iter().any(|l| l.place == e.0)
+                && !lists(listed, &e.0)
                 && !unavailable.contains(&e.0)
                 && base.lookup(&e.0).is_some()),
             Rule::CheckJoin,
@@ -2558,23 +2600,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a variable of the join point is not fresh"
         );
         let mut typed = vec![];
-        for Listed {
-            place: x,
-            var: v,
-            value,
-        } in listed
-        {
-            let Some(l) = base.lookup(x) else {
-                fail!(Rule::CheckJoin, "no local {x}")
-            };
-            let a = k.snap(self.st, &l.ty);
-            match value {
+        for l in listed {
+            let v = &l.var;
+            let ty = self.place(base, &l.at())?.1;
+            let a = k.snap(self.st, &ty);
+            match &l.value {
                 None => typed.push((v.clone(), a)),
                 Some(t) => {
                     need!(
                         k.has_type(self.st, &base.logic, t, &a),
                         Rule::CheckJoin,
-                        "the value defining {v} is not of the type of {x} at the join point"
+                        "the value defining {v} is not of its place's type at the join point"
                     );
                     typed.push((
                         v.clone(),
@@ -2586,12 +2622,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 }
             }
         }
-        let is_listed = |x: &str| listed.iter().any(|e| e.place == x);
-        let is_reset = |x: &str| is_listed(x) || shaped.iter().any(|e| e.0 == x);
+        let is_shaped = |x: &str| shaped.iter().any(|e| e.0 == x);
         need!(
             unavailable
                 .iter()
-                .all(|x| (self.mergeable(base, x) || moved.contains(x)) && !is_listed(x)),
+                .all(|x| (self.mergeable(base, x) || moved.contains(x)) && !lists(listed, x)),
             Rule::CheckJoin,
             Cause::InconsistentMove,
             "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path"
@@ -2600,22 +2635,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         logic.extend(typed);
         logic.extend(shape_vars);
         logic.extend(params.iter().cloned());
+        let at = self.at_listed(base.clone(), listed)?;
         Ok(State {
-            locals: base
+            locals: at
                 .locals
                 .iter()
-                .map(|e| match listed.iter().find(|l| l.place == e.0) {
-                    Some(l) => (
+                .map(|e| match lookup(&shaped, e.0.as_str()) {
+                    Some(c) => (
                         e.0.clone(),
                         Local {
-                            content: Content::Whole(var(self.st, &l.var)),
-                            ..e.1.clone()
-                        },
-                    ),
-                    None if lookup(&shaped, e.0.as_str()).is_some() => (
-                        e.0.clone(),
-                        Local {
-                            content: lookup(&shaped, e.0.as_str()).unwrap().clone(),
+                            content: c.clone(),
                             ..e.1.clone()
                         },
                     ),
@@ -2631,20 +2660,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect(),
             holds: base.holds.clone(),
             logic,
-            known: base
+            known: at
                 .known
                 .iter()
                 .filter(|e| match &e.0.root {
-                    Root::Loc(x) => !is_reset(x),
+                    Root::Loc(x) => !is_shaped(x),
                     Root::Stat(_) => true,
                 })
                 .cloned()
                 .collect(),
-            payloads: base
+            payloads: at
                 .payloads
                 .iter()
                 .filter(|e| match &e.0.root {
-                    Root::Loc(x) => !is_reset(x),
+                    Root::Loc(x) => !is_shaped(x),
                     Root::Stat(_) => true,
                 })
                 .cloned()

@@ -626,7 +626,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
     side
   · side
-  · exact ListedWhole.cons rfl rfl trivial ListedWhole.nil
+  · exact ListedWhole.cons (PlaceOk.loc rfl) trivial ListedWhole.nil
   · intro e he
     simp [State.setContent, State.forget, State.addLocal, State.addLogic, RPlace.push,
       RPlace.prefixOf] at he
