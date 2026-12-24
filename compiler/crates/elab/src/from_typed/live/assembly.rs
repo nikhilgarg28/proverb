@@ -837,7 +837,7 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
-                || rows.unfilled.definition.is_some()
+                || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.proposition.is_some()
             {
                 return None;

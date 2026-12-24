@@ -110,9 +110,8 @@ fn same_interface(old: (&Item, &File), new: (&Item, &File)) -> bool {
             .collect::<Vec<_>>()
     };
     let names = |item: &Item| -> Vec<_> { item.variants.iter().map(|(v, _)| v.clone()).collect() };
-    (old.0.vis, old.0.constructor) == (new.0.vis, new.0.constructor)
-        && names(old.0) == names(new.0)
-        && shown(old) == shown(new)
+    let marks = |item: &Item| (item.vis, item.constructor, item.unlisted);
+    marks(old.0) == marks(new.0) && names(old.0) == names(new.0) && shown(old) == shown(new)
 }
 
 /// A name in the module that it is one of.

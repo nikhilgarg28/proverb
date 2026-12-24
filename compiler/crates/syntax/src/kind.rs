@@ -331,6 +331,8 @@ kinds! {
         UnfoldExpr,
         AssumeExpr,
         DecideExpr,
+        // `names!(f, ..)`: what a strategy may use
+        NamesExpr,
         ModelExpr,
         SnapExpr,
         FinalExpr,
@@ -354,7 +356,6 @@ kinds! {
         WithPerms,
         WitnessExpr,
         Args,
-        ComputeProof,
         NamedPerms,
         PermEntry,
         CaptureList,

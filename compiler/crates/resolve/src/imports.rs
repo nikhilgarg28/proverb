@@ -886,7 +886,10 @@ impl ImportIndex {
             Def::Module(source) => [true, false].into_iter().any(|ty| {
                 self.lookup(world, source, name, ty, file, &mut Vec::new()) != Lookup::Missing
             }),
-            Def::Item(id) => world.item(id).variants.iter().any(|(v, _)| v == name),
+            Def::Item(id) => {
+                let from = world.file(file).module;
+                world.item(id).variant(name, from).is_some()
+            }
             _ => false,
         }
     }
@@ -1016,10 +1019,10 @@ impl ImportIndex {
                     &mut reads.module,
                 ),
                 Def::Item(id) if world.item(id).kind == ItemKind::Enum && !types_only => {
-                    if let Some(variant) = world.item(id).variants.iter().position(|v| v.0 == name)
-                    {
+                    let from = world.file(leaf.file).module;
+                    if let Some(variant) = world.item(id).variant(name, from) {
                         following.extend(current.iter().map(|b| Binding {
-                            def: Def::Variant(id, variant as u32),
+                            def: Def::Variant(id, variant),
                             audience: b.audience,
                         }));
                     }

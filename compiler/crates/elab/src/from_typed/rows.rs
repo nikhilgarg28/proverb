@@ -32,7 +32,7 @@ pub(super) struct Rows {
 /// The parts of a declaration that leave proofs to the search.
 #[derive(Default)]
 pub(super) struct Unfilled {
-    pub definition: Option<Pending>,
+    pub definitions: Vec<Pending>,
     pub proposition: Option<props::PendingProp>,
     /// of the last signature among the rows
     pub signature: Vec<holes::Hole>,
@@ -40,7 +40,7 @@ pub(super) struct Unfilled {
 
 impl Unfilled {
     pub fn is_empty(&self) -> bool {
-        self.definition.is_none() && self.proposition.is_none() && self.signature.is_empty()
+        self.definitions.is_empty() && self.proposition.is_none() && self.signature.is_empty()
     }
 }
 
@@ -124,8 +124,10 @@ impl Rows {
                 rows.inductives.extend(interface);
             }
             Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
-            Elaborated::Definitions(ds) => rows.definitions.extend(ds),
-            Elaborated::Pending(def) => rows.unfilled.definition = Some(*def),
+            Elaborated::Definitions(ds, later) => {
+                rows.definitions.extend(ds);
+                rows.unfilled.definitions = later;
+            }
             Elaborated::Inductive(i) => rows.inductives.push(i),
             Elaborated::Prop(prop) => rows.unfilled.proposition = Some(*prop),
             Elaborated::Bound(b) => rows.bound = b,

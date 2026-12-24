@@ -5664,6 +5664,64 @@ std/perm.prvb:
   58:34 b: Snap<Globals>
   100:19 a: Snap<Share<C, asset, stake>>
   100:34 b: Snap<Share<C, asset, stake>>
+std/proof.prvb:
+  86:20 g: Goal
+  92:22 g: Goal
+  98:21 g: Goal
+  103:23 self: Goal
+  108:24 self: Goal
+  130:9 self: Goal
+  131:9 c: Term
+  132:9 yes: Goal -> Option<Proof>
+  133:9 no: Goal -> Option<Proof>
+  139:24 self: Goal
+  139:30 yes: Goal -> Option<Proof>
+  139:58 no: Goal -> Option<Proof>
+  143:26 c: Term
+  149:22 self: Goal
+  149:28 first: Goal -> Option<Proof>
+  149:58 second: Goal -> Option<Proof>
+  156:24 self: Goal
+  156:30 rest: Goal -> Option<Proof>
+  157:13 parts: List<Proof>
+  158:26 p: Proof
+  219:23 self: Fact
+  241:22 p: Option<Proof>
+  241:40 q: Option<Proof>
+  243:22 p: Proof
+  249:19 t: Term
+  249:28 f: Term -> Option<Equation>
+  251:20 a: Term
+  251:23 b: Term
+  252:20 a: Term
+  252:23 b: Term
+  253:18 c: Term
+  253:21 a: Term
+  253:24 b: Term
+  254:20 p: Term
+  254:23 q: Term
+  255:22 a: Term
+  255:25 p: Term
+  262:28 a: Option<T>
+  262:42 b: Option<T>
+  264:22 a: T
+  271:20 t: Term
+  273:18 c: Term
+  274:20 f: Term
+  274:23 a: Term
+  275:20 a: Term
+  275:23 b: Term
+  276:20 p: Term
+  276:23 q: Term
+  277:22 a: Term
+  277:25 p: Term
+  283:13 part: Option<Goal>
+  283:33 s: Goal -> Option<Proof>
+  285:22 g: Goal
+  291:15 p: Option<Proof>
+  291:33 q: Option<Proof>
+  293:22 p: Proof
+  294:26 q: Proof
 std/result.prvb:
   13:19 self: Result<T, E>, held by `&`
   13:29 r: bool
@@ -5783,7 +5841,7 @@ std/iter/body.prvb:
   60:38 predicate: F
   64:20 self: Iter<I, A>
   64:26 initial: B
-  64:38 f: $Closure1_25_1244
+  64:38 f: $Closure1_26_1244
   65:17 it: I
   66:17 acc: B
   70:22 x: A
@@ -5811,53 +5869,53 @@ std/iter/body.prvb:
   135:17 last: Option<A>
   139:22 x: A
   146:15 self: Iter<I, A>
-  146:21 f: $Closure0_25_2512
+  146:21 f: $Closure0_26_2512
   147:17 it: I
   148:17 acc: A
   150:18 first: A
   155:22 x: A
   162:32 self: Iter<I, A>, held by `&mut`
   162:38 initial: B
-  162:50 f: $Closure1_25_2692
+  162:50 f: $Closure1_26_2692
   166:17 acc: B
   170:22 x: A
-  172:29 stop: <$Closure1_25_2692 as InvokeVVOutput<B, A>>::Output
+  172:29 stop: <$Closure1_26_2692 as InvokeVVOutput<B, A>>::Output
   173:28 y: B
   182:17 self: Iter<I, A>
-  182:23 f: $Closure0_25_2918
+  182:23 f: $Closure0_26_2918
   183:17 it: I
   187:22 x: A
   194:17 self: Iter<I, A>, held by `&mut`
-  194:23 f: $Closure0_25_3017
+  194:23 f: $Closure0_26_3017
   198:22 x: A
   207:17 self: Iter<I, A>, held by `&mut`
-  207:23 f: $Closure0_25_3135
+  207:23 f: $Closure0_26_3135
   211:22 x: A
   220:18 self: Iter<I, A>, held by `&mut`
-  220:24 f: $Closure0_25_3251
+  220:24 f: $Closure0_26_3251
   224:22 x: A
   233:25 self: Iter<I, A>, held by `&mut`
-  233:31 f: $Closure0_25_3382
+  233:31 f: $Closure0_26_3382
   237:22 x: A
   240:30 y: B
   247:22 self: Iter<I, A>, held by `&mut`
-  247:28 f: $Closure0_25_3534
+  247:28 f: $Closure0_26_3534
   248:17 n: usize
   252:22 x: A
   265:18 self: Iter<I, A>
-  265:24 f: $Closure0_25_3721
+  265:24 f: $Closure0_26_3721
   266:17 it: I
   267:17 best: A
   269:18 x: A
   274:22 x: A
   283:18 self: Iter<I, A>
-  283:24 f: $Closure0_25_3941
+  283:24 f: $Closure0_26_3941
   284:17 it: I
   285:17 best: A
   287:18 x: A
   292:22 x: A
   301:24 self: Iter<I, A>
-  301:30 f: $Closure0_25_4163
+  301:30 f: $Closure0_26_4163
   302:17 it: I
   303:17 prev: A
   305:18 x: A
@@ -5876,21 +5934,21 @@ std/iter/body.prvb:
   351:17 n: usize
   364:33 self: Iter<I, A>, held by `&mut`
   364:39 initial: B
-  364:51 f: $Closure1_25_5074
+  364:51 f: $Closure1_26_5074
   368:17 acc: B
   372:22 x: A
-  374:29 stop: <$Closure1_25_5074 as InvokeVVOutput<B, A>>::Output
+  374:29 stop: <$Closure1_26_5074 as InvokeVVOutput<B, A>>::Output
   375:28 y: B
   384:13 self: Iter<I, A>, held by `&`
   388:18 self: Iter<I, A>, held by `&`
   392:21 self: Iter<I, A>
   392:27 initial: B
-  392:39 f: $Closure1_25_5399
+  392:39 f: $Closure1_26_5399
   393:17 it: I
   394:17 n: B
   398:22 x: A
   405:19 self: Iter<I, A>, held by `&mut`
-  405:25 f: $Closure0_25_5562
+  405:25 f: $Closure0_26_5562
   409:22 x: A
   418:12 self: Iter<I, A>
   419:17 it: I
@@ -5940,42 +5998,42 @@ std/iter/body.prvb:
   599:34 self: Iter<I, A>
   599:40 other: J
   610:22 self: Iter<I, A>
-  610:28 f: $Closure0_25_7800
+  610:28 f: $Closure0_26_7800
   611:17 it: I
   612:17 best: A
   614:18 x: A
-  616:17 best_key: <$Closure0_25_7800 as InvokeSOutput<A>>::Output
+  616:17 best_key: <$Closure0_26_7800 as InvokeSOutput<A>>::Output
   620:22 x: A
-  621:25 key: <$Closure0_25_7800 as InvokeSOutput<A>>::Output
+  621:25 key: <$Closure0_26_7800 as InvokeSOutput<A>>::Output
   631:22 self: Iter<I, A>
-  631:28 f: $Closure0_25_8050
+  631:28 f: $Closure0_26_8050
   632:17 it: I
   633:17 best: A
   635:18 x: A
-  637:17 best_key: <$Closure0_25_8050 as InvokeSOutput<A>>::Output
+  637:17 best_key: <$Closure0_26_8050 as InvokeSOutput<A>>::Output
   641:22 x: A
-  642:25 key: <$Closure0_25_8050 as InvokeSOutput<A>>::Output
+  642:25 key: <$Closure0_26_8050 as InvokeSOutput<A>>::Output
   652:28 self: Iter<I, A>
-  652:34 f: $Closure0_25_8300
+  652:34 f: $Closure0_26_8300
   653:17 it: I
-  654:17 prev: <$Closure0_25_8300 as InvokeSOutput<A>>::Output
+  654:17 prev: <$Closure0_26_8300 as InvokeSOutput<A>>::Output
   656:18 x: A
   661:22 x: A
-  662:25 key: <$Closure0_25_8300 as InvokeSOutput<A>>::Output
+  662:25 key: <$Closure0_26_8300 as InvokeSOutput<A>>::Output
   672:30 self: Iter<I, A>
   673:17 out: C
   674:17 it: I
   678:22 x: A
   685:32 self: Iter<I, A>
-  685:38 f: $Closure0_25_8667
+  685:38 f: $Closure0_26_8667
   686:17 yes: C
   687:17 no: C
   688:17 it: I
   692:22 x: A
   703:29 self: Iter<I, A>, held by `&mut`
-  703:35 f: $Closure0_25_8907
+  703:35 f: $Closure0_26_8907
   707:22 x: A
-  708:25 stop: <$Closure0_25_8907 as InvokeVOutput<A>>::Output
+  708:25 stop: <$Closure0_26_8907 as InvokeVOutput<A>>::Output
   715:34 self: Iter<I, A>
   715:40 initial: S
   715:52 f: F
@@ -5984,7 +6042,7 @@ std/iter/body.prvb:
   727:16 self: Iter<I, A>
   733:20 self: Iter<I, A>, held by `&mut`
   737:23 self: Iter<I, A>, held by `&mut`
-  737:29 f: $Closure0_25_9435
+  737:29 f: $Closure0_26_9435
   744:22 x: A
   753:31 self: Iter<I, A>
   753:37 f: F
@@ -6081,7 +6139,7 @@ std/iter/body.prvb:
   1142:18 self: Peekable<I, A>, held by `&mut`
   1142:28 item: Option<A>
   1155:21 self: Iter<Peekable<I, A>, A>, held by `&mut`
-  1155:27 f: $Closure0_25_15115
+  1155:27 f: $Closure0_26_15115
   1157:13 accept: bool
   1158:18 x: A, held by `&`
   1169:24 self: Iter<Peekable<I, A>, A>, held by `&mut`
@@ -6292,7 +6350,7 @@ std/iter/body.prvb:
   2108:23 self: FiniteRepeat<I, A>, held by `&mut`
   2117:37 input: I
   2117:47 initial: B
-  2117:59 f: $Closure2_25_27946
+  2117:59 f: $Closure2_26_27946
   2120:13 it: I
   2121:13 n: B
   2125:18 x: <I as Iterator>::Item

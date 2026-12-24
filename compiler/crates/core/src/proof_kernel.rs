@@ -33,16 +33,19 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
 /// The rejection of a definition whose value is not of its type.
 pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The same, where the claimed type is a proposition: the value is a proof
+/// of another one.
+pub const WRONG_RESULT: &str = "the value proves another proposition than the claimed one";
 /// The rejection of a defined variable of a context whose value is not of
 /// its type.
 pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
 
 /// A value whose inferred type is not its claimed one, whose sort is
-/// `sort`: for a proof, one of another proposition ([`WRONG_PROOF`]),
-/// which the diagnostic tells apart.
+/// `sort`: for a proof, one of another proposition, which the diagnostic
+/// tells apart.
 fn mismatch(sort: u32) -> String {
     if sort == 0 {
-        WRONG_PROOF.into()
+        WRONG_RESULT.into()
     } else {
         WRONG_VALUE.into()
     }
@@ -72,6 +75,8 @@ pub(crate) struct AdmissionReuse {
     pub count: usize,
     pub exact: bool,
     pub same_interface: bool,
+    /// With the same interface, the opaque definitions with another value.
+    pub edited: Vec<String>,
 }
 
 impl Definition {
@@ -1934,7 +1939,51 @@ impl Kernel {
                 native,
             },
         );
+        if !d.opaque_body && self.is_contextual(value) {
+            self.names_contextual(&d.name);
+        }
         Ok(())
+    }
+
+    /// The definition `name`, admitted just now, unfolds to a contextual
+    /// term, so every term that names it is contextual. Terms an edit kept
+    /// ([`CheckedLogicEnv::revise`]) were taken in under the definition it
+    /// replaced, and may be marked otherwise: they are let go, to be taken
+    /// in again when next used. So are those that name a definition the
+    /// edit left out, whose own replacement is yet to come. One walk is
+    /// then enough for the whole edit, and most edits need none.
+    ///
+    /// No cached result names such a term: an edit keeps none, and nothing
+    /// is checked that names a definition before it is admitted.
+    fn names_contextual(&mut self, name: &str) {
+        let named = self.constant(name);
+        if self.is_contextual(named) {
+            return;
+        }
+        for at in 0..self.contextual.len() {
+            if self.contextual[at].is_none() {
+                continue;
+            }
+            let id = Id(at as u32);
+            let stale = match self.store.view(id) {
+                View::Constant { name, levels } => {
+                    let levels = self.store.items(levels).len();
+                    id == named || self.check_constant(self.store.name(name), levels).is_err()
+                }
+                // a term's parts are made before it
+                _ => {
+                    let mut stale = false;
+                    (self.store).children(id, &mut |part| stale |= !self.taken(part));
+                    stale
+                }
+            };
+            if stale {
+                self.contextual.set(at, None);
+                if self.read_back.get(at) == Some(&true) {
+                    self.read_back.set(at, false);
+                }
+            }
+        }
     }
 }
 
@@ -2160,6 +2209,16 @@ impl CheckedLogicEnv {
         })?;
         Ok(env)
     }
+    /// The body of the admitted definition `name`, for elaboration to read:
+    /// it decides nothing. `read` is told each definition it is read from.
+    pub fn body_of(&mut self, name: &str, read: &mut dyn FnMut(&str)) -> Option<Term> {
+        unfold::body(name, &mut |name| {
+            read(name);
+            self.kernel.read_in(name).ok()?;
+            let value = self.kernel.definitions.get(name)?.value;
+            Some(self.kernel.output(value))
+        })
+    }
     /// Reserve the admitted inductive types `names` to the prelude: their
     /// constructors and recursor may not be named in what is checked or
     /// admitted from now on (`core.check.bound`).
@@ -2275,11 +2334,13 @@ impl CheckedLogicEnv {
                     count: prefix,
                     exact,
                     same_interface: exact,
+                    edited: vec![],
                 },
             ));
         }
         let mut reused = prefix;
         let mut same = true;
+        let mut edited = vec![];
         next.with_store(st, |env| {
             for d in suffix {
                 if same {
@@ -2292,6 +2353,9 @@ impl CheckedLogicEnv {
                         continue;
                     }
                     same = prior.is_some_and(|old| old.same_interface(d));
+                    if same {
+                        edited.push(d.name.clone());
+                    }
                 }
                 let mut binding = None;
                 env.admit_located(d.clone(), &mut binding)
@@ -2313,6 +2377,7 @@ impl CheckedLogicEnv {
                 count: reused,
                 exact: false,
                 same_interface,
+                edited,
             },
         ))
     }
@@ -4476,5 +4541,198 @@ mod store_tests {
         let mut other = Store::over_sealed(lib);
         let (t, ty) = mod_is(1, 2, 1);
         let _ = env.with_store(&mut other, |e| e.check(t, ty));
+    }
+}
+
+#[cfg(test)]
+mod edit_tests {
+    use super::*;
+
+    fn var(index: u32) -> Term {
+        Term::Bound { index }
+    }
+    fn apply(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
+        args.into_iter().fold(f, |f, a| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        })
+    }
+    fn call(name: &str, levels: &[u32], args: impl IntoIterator<Item = Term>) -> Term {
+        let f = Term::Constant {
+            name: name.into(),
+            levels: levels.to_vec(),
+        };
+        apply(f, args)
+    }
+    fn nat_ty() -> Term {
+        call("Nat", &[], [])
+    }
+    fn nat_eq(a: Term, b: Term) -> Term {
+        call("Eq", &[1], [nat_ty(), a, b])
+    }
+    fn pis(domains: Vec<Term>, body: Term) -> Term {
+        domains.into_iter().rev().fold(body, |body, d| Term::Pi {
+            domain: Box::new(d),
+            body: Box::new(body),
+        })
+    }
+    fn lams(domains: Vec<Term>, body: Term) -> Term {
+        domains.into_iter().rev().fold(body, |body, d| Term::Lam {
+            domain: Box::new(d),
+            body: Box::new(body),
+        })
+    }
+
+    /// The definition `name : Π (a b : Nat), a = b → Nat → Nat`, by `body`
+    /// under those four binders.
+    fn carries(name: &str, body: Term, opaque_body: bool) -> Definition {
+        let tys = || vec![nat_ty(), nat_ty(), nat_eq(var(1), var(0)), nat_ty()];
+        Definition {
+            name: name.into(),
+            r#type: pis(tys(), nat_ty()),
+            value: lams(tys(), body).into(),
+            opaque_body,
+        }
+    }
+    /// The last of the four binders of [`carries`], carried along the
+    /// equality before it: it reduces where the two sides are equal.
+    fn carried(value: Term) -> Term {
+        let motive = lams(vec![nat_ty(), nat_eq(var(4), var(0))], nat_ty());
+        let args = [nat_ty(), var(3), motive, value, var(2), var(1)];
+        call("Eq.rec", &[1, 1], args)
+    }
+    /// That `name` (from [`carries`]) gives back its last argument, for two
+    /// images of members of `domain`, by reflexivity: so only if the images
+    /// are equal without the proof that they are.
+    fn gives_back(name: &str, domain: &Term) -> Definition {
+        let image = |f: u32, x: u32| apply(var(f), [var(x)]);
+        let tys = || {
+            vec![
+                pis(vec![domain.clone()], nat_ty()),
+                domain.clone(),
+                domain.clone(),
+                nat_eq(image(2, 1), image(2, 0)),
+                nat_ty(),
+            ]
+        };
+        let carried = call(name, &[], [image(4, 3), image(4, 2), var(1), var(0)]);
+        Definition {
+            name: "gives_back".into(),
+            r#type: pis(tys(), nat_eq(carried, var(0))),
+            value: lams(tys(), call("Eq.refl", &[1], [nat_ty(), var(0)])).into(),
+            opaque_body: true,
+        }
+    }
+    /// Whether `env` admits each of [`gives_back`], in one environment:
+    /// what the first leaves in the caches is there for the second.
+    fn give_back(env: &CheckedLogicEnv, st: &mut Store, name: &str) -> [bool; 2] {
+        let unit = call("PUnit", &[1], []);
+        let mut env = env.fork();
+        env.with_store(st, |env| {
+            [unit, nat_ty()].map(|domain| {
+                let mut asked = gives_back(name, &domain);
+                asked.name = format!("{}_{}", asked.name, env.definitions.len());
+                env.admit(asked).is_ok()
+            })
+        })
+    }
+
+    /// Every two members of `PUnit` are equal, so their images are; those
+    /// of `Nat` are not. An edit that makes a body depend on that is
+    /// followed by the same answers as a check from nothing.
+    #[test]
+    fn a_body_edited_to_depend_on_its_context_is_judged_anew() {
+        let calls = |name: &str| call(name, &[], [var(3), var(2), var(1), var(0)]);
+        let plain = || carries("first", var(0), false);
+        let depends = || carries("first", carried(var(0)), false);
+        let rest = || {
+            vec![
+                carries("second", calls("first"), false),
+                carries("third", calls("second"), false),
+            ]
+        };
+        let program = |first: Definition| [vec![first], rest()].concat();
+        let mut st = Store::new();
+        let old = CheckedLogicEnv::with_inductives_in(&mut st, &[], program(plain())).unwrap();
+        for name in ["first", "second", "third"] {
+            assert_eq!(give_back(&old, &mut st, name), [true, true]);
+        }
+        let edited = program(depends());
+        let (new, _) = old.revise(&mut st, 0, edited.iter()).ok().unwrap();
+        for name in ["first", "second", "third"] {
+            assert_eq!(give_back(&new, &mut st, name), [true, false], "{name}");
+        }
+        // left out by one edit and declared again after it
+        let none: [Definition; 0] = [];
+        let (mut none, _) = old.revise(&mut st, 0, none.iter()).ok().unwrap();
+        none.with_store(&mut st, |env| {
+            for d in edited {
+                env.admit(d).unwrap();
+            }
+        });
+        for name in ["first", "second", "third"] {
+            assert_eq!(give_back(&none, &mut st, name), [true, false], "{name}");
+        }
+    }
+
+    /// Any run of edits ends in the environment made from nothing.
+    #[test]
+    fn edited_environments_judge_as_new_ones_do() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as usize % n
+        };
+        let mut depending = 0;
+        for _ in 0..60 {
+            let mut st = Store::new();
+            let mut env = CheckedLogicEnv::with_inductives_in(&mut st, &[], vec![]).unwrap();
+            let mut program: Vec<Definition> = vec![];
+            for _ in 0..8 {
+                for _ in 0..below(3) + 1 {
+                    // a name not in use, or the definition to replace
+                    let at = below(program.len() + 1);
+                    let name = match program.get(at) {
+                        Some(d) if below(3) > 0 => d.name.clone(),
+                        Some(_) if below(2) == 0 => {
+                            program.remove(at);
+                            continue;
+                        }
+                        _ => format!("d{}", below(6)),
+                    };
+                    let mut body = match below(at + 1) {
+                        0 => var(0),
+                        n => call(&program[n - 1].name, &[], [var(3), var(2), var(1), var(0)]),
+                    };
+                    if below(3) == 0 {
+                        body = carried(body);
+                    }
+                    let d = carries(&name, body, below(5) == 0);
+                    match program.iter().position(|d| d.name == name) {
+                        Some(same) if same == at => program[at] = d,
+                        Some(_) => {}
+                        None => program.insert(at, d),
+                    }
+                }
+                let mut fresh_st = Store::new();
+                let fresh =
+                    CheckedLogicEnv::with_inductives_in(&mut fresh_st, &[], program.clone());
+                let revised = env.revise(&mut st, 0, program.iter());
+                let Ok(fresh) = fresh else {
+                    // one that names a definition removed
+                    assert!(revised.is_err());
+                    continue;
+                };
+                env = revised.ok().unwrap().0;
+                for d in &program {
+                    let answers = give_back(&env, &mut st, &d.name);
+                    assert_eq!(answers, give_back(&fresh, &mut fresh_st, &d.name));
+                    depending += usize::from(answers == [true, false]);
+                }
+            }
+        }
+        assert!(depending > 100, "{depending}");
     }
 }
