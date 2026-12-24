@@ -3559,8 +3559,8 @@ fn intro(
     goal: Tm,
 ) -> Option<Tm> {
     let (domain, body) = pi(st, goal)?;
-    // A closed negation is the deciders' (`complete`).
-    if is_const(st, body, "False") && closed(st, goal) {
+    // A closed negation is its decider's, where it has one (`complete`).
+    if is_const(st, body, "False") && closed(st, goal) && deciders::of(st, domain).is_some() {
         return None;
     }
     let h = format!("$intro{}", fresh(l, &["$intro"]));
