@@ -601,7 +601,13 @@ impl Gen {
             7 => format!("{}({}, ..)", g.upper(), g.pat()),
             8 => format!("{} {{ {}, .. }}", g.upper(), g.name()),
             9 => format!("{} {{ {}: {} }}", g.upper(), g.name(), g.pat()),
-            10 => format!("{}({}) @ h", g.upper(), g.pat()),
+            10 => format!(
+                "{}({}) @ {}",
+                g.upper(),
+                g.pat(),
+                // RFC 0070: a name for each part's proof
+                g.one(&["h", "_", "(h)", "(h, _)", "(a, b,)", "()", "(h, 1)"])
+            ),
             11 => format!("::{}::{}", g.name(), g.upper()),
             // RFC 0029: alternatives, ranges, slices, bindings
             12 => format!("{} | {}", g.pat(), g.pat()),

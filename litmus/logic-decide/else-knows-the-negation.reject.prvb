@@ -1,0 +1,11 @@
+//~ question: Does the `else` branch know only that the condition fails?
+//~ spec: logic.decide.facts
+//~ rfc: 0113
+
+logic fn pred(n: Nat, h: @(n > 0)) -> Nat { n - 1 }
+
+logic fn down(n: Nat) -> Nat {
+    if decide!(n > 0) { pred(n, _) } else { pred(n, _) } //~ error[P0312]: no fact in scope proves
+}
+
+fn main() {}

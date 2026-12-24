@@ -1,0 +1,16 @@
+//~ question: May the proof of a decider use `classical!`?
+//~ spec: logic.decide.computes
+//~ rfc: 0113
+
+#[decidable(is_low_ok)]
+logic fn low(n: Nat) -> Prop { n < 3 }
+
+logic fn is_low(n: Nat) -> bool { decide!(n <= 2) }
+
+logic fn is_low_ok(n: Nat) -> @(is_low(n) === true <==> low(n)) {
+    rewrite is_low(n) => unfold!(is_low(n));
+    rewrite low(n) => unfold!(low(n));
+    if classical!(n < 3) { _ } else { _ }
+}
+
+fn main() {}

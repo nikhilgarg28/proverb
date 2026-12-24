@@ -32,12 +32,6 @@ error[P0100]: nothing named `S` is in scope
 46 | pub type Escaped = Box<S>;
    |                        ^ not found
 
-error[P0100]: nothing named `k` is in scope
-  --> app/main.prvb:47:49
-   |
-47 | pub type Logical = Any<|k: Nat, S: Show| -> Box<k>>;
-   |                                                 ^ not found
-
 error[P0129]: a closure's parameter has one type
   --> app/main.prvb:49:20
    |

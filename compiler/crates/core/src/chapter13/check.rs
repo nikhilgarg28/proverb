@@ -1732,22 +1732,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Ok(());
         }
         let mut error = CoreError::new(rule, detail());
-        if let (
-            Ty::Named {
-                name: a,
-                args: xs,
-                indices: i,
-            },
-            Ty::Named {
-                name: b,
-                args: ys,
-                indices: j,
-            },
-        ) = (actual, expected)
-            && a == b
-            && xs == ys
-            && i != j
-        {
+        if apart_from_indices(actual, expected) {
             error = error.because(Cause::RecordIndices);
         }
         Err(error)
@@ -2760,8 +2745,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Err(no_sig(&f.callee));
                 }
                 let s = if k.scope_exit(self.st, &f.callee) {
-                    // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
-                    // whose pinned place is `q`.
+                    // `RValOk.exitCall`: `f(&x, move q)`, or `copy q` where
+                    // its type is `Copy`, for the hold `x` whose pinned
+                    // place is `q`.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
@@ -2770,13 +2756,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             p: Place::Loc { x },
                         },
                         Arg::Val {
-                            o: Operand::Move { p: q },
+                            o: Operand::Move { p: q } | Operand::Copy { p: q },
                         },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold and the pinned place moved"
+                            "exit is called with &x for the hold and the pinned place"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
@@ -3076,11 +3062,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             let Some((v, e)) = runtime.next() else {
                                 fail!(Rule::TypesTupleDependent, "the component {f} is missing")
                             };
-                            need!(
-                                k.conv_ty(self.st, v, &w),
-                                Rule::TypesTupleDependent,
-                                "the component {f}'s operand has another type"
-                            );
+                            self.require_type(v, &w, Rule::TypesTupleDependent, || {
+                                format!("the component {f}'s operand has another type")
+                            })?;
                             e
                         }
                     };
@@ -3168,11 +3152,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckHold,
                     "the place replaced is held, or is not exclusive"
                 );
-                need!(
-                    k.conv_ty(self.st, &u, &t),
-                    Rule::CheckReplace,
-                    "the value has another type"
-                );
+                self.require_type(&u, &t, Rule::CheckReplace, || {
+                    "the value has another type".into()
+                })?;
                 let s2 = self.writes(s1, &rp, Content::Whole(v))?;
                 Ok((t, old, s2))
             }
@@ -4898,6 +4880,37 @@ fn check_pass<'k>(
     })
 }
 
+/// Two types of the same form that differ, if at all, in logical indices.
+fn apart_from_indices(a: &Ty, b: &Ty) -> bool {
+    let all = |xs: &[Ty], ys: &[Ty]| {
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| apart_from_indices(x, y))
+    };
+    match (a, b) {
+        (
+            Ty::Named { name, args, .. },
+            Ty::Named {
+                name: n, args: ys, ..
+            },
+        ) => name == n && all(args, ys),
+        (
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            },
+            Ty::Assoc {
+                r#trait: t,
+                name: n,
+                args: ys,
+                ..
+            },
+        ) => r#trait == t && name == n && all(args, ys),
+        (Ty::Tuple { elems, .. }, Ty::Tuple { elems: ys, .. }) => all(elems, ys),
+        _ => a == b,
+    }
+}
+
 /// The state a function body is checked from (`FnChecks`).
 fn entry_logic(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Vec<(String, LogicalTy)> {
     let mut logic = sig.generic.clone();
@@ -5347,6 +5360,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
+            let exp = names_of(st, exp, &fs);
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -5364,6 +5378,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             let signature = if tys(st, &fs) == tys(st, &exp)
                 && ret(st, &fs) == ret(st, &exp)
                 && fs.type_params.len() == exp.type_params.len()
+                && fs.results == exp.results
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
             } else {
@@ -5391,6 +5406,40 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         Ok(())
         })(st)
         .map_err(|e| e.or_decl(impl_owner(i)))
+}
+
+/// `sig` with the parameter and result types written in the names of
+/// `other`: a type can name the logical parameters, the parameters and, in
+/// the result, the logical results, and the two signatures may name them
+/// differently (`Kernel.namesOf`).
+fn names_of(st: &mut Store, mut sig: FnSig, other: &FnSig) -> FnSig {
+    let results = sig.results.min(sig.gives.len());
+    let mine: Vec<String> = (sig.generic.iter().map(|g| &g.0))
+        .chain(sig.params.iter().map(|q| &q.0))
+        .chain(sig.gives[..results].iter().map(|g| &g.0))
+        .cloned()
+        .collect();
+    let theirs = (other.generic.iter().map(|g| &g.0))
+        .chain(other.params.iter().map(|q| &q.0))
+        .chain(other.gives.iter().take(results).map(|g| &g.0));
+    let mut names: Vec<(String, Tm)> = vec![];
+    for (x, y) in mine.into_iter().zip(theirs) {
+        // the latest binder of a name is the one meant
+        names.retain(|(z, _)| *z != x);
+        names.push((x, super::terms::mk::var(st, y)));
+    }
+    for (_, (_, t)) in &mut sig.params {
+        *t = t.subst(st, &[], &names);
+    }
+    match &mut sig.ret {
+        FnResult::Owned { ty } => *ty = ty.subst(st, &[], &names),
+        FnResult::Places { components } => {
+            for (_, t) in components {
+                *t = t.subst(st, &[], &names);
+            }
+        }
+    }
+    sig
 }
 
 /// A signature's logical entries match another's (`core.check.trait`,
@@ -6867,6 +6916,7 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
 fn bound_ok(p: &Program) -> Chk<()> {
     for (name, b) in p.bound.iter() {
         let same = match b {
+            super::BoundDecl::Inductive { d } if name == "Or" => is_disjunction(d),
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
@@ -6881,6 +6931,25 @@ fn bound_ok(p: &Program) -> Chk<()> {
         }
     }
     Ok(())
+}
+
+/// Whether `d` declares the kernel's own disjunction `Or`, its two
+/// constructors by position: each arm's name is the source's
+/// (`Kernel.isDisjunction`).
+fn is_disjunction(d: &crate::proof_kernel::Inductive) -> bool {
+    use super::tree::{apps, bound, c, lower_closed, pi};
+    let prop = || TT::Sort { u: 0 };
+    let over = |body| lower_closed(&pi(prop(), pi(prop(), body)));
+    // under `p`, `q` and a proof of the side
+    let side = |i| pi(bound(i), apps(c("Or", &[]), [bound(2), bound(1)]));
+    let [left, right] = &d.ctors[..] else {
+        return false;
+    };
+    d.params == 2
+        && d.after.is_none()
+        && Ok(&d.r#type) == over(prop()).as_ref()
+        && Ok(&left.r#type) == over(side(1)).as_ref()
+        && Ok(&right.r#type) == over(side(0)).as_ref()
 }
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
@@ -7164,6 +7233,38 @@ fn function_bodies<'a>(p: &'a Program, base: Option<&Program>) -> Chk<BodyIndex<
         return Err(
             CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
         );
+    }
+    // A signature's types and entries name what it binds, and a call or an
+    // implementation puts arguments in by name, so each name is bound once:
+    // a member's apart from its trait's too (`Program.check`).
+    let twice = |outer: &[&str], sig: &FnSig| -> Option<CoreError> {
+        let names: Vec<&str> = (outer.iter().copied())
+            .chain(super::kernel::binders(sig).map(String::as_str))
+            .collect();
+        let x = (names.iter().enumerate())
+            .find(|(i, x)| names[..*i].contains(x))?
+            .1;
+        Some(CoreError::new(
+            Rule::SyntaxFunctions,
+            format!("the signature binds {x} twice"),
+        ))
+    };
+    for (name, sig) in functions.signatures() {
+        if let Some(e) = twice(&[], sig) {
+            return Err(e.in_decl(name));
+        }
+    }
+    for t in &p.traits {
+        let outer: Vec<&str> = ["Self"]
+            .into_iter()
+            .chain(t.params.iter().map(String::as_str))
+            .chain(t.indices.iter().map(|(x, _)| x.as_str()))
+            .collect();
+        for (m, sig) in &t.members {
+            if let Some(e) = twice(&outer, sig) {
+                return Err(e.in_decl(&format!("{}::{m}", t.name)));
+            }
+        }
     }
     let defined = functions.ordinary().map(|(_, _, b)| b).collect();
     for (name, sig, body) in functions.erased() {
