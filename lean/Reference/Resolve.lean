@@ -300,12 +300,13 @@ def below (w : World) (m above : Nat) : Bool :=
   a.pkg == b.pkg && a.path.size < b.path.size && a.path.isPrefixOf b.path
 
 /-- Whether a declaration can be seen from a file (`mod.vis`). A private one
-is seen in the modules below its own too (`mod.vis.default`). -/
+is seen in the modules below its own too (`mod.vis.default`), also where the
+module is written as two blocks. -/
 def visible (w : World) (it : Item) (file : Nat) : Bool :=
   let fm := w.files[file]!.module
   match it.vis with
   | .file => it.file == file || w.below fm it.module
-  | .modl => it.module == fm
+  | .modl => it.module == fm || (w.files[it.file]!.src.block.isSome && w.below fm it.module)
   | .pkg => w.modules[it.module]!.pkg == w.modules[fm]!.pkg
   | .pub => true
 
@@ -400,8 +401,22 @@ def importEntries (f : SFile) (list : Nat) : Array Nat :=
 def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
   let name ← words.head?
   let wf := w.files[fi]!
+  -- The two blocks of a module share its imports (`mod.spec.items`).
+  let blocks := (List.range w.files.size).filter fun other =>
+    other == fi || (wf.src.block.isSome && w.files[other]!.src.block.isSome &&
+      w.files[other]!.module == wf.module)
+  let imported := blocks.findSome? fun fi => importedName fi name
+  let outer := imported <|> w.moduleMember fi wf.module name <|>
+    (if primitives.contains name then some (.builtin "prim" name) else none) <|>
+    ((w.preludeDefs.find? (·.1 == name)).map (·.2))
+  let d ← outer
+  w.follow fi d words.tail
+where
+  /-- What an import of the file `fi` brings under `name`. -/
+  importedName (fi : Nat) (name : String) : Option Def :=
+  let wf := w.files[fi]!
   let f := wf.src
-  let imported := (f.nodes 0).toList.findSome? fun n => Id.run do
+  (f.nodes 0).toList.findSome? fun n => Id.run do
     if f.kind n != "UseItem" then return none
     let tree := (f.child n "UseTree").getD n
     let mut source := []
@@ -431,11 +446,6 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
       return none
     else if alias.getD (source.getLast?.getD "") == name then return target source
     else return none
-  let outer := imported <|> w.moduleMember fi wf.module name <|>
-    (if primitives.contains name then some (.builtin "prim" name) else none) <|>
-    ((w.preludeDefs.find? (·.1 == name)).map (·.2))
-  let d ← outer
-  w.follow fi d words.tail
 
 def canonical (w : World) (d : Def) (fuel : Nat := w.items.size + 1) : Def :=
   match fuel, d with
@@ -1406,7 +1416,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             let item := c.w.items[i]!
             let file := c.w.files[item.file]!
             if some file.pkg == c.w.std &&
-                ["logic.partial_equiv", "logic.equiv", "logic.total_order"].contains ((file.src.langAttr item.node).getD "") then
+                ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv", "logic.total_order"].contains ((file.src.langAttr item.node).getD "") then
               let args := (f.nodes tp).filterMap (fun seg => f.child seg "GenericArgs")
               if let some inner := args.back?.bind (fun a => f.child a "PathType") then
                 if let some seg := ((f.nodes inner).filter (fun t => f.kind t == "PathSeg")).back? then

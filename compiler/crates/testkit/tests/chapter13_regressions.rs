@@ -35,6 +35,28 @@ fn proof_search_cannot_supply_a_data_argument() {
     }
 }
 
+/// Each part of a `&&` fact is known, however deep it stands
+/// (`logic.hole.fact`): `a && b && ..` nests once for each part.
+#[test]
+fn every_part_of_a_long_conjunction_is_known() {
+    let given = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool";
+    for (part, known) in [("a", true), ("d", true), ("f", true), ("g", false)] {
+        for fact in [
+            "a && b && c && d && e && f",
+            "a && (b && (c && (d && (e && f))))",
+        ] {
+            let source = format!("logic fn part({given}, h: @({fact})) -> @({part}) {{ _ }}");
+            let report = litmus::report(&source);
+            let codes: Vec<_> = report.all().map(|e| e.code.clone()).collect();
+            assert_eq!(
+                codes,
+                if known { vec![] } else { vec!["P0312"] },
+                "{source}"
+            );
+        }
+    }
+}
+
 /// Decision 1 (`logic.decide`): a condition in logic is a `bool`. 026921's
 /// `if n === 0` is rejected with a fix-it; its migration `decide!(n === 0)`
 /// checks, and each branch knows the decision. A proposition with no
@@ -3121,6 +3143,41 @@ logic fn reverse_order(a: ModelOf<Option<u8>>, b: ModelOf<Option<u8>>,
     -> @(<ModelOf<Option<u8>> as TotalOrder>::le(b, a)) { ab }
 "#;
     expect_source_error(&format!("{source}{reverse}"), "P0312");
+}
+
+/// A bound also gives the supertraits that take arguments, at the bound's
+/// own arguments, in a logic fn as in a run-time one (`gen.trait.super`).
+#[test]
+fn logic_fns_reach_supertraits_that_take_arguments() {
+    expect_accepted(
+        r#"
+use std::logical::ModelOf;
+use std::ops::IndexMut;
+trait Base<I> { type Out; logic fn ok(v: ModelOf<Self>, i: ModelOf<I>) -> Prop; }
+trait Mid<I, J>: Base<J> + Base<I> {}
+trait Top<K>: Mid<K, (K, K)> {}
+struct S {}
+impl Base<u32> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<u32>) -> Prop { i < 5 }
+}
+impl Base<(u32, u32)> for S {
+    type Out = u8;
+    logic fn ok(v: ModelOf<Self>, i: ModelOf<(u32, u32)>) -> Prop { i.0 < 7 }
+}
+impl Mid<u32, (u32, u32)> for S {}
+impl Top<u32> for S {}
+logic fn one<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<I>) -> Prop { <T as Base<I>>::ok(v, i) }
+logic fn two<T: Top<I>, I>(v: ModelOf<T>, i: ModelOf<(I, I)>) -> Prop {
+    <T as Base<(I, I)>>::ok(v, i)
+}
+logic fn both(v: ModelOf<S>) -> Prop { one<S, u32>(v, 3) && two<S, u32>(v, (3, 4)) }
+logic fn element<T: IndexMut<I>, I>(
+    v: ModelOf<T>, i: ModelOf<I>, h: @(T::in_bounds(v, i)),
+) -> ModelOf<T::Output> { T::index_value(v, i, h) }
+fn main() -> u32 { 42 }
+"#,
+    );
 }
 
 #[test]

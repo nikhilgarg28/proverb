@@ -1491,13 +1491,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             )
                         }
                     },
-                    Content::Moved => {
-                        fail!(
-                            Rule::CheckUnpack,
-                            Cause::UnavailableMove,
-                            "the field {f} of a moved-out place"
-                        )
-                    }
+                    c @ Content::Moved => Err(self.no_value(
+                        Rule::CheckUnpack,
+                        format!("the field {f} of a moved-out place"),
+                        &t,
+                        &c,
+                    )),
                     Content::AnyOpen(..) => fail!(
                         Rule::AnyOpen,
                         "the field {f} of an open trait value; its payload is p@any"
@@ -1507,10 +1506,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Elem { p, index, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(
+                    return Err(self.no_value(
                         Rule::CheckElement,
-                        "an element of a place that is not whole"
-                    )
+                        "an element of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1539,7 +1540,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place_in(s, p)?;
                 let Content::Whole(w) = *c else {
-                    fail!(Rule::CheckElement, "a range of a place that is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckElement,
+                        "a range of a place that is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some((u, n)) = self.elems(&t, &w) else {
                     fail!(Rule::CheckElement, "not an array or a slice")
@@ -1625,6 +1631,26 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// The error of a use that needs a value in a place of type `t` that has
+    /// the content `c`. It says why there is none where the program is the
+    /// cause: a value was moved out, or none was given. A `Copy` value stays
+    /// where it is, so its place was given none.
+    fn no_value(
+        &mut self,
+        rule: Rule,
+        detail: impl Into<String>,
+        t: &Ty,
+        c: &Content,
+    ) -> CoreError {
+        let error = CoreError::new(rule, detail);
+        match c {
+            Content::Moved if self.k.copy(self.st, t) => error.because(Cause::UnavailableCopy),
+            Content::Moved => error.because(Cause::UnavailableMove),
+            c if c.partly_moved() => error.because(Cause::PartlyMoved),
+            _ => error,
+        }
+    }
+
     /// `OperandOk`.
     fn operand(&mut self, s: State, o: &Operand) -> Chk<(Ty, Tm, State)> {
         let k = self.k;
@@ -1654,14 +1680,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    let cause = if c.partly_moved() {
-                        Cause::PartlyMoved
-                    } else {
-                        Cause::UnavailableMove
-                    };
-                    return Err(
-                        CoreError::new(Rule::CheckMove, "the place is not whole").because(cause)
-                    );
+                    return Err(self.no_value(Rule::CheckMove, "the place is not whole", &t, &c));
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -1828,16 +1847,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Shr { p: place }), Some((x, (Mode::Shr, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_read(&s, &rp),
@@ -1855,16 +1870,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Arg::Mut { p: place }), Some((x, (Mode::Mut, p)))) => {
                     let (rp, t, c) = self.place(&s, place)?;
                     let Content::Whole(v) = c else {
-                        let cause = if c.partly_moved() {
-                            Cause::PartlyMoved
-                        } else {
-                            Cause::UnavailableMove
-                        };
-                        return Err(CoreError::new(
+                        return Err(self.no_value(
                             Rule::CheckCall,
                             format!("the place passed for {x} is not whole"),
-                        )
-                        .because(cause));
+                            &t,
+                            &c,
+                        ));
                     };
                     need!(
                         self.can_write(&s, &rp),
@@ -2861,9 +2872,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Err(no_sig(&f.callee));
                 }
                 let s = if k.scope_exit(self.st, &f.callee) {
-                    // `RValOk.exitCall`: `f(&x, move q)`, or `copy q` where
-                    // its type is `Copy`, for the hold `x` whose pinned
-                    // place is `q`.
+                    // `RValOk.exitCall`: `f(&x, o)` for the hold `x` a scope
+                    // was entered through, whichever permission `o` is.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
@@ -2871,48 +2881,42 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         | Arg::Mut {
                             p: Place::Loc { x },
                         },
-                        Arg::Val {
-                            o: Operand::Move { p: q } | Operand::Copy { p: q },
-                        },
+                        Arg::Val { .. },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold and the pinned place"
+                            "exit is called with &x for the hold and a permission by value"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
-                    let (rq, _, _) = self.place(&s, q)?;
                     need!(
-                        h.entered
-                            && h.pinned.as_ref() == Some(&rq)
-                            && h.exit_fn.as_ref() == Some(f),
+                        h.entered && !h.exited && h.exit_fn.as_ref() == Some(f),
                         Rule::CheckEnterPinned,
-                        "the place is not the one pinned to this hold, or the function is not its exit"
+                        "no scope is entered through this hold, or the function is not its exit"
                     );
                     let exclusive = h.own.is_some();
                     let Some(l) = s.lookup(x) else {
                         fail!(Rule::Ctx, "no local {x}")
                     };
                     let ty = l.ty.clone();
-                    let mut unpinned = s;
+                    let mut exiting = s;
                     // What an exclusive scope lent may have been written
                     // meanwhile.
                     if exclusive {
-                        unpinned = self.rewritten(unpinned, x, &ty)?.0;
+                        exiting = self.rewritten(exiting, x, &ty)?.0;
                     }
-                    // Only this call may move the pinned place. Its signature
-                    // and logical obligations still check like any other call.
-                    for h in unpinned.holds.iter_mut() {
+                    // The entry ends with this call, which is checked like
+                    // any other: that gives the permission its type.
+                    for h in exiting.holds.iter_mut() {
                         if h.name == *x {
-                            h.pinned = None;
                             h.own = None;
                             h.exited = true;
                         }
                     }
-                    unpinned
+                    exiting
                 } else {
                     s
                 };
@@ -3225,7 +3229,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckLen, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckLen, "the place is not whole", &t, &c));
                 };
                 let sized = match &t {
                     Ty::Array {
@@ -3262,7 +3266,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (u, v, s1) = self.operand(s, o)?;
                 let (rp, t, c) = self.place(&s1, p)?;
                 let Content::Whole(old) = c else {
-                    fail!(Rule::CheckReplace, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckReplace,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
                 need!(
@@ -3351,7 +3360,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             !h.entered || h.exited,
             Rule::CheckEnterPinned,
-            "the pinned permission has not been passed to exit"
+            "the scope entered through the hold has not been exited"
         );
         need!(
             !s.holds_on(x),
@@ -3997,7 +4006,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Destruct { p, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckDestruct, "the place is not whole")
+                    return Err(self.no_value(
+                        Rule::CheckDestruct,
+                        "the place is not whole",
+                        &t,
+                        &c,
+                    ));
                 };
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckDestruct, "not a struct")
@@ -4309,7 +4323,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckCase, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckCase, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.variants(self.st, &t) else {
                     fail!(Rule::CheckCase, "not an enum or a bool")
@@ -4350,7 +4364,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Stmt::Select { p, v, proof, rest } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckSelect, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckSelect, "the place is not whole", &t, &c));
                 };
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
@@ -4700,7 +4714,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(v) = c else {
-                    fail!(Rule::CheckHold, "the place is not whole")
+                    return Err(self.no_value(Rule::CheckHold, "the place is not whole", &t, &c));
                 };
                 need!(
                     !*exclusive || !matches!(rp.root, Root::Stat(_)),
@@ -4810,7 +4824,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 f,
                 x,
                 key,
-                pin,
                 facts,
                 rest,
             } => {
@@ -4903,30 +4916,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
                 let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
-                let (pinned, _, _) = self.place(&s1, pin)?;
-                need!(
-                    pinned.root == Root::Loc(v.clone()),
-                    Rule::CheckEnter,
-                    "the pinned place is not a part of the result"
-                );
-                // A pinned field leaves the result open, so the exit call
-                // can move it out without opening a held place.
-                match pinned.path.as_slice() {
-                    [] => {}
-                    [RProj::Field(_)] => {
-                        let Some(fs) = k.fields_of(self.st, &r) else {
-                            fail!(Rule::CheckEnter, "the result has no fields")
-                        };
-                        self.unsealed(&r, OPENED_SEALED)?;
-                        let w = var(self.st, v);
-                        let opened = self.opened_whole(&w, &r, &fs);
-                        s1 = s1.set_content(v, opened);
-                    }
-                    _ => fail!(
-                        Rule::CheckEnter,
-                        "the pinned place is the result or one of its fields"
-                    ),
-                }
                 let key_tm = var(self.st, key);
                 let Some(target) = k.exit_of(f, key_tm) else {
                     fail!(Rule::CheckEnterPinned, "the implementation names no exit")
@@ -4934,7 +4923,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
-                        h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
                         h.own = exclusive.then(|| own.clone());
                     }
@@ -5290,6 +5278,26 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
                     fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
                 }
             }
+            // the dictionaries its interface takes are of its supertraits
+            let me = Ty::Param {
+                name: "Self".to_string(),
+            };
+            let closure: Vec<String> = t
+                .supers
+                .iter()
+                .flat_map(|s| k.impls().closure_at(st, &me, s))
+                .map(|b| b.r#trait)
+                .collect();
+            for s in &t.super_dicts {
+                if !closure.contains(&s.r#trait) {
+                    fail!(
+                        Rule::CheckTrait,
+                        "{}'s interface takes a dictionary of {}, which is not its supertrait",
+                        t.name,
+                        s.r#trait
+                    )
+                }
+            }
             Ok(())
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
@@ -5483,8 +5491,21 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                 })
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
+            let mut dicts = vec![];
+            for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
+                let image = |st: &mut Store, u: &Ty| under.image(st, u);
+                let Some(w) = under.witness_of(st, &image, true, &i.ty, &s.r#trait, &s.args) else {
+                    fail!(
+                        Rule::CheckTrait,
+                        "the implementation of {} has no implementation of its supertrait {}",
+                        i.r#trait,
+                        s.r#trait
+                    )
+                };
+                dicts.push(w);
+            }
             let me = under.model_image(st, &i.ty);
-            let want = super::kernel::dict_ty(st, t, me, args, assocs);
+            let want = super::kernel::dict_ty(st, t, me, args, assocs, dicts);
             let scope = under.scope_context(st);
             if under
                 .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })

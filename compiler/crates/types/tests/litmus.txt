@@ -46,15 +46,11 @@ gen-assoc/logical-assoc-outputs-variant-3.reject.prvb: P0200
 gen-assoc/logical-assoc-outputs-variant-4.reject.prvb: P0200 P0200
 gen-assoc/permission-head-associated-type.reject.prvb: P0200
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
-gen-equiv-laws/derive-writes-laws.accept.prvb: P0203
-gen-equiv-laws/helper-cycle.reject.prvb: P0225
-gen-equiv-laws/helper-relation.accept.prvb: P0225
-gen-equiv-laws/order-not-symmetric.reject.prvb: P0225
-gen-equiv-laws/parenthesized-relation.accept.prvb: P0225
-gen-equiv-laws/self-proof.reject.prvb: P0225
-gen-exact-equiv/generic-bound.accept.prvb: P0225 P0206 P0225 P0206
-gen-exact-equiv/list.accept.prvb: P0225 P0206
-gen-exact-equiv/rewrite-helper.accept.prvb: P0225 P0206
+gen-equiv-laws/symm-missing.reject.prvb: P0225
+gen-exact-equiv/derive-inexact-field.reject.prvb: P0225
+gen-exact-equiv/float-not-exact.reject.prvb: P0225
+gen-exact-equiv/helper-needs-exact.reject.prvb: P0225
+gen-exact-equiv/refl-missing.reject.prvb: P0225
 gen-impl/concrete-equality-conditional-impls.reject.prvb: P0225
 gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/impl-signature-trait-contract.reject.prvb: P0200
@@ -160,6 +156,8 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
+machine/heap-cell-always-claimed.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225
@@ -183,8 +181,6 @@ ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
 ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
-ops-using/deed-hidden-in-struct.reject.prvb: P0201
-ops-using/deed-to-helper.reject.prvb: P0201 P0201
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225

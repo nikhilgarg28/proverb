@@ -508,8 +508,11 @@ impl Interner {
     /// Stored results name declarations by identity (RFC 0056), so the
     /// arena is rewritten on the way out and on the way in. The arena's
     /// lookup tables are dropped: it is only read after this.
-    /// A scope key, a local or an argument written as an index names a node
-    /// in the enclosing function. Rebase it with the body even if only an earlier function changed.
+    ///
+    /// Some types of a body name a syntax node of its function: a scope's
+    /// key, a local, an argument. `node` moves them with the body, which is
+    /// the same after an edit above it, but not in the same place. Every
+    /// kind is listed, so that a new one has to say whether it does.
     pub(crate) fn map_items(
         &mut self,
         node: impl Fn(u32) -> Option<u32>,
@@ -531,7 +534,37 @@ impl Interner {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,
-                _ => {}
+                Kind::Int(_)
+                | Kind::Float(_)
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Str
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Std(..)
+                | Kind::Param(_)
+                | Kind::Never
+                | Kind::Var(_)
+                | Kind::Unknown
+                | Kind::Error
+                | Kind::Numeral(_)
+                | Kind::ValueParam(_)
+                | Kind::FieldParam(_)
+                | Kind::Component(..)
+                | Kind::KeyPart(..)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Any(..)
+                | Kind::Hidden(..)
+                | Kind::HiddenValue(_)
+                | Kind::Equal(..)
+                | Kind::BoundVar(..)
+                | Kind::FnPtr(..)
+                | Kind::Lent(..) => {}
             }
         }
         Some(())

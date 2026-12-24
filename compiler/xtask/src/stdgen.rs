@@ -95,8 +95,14 @@ fn tuples(root: &Path) -> Result<String, String> {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{PartialEquiv, Equiv, TotalOrder, ModelOf, sym};\n\
-         use std::option::Option;\n",
+         use std::logical::{PartialEquiv, Equiv, ExactEquiv, TotalOrder, ModelOf, sym};\n\
+         use std::option::Option;\n\
+         \n\
+         // `&&` taken apart and put together. The laws below name each part\n\
+         // with these: a `_` for each would read every fact before it.\n\
+         logic fn init<p: Prop, q: Prop>(h: @(p && q)) -> @(p) { _ }\n\
+         logic fn last<p: Prop, q: Prop>(h: @(p && q)) -> @(q) { _ }\n\
+         logic fn both<p: Prop, q: Prop>(x: @(p), y: @(q)) -> @(p && q) { _ }\n",
     );
     for n in 0..=TUPLE_ARITY {
         out.push('\n');
@@ -327,12 +333,96 @@ fn tuple_impls(n: usize) -> String {
             .collect::<Vec<_>>();
         format!("        {}\n", terms.join("\n            && "))
     };
+    // the laws (`gen.std.logical.laws`): open the relation on each side,
+    // then each component's own law
+    let open = |pairs: &[(&str, &str)]| -> String {
+        pairs
+            .iter()
+            .map(|(x, y)| {
+                format!(
+                    "        rewrite ({x} == {y}) => unfold!(<Self as PartialEquiv>::equiv({x}, {y}));\n"
+                )
+            })
+            .collect()
+    };
+    // the first `k` components of `x` and `y`, each equal
+    let chain = |x: &str, y: &str, k: usize| {
+        let terms: Vec<_> = (0..k).map(|i| format!("{x}.{i} == {y}.{i}")).collect();
+        terms.join(" && ")
+    };
+    // `h : x == y` opened, as `{h}{n}`: in a block of its own, so that its
+    // `rewrite` ends with it
+    let opened = |h: &str, x: &str, y: &str| {
+        if n == 0 {
+            return open(&[(x, y)]);
+        }
+        format!(
+            "        let {h}{n}: @({}) = {{\n{}            {h}\n        }};\n",
+            chain(x, y, n),
+            open(&[(x, y)])
+        )
+    };
+    // `{h}{n}` as a fact `{h}_{i}` for each component
+    let parts = |h: &str, x: &str, y: &str| -> String {
+        let mut out = String::new();
+        for k in (0..n).rev() {
+            if k == 0 {
+                out.push_str(&format!("        let {h}_0: @({x}.0 == {y}.0) = {h}1;\n"));
+                break;
+            }
+            out.push_str(&format!(
+                "        let {h}_{k}: @({x}.{k} == {y}.{k}) = last({h}{});\n\
+                 \x20       let {h}{k}: @({}) = init({h}{});\n",
+                k + 1,
+                chain(x, y, k),
+                k + 1
+            ));
+        }
+        out
+    };
+    // `x == y` from each component's own law, `law(i)`, over the facts
+    // `known`. Those facts end with their block: the last step, which
+    // closes the relation, reads only what it needs.
+    let whole = |known: &[(&str, &str, &str)], x: &str, y: &str, law: &dyn Fn(usize) -> String| {
+        let mut out: String = known.iter().map(|(h, x, y)| opened(h, x, y)).collect();
+        if n == 0 {
+            return format!("{out}{}        _\n", open(&[(x, y)]));
+        }
+        out.push_str(&format!("        let r: @({}) = {{\n", chain(x, y, n)));
+        out.extend(known.iter().map(|(h, x, y)| parts(h, x, y)));
+        for i in 0..n {
+            out.push_str(&format!(
+                "        let e{i}: @({x}.{i} == {y}.{i}) = {};\n",
+                law(i)
+            ));
+        }
+        out.push_str(&format!("        let r1: @({}) = e0;\n", chain(x, y, 1)));
+        for k in 1..n {
+            out.push_str(&format!(
+                "        let r{}: @({}) = both(r{k}, e{k});\n",
+                k + 1,
+                chain(x, y, k + 1)
+            ));
+        }
+        out + &format!("        r{n}\n        }};\n{}        r\n", open(&[(x, y)]))
+    };
+    let symm = whole(&[("h", "a", "b")], "b", "a", &|i| {
+        format!("A{i}::symm(a.{i}, b.{i}, h_{i})")
+    });
+    let trans = whole(&[("h1", "a", "b"), ("h2", "b", "c")], "a", "c", &|i| {
+        format!("A{i}::trans(a.{i}, b.{i}, c.{i}, h1_{i}, h2_{i})")
+    });
+    let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let model = tuple(&(0..n).map(|i| format!("ModelOf<A{i}>")).collect::<Vec<_>>());
     format!(
         "{relation_head}\n\
          \x20   logic fn equiv(a: Self, b: Self) -> Prop\n\
          \x20   {{\n{relation}    }}\n\
+         \n\
+         \x20   logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {{\n{symm}    }}\n\
+         \n\
+         \x20   logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {{\n{trans}    }}\n\
          }}\n\
          \n\
          {eq_head}\n\
@@ -341,7 +431,14 @@ fn tuple_impls(n: usize) -> String {
          \x20   {{\n{eq_body}    }}\n\
          }}\n\
          \n\
-         {reflexive_head}}}\n\
+         {reflexive_head}\n\
+         \x20   logic fn refl(a: Self) -> @(a == a) {{\n{refl_body}    }}\n\
+         }}\n\
+         \n\
+         {exact_head}\n\
+         \x20   logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {{\n{exact_body}    }}\n\
+         }}\n\
+         \n\
          {eqv_head}}}\n\
          \n\
          {po_head}\n\
@@ -361,6 +458,32 @@ fn tuple_impls(n: usize) -> String {
         relation_head = head("PartialEquiv", "PartialEquiv"),
         eq_head = head("PartialEq", "PartialEq"),
         reflexive_head = head("Equiv", "Equiv"),
+        exact_head = head("ExactEquiv", "ExactEquiv"),
+        refl_body = refl,
+        exact_body = if n == 0 {
+            format!("{}        _\n", open(&[("a", "b")]))
+        } else {
+            // each component's law, then the tuple of the components, which
+            // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
+            let tuple = |x: &str| {
+                let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
+                if n == 1 {
+                    format!("({},)", xs[0])
+                } else {
+                    format!("({})", xs.join(", "))
+                }
+            };
+            format!(
+                "{}{}{}        let g: @({} === {}) = _;\n        g\n",
+                opened("h", "a", "b"),
+                parts("h", "a", "b"),
+                (0..n)
+                    .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, h_{i});\n"))
+                    .collect::<String>(),
+                tuple("a"),
+                tuple("b")
+            )
+        },
         eqv_head = head("Eq", "Eq"),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
