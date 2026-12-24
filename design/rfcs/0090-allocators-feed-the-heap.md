@@ -760,6 +760,7 @@ shown here.
 |---|---|
 | `mach.model` | Every live block is tagged by exactly one Corp or held by exactly one `Fresh`, whose size and alignment are the block's. |
 | `perm.fungible` | `Fungible` has one member, `fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b))`: any two values held at once have the same snapshot. The two arguments may be one value. Replaces the law over every two snapshots (RFC 0080, D22). |
+| `perm.fungible.same.kind` | Retired. `same` is an ordinary function whatever the receiver, so logical code never calls it. |
 | `fn.contract.fungible` | "Any two values of the type are equal" reads "any two values of the type held at once are equal". |
 | `corp.trait` | At a Corp's asset a Share is created only by `adopt` and given up only by `release`, in place of "a birth" and "a retire". |
 | `env.birth` | Its first clause applies to sealed types other than `Share` and `Fresh`. No trusted declaration may give a `Share` at a Corp's asset, and none births memory into a Corp. |
