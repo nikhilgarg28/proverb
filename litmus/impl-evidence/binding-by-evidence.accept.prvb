@@ -7,7 +7,7 @@ pub trait Carrier: Logical {
     type Out: Logical;
     logic fn out(a: Self) -> Self::Out;
 }
-#[derive(Logical)]
+#[derive(Logical, Copy)]
 pub struct Cell1 { n: Nat }
 impl Carrier for Cell1 {
     type Out = Nat;
