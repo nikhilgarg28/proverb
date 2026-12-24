@@ -1825,19 +1825,23 @@ fn solve_reporting(
         let found = new.then(|| side_left(k, st, l, goal, sides));
         found.flatten()
     };
+    // Where the goal names a value that an arm matched, it is read with every
+    // such value written out at once, before the steps that would write them
+    // out one by one, in each order.
+    let eqs = case_values(st, l);
+    let at_values = |st: &mut Store| {
+        let some = !eqs.is_empty();
+        some.then(|| along(k, st, l, goal, &eqs, CASE_VALUE))?
+    };
+    let named = eqs.iter().any(|e| occurs(st, e.t, goal));
     side(st, Sides::Only)
+        .or_else(|| named.then(|| at_values(st)).flatten())
         .or_else(|| derive_reporting(k, st, l, a, plans, failure))
         // before the steps that search a larger scope again
         .or_else(|| side(st, Sides::Near))
         .or_else(|| forward_step(k, st, l, a))
         .or_else(|| equality_step(k, st, l, goal))
-        .or_else(|| {
-            let eqs = case_values(st, l);
-            if eqs.is_empty() {
-                return None;
-            }
-            along(k, st, l, goal, &eqs, CASE_VALUE)
-        })
+        .or_else(|| (!named).then(|| at_values(st)).flatten())
 }
 
 /// [`solve_reporting`] for the goal of a hole.
