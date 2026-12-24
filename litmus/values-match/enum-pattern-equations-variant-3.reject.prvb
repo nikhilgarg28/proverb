@@ -1,6 +1,7 @@
 //~ question: Do enum pattern equations reject changed tags and payloads (`Other(n` written as `One(7`)?
 //~ spec: ops.match.facts, logic.version
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 #[derive(Copy)] enum Choice { Empty, One(u32), Other(u32) }
 #[derive(Copy)] enum Maybe<T:Copy> { Nothing, Value(T) }
@@ -10,17 +11,16 @@ fn rebuild(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
     match x { //~ error[P0312]: no fact in scope proves what this needs
         Choice::Empty => {
             let y=Choice::Empty;
-            rewrite same<ModelOf<Choice>>(x,y) => x === y by prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
+            let known: @(same<ModelOf<Choice>>(x,y)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
             y
         },
         Choice::One(n) => {
             let y=Choice::One(7);
-            rewrite same<ModelOf<Choice>>(x,y) => x === y by prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
             y
         },
         Choice::Other(n) => {
             let y=Choice::Other(n);
-            rewrite same<ModelOf<Choice>>(x,y) => x === y by prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
+            let known2: @(same<ModelOf<Choice>>(x,y)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
             y
         },
     }
@@ -29,12 +29,12 @@ fn rebuild_generic<T:Copy>(x:Maybe<T>)->(r:Maybe<T>) gives(@(same<ModelOf<Maybe<
     match x {
         Maybe::Nothing => {
             let y:Maybe<T>=Maybe::Nothing;
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y by prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
+            let known: @(same<ModelOf<Maybe<T>>>(x,y)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
             y
         },
         Maybe::Value(n) => {
             let y:Maybe<T>=Maybe::Value(n);
-            rewrite same<ModelOf<Maybe<T>>>(x,y) => x === y by prove!(same<ModelOf<Maybe<T>>>(x,y) === unfold!(same<ModelOf<Maybe<T>>>(x,y)));
+            let known2: @(same<ModelOf<Maybe<T>>>(x,y)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
             y
         },
     }
@@ -55,7 +55,7 @@ fn continued(x:Choice)->(r:Choice) gives(@(same<ModelOf<Choice>>(x,r))) {
         Choice::One(n) => Choice::One(n),
         Choice::Other(n) => Choice::Other(n),
     };
-    rewrite same<ModelOf<Choice>>(x,y) => x === y by prove!(same<ModelOf<Choice>>(x,y) === unfold!(same<ModelOf<Choice>>(x,y)));
+    let known: @(same<ModelOf<Choice>>(x,y)) = prove!(_) by |g: Goal| g.open(names!(same)).check();
     y
 }
 fn main()->u32 {

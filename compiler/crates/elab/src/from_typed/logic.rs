@@ -1069,7 +1069,7 @@ impl Types<'_> {
     /// A logical struct or enum type's inductive type (its name and
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
-    fn adt_at(
+    pub(super) fn adt_at(
         &self,
         node: t::NodeId,
         ty: t::TyId,
@@ -1689,13 +1689,26 @@ impl Types<'_> {
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
+        self.matched_prop(ty, value, pat, prop, s, &mut |s| match guard {
+            Some(g) => self.term(g, s),
+            None => Ok(t_::c("True", &[])),
+        })
+    }
+
+    /// The proposition that `value`, a model of type `ty`, matches `pat`, and
+    /// that `guard` holds, read where `pat`'s bindings are in scope
+    /// (`logic.matches`).
+    pub(super) fn matched_prop(
+        &self,
+        ty: c::TmTree,
+        value: c::TmTree,
+        pat: &t::Pat,
+        prop: c::TmTree,
+        s: &mut Scope,
+        guard: &mut dyn FnMut(&mut Scope) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
         let level = s.binders.len();
-        let body = s.under(None, |s| {
-            self.shape_prop(level, pat, &prop, s, &mut |s: &mut Scope<'_>| match guard {
-                Some(g) => self.term(g, s),
-                None => Ok(t_::c("True", &[])),
-            })
-        })?;
+        let body = s.under(None, |s| self.shape_prop(level, pat, &prop, s, guard))?;
         Ok(c::TmTree::LetE {
             ty: Box::new(ty),
             value: Box::new(value),
@@ -2423,7 +2436,8 @@ impl Types<'_> {
                     )
                 };
                 // its type: the interface's at the arguments, the members
-                // before it projected from the same witness
+                // it names projected from the same witness
+                let written = &iface.members[at].1;
                 let mut inst: Vec<(String, c::TmTree)> = iface
                     .params
                     .iter()
@@ -2431,9 +2445,12 @@ impl Types<'_> {
                     .zip(args.iter().cloned())
                     .collect();
                 for (j, (n, _)) in iface.members[..at].iter().enumerate() {
-                    inst.push((field_var(n), field(j)));
+                    let x = field_var(n);
+                    if written.any_var(&|y| y == x) {
+                        inst.push((x, field(j)));
+                    }
                 }
-                let ty = super::holes::subst_under(&iface.members[at].1, &inst);
+                let ty = super::holes::subst_under(written, &inst);
                 Ok((field(at), Some(ty)))
             }
             _ => unsupported(node, "a logical member met by a built-in implementation"),
@@ -3196,11 +3213,7 @@ struct PartialWitness<'t, 'a> {
 }
 
 impl PartialWitness<'_, '_> {
-    fn specialize<'b>(
-        &mut self,
-        path: &str,
-        args: impl Iterator<Item = &'b c::TmTree>,
-    ) -> R<c::TmTree> {
+    fn specialize(&mut self, path: &str, args: &[&c::TmTree]) -> R<c::TmTree> {
         use c::TmTree as T;
         let Some(def) = self.tys.definition(path) else {
             return unsupported(self.node, "a helper whose proof is not available");
@@ -3214,15 +3227,10 @@ impl PartialWitness<'_, '_> {
         {
             return unsupported(self.node, "a helper requiring the complete trait witness");
         }
-        let mut ty = (*def.ty).clone();
-        let mut value = (*def.value).clone();
-        for arg in args {
-            let (T::Pi { body: cod, .. }, T::Lam { body, .. }) = (ty, value) else {
-                return unsupported(self.node, "a helper with an incomplete generic application");
-            };
-            ty = super::holes::instantiate(&cod, arg);
-            value = super::holes::instantiate(&body, arg);
-        }
+        let Some((mut ty, mut value)) = super::holes::instantiate_prefix(&def.ty, &def.value, args)
+        else {
+            return unsupported(self.node, "a helper with an incomplete generic application");
+        };
         self.active.push(path.to_owned());
         self.abstract_fields(&mut ty)?;
         self.abstract_fields(&mut value)?;
@@ -3278,7 +3286,7 @@ impl PartialWitness<'_, '_> {
             && matches!(&**a, T::Var {x} if *x == self.dict)
             && let Some((path, [], args)) = super::trees::spine(term)
         {
-            *term = self.specialize(path, args.into_iter())?;
+            *term = self.specialize(path, &args)?;
             return Ok(());
         }
         match term {
@@ -3448,6 +3456,7 @@ impl Types<'_> {
                 self.model(e, s)
             }
             K::Model(inner) => self.model(inner, s),
+            K::ToInt(natural) => self.term(natural, s).map(t_::int_of_nat),
             K::Snap(inner) => self.snap(e, inner, s),
             K::Decide(p) => self.decide_written(p, s),
             K::LogicOp { op, args } => self.logic_op(e, *op, args, s),
@@ -5362,7 +5371,7 @@ impl Types<'_> {
             found.push((x, v));
         }
         let at = |t: c::TmTree| if found.is_empty() { t } else { t.subst(&found) };
-        let result = ty.filter(|_| open).map(&at);
+        let result = ty.filter(|_| open).map(at);
         Ok((lowered.into_iter().map(at).collect(), result))
     }
 
@@ -5521,7 +5530,8 @@ impl Types<'_> {
             fields,
             active: vec![],
         };
-        witness.specialize(path, generic.iter()).map(Some)
+        let generic: Vec<_> = generic.iter().collect();
+        witness.specialize(path, &generic).map(Some)
     }
 
     fn logical_constant(&self, path: &str) -> c::TmTree {
@@ -6948,6 +6958,11 @@ impl Types<'_> {
         if with_body && let Some(calls) = self.env.law_calls.get(path) {
             let props = domains.iter().chain([&ret]);
             let sites = opened.iter_mut().chain([&mut return_openings]);
+            // A result that is itself an implication (`!P` is one too) or a
+            // `forall` calls no member: what its type goes on with after the
+            // parameters is a part of the result.
+            let whole = calls.len() == domains.len() + 1;
+            let calls = calls.iter().take(domains.len() + usize::from(whole));
             for ((prop, sites), call) in props.zip(sites).zip(calls) {
                 if let Some((pred, args)) = call
                     && let Some(site) = super::restate::written(self, node, pred, args, prop)?

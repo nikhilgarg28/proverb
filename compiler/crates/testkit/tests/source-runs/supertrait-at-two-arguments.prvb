@@ -1,0 +1,71 @@
+// A trait can require one trait at several argument lists. Evidence names a
+// supertrait by its position, so each call reaches the implementation at its
+// own arguments (`elab.evidence`).
+trait Pick<I> {
+    fn pick(&self, i: I) -> u32;
+}
+
+trait Both<I, J>: Pick<J> + Pick<I> {}
+
+trait Nested<I>: Both<I, (I, I)> {}
+
+trait Holds {
+    type Item: Pick<u32> + Pick<(u32, u32)>;
+    fn item(&self) -> Self::Item;
+}
+
+struct One {}
+
+impl Pick<u32> for One {
+    fn pick(&self, i: u32) -> u32 { i }
+}
+
+impl Pick<(u32, u32)> for One {
+    fn pick(&self, i: (u32, u32)) -> u32 { i.1 }
+}
+
+impl Both<u32, (u32, u32)> for One {}
+
+impl Nested<u32> for One {}
+
+struct Outer {}
+
+impl Holds for Outer {
+    type Item = One;
+    fn item(&self) -> One { One {} }
+}
+
+fn one<T: Both<u32, (u32, u32)>>(t: &T) -> u32 { <T as Pick<u32>>::pick(&t, 3u32) }
+
+fn two<T: Both<u32, (u32, u32)>>(t: &T) -> u32 {
+    <T as Pick<(u32, u32)>>::pick(&t, (90u32, 4u32))
+}
+
+fn deep_one<T: Nested<u32>>(t: &T) -> u32 { <T as Pick<u32>>::pick(&t, 5u32) }
+
+fn deep_two<T: Nested<u32>>(t: &T) -> u32 {
+    <T as Pick<(u32, u32)>>::pick(&t, (90u32, 6u32))
+}
+
+fn item_one<T: Holds>(t: &T) -> u32 {
+    let item = t.item();
+    <T::Item as Pick<u32>>::pick(&item, 7u32)
+}
+
+fn item_two<T: Holds>(t: &T) -> u32 {
+    let item = t.item();
+    <T::Item as Pick<(u32, u32)>>::pick(&item, (90u32, 8u32))
+}
+
+//~ exit 42
+fn main() -> u32 {
+    let s = One {};
+    let o = Outer {};
+    if one(&s) != 3u32 { return 1u32; }
+    if two(&s) != 4u32 { return 2u32; }
+    if deep_one(&s) != 5u32 { return 3u32; }
+    if deep_two(&s) != 6u32 { return 4u32; }
+    if item_one(&o) != 7u32 { return 5u32; }
+    if item_two(&o) != 8u32 { return 6u32; }
+    42u32
+}

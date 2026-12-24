@@ -3875,9 +3875,37 @@ impl<'a> Emit<'a> {
 
     // ---- expressions -------------------------------------------------
 
+    /// The term `n` stands for where a number of the logic is expected: a
+    /// run-time value is read as its model, and a `Nat` where an `Int` is
+    /// due is that `Int` (`types.logical.model.structural`).
+    fn logic_number(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let e = self.term(n)?;
+        if self.body.to_int.binary_search(&n.index()).is_err() {
+            return Ok(e);
+        }
+        Ok(t::Expr {
+            node: e.node,
+            ty: self.intern(t::Ty::IntLogic),
+            role: t::Role::Term,
+            kind: t::ExprKind::ToInt(Box::new(e)),
+        })
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // parentheses change nothing of what stands in them
+        if n.kind() == K::ParenExpr
+            && let Some(inner) = n.children().find(|c| !c.is_token())
+        {
+            return self.value(inner);
+        }
+        if [&self.body.models, &self.body.to_int]
+            .iter()
+            .any(|read| read.binary_search(&n.index()).is_ok())
+        {
+            return self.logic_number(n);
+        }
         // The accessor result already carries the borrow mode. Export
         // the yielded place, as for an accessor without an explicit &.
         if n.kind() == K::RefExpr
@@ -4174,15 +4202,12 @@ impl<'a> Emit<'a> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
-        // a numeral or arithmetic of a mathematical number type (`Nat`,
-        // `Int`) has no run-time form: it is a term, as in logic
-        // (`logic.classify`)
+        // a numeral or an operator of a type of the logic (`Nat`, `Int`,
+        // `Prop`) has no run-time form: it is a term (`logic.classify`)
         if matches!(n.kind(), K::Lit | K::BinExpr | K::PrefixExpr | K::ParenExpr)
-            && self
-                .body
-                .exprs
-                .get(&n.index())
-                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt))
+            && self.body.exprs.get(&n.index()).is_some_and(|&ty| {
+                matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt | Kind::Prop)
+            })
         {
             return self.term(n);
         }
@@ -6641,6 +6666,13 @@ impl<'a> Emit<'a> {
             let Some(&ty) = self.body.exprs.get(&place.index()) else {
                 return unsupported(place, "a place the compiler could not type");
             };
+            if matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt) {
+                let value = self.logic_compound(n, binary, place, *rhs)?;
+                return Ok(t::ExprKind::Assign {
+                    place: target,
+                    value: Box::new(value),
+                });
+            }
             let op = self.primitive_operator(n, binary, ty)?;
             return Ok(t::ExprKind::CompoundAssign {
                 place: target,
@@ -6653,6 +6685,47 @@ impl<'a> Emit<'a> {
             place: target,
             value: rhs,
         })
+    }
+
+    /// The number of the logic that `n`, which is `place op= rhs`, assigns:
+    /// `place op rhs`.
+    fn logic_compound(
+        &mut self,
+        n: Node<'a>,
+        op: &str,
+        place: Node<'a>,
+        rhs: t::Expr,
+    ) -> R<t::Expr> {
+        let op = match op {
+            "+" => t::LogicOp::Add,
+            "-" => t::LogicOp::Sub,
+            "*" => t::LogicOp::Mul,
+            _ => return unsupported(n, "this operator on a number of the logic"),
+        };
+        let place = self.term(place)?;
+        let of_nats = self.tys[place.ty.0 as usize] == t::Ty::Nat;
+        // the difference of two `Nat`s is an `Int`
+        let difference = of_nats && op == t::LogicOp::Sub;
+        let value = t::Expr {
+            node: t::NodeId(n.index()),
+            ty: if difference {
+                self.intern(t::Ty::IntLogic)
+            } else {
+                place.ty
+            },
+            role: t::Role::Term,
+            kind: t::ExprKind::LogicOp {
+                op,
+                args: vec![place, rhs],
+            },
+        };
+        if !difference {
+            return Ok(value);
+        }
+        if self.resolved.world.lang_item("int.to_nat").is_none() {
+            return unsupported(n, "a difference as a `Nat` without std's `to_nat`");
+        }
+        Ok(self.convert_to_nat(n, value))
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
@@ -6793,7 +6866,7 @@ impl<'a> Emit<'a> {
                 self.logical_parameter(sig, p.mode, p.ty)
             };
             if logical {
-                callee.logical.push(self.term(a)?);
+                callee.logical.push(self.logic_number(a)?);
             } else {
                 args.push(self.argument(a, m)?);
             }
