@@ -1,7 +1,8 @@
 # Investigate relaxing the generic recursion restriction
 
 - **Kind:** design
-- **Status:** later
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0124
 - **Rules:** `gen.compile`
 
 ## Scope
@@ -58,3 +59,7 @@ of their own, as in Rust, and today's rule rejects them.
 limit how deep the types that a program needs may nest instead. Its choices are in
 [growing-generic-calls](growing-generic-calls.md). This issue closes if the owner
 accepts it.
+
+### 2026-12-24, closed
+
+The owner accepted RFC 0124.

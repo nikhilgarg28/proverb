@@ -1,6 +1,6 @@
 # RFC 0124: Generic calls that grow a type
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/growing-generic-calls.md
 - **Supersedes:** none
 
@@ -9,7 +9,8 @@
 A generic function may lead back to itself with a larger type, as long as the program
 needs no generic function at a type that nests more than 128 deep. Today every program
 in which a type might grow this way is rejected, among them iterator adapters written
-as Rust writes them.
+as Rust writes them. The owner [accepted this](../decisions/rfc-0124-accepted.md) on
+2026-12-24.
 
 This replaces the text of `gen.recursion`. Every existing example keeps its outcome.
 Three kinds of program that are accepted today become errors. Two are described by the
@@ -284,8 +285,7 @@ doesn't change that.
 
 ## Unresolved questions
 
-The owner's choices are in [the issue](../../issues/growing-generic-calls.md), which
-recommends this text. They block acceptance.
+None. The owner's choices are in [the issue](../../issues/growing-generic-calls.md).
 
 The build has three steps: the check in the Lean model with its comparison against the
 examples; the check in the compiler, which replaces today's and the limit of 64 that

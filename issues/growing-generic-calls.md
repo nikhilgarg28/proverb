@@ -1,8 +1,9 @@
 # When is a recursive generic call at a larger type allowed?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0124; iterator adapters with a `fold` of their own
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0124
+- **Blocks:** nothing
 - **Rules:** `gen.recursion`
 
 `gen.recursion` rejects every program in which a generic function might reach itself
@@ -57,3 +58,8 @@ three more programs, so the trial follows every instance instead, which takes as
 
 No review has looked at the text since. The parts on trait values, const parameters and
 bounds on `Self` can't be tried yet, because the compiler can't build such programs.
+
+### 2026-12-24, accepted
+
+The owner accepted the RFC with a limit of 128 that no package can raise (D1 to D3). D4
+and D5 follow the recommendations, which the text states. The build is next.
