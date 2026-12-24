@@ -358,12 +358,17 @@ impl Atoms {
         }
     }
 
-    /// `t` as an atom that the error names if the goal is not proved. An
-    /// `Int` is divided by dividing its two parts, which is one quotient as
-    /// written.
+    /// `t` as an atom that the error names if the goal is not proved, unless
+    /// it is of numerals. An `Int` is divided by dividing its two parts,
+    /// which is one quotient as written.
     fn nonlinear(&mut self, st: &Store, t: Tm) -> Result<Kind, GaveUp> {
-        let dividend = |t| spine(st, t).and_then(|(_, args)| args.first().copied());
-        if !dividend(t).is_some_and(|a| matches!(spine(st, a), Some(("Lin.ineg", _)))) {
+        let named = spine(st, t).is_none_or(|(_, of)| {
+            !of.iter().all(|&a| numeral(st, a).is_some())
+                && !of
+                    .first()
+                    .is_some_and(|&a| matches!(spine(st, a), Some(("Lin.ineg", _))))
+        });
+        if named {
             self.nonlinear.push(t);
         }
         Ok(Kind::Atom(self.index(t)?))
