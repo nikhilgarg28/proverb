@@ -213,22 +213,16 @@ pub(super) fn instantiate(
         x: sig.result.clone(),
     };
     let parts = tys.result_part_terms(f, &result);
-    // The implementation's own parameters come first in each of its members:
-    // here a run-time function's, whose types are read as their models.
-    let types: Vec<_> = tys
-        .generic_binders(node, &f.type_params)?
-        .into_iter()
-        .map(|(x, ty)| Term::Var {
-            x: match ty {
-                Term::Sort { .. } => c::kernel::model_name(&x),
-                _ => x,
-            },
-        })
-        .collect();
     for (call, (slot, ty)) in calls.iter().zip(entries) {
         let (Some((pred, args)), c::LogicalTy::Ty { r#type }) = (call, ty) else {
             continue;
         };
+        // The implementation's own parameters come first in each of its
+        // members, a run-time type parameter as the variables that Core's
+        // scope gives it (`Env::runtime_params`).
+        let types: Vec<_> = (tys.own_generic_vars(pred).into_iter())
+            .map(|x| Term::Var { x })
+            .collect();
         let mut actual = types.clone();
         // then its logical parameters
         let arity = tys.definition(pred).map_or(0, |def| def.parameters.len());
