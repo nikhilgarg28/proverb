@@ -1,0 +1,16 @@
+{
+  "question": "May an `impl mod` write the `repr` of a struct that its spec declares?",
+  "spec": [
+    "layout.repr"
+  ],
+  "rfc": "0111",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Slot { pub head: u64, .. }\n    pub fn fresh() -> Slot;\n}\nimpl mod ring {\n    #[repr(align(64))]\n    struct Slot { head: u64, tail: u64 }\n    fn fresh() -> Slot { Slot { head: 0, tail: 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write `#[repr(align(64))]` on `Slot` in the spec"
+  }
+}

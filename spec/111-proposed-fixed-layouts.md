@@ -2,8 +2,9 @@
 
 **Every rule in this chapter is from
 [RFC 0111](../design/rfcs/0111-repr-and-transmute.md), a draft. None is
-implemented.** It builds on [chapter 82](82-proposed-machine-model.md) as RFC 0112
-changes it: `mach.value.size` gives the size and the alignment of every type.
+on main. PR 600 builds `layout.repr.align`.** It builds on
+[chapter 82](82-proposed-machine-model.md), whose `mach.value.size` (RFC 0112) gives
+the size and the alignment of every type.
 The amendments at the end say what changes in other chapters. The choices behind
 the rules are on [repr-and-transmute](../issues/repr-and-transmute.md).
 
@@ -27,7 +28,8 @@ with no integer type, whose size C leaves to its compiler, and an integer type
 alone on an enum with a payload, which Rust lays out in another way than `C`
 with the integer type. `#[repr(..)]` on a logical type is an error, and so is
 one on an `extern struct`, which has C's layout already. An `extern enum` takes
-the same forms as an enum.
+the same forms as an enum. A struct declared in a `spec mod` has its `repr` there, as
+it has its derives, and not on the struct of the implementation (`mod.spec.fields`).
 
 A type has a **fixed layout** if it has a `repr` other than `align(N)` alone, or is
 an `extern struct`. The order and the offsets of its fields are known to the

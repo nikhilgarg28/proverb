@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 867;
+const CORPUS_SIZE: usize = 871;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -1352,7 +1352,7 @@ fn abort_takes_one_lent_authority_and_returns_never() {
 /// `struct A<; i> { _seal: () }`, `begin(x: &bool) -> (key: Nat; (bool,
 /// A<; key>))` entering the scope whose exit is `end<; k>(x: &bool, a:
 /// A<; k>)`, and `fn g(x: bool) { hold held := &x; enter v :=
-/// begin(&held) -> (key) pin v.1; <between>; r := end[key](&held, move
+/// begin(&held) -> (key); unpack v; <between>; r := end[key](&held, move
 /// <exit>); release held; return () }`.
 fn scope_program(
     st: &mut Store,
@@ -1369,11 +1369,13 @@ fn scope_program(
     } else {
         serde_json::json!({"shr": {"p": {"loc": {"x": "held"}}}})
     };
+    // part `0` is a `bool`, which is copied
+    let exit_use = if exit == "0" { "copy" } else { "move" };
     let after = serde_json::json!({"var": {"x": "r", "ty": unit, "rest": {"assign": {
         "p": {"loc": {"x": "r"}},
         "r": {"call": {
             "f": {"callee": {"fn": {"g": "end"}}, "indices": [var_json("key")], "types": []},
-            "args": [exit_arg, {"val": {"o": {"move": {"p": part(exit)}}}}],
+            "args": [exit_arg, {"val": {"o": {(exit_use): {"p": part(exit)}}}}],
             "largs": [], "binds": [], "apart": []}},
         "rest": {"release": {"x": "held", "binds": [],
                              "rest": {"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}}},
@@ -1381,7 +1383,8 @@ fn scope_program(
     let body = serde_json::json!({"hold": {"x": "held", "exclusive": exclusive, "p": {"loc": {"x": "x"}},
         "apart": [], "rest": {"enter": {
             "v": "v", "f": {"callee": {"fn": {"g": "begin"}}, "indices": [], "types": []},
-            "x": "held", "key": "key", "pin": part("1"), "facts": [], "rest": between(after)}}}});
+            "x": "held", "key": "key", "facts": [],
+            "rest": {"unpack": {"p": {"loc": {"x": "v"}}, "rest": between(after)}}}}}});
     let sig = |params: serde_json::Value, ret: serde_json::Value| {
         serde_json::json!({
             "typeParams": [], "generic": [], "params": params, "needs": [],
@@ -1433,7 +1436,7 @@ fn scope_program(
 }
 
 #[test]
-fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
+fn exit_takes_the_permission_enter_gave() {
     use super::error::Rule;
     let check = |between: fn(serde_json::Value) -> serde_json::Value, exit: &str| {
         let mut st = super::new_store();
@@ -1441,7 +1444,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
         super::check::check_program(&mut st, &p)
     };
     assert_eq!(check(|after| after, "1"), Ok(()));
-    // another part of the result is read while the pin is held
+    // another part of the result is read inside the scope
     let read = |after| {
         serde_json::json!({"var": {"x": "b", "ty": "bool", "rest": {"assign": {
             "p": {"loc": {"x": "b"}},
@@ -1449,7 +1452,7 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
             "rest": after}}}})
     };
     assert_eq!(check(read, "1"), Ok(()));
-    // the pinned place is moved before exit
+    // the permission is moved away before the exit
     let take = |after| {
         serde_json::json!({"var": {"x": "w", "ty": named_json("A", "key"), "rest": {"assign": {
             "p": {"loc": {"x": "w"}},
@@ -1457,10 +1460,10 @@ fn enter_pins_a_place_of_its_result_until_exit_moves_it() {
             "rest": after}}}})
     };
     let e = check(take, "1").unwrap_err();
-    assert_eq!(e.rule, Rule::CheckHold, "{e:?}");
-    // exit moves another place than the pinned one
+    assert_eq!(e.rule, Rule::CheckMove, "{e:?}");
+    // exit is passed a value of another type
     let e = check(|after| after, "0").unwrap_err();
-    assert_eq!(e.rule, Rule::CheckEnterPinned, "{e:?}");
+    assert_eq!(e.rule, Rule::CheckCall, "{e:?}");
 }
 
 #[test]

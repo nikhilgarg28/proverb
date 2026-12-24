@@ -183,7 +183,7 @@ gen-equiv-laws/two-steps.reject.prvb:8 P0312: reported
 gen-exact-equiv/derive-inexact-field.reject.prvb:26 P0225: reported
 gen-exact-equiv/float-not-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/generic-equiv-only.reject.prvb:6 P0312: reported
-gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: not yet: a call whose implementations the compiler could not find
+gen-exact-equiv/helper-needs-exact.reject.prvb:7 P0225: reported
 gen-exact-equiv/key-only.reject.prvb:28 P0312: reported
 gen-exact-equiv/refl-missing.reject.prvb:22 P0225: reported
 gen-exact-equiv/rewrite-equiv.reject.prvb:7 P0312: reported
@@ -574,8 +574,17 @@ machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
 machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
+machine/heap-claim-for-nothing.reject.prvb:27 P0203: reported
 machine/offset-past-run.reject.prvb:24 P0312: wrong: reports P0100
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
+machine/size-of-associated.reject.prvb:10 P0312: stopped: P0103 on line 5
+machine/size-of-parameter.reject.prvb:8 P0312: stopped: P0103 on line 5
+machine/size-of-snapshot-generic.reject.prvb:9 P0312: stopped: P0103 on line 5
+machine/size-of-snapshot-part.reject.prvb:11 P0312: stopped: P0103 on line 5
+machine/size-of-snapshot.reject.prvb:9 P0312: stopped: P0103 on line 5
+machine/size-of-union.reject.prvb:11 P0312: stopped: P0103 on line 5
+machine/size-option-of-parameter.reject.prvb:8 P0312: stopped: P0103 on line 5
+machine/size-over-limit.reject.prvb:9 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
@@ -699,8 +708,13 @@ ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: stopped: P0201 on line 6
-ops-using/deed-to-helper.reject.prvb:10 P0316: stopped: P0201 on line 6
+ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
+ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
+ops-using/deed-gone-at-try.reject.prvb:37 P0316: reported
+ops-using/deed-gone-on-one-path.reject.prvb:35 P0311: reported
+ops-using/deed-hidden-in-struct.reject.prvb:17 P0316: reported
+ops-using/deed-of-outer-block.reject.prvb:38 P0316: reported
+ops-using/deed-same-type-outer.reject.prvb:41 P0316: reported
 ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
 ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
 ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
@@ -708,7 +722,7 @@ ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
 ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
-ops-using/using-deed-ended.reject.prvb:8 P0316: wrong: reports P0100
+ops-using/using-deed-ended.reject.prvb:13 P0316: reported
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: this type

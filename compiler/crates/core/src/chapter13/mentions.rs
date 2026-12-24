@@ -192,10 +192,8 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Enter {
-                    f, key, pin, rest, ..
-                } => {
-                    if terms(&f.indices, p) || p.var(key) || pin.mentions(p) {
+                Stmt::Enter { f, key, rest, .. } => {
+                    if terms(&f.indices, p) || p.var(key) {
                         return true;
                     }
                     rest

@@ -145,7 +145,7 @@ What followed in the text:
   268435456").
 - `IntoBytes` is refused where only the `align` mentions a parameter. The rule had
   spoken of parameters in the fields' types.
-- T11. The build first gives such a type its layout without the `align` and says
-  nothing.
+- T11. The build (PR 600) gives such a type its layout without the `align` and says
+  nothing. `InlineBlock::new`, its first user, asks for a proof of the alignment.
 - P0296 is the one code for a `repr` that does not fit its declaration, for `align`
   too. Tags have P0298, `offset_of!` has P0329, and the derives keep P0297.
