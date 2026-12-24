@@ -1,4 +1,4 @@
-use proverb_fmt::{SourceKind, format_source};
+use proverb_fmt::{FormatError, SourceKind, format_source};
 
 fn golden(input: &str, expected: &str) {
     let format = |s: &str| format_source(s, SourceKind::Module).unwrap();
@@ -63,7 +63,7 @@ fn width_includes_indentation_and_brace() {
 #[test]
 fn permissions_and_logic() {
     golden("logic fn sorted(s:Seq<Int>)->Prop{forall |i:Nat,j:Nat|0<=i<j&&j<s.len()==>s[i]<=s[j]}
-fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b using h;using <k> x as z{take Alive(k);}}",
+fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b by h;using <k> x as z{take Alive(k);}}",
 "logic fn sorted(s: Seq<Int>) -> Prop {
     forall |i: Nat, j: Nat| 0 <= i < j && j < s.len() ==> s[i] <= s[j]
 }
@@ -71,12 +71,67 @@ fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b usin
 fn f() {
     let x # (a, b) = foo(1, 2) # { a: b, c: d };
     prove!(1 === 1) by compute;
-    rewrite a => b using h;
+    rewrite a => b by h;
     using <k> x as z {
         take Alive(k);
     }
 }
 ");
+}
+
+/// `try` breaks as any block, and an empty one closes on its line.
+#[test]
+fn try_blocks() {
+    golden(
+        "fn f(a:Option<u32>)->Option<u32>{let r:Option<u32>=try{let x#(h)=a  ?;x};let s:Option<()>=try{};r?;try{1u32}}",
+        r"fn f(a: Option<u32>) -> Option<u32> {
+    let r: Option<u32> = try {
+        let x # (h) = a?;
+        x
+    };
+    let s: Option<()> = try {};
+    r?;
+    try {
+        1u32
+    }
+}
+",
+    );
+}
+
+/// A rewrite that fits stays on one line; one that does not breaks before
+/// `=>` and before the `by` of its proof (`logic.rewrite.by`).
+#[test]
+fn rewrite_proof_after_by() {
+    golden(
+        "fn f(){rewrite a=>b by h;}",
+        "fn f() {\n    rewrite a => b by h;\n}\n",
+    );
+    golden(
+        "fn f(){rewrite State::join(State::Conflict, State::Ended)=>State::Conflict by State::conflict_left(State::Ended, a, a);}",
+        "fn f() {
+    rewrite State::join(State::Conflict, State::Ended)
+        => State::Conflict
+        by State::conflict_left(State::Ended, a, a);
+}
+",
+    );
+}
+
+/// The formatter does not touch a rewrite still written with `using`, and
+/// says so first, whether or not a proof follows it.
+#[test]
+fn rewrite_proof_after_using_is_reported() {
+    for proof in ["h", ""] {
+        let input = format!("fn f(){{rewrite a=>b using {proof};}}");
+        let Err(FormatError::Syntax(diags)) = format_source(&input, SourceKind::Module) else {
+            panic!("formatted {input}");
+        };
+        assert_eq!(
+            diags[0].message, "a rewrite takes its proof after `by`",
+            "{input}"
+        );
+    }
 }
 
 #[test]
@@ -195,11 +250,12 @@ fn canonical_commas_keep_singletons_and_comments() {
 #[test]
 fn nested_permissions_and_witnesses() {
     golden(
-        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,None=>fallback()#(h)}}",
+        "fn run(){let v#{own:h}=get<T>(xs[i])#{own:p};match v{Some(x)=>Ctor(x)@h,Via(m)@(a,_,)=>k(a),None=>fallback()#(h)}}",
         "fn run() {
     let v # { own: h } = get<T>(xs[i]) # { own: p };
     match v {
         Some(x) => Ctor(x) @ h,
+        Via(m) @ (a, _) => k(a),
         None => fallback() # (h),
     }
 }
@@ -247,6 +303,18 @@ fn signature_reserves_the_return_type() {
         item: ModelOf<Option<Self::Item>>,
         after: ModelOf<Self>,
     ) -> Prop;
+}
+",
+    );
+}
+
+#[test]
+fn capture_headers_and_parenthesized_array_pipe_expressions() {
+    golden(
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;}",
+        "fn test() {
+    let a = [x] |y| z;
+    let b = ([x]) | y | z;
 }
 ",
     );

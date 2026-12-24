@@ -1,0 +1,16 @@
+{
+  "question": "May [mut n] update the captured counter twice?",
+  "spec": [
+    "fn.capture.mode",
+    "fn.capture.call"
+  ],
+  "rfc": "0091",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn twice(f: ||) { f(); f(); }\nfn test() -> u32 { let n = 0u32; twice([mut n] || { n = n.wrapping_add(1); }); n }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "Direct capture list grammar awaits RFC 0091 implementation"
+  }
+}

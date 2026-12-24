@@ -1,9 +1,11 @@
 //! First-order heads shared by source coherence and Core instantiation.
 //! The callers choose the constructors and variable identities. Neither
 //! source declarations nor Core terms are part of this interface.
+pub mod flow;
+
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pattern {
     Variable(usize),
     Constructor(String, Vec<Pattern>),

@@ -119,9 +119,6 @@ pub fn target_root(manifest: &Path) -> Result<PathBuf> {
 /// Follow the exact explicit manifest or the first ancestor candidate.
 /// Errors reading the nearer manifest cannot select an outer package.
 fn discover(options: &Options) -> Result<Option<PathBuf>> {
-    if options.loose {
-        return Ok(None);
-    }
     if let Some(path) = &options.manifest {
         if path.file_name().and_then(|s| s.to_str()) != Some("Proverb.toml") && !is_script(path) {
             return Err(bad(
@@ -146,7 +143,10 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
         return Ok(Some(script.clone()));
     }
     if options.paths.len() != 1 || !options.paths[0].is_dir() {
-        return Ok(None);
+        return Err(bad(
+            Path::new("Proverb.toml"),
+            "expected one package directory or a single .prvb file",
+        ));
     }
     let directory = options.paths[0]
         .canonicalize()
@@ -159,12 +159,12 @@ fn discover(options: &Options) -> Result<Option<PathBuf>> {
             Err(e) => return Err(Failure::io(&path, e)),
         }
     }
-    if options.standard.is_some() {
+    if options.default_source_path && options.standard.is_some() {
         return Ok(None);
     }
     Err(bad(
         &directory,
-        "no Proverb.toml found; use --loose for a source directory",
+        "no Proverb.toml found. Pass a single .prvb file or create a package",
     ))
 }
 

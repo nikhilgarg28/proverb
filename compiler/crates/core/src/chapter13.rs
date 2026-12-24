@@ -103,12 +103,15 @@ pub enum TmTree {
         s: ShapeTree,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
-    /// into the type `r`: each arm, in variant order, a function of its
-    /// variant's payload to `r`.
+    /// into `r`, a function of the shape's snapshots to types in `Sort u`:
+    /// each arm, in variant order, a function of its variant's payload to
+    /// `r` at the snapshot made of it; the analysis is of type `r t`.
     Cases {
         s: ShapeTree,
         t: Box<TmTree>,
         r: Box<TmTree>,
+        #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
+        u: u32,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
@@ -437,6 +440,34 @@ pub enum Arg {
     Muts {
         ps: Vec<Place>,
     },
+    /// Nested shared places. The shape records leaf markers and tuple
+    /// arities in postfix order, preserving the type of a whole subtree.
+    Group {
+        ps: Vec<Place>,
+        shape: Vec<usize>,
+    },
+}
+
+/// Interpret a shared tuple shape. No leaf can be skipped or used twice
+/// by the encoding. Repeated loans are separate checked places.
+fn group_places<T>(
+    shape: &[usize],
+    mut leaves: impl Iterator<Item = T>,
+    mut join: impl FnMut(Vec<T>) -> T,
+) -> Option<T> {
+    let mut stack = Vec::new();
+    for &n in shape {
+        if n == 0 {
+            stack.push(leaves.next()?);
+        } else {
+            let parts = stack.split_off(stack.len().checked_sub(n)?);
+            stack.push(join(parts));
+        }
+    }
+    if shape.last() == Some(&0) || stack.len() != 1 || leaves.next().is_some() {
+        return None;
+    }
+    stack.pop()
 }
 
 /// `a ::= t`: a logical argument, a term.
@@ -1003,41 +1034,6 @@ pub enum FnResult {
     Places { components: Vec<(bool, Ty)> },
 }
 
-// The portable corpus uses false for ordinary functions. An entry
-// must identify its matching exit. A bare true cannot do that.
-mod scope_pair {
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer>(exit: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
-        if !out.is_human_readable() {
-            return exit.serialize(out);
-        }
-        match exit {
-            Some(name) => name.serialize(out),
-            None => out.serialize_bool(false),
-        }
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-        if !input.is_human_readable() {
-            return Option::<String>::deserialize(input);
-        }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Pair {
-            Exit(String),
-            Flag(bool),
-        }
-        match Pair::deserialize(input)? {
-            Pair::Exit(name) => Ok(Some(name)),
-            Pair::Flag(false) => Ok(None),
-            Pair::Flag(true) => Err(serde::de::Error::custom(
-                "scope entry requires the name of its exit",
-            )),
-        }
-    }
-}
-
 /// The one signature of a function (`core.syntax.functions`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1057,9 +1053,6 @@ pub struct FnSig {
     /// first, and its value's type is checked with them substituted.
     #[serde(default)]
     pub results: usize,
-    #[serde(with = "scope_pair")]
-    pub scope_enter: Option<String>,
-    pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
@@ -1376,6 +1369,11 @@ pub struct TraitDecl {
     /// Bounds required of an associated type, over Self and the trait parameters.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub assoc_bounds: Vec<(String, Bound)>,
+    /// The logical parameters of an associated type that takes them
+    /// (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
+    /// `Self` and the trait's parameters as a member's signature is.
+    #[serde(default)]
+    pub assoc_params: Vec<(String, Vec<(String, Ty)>)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
@@ -1419,6 +1417,10 @@ pub struct Impl {
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
+    /// For an associated type with logical parameters, the names its
+    /// definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`).
+    #[serde(default)]
+    pub assoc_binders: Vec<(String, Vec<String>)>,
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
@@ -1490,6 +1492,14 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The trait that is `std`'s language item `scope` (`core.check.enter`),
+    /// if the program has it.
+    #[serde(default)]
+    pub scope_trait: Option<String>,
+    /// The trait that is `std`'s language item `scope_mut`: a scope entered
+    /// through an exclusive hold (`core.check.enter`), if the program has it.
+    #[serde(default)]
+    pub scope_trait_mut: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1561,14 +1571,15 @@ impl Program {
     /// their terms ([`Program::without_body_terms`]) and each proof among
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
-    /// as checked (`check::check_program_over`).
-    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
-        let mut env = match kernel::admitted(st, &self) {
-            Ok(env) => env,
-            Err(e) => return Err(e.why),
-        };
+    /// as checked (`check::check_program_over`). `logic` is what this
+    /// program was admitted to (`check::check_and_fill_library`).
+    pub fn stored_library(
+        self,
+        st: &mut proverb_store::terms::Store,
+        mut logic: crate::proof_kernel::CheckedLogicEnv,
+    ) -> Result<Program, String> {
         let mut out = self.without_body_terms(st);
-        env.with_store(st, |env| {
+        logic.with_store(st, |env| {
             for d in &mut out.definitions {
                 if env.is_proposition(&d.r#type)? {
                     d.value = crate::proof_kernel::Term::Sort { level: 0 };
@@ -1603,6 +1614,13 @@ impl Program {
             statics: self.statics.into_suffix(base.statics.len()).collect(),
             bound: self.bound.into_suffix(base.bound.len()).collect(),
             reserved: self.reserved.into_suffix(base.reserved.len()).collect(),
+            // each scope item is declared once, in the library or the program
+            scope_trait: self
+                .scope_trait
+                .filter(|i| base.scope_trait.as_ref() != Some(i)),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
         })
     }
 
@@ -1668,6 +1686,11 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            // each scope item is declared once, in the prelude or the program
+            scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
+            scope_trait_mut: self
+                .scope_trait_mut
+                .or_else(|| prelude.scope_trait_mut.clone()),
         }
     }
 }

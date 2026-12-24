@@ -15,7 +15,7 @@ impl Compare for Badge {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => self.code === other.code using
+        rewrite Self::equivalent(self, other) => self.code === other.code by
             prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self.code == other.code
     }
@@ -56,7 +56,7 @@ impl<T: Compare + ?Discard> Compare for Packet<T> {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) using
+        rewrite Self::equivalent(self, other) => T::equivalent(self.payload, other.payload) by
             prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self.payload == other.payload
     }
@@ -112,7 +112,7 @@ impl PartialEq for bool {
     fn eq(&self, other: &Self) -> (r: bool)
         gives(@((r === true ==> Self::equivalent(self, other))
              && (r === false ==> (Self::equivalent(self, other) ==> False)))) {
-        rewrite Self::equivalent(self, other) => self === other using
+        rewrite Self::equivalent(self, other) => self === other by
             prove!(Self::equivalent(self, other) === unfold!(Self::equivalent(self, other)));
         self == other
     }

@@ -208,11 +208,14 @@ pub fn one(args: &[String]) -> bool {
     if which == "types" {
         return one_types(Path::new(file), threads, runs);
     }
+    if which == "std" {
+        return one_std(threads);
+    }
     if which == "imports" {
         return one_imports(Path::new(file), threads, runs);
     }
-    if which == "elab" {
-        return one_elab(Path::new(file), threads, runs);
+    if matches!(which.as_str(), "elab" | "fill") {
+        return one_elab(Path::new(file), threads, runs, which == "fill");
     }
     let text = fs::read_to_string(file).unwrap_or_default();
     if which == "parse" {
@@ -385,10 +388,21 @@ fn measured_resolve(
     proverb_resolve::resolve_parsed(sources, parsed, threads)
 }
 
+fn benchmark_source(path: &Path) -> std::io::Result<proverb_resolve::PackageSource> {
+    if !path.is_dir() {
+        return proverb_resolve::PackageSource::read_file(path);
+    }
+    if path.join("sources.txt").try_exists()? {
+        crate::fixture::read(path)
+    } else {
+        proverb_resolve::PackageSource::read_file(&path.join("main.prvb"))
+    }
+}
+
 /// One measurement of name resolution on the package in `dir`. Parsing is
 /// done before each run and is not measured.
 fn one_resolve(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -603,7 +617,7 @@ fn bench_imports(dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "threads": 1,
             "check_ms": round(ms),
             "rss_kb": m["rss_kb"],
-            "instructions": instructions(exe, dir, &package, "imports"),
+            "instructions": instructions(exe, &package, "imports"),
         }));
     }
     println!(
@@ -622,7 +636,7 @@ fn measured_types(resolved: &proverb_resolve::Resolved, threads: usize) -> prove
 /// One measurement of type checking on the package in `dir`. Parsing and
 /// name resolution are done once, before, and are not measured.
 fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
-    let sources = match proverb_resolve::PackageSource::read(dir) {
+    let sources = match benchmark_source(dir) {
         // every package is resolved against the standard library
         Ok(s) => proverb_resolve::with_std(vec![s]),
         Err(e) => {
@@ -656,12 +670,43 @@ fn one_types(dir: &Path, threads: usize, runs: usize) -> bool {
     true
 }
 
+/// The standard library's measured call; see `measured`.
+#[inline(never)]
+fn measured_std(threads: usize) -> Result<proverb_sysroot::Library, String> {
+    proverb_sysroot::make(proverb_target::Target::host(), threads)
+}
+
+/// One measurement of making the standard library this program carries:
+/// resolving, type checking, elaborating and checking all of it. `per` is
+/// its lines of code, so that the gate can compare the cost of a line.
+fn one_std(threads: usize) -> bool {
+    let lines = proverb_resolve::with_std(vec![])
+        .iter()
+        .flat_map(|package| &package.files)
+        .flat_map(|(_, text)| text.lines())
+        .map(str::trim_start)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .count();
+    let t = Instant::now();
+    if let Err(e) = measured_std(threads) {
+        eprintln!("error: the standard library does not check: {e}");
+        return false;
+    }
+    let out = json!({
+        "check_ms": t.elapsed().as_secs_f64() * 1e3,
+        "rss_kb": peak_rss_kb(),
+        "accepted": true,
+        "per": lines,
+    });
+    println!("{out}");
+    true
+}
+
 /// Use valid source for elaboration. The mixed litmus package includes
 /// deliberate errors and would only measure time to first rejection.
-fn elab_package(dir: &Path) -> (PathBuf, usize, usize) {
-    let spec = &SPECS[1];
-    let text = source_program(spec.fns, spec);
-    let path = dir.join("elaboration");
+fn elab_package(dir: &Path, functions: usize) -> (PathBuf, usize, usize) {
+    let text = source_program(functions, &SPECS[1]);
+    let path = dir.join(format!("elaboration-{functions}"));
     fs::create_dir_all(&path).expect("target/bench is writable");
     fs::write(path.join("main.prvb"), &text).expect("benchmark source");
     (path, text.lines().count(), 1)
@@ -687,8 +732,16 @@ fn measured_elab(
     .map_err(|e| e.why)
 }
 
-fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
-    let source = match proverb_resolve::PackageSource::read(dir) {
+// Gate the work between elaboration and checking an already filled program.
+// The driver uses the same filling path for fresh bodies.
+#[inline(never)]
+fn measured_fill(st: &mut Store, p: &mut Program, threads: usize) -> Result<(), String> {
+    c::check::check_and_fill(st, p, &proverb_elab::from_typed::FactSearch, None, threads)
+        .map_err(|e| e.to_string())
+}
+
+fn one_elab(dir: &Path, threads: usize, runs: usize, fill: bool) -> bool {
+    let source = match benchmark_source(dir) {
         Ok(source) => source,
         Err(e) => {
             eprintln!("error: {e}");
@@ -709,13 +762,22 @@ fn one_elab(dir: &Path, threads: usize, runs: usize) -> bool {
             eprintln!("{}{}", resolved.render(), checked.render(&resolved));
             return false;
         }
-        let start = Instant::now();
-        let result = measured_elab(&resolved, checked, threads);
-        best = best.min(start.elapsed().as_secs_f64());
-        if let Err(e) = result {
-            eprintln!("error: {e}");
-            return false;
+        let mut start = Instant::now();
+        let (mut st, mut program) = match measured_elab(&resolved, checked, threads) {
+            Ok(input) => input,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return false;
+            }
+        };
+        if fill {
+            start = Instant::now();
+            if let Err(e) = measured_fill(&mut st, &mut program, threads) {
+                eprintln!("error: {e}");
+                return false;
+            }
         }
+        best = best.min(start.elapsed().as_secs_f64());
         if best >= 1.0 {
             break;
         }
@@ -733,32 +795,39 @@ fn package(root: &Path, dir: &Path, copies: usize) -> (PathBuf, usize, usize) {
     let out = dir.join("package");
     let _ = fs::remove_dir_all(&out);
     let litmus = root.join("litmus");
-    let (mut lines, mut files) = (0, 0);
+    let mut lines = 0;
+    let mut files = Vec::new();
     for copy in 0..copies {
         for path in crate::repo::files(&litmus, "prvb") {
             let rel = path.strip_prefix(&litmus).unwrap_or(&path);
-            // a directory is a module, so its name is one a module can have
+            // Use valid module names even when the test filename contains punctuation.
             let module: Vec<String> = rel
                 .with_extension("")
                 .iter()
                 .map(|p| p.to_string_lossy().replace(['-', '.'], "_"))
                 .collect();
-            let at = out.join(format!("c{copy}")).join(module.join("/"));
+            let relative = format!("c{copy}/{}", module.join("/"));
+            let at = out.join(&relative);
             let _ = fs::create_dir_all(&at);
             let text = fs::read_to_string(&path).unwrap_or_default();
             lines += text.lines().count();
-            files += 1;
+            files.push(format!(
+                "{} {relative}/main.prvb",
+                relative.replace('/', "::")
+            ));
             fs::write(at.join("main.prvb"), text).expect("target/bench is writable");
         }
     }
-    (out, lines, files)
+    files.sort();
+    fs::write(out.join("sources.txt"), files.join("\n")).expect("benchmark file list");
+    (out, lines, files.len())
 }
 
 /// Measure name resolution and type checking on one package, print their
 /// lines of the table, and give the entries for the log.
 fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     let mixed = package(root, dir, 200);
-    let valid = elab_package(dir);
+    let valid = elab_package(dir, SPECS[1].fns);
     let mut entries = Vec::new();
     for (stage, threads) in [
         ("resolve", 1),
@@ -767,8 +836,14 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
         ("types", 0),
         ("elab", 1),
         ("elab", 0),
+        ("fill", 1),
+        ("fill", 0),
     ] {
-        let &(ref package, lines, files) = if stage == "elab" { &valid } else { &mixed };
+        let &(ref package, lines, files) = if matches!(stage, "elab" | "fill") {
+            &valid
+        } else {
+            &mixed
+        };
         let out = Command::new(exe)
             .arg("bench-one")
             .arg(package)
@@ -801,7 +876,7 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
             "lines_per_s": rate.round(),
             "rss_kb": m["rss_kb"],
             "instructions": (threads == 1)
-                .then(|| instructions(exe, dir, package, stage))
+                .then(|| instructions(exe, package, stage))
                 .flatten(),
         }));
     }
@@ -877,7 +952,7 @@ fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
         "lines_per_s": rate.round(),
         "mb_per_s": round(text.len() as f64 / 1e6 / (ms / 1e3)),
         "rss_kb": m["rss_kb"],
-        "instructions": instructions(exe, dir, &file, "parse"),
+        "instructions": instructions(exe, &file, "parse"),
     }))
 }
 
@@ -885,14 +960,17 @@ fn bench_parse(root: &Path, dir: &Path, exe: &Path) -> Option<Value> {
 /// valgrind is not installed or the program could not make the measurement.
 /// Unlike a time, the count is the same from one
 /// run to the next on one machine and one build.
-fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64> {
+fn instructions(exe: &Path, file: &Path, which: &str) -> Option<u64> {
     let out = Command::new("valgrind")
         .arg("--tool=callgrind")
-        .arg(format!(
-            "--callgrind-out-file={}",
-            dir.join("callgrind.out").display()
-        ))
-        .arg("--toggle-collect=*bench*measured*")
+        // only the total is read, and two counts can run at once
+        .arg("--callgrind-out-file=/dev/null")
+        // Filling prepares its input with measured_elab outside the timer.
+        .arg(if which == "fill" {
+            "--toggle-collect=*bench*measured_fill*"
+        } else {
+            "--toggle-collect=*bench*measured*"
+        })
         .arg(exe)
         .arg("bench-one")
         .arg(file)
@@ -904,10 +982,15 @@ fn instructions(exe: &Path, dir: &Path, file: &Path, which: &str) -> Option<u64>
     if !out.status.success() {
         return None;
     }
+    let per = serde_json::from_slice::<Value>(&out.stdout)
+        .ok()
+        .and_then(|m| m["per"].as_u64())
+        .unwrap_or(1);
     String::from_utf8_lossy(&out.stderr)
         .lines()
         .find_map(|l| l.split("Collected :").nth(1))
-        .and_then(|n| n.trim().parse().ok())
+        .and_then(|n| n.trim().parse::<u64>().ok())
+        .map(|n| n / per)
         .filter(|n| *n > 0)
 }
 
@@ -1028,7 +1111,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
             );
             // counted for the compiler's checker on one thread
             let instrs = (*which == "chapter13" && *threads == 1)
-                .then(|| instructions(&exe, &dir, &file, which))
+                .then(|| instructions(&exe, &file, which))
                 .flatten();
             results.push(json!({
                 "stage": match *which { "erase" => "erase", "backend-c" => "backend-c", "backend-prepare" => "backend-prepare", _ => "core-check" },
@@ -1118,9 +1201,17 @@ pub fn launch_gate(root: &Path, args: &[String]) -> bool {
 }
 
 /// Compare the instructions the checker executes here with what it executes
-/// at `base`, both built and counted on this machine. Fails if any program
+/// at the commit of `base` that this tree contains, both built and counted
+/// on this machine. What `base` gained since then is not here, so counting
+/// it would lay its changes to the cost on this tree. Fails if any program
 /// costs more than `limit` percent more.
 pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
+    let start = sh(root, "git", &["merge-base", base, "HEAD"]);
+    if start.is_empty() {
+        eprintln!("error: {base} and this tree share no commit; fetch the history");
+        return false;
+    }
+    let base = start.as_str();
     let dir = root.join("compiler/target/bench");
     let _ = fs::create_dir_all(&dir);
     let exe = std::env::current_exe().expect("this program has a path");
@@ -1140,10 +1231,21 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
     let (package, _, _) = package(root, &dir, 20);
     files.push(("package", package.clone(), "resolve"));
     files.push(("types", package, "types"));
-    files.push(("elab", elab_package(&dir).0, "elab"));
-    let Some(here): Option<Vec<u64>> = files
+    files.push(("elab", elab_package(&dir, SPECS[1].fns).0, "elab"));
+    // Count one complete rotation of the templates. Proof search on
+    // 1,000 functions under Callgrind would dominate the entire gate.
+    files.push(("fill", elab_package(&dir, UNITS.len()).0, "fill"));
+    // Counting the standard library takes minutes, so it runs beside the
+    // rest. The program carries the library, and no file is read.
+    let std_row = ("std/line", PathBuf::new(), "std");
+    let count_std = |exe: &Path| {
+        let exe = exe.to_owned();
+        std::thread::spawn(move || instructions(&exe, Path::new(""), "std"))
+    };
+    let std_here = count_std(&exe);
+    let Some(mut here): Option<Vec<u64>> = files
         .iter()
-        .map(|(_, f, which)| instructions(&exe, &dir, f, which))
+        .map(|(_, f, which)| instructions(&exe, f, which))
         .collect()
     else {
         eprintln!("error: instructions could not be counted; is valgrind installed?");
@@ -1172,15 +1274,19 @@ pub fn gate(root: &Path, base: &str, limit: f64) -> bool {
         .is_ok_and(|s| s.success());
     let base_exe = target.join("release/xtask");
     // what the base cannot measure, because it has no such stage, is not compared
-    let there: Vec<Option<u64>> = files
+    let std_there = built.then(|| count_std(&base_exe));
+    let mut there: Vec<Option<u64>> = files
         .iter()
-        .map(|(_, f, which)| {
-            built
-                .then(|| instructions(&base_exe, &dir, f, which))
-                .flatten()
-        })
+        .map(|(_, f, which)| built.then(|| instructions(&base_exe, f, which)).flatten())
         .collect();
     sh(root, "git", &["worktree", "remove", "--force", &tree_str]);
+    let Some(count) = std_here.join().expect("counting does not panic") else {
+        eprintln!("error: checking the standard library could not be counted");
+        return false;
+    };
+    files.push(std_row);
+    here.push(count);
+    there.push(std_there.and_then(|t| t.join().expect("counting does not panic")));
     if there.iter().all(Option::is_none) {
         // a base from before the bench existed, or one that reads another
         // serialized form: there is nothing to compare with
@@ -1217,15 +1323,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_benchmark_reads_every_generated_module() {
+        let dir = std::env::temp_dir().join(format!("proverb-mixed-bench-{}", std::process::id()));
+        fs::create_dir_all(dir.join("litmus/topic")).unwrap();
+        fs::write(
+            dir.join("litmus/topic/case.accept.prvb"),
+            "pub fn same() {}",
+        )
+        .unwrap();
+        let (input, _, count) = package(&dir, &dir, 2);
+        assert_eq!(count, 2);
+        let source = benchmark_source(&input).unwrap();
+        assert_eq!(source.files.len(), count);
+        let resolved = proverb_resolve::resolve(vec![source]);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn generated_workloads_resolve_language_names_in_the_package_runner() {
         let dir = std::env::temp_dir().join(format!("proverb-elab-bench-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("main.prvb");
         fs::write(&path, source_program(1, &SPECS[0])).unwrap();
-        let ok = one_elab(&dir, 2, 1);
+        let ok = one_elab(&dir, 2, 1, false) && one_elab(&dir, 2, 1, true);
+        fs::write(&path, "fn bad(n: u32) { prove(n === 7); }").unwrap();
+        let rejects = one_elab(&dir, 1, 1, false) && !one_elab(&dir, 1, 1, true);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
-        assert!(ok);
+        assert!(ok && rejects);
     }
 
     #[test]

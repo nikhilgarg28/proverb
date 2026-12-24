@@ -85,6 +85,7 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
             } else {
                 proverb_erase::Mode::Value
             },
+            limits: None,
         }],
         result: unit,
         locals: vec![Local {
@@ -141,7 +142,7 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
             &options,
             &proverb_backend_llvm::NativeOptions {
                 optimize: optimized,
-                retain_ir: false,
+                ..Default::default()
             },
         )?
         .object

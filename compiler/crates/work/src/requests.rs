@@ -6,7 +6,56 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Mutex;
 
 type Key = [u8; 32];
-type Locate<'a> = &'a dyn Fn(&Key) -> Option<usize>;
+type Locate<'a> = &'a dyn Fn(&Key, usize) -> Option<usize>;
+
+/// Pending positions for a fixed pass. Keep one machine word in the
+/// main index. Only a repeated bucket needs a side list.
+#[derive(Default)]
+pub struct Positions<S> {
+    first: HashMap<u64, usize, S>,
+    siblings: HashMap<usize, Vec<usize>>,
+}
+
+impl<S: std::hash::BuildHasher> Positions<S> {
+    // Only a hint. The dispatcher compares the full identity before
+    // running a job, including when two declarations share this prefix.
+    fn bucket(key: &Key) -> u64 {
+        u64::from_le_bytes(key[..8].try_into().unwrap())
+    }
+
+    pub fn reserve(&mut self, count: usize) {
+        self.first.reserve(count);
+    }
+
+    #[inline]
+    pub fn insert(&mut self, key: Key, i: usize) {
+        use std::collections::hash_map::Entry;
+        match self.first.entry(Self::bucket(&key)) {
+            Entry::Vacant(e) => {
+                e.insert(i);
+            }
+            Entry::Occupied(e) => Self::add(&mut self.siblings, *e.get(), i),
+        }
+    }
+
+    #[cold]
+    fn add(siblings: &mut HashMap<usize, Vec<usize>>, first: usize, i: usize) {
+        siblings.entry(first).or_default().push(i);
+    }
+
+    pub fn get(&self, key: &Key, offset: usize) -> Option<usize> {
+        if offset == 0 {
+            return self.first.get(&Self::bucket(key)).copied();
+        }
+        if self.siblings.is_empty() {
+            return None;
+        }
+        self.siblings
+            .get(self.first.get(&Self::bucket(key))?)?
+            .get(offset - 1)
+            .copied()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -111,9 +160,10 @@ impl Schedule<'_> {
         self.ordered_with(count, key, || || &work, publish)
     }
 
-    /// Use an existing reverse index for a fixed pass with unique keys.
-    /// Missing and ambiguous entries lose only the priority hint. Without
-    /// an index, use the same queue as [`Self::ordered`].
+    /// For a fixed pass, locate(key, n) returns the nth pending job for a
+    /// declaration in publication order, starting at zero. None ends that
+    /// list. A stale position can only lose the priority hint. Without an
+    /// index, use the same queue as [`Self::ordered`].
     pub fn ordered_indexed<T: Send, E>(
         self,
         count: usize,
@@ -155,25 +205,54 @@ impl Schedule<'_> {
         Init: FnOnce() -> Worker + Send,
         Worker: FnMut(usize) -> T,
     {
+        self.ordered_with_replay(count, key, locate, |_| None, fork, publish)
+    }
+
+    /// Probe a cheap, resident result on the dispatcher after priority
+    /// selection. Hits occupy the same bounded publication slots as worker
+    /// results. The probe must never wait for a worker or perform I/O.
+    pub fn ordered_with_replay<T: Send, E, Init, Worker>(
+        self,
+        count: usize,
+        key: impl Fn(usize) -> Key,
+        locate: Option<Locate<'_>>,
+        mut replay: impl FnMut(usize) -> Option<T>,
+        fork: impl FnMut() -> Init,
+        mut publish: impl FnMut(usize, T) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        Init: FnOnce() -> Worker + Send,
+        Worker: FnMut(usize) -> T,
+    {
         match self.requests {
-            None => super::ordered_with(count, self.threads, key, fork, publish),
-            Some(requests) => {
-                let mut publish = publish;
-                requested(
+            None => {
+                let mut indices = 0..count;
+                super::drain(
                     count,
                     self.threads,
-                    requests,
-                    |picker, _: &mut Pending<()>| {
-                        let (i, lane) = match locate {
-                            Some(at) => picker.indexed(count, &key, at),
-                            None => picker.next(count, &key),
-                        };
-                        (i, lane, i)
-                    },
+                    super::AHEAD,
+                    |_: &mut Pending<()>| indices.next().unwrap(),
+                    |i| super::owner(&key(*i)),
+                    |i| replay(*i),
                     fork,
                     |i, t, _| publish(i, t),
                 )
             }
+            Some(requests) => requested(
+                count,
+                self.threads,
+                requests,
+                |picker, _: &mut Pending<()>| {
+                    let (i, lane) = match locate {
+                        Some(at) => picker.indexed(count, &key, at),
+                        None => picker.next(count, &key),
+                    };
+                    (i, lane, i)
+                },
+                |i| replay(*i),
+                fork,
+                |i, t, _| publish(i, t),
+            ),
         }
     }
 
@@ -207,6 +286,7 @@ impl Schedule<'_> {
                 }
                 (i, lane, job)
             },
+            |_| None,
             || || &work,
             publish,
         )
@@ -235,6 +315,7 @@ struct Picker<'a> {
     pulled: BTreeSet<usize>,
     generation: u64,
     candidate: Option<(Priority, Key)>,
+    offset: usize,
 }
 
 impl Picker<'_> {
@@ -322,6 +403,7 @@ impl Picker<'_> {
             if self.generation != state.generation {
                 self.generation = state.generation;
                 self.candidate = state.active.keys().next_back().copied();
+                self.offset = 0;
             }
             let Some((priority, k)) = self.candidate else {
                 break;
@@ -330,22 +412,66 @@ impl Picker<'_> {
                 break;
             }
             drop(state);
-            let hit = locate(&k).filter(|&i| {
-                (self.front..count).contains(&i) && !self.pulled.contains(&i) && key(i) == k
-            });
+            let mut hit = None;
+            // Resume after the last dispatched sibling. On cancellation
+            // or renewal the generation changes and we revalidate from
+            // the beginning, skipping jobs which already left the queue.
+            while self.offset < count {
+                let Some(i) = locate(&k, self.offset) else {
+                    break;
+                };
+                self.offset += 1;
+                if (self.front..count).contains(&i) && !self.pulled.contains(&i) && key(i) == k {
+                    hit = Some(i);
+                    break;
+                }
+            }
             state = self.requests.state.lock().unwrap();
             if self.generation != state.generation {
                 continue;
             }
-            self.candidate = state.below((priority, k));
             if let Some(i) = hit {
                 self.pulled.insert(i);
                 state.dispatched += 1;
                 return (i, super::owner(&k));
             }
+            self.candidate = state.below((priority, k));
+            self.offset = 0;
         }
         drop(state);
         self.take_front(count, key)
+    }
+
+    // Only discovery extends an existing index. Reclaim a consumed
+    // prefix once it pays for walking the remaining chains. Keep job
+    // numbers absolute: pulled holes and publication slots do not move.
+    fn reclaim(&mut self, first: usize, count: usize) -> usize {
+        let consumed = self.front - first;
+        let remaining = self.links.len() - consumed;
+        if consumed == 0 || consumed < remaining {
+            return first;
+        }
+        if remaining == 0 {
+            self.jobs.clear();
+            self.ready.clear();
+        } else {
+            self.jobs.retain(|_, (head, _)| {
+                while *head < self.front {
+                    *head = self.links[*head - first];
+                }
+                *head != usize::MAX
+            });
+            self.ready.retain(|(_, k)| self.jobs.contains_key(k));
+        }
+        self.links.drain(..consumed);
+        self.lanes.drain(..consumed);
+        // HashMap::retain scans capacity, even after a wide batch has
+        // drained. Bound the cost of the next sweep by this window.
+        let window = count - self.front;
+        if self.jobs.capacity() > window.saturating_mul(4) {
+            self.jobs.shrink_to(window);
+        }
+        self.front
     }
 
     fn next(&mut self, count: usize, key: impl Fn(usize) -> Key) -> (usize, u8) {
@@ -373,7 +499,8 @@ impl Picker<'_> {
             && count - start < state.active.len();
         if extend {
             drop(state);
-            let first = *self.first.get_or_insert(start);
+            let first = self.first.map_or(start, |first| self.reclaim(first, count));
+            self.first = Some(first);
             self.jobs.reserve(count - start);
             self.links.resize(count - first, usize::MAX);
             let mut scanned = std::mem::take(&mut self.scanned);
@@ -462,6 +589,7 @@ fn requested<J, Job: Send, T: Send, E, Init, Worker>(
     threads: usize,
     requests: &Requests,
     mut take: impl FnMut(&mut Picker<'_>, &mut Pending<J>) -> (usize, u8, Job),
+    mut replay: impl FnMut(&Job) -> Option<T>,
     mut fork: impl FnMut() -> Init,
     mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -485,6 +613,7 @@ where
         pulled: BTreeSet::new(),
         generation: 0,
         candidate: None,
+        offset: 0,
     };
 
     let mut waiting = BTreeMap::new();
@@ -492,8 +621,10 @@ where
     super::drain(
         count,
         threads,
+        super::AHEAD_REQUESTED,
         |pending| take(&mut picker, pending),
         |(_, lane, _)| *lane,
+        |(i, _, job)| replay(job).map(|result| (*i, result)),
         || {
             let init = fork();
             move || {
@@ -527,6 +658,131 @@ mod tests {
     }
 
     #[test]
+    fn growing_index_tracks_the_pending_window_and_preserves_pulled_siblings() {
+        let requests = Requests::default();
+        // More than four tickets select the general index. The first two
+        // matches leave holes beyond the first reclamation boundary.
+        for id in 1..=8 {
+            requests.add(key(id), Priority::Blocking);
+        }
+        let identity = |i: usize| {
+            if i % 31 == 29 || i % 31 == 30 {
+                key(1)
+            } else {
+                key(i + 9)
+            }
+        };
+        let mut seen = vec![false; 10_000];
+        let mut order = vec![];
+        let mut published = 0;
+        requested(
+            31,
+            1,
+            &requests,
+            |picker, pending: &mut Pending<()>| {
+                let (i, lane) = picker.next(pending.total, identity);
+                assert!(picker.links.len() <= 62);
+                assert!(picker.lanes.len() <= 62);
+                assert!(picker.jobs.len() <= 62);
+                assert!(!std::mem::replace(&mut seen[i], true));
+                order.push(i);
+                (i, lane, i)
+            },
+            |_| None,
+            || || |i| i,
+            |i, result, pending| {
+                assert_eq!(i, published);
+                assert_eq!(i, result);
+                published += 1;
+                if i + 31 < 10_000 {
+                    pending.push(());
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(published, 10_000);
+        assert_eq!(&order[..3], &[29, 30, 0]);
+        assert_eq!(requests.dispatched(), 2 * (10_000 / 31));
+    }
+
+    #[test]
+    fn replay_respects_priority_and_order_across_full_windows() {
+        for threads in [1, 2, 4] {
+            for prioritized in [false, true] {
+                let queue = Requests::default();
+                let _ticket = queue.request(key(96), Priority::Launch);
+                let mut probes = vec![];
+                let mut results = vec![];
+                let calls = Mutex::new(vec![]);
+                Schedule {
+                    threads,
+                    requests: prioritized.then_some(&queue),
+                }
+                .ordered_with_replay(
+                    97,
+                    key,
+                    None,
+                    |i| {
+                        probes.push(i);
+                        (!matches!(i, 17 | 18 | 54)).then_some(i)
+                    },
+                    || {
+                        || {
+                            |i| {
+                                calls.lock().unwrap().push(i);
+                                i
+                            }
+                        }
+                    },
+                    |i, result| {
+                        assert_eq!(results.len(), i);
+                        results.push(result);
+                        Ok::<_, ()>(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(probes[0], if prioritized { 96 } else { 0 });
+                probes.sort_unstable();
+                assert_eq!(probes, (0..97).collect::<Vec<_>>());
+                assert_eq!(results, probes);
+                let mut calls = calls.into_inner().unwrap();
+                calls.sort_unstable();
+                assert_eq!(calls, [17, 18, 54]);
+            }
+        }
+    }
+
+    #[test]
+    fn replay_only_pass_stops_at_first_error_without_waiting_for_workers() {
+        for threads in [1, 2] {
+            let mut probes = 0;
+            let mut published = vec![];
+            let result = Schedule {
+                threads,
+                requests: None,
+            }
+            .ordered_with_replay(
+                10_000,
+                key,
+                None,
+                |i| {
+                    probes += 1;
+                    Some(i)
+                },
+                || || -> fn(usize) -> usize { panic!("worker initialized on a hit") },
+                |_, result| {
+                    published.push(result);
+                    if result == 1 { Err(result) } else { Ok(()) }
+                },
+            );
+            assert_eq!(result, Err(1));
+            assert_eq!(published, [0, 1]);
+            assert!(probes <= crate::AHEAD * threads);
+        }
+    }
+
+    #[test]
     fn reverse_lookup_skips_distant_jobs_and_revalidates_tickets() {
         let queue = Requests::default();
         use std::cell::RefCell;
@@ -545,7 +801,10 @@ mod tests {
                 reads.borrow_mut().push(i);
                 key(i)
             },
-            Some(&|k| {
+            Some(&|k, offset| {
+                if offset != 0 {
+                    return None;
+                }
                 let i = u64::from_be_bytes(k[..8].try_into().unwrap()) as usize;
                 probes.borrow_mut().push(i);
                 if i == 9000 {
@@ -581,6 +840,79 @@ mod tests {
         assert_eq!(&observed.into_inner().unwrap()[..4], [9999, 0, 7777, 1]);
         assert_eq!(probes.borrow().iter().filter(|&&i| i == 10_001).count(), 2);
         assert_eq!(*reads.borrow(), [9000, 9999, 8, 8, 7777]);
+    }
+
+    #[test]
+    fn a_matching_bucket_cannot_promote_another_declaration() {
+        let queue = Requests::default();
+        let wanted = key(2);
+        let mut other = wanted;
+        other[31] ^= 1;
+        let jobs = [key(0), other, wanted];
+        let mut positions = Positions::<std::hash::RandomState>::default();
+        for (i, k) in jobs.iter().enumerate() {
+            positions.insert(*k, i);
+        }
+        queue.add(wanted, Priority::Blocking);
+        let observed = Mutex::new(vec![]);
+        let result: Result<(), ()> = Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered_indexed(
+            jobs.len(),
+            |i| jobs[i],
+            Some(&|k, n| positions.get(k, n)),
+            |i| observed.lock().unwrap().push(i),
+            |_, _| Ok(()),
+        );
+        result.unwrap();
+        assert_eq!(observed.into_inner().unwrap(), [2, 0, 1]);
+        assert_eq!(queue.dispatched(), 1);
+    }
+
+    #[test]
+    fn indexed_siblings_skip_unrelated_jobs_and_survive_renewal() {
+        use std::cell::{Cell, RefCell};
+        let queue = Requests::default();
+        let wanted = key(9999);
+        let ticket = RefCell::new(Some(queue.request(wanted, Priority::Blocking)));
+        let mut group = Positions::<std::hash::RandomState>::default();
+        for i in 0..10_000 {
+            group.insert(if i >= 9997 { wanted } else { key(i) }, i);
+        }
+        let reads = Cell::new(0);
+        let observed = Mutex::new(Vec::new());
+        let mut published = 0;
+        let result: Result<(), ()> = Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered_indexed(
+            10_000,
+            |i| {
+                reads.set(reads.get() + 1);
+                if i >= 9997 { wanted } else { key(i) }
+            },
+            Some(&|k, n| {
+                assert_eq!(*k, wanted);
+                if n == 1 && ticket.take().is_some() {
+                    queue.add(wanted, Priority::Launch);
+                }
+                group.get(k, n)
+            }),
+            |i| observed.lock().unwrap().push(i),
+            |i, _| {
+                assert_eq!(i, published);
+                published += 1;
+                Ok(())
+            },
+        );
+        result.unwrap();
+        assert_eq!(published, 10_000);
+        assert_eq!(queue.dispatched(), 3);
+        assert_eq!(reads.get(), 4);
+        assert_eq!(&observed.into_inner().unwrap()[..4], [9997, 9998, 0, 1]);
     }
 
     #[test]

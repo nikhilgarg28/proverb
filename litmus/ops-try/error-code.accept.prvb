@@ -1,0 +1,89 @@
+//~ question: Can an error code, a struct of one number, say what `?` proves of it?
+//~ spec: ops.try.trait, ops.try.laws, ops.try.fact
+
+use std::logical::ModelOf;
+use std::ops::{Branch, Try};
+
+// A negative code is an error.
+pub struct Status {
+    pub code: i32,
+}
+
+pub struct Errno {
+    pub code: i32,
+}
+
+impl Try for Status {
+    type Output = i32;
+
+    type Residual = Errno;
+
+    logic fn took(s: ModelOf<Self>, b: ModelOf<Branch<i32, Errno>>) -> Prop {
+        match b {
+            Branch::Continue(x) => s.code === x && x >= 0,
+            Branch::Break(e) => s.code === e.code && e.code < 0,
+        }
+    }
+
+    logic fn made(b: ModelOf<Branch<i32, Errno>>, r: ModelOf<Self>) -> Prop {
+        match b {
+            Branch::Continue(x) => r.code === x,
+            Branch::Break(e) => r.code === e.code,
+        }
+    }
+
+    fn branch(self) -> (b: Branch<i32, Errno>) gives(@(unfold!(Self::took(self, b)))) {
+        if self.code >= 0i32 {
+            Branch::Continue(self.code)
+        } else {
+            Branch::Break(Errno { code: self.code })
+        }
+    }
+
+    fn from_output(x: i32) -> (r: Self) gives(@(unfold!(Self::made(Branch::Continue(x), r)))) {
+        Status { code: x }
+    }
+
+    fn from_residual(x: Errno) -> (r: Self) gives(@(unfold!(Self::made(Branch::Break(x), r)))) {
+        Status { code: x.code }
+    }
+}
+
+fn read(n: i32) -> Status {
+    Status { code: n }
+}
+
+fn half(n: i32) -> Status {
+    let x = read(n)?;
+    prove!(x >= 0);
+    Status { code: x / 2i32 }
+}
+
+fn named(status: Status) -> Status {
+    let before = model!(status);
+    let x # known = status?;
+    let _continued: @(before.code === x && x >= 0) = known;
+    Status { code: x }
+}
+
+fn code(n: i32) -> i32 {
+    let status: Status = try {
+        half(n)?.wrapping_add(1i32)
+    };
+    let done = named(status);
+    done.code
+}
+
+fn f(n: i32) -> u32 {
+    if code(n) == 4i32 {
+        4u32
+    } else if code(n) == -5i32 {
+        5u32
+    } else {
+        6u32
+    }
+}
+
+//~ run: f(6i32) => 4
+//~ run: f(-5i32) => 5
+//~ run: f(8i32) => 6

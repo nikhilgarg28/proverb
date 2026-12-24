@@ -5,8 +5,8 @@ enum S { A, B }
 
 logic fn cases(a: S, pr: S -> Prop, x: @(pr(S::A)), y: @(pr(S::B))) -> @(pr(a)) {
     match a {
-        h: S::A => { rewrite a => S::A using h; x },
-        h: S::B => { rewrite a => S::B using h; y },
+        h: S::A => { rewrite a => S::A by h; x },
+        h: S::B => { rewrite a => S::B by h; y },
     }
 }
 
@@ -15,14 +15,14 @@ logic fn refl(a: S) -> @(a === a) {
 }
 
 logic fn through(a: S, b: S, h: @(a === b)) -> @(b === a) {
-    rewrite a => b using h;
+    rewrite a => b by h;
     _
 }
 
 // a fact rewritten twice: the second rewrite sees it as the first left it
 logic fn chained(a: Nat, b: Nat, c: Nat, h1: @(a === b), h2: @(b === c), p: @(a === 0)) -> @(c === 0) {
-    rewrite a => b using h1;
-    rewrite b => c using h2;
+    rewrite a => b by h1;
+    rewrite b => c by h2;
     p
 }
 

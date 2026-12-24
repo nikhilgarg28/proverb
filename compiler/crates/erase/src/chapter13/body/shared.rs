@@ -17,7 +17,8 @@
 //! dynamic place is read through a typed pointer at its offset.
 
 use super::super::{
-    RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, runtime_members, trait_decl,
+    RECORD_DROP_NONE, Table, bound_at, bound_at_in, bound_refs, bound_tables, runtime_members,
+    trait_decl,
 };
 use super::*;
 use std::collections::HashSet;
@@ -29,11 +30,10 @@ pub(crate) use constraints::Constraints;
 /// Choose the shared ABI in the callee's declaration scope. Both
 /// callers and definitions must see the same fixed projections before
 /// deciding which arguments and results travel by address.
-fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
-    let sig = cx
-        .signature(name)
-        .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
+fn shared_sig(cx: &Cx<'_>, sig: Option<std::borrow::Cow<'_, c::FnSig>>) -> Result<c::FnSig> {
+    let sig =
+        sig.ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    Ok(close_sig_in(cx, &sig, &Subst::new(), &sig.type_params))
 }
 
 /// Each open snapshots the package's static addresses at that program
@@ -49,19 +49,22 @@ impl Fx<'_, '_> {
         self.opened.iter().rev().find(|w| w.name == name)
     }
 
-    fn bound_table(&self, name: &str, family: &str) -> Option<LocalId> {
+    fn bound_table(&self, name: &str, family: &str, args: &[Ty]) -> Option<LocalId> {
         if let Some(w) = self.opened_witness(name) {
+            // package_groups accepts only argument-free bounds.
+            if !args.is_empty() {
+                return None;
+            }
             return w
                 .tables
                 .iter()
                 .find(|(i, _)| i == family)
                 .map(|(_, id)| *id);
         }
-        self.shared
-            .as_ref()?
-            .tables
-            .get(&(name.to_owned(), family.to_owned()))
-            .copied()
+        self.shared.as_ref()?.tables.iter().find_map(|slot| {
+            (slot.param == name && slot.bound.r#trait == family && slot.bound.args == args)
+                .then_some(slot.local)
+        })
     }
 
     pub(super) fn package(
@@ -141,6 +144,14 @@ impl Fx<'_, '_> {
     }
 }
 
+/// The runtime table type identifies its layout only. Keep the application
+/// alongside the pointer until the call or projection has selected a slot.
+struct TableSlot {
+    param: String,
+    bound: c::Bound,
+    local: LocalId,
+}
+
 /// The state of a shared body.
 pub(super) struct Shared {
     /// The size and alignment of each type parameter, loaded from its
@@ -151,8 +162,7 @@ pub(super) struct Shared {
     /// The records made on entry for dynamic types that are not a type
     /// parameter, as byte pointers.
     built: Vec<(Ty, Operand)>,
-    /// The member-table pointer of each bound: (type parameter, trait).
-    tables: FxMap<(String, String), LocalId>,
+    tables: Vec<TableSlot>,
     /// Where a dynamic result is written.
     out: Option<(LocalId, Ty)>,
     /// The slot stack's top on entry.
@@ -361,7 +371,7 @@ impl Fx<'_, '_> {
                 return Ok((l.size.clone(), l.align.clone()));
             }
             // From the member table of the bound, read once on entry.
-            let (table, at) = self.assoc_entry(p, r#trait, name)?;
+            let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
             let entry = Place::local(table).deref();
             let size = self.entry_u64(Value::Use(Operand::Read(entry.clone().field(at))));
             let align = self.entry_u64(Value::Use(Operand::Read(entry.field(at + 1))));
@@ -389,11 +399,15 @@ impl Fx<'_, '_> {
     /// The member table of the bound `trait` of the type parameter `p`, and
     /// the position in it of the entries of its associated type `name`: its
     /// size, its alignment and the drop entry of its record.
-    fn assoc_entry(&mut self, p: &str, r#trait: &str, name: &str) -> Result<(LocalId, usize)> {
-        let table = *self
-            .sh()
-            .tables
-            .get(&(p.to_string(), r#trait.to_string()))
+    fn assoc_entry(
+        &self,
+        p: &str,
+        r#trait: &str,
+        args: &[Ty],
+        name: &str,
+    ) -> Result<(LocalId, usize)> {
+        let table = self
+            .bound_table(p, r#trait, args)
             .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
         let at = runtime_members(self.cx, r#trait)?.len()
             + 3 * trait_decl(self.cx, r#trait)?
@@ -818,7 +832,9 @@ impl Fx<'_, '_> {
                     ));
                 }
                 let layout = self.layout(t)?;
-                for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
+                // the operands are the run-time components' (`core.syntax.rvalues`)
+                let runtime = (variants[vi].1.iter().enumerate()).filter(|(_, t)| !t.is_logical());
+                for ((j, ft), o) in runtime.zip(fields) {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
@@ -829,7 +845,8 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a tuple value of another type"));
                 };
                 let layout = self.layout(t)?;
-                for (i, (et, o)) in ts.iter().zip(elems).enumerate() {
+                let runtime = ts.iter().enumerate().filter(|(_, t)| !t.is_logical());
+                for ((i, et), o) in runtime.zip(elems) {
                     if let Some(at) = layout.fields[i].clone() {
                         self.write_part(l, at, et, o)?;
                     }
@@ -837,7 +854,7 @@ impl Fx<'_, '_> {
             }
             // an erased function's result has no bytes to write
             // (`fn.erase`, `erase.phantom`)
-            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g.as_str()).is_none()) =>
+            c::RVal::Call { f, .. } if matches!(&f.callee, Callee::Fn { g } if self.cx.signature(g).is_none()) =>
                 {}
             c::RVal::Call { f, args, .. } => {
                 let dest = Operand::Read(Place::local(l));
@@ -942,7 +959,7 @@ impl Fx<'_, '_> {
         match u {
             Ty::Param { name } => {
                 let table = self
-                    .bound_table(name, &b.r#trait)
+                    .bound_table(name, &b.r#trait, &b.args)
                     .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                 Ok(Operand::Read(Place::local(table)))
             }
@@ -1018,7 +1035,7 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a trait value"));
                 }
                 let table = self
-                    .bound_table(name, r#trait)
+                    .bound_table(name, r#trait, &targs[1..])
                     .ok_or_else(|| unsupported("a member call through a bound not declared"))?;
                 let members = runtime_members(self.cx, r#trait)?;
                 let k = members
@@ -1037,7 +1054,7 @@ impl Fx<'_, '_> {
                 }
                 for (p, u) in decl.type_params.iter().zip(&types) {
                     for b in &bound_refs(self.cx, p) {
-                        let t = self.table_of(&bound_at(self.cx, b, &s), u)?;
+                        let t = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), u)?;
                         out.push(Arg::Value(t));
                     }
                 }
@@ -1059,13 +1076,13 @@ impl Fx<'_, '_> {
                 // A call of an erased function leaves nothing to lower,
                 // at any type arguments (`fn.erase`): the caller's
                 // `target` settles it.
-                if !types.iter().any(mentions_param) || self.cx.signature(g.as_str()).is_none() {
+                if !types.iter().any(mentions_param) || self.cx.signature(g).is_none() {
                     return Ok(None);
                 }
                 if self.shared.is_none() {
                     return Err(unsupported("a trait value"));
                 }
-                let sig = &shared_sig(self.cx, g)?;
+                let sig = &shared_sig(self.cx, self.read_sig(g))?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
                     // `drop<T>(move p)` (`core.ctx.drop`): the drop entry of
                     // `T`'s record on `p`.
@@ -1091,6 +1108,31 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// The signature of a scope's `enter`. Where the scope is a type
+    /// parameter a shared body keeps, no implementation is chosen yet: it
+    /// is the one the trait declares, as for any member called through a
+    /// bound ([`Self::call_shared`]).
+    pub(super) fn enter_sig(&mut self, f: &c::Target) -> Result<Option<c::FnSig>> {
+        if let Callee::Member {
+            r#trait, args, m, ..
+        } = &f.callee
+        {
+            let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
+            if matches!(args.first(), Some(Ty::Param { .. })) {
+                let members = runtime_members(self.cx, r#trait)?;
+                let (_, sig) = members
+                    .iter()
+                    .find(|(n, _)| n == m)
+                    .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+                let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+                let mut s = trait_subst(self.cx, r#trait, &args)?;
+                s.extend(bind(&sig.type_params, &types)?);
+                return Ok(Some(close_sig_in(self.cx, sig, &s, &self.scope)));
+            }
+        }
+        Ok(self.target(f)?.map(|(_, _, sig)| sig))
+    }
+
     /// The arguments of a call of `sig`'s shared body at `types`: their
     /// records, their bounds' member tables, then the arguments by the
     /// declared types. Also `sig` closed at `types`.
@@ -1109,7 +1151,7 @@ impl Fx<'_, '_> {
         }
         for (p, t) in sig.type_params.iter().zip(types) {
             for b in &bound_refs(self.cx, p) {
-                let table = self.table_of(&bound_at(self.cx, b, &s), t)?;
+                let table = self.table_of(&bound_at_in(self.cx, b, &s, &self.scope), t)?;
                 out.push(Arg::Value(table));
             }
         }
@@ -1153,7 +1195,7 @@ impl Fx<'_, '_> {
             Callee::Fn { .. } => return Ok(false),
         };
         let start = self.stmts.len();
-        let sig = &shared_sig(self.cx, g)?;
+        let sig = &shared_sig(self.cx, self.read_sig(g))?;
         // `via`, `via_mut` at a type parameter: the dynamic place at the
         // pointer.
         if matches!(
@@ -1445,32 +1487,38 @@ impl Fx<'_, '_> {
 /// The shared body of a generic function: its type parameters stay
 /// parameters, each given by witnesses and member tables at run time.
 pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let mut fx = Fx::new(cx, vec![]);
     fx.scope = sig.type_params.clone();
     let u64t = cx.usize_rty();
     let mut params = vec![];
-    let mut tables = FxMap::default();
+    let mut tables = vec![];
     let mut records = FxMap::default();
     for p in &sig.type_params {
         let r = fx.new_local(&format!("{}.record", p.name), byte_ptr());
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
     for p in &sig.type_params {
-        for b in &bound_tables(fx.cx, p) {
+        for b in bound_refs(fx.cx, p) {
             let l = fx.new_local(
-                &format!("{}.{b}", p.name),
-                RTy::Ptr(Box::new(RTy::Table(b.clone()))),
+                &format!("{}.{}", p.name, b.r#trait),
+                RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone()))),
             );
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
-            tables.insert((p.name.clone(), b.clone()), l);
+            tables.push(TableSlot {
+                param: p.name.clone(),
+                bound: bound_at_in(cx, &b, &fx.s, &fx.scope),
+                local: l,
+            });
         }
     }
     let mut dyn_params = vec![];
@@ -1480,6 +1528,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             dyn_params.push((x.clone(), l, t.clone()));
         } else {
@@ -1492,6 +1541,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
             (Some((l, ret.clone())), RTy::unit())
         }
@@ -1521,7 +1571,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     }
     let result_id = fx.type_id(result);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => fx.block(b)?,
+        Some(b) => fx.block(&b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
     let mut all = fx.sh().prologue.clone();
@@ -1649,7 +1699,7 @@ impl Fx<'_, '_> {
                 .collect();
             for (p, u) in ps.iter().zip(&args) {
                 for b in &bound_refs(self.cx, p) {
-                    recs.push(self.entry_table(&bound_at(self.cx, b, &s), u)?);
+                    recs.push(self.entry_table(&bound_at_in(self.cx, b, &s, &self.scope), u)?);
                 }
             }
             let drop = self.record_drop_dyn(t)?;
@@ -1686,7 +1736,7 @@ impl Fx<'_, '_> {
                 let Some(Ty::Param { name: p }) = args.first() else {
                     return Err(unsupported("an associated type of a generic type"));
                 };
-                let (table, at) = self.assoc_entry(p, r#trait, name)?;
+                let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
                 Ok(self.entry_read(Place::local(table).deref().field(at + 2), record_drop_abi()))
             }
             Ty::Named { .. } | Ty::Tuple { .. } => {
@@ -1712,10 +1762,8 @@ impl Fx<'_, '_> {
         let pointee = RTy::Table(b.r#trait.clone());
         let v = match u {
             Ty::Param { name } => {
-                let l = *self
-                    .sh()
-                    .tables
-                    .get(&(name.clone(), b.r#trait.clone()))
+                let l = self
+                    .bound_table(name, &b.r#trait, &b.args)
                     .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                 Value::Use(Operand::Read(Place::local(l)))
             }
@@ -1805,8 +1853,7 @@ impl Fx<'_, '_> {
         };
         if let Some((f, args)) = decl_drop {
             let sig = self
-                .cx
-                .signature(f.as_str())
+                .read_sig(&f)
                 .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
             let mut out = vec![];
             for u in &args {
@@ -1815,15 +1862,15 @@ impl Fx<'_, '_> {
             }
             // The drop takes the type's own parameters with its bounds
             // (`core.check.drop-def`), whose tables the glue loaded.
+            let subst = bind(&sig.type_params, &args)?;
             for (p, u) in sig.type_params.iter().zip(&args) {
-                for b in &bound_tables(self.cx, p) {
+                for b in bound_refs(self.cx, p) {
+                    let b = bound_at_in(self.cx, &b, &subst, &self.scope);
                     let Ty::Param { name } = u else {
                         unreachable!("an open constructor");
                     };
-                    let table = *self
-                        .sh()
-                        .tables
-                        .get(&(name.clone(), b.clone()))
+                    let table = self
+                        .bound_table(name, &b.r#trait, &b.args)
                         .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                     out.push(Arg::Value(Operand::Read(Place::local(table))));
                 }
@@ -1980,7 +2027,7 @@ impl Fx<'_, '_> {
 /// shared body: the witnesses of its type arguments, the member tables of
 /// its bounds and the addresses of its arguments of generic type.
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
-    let sig = &shared_sig(cx, &inst.name)?;
+    let sig = &shared_sig(cx, cx.signature(&inst.name))?;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s.clone());
@@ -2014,6 +2061,13 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 fx.byte_address(ptr)
             }
             Some(Bind::Erased(_)) => fx.no_bytes(),
+            Some(Bind::Group(bs, t)) => {
+                let Some(Operand::Read(p)) = fx.read_group(&bs.clone(), &t.clone())? else {
+                    return Err(unsupported("a shared tuple without storage"));
+                };
+                let ptr = fx.address_of(p, fx.rty(ct)?);
+                fx.byte_address(ptr)
+            }
             // A lent tuple arrives one place per component; the shared body
             // takes the address of one tuple (`shared`).
             Some(Bind::Split(parts, _)) => {
@@ -2124,6 +2178,7 @@ impl Fx<'_, '_> {
         };
         match self.names.get(x) {
             Some(Bind::Place(p, _)) => out.push(lend(p.clone())),
+            Some(b @ Bind::Group(..)) => self.shared_places(b.as_place(), out)?,
             Some(Bind::Split(parts, _)) => out.extend(parts.iter().flatten().cloned().map(lend)),
             Some(Bind::Erased(_)) => {}
             _ => return Err(unsupported("a parameter not bound")),
@@ -2145,10 +2200,41 @@ pub(crate) fn lower_thunk(
         .into_iter()
         .find(|(name, _)| *name == member)
         .ok_or_else(|| unsupported("a member its trait does not declare"))?;
+    let s = trait_subst(cx, r#trait, &inst.types)?;
+    // Tables have a fixed shape even for receivers that cannot call a
+    // particular default. Do not instantiate its body (or its dictionaries)
+    // when a closed receiver requirement has no implementation.
+    let decl = trait_decl(cx, r#trait)?;
+    if let Some(g) = c::kernel::lookup(&decl.defaults, member)
+        && let Some(default) = cx.signature(g)
+        && let Some(receiver) = default.type_params.first()
+        && receiver.bounds.iter().skip(1).any(|b| {
+            let b = bound_at(cx, b, &s);
+            !b.args.iter().any(mentions_param)
+                && cx.impl_at(&inst.types[0], &b.r#trait, &b.args).is_none()
+        })
+    {
+        let RTy::FnPtr(inputs, output) = thunk_abi(cx, sig)? else {
+            unreachable!()
+        };
+        let mut fx = Fx::new(cx, s);
+        let params = inputs
+            .into_iter()
+            .enumerate()
+            .map(|(i, (mode, ty))| Param {
+                local: fx.new_local(&format!("arg{i}"), ty),
+                mode,
+                limits: None,
+            })
+            .collect();
+        let result = fx.type_id(*output);
+        let body = fx.emit(Stmt::Abort);
+        let name = format!("{}<thunk>", instance_name(inst));
+        return Ok(fx.finish(name, crate::Linkage::Internal, params, result, Some(body)));
+    }
     if !sig.type_params.is_empty() {
         return lower_generic_thunk(cx, inst, r#trait, m, sig);
     }
-    let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
     let closed = close_sig(cx, sig, &s);
     let target = c::Target {
@@ -2178,6 +2264,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         let rt = fx.rty(ct)?;
         if !rt.is_runtime() {
@@ -2190,6 +2277,9 @@ pub(crate) fn lower_thunk(
         };
         let p = Place::local(fx.typed_pointer(l, rt.clone())).deref();
         match (mode, &rt) {
+            (CMode::Shr, _) if matches!(ct,Ty::Tuple{elems,..} if !elems.is_empty()) => {
+                fx.shared_places(PlaceL::Whole(p, ct.clone()), &mut args)?
+            }
             // a lent tuple is lent one component at a time (`Fx::param`)
             (CMode::Shr | CMode::Mut, RTy::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
                 for (i, r) in rts.iter().enumerate() {
@@ -2219,6 +2309,7 @@ pub(crate) fn lower_thunk(
         params.push(Param {
             local: out,
             mode: Mode::Value,
+            limits: None,
         });
         // `ret_rt` is runtime: a logical result is `()` (`result_rty`).
         let dst = fx.typed_pointer(out, ret_rt);
@@ -2264,29 +2355,63 @@ fn lower_generic_thunk(
 ) -> Result<Lowered> {
     let s = trait_subst(cx, r#trait, &inst.types)?;
     let mut fx = Fx::new(cx, s.clone());
-    let closed = close_sig(cx, sig, &s);
+    let own: Vec<Ty> = sig
+        .type_params
+        .iter()
+        .map(|p| Ty::Param {
+            name: p.name.clone(),
+        })
+        .collect();
+    // The table uses the member ABI. An override can spell a projected
+    // argument or result concretely, so adapt its actual representation.
+    let target = c::Target {
+        callee: Callee::Member {
+            r#trait: r#trait.to_string(),
+            args: inst.types.clone(),
+            m: m.to_string(),
+            indices: vec![],
+        },
+        types: own,
+        indices: vec![],
+    };
+    let Some((g, types, closed)) = fx.target(&target)? else {
+        return Err(unsupported(
+            "a runtime member implemented by a logical function",
+        ));
+    };
+    let call = c::Target {
+        callee: Callee::Fn { g },
+        types,
+        indices: vec![],
+    };
     let mut params = vec![];
     let mut records = FxMap::default();
-    let mut tables = FxMap::default();
+    let mut tables = vec![];
     for p in &sig.type_params {
         let r = fx.new_local(&format!("{}.record", p.name), byte_ptr());
         params.push(Param {
             local: r,
             mode: Mode::Value,
+            limits: None,
         });
         records.insert(p.name.clone(), r);
     }
     for p in &sig.type_params {
-        for b in &bound_tables(cx, p) {
+        for b in bound_refs(cx, p) {
             let l = fx.new_local(
-                &format!("{}.{b}", p.name),
-                RTy::Ptr(Box::new(RTy::Table(b.clone()))),
+                &format!("{}.{}", p.name, b.r#trait),
+                RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone()))),
             );
             params.push(Param {
                 local: l,
                 mode: Mode::Value,
+                limits: None,
             });
-            tables.insert((p.name.clone(), b.clone()), l);
+            tables.push(TableSlot {
+                param: p.name.clone(),
+                bound: bound_at(cx, &b, &s),
+                local: l,
+            });
         }
     }
     let mut binds = vec![];
@@ -2299,6 +2424,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         if mentions_param(ct) {
             binds.push((x.clone(), Bind::Dyn(l, ct.clone())));
@@ -2323,6 +2449,7 @@ fn lower_generic_thunk(
         params.push(Param {
             local: l,
             mode: Mode::Value,
+            limits: None,
         });
         Some(l)
     } else {
@@ -2353,33 +2480,6 @@ fn lower_generic_thunk(
     for (x, b) in binds {
         fx.names.insert(x, b);
     }
-    let own: Vec<Ty> = sig
-        .type_params
-        .iter()
-        .map(|p| Ty::Param {
-            name: p.name.clone(),
-        })
-        .collect();
-    let target = c::Target {
-        callee: Callee::Member {
-            r#trait: r#trait.to_string(),
-            args: inst.types.clone(),
-            m: m.to_string(),
-            indices: vec![],
-        },
-        types: own,
-        indices: vec![],
-    };
-    let Some((g, types, _)) = fx.target(&target)? else {
-        return Err(unsupported(
-            "a runtime member implemented by a logical function",
-        ));
-    };
-    let call = c::Target {
-        callee: Callee::Fn { g },
-        types,
-        indices: vec![],
-    };
     let args: Vec<CArg> = sig
         .params
         .iter()
@@ -2536,6 +2636,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         .map(|local| Param {
             local,
             mode: Mode::Value,
+            limits: None,
         })
         .collect();
     let mark = fx.new_local("mark", cx.usize_rty());
@@ -2543,7 +2644,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         params: FxMap::default(),
         records: FxMap::default(),
         built: vec![],
-        tables: FxMap::default(),
+        tables: vec![],
         out: None,
         mark,
         prologue: vec![],
@@ -2553,9 +2654,9 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
     let n = names.len();
-    let bounds: Vec<(String, String)> = decl_params(cx, t)
+    let bounds: Vec<(String, c::Bound)> = decl_params(cx, t)
         .iter()
-        .flat_map(|p| bound_tables(cx, p).into_iter().map(|b| (p.name.clone(), b)))
+        .flat_map(|p| bound_refs(cx, p).into_iter().map(|b| (p.name.clone(), b)))
         .collect();
     let total = n + bounds.len();
     let rp = fx.temp(RTy::Ptr(Box::new(RTy::Record(total))));
@@ -2580,9 +2681,9 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     }
     // The member tables of the declared bounds, after the records.
     for (j, (p, b)) in bounds.iter().enumerate() {
-        let tp = RTy::Ptr(Box::new(RTy::Table(b.clone())));
+        let tp = RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone())));
         let tid = fx.type_id(tp.clone());
-        let l = fx.new_local(&format!("{p}.{b}"), tp);
+        let l = fx.new_local(&format!("{p}.{}", b.r#trait), tp);
         let at = fx.entry_read(
             Place::local(rp)
                 .deref()
@@ -2591,7 +2692,11 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             byte_ptr(),
         );
         fx.entry(Stmt::Assign(Place::local(l), Value::PointerCast(at, tid)));
-        fx.sh().tables.insert((p.clone(), b.clone()), l);
+        fx.sh().tables.push(TableSlot {
+            param: p.clone(),
+            bound: b.clone(),
+            local: l,
+        });
     }
     let work = fx.glue_dyn(x, t)?;
     let release = fx.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
@@ -2609,54 +2714,11 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
     ))
 }
 
-/// The call targets of a body, in order.
-fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
-    use c::Stmt as S;
-    match st {
-        S::Assign {
-            r: c::RVal::Call { f, .. },
-            rest,
-            ..
-        }
-        | S::HoldCall { f, rest, .. }
-        | S::Enter { f, rest, .. } => {
-            out.push(f);
-            body_targets(rest, out);
-        }
-        S::Var { rest, .. }
-        | S::Assign { rest, .. }
-        | S::LetE { rest, .. }
-        | S::Unpack { rest, .. }
-        | S::Destruct { rest, .. }
-        | S::Pack { rest, .. }
-        | S::Select { rest, .. }
-        | S::SelectVal { rest, .. }
-        | S::EndE { rest, .. }
-        | S::Clear { rest, .. }
-        | S::Bind { rest, .. }
-        | S::Hold { rest, .. }
-        | S::Release { rest, .. }
-        | S::OpenAny { body: rest, .. } => body_targets(rest, out),
-        S::Case { arms, .. } => {
-            for (_, (_, b)) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::CasePlace { arms, .. } => {
-            for (_, b) in arms {
-                body_targets(b, out);
-            }
-        }
-        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
-            body_targets(body, out);
-            body_targets(rest, out);
-        }
-        S::Jump { .. }
-        | S::Continue { .. }
-        | S::Break { .. }
-        | S::Ret { .. }
-        | S::RetPlaces { .. }
-        | S::Absurd { .. } => {}
+/// A signature's type parameters, borrowed where the signature is.
+fn type_params<'p>(sig: std::borrow::Cow<'p, c::FnSig>) -> std::borrow::Cow<'p, [c::TyParam]> {
+    match sig {
+        std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(&s.type_params),
+        std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.type_params),
     }
 }
 
@@ -2666,7 +2728,7 @@ struct Called<'p> {
     g: Option<String>,
     types: Vec<Ty>,
     /// The type parameters whose bounds the call needs met.
-    params: &'p [c::TyParam],
+    params: std::borrow::Cow<'p, [c::TyParam]>,
     /// The substitution those bounds are read under.
     subst: Subst,
 }
@@ -2675,12 +2737,12 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
     let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
     match &f.callee {
         Callee::Fn { g } => {
-            let sig = cx.signature(g.as_str())?;
+            let sig = cx.signature(g)?;
             let subst = bind(&sig.type_params, &types).ok()?;
             Some(Called {
                 g: Some(g.clone()),
                 types,
-                params: &sig.type_params,
+                params: type_params(sig),
                 subst,
             })
         }
@@ -2699,17 +2761,17 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 Some(Called {
                     g: None,
                     types,
-                    params: &msig.type_params,
+                    params: std::borrow::Cow::Borrowed(&msig.type_params),
                     subst,
                 })
             } else {
                 let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
-                let sig = cx.signature(g.as_str())?;
+                let sig = cx.signature(&g)?;
                 let subst = bind(&sig.type_params, &types).ok()?;
                 Some(Called {
                     g: Some(g),
                     types,
-                    params: &sig.type_params,
+                    params: type_params(sig),
                     subst,
                 })
             }
@@ -2751,8 +2813,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         // An external declaration has no body to share.
         return Some(Requirement::Concrete);
     };
+    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
     let mut targets = vec![];
-    body_targets(body, &mut targets);
+    let mut concrete = false;
+    instance_uses(&body, |request, _| match request {
+        InstanceUse::Call(target) => targets.push(target),
+        // A function pointer carries no type records. Its address must
+        // name the adapter for the actual type arguments at this site.
+        InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+    });
+    if concrete {
+        return Some(Requirement::Concrete);
+    }
     let mut calls = vec![];
     for target in targets {
         // A shared body has tables for its type parameters' bounds only, not

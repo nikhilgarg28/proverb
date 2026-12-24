@@ -1,0 +1,14 @@
+{
+  "question": "May a strategy follow the `by` of an operation, as a name or as a closure?",
+  "spec": [
+    "ops.by.prop",
+    "logic.prove.strategy",
+    "ops.by"
+  ],
+  "rfc": "0101",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::{Goal, Proof};\n\nlogic fn arithmetic(g: Goal) -> Option<Proof> { g.linear() }\n\nfn by_name(a: u32, h: @(a < 10)) -> u32 { a + 1u32 by arithmetic }\n\nfn by_closure(a: u32, h: @(a < 10)) -> u32 { a + 1u32 by (|g: Goal| g.linear()) }\n\nfn by_linear(a: u32, h: @(a < 10)) -> u32 { a + 1u32 by linear }\n"
+  }
+}

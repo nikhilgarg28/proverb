@@ -208,6 +208,7 @@ fn cached_library_requires_its_declarations_and_store() {
         args: vec![],
         trait_indices: vec![],
         assoc_tys: vec![],
+        assoc_binders: vec![],
     });
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
     assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
@@ -277,6 +278,43 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
             reuse
         );
     }
+}
+
+#[test]
+fn logical_replay_tracks_the_visible_tail_across_storage_changes() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    let first = p.definitions.len();
+    for name in ["hidden", "tail"] {
+        p.definitions.push(Definition {
+            name: name.into(),
+            r#type: term("Bool"),
+            value: term("Bool.true"),
+            opaque_body: true,
+        });
+    }
+    let mut run = |p: &c::Program, exact, visible| {
+        c::check::check_program(&mut st, p).unwrap();
+        let reused = session.check(&mut st, p, 1).unwrap();
+        assert_eq!(session.admission_reused(), exact);
+        assert_eq!(reused > 0, visible);
+    };
+    run(&p, false, false);
+    p.definitions.freeze();
+    run(&p, true, true);
+    let original = p.clone();
+    p.definitions.make_mut()[first].value = term("Bool.false");
+    run(&p, false, true);
+    p.definitions.make_mut().pop();
+    run(&p, false, false);
+    run(&original, false, false);
+    p.definitions.make_mut()[first].value = term("Bool.false");
+    run(&p, false, false);
+    run(&p, true, true);
 }
 
 #[test]
@@ -640,6 +678,126 @@ fn replay_observes_the_abi_of_a_function_used_only_by_address() {
 }
 
 #[test]
+fn opaque_edits_preserve_later_judgments_only_under_the_same_visible_prefix() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
+    let mut session = c::check::FillingSession::new(Intro, Some(&library));
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let mut run = |first, third, middle, misses: Option<usize>| {
+        let mut p = local.clone();
+        for (name, value, opaque_body) in [
+            ("first", first, true),
+            ("middle", middle, false),
+            ("third", third, true),
+            ("last", "third", false),
+        ] {
+            p.definitions.push(Definition {
+                name: name.into(),
+                r#type: term("Bool"),
+                value: term(value),
+                opaque_body,
+            });
+        }
+        let mut p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check_and_fill(&mut st, &mut p, 2);
+        match misses {
+            None => assert_eq!(live.unwrap_err(), fresh.unwrap_err()),
+            Some(n) => {
+                fresh.unwrap();
+                live.unwrap();
+                assert_eq!(session.definition_reuse(), (4 - n, n));
+            }
+        }
+    };
+    run("Bool.true", "middle", "first", Some(4));
+    run("Bool.false", "middle", "first", Some(1));
+    // No forward reference to an unchanged row, even with the same type.
+    run("last", "middle", "first", None);
+    // A bad second edit cannot publish a partial replacement.
+    run("Bool.true", "True.intro", "first", None);
+    run("Bool.false", "middle", "first", Some(0));
+    run("Bool.true", "Bool.false", "first", Some(2));
+    // A transparent change ends reuse even after a valid opaque edit.
+    run("Bool.false", "Bool.false", "Bool.true", Some(4));
+}
+
+#[test]
+fn a_visible_logic_edit_invalidates_the_remaining_suffix() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let mut session = c::check::Session::default();
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let def = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value),
+        opaque_body: false,
+    };
+    let first = def("first", "Bool", "Bool.true");
+    let next = def("next", "Bool", "first");
+    let last = def("last", "Bool", "next");
+    let changed = def("next", "True", "True.intro");
+    let mut run = |defs: &[&Definition], misses: Option<usize>| {
+        let mut p = local.clone();
+        for d in defs {
+            p.definitions.push((*d).clone());
+        }
+        let p = p.after(c::prelude());
+        let fresh = c::check::check_program(&mut st, &p);
+        let live = session.check(&mut st, &p, 2);
+        if let Some(n) = misses {
+            fresh.unwrap();
+            live.unwrap();
+            assert_eq!(session.definition_reuse(), (p.definitions.len() - n, n));
+        } else {
+            assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+        }
+    };
+    run(
+        &[&first, &next, &last],
+        Some(local.clone().after(c::prelude()).definitions.len() + 3),
+    );
+    // An old inference for the very same constant cannot prove last.
+    run(&[&first, &changed, &last], None);
+    run(&[&first, &last, &next], None);
+    run(&[&first, &last], None);
+    run(&[&first, &next, &last], Some(0));
+    run(&[&first, &changed], Some(1));
+    run(&[&first, &changed, &last], None);
+    run(&[&first], Some(0));
+    run(&[&first, &next, &last], Some(2));
+    run(&[&first, &next, &def("last", "Bool", "first")], Some(1));
+}
+
+#[test]
+fn parallel_body_checks_keep_the_live_store_depth_on_success_and_failure() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let depth = st.lineage().len();
+    for i in 0..10 {
+        let mut source = two_bool_functions();
+        let invalid = i % 3 == 1;
+        for body in source["bodies"].as_array_mut().unwrap() {
+            body[1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(i % 2 == 0);
+        }
+        if invalid {
+            source["bodies"][1][1]["ret"]["o"] = json!({"const":{"c":{"char":{"scalar":65}}}});
+        }
+        let p = read(&mut st, source).after(c::prelude());
+        let live = session.check(&mut st, &p, 2);
+        assert_eq!(live.is_err(), invalid);
+        assert_eq!(st.lineage().len(), depth);
+    }
+}
+
+#[test]
 fn foreign_completeness_checks_the_full_layout() {
     let mut st = c::new_store();
     let mut p = two_bool_functions();
@@ -706,4 +864,68 @@ fn destruct_checks_the_seal_in_the_body_scope_on_replay() {
     live.check(&mut st, &full, 1).unwrap();
     let kernel = c::kernel::Kernel::new(&mut st, &full);
     assert!(!kernel.destructible(&c::Ty::Bool, None));
+}
+
+/// The checker takes the logic elaboration leaves, and elaboration is not
+/// trusted. Whatever it hands over, the verdict and the logic coming out
+/// are those of a check that starts from nothing.
+#[test]
+fn logic_left_by_elaboration_never_changes_the_verdict() {
+    use c::tree::{c as constant, lower_closed};
+    use proverb_core::proof_kernel::Definition;
+
+    let mut st = c::new_store();
+    let local = read(&mut st, two_bool_functions());
+    let term = |name| lower_closed(&constant(name, &[])).unwrap();
+    let define = |name: &str, ty, value| Definition {
+        name: name.into(),
+        r#type: term(ty),
+        value: term(value),
+        opaque_body: false,
+    };
+    let good = define("extra", "Bool", "Bool.true");
+    let forged = define("extra", "False", "True.intro");
+    let program = |d: Option<&Definition>| {
+        let mut p = local.clone();
+        p.definitions.extend(d.cloned());
+        p.after(c::prelude())
+    };
+    // `base` is what the elaborator claims was checked before.
+    let left = |st: &mut Store, p: &c::Program, base: &c::Program| {
+        c::kernel::Admission::new_after(st, p, base).logic()
+    };
+    let check = |st: &mut Store, p: &c::Program, logic| {
+        let mut p = p.clone();
+        c::check::check_and_fill_library(st, &mut p, &Intro, 1, logic)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+
+    let p = program(Some(&good));
+    check(&mut st, &p, None).unwrap();
+    for base in [&c::Program::default(), c::prelude(), &p] {
+        let logic = left(&mut st, &p, base);
+        check(&mut st, &p, Some(logic)).unwrap();
+    }
+
+    // Claimed as checked, by calling the whole program its own base.
+    let p = program(Some(&forged));
+    let expected = check(&mut st, &p, None).unwrap_err();
+    assert!(expected.contains("`extra` is not admitted"), "{expected}");
+    let logic = left(&mut st, &p, &p);
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+
+    // Left by another program: one without the definition, one with an
+    // honest definition of the same name, one that reserves more names,
+    // and one in another store.
+    for other in [program(None), program(Some(&good))] {
+        let logic = left(&mut st, &other, c::prelude());
+        assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    }
+    let mut other = program(None);
+    other.reserved.push("Bool".into());
+    let logic = left(&mut st, &other, c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected.clone()));
+    let logic = left(&mut c::new_store(), &program(None), c::prelude());
+    assert_eq!(check(&mut st, &p, Some(logic)), Err(expected));
 }

@@ -1,0 +1,15 @@
+//~ question: Does a lemma about a generic `decide!(x === y)` apply at `Nat`?
+//~ spec: gen.std.decidable-eq
+//~ rfc: 0113
+use std::logical::DecidableEq;
+
+logic fn pick<T: Copy + DecidableEq>(x: T, y: T) -> Nat { if decide!(x === y) { 1 } else { 2 } }
+
+logic fn pick_is<T: Copy + DecidableEq>(x: T, y: T) -> @(pick(x, y) === (if decide!(x === y) { 1 } else { 2 })) {
+    rewrite pick(x, y) => unfold!(pick(x, y));
+    _
+}
+
+logic fn at_nat(x: Nat, y: Nat) -> @(pick(x, y) === (if decide!(x === y) { 1 } else { 2 })) { pick_is(x, y) }
+
+fn main() {}

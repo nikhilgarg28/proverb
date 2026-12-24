@@ -56,7 +56,13 @@ pub(crate) struct P<'a> {
     /// whether an `as` ends the expression and is not a cast: in the head
     /// of a `using` block, where it begins the pattern (`ops.using.as`)
     pub(crate) no_cast: bool,
+    /// whether a `by` at this depth belongs to the construct around the
+    /// expression being read, so nothing inside it takes that `by`: after
+    /// a rewrite's right side (`logic.rewrite.by`), and after a proof that
+    /// `by` gave (`ops.by.where`)
+    pub(crate) outer_by: bool,
     pub(crate) explicit_modules: bool,
+    pub(crate) direct_captures: bool,
     /// whether the path type about to be read is the trait of a bound,
     /// whose type arguments may fix its associated types (`N = U`)
     pub(crate) bound_args: bool,
@@ -151,7 +157,9 @@ impl<'a> P<'a> {
             last_error: usize::MAX,
             no_struct: false,
             no_cast: false,
+            outer_by: false,
             explicit_modules: false,
+            direct_captures: false,
             bound_args: false,
             link: false,
             had_let: false,
@@ -159,18 +167,28 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Inside brackets of their own, a `{` after a path is a struct literal
-    /// and `as` is a cast again. What was in force before, for
-    /// `leave_brackets`.
-    pub(crate) fn enter_brackets(&mut self) -> (bool, bool) {
-        let before = (self.no_struct, self.no_cast);
+    /// Inside brackets of their own, a `{` after a path is a struct literal,
+    /// `as` is a cast and `by` is a proof slot again. What was in force
+    /// before, for `leave_brackets`.
+    pub(crate) fn enter_brackets(&mut self) -> (bool, bool, bool) {
+        let before = (self.no_struct, self.no_cast, self.outer_by);
         self.no_struct = false;
         self.no_cast = false;
+        self.outer_by = false;
         before
     }
 
-    pub(crate) fn leave_brackets(&mut self, before: (bool, bool)) {
-        (self.no_struct, self.no_cast) = before;
+    pub(crate) fn leave_brackets(&mut self, before: (bool, bool, bool)) {
+        (self.no_struct, self.no_cast, self.outer_by) = before;
+    }
+
+    /// Reads with `by` belonging to the construct around what `read` reads
+    /// (`outer_by`).
+    pub(crate) fn with_outer_by<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.outer_by, true);
+        let out = read(self);
+        self.outer_by = before;
+        out
     }
 
     // Reading.
@@ -325,6 +343,15 @@ impl<'a> P<'a> {
             self.diags.push(d);
         }
         self.last_error = self.pos;
+    }
+
+    /// [`Self::report`] about the token at `at`, which has been passed: an
+    /// error reported since, further on, does not hide this one.
+    pub(crate) fn report_at(&mut self, at: usize, d: impl FnOnce(&Self) -> Diagnostic) {
+        let here = std::mem::replace(&mut self.pos, at);
+        self.report(d);
+        self.pos = here;
+        self.last_error = here;
     }
 
     /// Pass over tokens, silently, until `stop` holds outside any bracket

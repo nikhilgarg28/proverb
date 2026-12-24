@@ -74,6 +74,9 @@ impl Template {
 }
 
 pub(super) struct Factory {
+    executable: std::path::PathBuf,
+    memory_bytes: u64,
+    timed: bool,
     process: Process,
     control: UnixStream,
 }
@@ -93,7 +96,18 @@ impl Factory {
             wire::read::<bool>(&mut control).await?,
             "worker initialization failed"
         );
-        Ok(Self { process, control })
+        Ok(Self {
+            executable: pool.executable.clone(),
+            memory_bytes: limits.memory_bytes,
+            timed: pool.client.timings.is_some(),
+            process,
+            control,
+        })
+    }
+    pub(super) fn matches(&self, pool: &Pool, limits: &Limits) -> bool {
+        self.executable == pool.executable
+            && self.memory_bytes == limits.memory_bytes
+            && self.timed == pool.client.timings.is_some()
     }
     pub(super) fn live(&self) -> bool {
         self.process.live()

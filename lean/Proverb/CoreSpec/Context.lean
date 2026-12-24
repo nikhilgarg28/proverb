@@ -493,6 +493,7 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  memberBounds : Target Tm LT → Prop := fun _ => True
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
@@ -518,6 +519,9 @@ structure Decls (Tm LT : Type) where
   /-- Declared `!Discard`: an open place of it keeps an enclosing obligation
   until `destruct` consumes it (`core.ctx.own`, `core.check.destruct`). -/
   linear : CTy Tm LT → Bool := fun _ => false
+  /-- Implements `Drop` by itself: its `drop` takes the whole value, so an
+  open place of it does not end (`values.open.owned`). -/
+  dropImpl : CTy Tm LT → Bool := fun _ => false
   /-- The variants of an enum type with their payloads; `true` and `false`
   for `bool`. -/
   variants : CTy Tm LT → Option (List (String × List (CTy Tm LT)))
@@ -526,6 +530,16 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
+  /-- The callee is `Scope::enter`: the member of the trait that is the
+  language item `scope`, or the function an implementation of it names for
+  `enter` (`core.check.enter`). -/
+  scopeEnter : Callee Tm LT → Bool := fun _ => false
+  /-- The callee is `Scope::exit`, likewise (`core.check.enter.pinned`). -/
+  scopeExit : Callee Tm LT → Bool := fun _ => false
+  /-- For a target of `Scope::enter` and the key it gave, the target of the
+  `exit` the same implementation names, at that key
+  (`core.check.enter.pinned`). -/
+  exitOf : Target Tm LT → Tm → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
@@ -731,6 +745,10 @@ structure Hold (Tm LT : Type) where
   /-- The place pinned by `enter`, until `exit` moves it: held by `&`
   meanwhile (`core.check.enter.pinned`). -/
   pinned : Option (RPlace Tm) := none
+  /-- The hold's own place while a scope is entered through it by `&mut`:
+  held by `&mut` until `exit`, so nothing reads or writes it past what the
+  scope lent (`core.check.enter.exclusive`). -/
+  own : Option (RPlace Tm) := none
   exitFn : Option (Target Tm LT) := none
   exited : Bool := false
 
@@ -797,13 +815,22 @@ def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
 def addLocal (S : State Tm LT) (x : String) (l : Local Tm LT) : State Tm LT :=
   { S with locals := S.locals ++ [(x, l)] }
 
+/-- The held place `x`, of type `T`, after a function that takes it by
+`&mut` may have written it: its content is the new variable `w`
+(`core.check.enter.exclusive`). -/
+def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) (x : String)
+    (T : CTy Tm LT) (w : String) : State Tm LT :=
+  (S.addLogic [(w, snap T)]).setContent x (.whole (var w))
+
 def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x) }
 
 /-- Every place a hold in force keeps held, with its mode; a pinned place
-is held by `&` (`core.check.enter.pinned`). -/
+is held by `&` (`core.check.enter.pinned`), and an exclusive scope's own
+place by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
-  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList
+  S.holds.flatMap fun h => h.held ++ (h.pinned.map fun p => (p, Mode.shr)).toList ++
+    (h.own.map fun p => (p, Mode.mut)).toList
 
 /-- The place may be changed through its root: an owned local, a parameter
 or hold name of mode `&mut`, or an exclusive component of a yielded tuple.
@@ -1068,6 +1095,7 @@ inductive IndicesOk (L : List (String × LT)) : Inst Tm LT → List Tm → List 
 
 def Instantiates (L : List (String × LT)) (typeParams : List (TyParam Tm LT)) (generic : List (String × LT))
     (f : Target Tm LT) (σ : Inst Tm LT) : Prop :=
+  D.memberBounds f ∧
   f.types.length = typeParams.length ∧
   IndicesOk K L { types := (typeParams.map TyParam.name).zip f.types, params := typeParams }
     f.indices generic σ ∧

@@ -1,0 +1,12 @@
+{
+  "question": "Is a `by` after a rewrite whose right side is a quantifier the rewrite's proof, not part of the quantifier's body?",
+  "spec": [
+    "logic.rewrite.by"
+  ],
+  "rfc": "0086",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn test(p: Prop, h: @(p <==> forall |i: Nat| i <= i + 1), k: @(forall |i: Nat| i <= i + 1)) -> @p {\n    rewrite p => forall |i: Nat| i <= i + 1 by h;\n    _\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  }
+}

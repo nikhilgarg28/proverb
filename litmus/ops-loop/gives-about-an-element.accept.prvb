@@ -1,0 +1,21 @@
+//~ question: Can a loop give a proof about `xs[at]` where its exits leave `at` at different values?
+//~ spec: ops.loop.gives, logic.kept
+
+fn find(xs: &[u32], n: usize) -> u32 needs(@(xs.len() > 1), @(n <= xs.len())) {
+    let mut at = 0usize;
+    let mut top = 0u32;
+    let mut i = 0usize;
+    let _ # (same) = loop gives(@(top === xs[at])) {
+        if i >= n { at = 1; top = xs[1]; break; }
+        if xs[i] == 42 { at = i; top = xs[i]; break; }
+        i += 1;
+    };
+    let now: @(top === xs[at]) = same;
+    top
+}
+
+fn main() -> u32 {
+    let xs = [7u32, 9, 42];
+    if find(&xs[..], 2) == 9 { find(&xs[..], 3) } else { 0 }
+}
+//~ run: main() => 42

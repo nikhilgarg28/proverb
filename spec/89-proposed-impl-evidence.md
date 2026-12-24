@@ -1,8 +1,8 @@
 # 89. Proposed: implementation evidence (RFC 0089)
 
 **Every rule in this chapter is from
-[RFC 0089](../design/rfcs/0089-impl-evidence.md), which is proposed.
-None is accepted or implemented.** On acceptance `core.check.evidence`
+[RFC 0089](../design/rfcs/0089-impl-evidence.md), which is accepted and
+being built.** With the build, `core.check.evidence`
 joins chapter 13 beside `core.check.trait`, whose selection paragraph,
 and those of `core.check.call`, `core.check.instance`, `core.check.impl`,
 `core.ty.assoc` and `core.any.construct`, are revised as below;

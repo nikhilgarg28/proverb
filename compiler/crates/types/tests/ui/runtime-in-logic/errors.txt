@@ -1,0 +1,13 @@
+error[P0230]: logical code cannot call a runtime function
+ --> app/main.prvb:3:25
+  |
+3 | logic fn bad() -> Nat { double(3) }
+  |                         ^^^^^^^^^ this call requires runtime code
+help: Call a logic fn here, or compute the value in runtime code and pass it in.
+
+error[P0249]: `read` has no logical body to open
+  --> app/main.prvb:15:38
+   |
+15 | logic fn bad_open() -> Nat { unfold!(<Item as Read>::read()) }
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^ only a logic function's body can be opened; a run-time function's cannot
+

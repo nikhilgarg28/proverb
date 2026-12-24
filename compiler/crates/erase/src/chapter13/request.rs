@@ -88,7 +88,11 @@ impl<'p> Erasure<'p> {
         checked: &Checked13<'p>,
         target: proverb_target::Target,
         policy: Specialization,
-        prior: Option<(body::Constraints, &c::check::Changes)>,
+        prior: Option<(
+            body::Constraints,
+            super::functions::Rows,
+            &c::check::Changes,
+        )>,
     ) -> Result<(Self, HashSet<String>)> {
         if checked
             .program
@@ -99,7 +103,14 @@ impl<'p> Erasure<'p> {
                 "a program checked for a different pointer width",
             ));
         }
-        let mut cx = Cx::new(checked.st, checked.program, target)?;
+        let (prior, rows) = match prior {
+            Some((graph, rows, edits)) => (
+                Some((graph, edits)),
+                edits.declarations_reused.then_some(rows),
+            ),
+            None => (None, None),
+        };
+        let mut cx = Cx::new(checked.st, checked.program, target, rows)?;
         let mut changed = HashSet::new();
         if policy != Specialization::AlwaysSpecialize {
             cx.constraints = if let Some((mut graph, edits)) = prior {
@@ -116,8 +127,44 @@ impl<'p> Erasure<'p> {
         let sig = self.cx.signature(name)?;
         Some(Request {
             plan: self,
-            instance: Instance::root(name, sig)?,
+            instance: Instance::root(name, &sig)?,
         })
+    }
+
+    /// Link named concrete roots in first-request order and discover their
+    /// transitive imports together. Repeated roots share a slot. A projection
+    /// cannot replace admission or validation of the complete target.
+    pub fn collect_roots<'a>(
+        &self,
+        names: &[&str],
+        schedule: impl Into<c::check::BodySchedule<'a>>,
+    ) -> Result<Program> {
+        let roots = names
+            .iter()
+            .map(|name| {
+                self.root(name)
+                    .map(|r| r.instance)
+                    .ok_or_else(|| crate::Error {
+                        kind: crate::ErrorKind::Rejected,
+                        function: Some((*name).into()),
+                        message: "expected a concrete runtime function as an erasure root".into(),
+                        path: vec![],
+                    })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.project(&roots, schedule.into())
+    }
+
+    fn project(&self, roots: &[Instance], schedule: c::check::BodySchedule<'_>) -> Result<Program> {
+        link::link_with(
+            &self.cx,
+            link::Roots::Selected(roots),
+            schedule,
+            |inst| link::lower_one(&self.cx, self.policy, &inst).map(body::Lowered::into_parts),
+            |slots| slots,
+            |_, _, _| {},
+        )
+        .map(|(program, _)| program)
     }
 
     /// The batch consumer. This is also the full erasure validation path.
@@ -141,15 +188,8 @@ impl<'e, 'p> Request<'e, 'p> {
     /// This is a projection of a checked revision, not the batch erasure
     /// validation gate. Consumers must still verify the resulting IR.
     pub fn collect<'a>(&self, schedule: impl Into<c::check::BodySchedule<'a>>) -> Result<Program> {
-        let plan = self.plan;
-        link::link_with(
-            &plan.cx,
-            link::Roots::One(&self.instance),
-            schedule.into(),
-            |inst| link::lower_one(&plan.cx, plan.policy, &inst).map(body::Lowered::into_parts),
-            |slots| slots,
-            |_, _| {},
-        )
+        self.plan
+            .project(std::slice::from_ref(&self.instance), schedule.into())
     }
 
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {

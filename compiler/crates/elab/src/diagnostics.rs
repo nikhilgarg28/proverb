@@ -2,7 +2,7 @@
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule};
-use proverb_syntax::{Code, Diagnostic, Node, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, Tree};
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -36,7 +36,12 @@ impl Failure {
             }
             _ => failure.message,
         };
-        let mut d = Diagnostic::new(Code(failure.code), message, at.span(), "here");
+        Self { message, ..failure }.render(at)
+    }
+
+    fn render(self, at: Node<'_>) -> Diagnostic {
+        let failure = self;
+        let mut d = Diagnostic::new(Code(failure.code), failure.message, at.span(), "here");
         for note in failure.notes {
             d = d.note(note);
         }
@@ -104,13 +109,44 @@ pub fn rejection<'a>(
         _ => &e.decl,
     };
     let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
+        for f in origins {
+            if let Some(contract) = &f.contract
+                && contract.name == *decl
+                && let Some((tree, text)) = file(f.file)
+            {
+                let give = match (&e.cause, e.path.as_slice()) {
+                    (Some(Cause::TraitGuarantee(i)), _) => Some(*i),
+                    (Some(Cause::BindingType), [n]) => {
+                        contract.statements.get(*n as usize).copied().flatten()
+                    }
+                    _ => None,
+                };
+                if let Some(node) = give.and_then(|i| contract.gives.get(i)) {
+                    failure.message = "the guarantee does not match the trait declaration".into();
+                    failure.help = "State the trait's guarantee or unfold the implementation's own logic member once.".into();
+                    return Ok((f.file, failure.at(tree.node(node.0), text)));
+                }
+                return Ok((f.file, failure.at(tree.node(f.decl.0), text)));
+            }
+        }
         return Err(failure);
     };
+    if let Some(Cause::NestedBinding(term)) = &e.cause
+        && let Some((error, node)) = f.failed_annotation(term)
+        && let Some((tree, text)) = file(error.file)
+    {
+        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+    }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
-        && let Some(node) = f.logical_bindings.get(*index)
+        && let Some(at) = f.logical_bindings.get(*index)
         && let Some((tree, text)) = file(f.file)
     {
-        return Ok((f.file, failure.at(tree.node(node.0), text)));
+        let node = tree.node(at.0);
+        let d = match f.stated_proof(*at) {
+            Some(error) => source_error(&error, node, text),
+            None => failure.at(node, text),
+        };
+        return Ok((f.file, d));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()
@@ -142,8 +178,45 @@ pub fn rejection<'a>(
     {
         failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
     }
+    let guarantee = match &e.cause {
+        Some(Cause::ReturnGuarantee) => true,
+        Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
+        _ => false,
+    };
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
-    Ok((f.file, failure.at(tree.node(node.0), text)))
+    let at = tree.node(node.0);
+    // The call producing the returned value may have no preconditions.
+    // The obligation here belongs to the enclosing function.
+    if guarantee {
+        failure.message = GUARANTEE.into();
+        failure.help = GUARANTEE_HELP.into();
+        if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
+            failure
+                .notes
+                .insert(0, format!("the function promises `{}`", gives.text(text)));
+        }
+        // An empty block only returns. Otherwise the body as a whole
+        // establishes the final state, including writes before the exit.
+        let site = if at.kind() == Kind::Block && at.children().all(|n| n.is_token()) {
+            at.child(Kind::RBrace).unwrap_or(at)
+        } else {
+            at
+        };
+        return Ok((f.file, failure.render(site)));
+    }
+    // Other absurd statements can be generated, for example at the exit
+    // of a loop without breaks. Only blame a written empty proof match.
+    if e.rule == Rule::CheckAbsurd
+        && at.kind() == proverb_syntax::Kind::MatchExpr
+        && at.child(proverb_syntax::Kind::MatchArm).is_none()
+    {
+        failure = Failure::new(
+            proverb_types::codes::MISMATCH.0,
+            "a match with no arms on a proof requires a proof of `False`",
+            "Match the proof of `False` itself, or give an arm for each way the proposition is proved.",
+        );
+    }
+    Ok((f.file, failure.at(at, text)))
 }
 
 /// Source diagnostics for failed premises of the checked program. A
@@ -153,6 +226,10 @@ pub fn rejection<'a>(
 const JOIN_PROOF: &str = "the proof carried by this path no longer establishes the required fact";
 const JOIN_PROOF_HELP: &str =
     "After changing a value, update the proof about it on every path before continuing.";
+/// A return where the function's `gives` do not follow.
+const GUARANTEE: &str = "cannot prove the function's guarantee at this return";
+const GUARANTEE_HELP: &str =
+    "Prove the guarantee before returning or supply its proof at the return.";
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
@@ -211,6 +288,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
         ),
+        Some(Cause::HeldResult) => Failure::new(
+            307,
+            "a returned place overlaps one that is still borrowed",
+            "Return the place through the alias or the call that borrows it, or return a place apart from it.",
+        ),
         Some(Cause::ArithmeticProof {
             op,
             width,
@@ -237,6 +319,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "a bounds proof is missing in this function",
             "Establish the bounds before this point or supply their proof with `by`.",
         ),
+        Some(Cause::ReturnGuarantee) => Failure::new(312, GUARANTEE, GUARANTEE_HELP),
         Some(Cause::JoinProof) => Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP),
         Some(Cause::IndexProof) => Failure::new(
             312,
@@ -281,6 +364,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the permission does not have the required type",
             "Check that the permission and all its indices match the required permission.",
         ),
+        Some(Cause::NestedBinding(_)) => compiler_bug(e),
         // a written proof met along the rewrites in force that does not
         // prove what is due is the same mismatch as without them
         Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
@@ -298,7 +382,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the term does not have the expected logical type",
             "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
         ),
-        Some(Cause::TraitSignature) => Failure::new(
+        Some(Cause::TraitSignature | Cause::TraitGuarantee(_)) => Failure::new(
             200,
             "this method's `needs` and `gives` are not the contract its trait declares",
             "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
@@ -311,7 +395,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             ),
             Rule::CheckHold | Rule::CheckApart => Failure::new(
                 307,
-                e.detail.clone(),
+                format!("conflicting borrows: {}", e.detail),
                 "Use the alias, or end its block before accessing an overlapping place.",
             ),
             _ => compiler_bug(e),
@@ -345,7 +429,7 @@ pub fn growth(
     );
     let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
     if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
-        let node = origin.origins.node_at(&growth.path).unwrap_or(origin.decl);
+        let node = origin.origins.value_at(&growth.path).unwrap_or(origin.decl);
         let span = resolved.world.files[origin.file as usize]
             .parsed
             .tree

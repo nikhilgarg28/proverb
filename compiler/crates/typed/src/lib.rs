@@ -89,14 +89,48 @@ pub enum DeclKind {
     Struct(StructDecl),
     Enum(EnumDecl),
     Perm(PermDecl),
-    /// A declared proposition with no ways to prove it written,
-    /// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, in
-    /// order. It holds where a rule that gives it says so.
-    Prop {
-        params: Vec<LogicalParam>,
-    },
+    Prop(PropDecl),
     Trait(TraitDecl),
     Impl(ImplDecl),
+}
+
+/// A declared proposition (`logic.prop.decl`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PropDecl {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub type_params: Vec<TyParam>,
+    pub params: Vec<LogicalParam>,
+    /// One local per parameter, in order, then those of the arms.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
+    /// Its ways to be proved, in order. `None` for one declared with `;`
+    /// (`logic.prop.opaque`), `prop Dead(k: Lifetime);`: it holds where a
+    /// rule that gives it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arms: Option<Vec<PropArm>>,
+}
+
+/// `Via(middle: State) => { .. }`: a way to prove a proposition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropArm {
+    pub name: String,
+    pub witnesses: Vec<LocalId>,
+    /// What its block binds before the condition.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stmts: Vec<Stmt>,
+    /// The operands of the `&&` that is its condition, in order, or the
+    /// condition alone (`logic.prop.decl.parts`).
+    pub parts: Vec<PropPart>,
+}
+
+/// A part of an arm's condition; `(h: c)` names its proof for the parts
+/// after it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<LocalId>,
+    pub prop: Expr,
 }
 
 /// How a parameter or a borrow holds its place.
@@ -388,6 +422,9 @@ pub struct AssocDecl {
     pub indices: Vec<(String, TyId)>,
     /// Declared `Copy`.
     pub copy: bool,
+    /// Declared `Logical`: its values have no run-time representation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     /// Declared `?Discard`.
     pub maybe_linear: bool,
     /// Its trait bounds; `Self::Name` is the receiver of each.
@@ -395,7 +432,8 @@ pub struct AssocDecl {
 }
 
 /// An implementation's value of an associated type with indices,
-/// `type Bound<p: Prop> = @p;`: the indices are locals of the value.
+/// `type Bound<p: Prop> = @p;`: the indices are locals of the value, after
+/// the implementation's own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssocValue {
     pub name: String,
@@ -567,6 +605,23 @@ pub struct Callee {
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.
     pub impls: Vec<ImplRef>,
+    /// Where a proof argument found a logical parameter as another term
+    /// than the one that stands (`logic.call.infer.agree`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agree: Vec<Agreement>,
+}
+
+/// A proof argument's own finding of a logical parameter: the argument is
+/// moved to its parameter along `term === ` the standing value, a proof
+/// the search finds (`logic.call.infer.agree`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agreement {
+    /// The argument, by its parameter's position among the callee's
+    /// parameters (`self` not counted).
+    pub param: u32,
+    /// The parameter, by its position in `Callee::logical`.
+    pub logical: u32,
+    pub term: Expr,
 }
 
 /// The `Iterator` members a `for` loop proves its facts with, at the loop's
@@ -691,6 +746,14 @@ pub enum ExprKind {
     Use {
         mode: UseMode,
         place: Box<Expr>,
+    },
+    /// The field at `path` read straight off `value`, which is not a place:
+    /// it is moved or copied out and the value ends at once
+    /// (`values.place.fresh`).
+    FreshField {
+        mode: UseMode,
+        value: Box<Expr>,
+        path: Vec<String>,
     },
     /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
@@ -892,21 +955,27 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// Compiler-selected shared lending. The key and its capability
-    /// are distinct locals even when the key has no source name.
-    Lend {
-        place: Box<Expr>,
-        key: LocalId,
-        pin: LocalId,
-        reference: LocalId,
+    /// `try { body }` (`ops.try.block`): the body runs once; its tail is
+    /// already the carrier's `Try::from_output` of the written tail, and
+    /// each `?` that fails inside leaves to it as a `break` with `label`,
+    /// which no source label can be. An unlabeled `break` or `continue`
+    /// in the body is of the loop around the block, not of it.
+    TryBlock {
+        label: String,
         body: Block,
     },
-    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    /// The proof `let x # known = e?;` binds (`ops.try.fact`): the local's,
+    /// which the `gives` of `Try::branch` proves of the branch it returned,
+    /// read where that branch is known to be `Continue(x)`.
+    Continued(LocalId),
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several,
+    /// each a place entered as a scope (`std::lifetime::Scope`, the
+    /// language item `scope`); a tuple of them is entered part by part,
+    /// left to right, and exited right to left (`gen.scope.tuple`). `P`
+    /// binds what is inside: the one head's, or the tuple of each head's.
     Using {
-        key: Option<Pat>,
-        heads: Vec<Expr>,
+        heads: Vec<UsingHead>,
         pat: Option<Pat>,
-        scope: ImplRef,
         body: Block,
     },
     Break {
@@ -928,11 +997,6 @@ pub enum ExprKind {
     Giving {
         value: Box<Expr>,
         entries: Vec<Entry>,
-    },
-    /// `e?` with the `Try` protocol's members.
-    Try {
-        value: Box<Expr>,
-        protocol: Callee,
     },
     Abort,
 
@@ -982,7 +1046,19 @@ pub enum ExprKind {
     /// each a term of its parameter's type; the role is `Prop`.
     PropApp {
         prop: PathId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<TyId>,
         args: Vec<Expr>,
+    },
+    /// `P::Arm(w, ..) @ h` or `P::Arm(w, ..) @ (h1, .., hn)`
+    /// (`logic.prop.build`): a proof of `P` from the witnesses of an arm
+    /// and the proof of its condition, or one proof per part. Which
+    /// proposition it proves is the one due where it stands.
+    PropBuild {
+        prop: PathId,
+        arm: String,
+        witnesses: Vec<Expr>,
+        proofs: Vec<Expr>,
     },
     Assume(Box<Expr>),
     /// `decide!(p)` (`logic.decide`): the `bool` that decides the
@@ -998,6 +1074,10 @@ pub enum ExprKind {
     /// `_` where a proof is expected: the proof is found later (the
     /// kernel fills it). Its type is the proof type expected.
     Hole,
+    /// In the type of a call or of a permission it gives: the call's own
+    /// logical result at this position (`fn.result.logical`), which has a
+    /// name only where a binding takes the result.
+    CallResult(u32),
     /// The chapter 20 forms (`assert!`, `debug!`, `held!`, format
     /// strings), lowered by elaboration.
     Builtin {
@@ -1038,6 +1118,11 @@ pub enum Entry {
         /// A written `#` argument reserves its local before implicit lookup.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         explicit: Option<LocalId>,
+        /// For a leaf of an anonymous shared tuple, enclosing tuple types
+        /// and component positions, outermost first. A supplied place must
+        /// have the outer type and is projected along this path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        projection: Option<Box<[(TyId, u32)]>>,
     },
 }
 
@@ -1106,6 +1191,15 @@ pub enum PatKind {
         variant: String,
         fields: Vec<Pat>,
     },
+    /// `P::Arm(w, ..) @ h` or `P::Arm(w, ..) @ (h1, .., hn)` on a proof of
+    /// `P` (`logic.prop.match`): one name for the condition, or one per
+    /// part, each `None` where `_` is written.
+    Proof {
+        prop: PathId,
+        arm: String,
+        witnesses: Vec<Pat>,
+        names: Vec<Option<LocalId>>,
+    },
     Slice {
         prefix: Vec<Pat>,
         rest: Option<Box<Pat>>,
@@ -1129,7 +1223,7 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
-    /// `rewrite from => to using proof;` (`logic.rewrite`): `from` and `to`
+    /// `rewrite from => to by proof;` (`logic.rewrite`): `from` and `to`
     /// are terms of one type, or two propositions; `proof` proves
     /// `from === to`, or `from <==> to` for propositions, and `None` is a
     /// hole. It holds from here to the end of the enclosing block.
@@ -1138,6 +1232,38 @@ pub enum Stmt {
         to: Box<Expr>,
         proof: Option<Box<Expr>>,
     },
+}
+
+/// One place a `using` block enters (`ExprKind::Using`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingHead {
+    /// The place: a written `&p` or `&mut p` stands for `p`.
+    pub place: Expr,
+    /// What makes the place's type a scope: `Scope`, or `ScopeMut` where
+    /// it is entered by `&mut`.
+    pub scope: ImplRef,
+    /// The scope is entered by `&mut`, as `std::lifetime::ScopeMut`, not
+    /// by `&`, as `Scope` (`ops.using.exclusive`).
+    #[serde(default)]
+    pub exclusive: bool,
+    /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
+    /// at its key (`ops.using.head`).
+    pub inside: TyId,
+    /// What is held while inside: `<S as Scope>::Held<k>` at its key
+    /// (`ops.using.deed`).
+    pub held: TyId,
+    /// The local that is the scope's key: named by `using<k>`, or by a
+    /// type that mentions it (`ops.using.key`).
+    pub key: LocalId,
+    /// The local that is what is held while inside, which calls in the body
+    /// that need it are passed (`ops.using.deed`).
+    pub pin: LocalId,
+    /// A tuple of scopes is entered as its components, left to right
+    /// (`gen.scope.tuple`): each one's head, with its own key and held
+    /// value, `key` being the tuple of their keys. Empty for any other
+    /// scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<UsingHead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

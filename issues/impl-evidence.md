@@ -1,8 +1,9 @@
 # How does Core know which implementation meets a trait requirement?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0089
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-24, accepting RFC 0089 (PR #318)
+- **Blocks:** merging the build of RFC 0089 (PR #345)
 - **Rules:** `core.check.evidence`, `core.check.trait`, `core.check.call`, `core.check.instance`, `core.check.impl`, `core.ty.assoc`, `core.any.construct`, `core.check.impl.founded`, `elab.evidence`
 
 RFC 0089 moves implementation selection out of Core: elaboration writes
@@ -99,3 +100,9 @@ Build choices, also for review:
   parameters. Elaboration's law search (`logic.hole.laws`) keeps its own
   search for a logical type's dictionary; it now finds evidence, and the
   checker never calls it.
+
+### 2026-12-24, accepted
+
+The owner accepted RFC 0089 (00:21Z), asked with a yes or no on PR #318.
+G2 to G7 stand as recommended and as built. The build choices above were
+listed for review when the owner accepted.

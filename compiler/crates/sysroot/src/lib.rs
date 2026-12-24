@@ -229,7 +229,7 @@ fn load_or_make(
     {
         return Ok(library);
     }
-    let library = make(target)?;
+    let library = make(target, 0)?;
     if let Err(e) = store(&path, &library) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
@@ -241,18 +241,25 @@ fn load_or_make(
 }
 
 /// Elaborate and check the standard library this compiler carries.
-pub fn make(target: Target) -> Result<Library, String> {
-    let (st, program, env) = made(target)?;
+/// `threads` is a worker count (0 uses every core).
+pub fn make(target: Target, threads: usize) -> Result<Library, String> {
+    let (st, program, env) = made(target, threads)?;
     Ok(Library::kept(target, &st, program, env))
 }
 
 /// Use exactly the same target for source selection and proof checking.
-fn made(target: Target) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
+/// `threads` is a worker count (0 uses every core). It never changes what
+/// is made.
+fn made(
+    target: Target,
+    threads: usize,
+) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
     let (resolved, checked) = checked_source(target)?;
     let mut st = c::new_store();
-    let (program, env) = proverb_elab::from_source::std_library(&mut st, &resolved, &checked)?;
+    let (program, env, logic) =
+        proverb_elab::from_source::std_library(&mut st, &resolved, &checked, threads)?;
     // Only erasure reads a library body again.
-    let program = program.stored_library(&mut st)?;
+    let program = program.stored_library(&mut st, logic)?;
     Ok((st, program, env))
 }
 
@@ -309,7 +316,7 @@ impl Library {
 pub fn rebuild(target: Target) -> Result<(PathBuf, u64), String> {
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let library = make(target)?;
+    let library = make(target, 0)?;
     let path = file(&dir, target);
     let size = store(&path, &library).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path, size))
@@ -434,11 +441,27 @@ mod tests {
         let _ = decode(Bytes::from(bad), library.target);
     }
 
+    /// The stored bytes do not depend on how many workers made them.
+    #[test]
+    fn the_library_is_the_same_on_any_thread_count() {
+        let bytes = |threads| {
+            let target = Target::LITTLE_64;
+            let (st, program, env) = made(target, threads).expect("the standard library is made");
+            Library::kept(target, &st, program, env).write().unwrap()
+        };
+        let (one, many) = std::thread::scope(|s| {
+            let one = s.spawn(|| bytes(1));
+            (bytes(8), one.join().unwrap())
+        });
+        assert!(one == many, "the library differs on eight workers");
+    }
+
     /// A made library reads back from its stored bytes: otherwise every
     /// build would make it again.
     #[test]
     fn a_stored_library_reads_back() {
-        let (mut st, program, env) = made(Target::LITTLE_64).expect("the standard library is made");
+        let (mut st, program, env) =
+            made(Target::LITTLE_64, 0).expect("the standard library is made");
         // named as every build names it: in std's own module tree
         assert!(
             program

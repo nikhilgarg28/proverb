@@ -35,10 +35,14 @@ impl Resolver for Remote {
             wire::recv(&mut *socket)?;
         let mut allocation = crate::orc::Allocation::new(size, align)?;
         socket.read_exact(allocation.contents())?;
-        allocation.relocate(
-            &functions,
-            self.gates.get().context("image gates unavailable")?,
-        )?;
+        if align > crate::revision::MAX_SECTION_ALIGN {
+            allocation.relocate(
+                &functions,
+                self.gates.get().context("image gates unavailable")?,
+            )?;
+        } else {
+            allocation.functions = functions;
+        }
         Ok(Some(allocation))
     }
     fn observe_links(&self) -> bool {
@@ -167,6 +171,15 @@ fn limit(resource: Resource, requested: u64) -> Result<()> {
     Ok(())
 }
 
+/// Address space mapped before the worker does any work. The host's allocator
+/// can reserve a large arena before `main` and commit little of it, so the
+/// limit bounds what the image maps on top.
+fn mapped() -> Result<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm")?;
+    let pages = statm.split(' ').next().context("reading mapped size")?;
+    Ok(pages.parse::<u64>()? * rustix::param::page_size() as u64)
+}
+
 /// Internal entry point for the matching Jitter executable.
 ///
 /// # Safety
@@ -181,7 +194,7 @@ pub unsafe fn worker_main() -> Result<()> {
     drop(null);
     let init: Init = wire::recv(&mut socket)?;
     limit(Resource::Core, 0)?;
-    limit(Resource::As, init.memory_bytes)?;
+    limit(Resource::As, init.memory_bytes.saturating_add(mapped()?))?;
     let remote = Arc::new(Remote {
         socket: Mutex::new(socket),
         gates: Default::default(),

@@ -154,9 +154,6 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig
     let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
       | .obj kvs, [] => .obj (kvs.erase "closed")
       | j, _ => j
-    let j := match j, s.scopeEnter with
-      | .obj kvs, none => Lean.Json.obj (kvs.insert "scopeEnter" (.bool false))
-      | j, _ => j
     match j, s.module with
     | .obj kvs, none => Lean.Json.obj (kvs.erase "module")
     | j, _ => j
@@ -166,9 +163,6 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
     | .obj kvs =>
       let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       let kvs := if kvs.contains "module" then kvs else kvs.insert "module" .null
-      let kvs := match kvs.get? "scopeEnter" with
-        | some (.bool false) => kvs.insert "scopeEnter" .null
-        | _ => kvs
       instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
@@ -201,9 +195,10 @@ partial def KTm.toJson : KTm → Json
     tagged "variant" [("s", s.toJson), ("v", v), ("values", Json.arr (vs.toList.map KTm.toJson).toArray)]
   | .isBool t b => tagged "isBool" [("t", t.toJson), ("value", b)]
   | .shapeTy s => tagged "shapeTy" [("s", s.toJson)]
-  | .cases s t R arms =>
-    tagged "cases" [("s", s.toJson), ("t", t.toJson), ("r", R.toJson),
-      ("arms", Json.arr (arms.toList.map KTm.toJson).toArray)]
+  | .cases s t R u arms =>
+    tagged "cases" ([("s", s.toJson), ("t", t.toJson), ("r", R.toJson)] ++
+      (if u == 1 then [] else [("u", Json.num u)]) ++
+      [("arms", Json.arr (arms.toList.map KTm.toJson).toArray)])
   | .model t R => tagged "model" [("t", t.toJson), ("r", R.toJson)]
   | .unrepresented what => tagged "unrepresented" [("what", what)]
   | .hole id => tagged "hole" [("id", id)]
@@ -248,7 +243,8 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   | "shapeTy" => return .shapeTy (← Shape.fromJson (← v.getObjVal? "s"))
   | "cases" =>
     let arms ← (← v.getObjValAs? (Array Json) "arms").toList.mapM KTm.fromJson
-    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") (.ofList arms)
+    let u := (v.getObjValAs? Nat "u").toOption.getD 1
+    return .cases (← Shape.fromJson (← v.getObjVal? "s")) (← tm "t") (← tm "r") u (.ofList arms)
   | "model" => return .model (← tm "t") (← tm "r")
   | "unrepresented" => return .unrepresented (← v.getObjValAs? String "what")
   | "hole" => return .hole (← v.getObjValAs? Nat "id")
@@ -362,17 +358,21 @@ structure Exported where
   statics : List StaticDecl := []
   bound : List (String × BoundDecl) := []
   reserved : List String := []
+  scopeTrait : Option String := none
+  scopeTraitMut : Option String := none
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { pointerWidth? := P.pointerWidth?, inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     fns := P.fns
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
+    scopeTrait := P.scopeTrait, scopeTraitMut := P.scopeTraitMut }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, pointerWidth? := E.pointerWidth?, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     fns := E.fns
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
+    scopeTrait := E.scopeTrait, scopeTraitMut := E.scopeTraitMut }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the share rules, the `Charter`
@@ -396,7 +396,9 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics
     bound := E.bound
-    reserved := ← rest "reserved" E.reserved prelude.reserved }
+    reserved := ← rest "reserved" E.reserved prelude.reserved
+    scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait
+    scopeTraitMut := if E.scopeTraitMut == prelude.scopeTraitMut then none else E.scopeTraitMut }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -411,7 +413,10 @@ def Exported.after (E prelude : Exported) : Exported :=
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics
     bound := E.bound
-    reserved := prelude.reserved ++ E.reserved }
+    reserved := prelude.reserved ++ E.reserved
+    -- each scope item is declared once, in the prelude or the program
+    scopeTrait := E.scopeTrait <|> prelude.scopeTrait
+    scopeTraitMut := E.scopeTraitMut <|> prelude.scopeTraitMut }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

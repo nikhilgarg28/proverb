@@ -180,16 +180,7 @@ impl Emit<'_> {
                 let Type::FnPtr(params, _) = &self.p.types[self.operand_ty(o).0] else {
                     unreachable!()
                 };
-                let args = args
-                    .iter()
-                    .zip(params)
-                    .filter(|(_, (_, t))| !self.p.zero_sized(*t))
-                    .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let args = self.arguments(args, params.iter().map(|(_, t)| *t));
                 format!("({})({args})", self.operand(o))
             }
             Value::Prim(op, mode, a, b) => {
@@ -238,20 +229,8 @@ impl Emit<'_> {
                 )
             }
             Value::Call(id, args) => {
-                let args = args
-                    .iter()
-                    .zip(&self.p.functions[*id].params)
-                    .filter(|(_, a)| {
-                        !self
-                            .p
-                            .zero_sized(self.p.functions[*id].locals[a.local.0].ty)
-                    })
-                    .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let f = &self.p.functions[*id];
+                let args = self.arguments(args, f.params.iter().map(|q| f.locals[q.local.0].ty));
                 format!("{}({args})", c_function(*id))
             }
             Value::Struct(id, fields) => {
@@ -279,7 +258,13 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                if fs.is_empty() {
+                    // The C declaration omits variants with no stored fields.
+                    // Initialize storage without naming an absent member.
+                    format!("(pv_e{id}){{0}}")
+                } else {
+                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                }
             }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]
@@ -327,6 +312,42 @@ impl Emit<'_> {
             ),
         }
     }
+    /// The arguments of a call whose parameters have the types `params`. A
+    /// zero-sized one is not passed.
+    fn arguments(&self, args: &[Arg], params: impl Iterator<Item = TypeId>) -> String {
+        args.iter()
+            .zip(params)
+            .enumerate()
+            .filter(|(_, (_, t))| !self.p.zero_sized(*t))
+            .map(|(i, (a, _))| match a {
+                a if self.copied(a).is_some() => format!("pv_arg{i}"),
+                Arg::Value(o) => self.operand(o),
+                Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+    /// The type and place of an argument the call takes from a local copy:
+    /// a structure read through a pointer.
+    ///
+    /// GCC 12 and 13 compile `*out = f(*in)` wrongly. Where `f` returns a
+    /// pointer it found in its argument, their interprocedural analysis
+    /// decides that nothing behind `in` reaches `out`, and a later write
+    /// through that pointer is taken to change nothing. They read a copy
+    /// `t = *in; *out = f(t)` correctly, and it costs no instructions.
+    fn copied<'a>(&self, a: &'a Arg) -> Option<(TypeId, &'a Place)> {
+        let Arg::Value(Operand::Read(p)) = a else {
+            return None;
+        };
+        let ty = self.p.place_ty(self.f, p);
+        let structure = matches!(
+            self.p.types[ty.0],
+            Type::Struct(_) | Type::Enum(_) | Type::Array(..) | Type::Slice(_)
+        );
+        let pointer = p.path.contains(&Proj::Deref)
+            || matches!(p.root, Root::Local(id) if self.borrowed[id.0]);
+        (structure && pointer && !self.p.zero_sized(ty)).then_some((ty, p))
+    }
     fn operand_ty(&self, o: &Operand) -> TypeId {
         match *o {
             Operand::Read(ref p) => self.p.place_ty(self.f, p),
@@ -357,6 +378,21 @@ impl Emit<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
+                let copies: Vec<_> = match v {
+                    Value::Call(_, args) | Value::CallPtr(_, args) => args
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, a)| self.copied(a).map(|(t, p)| (i, t, p)))
+                        .collect(),
+                    _ => vec![],
+                };
+                if !copies.is_empty() {
+                    self.line("{");
+                    self.depth += 1;
+                    for &(i, t, p) in &copies {
+                        self.line(format!("{} pv_arg{i} = {};", c_type(t), self.place(p)));
+                    }
+                }
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
@@ -381,6 +417,10 @@ impl Emit<'_> {
                         self.value(v)
                     };
                     self.line(format!("{} = {value};", self.place(p)));
+                }
+                if !copies.is_empty() {
+                    self.depth -= 1;
+                    self.line("}");
                 }
             }
             Stmt::If(o, a, b) => {

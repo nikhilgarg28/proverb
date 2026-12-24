@@ -10,7 +10,7 @@ program and configuration.
 
 | field | meaning |
 |---|---|
-| `stage` | `core-check`, `parse`, `resolve`, `types` or `elab`; entries from before there were stages have none and are `core-check` |
+| `stage` | `core-check`, `parse`, `resolve`, `types`, `elab` or `fill`. Entries from before there were stages have none and are `core-check` |
 | `stage` (`erase`, `backend-c`) | erasure of checked/prepared functions, or C generation from prepared IR; `check_ms` is the named stage's time. JSON serialization and the external C compiler are excluded |
 | `stage` (`backend-prepare`) | runtime IR verification, foreign publication validation and trusted binding checks; measured independently of C text generation |
 | `prepare_ms`, `output_bytes` | for the runtime stages: core checking plus immutable declaration preparation, reported separately; generated C bytes, or zero for the unencoded erased IR |
@@ -41,10 +41,22 @@ is why the gate below uses counts.
 
 ## The gate
 
-`cargo xtask bench-gate --base <ref>` checks out the base beside the working
-tree, builds both, and counts the instructions the core checker executes on
-`small` and `long`, the parser on `source`, and name resolution, type
-checking and elaboration on a `package` of 20 copies, in each. It fails if any costs over 5% more here
+`cargo xtask bench-gate --base <ref>` checks out the last commit of `<ref>`
+that the branch contains beside the working tree, builds both, and counts
+the instructions the core checker executes on `small` and `long`, the
+parser on `source`, and name resolution, type checking on a package of 20
+copies. Elaboration uses 1,000 valid functions.
+The gate counts filling on one rotation of the seven function templates.
+The timing log uses all 1,000. The `fill` stage starts with the unfilled
+program, checks it with proof search and writes validated solutions.
+It excludes source elaboration. The `core-check` inputs already contain
+explicit proofs. Bases predating `fill` have no comparison for that row.
+The `std/line` row makes the standard library from its source, as the first
+run of a new compiler does, and divides the count by std's lines of code
+(without blank lines and comments). Adding to std does not move it, but a
+slower compiler or proofs that cost far more than the rest of std do.
+Counting it takes minutes, so it runs beside the other rows.
+The gate fails if any comparable stage costs over 5% more here
 (`--limit` changes the figure). Both sides are built and counted on the
 machine that runs the gate, so the comparison does not depend on which
 machine or compiler that is. If the base cannot be measured on these
@@ -706,3 +718,186 @@ gave 141.97 → 132.50 ms. There is no change to Core in this comparison.
 
 The exploratory runs use separate builds and smaller samples. Only the
 production comparison above uses the linked release series.
+
+## Development session comparison
+
+Build the release driver with the Jitter feature on Linux x86-64 with
+LLVM 19. From the repository root, run both commands with that binary.
+
+```sh
+python3 perf/session.py /path/to/proverb > resident.jsonl
+python3 perf/session.py /path/to/proverb --fresh > fresh.jsonl
+```
+
+Add `--unchanged` to measure a repeated filtered request without rewriting
+the source file. The first request warms the session. In the remaining
+samples inspect `priority-dispatch.identity_index_built` to see whether
+Core or erasure needed to index declaration names again. Combine with
+`--fresh` to measure the same input across process restarts.
+
+To compare two compilers, keep both sessions open and give them the
+same sequence of edits. Each has a separate package and KV directory.
+Use separate prepared sysroots if the compilers package different
+standard libraries.
+
+```sh
+PROVERB_SYSROOT=/path/to/new-std python3 perf/session.py /path/to/new/proverb \
+  --baseline /path/to/old/proverb --baseline-sysroot /path/to/old-std \
+  --jobs 1 --samples 50 > paired.jsonl
+```
+
+The harness waits for each request to finish before timing the other
+compiler and alternates which goes first. Group the JSON rows by
+`mode` and `sample`, using `version` to identify the candidate and
+baseline. The paired difference is the median of candidate minus
+baseline for each warm pair. Negative values mean a faster candidate.
+Both processes occupy memory during a resident comparison.
+
+The generated package has 10,000 functions including a leaf, caller and
+one test. Each save changes a fixed-width literal in the leaf. The test
+returns that exact value through its error report. The harness checks it
+on every request to detect stale code, and fails if Jitter falls back to
+AOT. AOT runs first. Each mode has a separate temporary package and KV
+directory. Both use the default development profile, two jobs and a name
+filter. Use `--functions`, `--jobs` and `--samples` to change the workload.
+
+To test replay across several kinds of edits, run the same sequence
+with and without differential checking. The second run deliberately
+performs extra work. Compare the reports and reuse counts across runs.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 > mixed.jsonl
+python3 perf/session.py /path/to/proverb --edit-mixed --functions 18 --samples 70 --verify-incremental > checked.jsonl
+```
+
+Each leaf has a distinct pair of fixed-width values. A save toggles
+the selected leaf, except every third save toggles its uncalled neighbor.
+Every fourth save redirects the caller before the toggle. Every seventh
+moves all source positions by one byte and every thirteenth reverses the
+declaration order. These changes can coincide. The harness derives the
+expected result by leaf identity independently of declaration order.
+At least four functions are needed. The verification flag also works
+with the other workloads. In a resident mixed run with verification,
+the harness also requires exactly one rebuilt typed export per target
+on literal-only edits in the candidate. Other stages can reset at
+different times as the two runs fill their term stores.
+
+Sample zero warms the cache. The summary on stderr excludes that sample.
+Each JSON line includes milliseconds from the end of writing the source
+to receiving the test result and to revision completion, the reported
+compiler stages, and on Linux the driver's peak resident memory so far
+(excluding children). These times include process creation for fresh
+runs. They do not measure the instant of guest entry. The resident run
+keeps one compiler and sends a new request for each edit. Both modes
+leave the driver's compiler installation and sysroot cache in place.
+
+To separate qualification from demand, run a set of selected calls
+behind a branch the edited leaf never takes.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 132 --untaken 128 --samples 3
+```
+
+The function count includes the leaf, caller, test and skipped helper.
+Compare `jitter-qualification` with `jitter-plan` and `jitter-object`.
+The first counts all selected bodies. The latter two count only functions
+requested for execution. After the cold sample, only the changed leaf
+should need a fresh qualification and native plan in this workload.
+
+To stress implicit operand types during cold selection, give each
+skipped function a callback address and an i16 literal. Reserve two
+more functions for the callback and its helper. The harness checks that
+at least the skipped functions and their three helpers stay unresolved.
+
+```sh
+python3 perf/session.py /path/to/proverb --functions 1030 --untaken 1024 --callbacks --samples 10 --fresh
+```
+
+To measure a warm session where most exports miss, use
+`--edit-many --functions 1000`. This changes the literal in the leaf
+and 997 uncalled functions. The caller and test stay unchanged. Compare
+the `typed-export` counters and timing with a single leaf edit. This
+exercises the cost of checking for reuse before dispatching new work.
+
+For logical admission, keep the executable test fixed and edit one
+predicate per request.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-predicates --functions 201 --samples 16
+```
+
+This generates 200 predicates and one test returning 73. After warmup
+the bounds toggle between 10 and 11 at positions 0, 199, 199, 0 in
+each group of four edits. Group rows by `predicate_index` and mode.
+Sum `chapter13-check` and `generic-growth` separately across the two
+targets. Check `admitted-definition` for the length of the retained
+prefix and `finite-instantiation` for reuse of the unchanged graph.
+
+To measure reuse of the generic growth check, change a literal passed
+to a generic function while keeping its type and call target fixed.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-generic-body --functions 128 --samples 15
+```
+
+Sum `generic-growth` across both targets. Each warm request should have
+two `finite-instantiation` hits, and the test must return the new literal.
+
+To exercise a long session with deferred calls, run beyond the store's
+64-layer fallback threshold.
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-caller --functions 3 --samples 75
+```
+
+Here the edited function passes the changing literal through an identity
+function. The test must return the new value. Watch for a warm revision
+where `elaborated-decl` loses all hits even though the callee and test
+remain unchanged.
+
+To change a runtime signature and its only caller, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-signature --functions 18 --samples 5 --verify-incremental
+```
+
+The leaf parameter alternates between u32 and bool. The report must
+return the current revision's value. Compare both `verified-ir-body`
+rows. Production publishes the linked program directly. The test target
+also updates the caller and exports a bridge. Check that both
+`verified-type-table` rows hit when a patch preserves discovery. Compare `linked-instance` with `erased-instance` to count
+bodies relocated and lowered respectively. These counters exclude
+copying previously linked instructions and rebuilding the slot maps.
+
+To change an immutable scalar without editing its reader, run
+
+```sh
+python3 perf/session.py /path/to/proverb --edit-static --functions 12 --samples 10
+```
+
+Every report must return the new initializer. In a live process inspect
+`erased-instance` for reader reuse across data edits. Add `--fresh` to
+measure the first production and test builds in separate sessions. The
+second target can reuse frozen library roots even with client storage.
+Both images must still link the current initializer.
+
+To execute unchanged callers above a changing leaf, run
+
+```sh
+python3 perf/session.py /path/to/proverb --call-chain --functions 32 --samples 10
+```
+
+The function count includes the leaf and the test. The runtime also
+demands harness functions. For warm Jitter requests compare `resolved`
+and `digest_only` in `jitter-unit`. Only the edited leaf should need
+localization if the image keeps the verified caller recipes and objects.
+
+### Fixed leaf-edit gate
+
+Run `python3 perf/scale.py /path/to/proverb` with the matching sysroot.
+For each of 100, 1,000 and 10,000 functions this starts separate AOT and
+Jitter sessions with two workers. Each summary reports cold time, warm
+median and nearest-rank p95 over ten edits, and peak driver RSS in KiB.
+The script fails if any edit checks or lowers other than one client body
+in each of the production and test targets. The two counts measure work,
+while report time also includes the remaining full-program passes.

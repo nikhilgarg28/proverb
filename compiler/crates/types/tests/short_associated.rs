@@ -115,7 +115,7 @@ fn primitive_receivers_and_imported_trait_aliases_keep_their_identity() {
 #[test]
 fn same_module_cross_file_imports_keep_associated_identity() {
     let resolved = resolve(vec![proverb_resolve::standard(), PackageSource {
-        name: "example".into(), standard: false, shown_under: String::new(),
+        layout: Default::default(), name: "example".into(), standard: false, shown_under: String::new(),
         files: vec![
             ("a.prvb".into(), "pub trait Shape { type Inner; } pub struct S {} impl Shape for S { type Inner = u32; }".into()),
             ("b.prvb".into(), "use example::S as Alias; fn identity(x: Alias::Inner) -> u32 { x }".into()),
@@ -165,4 +165,19 @@ fn an_unrelated_overlap_does_not_hide_a_cycle_on_the_same_receiver() {
     assert_eq!(error.matches("error[").count(), 2, "{error}");
     assert!(error.contains("P0235"), "{error}");
     assert!(error.contains("P0236"), "{error}");
+}
+
+#[test]
+fn generic_supertrait_projections_in_member_signatures() {
+    let source = "trait Family { type Item; }
+        trait Read: Family { fn read(&self) -> Option<<Self as Family>::Item>; }
+        struct Boxed<T> { x: T }
+        impl<T> Family for Boxed<T> { type Item = T; }
+        impl<T> Read for Boxed<T> { fn read(&self) -> Option<T> { None } }";
+    for width in [PointerWidth::W32, PointerWidth::W64] {
+        let valid = errors(source, width);
+        assert!(valid.is_empty(), "{valid}");
+        let invalid = errors(&source.replace("Option<T>", "Option<bool>"), width);
+        assert!(invalid.contains("P0200"), "{invalid}");
+    }
 }

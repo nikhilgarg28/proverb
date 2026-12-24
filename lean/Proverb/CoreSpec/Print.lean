@@ -89,7 +89,7 @@ partial def raw : KTm → String
   | .variant s v vs => shape s ++ "::" ++ v ++ "(" ++ commas (vs.toList.map term) ++ ")"
   | .isBool t b => "@(" ++ term t ++ " === " ++ toString b ++ ")"
   | .shapeTy s => "Snap(" ++ shape s ++ ")"
-  | .cases _ t R arms => "cases " ++ atom t ++ " : " ++ atom R ++ " {" ++ commas (arms.toList.map term) ++ "}"
+  | .cases _ t R u arms => "cases " ++ atom t ++ " : " ++ atom R ++ (if u == 1 then "" else " in Sort " ++ toString u) ++ " {" ++ commas (arms.toList.map term) ++ "}"
   | .model t R => "model " ++ atom t ++ " : " ++ atom R
   | .unrepresented w => "unrepresented(" ++ w ++ ")"
   | .hole i => s!"?{i}"
@@ -188,6 +188,7 @@ def arg : Arg KTm KTy → String
   | .val o => operand o
   | .shr p => "&" ++ place p
   | .mut p => "&mut " ++ place p
+  | .group ps shape => "&" ++ (groupPlaces (fun xs => "(" ++ commas xs ++ ")") shape (ps.map place)).getD "?"
   | .shrs ps => "&" ++ places ps
   | .muts ps => "&mut " ++ places ps
 
@@ -356,8 +357,6 @@ def flags (s : CoreSpec.FnSig KTm KTy) : String :=
   String.join ([
     (s.erased, "#[erased]"),
     (s.intrinsic.isSome, "#[intrinsic(" ++ (s.intrinsic.map intrinsic).getD "" ++ ")]"),
-    (s.scopeEnter.isSome, "#[scope_enter(" ++ s.scopeEnter.getD "" ++ ")]"),
-    (s.scopeExit, "#[scope_exit]"),
     (s.cAbi, "#[c_abi]"),
     (s.dropDef, "#[drop_def]")].filterMap fun (b, a) => if b then some (a ++ "\n") else none)
 

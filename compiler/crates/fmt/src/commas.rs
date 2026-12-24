@@ -9,7 +9,7 @@ pub fn list_tail(n: Node<'_>) -> Option<(u32, Option<u32>)> {
         Args | ValueArgs | Params | NamedRet | Needs | Gives | NamedPerms | FieldList
         | TupleFieldList | VariantList | ImportList | ArrayExpr | StructExpr | StructPat
         | MatchExpr | GenericArgs | Generics | TupleExpr | TupleType | TuplePat
-        | TupleStructPat | SlicePat | PermBinds => {}
+        | TupleStructPat | SlicePat | WitnessPat | PermBinds => {}
         _ => return None,
     }
     let mut previous = None;

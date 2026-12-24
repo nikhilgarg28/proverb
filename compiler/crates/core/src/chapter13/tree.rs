@@ -418,11 +418,13 @@ impl Tm {
                 s: shape,
                 t,
                 r,
+                u,
                 arms,
             } => Tm::Cases {
                 s: shape.subst(s),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.subst(s)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
@@ -481,7 +483,8 @@ impl Tm {
             Tm::ShapeTy { s } => Tm::ShapeTy {
                 s: s.bind_names(names, d),
             },
-            Tm::Cases { s, t, r, arms } => Tm::Cases {
+            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
+                u: *u,
                 s: s.bind_names(names, d),
                 t: b(t, d),
                 r: b(r, d),
@@ -509,11 +512,46 @@ impl Tm {
                 s.any_var(p) || values.iter().any(|v| v.any_var(p))
             }
             Tm::ShapeTy { s } => s.any_var(p),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
             }
             Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
             _ => false,
+        }
+    }
+
+    /// Whether `found` holds of a constant the term names, at any depth,
+    /// the types its shapes are made of included. Stops at the first.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Tm::Const { name, .. } => found(name),
+            Tm::App { f, a } => f.any_const(found) || a.any_const(found),
+            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+                domain.any_const(found) || body.any_const(found)
+            }
+            Tm::LetE { ty, value, body } => {
+                ty.any_const(found) || value.any_const(found) || body.any_const(found)
+            }
+            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_const(found),
+            Tm::SetField { t, v, .. } => t.any_const(found) || v.any_const(found),
+            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
+                s.any_const(found) || values.iter().any(|v| v.any_const(found))
+            }
+            Tm::ShapeTy { s } => s.any_const(found),
+            Tm::Cases { s, t, r, arms, .. } => {
+                s.any_const(found)
+                    || t.any_const(found)
+                    || r.any_const(found)
+                    || arms.iter().any(|a| a.any_const(found))
+            }
+            Tm::Model { t, r } => t.any_const(found) || r.any_const(found),
+            Tm::Var { .. }
+            | Tm::Bound { .. }
+            | Tm::Sort { .. }
+            | Tm::Nat { .. }
+            | Tm::Unrepresented { .. }
+            | Tm::Hole { .. }
+            | Tm::Now { .. } => false,
         }
     }
 
@@ -561,10 +599,11 @@ impl Tm {
                 value: *value,
             },
             Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
-            Tm::Cases { s, t, r, arms } => Tm::Cases {
+            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
                 s: s.fill(fs),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.fill(fs)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
@@ -607,7 +646,7 @@ impl Tm {
                 values.iter().for_each(|v| v.holes_into(out));
             }
             Tm::ShapeTy { s } => s.holes_into(out),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.holes_into(out);
                 t.holes_into(out);
                 r.holes_into(out);
@@ -623,6 +662,19 @@ impl Tm {
 }
 
 impl Shape {
+    /// [`Tm::any_const`] of the types and propositions the shape is made
+    /// of. The names of its structs, enums, fields and variants are not
+    /// constants.
+    pub fn any_const<'t>(&'t self, found: &mut dyn FnMut(&'t str) -> bool) -> bool {
+        match self {
+            Shape::Scalar { r#type } | Shape::Proof { prop: r#type } => r#type.any_const(found),
+            Shape::Record { fields, .. }
+            | Shape::Enum {
+                variants: fields, ..
+            } => fields.iter().any(|(_, x)| x.any_const(found)),
+        }
+    }
+
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
@@ -745,7 +797,7 @@ pub fn shape_tree(st: &Store, s: super::terms::ShapeId) -> Shape {
 pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     let mut st = super::new_store();
     let t = intern(&mut st, t)?;
-    super::kernel::lower_under(&st, names, t)
+    super::kernel::lower_under(&mut st, names, t)
 }
 
 /// [`lower_under`] with no binder in scope.

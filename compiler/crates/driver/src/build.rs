@@ -6,6 +6,7 @@ use crate::{
     timings::Timings,
     toolchain::Toolchain,
 };
+use proverb_core::chapter13 as core13;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
@@ -160,6 +161,51 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// The reference checks the identical unfilled program in the same term
+/// store serially, with no retained judgments or stored search plans.
+pub(crate) fn proof_reference(
+    source: &Chapter13Source,
+    options: &Options,
+    timings: &mut Timings,
+    st: &mut proverb_store::terms::Store,
+    program: &core13::Program,
+) -> Option<core13::check::Chk<core13::Program>> {
+    (options.verify_incremental && !options.core).then(|| {
+        timings.measure("verify-admission", || {
+            let mut fresh = program.clone();
+            core13::check::check_and_fill(
+                st,
+                &mut fresh,
+                &proverb_elab::from_typed::FactSearch,
+                source.library_kernel.as_deref(),
+                1,
+            )
+            .map(|()| fresh)
+        })
+    })
+}
+
+pub(crate) fn compare_proofs(
+    actual: std::result::Result<&core13::Program, &core13::error::CoreError>,
+    reference: Option<core13::check::Chk<core13::Program>>,
+) -> Result<()> {
+    let Some(reference) = reference else {
+        return Ok(());
+    };
+    let same = match (actual, reference) {
+        (Ok(actual), Ok(expected)) => actual == &expected,
+        // CoreError equality covers model fields. The source hint also
+        // contributes to the observable diagnostic.
+        (Err(actual), Err(expected)) => actual == &expected && actual.cause == expected.cause,
+        _ => false,
+    };
+    if !same {
+        return Err(Failure::mismatch("proof result"));
+    }
+    Ok(())
+}
+
 /// Builds and test targets use the same admission, filling, diagnostic and warning path.
 pub(crate) fn check_chapter13<'p>(
     source: &Chapter13Source,
@@ -174,25 +220,28 @@ pub(crate) fn check_chapter13<'p>(
     // elaboration left, by elaboration's search, each proof checked where
     // it stands (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
-    let checked = timings
-        .measure("chapter13-check", || {
-            if options.core {
-                return Checked13::verifying_parallel(
-                    st,
-                    joined,
-                    source.library_kernel.as_deref(),
-                    options.threads,
-                );
-            }
-            Checked13::filling_parallel(
+    let reference = proof_reference(source, options, timings, st, joined);
+    let search = crate::cache::proof_search(loaded.cache.as_ref());
+    let checked = timings.measure("chapter13-check", || {
+        if options.core {
+            return Checked13::verifying_parallel(
                 st,
                 joined,
-                &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
                 options.threads,
-            )
-        })
-        .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+            );
+        }
+        Checked13::filling_parallel(
+            st,
+            joined,
+            &search,
+            source.library_kernel.as_deref(),
+            options.threads,
+        )
+    });
+    timings.proof_plans(&search);
+    compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
+    let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
     finish_chapter13_check(source, loaded, options, &checked)?;
     Ok(checked)
 }
@@ -562,11 +611,12 @@ fn emit(
                         source
                     } else {
                         let optimize = if options.release { "-O2" } else { "-O0" };
+                        let [standard, probes] = proverb_backend_c::COMPILER_FLAGS;
                         if pinned_exe {
                             let executable = scratch.path.join("program");
                             timings.measure("c-compile-and-link", || {
                                 gcc(
-                                    &["-std=c11", optimize, "-fPIC"],
+                                    &[standard, probes, optimize, "-fPIC"],
                                     &source,
                                     &executable,
                                     "C compilation and linking",
@@ -577,7 +627,7 @@ fn emit(
                             let object = scratch.path.join("program.o");
                             timings.measure("c-compile", || {
                                 gcc(
-                                    &["-std=c11", optimize, "-fPIC", "-c"],
+                                    &[standard, probes, optimize, "-fPIC", "-c"],
                                     &source,
                                     &object,
                                     "C compilation",
@@ -591,6 +641,7 @@ fn emit(
                     let native = proverb_backend_llvm::NativeOptions {
                         optimize: options.release,
                         retain_ir: options.emit == Emit::LlvmIr,
+                        cpu: options.target_cpu.unwrap_or_default(),
                     };
                     let started = std::time::Instant::now();
                     let result = match entry {

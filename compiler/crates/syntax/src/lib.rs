@@ -40,9 +40,11 @@ pub struct Parsed {
 }
 
 impl Parsed {
-    /// Clean parse trees are independent of the subsequent cfg selection.
+    /// Only raw, clean parses are independent of configuration. The
+    /// wire format cannot restore siblings removed during selection or
+    /// the original ordinals of declarations that remain.
     pub fn encode_clean(&self) -> Option<Vec<u8>> {
-        if !self.diags.is_empty() || self.tree.is_empty() {
+        if self.ordinals.is_some() || !self.diags.is_empty() || self.tree.is_empty() {
             return None;
         }
         let mut bytes = Vec::with_capacity(4 + 13 * self.tree.len() + 8 * self.comments.len());
@@ -124,18 +126,24 @@ impl Parsed {
 
 /// Parse one source file.
 pub fn parse(text: &str) -> Parsed {
-    parse_file(text, false)
+    parse_file(text, false, false)
 }
 
-/// Parse a manifest crate's source, including explicit module declarations.
+/// Parse the pre-RFC 0091 module grammar for existing language fixtures.
 pub fn parse_module(text: &str) -> Parsed {
-    parse_file(text, true)
+    parse_file(text, true, false)
 }
 
-fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
+/// Parse a manifest source with RFC 0091 direct capture headers.
+pub fn parse_direct_captures(text: &str) -> Parsed {
+    parse_file(text, true, true)
+}
+
+fn parse_file(text: &str, explicit_modules: bool, direct_captures: bool) -> Parsed {
     let lexed = lex::lex(text);
     let mut p = parser::P::new(text, &lexed.toks, lexed.diags);
     p.explicit_modules = explicit_modules;
+    p.direct_captures = direct_captures;
     p.file();
     let (tree, mut diags) = p.finish();
     diags.sort_by_key(|d| d.primary.span.start);

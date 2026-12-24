@@ -26,7 +26,7 @@
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const PLACEHOLDER: &str = "$common";
 
@@ -85,6 +85,24 @@ pub(super) fn mark(st: &mut Store, body: &mut c::Stmt, next_id: &mut u32) {
             });
         }
         _ => {}
+    });
+}
+
+/// Write what each jump of `body` passes for the kept bindings
+/// (`elab.join`), `args` by the hole that stands for it.
+pub(super) fn pass_kept(st: &Store, body: &mut c::Stmt, args: &mut BTreeMap<u32, Vec<c::LArg>>) {
+    if args.is_empty() {
+        return;
+    }
+    body.each_mut(&mut |s| {
+        if let c::Stmt::Jump { args: passed, .. } = s
+            && let Some(c::LArg::Term { t }) = passed.last()
+            && let View::Hole { id } = st.tm_view(*t)
+            && let Some(kept) = args.remove(&id)
+        {
+            passed.pop();
+            passed.extend(kept);
+        }
     });
 }
 
@@ -408,17 +426,15 @@ fn common_facts(
     let Some((first, others)) = join.edges.split_first() else {
         return vec![];
     };
-    let prop = c::LogicalTy::Ty {
-        r#type: mk::sort(st, 0),
-    };
-    let mut shared: Vec<(c::Tm, Vec<c::Tm>)> = vec![];
-    for (p, q, stated) in edge_facts(st, join, first) {
-        if !shared.iter().any(|e| e.0 == p) && k.has_type(st, first.logic, &stated, &prop) {
-            shared.push((p, vec![q]));
-        }
-    }
+    // Intersect before asking the kernel. In particular a branch's
+    // guard rarely survives the other edge. Keep all first-edge witnesses
+    // until we know which ones prove propositions in that context.
+    let mut candidates: Vec<_> = edge_facts(st, join, first)
+        .into_iter()
+        .map(|(p, q, stated)| (p, vec![q], stated))
+        .collect();
     for e in others {
-        if shared.is_empty() {
+        if candidates.is_empty() {
             break;
         }
         let here: HashMap<c::Tm, c::Tm> = edge_facts(st, join, e)
@@ -426,13 +442,22 @@ fn common_facts(
             .rev()
             .map(|(p, q, _)| (p, q))
             .collect();
-        shared.retain_mut(|(p, qs)| match here.get(p) {
+        candidates.retain_mut(|(p, qs, _)| match here.get(p) {
             Some(q) => {
                 qs.push(*q);
                 true
             }
             None => false,
         });
+    }
+    let prop = c::LogicalTy::Ty {
+        r#type: mk::sort(st, 0),
+    };
+    let mut shared: Vec<(c::Tm, Vec<c::Tm>)> = vec![];
+    for (p, proofs, stated) in candidates {
+        if !shared.iter().any(|e| e.0 == p) && k.has_type(st, first.logic, &stated, &prop) {
+            shared.push((p, proofs));
+        }
     }
     shared
 }

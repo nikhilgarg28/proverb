@@ -235,7 +235,19 @@ impl Member<'_, '_> {
             }
             _ => {}
         }
-        if let (Some(a), Some(b)) = (own.written_receiver, declared.written_receiver)
+        // A bare logical receiver means ModelOf<Self>. When only one
+        // side spells a type, compare in the same scopes as the parameters.
+        let mut actual = own.written_receiver;
+        let mut expected = declared.written_receiver;
+        if own.logic && actual.is_some() != expected.is_some() {
+            if actual.is_none() {
+                actual = crate::projection::model_projection(self.sigs, &mut self.store, receiver);
+            } else {
+                let this = self.store.mk(Kind::Param(0));
+                expected = crate::projection::model_projection(self.sigs, &mut self.store, this);
+            }
+        }
+        if let (Some(a), Some(b)) = (actual, expected)
             && !self.same(a, b, &args)
         {
             let message = format!(
@@ -397,8 +409,8 @@ impl Member<'_, '_> {
             }
         }
         if let (Some(p), Some(q)) = (
-            x.child(K::Ret).and_then(|r| r.child(K::ProofType)),
-            y.child(K::Ret).and_then(|r| r.child(K::ProofType)),
+            x.child(K::Ret).and_then(|r| r.proof_annotation()),
+            y.child(K::Ret).and_then(|r| r.proof_annotation()),
         ) && self.proposition_difference(p, q)
         {
             return Some((p.span(), "the logical method's signature"));
@@ -407,7 +419,7 @@ impl Member<'_, '_> {
             for (p, q) in
                 crate::items::contract_entries(x, k).zip(crate::items::contract_entries(y, k))
             {
-                if let (Some(m), Some(n)) = (p.child(K::ProofType), q.child(K::ProofType))
+                if let (Some(m), Some(n)) = (p.proof_annotation(), q.proof_annotation())
                     && self.proposition_difference(m, n)
                 {
                     return Some((m.span(), what));
@@ -459,7 +471,7 @@ impl Member<'_, '_> {
 fn unclear(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Unknown | Kind::Error | Kind::Var(_) => true,
-        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
+        Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             (0..store.len(l)).any(|i| unclear(store, store.at(l, i)))
         }
         Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => unclear(store, e),

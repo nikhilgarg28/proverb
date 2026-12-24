@@ -167,6 +167,24 @@ inductive Operand (Tm LT : Type) where
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm)
 end
 
+/-- Shape of a shared tuple of places, in postfix order. Zero takes the
+next place. A positive arity joins that many preceding children, in order.
+Every leaf must be consumed and there must be exactly one result. -/
+def groupPlaces {α : Type} (join : List α → α) (shape : List Nat) (leaves : List α) : Option α := do
+  let mut pending := leaves
+  let mut stack : List α := []
+  for n in shape do
+    if n == 0 then
+      let a :: rest := pending | return ← none
+      pending := rest
+      stack := a :: stack
+    else
+      if n > stack.length then return ← none
+      stack := join (stack.take n).reverse :: stack.drop n
+  let [a] := stack | none
+  guard (pending.isEmpty && shape.getLast? != some 0)
+  return a
+
 /-- `arg ::= o | &p | &mut p`. -/
 inductive Arg (Tm LT : Type) where
   | val (o : Operand Tm LT)
@@ -175,6 +193,7 @@ inductive Arg (Tm LT : Type) where
   /-- `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`,
   RFC 0024). -/
   | shrs (ps : List (Place Tm LT))
+  | group (ps : List (Place Tm LT)) (shape : List Nat)
   /-- `&mut (p, ..)` -/
   | muts (ps : List (Place Tm LT))
 
@@ -435,9 +454,10 @@ def Intrinsic.proved : Intrinsic → Bool
   | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
-(`core.syntax.functions`). A function that implements `Scope::enter` or
-`Scope::exit` says so (`core.check.enter`), and so does a function with the
-C ABI (`core.check.fn-address`, `core.check.foreign`). -/
+(`core.syntax.functions`). A function with the C ABI says so
+(`core.check.fn-address`, `core.check.foreign`); whether it implements
+`Scope::enter` or `Scope::exit` comes from the implementations
+(`core.check.enter`). -/
 structure FnSig (Tm LT : Type) where
   typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
@@ -451,10 +471,6 @@ structure FnSig (Tm LT : Type) where
   them before the result, whose type may name them
   (`core.check.call`). Only a function with no body has any. -/
   results : Nat := 0
-  /-- An entry names its matching exit. The exit is instantiated with
-  the entry's arguments and the freshly bound key. -/
-  scopeEnter : Option String := none
-  scopeExit : Bool := false
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false

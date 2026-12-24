@@ -42,7 +42,7 @@ def keywords : List (String × String) :=
    ("move", "Move"), ("mut", "Mut"), ("prop", "Prop"), ("prove", "Prove"),
    ("pub", "Pub"), ("return", "Return"), ("rewrite", "Rewrite"), ("unfold", "Unfold"),
    ("self", "SelfLower"), ("Self", "SelfUpper"), ("static", "Static"),
-   ("struct", "Struct"), ("true", "True"), ("trusted", "Trusted"), ("type", "Type"),
+   ("struct", "Struct"), ("true", "True"), ("trusted", "Trusted"), ("try", "Try"), ("type", "Type"),
    ("union", "Union"), ("using", "Using"), ("where", "Where"), ("while", "While")]
 
 /-- Marks, longest first: of two that both start here, the longer is the token. -/

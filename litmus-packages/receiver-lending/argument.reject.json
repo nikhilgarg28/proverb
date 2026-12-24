@@ -1,0 +1,16 @@
+{
+  "question": "Does a plain argument receive the same conversion?",
+  "spec": [
+    "ops.receiver.only"
+  ],
+  "rfc": "0092",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Lifetime, Ref};\nfn sink<k: Lifetime>(r: Ref<k, u32>) {}\nfn read(x: u32) { sink(x); }\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Ref"
+  }
+}

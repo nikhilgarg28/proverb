@@ -3,9 +3,29 @@
 use crate::items::{ImplId, ImplSig, Sigs};
 use crate::ty::{Kind, List, Std, Store, Ty};
 
+/// Whether an equality written on projection `written` fixes the type `t`:
+/// when `t` is that projection, or the same member at index arguments the
+/// equality does not write. `S: Scope<Inside = u32>` fixes `S::Inside` at
+/// every key (`gen.assoc`).
+pub(crate) fn equality_fixes(store: &impl Store, written: Ty, t: Ty) -> bool {
+    if written == t {
+        return true;
+    }
+    match (store.kind(written), store.kind(t)) {
+        (Kind::Associated(i, m, x, none), Kind::Associated(j, n, y, _)) => {
+            i == j
+                && m == n
+                && store.len(none) == 0
+                && store.len(x) == store.len(y)
+                && (0..store.len(x)).all(|k| store.at(x, k) == store.at(y, k))
+        }
+        _ => false,
+    }
+}
+
 /// Resolve only by the complete head. The implementation being checked
-/// may be generic in its own parameter space. Other matches have to be
-/// monomorphic, unique and exact, without guessing a substitution.
+/// and a required supertrait with identical binders share a parameter
+/// space. No other generic head can be used without a substitution.
 fn exact<'a>(
     sigs: &'a Sigs,
     own: Option<ImplId>,
@@ -16,13 +36,47 @@ fn exact<'a>(
     let impls = sigs.impls.unrecorded();
     let mut matches = sigs.impls_of_trait.get(&id)?.iter().filter_map(|&i| {
         let imp = &impls[i.0 as usize];
-        ((imp.generics.is_empty() || own == Some(i))
-            && imp.self_ty == receiver
-            && imp.interface_args.as_deref() == Some(arguments))
+        if imp.self_ty != receiver || imp.interface_args.as_deref() != Some(arguments) {
+            return None;
+        }
+        (imp.generics.is_empty()
+            || own == Some(i)
+            || (arguments.is_empty()
+                && own.is_some_and(|current| {
+                    exact_supertrait(sigs, &impls[current.0 as usize], id, imp)
+                })))
         .then_some(imp)
     });
     let found = matches.next()?;
     matches.next().is_none().then_some(found)
+}
+
+/// A required supertrait on Self supplies the evidence for this projection.
+/// Only reuse the value directly if the receiver and its binders coincide.
+fn exact_supertrait(
+    sigs: &Sigs,
+    current: &ImplSig,
+    id: proverb_resolve::ItemId,
+    candidate: &ImplSig,
+) -> bool {
+    let Some((proverb_resolve::Def::Item(owner), _)) = &current.interface else {
+        return false;
+    };
+    let binder = |p: &crate::items::Generic| (p.kind, p.opaque_index);
+    candidate.self_ty == current.self_ty
+        && candidate.interface_indices.is_empty()
+        && candidate
+            .generics
+            .iter()
+            .map(binder)
+            .eq(current.generics.iter().map(binder))
+        && sigs.traits.get(owner).is_some_and(|tr| {
+            tr.bounds.iter().any(|b| {
+                b.interface == id
+                    && b.arguments.is_empty()
+                    && matches!(sigs.interner.kind(b.receiver), Kind::Param(0))
+            })
+        })
 }
 
 /// A concrete projection can be exported as its type. This lets
@@ -52,14 +106,17 @@ pub(crate) fn concrete(
 /// implementation has been selected, instantiate those outputs with the
 /// same arguments. A forwarded output can use the nested evidence that
 /// met this implementation's bounds. Never select a new implementation
-/// here, or use an unrelated call's evidence.
+/// here, or use an unrelated call's evidence. For contract entries also
+/// follow ordinary associated types, since a permission may be forwarded
+/// through several implementations before reaching the caller's bound.
 pub(crate) fn call_output(
     sigs: &Sigs,
     store: &mut impl Store,
     t: Ty,
     evidence: &[crate::check::CallImpl],
+    contract: bool,
 ) -> Ty {
-    let Kind::Associated(id, member, parts) = store.kind(t) else {
+    let Kind::Associated(id, member, parts, _) = store.kind(t) else {
         return t;
     };
     let Some(tr) = sigs.traits.get(&id) else {
@@ -71,7 +128,7 @@ pub(crate) fn call_output(
     let Some(a) = tr
         .associated
         .iter()
-        .find(|a| a.token == member && a.logical && !a.indexed)
+        .find(|a| a.token == member && (contract || a.logical) && !a.indexed)
     else {
         return t;
     };
@@ -100,15 +157,25 @@ pub(crate) fn call_output(
         }
         if let Some(value) = imp.associated_value(&a.name) {
             let value = store.subst(value, args);
-            return call_output(sigs, store, value, nested);
+            return call_output(sigs, store, value, nested, contract);
         }
     }
     t
 }
 
-/// Each projection in `t` whose implementation is a single non-generic
-/// implementation, a declaration-wide model replacement, or `own` (the
-/// implementation being checked) reduces to its associated value.
+/// Build the same projection as an explicit `ModelOf<T>`. Its caller
+/// chooses the normalization context (body inference or a trait header).
+pub(crate) fn model_projection(sigs: &Sigs, store: &mut impl Store, t: Ty) -> Option<Ty> {
+    let model = sigs.model_trait?;
+    let member = sigs.traits.get(&model)?.associated.first()?.token;
+    let args = store.mk_list(&[t]);
+    let none = store.mk_list(&[]);
+    Some(store.mk(Kind::Associated(model, member, args, none)))
+}
+
+/// Reduce projections with a single non-generic implementation, a
+/// declaration-wide model replacement, the current implementation
+/// (`own`), or an exact supertrait of that implementation.
 /// The trait solver cannot represent every
 /// projection (a logical associated type, a trait whose `Self` must have a
 /// model); such a projection still has the value of an exactly known
@@ -136,11 +203,15 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
         store.mk_list(&ts)
     }
     match store.kind(t) {
-        Kind::Associated(id, member, l) => {
+        Kind::Associated(id, member, l, indices) => {
             let l = each(sigs, store, own, l, depth);
+            let indices = each(sigs, store, own, indices, depth);
             let parts: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
+            let at: Vec<Ty> = (0..store.len(indices))
+                .map(|i| store.at(indices, i))
+                .collect();
             let Some((&receiver, arguments)) = parts.split_first() else {
-                return store.mk(Kind::Associated(id, member, l));
+                return store.mk(Kind::Associated(id, member, l, indices));
             };
             let value = exact(sigs, own, id, receiver, arguments).and_then(|imp| {
                 let a = sigs
@@ -149,7 +220,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
                     .associated
                     .iter()
                     .find(|a| a.token == member)?;
-                imp.associated_value(&a.name)
+                imp.associated_value_at(store, &a.name, &at)
             });
             let value = value.or_else(|| {
                 if Some(id) != sigs.model_trait || !arguments.is_empty() {
@@ -163,7 +234,7 @@ fn walk(sigs: &Sigs, store: &mut impl Store, own: Option<ImplId>, t: Ty, depth: 
             });
             match value {
                 Some(v) => walk(sigs, store, own, v, depth + 1),
-                None => store.mk(Kind::Associated(id, member, l)),
+                None => store.mk(Kind::Associated(id, member, l, indices)),
             }
         }
         Kind::Tuple(l) => {
@@ -341,7 +412,8 @@ fn model_of(
 ) -> Option<Ty> {
     let model = sigs.model_trait?;
     let args = store.mk_list(&[t]);
-    let projection = store.mk(Kind::Associated(model, member, args));
+    let none = store.mk_list(&[]);
+    let projection = store.mk(Kind::Associated(model, member, args, none));
     if replaced_model(sigs, store, t) {
         return Some(walk(sigs, store, own, projection, depth + 1));
     }

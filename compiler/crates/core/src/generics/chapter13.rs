@@ -1,14 +1,14 @@
 //! Finite instantiation of generic calls before any choice of runtime
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
-use super::flow::{growing_edge, parameter_flows};
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
+use crate::chapter13::{Impl, Target, TraitDecl};
+use crate::intern::FxSet;
+use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
+use proverb_unify::flow::{Query, growing_edge, variable};
 use std::collections::HashMap;
-
-fn variable(i: usize, side: usize) -> Pattern {
-    Pattern::Variable(2 * i + side)
-}
+use std::sync::Arc;
 
 fn pattern(t: &Ty, params: &[TyParam], side: usize) -> Option<Pattern> {
     let nested = |t: &Ty| pattern(t, params, side);
@@ -69,6 +69,190 @@ struct Member<'a> {
     head: Option<&'a crate::chapter13::Impl>,
 }
 
+/// Successful finite-instantiation check for one target or batch.
+/// The graph below reads only generic signatures and their bodies, plus
+/// the member candidate tables. Even unreachable generic bodies matter.
+/// A successful graph needs the requests made by each generic function.
+/// Diagnostic paths matter only on failure, which is never retained.
+/// No store is consulted by this check.
+#[derive(Default)]
+pub struct GrowthSession(Option<Arc<Finite>>);
+
+struct Finite {
+    names: FxSet<String>,
+    functions: LayeredVec<(String, FnSig)>,
+    library: Arc<Vec<(String, Stmt)>>,
+    bodies: Vec<(String, Vec<SavedUse>)>,
+    traits: LayeredVec<TraitDecl>,
+    impls: LayeredVec<Impl>,
+}
+
+enum SavedUse {
+    Call(Target),
+    Address(String, Vec<Ty>),
+}
+
+impl Finite {
+    fn matches_bodies(&self, p: &Program) -> bool {
+        let (library, clients) = p.bodies.layers();
+        if !Arc::ptr_eq(&self.library, library) {
+            return false;
+        }
+        let mut saved = self.bodies.iter();
+        for (name, body) in clients {
+            if !self.names.contains(name) {
+                continue;
+            }
+            let Some((old, calls)) = saved.next() else {
+                return false;
+            };
+            if name != old {
+                return false;
+            }
+            let mut expected = calls.iter();
+            let mut same = true;
+            instance_uses(body, |request, _| {
+                same &= match (expected.next(), request) {
+                    (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
+                    (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => {
+                        a == b && ts == us
+                    }
+                    _ => false,
+                };
+            });
+            if !same || expected.next().is_some() {
+                return false;
+            }
+        }
+        saved.next().is_none()
+    }
+}
+
+impl GrowthSession {
+    /// Reuse only a negative result. A growing edge always has the current
+    /// function, parameter and path, and never replaces a successful entry.
+    pub fn check<'p>(&mut self, p: &'p Program) -> (Option<Growth<'p>>, bool) {
+        self.check_with(p, None)
+    }
+
+    /// Try the target's own result first, then the preceding target's.
+    /// Both must answer exactly the same dependency comparison. Share
+    /// the immutable snapshot so a later miss remains local to its owner.
+    pub fn check_with<'p>(
+        &mut self,
+        p: &'p Program,
+        sibling: Option<&mut Self>,
+    ) -> (Option<Growth<'p>>, bool) {
+        let generic = |row: &(String, FnSig)| !row.1.type_params.is_empty();
+        let matches = |old: &&Arc<Finite>| {
+            old.functions.matches_clients(&p.fns, generic)
+                && old.traits == p.traits
+                && old.impls == p.impls
+                && old.matches_bodies(p)
+        };
+        let prior = self
+            .0
+            .as_ref()
+            .filter(matches)
+            .or_else(|| sibling.as_ref()?.0.as_ref().filter(matches));
+        let reused = prior.is_some();
+        self.0 = Some(if let Some(old) = prior {
+            old.clone()
+        } else {
+            if let Some(edge) = growing_call(p) {
+                return (Some(edge), false);
+            }
+            let names: FxSet<_> = p
+                .fns
+                .iter()
+                .filter(|row| generic(row))
+                .map(|(n, _)| n.clone())
+                .collect();
+            let (library, clients) = p.bodies.layers();
+            let mut bodies = Vec::new();
+            for (name, body) in clients {
+                if names.contains(name) {
+                    let mut calls = vec![];
+                    instance_uses(body, |request, _| {
+                        calls.push(match request {
+                            InstanceUse::Call(t) => SavedUse::Call(t.clone()),
+                            InstanceUse::Address(g, types) => {
+                                SavedUse::Address(g.to_owned(), types.to_vec())
+                            }
+                        })
+                    });
+                    bodies.push((name.clone(), calls));
+                }
+            }
+            Arc::new(Finite {
+                functions: p.fns.select_clients(generic),
+                library: library.clone(),
+                bodies,
+                names,
+                traits: p.traits.clone(),
+                impls: p.impls.clone(),
+            })
+        });
+        if let Some(peer) = sibling {
+            peer.0.clone_from(&self.0);
+        }
+        (None, reused)
+    }
+}
+
+/// A direct or dispatched call, or a function address that asks for
+/// an instance even if the resulting pointer is never invoked.
+pub enum InstanceUse<'a> {
+    Call(&'a Target),
+    Address(&'a str, &'a [Ty]),
+}
+
+/// The common inputs to finite-instantiation analysis and ABI selection.
+/// Keep the original path for diagnostics. Indices do not affect which
+/// runtime instance is needed for an address.
+pub fn instance_uses<'a>(body: &'a Stmt, mut visit: impl FnMut(InstanceUse<'a>, &[u32])) {
+    erase::statements(body, |s, path| {
+        if let Some(target) = erase::target(s) {
+            visit(InstanceUse::Call(target), path);
+        }
+        let mut address = |o: &'a Operand| {
+            if let Operand::FnAddr { g, types, .. } = o {
+                visit(InstanceUse::Address(g, types), path);
+            }
+        };
+        fn arguments<'b>(args: &'b [Arg], mut address: impl FnMut(&'b Operand)) {
+            for arg in args {
+                if let Arg::Val { o } = arg {
+                    address(o);
+                }
+            }
+        }
+        match s {
+            Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
+            Stmt::HoldCall { args, .. } => arguments(args, &mut address),
+            Stmt::Assign { r, .. } => match r {
+                RVal::Use { o }
+                | RVal::Repeated { o, .. }
+                | RVal::Replace { o, .. }
+                | RVal::Transport { o, .. }
+                | RVal::AnyMk { o, .. } => address(o),
+                RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
+                    if let RVal::CallPtr { o, .. } = r {
+                        address(o);
+                    }
+                    arguments(args, &mut address);
+                }
+                RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
+                RVal::Tuple { elems, .. }
+                | RVal::Array { elems, .. }
+                | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
+                RVal::Term { .. } | RVal::Len { .. } => {}
+            },
+            _ => {}
+        }
+    });
+}
+
 /// The two sides of a call have disjoint variables. Match member heads
 /// before relating parameters, so an implementation on an unrelated
 /// receiver cannot introduce a cycle.
@@ -105,13 +289,14 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
             }
         }
     }
+    let mut solved = crate::intern::FxMap::default();
     let mut flows = vec![];
     let mut origins = vec![];
     for (name, body) in &p.bodies {
         let Some(src) = functions.get(name.as_str()) else {
             continue;
         };
-        erase::statements(body, |s, path| {
+        instance_uses(body, |request, path| {
             let mut edge = |dst: Function<'_>,
                             head: Option<&crate::chapter13::Impl>,
                             args: &[Ty],
@@ -146,25 +331,29 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                 if actual.len() != formal.len() {
                     return;
                 }
-                let observed: Vec<_> = src.vars(0).chain(dst.vars(1)).collect();
-                parameter_flows(
-                    &actual,
-                    &formal,
-                    &observed,
-                    ps.len(),
+                // Many member candidates can fail to unify. Bound even the
+                // negative entries independently of the size of the graph.
+                if solved.len() >= 1024 {
+                    solved.clear();
+                }
+                let query = Query {
+                    actual,
+                    formal,
+                    callers: ps.len(),
+                    callees: dst.sig.type_params.len(),
                     unknown,
-                    |a, b, grows| {
-                        flows.push((src.start + a, dst.start + b, grows));
-                        origins.push(grows.then(|| Growth {
-                            function: name,
-                            parameter: &ps[a].name,
-                            path: path.to_vec(),
-                        }));
-                    },
-                );
+                };
+                for &(a, b, grows) in solved.entry(query).or_insert_with_key(Query::solve).iter() {
+                    flows.push((src.start + a, dst.start + b, grows));
+                    origins.push(grows.then(|| Growth {
+                        function: name,
+                        parameter: &ps[a].name,
+                        path: path.to_vec(),
+                    }));
+                }
             };
-            if let Some(target) = erase::target(s) {
-                match &target.callee {
+            match request {
+                InstanceUse::Call(target) => match &target.callee {
                     Callee::Fn { g } => {
                         if let Some(&dst) = functions.get(g.as_str()) {
                             edge(dst, None, &[], &target.types);
@@ -177,41 +366,12 @@ pub fn growing_call(p: &Program) -> Option<Growth<'_>> {
                             edge(candidate.function, candidate.head, args, &target.types);
                         }
                     }
-                }
-            }
-            // Taking an address also asks for an instance.
-            let mut address = |o: &Operand| {
-                if let Operand::FnAddr { g, types, .. } = o
-                    && let Some(&dst) = functions.get(g.as_str())
-                {
-                    edge(dst, None, &[], types);
-                }
-            };
-            match s {
-                Stmt::Ret { o, .. } => address(o),
-                Stmt::Assign { r, .. } => match r {
-                    RVal::Use { o }
-                    | RVal::Repeated { o, .. }
-                    | RVal::Replace { o, .. }
-                    | RVal::Transport { o, .. }
-                    | RVal::AnyMk { o, .. } => address(o),
-                    RVal::Call { args, .. } | RVal::CallPtr { args, .. } => {
-                        if let RVal::CallPtr { o, .. } = r {
-                            address(o);
-                        }
-                        for a in args {
-                            if let Arg::Val { o } = a {
-                                address(o);
-                            }
-                        }
-                    }
-                    RVal::Struct { fields, .. } => fields.iter().for_each(|(_, o)| address(o)),
-                    RVal::Tuple { elems, .. }
-                    | RVal::Array { elems, .. }
-                    | RVal::Variant { fields: elems, .. } => elems.iter().for_each(address),
-                    RVal::Term { .. } | RVal::Len { .. } => {}
                 },
-                _ => {}
+                InstanceUse::Address(g, types) => {
+                    if let Some(&dst) = functions.get(g) {
+                        edge(dst, None, &[], types);
+                    }
+                }
             }
         });
     }

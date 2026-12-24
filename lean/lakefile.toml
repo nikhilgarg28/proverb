@@ -39,7 +39,7 @@ roots = ["Export", "ReferenceMain"]
 # running them, and lake rebuilds one only when it or an import changed.
 [[lean_lib]]
 name = "ElabTests"
-roots = ["PropositionFixedPointTests", "IntegerSnapshotTests", "Reference.LetDivergenceTests", "Reference.TypeDecisionsTests", "Reference.GenericCallsTests"]
+roots = ["ReplayTests", "PropositionFixedPointTests", "IntegerSnapshotTests", "Reference.LetDivergenceTests", "Reference.TypeDecisionsTests", "Reference.GenericCallsTests", "Reference.GenericQueriesTests", "Reference.IteratorDraft"]
 
 # Tests with a `main`, compiled rather than interpreted (`lean --run`).
 # Every executable named `test-*` is one; run-tests.py finds them here.

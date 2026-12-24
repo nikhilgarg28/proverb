@@ -1,10 +1,13 @@
 //! Push work to a declaration's preferred lane. An idle worker can pull
 //! from another lane. Only the reducer observes completion order, and it
 //! publishes in input order, including the first error.
+pub mod graph;
+mod indexed;
+pub use indexed::{map_items, try_for_each_index};
 mod requests;
-pub use requests::{Priority, Requests, Schedule, Ticket};
+pub use requests::{Positions, Priority, Requests, Schedule, Ticket};
 use std::collections::VecDeque;
-use std::sync::mpsc;
+use std::sync::{Condvar, Mutex, mpsc};
 
 pub fn owner(identity: &[u8; 32]) -> u8 {
     identity[0]
@@ -17,9 +20,18 @@ pub fn workers(threads: usize) -> usize {
     }
 }
 
-/// One pool per pass. Keep at most four outstanding items per worker
-/// (queued, running or completed). A slow first item cannot cause a whole
-/// program's worth of private term stores to accumulate behind it.
+/// How many outstanding items (queued, running or completed) a pass keeps
+/// per worker. Results are published in order, so a slow item holds back
+/// all those after it, and once the window is full the other workers have
+/// nothing to do. The bound keeps a slow first item from accumulating a
+/// whole program's worth of private term stores behind it.
+///
+/// Nothing can overtake an item that is already in the window, so a pass
+/// that takes requests keeps it short.
+const AHEAD: usize = 64;
+const AHEAD_REQUESTED: usize = 4;
+
+/// One pool per pass, with at most [`AHEAD`] outstanding items per worker.
 pub fn ordered<T: Send, E>(
     count: usize,
     threads: usize,
@@ -100,8 +112,10 @@ where
     drain(
         roots.len(),
         threads,
+        AHEAD,
         |p| roots.next().or_else(|| p.added.pop_front()).unwrap(),
         route,
+        |_| None,
         fork,
         publish,
     )
@@ -109,11 +123,59 @@ where
 
 // The coordinator can dispatch jobs in a different order from their
 // publication slots. Only the publisher can extend the input sequence.
+// The window bounds all queued, running and completed jobs.
+// Workers can claim another ready job without a round trip to the reducer.
+struct Lanes<J> {
+    queues: Mutex<Vec<VecDeque<(usize, J)>>>,
+    ready: Condvar,
+}
+
+impl<J> Lanes<J> {
+    fn push(&self, lane: usize, index: usize, job: J) {
+        self.queues.lock().unwrap()[lane].push_back((index, job));
+        self.ready.notify_one();
+    }
+
+    fn claim(&self, home: usize) -> Option<(usize, J)> {
+        let mut queues = self.queues.lock().unwrap();
+        while !queues.is_empty() {
+            if let Some(job) = queues[home].pop_front() {
+                return Some(job);
+            }
+            // Steal the earliest pending job to unblock ordered publication.
+            if let Some((_, lane)) = queues
+                .iter()
+                .enumerate()
+                .filter_map(|(i, q)| q.front().map(|(j, _)| (*j, i)))
+                .min()
+            {
+                return queues[lane].pop_front();
+            }
+            queues = self.ready.wait(queues).unwrap();
+        }
+        None
+    }
+}
+
+// Wake all sleepers before the scope joins, even if publication fails
+// or a worker panic is resumed. Drop abandoned jobs outside the lock.
+struct Close<'a, J>(&'a Lanes<J>);
+
+impl<J> Drop for Close<'_, J> {
+    fn drop(&mut self) {
+        let _abandoned = std::mem::take(&mut *self.0.queues.lock().unwrap());
+        self.0.ready.notify_all();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn drain<Input, J: Send, T: Send, E, Init, Worker>(
     count: usize,
     threads: usize,
+    ahead: usize,
     mut take: impl FnMut(&mut Pending<Input>) -> J,
     route: impl Fn(&J) -> u8,
+    mut replay: impl FnMut(&J) -> Option<T>,
     mut fork: impl FnMut() -> Init,
     mut publish: impl FnMut(usize, T, &mut Pending<Input>) -> Result<(), E>,
 ) -> Result<(), E>
@@ -130,10 +192,12 @@ where
     let limit = workers(threads);
     let mut start = 0;
     if start < pending.total && (limit == 1 || pending.total == 1) {
-        let mut work = fork()();
+        let mut worker = None;
         while start < pending.total && (limit == 1 || pending.total - start == 1) {
             let job = take(&mut pending);
-            publish(start, work(job), &mut pending)?;
+            let result =
+                replay(&job).unwrap_or_else(|| worker.get_or_insert_with(|| fork()())(job));
+            publish(start, result, &mut pending)?;
             start += 1;
         }
     }
@@ -141,71 +205,54 @@ where
     if n == 0 {
         return Ok(());
     }
-    let window = 4 * n;
+    let window = ahead * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
-    let mut lanes = (0..n).map(|_| VecDeque::new()).collect::<Vec<_>>();
+    let lanes = Lanes {
+        queues: Mutex::new((0..n).map(|_| VecDeque::new()).collect()),
+        ready: Condvar::new(),
+    };
     std::thread::scope(|scope| {
+        let _close = Close(&lanes);
         let (finished, done) = mpsc::channel();
-        let queues: Vec<_> = (0..n)
-            .map(|home| {
-                let (send, jobs) = mpsc::channel::<(usize, J)>();
-                let finished = finished.clone();
-                let init = fork();
-                scope.spawn(move || {
-                    let mut init = Some(init);
-                    let mut worker = None;
-                    for (index, job) in jobs {
-                        // Forward panics so the reducer can never wait forever for
-                        // a worker that exited without reporting its claim.
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let work = worker.get_or_insert_with(|| init.take().unwrap()());
-                            work(job)
-                        }));
-                        let failed = result.is_err();
-                        if finished.send((home, index, result)).is_err() || failed {
-                            break;
-                        }
+        for home in 0..n {
+            let finished = finished.clone();
+            let init = fork();
+            let lanes = &lanes;
+            scope.spawn(move || {
+                let mut init = Some(init);
+                let mut worker = None;
+                while let Some((index, job)) = lanes.claim(home) {
+                    // Forward panics so the reducer never waits for a lost claim.
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let work = worker.get_or_insert_with(|| init.take().unwrap()());
+                        work(job)
+                    }));
+                    let failed = result.is_err();
+                    if finished.send((index, result)).is_err() || failed {
+                        break;
                     }
-                });
-                send
-            })
-            .collect();
+                }
+            });
+        }
         drop(finished);
-        let mut idle: Vec<_> = (0..n).rev().collect();
         let mut next = start;
         while start < pending.total {
             while next < pending.total && next - start < window {
                 let job = take(&mut pending);
-                lanes[usize::from(route(&job)) % n].push_back((next, job));
+                if let Some(result) = replay(&job) {
+                    ready[next % window] = Some(result);
+                } else {
+                    lanes.push(usize::from(route(&job)) % n, next, job);
+                }
                 next += 1;
             }
-            // Offer local work first, then let idle lanes steal the
-            // earliest remaining item so a skewed shard still makes progress.
-            idle.retain(|&worker| {
-                if let Some(index) = lanes[worker].pop_front() {
-                    queues[worker].send(index).unwrap();
-                    false
-                } else {
-                    true
-                }
-            });
-            while let Some(&worker) = idle.last() {
-                let Some((_, from)) = lanes
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, q)| q.front().map(|(j, _)| (*j, i)))
-                    .min()
-                else {
-                    break;
-                };
-                let index = lanes[from].pop_front().unwrap();
-                idle.pop();
-                queues[worker].send(index).unwrap();
+            // The next slot may already be complete, including a full
+            // window of hits with no workers producing messages.
+            if ready[start % window].is_none() {
+                let (index, result) = done.recv().unwrap();
+                let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+                ready[index % window] = Some(result);
             }
-            let (worker, index, result) = done.recv().unwrap();
-            idle.push(worker);
-            let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
-            ready[index % window] = Some(result);
             while let Some(result) = ready[start % window].take() {
                 publish(start, result, &mut pending)?;
                 start += 1;
@@ -290,6 +337,53 @@ mod tests {
     }
 
     #[test]
+    fn ready_workers_can_advance_during_publication() {
+        let (tx, rx) = mpsc::channel();
+        ordered(
+            8,
+            2,
+            |_| [0; 32],
+            |i| tx.send(i).unwrap(),
+            |i, ()| {
+                if i == 0 {
+                    // All eight jobs fit the window. Neither worker needs
+                    // the reducer to finish publishing the first result.
+                    let mut seen = (0..8)
+                        .map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap())
+                        .collect::<Vec<_>>();
+                    seen.sort_unstable();
+                    assert_eq!(seen, (0..8).collect::<Vec<_>>());
+                }
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_slow_item_does_not_stop_the_other_workers() {
+        let (tx, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        ordered(
+            AHEAD,
+            2,
+            |_| [0; 32],
+            |i| {
+                if i > 0 {
+                    return tx.send(i).unwrap();
+                }
+                // The first item ends only after all the others have run.
+                let rx = rx.lock().unwrap();
+                for _ in 1..AHEAD {
+                    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                }
+            },
+            |_, ()| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn publish_before_join_and_bound_speculation_on_error() {
         use std::sync::{Mutex, mpsc::channel};
         let (send, receive) = channel();
@@ -320,7 +414,7 @@ mod tests {
             },
         );
         assert_eq!(result, Err(1));
-        assert!(count.load(Ordering::Relaxed) <= 9);
+        assert!(count.load(Ordering::Relaxed) <= 2 * AHEAD + 1);
     }
 
     #[test]

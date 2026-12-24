@@ -1,6 +1,6 @@
 # RFC 0089: Elaboration names the implementation evidence; Core only checks it
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/impl-evidence.md
 - **Supersedes:** none
 

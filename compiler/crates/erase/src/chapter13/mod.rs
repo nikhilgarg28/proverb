@@ -31,9 +31,11 @@
 
 mod body;
 mod data;
+mod functions;
+mod limits;
 mod link;
 mod live;
-pub use live::{LinkedPatch, LiveSession, PendingRevision, Revision};
+pub use live::{LibraryInstances, LinkedPatch, LiveSession, PendingRevision, Revision};
 mod request;
 pub use request::{DataKey, DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -154,7 +156,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
-    functions: c::Functions<'p>,
+    // Positions are meaningful only within a Core-validated ordered namespace.
+    functions: functions::Functions,
+    track_reads: bool,
     /// The runtime statics, in declaration order: an IR static's index is
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
@@ -174,11 +178,27 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
-    fn signature(&self, name: &str) -> Option<&'p c::FnSig> {
-        Some(self.functions.runtime(name)?.0)
+    /// A function's signature: declared, or the built-in tuple scope's
+    /// (`Kernel.Program.sigOf`).
+    pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
+        match self.fn_id(name) {
+            Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
+            None => tuple_scope_fn(self.p, name).map(|(s, _)| std::borrow::Cow::Owned(s)),
+        }
     }
-    fn body(&self, name: &str) -> Option<&'p c::Stmt> {
-        self.functions.runtime(name)?.1
+
+    pub(crate) fn runtime_signature(&self, i: usize) -> Option<&'p c::FnSig> {
+        let sig = &self.p.fns[i].1;
+        (!sig.erased).then_some(sig)
+    }
+
+    /// A function's body: declared, or the built-in tuple scope's
+    /// (`Kernel.Program.bodyOf`).
+    pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
+        match self.fn_id(name) {
+            Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
+            None => tuple_scope_fn(self.p, name).map(|(_, b)| std::borrow::Cow::Owned(b)),
+        }
     }
 
     /// `usize` of the target: the type of sizes, offsets and indexes.
@@ -206,6 +226,7 @@ impl<'p> Cx<'p> {
         st: &'p proverb_store::terms::Store,
         p: &'p c::Program,
         target: proverb_target::Target,
+        prior: Option<functions::Rows>,
     ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
@@ -213,7 +234,8 @@ impl<'p> Cx<'p> {
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
-            functions: c::Functions::new(p),
+            track_reads: false,
+            functions: functions::Functions::new(p, prior),
             statics: vec![],
             static_ids: FxMap::default(),
             constraints: Default::default(),
@@ -236,6 +258,154 @@ impl<'p> Cx<'p> {
         }
         Ok(cx)
     }
+}
+
+/// The name of the function that runs the member `m` (`enter` or `exit`)
+/// of the built-in implementation of `Scope` for tuples of `n` scopes
+/// (`gen.scope.tuple`, `Kernel.tupleScopeName`).
+pub(crate) fn tuple_scope_name(n: usize, m: &str) -> String {
+    format!("scope.tuple.{n}.{m}")
+}
+
+/// The function [`tuple_scope_name`] names, generic over the `n` component
+/// types, each bounded by `Scope`: its signature is the trait's member at
+/// the tuple, and its body calls the member of each component on its
+/// component place, `enter` in order and `exit` in reverse
+/// (`core.check.enter.tuple`, `Kernel.Program.tupleScopeFn`). The checker
+/// checks the tuple's `enter` and `exit` where they are called, so only
+/// erasure reads it, which ignores every index: the components' types are
+/// written without theirs.
+pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::Stmt)> {
+    use c::{Arg, Callee, Operand, Place, RVal, Stmt, Target, Ty};
+    let i = p.scope_trait.as_deref()?;
+    let ["scope", "tuple", n, m] = g.split('.').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let n: usize = n.parse().ok()?;
+    if n < 2 || (m != "enter" && m != "exit") {
+        return None;
+    }
+    let t = p.traits.iter().find(|t| t.name == i)?;
+    let msig = c::kernel::lookup(&t.members, m)?;
+    let names: Vec<String> = (0..n).map(|j| format!("A{j}")).collect();
+    let tuple = Ty::tuple(
+        names
+            .iter()
+            .map(|a| Ty::Param { name: a.clone() })
+            .collect(),
+    );
+    // a component's associated type, its index erased
+    let of = |n: &str, j: usize| Ty::Assoc {
+        r#trait: i.to_string(),
+        name: n.to_string(),
+        args: vec![Ty::Param {
+            name: names[j].clone(),
+        }],
+        indices: vec![],
+    };
+    let me = [("Self".to_string(), tuple)];
+    let mut sig = msig.clone();
+    sig.type_params = names
+        .iter()
+        .map(|a| c::TyParam {
+            name: a.clone(),
+            bounds: vec![c::Bound::new(i)],
+            maybe_linear: false,
+            copy: false,
+            phantom: false,
+        })
+        .collect();
+    sig.params = sig
+        .params
+        .iter()
+        .map(|(x, (md, u))| (x.clone(), (*md, u.subst_types(&me))))
+        .collect();
+    let this = sig.params.first()?.0.clone();
+    let loc = |x: &str| Place::Loc { x: x.to_string() };
+    let field = |p: Place, f: &str| Place::Field {
+        p: Box::new(p),
+        f: f.to_string(),
+    };
+    // `x: ty := r; rest`
+    let bind = |x: &str, ty: Ty, r: RVal, rest: Stmt| Stmt::Var {
+        x: x.to_string(),
+        ty,
+        rest: Box::new(Stmt::Assign {
+            p: loc(x),
+            r,
+            rest: Box::new(rest),
+        }),
+    };
+    let tuple_of = |parts: Vec<Place>| RVal::Tuple {
+        elems: (parts.into_iter()).map(|p| Operand::Move { p }).collect(),
+        ty: None,
+        logical: vec![],
+    };
+    // the member of component `j`, on its place
+    let call = |j: usize, held: Option<Place>| RVal::Call {
+        f: Target {
+            callee: Callee::Member {
+                r#trait: i.to_string(),
+                args: vec![Ty::Param {
+                    name: names[j].clone(),
+                }],
+                m: m.to_string(),
+                indices: vec![],
+            },
+            types: vec![],
+            indices: vec![],
+        },
+        args: std::iter::once(Arg::Shr {
+            p: field(loc(&this), &j.to_string()),
+        })
+        .chain(held.map(|p| Arg::Val {
+            o: Operand::Move { p },
+        }))
+        .collect(),
+        largs: vec![],
+        binds: vec![],
+        apart: vec![],
+    };
+    let out = |j: usize| format!("part{j}");
+    let body = if m == "enter" {
+        // each component yields what is inside it and what is held; the
+        // tuple yields the tuple of the first and that of the second
+        let all = |n: &str| Ty::tuple((0..names.len()).map(|j| of(n, j)).collect());
+        let each = |f: &str| tuple_of((0..n).map(|j| field(loc(&out(j)), f)).collect());
+        let r = Ty::tuple(vec![all("Inside"), all("Held")]);
+        sig.ret = c::FnResult::Owned { ty: r.clone() };
+        let done = Stmt::Ret {
+            o: Operand::Move { p: loc("result") },
+            gives: vec![],
+        };
+        let done = bind(
+            "result",
+            r,
+            tuple_of(vec![loc("inside"), loc("held")]),
+            done,
+        );
+        let done = bind("held", all("Held"), each("1"), done);
+        let done = bind("inside", all("Inside"), each("0"), done);
+        (0..n).rev().fold(done, |rest, j| {
+            let ty = Ty::tuple(vec![of("Inside", j), of("Held", j)]);
+            bind(&out(j), ty, call(j, None), rest)
+        })
+    } else {
+        // each component is passed its own part of what is held, the last
+        // one first
+        let [_, (held, _)] = sig.params.as_slice() else {
+            return None;
+        };
+        let done = Stmt::Ret {
+            o: Operand::Const { c: c::Const::Unit },
+            gives: vec![],
+        };
+        (0..n).fold(done, |rest, j| {
+            let held = field(loc(held), &j.to_string());
+            bind(&out(j), Ty::tuple(vec![]), call(j, Some(held)), rest)
+        })
+    };
+    Some((sig, body))
 }
 
 /// A runtime function at closed type arguments.
@@ -354,8 +524,9 @@ pub(crate) fn bound_tables(cx: &Cx<'_>, p: &c::TyParam) -> Vec<String> {
 
 /// The bounds whose member tables a shared body takes for the type
 /// parameter `p`, as [`bound_tables`] lists them, each with its trait's
-/// arguments over the declaration's type parameters, once per trait
-/// (`Kernel.Program.broughtAt`).
+/// arguments over the declaration's type parameters. Multiple paths to the
+/// same runtime application share one slot. Logical indices and associated
+/// equalities constrain the implementation but do not select it.
 pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let impls = c::kernel::Impls {
         program: cx.p,
@@ -367,7 +538,11 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
         for j in impls.closure_types(&me, b) {
-            if !out.iter().any(|o| o.r#trait == j.r#trait) {
+            let j = bound_at(cx, &j, &vec![]);
+            if !out
+                .iter()
+                .any(|o| o.r#trait == j.r#trait && o.args == j.args)
+            {
                 out.push(j);
             }
         }
@@ -378,14 +553,20 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
 /// The bound `b` with the type parameters of `s` replaced in its arguments,
 /// each normalized as [`Cx::close`] does.
 pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
+    bound_at_in(cx, b, s, &[])
+}
+
+/// Resolve associated arguments fixed by the caller's bounds before
+/// selecting a dictionary, just as for value types under close_in.
+fn bound_at_in(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst, scope: &[c::TyParam]) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
-        args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        args: b.args.iter().map(|t| cx.close_in(t, s, scope)).collect(),
         indices: b.indices.clone(),
         bindings: b
             .bindings
             .iter()
-            .map(|(n, t)| (n.clone(), cx.close(t, s)))
+            .map(|(n, t)| (n.clone(), cx.close_in(t, s, scope)))
             .collect(),
     }
 }
@@ -441,7 +622,7 @@ impl Specialization {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,
             Specialization::Threshold(n) => match cx.body(name) {
-                Some(body) if statement_count(body) > n => Compile::Shared,
+                Some(body) if statement_count(&body) > n => Compile::Shared,
                 _ => Compile::Specialized,
             },
         }

@@ -1,6 +1,6 @@
 //! Fixed and generated comparison requests. These construct candidate terms;
 //! they confer no authority on the kernel's environment.
-use super::{Ctor, Definition, Inductive, Request, Term, prelude};
+use super::{CheckedLogicEnv, Ctor, Definition, Inductive, Request, Term, prelude};
 fn c(n: &str) -> Term {
     cu(n, vec![])
 }
@@ -1411,6 +1411,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
         ));
     }
     out.extend(inductive_requests());
+    out.extend(proposition_requests());
     out
 }
 
@@ -1431,6 +1432,7 @@ pub fn list_inductive() -> Inductive {
                 r#type: pi(s(1), pi(b(0), pi(list(b(1)), list(b(2))))),
             },
         ],
+        after: None,
     }
 }
 
@@ -1455,6 +1457,7 @@ fn tree_inductive() -> Inductive {
                 r#type: pi(pi(c("Nat"), c("Tree")), c("Tree")),
             },
         ],
+        after: None,
     }
 }
 
@@ -1484,6 +1487,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
                 r#type: pi(c(domain), c("D")),
             })
             .to_vec(),
+        after: None,
     };
     add(
         "reject duplicate constructors before checking an unrelated proof",
@@ -1580,6 +1584,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
             name: "Pair.mk".into(),
             r#type: pi(c("Nat"), pi(c("Nat"), c("Pair"))),
         }],
+        after: None,
     };
     let first = |p: Term| {
         apps(
@@ -1673,6 +1678,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
                 r#type: pi(field, c("Bad")),
             },
         ],
+        after: None,
     };
     add(
         "a field is not negative in the type",
@@ -1706,6 +1712,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
                 r#type: pi(l(c("Rose")), c("Rose")),
             },
         ],
+        after: None,
     };
     let roses = |xs: Vec<Term>| {
         xs.into_iter()
@@ -1798,6 +1805,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
             name: "Pred.mk".into(),
             r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))),
         }],
+        after: None,
     };
     let worse = Inductive {
         name: "Worse".into(),
@@ -1807,6 +1815,7 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
             name: "Worse.w".into(),
             r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")),
         }],
+        after: None,
     };
     add(
         "a nested occurrence is positive in the other type's fields",
@@ -1819,6 +1828,322 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         false,
     );
     out
+}
+
+/// Declared propositions (RFC 0070), as source writes them:
+///
+/// ```text
+/// prop Reachable(from: Nat, to: Nat) {
+///     Same => { from === to }
+///     Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }
+/// }
+/// ```
+///
+/// `step(a, b)` is a definition, `b === a + 1`, so the proposition is
+/// admitted after it.
+fn reachable() -> (Definition, Inductive) {
+    let relation = || pi(c("Nat"), pi(c("Nat"), s(0)));
+    let eq = |a: Term, b: Term| apps(cu("Eq", vec![1]), [c("Nat"), a, b]);
+    let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
+    let step = Definition {
+        name: "step".into(),
+        r#type: relation(),
+        value: lam(c("Nat"), lam(c("Nat"), eq(b(0), a(c("Nat.succ"), b(1))))),
+        opaque_body: false,
+    };
+    let ends = |body: Term| pi(c("Nat"), pi(c("Nat"), body));
+    let reachable = Inductive {
+        name: "Reachable".into(),
+        params: 0,
+        r#type: relation(),
+        ctors: vec![
+            Ctor {
+                name: "Reachable.Same".into(),
+                r#type: ends(pi(eq(b(1), b(0)), at(b(2), b(1)))),
+            },
+            Ctor {
+                name: "Reachable.Via".into(),
+                r#type: ends(pi(
+                    c("Nat"),
+                    pi(
+                        apps(c("step"), [b(2), b(0)]),
+                        pi(at(b(1), b(2)), at(b(4), b(3))),
+                    ),
+                )),
+            },
+        ],
+        after: Some("step".into()),
+    };
+    (step, reachable)
+}
+
+/// Declared propositions admitted by a request (RFC 0070).
+fn proposition_requests() -> Vec<(String, Request, bool)> {
+    let mut out = vec![];
+    let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    let (step, reachable) = reachable();
+    let with_step = |i: Inductive, term: Term, r#type: Term| Request {
+        definitions: vec![step.clone()],
+        ..with(vec![i], term, r#type)
+    };
+    let at = |a: Term, b: Term| apps(c("Reachable"), [a, b]);
+    let refl = |a: Term| apps(cu("Eq.refl", vec![1]), [c("Nat"), a]);
+    let same = |a: u64| apps(c("Reachable.Same"), [n(a), n(a), refl(n(a))]);
+    add(
+        "a step of a recursive proposition",
+        with_step(
+            reachable.clone(),
+            apps(c("Reachable.Via"), [n(0), n(1), n(1), refl(n(1)), same(1)]),
+            at(n(0), n(1)),
+        ),
+        true,
+    );
+    add(
+        "a proposition uses only definitions before it",
+        with_step(
+            Inductive {
+                after: None,
+                ..reachable.clone()
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a proposition follows a definition that is declared",
+        with_step(
+            Inductive {
+                after: Some("stride".into()),
+                ..reachable.clone()
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a parameter does not change in a self-reference",
+        with_step(
+            Inductive {
+                params: 2,
+                ..reachable
+            },
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    // Lean would let this one, whose one arm holds only a proof, be taken
+    // apart into any type; here no proposition is.
+    let known = Inductive {
+        name: "Known".into(),
+        params: 1,
+        r#type: pi(s(0), s(0)),
+        ctors: vec![Ctor {
+            name: "Known.Yes".into(),
+            r#type: pi(s(0), pi(b(0), a(c("Known"), b(1)))),
+        }],
+        after: None,
+    };
+    let from_known = |levels: Vec<u32>, to: Term, value: Term, sort: Term| {
+        with(
+            vec![known.clone()],
+            lam(
+                a(c("Known"), c("True")),
+                apps(
+                    cu("Known.rec", levels),
+                    [
+                        c("True"),
+                        lam(a(c("Known"), c("True")), to.clone()),
+                        lam(c("True"), value),
+                        b(0),
+                    ],
+                ),
+            ),
+            pi(a(c("Known"), c("True")), sort),
+        )
+    };
+    add(
+        "a proof of a proposition proves another",
+        from_known(vec![], c("True"), b(0), c("True")),
+        true,
+    );
+    add(
+        "a proof of a proposition computes no value",
+        from_known(vec![], c("Nat"), n(0), c("Nat")),
+        false,
+    );
+    add(
+        "a proposition's recursor has no universe parameter",
+        from_known(vec![1], c("Nat"), n(0), c("Nat")),
+        false,
+    );
+    let arm = |name: &str, r#type: Term, arm: Term| Inductive {
+        name: name.into(),
+        params: 1,
+        r#type,
+        ctors: vec![Ctor {
+            name: format!("{name}.Arm"),
+            r#type: arm,
+        }],
+        after: None,
+    };
+    let bad = |field: Term| {
+        with(
+            vec![arm(
+                "Bad",
+                pi(c("Nat"), s(0)),
+                pi(c("Nat"), pi(field, a(c("Bad"), b(1)))),
+            )],
+            c("Nat"),
+            s(1),
+        )
+    };
+    add(
+        "a proposition is not left of an implication in its own arm",
+        bad(pi(a(c("Bad"), b(0)), c("False"))),
+        false,
+    );
+    add(
+        "a proposition is not nested in another in its own arm",
+        bad(apps(c("Or"), [c("True"), a(c("Bad"), b(0))])),
+        false,
+    );
+    add(
+        "a logical type is not nested in a proposition",
+        with(
+            vec![
+                arm("Has", pi(s(1), s(0)), pi(s(1), pi(b(0), a(c("Has"), b(1))))),
+                Inductive {
+                    name: "Loop".into(),
+                    params: 0,
+                    r#type: s(1),
+                    ctors: vec![Ctor {
+                        name: "Loop.mk".into(),
+                        r#type: pi(a(c("Has"), c("Loop")), c("Loop")),
+                    }],
+                    after: None,
+                },
+            ],
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a logical type has no index",
+        with(
+            vec![Inductive {
+                name: "Vect".into(),
+                params: 0,
+                r#type: pi(c("Nat"), s(1)),
+                ctors: vec![Ctor {
+                    name: "Vect.nil".into(),
+                    r#type: a(c("Vect"), n(0)),
+                }],
+                after: None,
+            }],
+            c("Nat"),
+            s(1),
+        ),
+        false,
+    );
+    out
+}
+
+/// Small random declared propositions, each with the type the Rust kernel
+/// gives its recursor, or an unrelated judgement when it is not admitted:
+/// Lean must agree on both. Each arm has fields that are a `Nat`, an
+/// equality, or a self-reference, alone, under a `forall`, or somewhere it
+/// may not be.
+pub fn arbitrary_propositions(count: usize) -> Vec<(String, Request)> {
+    let mut seed = 0x0070_a5137cfcu64;
+    let mut below = move |n: u64| {
+        seed = seed
+            .wrapping_mul(2862933555777941757)
+            .wrapping_add(3037000493);
+        (seed >> 33) % n
+    };
+    (0..count)
+        .map(|k| {
+            let params = below(3) as u32;
+            let arity = params + below(3) as u32;
+            let mut ctors = vec![];
+            for j in 0..below(3) {
+                // the types of the binders so far: a constructor takes the
+                // parameters, and sometimes its own index variables
+                let own = if below(4) == 0 { params } else { arity };
+                let mut nats: Vec<bool> = vec![true; own as usize];
+                let mut fields = vec![c("Nat"); own as usize];
+                // the proposition, `under` binders below `nats`
+                let reference =
+                    |nats: &[bool], under: u32, keep: bool, below: &mut dyn FnMut(u64) -> u64| {
+                        let depth = nats.len() as u32 + under;
+                        let value = |below: &mut dyn FnMut(u64) -> u64| {
+                            let x = below(nats.len() as u64 + 1) as usize;
+                            if x < nats.len() && nats[x] {
+                                b(depth - 1 - x as u32)
+                            } else {
+                                n(below(3))
+                            }
+                        };
+                        let args: Vec<Term> = (0..arity)
+                            .map(|p| {
+                                if p < params && (keep || below(12) != 0) {
+                                    b(depth - 1 - p)
+                                } else {
+                                    value(below)
+                                }
+                            })
+                            .collect();
+                        apps(c("P"), args)
+                    };
+                for _ in 0..below(4) {
+                    let depth = nats.len() as u32;
+                    let (field, is_nat) = match below(8) {
+                        0 | 1 => (c("Nat"), true),
+                        2 if depth > 0 => (
+                            apps(cu("Eq", vec![1]), [c("Nat"), b(0), b(depth - 1)]),
+                            false,
+                        ),
+                        3 | 4 => (reference(&nats, 0, false, &mut below), false),
+                        5 => (pi(c("Nat"), reference(&nats, 1, false, &mut below)), false),
+                        6 if below(3) == 0 => {
+                            let p = reference(&nats, 0, true, &mut below);
+                            (pi(p, c("False")), false)
+                        }
+                        7 if below(3) == 0 => {
+                            let p = reference(&nats, 0, true, &mut below);
+                            (apps(c("Or"), [c("True"), p]), false)
+                        }
+                        _ => (c("True"), false),
+                    };
+                    fields.push(field);
+                    nats.push(is_nat);
+                }
+                let result = reference(&nats, 0, true, &mut below);
+                ctors.push(Ctor {
+                    name: format!("P.c{j}"),
+                    r#type: fields.into_iter().rev().fold(result, |t, d| pi(d, t)),
+                });
+            }
+            let p = Inductive {
+                name: "P".into(),
+                params,
+                r#type: (0..arity).fold(s(0), |t, _| pi(c("Nat"), t)),
+                ctors,
+                after: None,
+            };
+            let request = CheckedLogicEnv::with_inductives(std::slice::from_ref(&p), vec![])
+                .and_then(|mut env| env.infer(c("P.rec")))
+                .map(|recursor| recursor.request());
+            (
+                format!("arbitrary proposition {k}"),
+                request.unwrap_or_else(|_| with(vec![p], c("Nat"), s(1))),
+            )
+        })
+        .collect()
 }
 
 /// Arbitrary small dependent syntax, compared without a guessed expected

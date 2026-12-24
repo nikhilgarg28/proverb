@@ -2,7 +2,7 @@
 //! This confines crashes and mutable state. All inputs must still be trusted.
 mod cache;
 mod factory;
-pub use cache::ImageCache;
+pub use cache::{ImageCache, ImageFactory};
 use factory::{Factory, Process, Template};
 mod promotion;
 use promotion::Promoter;
@@ -41,7 +41,8 @@ pub struct Limits {
     pub prepare: Duration,
     /// Includes fork, lazy artifact requests and linking. Excludes waiting for a slot.
     pub test: Duration,
-    /// RLIMIT_AS on the template and each child, including LLVM mappings.
+    /// Address space the template and each child may map beyond what the
+    /// process starts with, including LLVM mappings (RLIMIT_AS).
     pub memory_bytes: u64,
 }
 impl Limits {
@@ -187,7 +188,7 @@ impl Pool {
                     (Template::Direct(worker), socket)
                 }
             };
-            // Prebind unique gate names outside ORC callbacks. Table bytes and
+            // Prebind only over-aligned tables. All table bytes and
             // offsets follow the first import, including during promotion.
             wire::write(&mut control, &(program.zeroed(), gates)).await?;
             let (_, linked, timings) = self

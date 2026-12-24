@@ -1,0 +1,19 @@
+//~ exit 7
+// State the variant directly. Search must not open an opaque predicate.
+use std::mem::{replace};
+
+union Slot<T> { Empty, Full(T) }
+
+fn take_full(s: &mut Slot<u32>) -> u32
+    needs(@(match s { Slot::Full(_) => true, Slot::Empty => false }))
+{
+    match replace(&mut s, Slot::Empty) {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let mut s = Slot::Full(7u32);
+    take_full(&mut s)
+}

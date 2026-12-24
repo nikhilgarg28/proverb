@@ -3,7 +3,7 @@
   "paths": [
     "runtime_models::Opt"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 9,
   "tys": [
@@ -52,7 +52,7 @@
   "paths": [
     "runtime_models::R"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 31,
   "tys": [
@@ -101,7 +101,7 @@
   "paths": [
     "runtime_models::Pair"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 354,
   "tys": [
@@ -149,11 +149,11 @@
   "path": 0,
   "paths": [
     "runtime_models::step",
-    "std::logical::Model",
     "runtime_models::R",
+    "std::logical::Model",
     "runtime_models::Opt"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 55,
   "tys": [
@@ -162,7 +162,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -171,7 +171,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -189,7 +189,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           3
@@ -362,10 +362,10 @@
   "path": 0,
   "paths": [
     "runtime_models::get",
-    "std::logical::Model",
-    "runtime_models::Opt"
+    "runtime_models::Opt",
+    "std::logical::Model"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 146,
   "tys": [
@@ -374,7 +374,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -383,7 +383,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           1
@@ -441,19 +441,9 @@
               "scrutinee": {
                 "node": 181,
                 "ty": 2,
-                "role": "runtime",
+                "role": "term",
                 "kind": {
-                  "use": {
-                    "mode": "move",
-                    "place": {
-                      "node": 181,
-                      "ty": 2,
-                      "role": "term",
-                      "kind": {
-                        "local": 0
-                      }
-                    }
-                  }
+                  "local": 0
                 }
               },
               "arms": [
@@ -487,7 +477,7 @@
                     "role": "runtime",
                     "kind": {
                       "use": {
-                        "mode": "move",
+                        "mode": "copy",
                         "place": {
                           "node": 195,
                           "ty": 3,
@@ -535,10 +525,10 @@
   "path": 0,
   "paths": [
     "runtime_models::make",
-    "std::logical::Model",
-    "runtime_models::R"
+    "runtime_models::R",
+    "std::logical::Model"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 210,
   "tys": [
@@ -548,7 +538,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           1
         ],
@@ -557,7 +547,7 @@
     },
     {
       "assoc": {
-        "trait": 1,
+        "trait": 2,
         "name": "M",
         "args": [
           2
@@ -668,7 +658,7 @@
     "runtime_models::get",
     "std::logical::Model"
   ],
-  "file": 34,
+  "file": 26,
   "module": "runtime_models",
   "node": 267,
   "tys": [

@@ -4,6 +4,54 @@
 
 use super::kernel::{Inst, lookup};
 use super::{LogicalTy, Mode, Target, Tm, Ty};
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+
+/// A list that several states share until one of them changes it. A state
+/// is a value, as in the model: each branch, join point and jump keeps its
+/// own. Sharing makes keeping one free, and only a change to a list some
+/// other state still has copies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shared<T>(Rc<Vec<T>>);
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared(Rc::default())
+    }
+}
+
+impl<T> From<Vec<T>> for Shared<T> {
+    fn from(list: Vec<T>) -> Self {
+        Shared(Rc::new(list))
+    }
+}
+
+impl<T> FromIterator<T> for Shared<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        Vec::from_iter(items).into()
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Vec<T> {
+        &self.0
+    }
+}
+
+impl<T: Clone> DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 /// One step of a place's path, with each index evaluated: a path is fixed
 /// where it is used (`core.check.hold`).
@@ -241,6 +289,10 @@ pub struct Hold {
     /// The place pinned by `enter`, until `exit` moves it: held by `&`
     /// meanwhile (`core.check.enter.pinned`).
     pub pinned: Option<RPlace>,
+    /// The hold's own place while a scope is entered through it by `&mut`:
+    /// held by `&mut` until `exit`, so nothing reads or writes it past what
+    /// the scope lent (`core.check.enter.exclusive`).
+    pub own: Option<RPlace>,
     pub exit_fn: Option<Target>,
     pub exited: bool,
 }
@@ -253,6 +305,7 @@ impl Hold {
             kind: HoldKind::Path,
             entered: false,
             pinned: None,
+            own: None,
             exit_fn: None,
             exited: false,
         }
@@ -267,19 +320,19 @@ impl Hold {
 /// payload sets the place to that value.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct State {
-    pub locals: Vec<(String, Local)>,
-    pub holds: Vec<Hold>,
-    pub logic: Vec<(String, LogicalTy)>,
-    pub known: Vec<(RPlace, String)>,
-    pub payloads: Vec<(RPlace, String, Tm)>,
+    pub locals: Shared<(String, Local)>,
+    pub holds: Shared<Hold>,
+    pub logic: Shared<(String, LogicalTy)>,
+    pub known: Shared<(RPlace, String)>,
+    pub payloads: Shared<(RPlace, String, Tm)>,
     /// The names bound by the enclosing `open`s, type and logical, each
     /// with the trait value type of the place it was opened from
     /// (`core.any.open`).
-    pub opened: Vec<(String, Ty)>,
+    pub opened: Shared<(String, Ty)>,
     /// The function's type and const parameters not bounded `Closed`, and
     /// the logical variables declared `Closed` (`core.any.witness`).
-    pub open_params: Vec<String>,
-    pub closed_vars: Vec<String>,
+    pub open_params: Shared<String>,
+    pub closed_vars: Shared<String>,
 }
 
 impl State {
@@ -287,11 +340,15 @@ impl State {
         lookup(&self.locals, x)
     }
 
+    /// The entry `lookup` finds, to change.
+    pub fn local_mut(&mut self, x: &str) -> Option<&mut Local> {
+        let i = self.locals.iter().position(|e| e.0 == x)?;
+        Some(&mut self.locals[i].1)
+    }
+
     pub fn set_content(mut self, x: &str, c: Content) -> State {
-        for e in &mut self.locals {
-            if e.0 == x {
-                e.1.content = c.clone();
-            }
+        if let Some(l) = self.local_mut(x) {
+            l.content = c;
         }
         self
     }
@@ -326,7 +383,10 @@ impl State {
     /// The logical variables `xs` are closed from here on: bound as
     /// `Closed` results of a call (`core.any.witness`).
     pub fn close(mut self, xs: impl IntoIterator<Item = String>) -> State {
-        self.closed_vars.extend(xs);
+        let mut xs = xs.into_iter().peekable();
+        if xs.peek().is_some() {
+            self.closed_vars.extend(xs);
+        }
         self
     }
 
@@ -346,21 +406,40 @@ impl State {
         self
     }
 
-    /// Every place a hold in force keeps held, with its mode.
-    /// The places held, with a pinned place held by `&`.
+    /// Some hold in force keeps the local `x` or a part of it held.
+    pub fn holds_on(&self, x: &str) -> bool {
+        self.any_held(|p, _| matches!(&p.root, Root::Loc(y) if y == x))
+    }
+
+    /// `test` holds of some entry of `held`: every use of a place asks this.
+    pub fn any_held(&self, mut test: impl FnMut(&RPlace, Mode) -> bool) -> bool {
+        self.holds.iter().any(|h| {
+            h.held.iter().any(|e| test(&e.0, e.1))
+                || h.pinned.as_ref().is_some_and(|p| test(p, Mode::Shr))
+                || h.own.as_ref().is_some_and(|p| test(p, Mode::Mut))
+        })
+    }
+
+    /// Every place a hold in force keeps held, with its mode; a pinned
+    /// place is held by `&`, an exclusive scope's own place by `&mut`.
     pub fn held(&self) -> impl Iterator<Item = (&RPlace, Mode)> {
         self.holds.iter().flat_map(|h| {
             h.held
                 .iter()
                 .map(|e| (&e.0, e.1))
                 .chain(h.pinned.iter().map(|p| (p, Mode::Shr)))
+                .chain(h.own.iter().map(|p| (p, Mode::Mut)))
         })
     }
 
     /// The variant facts that survive a change of the place `p`.
     pub fn forget(mut self, p: &RPlace) -> State {
-        self.known.retain(|e| !p.may_lead(&e.0));
-        self.payloads.retain(|e| !p.may_lead(&e.0));
+        if self.known.iter().any(|e| p.may_lead(&e.0)) {
+            self.known.retain(|e| !p.may_lead(&e.0));
+        }
+        if self.payloads.iter().any(|e| p.may_lead(&e.0)) {
+            self.payloads.retain(|e| !p.may_lead(&e.0));
+        }
         self
     }
 

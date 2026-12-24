@@ -1,0 +1,13 @@
+//~ question: Can a `let` with no type give a call's proof another name?
+//~ spec: fn.contract.explicit
+
+fn same(n: u32) -> (r: u32) gives(@(r === n)) {
+    n
+}
+
+fn f(n: u32) -> u32 {
+    let r # known = same(n);
+    let again = known;
+    let _checked: @(r === n) = again;
+    r
+}

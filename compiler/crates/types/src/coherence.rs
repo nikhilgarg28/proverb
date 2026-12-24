@@ -41,7 +41,7 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
         ),
-        Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
+        Kind::Associated(tr, _, l, _) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
             ("structural model".into(), vec![i.at(l, 0)])
         }
         Kind::Adt(id, l) => {
@@ -165,6 +165,22 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
         return None;
     }
 
+    // The structural model of a local record belongs to its declaring
+    // crate. A custom Model implementation can select a foreign type.
+    if world.is_model_relation(trait_id)
+        && let Kind::Associated(model, _, list, _) = sigs.interner.global_kind(imp.self_ty)
+        && world.is_lang(model, "model")
+        && let [of] = sigs.interner.global_list(list)
+        && let Kind::Adt(id, _) = sigs.interner.global_kind(*of)
+        && world.module(world.item(id).module).package == owning_crate
+        && !sigs.impls.iter().any(|other| {
+            matches!(other.interface, Some((Def::Item(t), _)) if t == model)
+                && matches!(sigs.interner.global_kind(other.self_ty), Kind::Adt(other_id, _) if other_id == id)
+        })
+    {
+        return None;
+    }
+
     let args = imp.interface_args.as_ref()?;
     let mut uncovered = None;
     let mut local = None;
@@ -221,11 +237,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let node = reader.node(imp.file, imp.node);
-        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
-            && !node.children().any(|c| {
-                c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
-            })
-        {
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
             let at = node
                 .child(proverb_syntax::Kind::Impl)
                 .unwrap_or(node)

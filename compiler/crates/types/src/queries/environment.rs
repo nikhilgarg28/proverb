@@ -67,7 +67,7 @@ impl<'p> Environment<'p> {
             if seen.contains(&b) {
                 continue;
             }
-            if let Some(d) = self.program.traits.iter().find(|d| d.name == b.name) {
+            if let Some(d) = self.program.interfaces().find(|d| d.name == b.name) {
                 let mut subst = Substitution::default();
                 subst.types.insert("Self".into(), b.receiver.clone());
                 subst.types.extend(
@@ -129,7 +129,7 @@ impl<'p> Environment<'p> {
             let Ty::Assoc(name, receiver, args, indices, member, own) = t else {
                 unreachable!()
             };
-            let Some(tr) = self.program.traits.iter().find(|t| &t.name == name) else {
+            let Some(tr) = self.program.interfaces().find(|t| &t.name == name) else {
                 continue;
             };
             let Some(assoc) = tr.associated.iter().find(|a| &a.name == member) else {
@@ -210,7 +210,7 @@ impl<'p> Environment<'p> {
                     return true;
                 }
             }
-            if let Some(d) = self.program.traits.iter().find(|d| d.name == b.name) {
+            if let Some(d) = self.program.interfaces().find(|d| d.name == b.name) {
                 let mut subst = Substitution::default();
                 subst.types.insert("Self".into(), b.receiver.clone());
                 subst.types.extend(
@@ -256,7 +256,7 @@ impl<'p> Environment<'p> {
             if this.normalized_bound_evidence(scope, &a) {
                 return Ok(Evidence::Bound);
             }
-            let (d, m) = matching::select(&this.program.impls, &a)?;
+            let (d, m) = matching::select(this.program.candidates(&a), &a)?;
             if m.constraints.iter().any(|(lhs, rhs)| lhs != rhs) {
                 return Err(format!("{}: logical indices do not agree", a.name));
             }
@@ -321,8 +321,7 @@ impl<'p> Environment<'p> {
                     };
                     let d = this
                         .program
-                        .traits
-                        .iter()
+                        .interfaces()
                         .find(|d| d.name == *n)
                         .ok_or_else(|| format!("unknown trait {n}"))?;
                     let assoc = d
@@ -391,8 +390,7 @@ impl<'p> Environment<'p> {
                 Ty::Assoc(n, _, _, _, member, _) => {
                     let a = this
                         .program
-                        .traits
-                        .iter()
+                        .interfaces()
                         .find(|d| d.name == *n)
                         .and_then(|d| d.associated.iter().find(|a| a.name == *member))
                         .ok_or_else(|| format!("unknown associated type {member}"))?;
@@ -427,26 +425,23 @@ impl<'p> Environment<'p> {
                             ..Classes::default()
                         });
                     }
-                    let (parameters, logical, fields, copy, discard) = if let Some(d) = this
-                        .program
-                        .structs
-                        .iter()
-                        .find(|d| d.definition.name == *n)
-                    {
-                        (
-                            &d.parameters,
-                            &d.indices,
-                            d.definition
-                                .fields
-                                .iter()
-                                .map(|(_, t)| t)
-                                .collect::<Vec<_>>(),
-                            d.definition.copy,
-                            !d.definition.linear,
-                        )
-                    } else {
-                        return Err(format!("unknown generic type {n}"));
-                    };
+                    let (parameters, logical, fields, copy, discard, drops) =
+                        if let Some(d) = this.program.structure(n) {
+                            (
+                                &d.parameters,
+                                &d.indices,
+                                d.definition
+                                    .fields
+                                    .iter()
+                                    .map(|(_, t)| t)
+                                    .collect::<Vec<_>>(),
+                                d.definition.copy,
+                                !d.definition.linear,
+                                d.definition.drops,
+                            )
+                        } else {
+                            return Err(format!("unknown generic type {n}"));
+                        };
                     if parameters.len() != args.len() || logical.len() != indices.len() {
                         return Err(format!("{n}: wrong generic argument count"));
                     }
@@ -466,7 +461,7 @@ impl<'p> Environment<'p> {
                     for f in fields {
                         let f = this.classes(scope, &subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= f.discard;
+                        c.discard &= drops || f.discard;
                     }
                     c
                 }
@@ -505,18 +500,14 @@ impl<'p> Environment<'p> {
                 }
             }
             Ty::Apply(n, args, indices) => {
-                let (parameters, logical, bounds): (&[_], &[_], &[_]) = if let Some(d) = self
-                    .program
-                    .structs
-                    .iter()
-                    .find(|d| d.definition.name == *n)
-                {
-                    (&d.parameters, &d.indices, &d.bounds)
-                } else if let Some(d) = self.program.permissions.iter().find(|d| d.name == *n) {
-                    (&d.parameters, &d.indices, &d.bounds)
-                } else {
-                    return Err(format!("unknown generic type {n}"));
-                };
+                let (parameters, logical, bounds): (&[_], &[_], &[_]) =
+                    if let Some(d) = self.program.structure(n) {
+                        (&d.parameters, &d.indices, &d.bounds)
+                    } else if let Some(d) = self.program.permissions.iter().find(|d| d.name == *n) {
+                        (&d.parameters, &d.indices, &d.bounds)
+                    } else {
+                        return Err(format!("unknown generic type {n}"));
+                    };
                 for t in args {
                     self.well_formed(scope, t)?;
                 }
@@ -541,8 +532,7 @@ impl<'p> Environment<'p> {
                 self.application_well_formed(scope, &a)?;
                 let decl = self
                     .program
-                    .traits
-                    .iter()
+                    .interfaces()
                     .find(|d| d.name == *n)
                     .and_then(|d| d.associated.iter().find(|a| a.name == *m))
                     .ok_or_else(|| format!("unknown associated type {m}"))?;
@@ -576,8 +566,7 @@ impl<'p> Environment<'p> {
     pub fn application_well_formed(&mut self, scope: &Scope, a: &TraitApplication) -> Result<()> {
         let d = self
             .program
-            .traits
-            .iter()
+            .interfaces()
             .find(|d| d.name == a.name)
             .ok_or_else(|| format!("unknown trait {}", a.name))?;
         self.well_formed(scope, &a.receiver)?;
@@ -650,6 +639,7 @@ mod tests {
         let wrapper = |name: &str| Ty::Apply("Wrap".into(), vec![Ty::Param(name.into())], vec![]);
         let declarations = Declarations {
             impls: vec![ImplDecl {
+                source: Some(crate::ImplId(0)),
                 name: "lift".into(),
                 parameters: vec![parameter("T")],
                 indices: vec!["k".into()],

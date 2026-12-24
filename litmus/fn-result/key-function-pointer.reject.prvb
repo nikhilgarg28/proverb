@@ -1,0 +1,11 @@
+//~ question: Has a function with a logical result a function pointer?
+//~ spec: fn.result.logical
+//~ rfc: 0077
+
+struct Tag<n: Nat> { v: u32 }
+
+fn tag(v: u32) -> (n: Nat, t: Tag<n>) { (3, Tag { v }) }
+
+fn main() {
+    let p: fn(u32) -> (Nat, u32) = tag; //~ error[P0226]: a pointer has no place for the logical result
+}

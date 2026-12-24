@@ -6,11 +6,13 @@ use workspace::Workspace;
 fn diagnose(source: &str) -> Option<String> {
     let w = Workspace::new();
     w.write("main.prvb", source);
-    let out = w.run(&["check", "--loose", "--pointer-width", "64", "main.prvb"]);
+    let out = w.run(&["check", "--pointer-width", "64", "main.prvb"]);
     if out.status.success() {
         return None;
     }
-    let message = String::from_utf8(out.stderr).unwrap();
+    let message = String::from_utf8(out.stderr)
+        .unwrap()
+        .replace(&format!("{}/", w.0.display()), "");
     assert!(message.starts_with("error[P0312]"), "{source}\n{message}");
     assert!(!message.contains("compiler"), "{message}");
     Some(message)
@@ -56,6 +58,18 @@ fn left_shift_requires_a_fitting_product_and_remainder_a_nonzero_divisor() {
     }
 }
 
+/// The search asks which fns are powers of two by reading their bodies.
+/// Comparing `5001` with `pow2(5000)` instead overflowed the stack.
+#[test]
+fn a_large_literal_beside_a_power_of_two_is_refused_not_computed() {
+    let source = "fn f(x: u32, n: u32, k: u32) -> (r: u32) needs(@(x > 5000)) gives(@(r > 5000)) { let _sum = x.wrapping_add(k); x >> n }";
+    let message = diagnose(source).expect("a shift can fall below the bound");
+    assert!(
+        message.contains("cannot prove the function's guarantee"),
+        "{message}"
+    );
+}
+
 #[test]
 fn rendered_shift_and_remainder_diagnostics() {
     for (file, source) in [
@@ -78,6 +92,33 @@ fn rendered_shift_and_remainder_diagnostics() {
             std::fs::read_to_string(path).unwrap().trim_end(),
             actual.trim_end()
         );
+    }
+}
+
+/// The run-time operations' facts are exactly those of `ops.result-facts`:
+/// nothing stronger, and only from a proof that the divisor is not zero.
+#[test]
+fn a_quotient_by_a_variable_gives_only_what_holds() {
+    for (source, message) in [
+        (
+            "fn f(a: u32, m: u32) -> (r: u32) needs(@(m != 0)) gives(@(r + 1 < m)) { a % m }",
+            "cannot prove the function's guarantee at this return",
+        ),
+        (
+            "fn f(a: u32, m: u32) -> (r: u32) needs(@(m != 0)) gives(@(r < a)) { a / m }",
+            "cannot prove the function's guarantee at this return",
+        ),
+        (
+            "fn f(a: u32, m: u32, h: @(m != 1)) -> u32 { (a % m) by h }",
+            "this term does not prove `b != 0`",
+        ),
+        (
+            "fn f(a: u32, m: u32) -> u32 { let mut d = a; d /= m; d }",
+            "cannot prove `b != 0`",
+        ),
+    ] {
+        let actual = diagnose(source).expect(source);
+        assert!(actual.contains(message), "{source}\n{actual}");
     }
 }
 

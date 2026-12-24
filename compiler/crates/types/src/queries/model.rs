@@ -7,6 +7,9 @@ use proverb_resolve::ItemId;
 pub enum Term {
     Var(String),
     Scope(u32, ItemId),
+    /// Part `j` of a tuple key, as the compiler's tuple scope reads its
+    /// components' keys (`gen.scope.tuple`).
+    Part(usize, Box<Term>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -57,6 +60,7 @@ pub struct AssociatedDefinition {
     pub value: Ty,
 }
 pub struct TraitDecl {
+    pub fungible: bool,
     pub name: String,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<String>,
@@ -64,6 +68,9 @@ pub struct TraitDecl {
     pub associated: Vec<AssociatedDecl>,
 }
 pub struct ImplDecl {
+    /// The source implementation it encodes; none for one the compiler
+    /// provides (`gen.scope.tuple`, `perm.fungible.builtin`).
+    pub source: Option<crate::ImplId>,
     pub name: String,
     pub parameters: Vec<TypeParameter>,
     pub indices: Vec<String>,
@@ -76,6 +83,9 @@ pub struct StructDecl {
     pub fields: Vec<(String, Ty)>,
     pub copy: bool,
     pub linear: bool,
+    /// Implements `Drop`: `Discard` whatever its fields are
+    /// (`values.drop.discharges`).
+    pub drops: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,
@@ -92,6 +102,7 @@ pub struct GenericPermissionDecl {
 }
 #[derive(Default)]
 pub struct Declarations {
+    pub(super) base: Option<std::sync::Arc<super::Shared>>,
     pub atoms: Vec<StructDecl>,
     pub structs: Vec<GenericStructDecl>,
     pub traits: Vec<TraitDecl>,
@@ -100,6 +111,43 @@ pub struct Declarations {
 }
 impl Declarations {
     pub fn atom(&self, name: &str) -> Option<&StructDecl> {
-        self.atoms.iter().find(|a| a.name == name)
+        self.atoms
+            .iter()
+            .find(|a| a.name == name)
+            .or_else(|| self.base.as_ref()?.program.atom(name))
+    }
+    pub fn structure(&self, name: &str) -> Option<&GenericStructDecl> {
+        self.structs
+            .iter()
+            .find(|d| d.definition.name == name)
+            .or_else(|| {
+                let b = self.base.as_ref()?;
+                Some(&b.program.structs[*b.structs.get(name)?])
+            })
+    }
+    pub fn interfaces(&self) -> impl Iterator<Item = &TraitDecl> {
+        self.traits
+            .iter()
+            .chain(self.base.iter().flat_map(|b| &b.program.traits))
+    }
+    pub fn candidates<'a>(&'a self, a: &TraitApplication) -> impl Iterator<Item = &'a ImplDecl> {
+        let mut indexed = None;
+        let mut other = &[][..];
+        if let Some(b) = &self.base {
+            if !b.by_receiver.is_empty()
+                && let Ty::Apply(name, ..) = &a.receiver
+            {
+                indexed = b
+                    .by_receiver
+                    .get(name)
+                    .map(|ids| ids.iter().map(|i| &b.program.impls[*i]));
+            } else {
+                other = &b.program.impls;
+            }
+        }
+        self.impls
+            .iter()
+            .chain(other)
+            .chain(indexed.into_iter().flatten())
     }
 }

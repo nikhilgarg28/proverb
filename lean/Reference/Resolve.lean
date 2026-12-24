@@ -52,6 +52,7 @@ def prelude : List (String × String) :=
    ("assert", "ops"), ("unreachable", "ops"),
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
+   ("Or", "logical"), ("Exists", "logical"),
    ("snap", "logical"), ("final", "logical"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
@@ -249,7 +250,23 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
                 nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2),
                 ctor := f.kind c == "StructItem" && (f.child c "TupleFieldList").isSome }
             w := { w with items := w.items.push it }
-  return w
+  -- Pair declarations independently of block order. An open signature
+  -- contributes visibility and the completing declaration supplies identity.
+  let mut items := #[]
+  for it in w.items do
+    let src := w.files[it.file]!.src
+    let paired (other : Item) := other.module == it.module && other.name == it.name && other.kind == it.kind
+    if src.block == some "spec" && src.has it.node "Semi" &&
+        w.items.any (fun other => paired other && w.files[other.file]!.src.block == some "impl") then
+      continue
+    let mut vis := it.vis
+    if src.block == some "impl" then
+      if let some decl := w.items.find? (fun other => paired other &&
+          w.files[other.file]!.src.block == some "spec" && w.files[other.file]!.src.has other.node "Semi") then
+        vis := decl.vis
+    if src.block.isSome && vis == .file then vis := .modl
+    items := items.push { it with vis }
+  return { w with items }
 
 namespace World
 
@@ -428,10 +445,14 @@ def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool 
   if f.kind p == "ConstParam" then false else
   let names := outer ++ (f.nodes g).filterMap (fun n => (f.child n "Ident").map f.text)
   !((f.child p "Bounds").map fun bs => (f.nodes bs).any fun b =>
-    (f.nodes b).any fun path =>
+    f.isTypeBound b || (f.nodes b).any fun path =>
       let words := headerSegments f path
       match words with
       | [n] => names.contains n || ((w.headerName fi words).map w.logicalType).getD false
+      -- `Self::Key` or `T::Key`: an associated type, never a trait, so a
+      -- parameter it bounds is a value of it
+      | n :: _ :: _ => n == "Self" || names.contains n ||
+          ((w.headerName fi words).map w.logicalType).getD false
       | _ => ((w.headerName fi words).map w.logicalType).getD false).getD false
 
 def argumentSpaces (w : World) (d : Def) : Array Bool :=
@@ -719,14 +740,19 @@ def proposition (w : World) : Def → Bool
   | _ => false
 
 /-- A path, given the tokens of its names. -/
-def path (segs : Array Nat) (ty : Bool := false) : M Def := do
+def path (segs : Array Nat) (ty : Bool := false) (absolute : Bool := false) : M Def := do
   let f := (← read).f
   let mut prev : Def := .unresolved
   for k in [0:segs.size] do
     let tok := segs[k]!
     let name := f.text tok
     let d ← if k == 0 then do
-        if f.kind tok == "SelfUpper" then do
+        if absolute then do
+          let w := (← read).w
+          match w.package name with
+          | some pi => pure (.module w.roots[pi]!)
+          | none => report "P0100" tok; pure .unresolved
+        else if f.kind tok == "SelfUpper" then do
           if (← get).selfType then pure Def.selfType
           else do
             -- reported at each use, not once in the file
@@ -851,7 +877,7 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       report "P0100" segs[0]!
       use segs[0]! .unresolved
   else if !segs.isEmpty then
-    notModule (← path segs ty) segs.back!
+    notModule (← path segs ty ((f.children n)[0]?.any (f.kind · == "ColonColon"))) segs.back!
   for x in extra do
     if f.kind x == "GenericArgs" then
       let st ← get
@@ -888,7 +914,17 @@ partial def calleePath (n : Nat) : M Unit := do
 partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
   let f := (← read).f
   for (arg, index) in (f.nodes n).zipIdx do
-    if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
+    if f.kind arg == "PathType" then
+      let ty ← match spaces[index]? with
+        | some space => pure space
+        -- a member only types can find: one name that is a value and no
+        -- type is a logical argument (`types.param.index`)
+        | none => do
+          let segs := ((f.nodes arg).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+            (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+          if segs.size != 1 then pure true else
+          pure ((← probe segs true) != .unresolved || (← probe segs false) == .unresolved)
+      segPath arg ty
     else visit arg
 
 /-- The one type argument of `Any`: `<|S: B, ..| -> Body>`
@@ -1123,7 +1159,9 @@ partial def generics (n : Nat) : M Unit := do
         let saved ← get
         let d ← path heads true
         set saved
-        ty := !c.w.logicalType d
+        -- `Self::Key` or `T::Key`: an associated type, never a trait, so
+        -- a parameter it bounds is a value of it
+        ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
   -- later one, and none is missing after the first
@@ -1523,6 +1561,9 @@ partial def visit (n : Nat) : M Unit := do
   | "CallExpr" =>
     for c in f.nodes n do
       if f.kind c == "PathExpr" then calleePath c else visit c
+  | "MethodCall" =>
+    for c in f.nodes n do
+      if f.kind c == "GenericArgs" then genericArguments c #[] else visit c
   | "QualifiedExpr" | "QualifiedType" =>
     let mut interface := Def.unresolved
     let mut member := none
@@ -1720,17 +1761,20 @@ def imports : M Unit := do
   let f := c.f
   for it in f.nodes 0 do
     if f.kind it != "UseItem" then continue
-    let list := f.child it "ImportList"
+    let tree := (f.child it "UseTree").getD it
+    let list := f.child tree "ImportList"
     let mut segs := #[]
     let mut alias := none
     let mut afterAs := false
-    for t in f.children it do
+    for t in f.children tree do
       if f.kind t == "As" then afterAs := true
-      else if f.kind t == "Ident" then
+      else if ["Ident", "SelfLower"].contains (f.kind t) then
         if afterAs then alias := some t else segs := segs.push t
     if segs.isEmpty then continue
-    let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
-    let mut mod := c.w.roots[pkg]!
+    let mut mod := c.w.files[c.fi]!.module
+    if f.kind segs[0]! != "SelfLower" then
+      let some pkg := c.w.package (f.text segs[0]!) | report "P0103" segs[0]!; continue
+      mod := c.w.roots[pkg]!
     use segs[0]! (.module mod)
     if list.isSome && alias.isSome then
       report "P0103" alias.get!
@@ -1750,8 +1794,9 @@ def imports : M Unit := do
       if segs.size == 1 then bring tok (.module mod)
       else for d in (← importTargets mod segs.back!) do bring tok d
     | some l =>
-      -- Entries remain tokens in the lossless CST: `name [as alias]`.
-      let ts := f.children l
+      -- Module imports group each list entry in its own UseTree.
+      let ts := (f.children l).flatMap fun t =>
+        if f.kind t == "UseTree" then f.children t else #[t]
       let mut i := 0
       while i < ts.size do
         let t := ts[i]!
@@ -1832,6 +1877,14 @@ def resolveFile (w : World) (pre : List (String × Def)) (fi : Nat) : FileResult
   let f := w.files[fi]!.src
   let ctx : Ctx := { w, fi, f, prelude := pre }
   let run : M Unit := do
+    -- Both blocks share the module's imports. Only record the tokens
+    -- and diagnostics that belong to the file being compared.
+    if f.block.isSome then
+      for sibling in [0:w.files.size] do
+        let other := w.files[sibling]!
+        if sibling != fi && other.module == w.files[fi]!.module && other.src.block.isSome then
+          let (_, inherited) := (imports { ctx with fi := sibling, f := other.src }).run {}
+          modify fun st => { st with imports := st.imports ++ inherited.imports }
     imports
     for c in f.nodes 0 do
       if f.kind c == "ForeignBlock" then

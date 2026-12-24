@@ -1,8 +1,15 @@
-//! Inductive types admitted by a request (RFC 0031): checked, then added
-//! with their constructors and recursor, whose iota reduction applies the
-//! recursor to a constructor application.
+//! Inductive declarations admitted by a request: checked, then added with
+//! their constructors and recursor.
 //!
-//! Admitted: a type in `Type` with parameters and no indices, whose
+//! A declared proposition (RFC 0070, `core.decl.prop`) is an inductive
+//! family in `Prop`: parameters, then indices, which a self-reference may
+//! change. Its fields are strictly positive as below, with no nested
+//! occurrence, and of any size. Its recursor proves only propositions, so
+//! it has no universe parameter and no reduction rule: what it makes is a
+//! proof, and any two proofs of one proposition are equal.
+//!
+//! A logical type (RFC 0031) has a recursor whose iota reduction applies it
+//! to a constructor application. Admitted: a type in `Type` with parameters and no indices, whose
 //! constructors' fields are strictly positive: a field either does not
 //! mention the type, or is the type at its parameters, or a nested
 //! occurrence (another admitted inductive applied to arguments that mention
@@ -23,29 +30,38 @@ use super::{Context, Id, Kernel, Node, Result, Term};
 use serde::{Deserialize, Serialize};
 
 /// A constructor: its name `T.c` and its closed type, a Pi type over the
-/// type's parameters then its fields, ending in the type at its parameters.
+/// type's parameters then its fields, ending in the type at its parameters
+/// (and, for a proposition, at some indices).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ctor {
     pub name: String,
     pub r#type: Term,
 }
 
-/// An inductive type: its type is a Pi type over `params` parameters ending
-/// in `Type`.
+/// An inductive declaration: its type is a Pi type over `params` parameters
+/// ending in `Type`, or, for a declared proposition, over its parameters and
+/// then its indices, ending in `Prop`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inductive {
     pub name: String,
     pub params: u32,
     pub r#type: Term,
     pub ctors: Vec<Ctor>,
+    /// The definition it is admitted right after, so that its constructors
+    /// may use that definition; `None`: before every definition.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
-/// An admitted inductive type and the auxiliary types of its block.
+/// An admitted inductive declaration and the auxiliary types of its block.
 #[derive(Clone)]
 pub(super) struct Admitted {
     params: u32,
     /// The parameters' types, each under the parameters before it.
     param_types: Vec<Term>,
+    /// A declared proposition's indices' types, each under the parameters
+    /// and the indices before it; `None` for a logical type.
+    prop: Option<Vec<Term>>,
     ctors: Vec<AdmittedCtor>,
     /// The auxiliary types of its nested occurrences, block types 1, 2, ..
     /// in order of first occurrence; `T.rec_k` is the recursor of block
@@ -73,12 +89,33 @@ struct AdmittedCtor {
     /// The fields' types, each under the parameters and the fields before
     /// it.
     fields: Vec<Term>,
-    /// For each field, `Some((b, m))` when it is recursive: block type `b`
-    /// at its parameters under `m` function arguments.
-    recursive: Vec<Option<(u32, u32)>>,
+    /// For each field, what it is when it is recursive.
+    recursive: Vec<Option<Recursive>>,
+    /// The indices the constructor proves the proposition at, under the
+    /// parameters and the fields; empty for a logical type.
+    at: Vec<Term>,
+}
+
+/// A recursive field: block type `block` at its parameters and `at` the
+/// indices, under `args` function arguments. The indices are under the
+/// parameters, the fields before it and those arguments.
+#[derive(Clone)]
+struct Recursive {
+    block: u32,
+    args: u32,
+    at: Vec<Term>,
 }
 
 impl Admitted {
+    /// Whether it is a declared proposition.
+    pub(super) fn is_prop(&self) -> bool {
+        self.prop.is_some()
+    }
+
+    fn indices(&self) -> &[Term] {
+        self.prop.as_deref().unwrap_or_default()
+    }
+
     fn blocks(&self) -> u32 {
         1 + self.aux.len() as u32
     }
@@ -258,6 +295,32 @@ fn lift(t: &Term, by: u32, cutoff: u32) -> Term {
     }
 }
 
+/// `t` as `name` at its `params` parameters, `depth` binders below them,
+/// and then `indices` arguments that do not mention `name`: those
+/// arguments, or `None` when it is something else.
+fn self_reference(
+    name: &str,
+    params: u32,
+    indices: usize,
+    t: &Term,
+    depth: u32,
+) -> Option<Vec<Term>> {
+    let mut at = vec![];
+    let mut t = t;
+    for _ in 0..indices {
+        let Term::App { r#fn, arg } = t else {
+            return None;
+        };
+        if mentions(arg, name) {
+            return None;
+        }
+        at.push((**arg).clone());
+        t = r#fn;
+    }
+    at.reverse();
+    (*t == at_params(name, params, depth)).then_some(at)
+}
+
 fn mentions(t: &Term, name: &str) -> bool {
     match t {
         Term::Constant { name: n, .. } => n == name,
@@ -344,7 +407,35 @@ impl Kernel {
         (b < a.blocks()).then_some((t.as_str(), b))
     }
 
-    /// Check and add an inductive type (RFC 0031).
+    /// Whether an admitted inductive declaration is a proposition.
+    pub(super) fn is_prop(&self, t: &str) -> bool {
+        self.inductives.get(t).is_some_and(Admitted::is_prop)
+    }
+
+    /// Admit, in order, those of `inductives` that follow the definition
+    /// `after`, or precede every definition.
+    pub(super) fn admit_inductives_after(
+        &mut self,
+        inductives: &[Inductive],
+        after: Option<&str>,
+    ) -> Result<()> {
+        inductives
+            .iter()
+            .filter(|i| i.after.as_deref() == after)
+            .try_for_each(|i| self.admit_inductive(i))
+    }
+
+    /// Take out an admitted inductive declaration, from a kernel that has
+    /// checked nothing with it.
+    pub(super) fn forget_inductive(&mut self, i: &Inductive) {
+        self.inductives.remove(&i.name);
+        self.inductive_types.remove(&i.name);
+        for c in &i.ctors {
+            self.ctor_of.remove(&c.name);
+        }
+    }
+
+    /// Check and add an inductive declaration (RFC 0031, RFC 0070).
     pub(super) fn admit_inductive(&mut self, i: &Inductive) -> Result<()> {
         // Check this entire block against itself as well as the prefix.
         // The auxiliary recursor names become known only after classification.
@@ -371,25 +462,35 @@ impl Kernel {
         let Some((param_types, sort)) = telescope(&i.r#type, i.params) else {
             return Err("an inductive type has fewer parameters than it declares".into());
         };
-        if sort != (Term::Sort { level: 1 }) {
-            return Err("an inductive type is not in Type, or has indices".into());
-        }
+        let prop = match all_binders(&sort) {
+            (none, Term::Sort { level: 1 }) if none.is_empty() => None,
+            (indices, Term::Sort { level: 0 }) => Some(indices),
+            _ => {
+                return Err(format!(
+                    "{} is neither a type without indices nor a proposition",
+                    i.name
+                ));
+            }
+        };
         // Recursive fields may refer to the type. Its recursors must
         // remain unknown until all their minor premises have been checked.
         self.inductive_types.insert(i.name.clone(), ty);
-        let checked = self.admit_block(i, &param_types).and_then(|(ctors, aux)| {
-            for k in 1..=aux.len() {
-                let n = format!("{}.rec_{k}", i.name);
-                if names.contains(n.as_str()) || self.name_taken(&n) {
-                    return Err(format!("duplicate logical definition {n}"));
-                }
-            }
-            Ok((ctors, aux))
-        });
+        let checked =
+            self.admit_block(i, &param_types, prop.as_deref())
+                .and_then(|(ctors, aux)| {
+                    for k in 1..=aux.len() {
+                        let n = format!("{}.rec_{k}", i.name);
+                        if names.contains(n.as_str()) || self.name_taken(&n) {
+                            return Err(format!("duplicate logical definition {n}"));
+                        }
+                    }
+                    Ok((ctors, aux))
+                });
         let (ctors, aux) = checked.inspect_err(|_| {
             self.inductive_types.remove(&i.name);
             // A retry may give the same type name a different telescope.
             self.inferred.clear();
+            self.compared.clear();
         })?;
         for (k, c) in ctors.iter().enumerate() {
             self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
@@ -399,6 +500,7 @@ impl Kernel {
             Admitted {
                 params: i.params,
                 param_types,
+                prop,
                 ctors,
                 aux,
             },
@@ -414,6 +516,7 @@ impl Kernel {
         &mut self,
         i: &Inductive,
         param_types: &[Term],
+        prop: Option<&[Term]>,
     ) -> Result<(Vec<AdmittedCtor>, Vec<Aux>)> {
         let n = i.params;
         let mut params = vec![];
@@ -435,12 +538,13 @@ impl Kernel {
             }
             let (fields, result) = all_binders(&rest);
             let k = fields.len() as u32;
-            if result != at_params(&i.name, n, k) {
+            let indices = prop.map_or(0, <[Term]>::len);
+            let Some(at) = self_reference(&i.name, n, indices, &result, k) else {
                 return Err(format!(
                     "the constructor {} does not make the type at its parameters",
                     c.name
                 ));
-            }
+            };
             // Each field's universe.
             let mut context = Context::default();
             for p in &params {
@@ -448,30 +552,32 @@ impl Kernel {
             }
             for f in &fields {
                 let fid = self.input(f)?;
-                if self.sort_of(&mut context, fid)? > 1 {
+                // a proposition may quantify over anything
+                if self.sort_of(&mut context, fid)? > 1 && prop.is_none() {
                     return Err(format!("a field of {} is too large for Type", c.name));
                 }
                 self.bind(&mut context, fid);
             }
-            own.push((c.name.clone(), fields));
+            own.push((c.name.clone(), fields, at));
         }
         // The block's types, classified in order; a nested occurrence adds
         // a type at the end.
         let mut aux: Vec<Aux> = vec![];
         let mut ctors = vec![];
-        for (name, fields) in own {
-            let recursive = self.classify(i, &name, &fields, &mut aux)?;
+        for (name, fields, at) in own {
+            let recursive = self.classify(i, prop, &name, &fields, &mut aux)?;
             ctors.push(AdmittedCtor {
                 name,
                 fields,
                 recursive,
+                at,
             });
         }
         let mut b = 0;
         while b < aux.len() {
             let mut cs = aux[b].ctors.clone();
             for c in &mut cs {
-                c.recursive = self.classify(i, &c.name, &c.fields, &mut aux)?;
+                c.recursive = self.classify(i, prop, &c.name, &c.fields, &mut aux)?;
             }
             aux[b].ctors = cs;
             b += 1;
@@ -482,14 +588,15 @@ impl Kernel {
     /// For each field of constructor `c` of a type of `i`'s block: `None`
     /// when it does not mention `i`, else the block type it is and the
     /// function arguments it is under (strict positivity). A nested
-    /// occurrence not yet in `aux` is added to it.
+    /// occurrence not yet in `aux` is added to it. A proposition has none.
     fn classify(
         &self,
         i: &Inductive,
+        prop: Option<&[Term]>,
         c: &str,
         fields: &[Term],
         aux: &mut Vec<Aux>,
-    ) -> Result<Vec<Option<(u32, u32)>>> {
+    ) -> Result<Vec<Option<Recursive>>> {
         let n = i.params;
         let not_positive = || format!("a field of {c} is not strictly positive in {}", i.name);
         let mut out = vec![];
@@ -504,9 +611,17 @@ impl Kernel {
             if args.iter().any(|a| mentions(a, &i.name)) {
                 return Err(not_positive());
             }
-            if head == at_params(&i.name, n, depth) {
-                out.push(Some((0, m)));
+            let indices = prop.map_or(0, <[Term]>::len);
+            if let Some(at) = self_reference(&i.name, n, indices, &head, depth) {
+                out.push(Some(Recursive {
+                    block: 0,
+                    args: m,
+                    at,
+                }));
                 continue;
+            }
+            if prop.is_some() {
+                return Err(not_positive());
             }
             // a nested occurrence: another admitted type at arguments
             // that mention only the parameters
@@ -514,7 +629,11 @@ impl Kernel {
             let Term::Constant { name: inner, .. } = h else {
                 return Err(not_positive());
             };
-            let Some(a) = self.inductives.get(inner).filter(|_| *inner != i.name) else {
+            let Some(a) = self
+                .inductives
+                .get(inner)
+                .filter(|a| *inner != i.name && !a.is_prop())
+            else {
                 return Err(not_positive());
             };
             if xs.len() != a.params as usize {
@@ -552,6 +671,7 @@ impl Kernel {
                                 .map(|(r, f)| instantiate(f, &ds, r as u32, 0))
                                 .collect(),
                             recursive: vec![],
+                            at: vec![],
                         })
                         .collect();
                     aux.push(Aux {
@@ -562,7 +682,11 @@ impl Kernel {
                     aux.len() - 1
                 }
             };
-            out.push(Some((b as u32 + 1, m)));
+            out.push(Some(Recursive {
+                block: b as u32 + 1,
+                args: m,
+                at: vec![],
+            }));
         }
         Ok(out)
     }
@@ -570,7 +694,7 @@ impl Kernel {
     /// The type of the recursor of block type `b` of `t` at the motive's
     /// universe `u`, of Lean 4's shape: the parameters, one motive per
     /// block type, one minor premise per constructor of the block, the
-    /// major premise.
+    /// indices, the major premise. A motive takes the indices too.
     pub(super) fn recursor_type(&self, t: &str, b: u32, u: u32) -> Option<Term> {
         let a = self.inductives.get(t)?;
         let n = a.params;
@@ -581,8 +705,23 @@ impl Kernel {
         // n + blocks + m.
         let var = |level: u32, depth: u32| bound(depth - 1 - level);
         let mut binders = a.param_types.clone();
+        let indices = a.indices();
+        let ni = indices.len() as u32;
+        // `T` at the parameters, `depth` binders below them, and at the
+        // indices, the innermost binders.
+        let major =
+            |x: u32, depth: u32| apps(a.major(t, x, depth), (0..ni).map(|q| bound(ni - 1 - q)));
+        // The indices' types, moved under the `by` binders between them and
+        // the parameters.
+        let indices_under = |by: u32| {
+            indices
+                .iter()
+                .enumerate()
+                .map(move |(q, d)| lift(d, by, q as u32))
+        };
         for x in 0..blocks {
-            binders.push(pi(a.major(t, x, x), Term::Sort { level: u }));
+            let motive = pi(major(x, x + ni), Term::Sort { level: u });
+            binders.push(indices_under(x).rev().fold(motive, |b, d| pi(d, b)));
         }
         for x in 0..blocks {
             let first = a.first_ctor(x);
@@ -598,13 +737,14 @@ impl Kernel {
                     .map(|(r, f)| lift(f, blocks + j, r as u32))
                     .collect();
                 let mut minor_binders = fields.clone();
-                let rec: Vec<(usize, (u32, u32))> = c
+                let rec: Vec<(usize, &Recursive)> = c
                     .recursive
                     .iter()
                     .enumerate()
-                    .filter_map(|(r, x)| x.map(|bm| (r, bm)))
+                    .filter_map(|(r, x)| x.as_ref().map(|x| (r, x)))
                     .collect();
-                for (q, (r, (bt, ar))) in rec.iter().enumerate() {
+                for (q, (r, field_at)) in rec.iter().enumerate() {
+                    let (bt, ar) = (field_at.block, field_at.args);
                     // The hypothesis for field r, at depth base + k + q.
                     let depth = base + k + q as u32;
                     let (args, _) = all_binders(&fields[*r]);
@@ -616,8 +756,14 @@ impl Kernel {
                         .map(|(i, a)| lift(a, depth - (base + *r as u32), i as u32))
                         .collect();
                     let field = var(base + *r as u32, depth + ar);
-                    let applied = apps(field, (0..*ar).map(|i| bound(ar - 1 - i)));
-                    let body = app(var(n + bt, depth + ar), applied);
+                    let applied = apps(field, (0..ar).map(|i| bound(ar - 1 - i)));
+                    // The field's indices, moved under the motives and
+                    // minors before, then as its argument types.
+                    let at = field_at.at.iter().map(|t| {
+                        let t = lift(t, blocks + j, *r as u32 + ar);
+                        lift(&t, depth - (base + *r as u32), ar)
+                    });
+                    let body = app(apps(var(n + bt, depth + ar), at), applied);
                     minor_binders.push(args.into_iter().rev().fold(body, |b, d| pi(d, b)));
                 }
                 let depth = base + k + rec.len() as u32;
@@ -627,7 +773,11 @@ impl Kernel {
                         .into_iter()
                         .chain((0..k).map(|r| var(base + r, depth))),
                 );
-                let result = app(var(n + x, depth), made);
+                let at = c.at.iter().map(|t| {
+                    let t = lift(t, blocks + j, k);
+                    lift(&t, rec.len() as u32, 0)
+                });
+                let result = app(apps(var(n + x, depth), at), made);
                 binders.push(
                     minor_binders
                         .into_iter()
@@ -636,9 +786,11 @@ impl Kernel {
                 );
             }
         }
-        let depth = n + blocks + m;
-        binders.push(a.major(t, b, depth - n));
-        let result = app(var(n + b, depth + 1), bound(0));
+        binders.extend(indices_under(blocks + m));
+        let depth = n + blocks + m + ni;
+        binders.push(major(b, depth - n));
+        let at = (0..ni).map(|q| bound(ni - q));
+        let result = app(apps(var(n + b, depth + 1), at), bound(0));
         Some(binders.into_iter().rev().fold(result, |b, d| pi(d, b)))
     }
 
@@ -658,7 +810,10 @@ impl Kernel {
             }
             let a = &self.inductives[&t];
             let c = &a.ctors[k];
-            let made = at_params(&t, a.params, c.fields.len() as u32);
+            let made = apps(
+                at_params(&t, a.params, c.fields.len() as u32),
+                c.at.iter().cloned(),
+            );
             let ty = a
                 .param_types
                 .iter()
@@ -670,8 +825,10 @@ impl Kernel {
             return Ok(Some(id));
         }
         if let Some((t, b)) = self.recursor_of(n) {
-            let [u] = levels else {
-                return Err(format!("wrong universe arity for {n}"));
+            let u = match levels {
+                [u] if !self.inductives[t].is_prop() => u,
+                [] if self.inductives[t].is_prop() => &0,
+                _ => return Err(format!("wrong universe arity for {n}")),
             };
             let key = (n.to_string(), levels.to_vec());
             if let Some(&id) = self.primitive_types.get(&key) {
@@ -687,7 +844,8 @@ impl Kernel {
 
     /// Iota: the recursor of a block type applied to a constructor
     /// application of that type is the constructor's minor premise at its
-    /// fields and the block's recursor at each recursive field.
+    /// fields and the block's recursor at each recursive field. A declared
+    /// proposition's recursor makes a proof, and is left as it is.
     pub(super) fn reduce_recursor(
         &mut self,
         context: &mut Context,
@@ -699,6 +857,9 @@ impl Kernel {
             return Ok(None);
         };
         let t = t.to_string();
+        if self.inductives[&t].is_prop() {
+            return Ok(None);
+        }
         let a = self.inductives[&t].clone();
         let n = a.params as usize;
         let blocks = a.blocks() as usize;
@@ -743,7 +904,14 @@ impl Kernel {
             None => return Ok(None),
         };
         for (r, rec) in ci.recursive.iter().enumerate() {
-            let Some((bt, ar)) = *rec else { continue };
+            let Some(Recursive {
+                block: bt,
+                args: ar,
+                ..
+            }) = *rec
+            else {
+                continue;
+            };
             let rec_head = self.mk_constant(&rec_name(&t, bt), &levels);
             let field = fields[p + r];
             let ih = if ar == 0 {
@@ -752,15 +920,16 @@ impl Kernel {
                 self.apps(rec_head, &xs)
             } else {
                 let mut ty = ctor_ty;
-                for x in &fields[..p + r] {
+                for _ in &fields[..p + r] {
                     let Node::Pi(_, body) = self.node(ty) else {
                         return Ok(None);
                     };
-                    ty = self.subst(body, *x, 0)?;
+                    ty = body;
                 }
                 let Node::Pi(field_ty, _) = self.node(ty) else {
                     return Ok(None);
                 };
+                let field_ty = self.instantiate(field_ty, &fields[..p + r])?;
                 let mut domains = vec![];
                 let mut f = field_ty;
                 for _ in 0..ar {
@@ -827,6 +996,7 @@ mod tests {
             name: "Pair".into(),
             params: 0,
             r#type: Term::Sort { level: 1 },
+            after: None,
             ctors: vec![ctor(
                 "Pair.mk",
                 pi(
@@ -847,6 +1017,7 @@ mod tests {
             name: "Rose".into(),
             params: 0,
             r#type: Term::Sort { level: 1 },
+            after: None,
             ctors: vec![
                 ctor("Rose.leaf", constant("Rose", vec![])),
                 ctor(

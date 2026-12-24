@@ -28,6 +28,7 @@ structure Elem where
 and its tree. -/
 structure SFile where
   path : String
+  block : Option String := none
   bytes : ByteArray
   elems : Array Elem
   /-- the byte offset at which each line starts -/
@@ -73,6 +74,22 @@ tree whose declaration begins with the word `perm`. It is always `Logical`. -/
 def isPermRecord (f : SFile) (n : Nat) : Bool :=
   f.kind n == "StructItem" && f.has n "PermWord"
 
+/-- The type a parenthesized type `(T)` stands for; any other type is
+itself. -/
+partial def unparenthesized (f : SFile) (n : Nat) : Nat :=
+  if f.kind n != "TupleType" || f.has n "Comma" then n else
+  match f.nodes n with
+  | #[only] => if f.kind only == "Param" then n else f.unparenthesized only
+  | _ => n
+
+/-- Whether a parameter's bound can only be a type, never a trait:
+`<S as Scope>::Key`, or a tuple type such as `()`. The parameter is a
+logical value of that type (`types.param.logical`). -/
+def isTypeBound (f : SFile) (bound : Nat) : Bool :=
+  (f.nodes bound).any fun c =>
+    f.kind c == "QualifiedType" ||
+    (f.kind c == "TupleType" && f.kind (f.unparenthesized c) != "PathType")
+
 /-- The text of an element. -/
 def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
@@ -99,8 +116,11 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
   for a in f.nodes n do
     if f.kind a != "Attr" then continue
     let t := String.ofList ((f.text a).toList.filter (fun c => !c.isWhitespace))
-    let pre := "#[attr(Lang{item:\""
-    let post := "\"})]"
+    -- Explicit module trees place the brackets outside the Attr span.
+    let t := if t.startsWith "#[" && t.endsWith "]" then
+      ((t.drop 2).dropEnd 1).toString else t
+    let pre := "attr(Lang{item:\""
+    let post := "\"})"
     if t.startsWith pre && t.endsWith post then
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
@@ -128,7 +148,8 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     elems := elems.push { kind := kinds[k]!, token := tokens[k]!, start := s, stop := e, next := n }
     i := i + 4
   let bytes := text.toUTF8
-  return { path, bytes, elems, lines := lineStarts bytes }
+  let block := (j.getObjValAs? String "block").toOption
+  return { path, bytes, elems, block, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

@@ -1,8 +1,9 @@
-error[P0312]: no fact in scope proves what this needs
+error[P0312]: cannot prove the function's guarantee at this return
  --> main.prvb:2:5
   |
 2 |     -7i8 % 3i8
   |     ^^^^^^^^^^ here
   |
+  = the function promises `gives(@(r === 2))`
   = the facts in scope do not imply it; state the step with `by` or as a named fact
-help: Establish the fact before this point with `needs` or an `assert`, or pass its proof.
+help: Prove the guarantee before returning or supply its proof at the return.

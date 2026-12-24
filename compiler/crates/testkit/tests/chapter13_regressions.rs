@@ -200,11 +200,11 @@ fn an_opening_does_not_install_a_rewrite() {
             ],
             "e0536199c2539709439d" => [
                 (
-                    "rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); ",
+                    "rewrite first(n) => (n) by prove!(first(n) === unfold!(first(n))); ",
                     "",
                 ),
                 (
-                    "rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); ",
+                    "rewrite second(n) => (first(n)) by prove!(second(n) === unfold!(second(n))); ",
                     "",
                 ),
                 ("@(second(n) === n)", "@(second(n) === 0)"),
@@ -212,7 +212,7 @@ fn an_opening_does_not_install_a_rewrite() {
             _ => unreachable!(),
         };
         let explicit = if id.starts_with("7f242") {
-            source.replace("; _", "; rewrite relation(n) => (n === n) using h; _")
+            source.replace("; _", "; rewrite relation(n) => (n === n) by h; _")
         } else {
             let first = changes[0].0;
             let second = changes[1].0;
@@ -479,11 +479,11 @@ fn a_decidable_natural_equality_selects_only_its_own_branch() {
     let source = r#"
 logic fn choose(n: Nat) -> Nat { if decide!(n === 0) { 42 } else { n } }
 logic fn zero() -> @(choose(0) === 42) {
-    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) using prove!(choose(0) === unfold!(choose(0)));
+    rewrite choose(0) => (if decide!(0 === 0) { 42 } else { 0 }) by prove!(choose(0) === unfold!(choose(0)));
     _
 }
 logic fn nonzero() -> @(choose(3) === 3) {
-    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) using prove!(choose(3) === unfold!(choose(3)));
+    rewrite choose(3) => (if decide!(3 === 0) { 42 } else { 3 }) by prove!(choose(3) === unfold!(choose(3)));
     _
 }
 "#;
@@ -552,7 +552,7 @@ fn a_runtime_type_parameter_enters_a_logical_signature_through_its_model() {
 use std::logical::ModelOf;
 logic fn f<T>(x: ModelOf<T>) -> ModelOf<T> { x }
 logic fn g(x: u32) -> @(f<u32>(x) === x) {
-    rewrite f<u32>(x) => x using prove!(f<u32>(x) === unfold!(f<u32>(x)));
+    rewrite f<u32>(x) => x by prove!(f<u32>(x) === unfold!(f<u32>(x)));
     _
 }
 struct R { x: u32 }
@@ -566,11 +566,11 @@ logic fn moved(r: ModelOf<R>) -> ModelOf<R> { f<R>(r) }
         litmus::report(&wrong).all().any(|e| e.code == "P0312"),
         "{wrong}"
     );
-    // Logical parameters, borrows and receivers stay as written.
+    // A bare logical receiver observes the model.
     for accepted in [
         "logic fn f<T: Logical + Copy>(x: T) -> T { x }",
         "logic fn f<T>(_x: &T) -> Nat { 0 }",
-        "trait Tr { logic fn f(&self) -> Nat; logic fn g(self) -> Nat; }",
+        "trait Tr { logic fn g(self) -> Nat; }",
         "trait Tr: Logical { logic fn f(x: Self) -> Nat; }",
     ] {
         if let Some(error) = litmus::report(accepted).all().next() {
@@ -611,22 +611,46 @@ fn decision_4_litmus_migrations_check_with_a_logical_bound() {
     }
 }
 
+/// Exercise proof-only inference independently of std::logical::exact.
+#[test]
+fn nested_proofs_determine_type_and_value_parameters() {
+    let source = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, h: @(x === y)) -> @(x === y) { keep(keep<Nat>(h)) }
+logic fn g(x: (Nat, bool), y: (Nat, bool), h: @(x === y)) -> @(x === y) { keep(h) }
+"#;
+    if let Some(error) = litmus::report(source).all().next() {
+        panic!("{}", error.rendered);
+    }
+    let conflict = r#"
+logic fn keep<A: Logical + Copy, a: A, b: A>(h: @(a === b)) -> @(a === b) { h }
+logic fn f(x: Nat, y: Nat, z: Nat, h: @(x === z)) -> @(x === y) { keep<Nat, x, y>(h) }
+"#;
+    let report = litmus::report(conflict);
+    assert_eq!(report.all().next().unwrap().code, "P0312");
+}
+
 /// af1aec used a logical default. A partial explicit argument list must
-/// use the default and the declaration must check its class.
+/// use the default and the declaration must check its class. Without the
+/// default, a logic call's list may stop early: the argument's type fixes
+/// `B` (`logic.call.infer`).
 #[test]
 fn a_logical_default_is_checked_and_can_be_selected() {
     let source = r#"
 logic fn keep<A: Logical + Copy, B: Logical + Copy = Nat>(value: B) -> B { value }
 logic fn chosen(x: Nat) -> Nat { keep<Nat>(x) }
 "#;
-    if let Some(error) = litmus::report(source).all().next() {
-        panic!("{}", error.rendered);
+    for accepted in [source.to_string(), source.replace(" = Nat", "")] {
+        if let Some(error) = litmus::report(&accepted).all().next() {
+            panic!("{}", error.rendered);
+        }
     }
-    for (replacement, code) in [("", "P0201"), (" = bool", "P0225")] {
-        let wrong = source.replace(" = Nat", replacement);
-        let report = litmus::report(&wrong);
-        assert!(report.front_end.iter().any(|e| e.code == code), "{wrong}");
-    }
+    let wrong = source.replace(" = Nat", " = bool");
+    let report = litmus::report(&wrong);
+    assert!(
+        report.front_end.iter().any(|e| e.code == "P0225"),
+        "{wrong}"
+    );
 }
 
 /// In 471c47 the default calls through a wrapper that overrides the
@@ -751,33 +775,46 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
+/// `a === c` through one middle value (`logic.hole.fact`), each equation
+/// read either way. The step does not chain: through two, only `linear`
+/// proves it, and only for numbers.
 #[test]
-fn equality_chains_require_arithmetic_or_an_explicit_proof() {
+fn equality_goes_through_one_middle_value() {
+    let abstract_type = |source: &str| {
+        source
+            .replace("fn chain", "fn chain<A: Logical + Copy>")
+            .replace(": Nat", ": A")
+    };
     for second in ["b === c", "c === b"] {
-        let source = format!(
-            "logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
+        let one = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, ab: @(a === b), bc: @({second})) -> @(a === c) {{ _ }}"
         );
-        let report = litmus::report(&source);
-        let error = report.all().next().expect("inferred abstract transitivity");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
-        let arithmetic = source
-            .replace("<A: Logical + Copy>", "")
-            .replace(": A", ": Nat");
-        if let Some(error) = litmus::report(&arithmetic).all().next() {
-            panic!("{}", error.rendered);
+        let two = format!(
+            "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
+        );
+        for source in [&one, &abstract_type(&one), &two] {
+            if let Some(error) = litmus::report(source).all().next() {
+                panic!("{}", error.rendered);
+            }
         }
+        let report = litmus::report(&abstract_type(&two));
+        let error = report.all().next().expect("a chain of three equations");
+        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
+/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
+/// put in its place: each goal would then need one middle value and not two.
 #[test]
 fn an_opaque_application_is_not_a_match_pattern() {
-    for (left, right, goal) in [
-        ("a === opaque(b)", "opaque(b) === c", "a === c"),
-        ("b === opaque(a)", "c === b", "c === opaque(a)"),
+    for (facts, goal) in [
+        (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
+        (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
+        let [first, second, third] = facts;
         let source = format!(
             "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, ab: @({left}), bc: @({right})) -> @({goal}) {{ _ }}"
+             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
         );
         let report = litmus::report(&source);
         let error = report
@@ -1132,7 +1169,8 @@ fn an_owned_permission_result_moves_the_named_token() {
 
 fn frozen_source(id: &str) -> String {
     let path = format!("{}/tests/frozen/{id}.prvb", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    proverb_testkit::archived::rewrite_proofs_after_by(&source)
 }
 
 fn expect_source_error(source: &str, code: &str) {
@@ -1152,6 +1190,43 @@ fn a_returned_proof_depends_on_the_actual_data() {
     }
     expect_source_error(&source.replace("(42, prove!", "(41, prove!"), "P0312");
     expect_source_error(&source.replace("use_it(answer,", "use_it(41,"), "P0200");
+}
+
+#[test]
+fn parentheses_preserve_written_propositions() {
+    for proof in ["@p", "(@p)", "((@p))"] {
+        let source =
+            format!("logic fn test(p: Prop, h: {proof}) -> {proof} {{ let a: {proof} = h; a }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{}", error.rendered);
+        }
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: @q) -> @q {{ let a: {proof} = h; a }}"),
+            "P0200",
+        );
+        expect_source_error(
+            &format!("logic fn test(p: Prop, q: Prop, h: {proof}) -> @q {{ h }}"),
+            "P0312",
+        );
+    }
+}
+
+#[test]
+fn grouped_proof_fields_and_requirements_still_need_evidence() {
+    for proof in ["@(x === 0)", "((@(x === 0)))"] {
+        for source in [
+            format!("fn test(x:u32) needs({proof}) {{}} fn main() {{ test(1); }}"),
+            format!(
+                "struct S {{ x: u32, ok: {proof} }} fn main() {{ let _ = S {{ x: 1, ok: _ }}; }}"
+            ),
+        ] {
+            expect_source_error(&source, "P0312");
+            let valid = source.replace("test(1)", "test(0)").replace("x: 1", "x: 0");
+            if let Some(error) = litmus::report(&valid).all().next() {
+                panic!("{}", error.rendered);
+            }
+        }
+    }
 }
 
 #[test]
@@ -1330,6 +1405,123 @@ fn an_erased_call_can_supply_the_owned_return_directly() {
             .replace("flag: bool) -> Alive<k>", "flag: bool) -> Alive<j>"),
         "P0200",
     );
+}
+
+#[test]
+fn binding_a_proof_field_keeps_its_record_identity() {
+    let source = "struct Witness { x: u32, h: @(x === 42) }
+        fn check(w: &Witness, other: &Witness) -> @(w.x === 42) {
+            let fact = w.h;
+            _
+        }";
+    let escaped = source.replace("let fact = w.h;", "{ let fact = w.h; };");
+    expect_source_error(&escaped, "P0312");
+    let annotated = source.replace("let fact =", "let fact: @(w.x === 42) =");
+    expect_accepted(&annotated);
+    let wrong = annotated.replace("= w.h;", "= other.h;");
+    expect_source_error(&wrong, "P0200");
+    let known = wrong.replace("let fact:", "let correct = w.h; let fact:");
+    expect_source_error(&known, "P0200");
+    let hidden = annotated
+        .replace("let fact:", "{ let fact:")
+        .replace("= w.h;", "= w.h; };");
+    expect_source_error(&hidden, "P0312");
+    expect_accepted(source);
+    expect_source_error(&source.replace("fact = w.h", "fact = other.h"), "P0312");
+}
+
+#[test]
+fn shared_deed_validity_uses_explicit_record_equality() {
+    let source = "use std::perm::{Asset, Charter, Share};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) -> @(R::valid(R::empty())) {
+            let eq = right.et;
+            rewrite right.e => R::empty() by eq;
+            let valid = Share::validate(&right.owned);
+            _
+        }";
+    let implicit = source.replace("rewrite right.e => R::empty() by eq;", "");
+    expect_source_error(&implicit, "P0312");
+    let missing = source.replace("let valid = Share::validate(&right.owned);", "");
+    expect_source_error(&missing, "P0312");
+    expect_accepted(source);
+}
+
+#[test]
+fn erased_charter_relay_must_reborrow_a_linear_record() {
+    let source = "use std::perm::{Asset, Charter, Share};
+        #[derive(Phantom, !Discard)]
+        struct Right<R: ?Discard + Charter> {
+            asset: Asset<R>,
+            e: R, et: @(e === R::empty()), owned: Share<R, asset, e>,
+        }
+        #[attr(Erase)] fn certify<R: ?Discard + Charter>(right: &Right<R>) {
+            let proof = Share::validate(&right.owned);
+        }
+        #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
+            certify<R>(&right)
+        }";
+    expect_accepted(source);
+    expect_source_error(
+        &source.replace("certify<R>(&right)", "certify<R>(right)"),
+        "P0202",
+    );
+}
+
+#[test]
+fn shared_tuple_groups_preserve_entry_boundaries() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn relay<k: Lifetime, j: Lifetime>() needs(group: &(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>() #(&group);
+            pair<k, j>();
+        }
+        fn gather<k: Lifetime>() needs(&Alive<k>) { pair<k, k>(); }";
+    expect_accepted(source);
+    expect_accepted(include_str!(
+        "../../../../litmus/perm-record/shared-permission-tuples-erase.accept.prvb"
+    ));
+}
+
+#[test]
+fn shared_tuple_groups_stop_at_generic_parameters() {
+    expect_accepted(
+        "use std::perm::Fungible;
+        impl Fungible for ((), ()) {
+            logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+        }
+        fn take_group<T: Fungible>() needs(&(T, ())) {}
+        fn caller() needs(x: &(((), ()), ())) { take_group<((), ())>() #(&x); }",
+    );
+}
+
+#[test]
+fn shared_tuple_entries_borrow_components_without_consuming_them() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (), Alive<j>)) {}
+        fn gather<k: Lifetime, j: Lifetime>() needs(&Alive<k>) {
+            pair<k, k>();
+            pair<k, k>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, k>();", "pair<k, j>();"), "P0224");
+    expect_source_error(&source.replace("needs(&(", "needs(&mut ("), "P0224");
+}
+
+#[test]
+fn shared_tuple_lookup_compares_each_nested_lifetime_index() {
+    let source = "use std::lifetime::{Alive, Lifetime};
+        fn pair<k: Lifetime, j: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {}
+        fn gather<k: Lifetime, j: Lifetime, h: Lifetime>() needs(&(Alive<k>, (Alive<j>, ()))) {
+            pair<k, j>();
+        }";
+    expect_accepted(source);
+    expect_source_error(&source.replace("pair<k, j>();", "pair<k, h>();"), "P0224");
+    expect_source_error(&source.replace(", ()", ", u32"), "P0266");
 }
 
 #[test]
@@ -1664,6 +1856,67 @@ fn compound_loop_conditions_migrate_to_written_exits() {
     );
     assert_ne!(stronger, migrated[0]);
     expect_source_error(&stronger, "P0312");
+}
+
+/// Every run-time condition tells its branches what it came to there, and no
+/// more (`logic.facts.flow`): not which operand of an `||` held, nothing of a
+/// place assigned since, and nothing after a loop that a `break` leaves.
+#[test]
+fn a_condition_tells_its_branches_only_what_it_came_to() {
+    for (source, code) in [
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; let mut b = b; while a > 3 || b > 3 { prove!(a > 3); a = 0; b = 0; } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while a > 3 && b > 3 { a = 0; prove!(a > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a = 0; prove!(a > 3 && b > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut b = b; while a > 3 && b > 3 { b = 0; if a == 9 { continue; } prove!(b > 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { a -= 1; } else { prove!(a <= 3); } }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) { let mut a = a; while h: a > 3 && b > 3 { if a == 9 { break; } a -= 1; } prove!(!(a > 3 && b > 3)); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32) { let mut a = a; while a > 3 { if a == 9 { break; } a -= 1; } prove!(a <= 3); }",
+            "P0312",
+        ),
+        (
+            "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 0 ==> a <= 3)) { if a > 3 && b > 3 { 1 } else { 0 } }",
+            "P0312",
+        ),
+        ("fn f(a: u32) { if !(a > 3) { prove!(a > 3); } }", "P0312"),
+        (
+            "fn f(a: u32) { if h: a > 3 { } else { prove!(a > 3) by h; } }",
+            "P0200",
+        ),
+        (
+            "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => {}, Some(k) => { prove!(k < n); }, None => {} } }",
+            "P0312",
+        ),
+    ] {
+        expect_source_error(source, code);
+    }
+    for source in [
+        "fn f(a: u32, b: u32) -> (r: u32) gives(@(r === 1 ==> a > 3 && b > 3), @(r === 0 ==> !(a > 3 && b > 3))) { if a > 3 && b > 3 { 1 } else { 0 } }",
+        "fn f(a: u32, b: u32, c: u32) -> u32 { if (a > 3 || b > 3) && c > 3 { prove!(a > 3 || b > 3); prove!(c > 3); 1 } else { 0 } }",
+        "fn f(o: Option<u32>, n: u32) { match o { Some(k) if k < n => { prove!(k < n); }, Some(k) => { prove!(k >= n); }, None => {} } }",
+    ] {
+        if let Some(error) = litmus::report(source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
 }
 
 /// A trait's proof member called through a generic bound states its
@@ -2004,7 +2257,7 @@ fn a_proof_block_after_by_proves_the_stated_proposition() {
     let decl = "logic fn same(a: Nat, b: Nat) -> Prop { a === b }\n";
     let accepted = [
         "fn f(x: u32) -> u32 { prove(x === x) by { _ }; x }",
-        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) using prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
+        "fn f(x: u32) -> u32 { prove(same(x, x)) by { rewrite same(x, x) => (x === x) by prove!(same(x, x) === unfold!(same(x, x))); _ }; x }",
     ];
     for body in accepted {
         let source = format!("{decl}{body}");
@@ -2104,7 +2357,7 @@ fn a_named_arm_keeps_the_value_it_was_written_about() {
 fn a_proof_closure_parameter_takes_the_binder_type() {
     for source in [
         "logic fn self_eq<A: Logical + Copy>() -> @(forall |x: A| x === x) { |x| _ }",
-        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y using h; _ } }",
+        "logic fn flip() -> @(forall |x: Nat, y: Nat| x === y ==> y === x) { |x, y, h| { rewrite x => y by h; _ } }",
         "logic fn models<T: ?Discard>() -> @(forall |x: ModelOf<T>| x === x) { |x| _ }\n\
          fn same<T: Copy>(x: T) -> (r: T) gives(@(x === r)) { let all = models<T>(); prove(x === x) by all(x); x }",
     ] {
@@ -2217,8 +2470,8 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
 /// (M1-141). The frozen originals keep their legacy-only difference.
 #[test]
 fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
-    let old = "{ rewrite (a<=b) => p using e; _ }";
-    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p using e; _ }";
+    let old = "{ rewrite (a<=b) => p by e; _ }";
+    let new = "{ let w: @(a <= b) = _; rewrite (a<=b) => p by e; _ }";
     for id in ["ce64f6a70eca30da3a09", "ce98e70683b09eb6ae63"] {
         let original = frozen_source(id);
         expect_source_error(&original, "P0312");
@@ -2231,7 +2484,7 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
         let unnamed = migrated.replace("let w: @(a <= b) = _; ", "");
         expect_source_error(&unnamed, "P0312");
         // and the rewrite is what turns it into `p`
-        let unrewritten = migrated.replace("rewrite (a<=b) => p using e; ", "");
+        let unrewritten = migrated.replace("rewrite (a<=b) => p by e; ", "");
         expect_source_error(&unrewritten, "P0312");
     }
 }
@@ -2241,6 +2494,15 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
 /// proposition it leaves that proposition's proofs unmatched (M1-609).
 #[test]
 fn an_empty_match_needs_a_proof_of_false() {
+    // Another proof in scope must never discharge the written scrutinee.
+    let runtime = |subject: &str| {
+        format!(
+            "use std::logical::False; fn f(p: @(1 === 1), q: @False) -> ! {{ match {subject} {{}} }}"
+        )
+    };
+    expect_accepted(&runtime("q"));
+    expect_source_error(&runtime("p"), "P0200");
+    expect_source_error("fn f(p: @(1 === 1)) -> ! { match p {} }", "P0200");
     let accepted = "use std::logical::False;\n\
         logic fn absurd_value(p: @False) -> Nat { match p {} }\n\
         logic fn absurd_proof(p: @False) -> @(1 === 2) { match p {} }\n\
@@ -2285,7 +2547,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
         #[derive(Copy)] enum Maybe { Nothing, Value(u32) }\n\
         logic fn get(x: ModelOf<Maybe>, o: Nat) -> Nat { match x { Maybe::Nothing => o, Maybe::Value(n) => n } }\n";
     let accepted = format!(
-        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+        "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => n }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
     );
     if let Some(error) = litmus::report(&accepted).all().next() {
         panic!("{accepted}\n{}", error.rendered);
@@ -2293,7 +2555,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
     // another match than the body
     expect_source_error(
         &format!(
-            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) using prove!(get(x, o) === unfold!(get(x, o))); o }}"
+            "{decl}fn f(x: Maybe, o: u32) -> u32 {{ rewrite get(x, o) => (match x {{ Maybe::Nothing => o, Maybe::Value(n) => o }}) by prove!(get(x, o) === unfold!(get(x, o))); o }}"
         ),
         "P0200",
     );
@@ -2304,7 +2566,7 @@ fn a_match_on_a_parameter_unfolds_as_written() {
 #[test]
 fn a_proof_block_ending_in_an_if_takes_each_branch() {
     let decl = "logic fn model(n: Nat) -> Nat { n }\n\
-        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }\n";
+        fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }\n";
     let accepted = format!(
         "{decl}fn f(n: u32, b: bool) -> u32 {{ let h = {{ let a = learn(n); if b {{ let y = learn(n); prove(model(n) === n) }} else {{ prove(model(n) === n) }} }}; prove(model(n) === n) by h; n }}"
     );
@@ -2435,7 +2697,7 @@ fn logical_values_and_proof_blocks_in_bodies() {
         ),
         "P0312",
     );
-    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }";
+    let learn = "logic fn model(n: Nat) -> Nat { n } fn learn(n: u32) -> u32 gives(@(model(n) === n)) { rewrite model(n) => n by prove!(model(n) === unfold!(model(n))); n }";
     expect_accepted(&format!(
         "{learn} fn f(n: u32) -> u32 {{ {{ let y = learn(n); prove(model(n) === n) }}; n }}"
     ));
@@ -2501,14 +2763,14 @@ fn written_proofs_are_compared_along_rewrites() {
             "logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }} \
              logic fn take(n: Nat, h: @(same(n, n))) -> @(same(n, n)) {{ h }} \
              logic fn law(n: Nat, h: @(n === n)) -> @(same(n, n)) {{ \
-             rewrite same(n, n) => (n === n) using prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
+             rewrite same(n, n) => (n === n) by prove!(same(n, n) === unfold!(same(n, n))); take({arg}, h) }}"
         )
     };
     expect_accepted(&law("n"));
     expect_source_error(&law("n + 1"), "P0312");
     expect_accepted(
         "logic fn id(n: Nat) -> Nat { n } logic fn refl(n: Nat) -> @(n === n) { _ } \
-         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
+         logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) by prove!(id(n) === unfold!(id(n))); refl(id(n)) }",
     );
 }
 
@@ -2525,11 +2787,11 @@ fn conjunctions_are_compared_along_rewrites_part_by_part() {
              logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop; \
              fn identity(x: Self) -> (r: Self) gives(@(Self::same(x, r) && {second})); }} \
              impl Identity for u32 {{ \
-             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) using prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
+             logic fn refl(a: ModelOf<Self>) -> @(Self::same(a, a)) {{ rewrite Self::same(a, a) => (a === a) by prove!(Self::same(a, a) === unfold!(Self::same(a, a))); _ }} \
              logic fn keep(a: ModelOf<Self>, h: @(Self::same(a, a))) -> @(Self::same(a, a)) {{ h }} \
              logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {{ a === b }} \
              fn identity(x: u32) -> (r: u32) gives(@(Self::same(x, r) && {second})) {{ \
-             rewrite Self::same(x, x) => (x === x) using prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
+             rewrite Self::same(x, x) => (x === x) by prove!(Self::same(x, x) === unfold!(Self::same(x, x))); x }} }}"
         )
     };
     expect_accepted(&identity(
@@ -2565,14 +2827,14 @@ fn rewrite_sides_are_evaluated_before_matching() {
     let alias = |value: &str| {
         format!(
             "logic fn identity(n: Nat) -> Nat {{ n }} logic fn law(n: Nat) -> @(identity(n) === n) {{ \
-             let alias = {value}; rewrite identity(alias) => (alias) using prove!(identity(alias) === unfold!(identity(alias))); _ }}"
+             let alias = {value}; rewrite identity(alias) => (alias) by prove!(identity(alias) === unfold!(identity(alias))); _ }}"
         )
     };
     expect_accepted(&alias("n"));
     expect_source_error(&alias("n + 1"), "P0312");
     expect_accepted(
         "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { \
-         rewrite identity(0 + 1) => 1 using prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
+         rewrite identity(0 + 1) => 1 by prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }",
     );
 }
 
@@ -2583,7 +2845,7 @@ fn an_unnamed_proved_fact_is_moved_along_a_rewrite() {
     let law = |fact: &str| {
         format!(
             "logic fn t(a: Nat, b: Nat, p: Prop, h: @(a < b), e: @((a <= b) === p)) -> @p {{ \
-             prove({fact}); rewrite (a <= b) => p using e; _ }}"
+             prove({fact}); rewrite (a <= b) => p by e; _ }}"
         )
     };
     expect_accepted(&law("a <= b"));
@@ -2636,4 +2898,202 @@ fn mutual_recursion_across_traits_names_its_chain() {
         "{}",
         error.rendered
     );
+}
+
+#[test]
+fn logic_receivers_cannot_borrow_even_without_a_method_body() {
+    for receiver in ["&self", "&mut self", "self: &Self", "self: &mut Self"] {
+        let source = format!("trait Tr {{ logic fn f({receiver}) -> Nat; }}");
+        let report = litmus::report(&source);
+        let errors: Vec<_> = report.all().collect();
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(errors[0].code, "P0269", "{}", errors[0].rendered);
+        assert!(errors[0].rendered.contains("Snap<Self>"));
+    }
+    for receiver in ["&self", "&mut self"] {
+        let source = format!("trait Tr {{ fn f({receiver}) -> u32; }}");
+        if let Some(error) = litmus::report(&source).all().next() {
+            panic!("{source}: {}", error.rendered);
+        }
+    }
+}
+
+#[test]
+fn snapshot_bindings_stay_logical_through_copies() {
+    let make = |tail: &str| {
+        format!("fn f(x: bool) -> bool {{ let before = snap!(x); let saved = before; {tail} }}")
+    };
+    expect_accepted(&make("prove(saved === before); x"));
+    expect_source_error(&make("saved"), "P0300");
+    expect_source_error(&make("if saved { true } else { false }"), "P0300");
+}
+
+/// An unrelated definition with a hole moves admission into elaboration.
+/// Both routes must blame the same explicit proof in the second arm.
+#[test]
+fn nested_proof_location_does_not_depend_on_admission_order() {
+    let bad = include_str!("../../driver/tests/elab-ui/nested-proof/example/main.prvb");
+    for extra in ["", "logic fn refl(n: Nat) -> @(n === n) { _ }"] {
+        let source = format!("{bad}\n{extra}");
+        let report = litmus::report(&source);
+        let error = report.all().next().expect("accepted the wrong arm proof");
+        assert_eq!(error.code, "P0200", "{}", error.rendered);
+        assert_eq!(error.line, Some(10), "{}", error.rendered);
+        expect_accepted(&source.replace(
+            "prove(x === Reading::Empty) by h;\n",
+            "prove(x === Reading::Sample(n)) by h;\n",
+        ));
+    }
+}
+
+/// A place an accessor yields may be lent to a call, and is held until the
+/// call returns (`elab.accessor-extent`).
+#[test]
+fn a_place_an_accessor_yields_is_held_for_a_call() {
+    let program = |body: &str| {
+        format!(
+            "struct Pair {{ a: u32, b: u32 }}
+            fn left(p: &Pair) -> &u32 {{ p.a }}
+            fn left_mut(p: &mut Pair) -> &mut u32 {{ p.a }}
+            fn two(x: &mut u32, y: &mut u32) -> u32 {{ x = 1; y = 2; x }}
+            fn mix(x: &u32, y: &mut u32) -> u32 {{ y = 2; x }}
+            fn set(x: &mut u32) {{ x = 5; }}
+            fn main() -> u32 {{ let mut p = Pair {{ a: 7, b: 9 }}; {body} }}"
+        )
+    };
+    for body in [
+        "set(&mut left_mut(&mut p)); p.a",
+        "let mut z = 1u32; let y = mix(&left(&p), &mut z); p.a = 3; y",
+    ] {
+        if let Some(error) = litmus::report(&program(body)).all().next() {
+            panic!("{body}: {}", error.rendered);
+        }
+    }
+    for body in [
+        "two(&mut left_mut(&mut p), &mut p.a)",
+        "two(&mut left_mut(&mut p), &mut left_mut(&mut p))",
+        "mix(&left(&p), &mut p.a)",
+        "let x = &left(&p); p.a = 3; x",
+    ] {
+        let report = litmus::report(&program(body));
+        let error = report
+            .all()
+            .next()
+            .unwrap_or_else(|| panic!("accepted: {body}"));
+        assert_eq!(error.code, "P0307", "{body}: {}", error.rendered);
+    }
+}
+
+/// A logic function that leaves a proof to the search is admitted after
+/// every definition it names, wherever the name stands: here only inside
+/// the snapshot type of a type argument, as a struct's proof field, alone
+/// or in a tuple. The order of the declarations does not matter.
+#[test]
+fn a_name_inside_a_type_argument_orders_the_definitions() {
+    let make = |argument: &str| {
+        let user = format!("logic fn a() -> @(f<{argument}>() === f<{argument}>()) {{ _ }}");
+        let used = "logic fn z(n: Nat) -> bool { let h: @(n === n) = _; true }";
+        let types = "struct S { x: u32, h: @(z(x) === true) } logic fn f<T>() -> bool { true }";
+        [
+            format!("{types} {user} {used}"),
+            format!("{used} {types} {user}"),
+        ]
+    };
+    for argument in ["S", "(u8, S)", "Option<S>", "(u8, (S, bool))"] {
+        for source in make(argument) {
+            expect_accepted(&source);
+        }
+    }
+}
+
+/// A self-reference in a tuple is allowed (`types.logical.recursive.nested`)
+/// and not built yet: a match on one says so, and is not a program that
+/// Core rejects.
+#[test]
+fn a_match_on_a_type_recursive_in_a_tuple_is_unsupported() {
+    expect_source_error(
+        "#[derive(Logical)] enum T { N, C((Nat, T)) } \
+         logic fn g(t: T) -> Nat { match t { T::N => 0, T::C(_) => 1 } }",
+        "P0300",
+    );
+}
+
+/// A `?` that leaves to a `try` block inside a scope leaves the scope
+/// entered, so its place is still held (`ops.try.cleanup`).
+#[test]
+fn a_try_block_does_not_leave_the_scope_around_it() {
+    expect_source_error(
+        "use std::lifetime::LendMut;
+         fn f(input: Option<()>) -> Option<u32> {
+             let mut n = 1u32;
+             using n.lend_mut() as mut r {
+                 let got: Option<u32> = try { input?; r.deref_mut() };
+                 n = 2u32;
+                 got
+             }
+         }",
+        "P0307",
+    );
+}
+
+/// What a `using` block enters through `lend` or `lend_mut` reads the lent
+/// place's value by one fact, which a hole finds at any type: nothing else
+/// in a block joins two equations but arithmetic (`life.lend`).
+#[test]
+fn what_a_loan_reads_is_one_fact_at_any_type() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &T) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === true); } }",
+        "struct P { a: u32, b: bool }
+         fn f(p: &mut P) {
+             p.b = true;
+             using p.b.lend_mut() as mut r { prove!(model!(r) === true); }
+             using p.lend() as r { prove!(model!(r) === model!(p)); }
+         }",
+        "fn f(x: &[u32], y: &[u32]) {
+             using (x.lend(), y.lend()) as (r, s) {
+                 prove!(model!(r) === model!(x));
+                 prove!(model!(s) === model!(y));
+             }
+         }",
+        "fn f(x: &u32) {
+             using x.lend() as r {
+                 let c = r;
+                 using c.lend() as w { prove!(model!(w) === model!(c)); }
+             }
+         }",
+        "fn f(x: &[(u32, u8); 3]) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+        "fn f<T>(x: &(T, u32)) { using x.lend() as r { prove!(model!(r) === model!(x)); } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
+    for program in [
+        "fn f(x: &[u32], y: &[u32]) { using x.lend() as r { prove!(model!(r) === model!(y)); } }",
+        "fn f() { let mut t = true; using t.lend_mut() as mut r { prove!(model!(r) === false); } }",
+    ] {
+        expect_source_error(&format!("{uses} {program}"), "P0312");
+    }
+}
+
+/// A type whose model the kernel does not have yet can still be lent: the
+/// block then states nothing of what is inside.
+#[test]
+fn a_value_with_no_model_of_its_own_is_lent() {
+    let uses = "use std::lifetime::{Lend, LendMut};";
+    for program in [
+        "fn f(x: &Option<(u32, bool)>) -> u32 { using x.lend() as _r { 1 } }",
+        "struct P { t: (u32, u8) }
+         fn f(x: &[P; 3]) -> u32 { using x.lend() as _r { 1 } }
+         fn g() -> u32 {
+             let mut p = P { t: (1, 2) };
+             using p.lend_mut() as mut _r { 1 }
+         }",
+        "struct P { a: u32, b: u32, h: @(a <= b) }
+         fn f(x: &P) -> u32 { using x.lend() as _r { 1 } }
+         fn g(x: &Option<P>) -> u32 { using x.lend() as _r { 1 } }",
+    ] {
+        expect_accepted(&format!("{uses} {program}"));
+    }
 }

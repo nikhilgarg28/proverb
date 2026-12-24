@@ -1,0 +1,19 @@
+//~ question: May the key of a block leave it as a part of a result?
+//~ spec: fn.result.logical, ops.using
+//~ rfc: 0077
+
+use std::lifetime::{Lifetime, Ref};
+
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
+    (k, r)
+}
+
+fn direct(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) {
+    using<k> n.lend() as r { (k, r) }
+}
+
+fn renamed(n: &u32) -> (j: Lifetime, x: Ref<j, u32>) {
+    using n.lend() as r { rename(r) }
+}
+
+fn main() {}

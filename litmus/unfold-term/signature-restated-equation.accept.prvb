@@ -1,0 +1,38 @@
+//~ question: May a restated contract write `unfold!` of its own logic member inside an equation?
+//~ spec: logic.unfold.signature, gen.trait.contract.restate
+
+use std::logical::ModelOf;
+
+enum Sign {
+    Zero,
+    More(u32),
+}
+
+trait Measured {
+    logic fn size(s: ModelOf<Self>) -> Nat;
+
+    fn measure(&self) -> (n: u32) needs(@(Self::size(self) <= 9)) gives(@(n === Self::size(self)));
+}
+
+impl Measured for Sign {
+    logic fn size(s: ModelOf<Self>) -> Nat {
+        match s {
+            Sign::Zero => 0,
+            Sign::More(n) => n,
+        }
+    }
+
+    fn measure(&self) -> (n: u32)
+        needs(@(unfold!(Self::size(self)) <= 9))
+        gives(@(n === unfold!(Self::size(self))))
+    {
+        match self {
+            Sign::Zero => 0u32,
+            Sign::More(n) => n,
+        }
+    }
+}
+
+fn through<T: Measured>(x: &T, _small: @(T::size(x) <= 9)) -> (n: u32) gives(@(n === T::size(x))) {
+    x.measure()
+}

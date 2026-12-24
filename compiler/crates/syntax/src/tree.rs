@@ -76,16 +76,7 @@ impl Tree {
             .children()
             .filter(|n| !n.is_token() && !n.kind().is_module_declaration())
         {
-            let input = item.index() as usize;
-            let output = elems.len() as u32;
-            elems.extend(
-                self.elems[input..item.end_index() as usize]
-                    .iter()
-                    .map(|e| Elem {
-                        next: e.next - item.index() + output,
-                        ..*e
-                    }),
-            );
+            item.append_to(&mut elems);
         }
         elems[0].next = elems.len() as u32;
         Tree { elems }
@@ -146,6 +137,25 @@ impl<'t> Node<'t> {
         &self.tree.elems[self.index as usize]
     }
 
+    pub(crate) fn elements(self) -> &'t [Elem] {
+        &self.tree.elems[self.index as usize..self.end_index() as usize]
+    }
+
+    /// Copy this entire subtree while preserving source positions. The
+    /// output may have grown or shrunk since the previous source item.
+    pub(crate) fn append_to(self, output: &mut Vec<Elem>) {
+        let base = output.len() as u32;
+        let elems = self.elements();
+        if base == self.index {
+            output.extend_from_slice(elems);
+        } else {
+            output.extend(elems.iter().map(|e| Elem {
+                next: e.next - self.index + base,
+                ..*e
+            }));
+        }
+    }
+
     pub fn kind(self) -> Kind {
         self.elem().kind
     }
@@ -156,6 +166,47 @@ impl<'t> Node<'t> {
 
     pub fn is_token(self) -> bool {
         self.kind().is_token()
+    }
+
+    /// Skip grouping before inspecting a written type. A comma or a
+    /// named component gives the tuple its own meaning.
+    pub fn unparenthesized_type(mut self) -> Self {
+        while let Some(inner) = self.paren_type() {
+            self = inner;
+        }
+        self
+    }
+
+    /// The proof annotation on a declaration, binding or contract entry.
+    /// A tuple containing a proof does not itself count as a proof here.
+    pub fn proof_annotation(self) -> Option<Self> {
+        self.children()
+            .find(|c| c.kind().is_type_node())
+            .map(Self::unparenthesized_type)
+            .filter(|c| c.kind() == Kind::ProofType)
+    }
+
+    /// Whether a parameter's bound can only be a type, never a trait:
+    /// `<S as Scope>::Key`, or a tuple type such as `()`. The parameter is
+    /// a logical value of that type (`types.param.logical`).
+    pub fn is_type_bound(self) -> bool {
+        self.children().any(|c| {
+            c.kind() == Kind::QualifiedType
+                || c.kind() == Kind::TupleType && c.unparenthesized_type().kind() != Kind::PathType
+        })
+    }
+
+    /// The type a parameter's bound names where the parameter is a logical
+    /// value: `k: Lifetime`, `k: <S as Scope>::Key`, `k: ()`.
+    pub fn bound_type(self) -> Option<Node<'t>> {
+        self.children()
+            .find(|c| {
+                matches!(
+                    c.kind(),
+                    Kind::PathType | Kind::QualifiedType | Kind::TupleType
+                )
+            })
+            .map(Node::unparenthesized_type)
     }
 
     /// The type a parenthesized type `(T)` stands for: a tuple type with
@@ -172,6 +223,33 @@ impl<'t> Node<'t> {
 
     pub fn text(self, source: &'t str) -> &'t str {
         &source[self.elem().start as usize..self.elem().end as usize]
+    }
+
+    /// Declarations whose nearest enclosing declaration is this node
+    /// (or the file). Skip each declaration's contents so nested items
+    /// belong to their own parent. Blocks introduce no identity layer.
+    pub fn declarations(self) -> impl Iterator<Item = Node<'t>> {
+        let mut at = self.index + 1;
+        let end = self.end_index();
+        std::iter::from_fn(move || {
+            while at < end {
+                let child = self.tree.node(at);
+                if crate::identity::is_declaration(child.kind()) {
+                    at = child.end_index();
+                    return Some(child);
+                }
+                at += 1;
+            }
+            None
+        })
+    }
+
+    /// The node directly around this one.
+    pub fn parent(self) -> Option<Node<'t>> {
+        (0..self.index)
+            .rev()
+            .map(|i| self.tree.node(i))
+            .find(|n| n.end_index() > self.index)
     }
 
     /// The nodes and tokens directly inside this node.
