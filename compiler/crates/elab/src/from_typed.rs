@@ -36,6 +36,9 @@ mod conditions;
 mod deciders;
 mod decisions;
 mod equations;
+mod quotient;
+mod term;
+mod trees;
 
 /// The places a join point lists, as the core writes them: none of their
 /// variables defined, which filling may do (`elab.join.common`).
@@ -3157,8 +3160,9 @@ fn fill_definitions(
             def,
         } = pending[i - ready.len()].take().unwrap();
         let node = def.holes.first().map(|h| h.node).unwrap_or(decl);
-        let value = match holes::fill(k.view(), st, &def.value, &def.parameters) {
-            Ok(v) => Ok(v),
+        let value = c::tree::id(st, &def.value);
+        let value = match holes::fill(k.view(), st, value, &def.parameters) {
+            Ok(v) => Ok(c::tree::tree(st, v)),
             Err(holes::Unfilled::Unproved { id, l, why }) => {
                 if let Some(failed) = holes::misstated(k.view(), st, &l)
                     && let Some(error) = sources.failed_annotation(&name, &failed)
@@ -3562,9 +3566,7 @@ fn fill_sig(
         if let c::LogicalTy::Ty { r#type } = a
             && st.info(r#type.0).has_hole()
         {
-            let t = c::tree::tree(st, *r#type);
-            let filled = holes::fill_in(k, st, l, &t)?;
-            *r#type = c::tree::id(st, &filled);
+            *r#type = holes::fill_in(k, st, l, *r#type)?;
         }
         Ok(())
     };
@@ -9685,12 +9687,12 @@ impl<'a> Body<'a> {
                     let open = opening::one_layer(env, &name, &def.value, spine.cloned().collect());
                     let marker = c::tree::var(WRAPPED);
                     match (
-                        search::abstract_term(&open, &marker, 0),
-                        search::abstract_term(&open, &marker, 1),
+                        trees::abstract_term(&open, &marker, 0),
+                        trees::abstract_term(&open, &marker, 1),
                     ) {
                         (Some(at), Some(motive)) => (
                             holes::instantiate(&at, &w.of),
-                            search::forward(&w.ty, &w.field, &w.of, &w.given, motive, value),
+                            trees::forward(&w.ty, &w.field, &w.of, &w.given, motive, value),
                         ),
                         _ => (body, value),
                     }

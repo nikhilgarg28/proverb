@@ -2,7 +2,7 @@
 //! One entry per original row, including a separate entry for each
 //! tightening, keeps row accounting and elimination order unchanged.
 
-use super::{BITS, Expr, Row, Z, fits, floor_div, form, gcd};
+use super::{BITS, Form, Row, Z, fits, floor_div, gcd};
 use num_traits::{One, Signed, Zero};
 
 pub(super) enum Step {
@@ -39,11 +39,11 @@ impl Derivation {
 
     /// Record all inputs before tightening any of them. Input indices
     /// then also index the source inequalities used to build the proof.
-    pub(super) fn input(&mut self, l: &Expr, r: &Expr, n: usize) -> Option<Row> {
-        let ((cl, kl), (cr, kr)) = (form(l, n)?, form(r, n)?);
-        let largest = cl.iter().chain(&cr).chain([&kl, &kr]).max()?.clone();
-        let e = cl.into_iter().zip(cr).map(|(a, b)| a - b).collect();
-        Some(self.push(e, kr - kl, Step::Input { largest }))
+    pub(super) fn input(&mut self, (cl, kl): &Form, (cr, kr): &Form) -> Row {
+        let numbers = cl.iter().chain(cr).chain([kl]);
+        let largest = numbers.fold(kr, |a, b| a.max(b)).clone();
+        let e = cl.iter().zip(cr).map(|(a, b)| a - b).collect();
+        self.push(e, kr - kl, Step::Input { largest })
     }
 
     pub(super) fn combine(&mut self, x: &Row, ka: &Z, y: &Row, kb: &Z) -> Option<Row> {
@@ -125,8 +125,8 @@ impl Derivation {
 mod tests {
     use super::*;
 
-    fn literal(n: Z) -> Expr {
-        Expr::Lit(super::super::num(&n), n)
+    fn literal(n: Z) -> Form {
+        (vec![], n)
     }
 
     #[test]
@@ -134,9 +134,9 @@ mod tests {
         let mut d = Derivation::default();
         let zero = literal(Z::zero());
         let one = literal(Z::one());
-        let a = d.input(&zero, &one, 0).unwrap();
-        let b = d.input(&one, &zero, 0).unwrap();
-        let _unused = d.input(&one, &one, 0).unwrap();
+        let a = d.input(&zero, &one);
+        let b = d.input(&one, &zero);
+        let _unused = d.input(&one, &one);
         let sum = d.combine(&a, &2.into(), &b, &3.into()).unwrap();
         let last = d.combine(&sum, &5.into(), &a, &7.into()).unwrap();
         let mut weights = d.weights(&last).unwrap();
@@ -171,9 +171,9 @@ mod tests {
         let mut d = Derivation::default();
         let big = Z::one() << (BITS - 1);
         let term = literal(big.clone());
-        let a = d.input(&term, &term, 0).unwrap();
+        let a = d.input(&term, &term);
         let zero = literal(Z::zero());
-        let b = d.input(&zero, &zero, 0).unwrap();
+        let b = d.input(&zero, &zero);
         let doubled = d.combine(&a, &2.into(), &b, &Z::one()).unwrap();
         assert!(d.weights(&doubled).is_none());
         let large = d.combine(&b, &big, &a, &Z::one()).unwrap();
