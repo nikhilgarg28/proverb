@@ -13,6 +13,6 @@
     "app/src/lib.prvb": "fn row_of(g: &[[u32; 4]; 3], k: u32) -> usize {\n    let mut i = 0usize;\n    'rows: while i < 3 {\n        let mut j = 0usize;\n        while j < 4 {\n            if g[i][j] == k { break 'rows; }\n            j = j + 1;\n        }\n        i = i + 1;\n    }\n    i\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

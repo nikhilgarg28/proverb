@@ -12,6 +12,6 @@
     "app/src/lib.prvb": "fn big(n: u32) -> u32 needs(@(n > 3)) { n }\nfn f() -> u32 {\n    let mut i = 0u32;\n    let r # (e) = 'outer: loop gives(@(i > 3)) {\n        if i >= 100 { return 0; }\n        i = i + 1;\n        loop {\n            if h: i > 3 { break 'outer i # (h); }\n            break;\n        }\n    };\n    if big(i) # (e) == r { r } else { 0 }\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

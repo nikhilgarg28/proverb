@@ -12,6 +12,6 @@
     "app/src/lib.prvb": "fn small(n: usize) needs(@(n <= 10)) {}\nfn f(v: &[u32; 10]) {\n    let mut i = 0usize;\n    let mut le: @(i <= 10) = _;\n    'rows: while i < 10 {\n        let mut j = 0u32;\n        let mut lt: @(i < 10) = _;\n        while j < 5 {\n            if v[i] == j { i = i + 1; le = _; continue 'rows; }\n            j = j + 1;\n            lt = _;\n        }\n        i = i + 1;\n        le = _;\n    }\n    small(i);\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

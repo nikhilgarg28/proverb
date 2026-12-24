@@ -1,52 +1,58 @@
-# 97. Proposed: loop labels (RFC 0097)
+# 97. Proposed: labels on loops and blocks (RFC 0097)
 
 **Every rule in this chapter is proposed by
 [RFC 0097](../design/rfcs/0097-loop-labels.md), a draft. None is accepted
 or implemented.** If it is accepted, `syntax.lex.label` and
-`syntax.loop.label` move to chapter 30, the `ops.loop.label` rules to
-chapter 6 and `elab.loop.writes` to chapter 14.
+`syntax.loop.label` move to chapter 30, the `ops.loop.label` rules and
+`ops.block.label` to chapter 6 and `elab.loop.writes` to chapter 14.
 
 ## Syntax
 
 r[syntax.lex.label]
-A loop label is `'` and a name directly after it, with no `'` directly
-after the name: `'rows` is a label, `'r'` is a character. The name is not
-a keyword and not `_` alone. A label stands only before the `:` that names
-a loop and directly after `break` or `continue`. Anywhere else, `&'a T`
-included, it is an error; a lifetime is a parameter with a plain name.
+A label is `'` and a name directly after it, with no `'` directly after
+the name: `'rows` is a label, `'r'` is a character. The name is not a
+keyword and not `_` alone. A label stands only before the `:` that names a
+loop or a block and directly after `break` or `continue`. Anywhere else,
+`&'a T` included, it is an error; a lifetime is a parameter with a plain
+name.
 
 r[syntax.loop.label]
-A label and `:` may stand before `loop`, `while` and `for`, and a label
-may follow `break` and `continue`:
+A label and `:` may stand before `loop`, `while`, `for` and a block that
+is an expression of its own, and a label may follow `break` and
+`continue`:
 
 ```
-loop-expr   = (label `:`)? (while | loop | for)
+labeled     = label `:` (while | loop | for | block)
 break       = `break` label? (expr | entries)?
 continue    = `continue` label?
 ```
 
-A labeled loop is an expression wherever the loop alone is one, and needs
-no `;` as a statement where the loop alone needs none. A label before any
-other expression, a block included, is an error. A labeled loop as the
-value of a `break` is parenthesized: `break ('a: loop { .. })`.
+A labeled loop or block is an expression wherever the loop or block alone
+is one, and needs no `;` as a statement where it alone needs none. A label
+before any other expression, `if`, `match`, `using` and `try` included, is
+an error, and so is one before the block that is a part of another form,
+as a branch of an `if` or a function's body. A labeled loop or block as
+the value of a `break` is parenthesized: `break ('a: loop { .. })`.
 
-## Which loop a label names
+## What a label names
 
 r[ops.loop.label]
 `'a: loop { .. }` names that loop `'a` in its body, nested loops included.
 The label is not in scope in the loop's head, its `gives` or its `else`
 block, which are outside the loop (`ops.loop.gives`), nor in the body of a
 closure or a declaration written inside the loop, which is a function of
-its own. Labels are apart from every other name: a label and a local may
-be spelled alike.
+its own. `'a: { .. }` names that block `'a` inside it, in the same way.
+Labels are apart from every other name: a label and a local may be spelled
+alike.
 
-`break 'a` and `continue 'a` are those of the loop `'a`, across any loops
-between. Without a label each is of the innermost loop, labeled or not.
-A label that names no loop around it is an error.
+`break 'a` and `continue 'a` are those of the loop `'a`, and `break 'a`
+that of the block `'a`, across any loops and blocks between. Without a
+label each is of the innermost loop, labeled or not, and never of a block.
+A label that names no loop or block around it is an error.
 
 r[ops.loop.label.distinct]
-A loop may not take the label of a loop it is inside. Two loops of which
-neither is inside the other may share one.
+A loop or block may not take the label of a loop or block it is inside.
+Two of which neither is inside the other may share one.
 
 r[ops.loop.label.unused]
 A label that no `break` or `continue` uses is reported as an unused name
@@ -81,6 +87,34 @@ r[ops.loop.label.continue]
 proved there, and it is an exit of no loop. Scopes it leaves end as at
 `break 'a`.
 
+r[ops.block.label]
+`'a: { .. }` is a block that `break 'a` leaves early, and what follows the
+block runs next. The block has no value and no `gives`: its body is
+checked as a loop's is, at type `()`, and `break 'a` with a value or with
+proofs is an error. It has type `!` where nothing arrives at its end,
+neither its own last statement nor a `break 'a`. `continue 'a` is an
+error, since a block has no next pass. The scopes that `break 'a` leaves
+end as at `ops.loop.label.break`.
+
+The end of the block is a merge of its own last statement, if that can
+finish, and of every `break 'a`, as the end of an `if` is of its branches:
+places agree there as `values.open.join` says, a kept binding that some
+path assigns proves its template on each, and a fact that only some of
+them know is not known after it unless a kept binding carries it. A fact
+from before the block is lost only when some path that arrives writes a
+place it is about.
+
+```
+let mut miss = false;
+'done: {
+    while i < n {
+        if v[i] == k { break 'done; }   // out of the loop and the block
+        i = i + 1;
+    }
+    miss = true;
+}
+```
+
 ## Which facts a loop forgets
 
 r[elab.loop.writes]
@@ -107,7 +141,9 @@ iteration.
 `ops.reachable`, revised: in its list of statements that cannot finish,
 "a `loop` with no `break`" reads "a `loop` that no `break` is of
 (`ops.loop.label`)". So a `loop` left only by `break 'a` or `continue 'a`
-of a loop around it does not finish, and has type `!`.
+of a loop around it does not finish, and has type `!`. The list gains "a
+labeled block whose last statement cannot finish and that no `break` is
+of".
 
 `ops.loop.gives`, revised: "each `break` that leaves this loop" reads
 "each `break` of this loop (`ops.loop.label`)", and "a `break` that leaves
@@ -115,3 +151,10 @@ only an inner loop" reads "a `break` of another loop".
 
 `logic.kept.loop`, revised: "on every path back to the top" gains "a
 `continue` of this loop inside a nested loop included".
+
+`elab.join`, revised: "At a merge after an `if` or `match`, each place
+written in some branch" reads "At a merge after an `if` or `match`, or at
+the end of a labeled block (`ops.block.label`), each place written on some
+path that arrives there", and "assigned in some branch" and "known in only
+one branch" read "assigned on some such path" and "known on only one
+path".

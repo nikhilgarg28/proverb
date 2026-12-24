@@ -11,6 +11,6 @@
     "app/src/lib.prvb": "fn f(v: &[u32; 10]) {\n    let mut i = 0usize;\n    'rows: while i < 10 {\n        let mut j = 0u32;\n        while j < 5 {\n            if v[i] == j { i = i + 1; continue 'rows; }\n            j = j + 1;\n        }\n        i = i + 1;\n    }\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

@@ -1,5 +1,5 @@
 {
-  "question": "Is a label before a block an error?",
+  "question": "Is a label before an `if` an error?",
   "spec": [
     "syntax.loop.label"
   ],
@@ -8,13 +8,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(c: bool) {\n    'a: { if c { break 'a; } }\n}\n"
+    "app/src/lib.prvb": "fn f(c: bool) {\n    'a: if c { break 'a; }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "only a loop takes a label"
+    "contains": "only a loop or a block takes a label"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

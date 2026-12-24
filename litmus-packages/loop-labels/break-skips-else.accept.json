@@ -12,6 +12,6 @@
     "app/src/lib.prvb": "fn f(k: u32) -> u32 {\n    let mut i = 0u32;\n    'a: while i < 4 {\n        let mut j = 0u32;\n        while j < 4 {\n            if j == k { break 'a i; }\n            j = j + 1;\n        }\n        i = i + 1;\n    } else { 77 }\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }

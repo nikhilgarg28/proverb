@@ -12,6 +12,6 @@
     "app/src/lib.prvb": "fn run(f: |u32| -> u32) -> u32 { f(1) }\nfn g(c: bool) -> u32 {\n    'a: loop {\n        let r = run(|x: u32| { 'a: loop { if x > 0 { break 'a 1; } break 'a 2; } });\n        if c { break 'a r; } else { return 3; }\n    }\n}\n"
   },
   "unparsed": {
-    "app/src/lib.prvb": "RFC 0097 loop labels are not parsed yet; this is paper source."
+    "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."
   }
 }
