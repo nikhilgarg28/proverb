@@ -72,9 +72,28 @@ pub(super) struct Plans {
     current: Mutex<HashMap<usize, Slot>>,
     // Selected bodies may never be demanded. Their qualification contains
     // neither a plan nor references into the previous arena.
-    qualified: Mutex<HashMap<usize, Qualification>>,
+    qualified: Mutex<Qualified>,
     prior: HashMap<usize, Arc<Recipe>>,
     directory: Mutex<Option<Directory>>,
+}
+
+#[derive(Clone, Default)]
+struct Qualified {
+    bodies: HashMap<usize, Qualification>,
+    /// By function, whether some qualified body has ever referred to it.
+    referred: Vec<bool>,
+}
+
+impl Qualified {
+    fn insert(&mut self, root: usize, body: Qualification, p: &Program) {
+        self.referred.resize(p.functions.len(), false);
+        super::references(&p.functions[root], |reference| {
+            if let super::Reference::Function(id) = reference {
+                self.referred[id] = true;
+            }
+        });
+        self.bodies.insert(root, body);
+    }
 }
 
 struct Resolution {
@@ -83,7 +102,7 @@ struct Resolution {
 }
 
 impl Plans {
-    /// Called only for a verified patch with identical publication overrides.
+    /// Called only for a verified patch, before other publication overrides.
     /// Every number keeps its meaning, and a function that refers to another
     /// declaration than before is in the patch. Initializers never enter
     /// plans.
@@ -130,10 +149,10 @@ impl Plans {
             if let Some(d) = &mut directory
                 && ir.functions[*id].body.is_some()
             {
-                d.invalidate(*id, &qualified);
+                d.invalidate(*id, &qualified.bodies);
             }
             prior.remove(id);
-            qualified.remove(id);
+            qualified.bodies.remove(id);
         }
         Self {
             index,
@@ -142,6 +161,22 @@ impl Plans {
             qualified: Mutex::new(qualified),
             ..Default::default()
         }
+    }
+
+    /// The same program publishes these functions differently. A unit has the
+    /// linkage of its own function, and none refers to a published one.
+    pub(super) fn republish(&mut self, functions: impl Iterator<Item = usize>) {
+        let qualified = self.qualified.get_mut().expect("qualifications");
+        for id in functions {
+            if qualified.referred.get(id).is_some_and(|&referred| referred) {
+                *self = Self::default();
+                return;
+            }
+            self.prior.remove(&id);
+            qualified.bodies.remove(&id);
+        }
+        self.index.exports = OnceLock::new();
+        *self.directory.get_mut().expect("unit directory") = None;
     }
 
     fn resolve(&self, request: &UnitRequest) -> Resolution {
@@ -346,7 +381,12 @@ fn qualify(
 ) -> Option<(Qualification, bool)> {
     let p = &verified.program;
     let table = &verified.plans.qualified;
-    let old = table.lock().expect("qualifications").get(&root).copied();
+    let old = table
+        .lock()
+        .expect("qualifications")
+        .bodies
+        .get(&root)
+        .copied();
     let reused_qualification = old.is_some();
     let qualification = match old {
         Some(q) => q,
@@ -354,7 +394,7 @@ fn qualify(
             // Qualify outside the table lock. All referenced functions
             // still have to be selected and all data checked above.
             let q = eligible_function(root, p, layouts)?;
-            table.lock().expect("qualifications").insert(root, q);
+            table.lock().expect("qualifications").insert(root, q, p);
             q
         }
     };
@@ -510,7 +550,8 @@ impl UnitCatalog {
             .plans
             .qualified
             .lock()
-            .expect("qualifications")[&root];
+            .expect("qualifications")
+            .bodies[&root];
         Some(UnitRequest::new(
             &self.verified,
             root,
@@ -1351,12 +1392,29 @@ mod tests {
         let mut patch = chapter13::LinkedPatch::default();
         patch.functions.push(leaf.root);
         let next = caller.plans.clone().after_patch(&patch, &caller.source);
-        let saved = next.qualified.lock().unwrap();
+        let saved = &next.qualified.lock().unwrap().bodies;
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[&caller.root], caller.qualification);
         assert!(next.prior.is_empty());
         assert!(next.current.lock().unwrap().is_empty());
-        assert_eq!(caller.plans.qualified.lock().unwrap().len(), 2);
+        assert_eq!(caller.plans.qualified.lock().unwrap().bodies.len(), 2);
+    }
+
+    #[test]
+    fn publishing_a_function_drops_its_plan_and_those_that_refer_to_it() {
+        for (published, kept) in [(0, vec![1]), (1, vec![])] {
+            let (caller, leaf) = plans(false, 42);
+            let ids = [caller.root, leaf.root];
+            assert!(caller.fingerprint() != leaf.fingerprint());
+            let patch = chapter13::LinkedPatch::default();
+            let mut next = caller.plans.clone().after_patch(&patch, &caller.source);
+            assert_eq!(next.prior.len(), 2);
+            next.republish([ids[published]].into_iter());
+            let kept: Vec<_> = kept.into_iter().map(|i: usize| ids[i]).collect();
+            assert_eq!(next.prior.keys().copied().collect::<Vec<_>>(), kept);
+            let qualified = next.qualified.lock().unwrap();
+            assert_eq!(qualified.bodies.keys().copied().collect::<Vec<_>>(), kept);
+        }
     }
 
     #[test]
@@ -1582,7 +1640,7 @@ mod tests {
         // A second edit before launch has no saved qualification left
         // to remove. A failed refresh may not consume the pending check.
         let mut pending = catalog.directory.clone();
-        pending.invalidate(0, &program.plans.qualified.lock().unwrap());
+        pending.invalidate(0, &program.plans.qualified.lock().unwrap().bodies);
         pending.invalidate(0, &HashMap::new());
         assert_eq!(pending.slot_users, 0);
         assert!(pending.clone().refresh(|_| None).is_none());
