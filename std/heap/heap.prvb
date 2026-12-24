@@ -273,13 +273,6 @@ impl Corp for Heap {
         <Self::Stake as Charter>::valid(x)
     );
 
-    logic fn books_drop(
-        v: View,
-        x: HeapStake,
-        y: HeapStake,
-        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
-    ) -> @(Self::books(v, x));
-
     logic fn born_ok(
         v: View,
         x: HeapStake,
@@ -413,6 +406,17 @@ pub logic fn cell_writes<T: ?Discard>(a: Loc, old: Snap<T>, v: Snap<T>) -> @(
         cell_of<T>(a, filled<T>(v)),
     )
 );
+
+// The claim to a full cell is never missing from the Heap's books: where they
+// hold with it, they do not hold without it. So no exchange gives nothing for
+// it, which would lose the value.
+pub logic fn cell_never_lost<T: ?Discard>(
+    a: Loc,
+    v: Snap<T>,
+    m: View,
+    rest: HeapStake,
+    h: @(<Heap as Corp>::books(m, <HeapStake as Charter>::join(cell_of<T>(a, filled<T>(v)), rest))),
+) -> @(!<Heap as Corp>::books(m, rest));
 
 // Retype one occupied cell in its original allocation. Only a full grant
 // can remove the old record. The decoder must restore all destination

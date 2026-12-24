@@ -55,13 +55,20 @@ def View.put {Vs : Values} (v : View Vs) (i : Nat) (b : Block Vs) : View Vs :=
     findings of this model: `born` also takes the block's alignment
     (without it the Heap cannot know a fresh block is aligned for a `T`),
     and `born_live` says the `born` stake is of a live block (without it
-    nothing says that a retire cannot fault). -/
+    nothing says that the block a retire names is there). A retire also
+    faults on a value that is not copyable: `CleanOnReturn` rules that out.
+
+    No law says that the books still hold when a stake is gone. A claim is
+    linear, so none ever goes, and with such a law `exchange` could turn a
+    claim to anything into a claim to nothing: what it covers would be
+    lost. A Corp's books may therefore say that all it holds is claimed
+    (`ByteHeap.Accounted`). No law asks them to: books that allow a value
+    nobody claims let a program lose that value. -/
 structure Corp (Vs : Values) (F : Family) (t : Nat) where
   books : View Vs → F.S t → Prop
   born : Addr → Nat → Nat → F.S t
   books_empty : books (fun _ => none) empty
   books_valid : ∀ v x, books v x → valid x
-  books_drop : ∀ v x y, books v (join x y) → books v x
   born_ok : ∀ v x i n al, books v x → v i = none →
     books (v.put i (Block.fresh t n al)) (join x (born ⟨i, 0⟩ n al))
   retire_ok : ∀ v x i n al, books v (join x (born ⟨i, 0⟩ n al)) → books (v.drop i) x
@@ -187,21 +194,26 @@ theorem observe_rec {b : Block S.Vs} {t : S.Vs.Ty} {a : Loc} {v : S.Vs.V}
     · cases h
   · cases h
 
-/-- What each step does to the records' total: what comes in, what goes
-    out, and `z`, what is dropped (records cleared by `copy`,
-    `write_bytes` or a retire). -/
+/-- Records that may be lost hold nothing. -/
+theorem big_copyable (l : List (Rec S.Vs)) (t : Nat) (h : ∀ r ∈ l, S.Vs.copyable r.g) :
+    big l (fun r => S.gst r.g t) = empty := by
+  rw [big_congr _ _ (fun _ => empty) fun r hr => by rw [S.gst_copy _ (h r hr)]; rfl, big_empty]
+
+theorem big_clearable {b : Block S.Vs} {a : Loc} {sz n : Nat} (h : b.clearable a sz n) (t : Nat) :
+    big (b.recs.filter (Block.hit a sz n)) (fun r => S.gst r.g t) = empty :=
+  big_copyable _ t fun r hr => h r (List.mem_filter.mp hr).1 (List.mem_filter.mp hr).2
+
+/-- What each step does to the records' total: what comes in and what goes
+    out. No step loses any of it. -/
 theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
     (s : Step m op r m') (hm : m.wf) (t : Nat) :
-    ∃ z, join (recTotal S m t) (moveIn S op t) =
-      join (join (recTotal S m' t) (moveOut S op r t)) z := by
+    join (recTotal S m t) (moveIn S op t) = join (recTotal S m' t) (moveOut S op r t) := by
   cases s with
-  | load a ty v _ hc =>
-    exact ⟨empty, by simp only [moveIn, moveOut, Holding.empty_apply, unit]⟩
+  | load a ty v _ hc => simp only [moveIn, moveOut, Holding.empty_apply, unit]
   | take ty a v b hl ho =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
     obtain ⟨rc, hf, hg⟩ := observe_rec ho
-    refine ⟨empty, ?_⟩
     simp only [moveIn, moveOut, hg, Holding.empty_apply, unit]
     rw [e1, e2]
     have sp := big_split b.recs (Block.isAt a.addr.off a.cell) (fun r => S.gst r.g t)
@@ -211,20 +223,18 @@ theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
     rw [sp]
     simp only [Block.unrec]
     ac_rfl
-  | store ty a v b _ hl _ _ =>
+  | store ty a v b _ hl _ hc =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    -- the records it replaces are dropped (they are copyable, so hold nothing)
-    refine ⟨big (b.recs.filter (Block.hit a (S.Vs.size ty) 1)) (fun r => S.gst r.g t), ?_⟩
+    -- the records it replaces are copyable, so they hold nothing
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
-    rw [big_cons, big_split b.recs (Block.hit a (S.Vs.size ty) 1)]
+    rw [big_cons, big_split b.recs (Block.hit a (S.Vs.size ty) 1), big_clearable hc, unit_left]
     simp only [Block.kept]; ac_rfl
-  | copy ty src dst n bs bd _ _ hl _ _ hsrc _ _ _ =>
+  | copy ty src dst n bs bd _ _ hl _ _ hsrc hdst _ _ =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨big (bd.recs.filter (Block.hit dst (S.Vs.size ty) n)) (fun r => S.gst r.g t), ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
@@ -236,12 +246,12 @@ theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
       simp only [Option.map_eq_some_iff] at fi
       obtain ⟨r0, h0, rfl⟩ := fi
       rw [S.gst_copy _ (hsrc i (List.mem_range.mp hi) r0 h0).2]; rfl
-    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n)]
-    simp only [Block.kept]; ac_rfl
-  | writeBytes ty dst n byte bd hl _ _ _ =>
+    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n),
+      big_clearable hdst, unit_left]
+    rfl
+  | writeBytes ty dst n byte bd hl _ hdst _ =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨big (bd.recs.filter (Block.hit dst (S.Vs.size ty) n)) (fun r => S.gst r.g t), ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
     unfold blockRec
@@ -252,10 +262,10 @@ theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
       simp only [Option.map_eq_some_iff] at fi
       obtain ⟨g, hg, rfl⟩ := fi
       rw [S.gst_copy _ (S.Vs.plain_copyable _ _ hg)]; rfl
-    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n)]
-    simp only [Block.kept]; ac_rfl
+    rw [big_append, hc, unit_left, big_split bd.recs (Block.hit dst (S.Vs.size ty) n),
+      big_clearable hdst, unit_left]
+    rfl
   | birth tag n al _ =>
-    refine ⟨empty, ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     unfold recTotal
     simp only [Mem.grow, List.range_succ, big_append, big_cons, big_nil, ite_true]
@@ -264,15 +274,14 @@ theorem step_flow {m m' : Mem S.Vs} {op : Op S.Vs} {r : Reply S.Vs}
     intro j hj
     have : j ≠ m.next := Nat.ne_of_lt (List.mem_range.mp hj)
     simp [this]
-  | birthFails => exact ⟨empty, by simp only [moveIn, moveOut, Holding.empty_apply, unit]⟩
-  | retire tag i b hl _ =>
+  | birthFails => simp only [moveIn, moveOut, Holding.empty_apply, unit]
+  | retire tag i b hl _ hc =>
     obtain ⟨hb, _⟩ := Mem.live_some hl
     obtain ⟨E, e1, e2⟩ := recTotal_split (S := S) hm hb t
-    refine ⟨blockRec S b t, ?_⟩
     simp only [moveIn, moveOut, Holding.empty_apply, unit]
     rw [e1, e2]
-    show _ = join (join (big [] _) E) _
-    rw [big_nil, unit_left, comm]
+    show join (big b.recs _) E = join (big [] _) E
+    rw [big_copyable _ t hc, big_nil]
 
 /-! ### The one rule -/
 
@@ -289,17 +298,16 @@ def Triple (S : Setting) (c : Nat) (x : S.F.S c) (op : Op S.Vs) (y : Reply S.Vs 
     ¬ Faults m op ∧ ∀ r m', Step m op r m' →
       Touches m m' c ∧ (S.C c).books (m'.view c) (join (y r) rest)
 
-/-- The invariant after a step, from the books with a dropped part. -/
-theorem books_after {t : Nat} {v : View S.Vs} {b mi o rec mo rec' z : S.F.S t}
+/-- The invariant after a step, from what the records gained and lost. -/
+theorem books_after {t : Nat} {v : View S.Vs} {b mi o rec mo rec' : S.F.S t}
     (h : (S.C t).books v (join b (join (join mi o) rec)))
-    (fl : join rec mi = join (join rec' mo) z) :
+    (fl : join rec mi = join rec' mo) :
     (S.C t).books v (join (join b (join mo o)) rec') := by
-  have e : join b (join (join mi o) rec) = join (join (join b (join mo o)) rec') z := by
+  have e : join b (join (join mi o) rec) = join (join b (join mo o)) rec' := by
     calc join b (join (join mi o) rec) = join b (join o (join rec mi)) := by ac_rfl
-      _ = join b (join o (join (join rec' mo) z)) := by rw [fl]
+      _ = join b (join o (join rec' mo)) := by rw [fl]
       _ = _ := by ac_rfl
-  rw [e] at h
-  exact (S.C t).books_drop _ _ _ h
+  rwa [e] at h
 
 /-- A Corp's triple, run by the program, keeps the global invariant and
     never faults: the program puts in `x` at `c` and the value it stores,
@@ -316,7 +324,7 @@ theorem triple_step {w : World S} (hw : Inv S w) {c : Nat} {x : S.F.S c} {op : O
   obtain ⟨nf, ok⟩ := T w.mem _ hm hc
   refine ⟨nf, fun r m' s => ⟨s.wf hm, fun t => ?_⟩⟩
   obtain ⟨tch, hc'⟩ := ok r m' s
-  obtain ⟨z, fl⟩ := step_flow (S := S) s hm t
+  have fl := step_flow (S := S) s hm t
   simp only [Holding.join_apply]
   by_cases e : c = t
   · subst e
@@ -359,8 +367,6 @@ theorem birth_step {w : World S} (hw : Inv S w) {c n al : Nat} {r : Reply S.Vs} 
   | birth _ _ _ _ =>
     simp only [birthOwn]
     refine ⟨wf', fun t => ?_⟩
-    obtain ⟨z, fl⟩ := step_flow (S := S) (Step.birth w.mem c n al (by assumption)) hm t
-    simp only [moveIn, moveOut, Holding.empty_apply, unit] at fl
     have er : recTotal S (w.mem.grow (Block.fresh c n al)) t = recTotal S w.mem t := by
       -- the records' total is unchanged: the new block has no records
       unfold recTotal
@@ -400,9 +406,16 @@ theorem view_retire {m : Mem S.Vs} {i : Nat} {b : Block S.Vs} (hl : m.live i = s
       rw [this]; simp [Mem.view, Mem.live, Mem.set_blocks]
   · by_cases e : b.tag = t <;> simp [Mem.view, Mem.live, View.drop, Mem.set_blocks, ej, e]
 
+/-- The extra condition on a Corp that gives a block back: with the block's
+    whole claim in `x`, the block holds no record. That it is live does not
+    say so. -/
+def CleanOnReturn (S : Setting) (c i : Nat) (x : S.F.S c) : Prop :=
+  ∀ v rest, (S.C c).books v (join rest x) → ∀ b, v i = some b → b.recs = []
+
 /-- A retire by a trusted declaration that takes the whole `born` stake
     back: it does not fault, and the invariant holds without the stake. -/
 theorem retire_step {w : World S} (hw : Inv S w) {c i n al : Nat} {o : Holding S.F}
+    (clean : CleanOnReturn S c i ((S.C c).born ⟨i, 0⟩ n al))
     (ho : w.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o) :
     ¬ Faults w.mem (.retire c i) ∧ ∀ r m', Step w.mem (.retire c i) r m' → Inv S ⟨m', o⟩ := by
   obtain ⟨hm, hb⟩ := hw
@@ -419,13 +432,14 @@ theorem retire_step {w : World S} (hw : Inv S w) {c i n al : Nat} {o : Holding S
     split at hv
     · rename_i b' hl
       by_cases e : b'.tag = c
-      · exact fun h => h ⟨_, _, Step.retire w.mem c i b' hl e⟩
+      · have none := clean _ _ hc2 b' (by simp [Mem.view, hl, e])
+        exact fun h => h ⟨_, _, Step.retire w.mem c i b' hl e (by simp [none])⟩
       · simp [e] at hv
     · cases hv
   · cases s with
-    | retire _ _ b hl htag =>
-      refine ⟨Step.wf (Step.retire w.mem c i b hl htag) hm, fun t => ?_⟩
-      obtain ⟨z, fl⟩ := step_flow (S := S) (Step.retire w.mem c i b hl htag) hm t
+    | retire _ _ b hl htag hrecs =>
+      refine ⟨Step.wf (Step.retire w.mem c i b hl htag hrecs) hm, fun t => ?_⟩
+      have fl := step_flow (S := S) (Step.retire w.mem c i b hl htag hrecs) hm t
       simp only [moveIn, moveOut, Holding.empty_apply, unit] at fl
       rw [view_retire hl]
       by_cases e : b.tag = t
@@ -433,15 +447,13 @@ theorem retire_step {w : World S} (hw : Inv S w) {c i n al : Nat} {o : Holding S
         subst ec
         simp only [e, ite_true]
         have := (S.C c).retire_ok _ _ i n al hc2
-        rw [fl, ← assoc] at this
-        have := (S.C c).books_drop _ _ _ this
+        rw [fl] at this
         simpa only [htag] using this
       · simp only [e, ite_false]
         have h := hb t
         have ne : c ≠ t := by rw [← htag]; exact e
         simp only [ho, Holding.join_apply, Holding.single_ne _ ne, unit_left] at h
-        rw [fl, ← assoc] at h
-        exact (S.C t).books_drop _ _ _ h
+        rwa [fl] at h
 
 /-! ### Steps on stakes alone -/
 
@@ -462,23 +474,11 @@ theorem exchange_step {w : World S} (hw : Inv S w) {c : Nat} {x y : S.F.S c} {o 
   · simp only [Holding.single_ne _ e] at h ⊢
     exact h
 
-/-- Letting a Share go (RFC 0080 D25): a leak, never unsafe. -/
-theorem drop_step {w : World S} (hw : Inv S w) {o z : Holding S.F} (ho : w.own = join o z) :
-    Inv S ⟨w.mem, o⟩ := by
-  obtain ⟨hm, hb⟩ := hw
-  refine ⟨hm, fun t => ?_⟩
-  have h := hb t
-  simp only [ho, Holding.join_apply] at h
-  have e : join (join (o t) (z t)) (recTotal S w.mem t) =
-      join (join (o t) (recTotal S w.mem t)) (z t) := by ac_rfl
-  rw [e] at h
-  exact (S.C t).books_drop _ _ _ h
-
 /-! ### Adequacy -/
 
 /-- The runs a checked program can make: memory operations justified by a
-    Corp's triple, births and retires through trusted declarations,
-    exchanges, and dropped Shares. -/
+    Corp's triple, births and retires through trusted declarations, and
+    exchanges. A Corp's claims are linear, so none is dropped. -/
 inductive Run (S : Setting) : World S → World S → Prop
   | refl w : Run S w w
   | op {w w' : World S} (c : Nat) (x : S.F.S c) (op : Op S.Vs) (y : Reply S.Vs → S.F.S c)
@@ -490,14 +490,13 @@ inductive Run (S : Setting) : World S → World S → Prop
       Run S w w' → Step w'.mem (.birth c n al) r m' →
       Run S w ⟨m', birthOwn S w'.own c n al r⟩
   | retire {w w' : World S} (c i n al : Nat) (o : Holding S.F) (r : Reply S.Vs) (m' : Mem S.Vs) :
-      Run S w w' → w'.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o →
+      Run S w w' → CleanOnReturn S c i ((S.C c).born ⟨i, 0⟩ n al) →
+      w'.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o →
       Step w'.mem (.retire c i) r m' → Run S w ⟨m', o⟩
   | exchange {w w' : World S} (c : Nat) (x y : S.F.S c) (o : Holding S.F) :
       Run S w w' → w'.own = join (Holding.single c x) o →
       (∀ v rest, (S.C c).books v (join x rest) → (S.C c).books v (join y rest)) →
       Run S w ⟨w'.mem, join (Holding.single c y) o⟩
-  | drop {w w' : World S} (o z : Holding S.F) :
-      Run S w w' → w'.own = join o z → Run S w ⟨w'.mem, o⟩
 
 /-- Adequacy: every run from a world where every book holds keeps every
     book, for every Corp at once. -/
@@ -506,9 +505,8 @@ theorem adequacy {w0 w : World S} (h0 : Inv S w0) (run : Run S w0 w) : Inv S w :
   | refl => exact h0
   | op c x op y o r m' _ T ho s ih => exact (triple_step ih T ho).2 r m' s
   | birth c n al r m' _ s ih => exact birth_step ih s
-  | retire c i n al o r m' _ ho s ih => exact (retire_step ih ho).2 r m' s
+  | retire c i n al o r m' _ clean ho s ih => exact (retire_step ih clean ho).2 r m' s
   | exchange c x y o _ ho E ih => exact exchange_step ih ho E
-  | drop o z _ ho ih => exact drop_step ih ho
 
 /-- No justified operation of a run faults. -/
 theorem no_fault {w0 w : World S} (h0 : Inv S w0) (run : Run S w0 w) {c : Nat} {x : S.F.S c}

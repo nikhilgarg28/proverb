@@ -126,18 +126,13 @@ theorem replace_touches {m m2 : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.
     the old value's go out. -/
 theorem replace_flow {m m2 : Mem S.Vs} {t : S.Vs.Ty} {a : Loc} {v old : S.Vs.V}
     (r : Replace m t a v old m2) (hm : m.wf) (d : Nat) :
-    ∃ z, join (recTotal S m d) (S.gst (S.Vs.ghost v) d) =
-      join (join (recTotal S m2 d) (S.gst (S.Vs.ghost old) d)) z := by
+    join (recTotal S m d) (S.gst (S.Vs.ghost v) d) =
+      join (recTotal S m2 d) (S.gst (S.Vs.ghost old) d) := by
   obtain ⟨m1, s1, s2⟩ := r
-  obtain ⟨z1, f1⟩ := step_flow (S := S) s1 hm d
-  obtain ⟨z2, f2⟩ := step_flow (S := S) s2 (s1.wf hm) d
+  have f1 := step_flow (S := S) s1 hm d
+  have f2 := step_flow (S := S) s2 (s1.wf hm) d
   simp only [moveIn, moveOut, Holding.empty_apply, unit] at f1 f2
-  refine ⟨join z1 z2, ?_⟩
-  rw [f1]
-  calc join (join (join (recTotal S m1 d) (S.gst (S.Vs.ghost old) d)) z1) (S.gst (S.Vs.ghost v) d)
-      = join (join (join (recTotal S m1 d) (S.gst (S.Vs.ghost v) d)) (S.gst (S.Vs.ghost old) d)) z1 := by
-        ac_rfl
-    _ = _ := by rw [f2]; ac_rfl
+  rw [f1, assoc, comm (S.gst (S.Vs.ghost old) d), ← assoc, f2]
 
 /-- A write allowed by `writes` keeps the global invariant. The program
     puts in the permission's stakes `X` and the new value, and gets back
@@ -158,7 +153,7 @@ theorem replace_step {w : World S} (hw : Inv S w) {c : Nat} {t : S.Vs.Ty} {a : L
   have wf2 : m2.wf := by
     obtain ⟨m1, s1, s2⟩ := r; exact s2.wf (s1.wf hm)
   refine ⟨wf2, fun d => ?_⟩
-  obtain ⟨z, fl⟩ := replace_flow (S := S) r hm d
+  have fl := replace_flow (S := S) r hm d
   simp only [Holding.join_apply]
   by_cases e : d = c
   · subst e
