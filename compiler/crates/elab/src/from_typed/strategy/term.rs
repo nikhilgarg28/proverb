@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::terms::{Terms, View, instantiate, is_tm, map_free, mk, shift, subst};
+use proverb_core::chapter13::terms::{
+    Terms, View, any_var, instantiate, is_tm, map_free, mk, shift, subst,
+};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
 
@@ -76,6 +78,9 @@ pub(super) struct Logic<'a, 'p> {
     /// context is asked in this one, since the kernel keeps what it read of
     /// a context for as long as the next question is in a wider one.
     base: Rc<Context>,
+    /// What stands before every context: the variables of the type
+    /// parameters of a run-time fn.
+    pub outer: Context,
     params: FxMap<Sym, Rc<Params>>,
     /// Those of each type `T` asked for, by `T` or by `T.rec`.
     constructors: FxMap<Sym, Option<Rc<Constructors>>>,
@@ -169,10 +174,12 @@ pub(super) fn conditional(st: &Store, t: Tm) -> Option<(Tm, Tm, Tm)> {
 
 impl<'a, 'p> Logic<'a, 'p> {
     pub fn new(k: &'a c::kernel::Kernel<'p>, st: &'a mut Store, base: Rc<Context>) -> Self {
+        let outer = k.scope_context(st);
         Self {
             k,
             st,
             base,
+            outer,
             params: FxMap::default(),
             constructors: FxMap::default(),
             written: FxMap::default(),
@@ -205,6 +212,12 @@ impl<'a, 'p> Logic<'a, 'p> {
         });
         self.sizes.insert(t, n);
         n
+    }
+
+    /// Whether every variable of `t` is known in `l`.
+    pub fn covers(&self, l: &Context, t: Tm) -> bool {
+        let known = |x: &str| l.iter().chain(&self.outer).any(|(y, _)| x == y);
+        !any_var(self.st, t, &|x| !known(x))
     }
 
     /// The type of `t`, and the universe that is in.

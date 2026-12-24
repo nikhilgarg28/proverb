@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
-use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
+use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
 use proverb_core::chapter13::tree::{app as applied, apps as applied_to, nat};
 use proverb_core::proof_kernel::Term;
 use proverb_store::terms::Store;
@@ -438,7 +438,8 @@ impl Host<'_, '_> {
         let mut m = Machine::default();
         let code = self.lowered(&l, strategy)?;
         let goal = self.goal_value(&mut m, due);
-        let found = m.run(self, &code, l.len() as u32, goal)?;
+        let locals = self.logic.outer.len() + l.len();
+        let found = m.run(self, &code, locals as u32, goal)?;
         let (_, fields, _) = m.read_data(found)?;
         let Some(&proof) = fields.first() else {
             return Err(None);
@@ -450,9 +451,11 @@ impl Host<'_, '_> {
         Ok(proof)
     }
 
-    /// `t` in the context `l`, as the kernel writes it.
+    /// `t` in the context `l`, as the kernel writes it: a variable counts
+    /// those of `l` after it, and one of the type parameters all of `l`.
     fn lowered(&mut self, l: &[(String, c::LogicalTy)], t: Tm) -> R<Term> {
-        let lowered = self.logic.k.lowered_in(self.logic.st, l, t);
+        let l = [self.logic.outer.as_slice(), l].concat();
+        let lowered = self.logic.k.lowered_in(self.logic.st, &l, t);
         lowered.map_err(|_| Stop::Broken("a strategy of this form"))
     }
 
@@ -693,7 +696,7 @@ impl Host<'_, '_> {
 
     /// Whether every variable of `t` is one of `goal`.
     fn in_scope(&self, goal: GoalId, t: Tm) -> bool {
-        covers(self.logic.st, &self.goals[goal.0].l, t)
+        self.logic.covers(&self.goals[goal.0].l, t)
     }
 
     // ---- finding ----
@@ -868,10 +871,7 @@ impl Host<'_, '_> {
         t: Tm,
     ) -> Option<Equation> {
         let (f, args) = mk::spine(self.logic.st, t);
-        if f != path
-            || args.len() != arity
-            || !closed(self.logic.st, t)
-            || !covers(self.logic.st, l, t)
+        if f != path || args.len() != arity || !closed(self.logic.st, t) || !self.logic.covers(l, t)
         {
             return None;
         }
@@ -1350,11 +1350,6 @@ impl Host<'_, '_> {
     }
 }
 
-/// Whether every variable of `t` is in `l`.
-fn covers(st: &Store, l: &Context, t: Tm) -> bool {
-    !any_var(st, t, &|x| !l.iter().any(|(y, _)| x == y))
-}
-
 /// The equation that `fact` states, where it states one.
 fn equation(st: &mut Store, fact: Fact) -> Option<Equation> {
     if let View::IsBool { t, value } = st.tm_view(fact.says) {
@@ -1488,9 +1483,13 @@ impl run::Host for Host<'_, '_> {
 
     fn local(&mut self, id: u32) -> R<Term> {
         let l = self.goals[0].l.clone();
-        let (x, ty) = &l[id as usize];
+        let outer = &self.logic.outer;
+        let Some(id) = (id as usize).checked_sub(outer.len()) else {
+            return Err(Stop::Unknown(outer[id as usize].0.clone()));
+        };
+        let (x, ty) = &l[id];
         if let c::LogicalTy::Defined { value, .. } = ty {
-            return self.lowered(&l[..id as usize], *value);
+            return self.lowered(&l[..id], *value);
         }
         Err(Stop::Unknown(x.clone()))
     }

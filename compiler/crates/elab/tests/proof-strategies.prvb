@@ -1,7 +1,7 @@
 // Proofs that strategies find, about members of traits and of types.
-use std::logical::{False, List};
+use std::logical::{False, List, ModelOf};
 use std::perm::Charter;
-use std::proof::Goal;
+use std::proof::{Goal, Name, Proof};
 
 #[derive(Logical, Copy)]
 enum State {
@@ -216,4 +216,23 @@ logic fn turned_pair(a: (Nat, Nat), b: (Nat, Nat)) -> @(
     <(Nat, Nat) as Alike>::alike(a, b) ==> <(Nat, Nat) as Alike>::alike(b, a)
 ) {
     prove!(_) by |g: Goal| g.search(names!(<(Nat, Nat) as Alike>::turned))
+}
+
+// A value of a type parameter, in run-time code.
+logic fn alike<A: Logical + Copy>(a: A, b: A) -> Prop {
+    a === b
+}
+
+logic fn opens<A: Logical + Copy>(_a: A, names: List<Name>, g: Goal) -> Option<Proof> {
+    g.open(names).check()
+}
+
+fn passed<T: ?Discard>(x: T) -> (r: T) gives(@(alike<ModelOf<T>>(x, r))) {
+    let _same: @(alike<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| g.open(names!(alike)).check();
+    x
+}
+
+fn passed_on<T: Copy>(x: T) -> (r: T) gives(@(alike<ModelOf<T>>(x, r))) {
+    let _same: @(alike<ModelOf<T>>(x, x)) = prove!(_) by |g: Goal| opens(x, names!(alike), g);
+    x
 }
