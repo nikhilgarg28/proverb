@@ -30,8 +30,8 @@ use super::super::search::{
 };
 use super::super::{binding, linear};
 use super::run::{Machine, R};
-use super::term::{Context, boolean, closed, conditional, head, is, konst};
-use super::{Gives, GoalId, Host, condition};
+use super::term::{Context, Logic, boolean, closed, conditional, head, is, konst};
+use super::{Equation, Gives, GoalId, Host, condition};
 
 /// Rounds of saturation between two case splits.
 const ROUNDS: usize = 12;
@@ -100,6 +100,14 @@ enum Made {
     Premises(Vec<Tm>),
 }
 
+impl Made {
+    /// Replacing, in `t`, the left side of `e` by its right.
+    fn rewrite(t: &Tm, e: &Equation) -> Self {
+        let states = eq(e.ty.clone(), e.left.clone(), e.right.clone());
+        Self::Rewrite(t.clone(), states)
+    }
+}
+
 /// Ground calls in the order they were met, each with an age: how many
 /// instances with open premises led to it. One in a fact has age 0.
 #[derive(Clone, Default)]
@@ -109,8 +117,8 @@ struct Calls {
 }
 
 impl Calls {
-    fn add(&mut self, t: &Tm, age: usize) {
-        calls(t, false, &mut |call| match self.at.get(call) {
+    fn add(&mut self, logic: &mut Logic<'_, '_>, t: &Tm, age: usize) {
+        calls(logic, t, false, &mut |call| match self.at.get(call) {
             Some(&i) => self.all[i].1 = self.all[i].1.min(age),
             None => {
                 let call = Rc::new(call.clone());
@@ -175,30 +183,6 @@ impl Branch {
             defs: vec![],
             ..self.clone()
         }
-    }
-
-    fn know(&mut self, proof: Tm, p: Tm) {
-        self.calls.add(&p, 0);
-        self.facts.push((proof, p));
-    }
-
-    fn wait(&mut self, p: Pending) {
-        for (_, q) in &p.premises {
-            self.calls.add(q, p.age);
-        }
-        self.calls.add(&p.concl, p.age);
-        self.pending.push(p);
-    }
-
-    /// The ground calls in its goal, and then in what it knows.
-    fn ground(&self, goal: &Tm) -> Vec<(Rc<Tm>, usize)> {
-        let mut out = Calls::default();
-        out.add(goal, 0);
-        let known = self.calls.all.iter();
-        let known = known.filter(|(t, _)| !out.at.contains_key(t)).cloned();
-        let known: Vec<_> = known.collect();
-        out.all.extend(known);
-        out.all
     }
 }
 
@@ -339,6 +323,31 @@ impl Broad<'_, '_, '_> {
 
     // ---- facts ----
 
+    fn know(&mut self, b: &mut Branch, proof: Tm, p: Tm) {
+        b.calls.add(&mut self.host.logic, &p, 0);
+        b.facts.push((proof, p));
+    }
+
+    fn wait(&mut self, b: &mut Branch, p: Pending) {
+        let logic = &mut self.host.logic;
+        for (_, q) in &p.premises {
+            b.calls.add(logic, q, p.age);
+        }
+        b.calls.add(logic, &p.concl, p.age);
+        b.pending.push(p);
+    }
+
+    /// The ground calls in the goal, and then in what the branch knows.
+    fn ground(&mut self, b: &Branch, goal: &Tm) -> Vec<(Rc<Tm>, usize)> {
+        let mut out = Calls::default();
+        out.add(&mut self.host.logic, goal, 0);
+        let known = b.calls.all.iter();
+        let known = known.filter(|(t, _)| !out.at.contains_key(t)).cloned();
+        let known: Vec<_> = known.collect();
+        out.all.extend(known);
+        out.all
+    }
+
     fn known(&mut self, b: &Branch, p: &Tm) -> Option<Tm> {
         let mut facts = b.facts.iter().rev();
         let found = facts.find(|(_, q)| self.host.logic.alike(q, p));
@@ -361,7 +370,7 @@ impl Broad<'_, '_, '_> {
                 return self.learn(b, proof, p);
             }
             Tm::Pi { domain, body } => {
-                b.know(proof.clone(), p.clone());
+                self.know(b, proof.clone(), p.clone());
                 // a negated comparison is a fact for `linear`
                 if **body == konst("False") && arithmetic(domain) {
                     return;
@@ -370,12 +379,15 @@ impl Broad<'_, '_, '_> {
                     return self.quantified(b, proof, &p);
                 }
                 let x = self.name();
-                b.wait(Pending {
-                    proof: app(proof, var(&x)),
-                    concl: instantiate(body, &var(&x)),
-                    premises: vec![(x, (**domain).clone())],
-                    age: 0,
-                });
+                self.wait(
+                    b,
+                    Pending {
+                        proof: app(proof, var(&x)),
+                        concl: instantiate(body, &var(&x)),
+                        premises: vec![(x, (**domain).clone())],
+                        age: 0,
+                    },
+                );
                 return;
             }
             _ => {}
@@ -387,7 +399,7 @@ impl Broad<'_, '_, '_> {
                 let half = apps(konst(side), [x.clone(), y.clone(), proof.clone()]);
                 self.learn(b, half, q.clone());
             }
-            b.know(proof, p);
+            self.know(b, proof, p);
             return;
         }
         // a decided comparison is the comparison
@@ -399,11 +411,11 @@ impl Broad<'_, '_, '_> {
                 konst(&format!("{name}.{lemma}")),
                 [x.clone(), y.clone(), proof.clone()],
             );
-            b.know(proof, p.clone());
+            self.know(b, proof, p.clone());
             let q = if value { q } else { not_prop(q) };
             return self.learn(b, h, q);
         }
-        b.know(proof.clone(), p.clone());
+        self.know(b, proof.clone(), p.clone());
         if let Some((d, value)) = decided(&p) {
             // the other value, by a fact or by what `d` is
             let other = is(d, !value);
@@ -527,8 +539,9 @@ impl Broad<'_, '_, '_> {
             triggers.push(vec![(*lhs).clone()]);
         } else {
             let mut all = vec![];
+            let logic = &mut self.host.logic;
             let mut add = |t: &Tm| {
-                calls(t, false, &mut |call| {
+                calls(logic, t, false, &mut |call| {
                     if !general(call) {
                         all.push(call.clone());
                     }
@@ -614,7 +627,7 @@ impl Broad<'_, '_, '_> {
     /// argument the fact fixes: `below(q + 1, a, b)` from `below(q, x, y)`.
     /// Any instance is true; this one is a guess.
     fn instances(&mut self, b: &mut Branch, goal: &Tm, loose: bool) -> bool {
-        let ground = b.ground(goal);
+        let ground = self.ground(b, goal);
         let mut any = !loose && self.open_calls(b, &ground);
         let mut found = vec![];
         for (i, rule) in b.rules.iter().enumerate() {
@@ -672,12 +685,15 @@ impl Broad<'_, '_, '_> {
             if premises.is_empty() {
                 self.fact_at_ifs(b, proof, concl);
             } else {
-                b.wait(Pending {
-                    proof,
-                    premises,
-                    concl,
-                    age,
-                });
+                self.wait(
+                    b,
+                    Pending {
+                        proof,
+                        premises,
+                        concl,
+                        age,
+                    },
+                );
             }
         }
         any
@@ -700,7 +716,7 @@ impl Broad<'_, '_, '_> {
                 continue;
             };
             let known = condition(&d, value, h);
-            if let Some(r) = self.host.logic.decide(&p, &known) {
+            if let Some(r) = self.host.logic.decide(&b.l, &p, &known) {
                 p = r.result.clone();
                 proof = r.forward(&known, proof);
             }
@@ -874,7 +890,7 @@ impl Broad<'_, '_, '_> {
     fn congruences(&mut self, b: &mut Branch, goal: &Tm) -> bool {
         let n = b.facts.len();
         let mut ground = vec![];
-        for (call, _) in b.ground(goal) {
+        for (call, _) in self.ground(b, goal) {
             let sort = self.sort(b, &call);
             ground.push((call, sort));
         }
@@ -908,9 +924,10 @@ impl Broad<'_, '_, '_> {
                     continue;
                 }
                 let (xs, ys) = (arguments(x), arguments(y));
-                let logic = &mut self.host.logic;
+                let (logic, f) = (&mut self.host.logic, head(x).0);
+                let named = matches!(f, Tm::Const { .. });
                 let differ: Vec<usize> = (0..xs.len())
-                    .filter(|&i| !logic.alike(xs[i], ys[i]))
+                    .filter(|&i| !logic.alike(xs[i], ys[i]) && !(named && logic.is_proof(f, i)))
                     .collect();
                 let mut equal = vec![];
                 for &i in &differ {
@@ -919,7 +936,7 @@ impl Broad<'_, '_, '_> {
                         None => break,
                     }
                 }
-                if equal.len() == differ.len() {
+                if !equal.is_empty() && equal.len() == differ.len() {
                     self.congruent(b, *sort, x, y, &equal);
                 }
             }
@@ -933,25 +950,22 @@ impl Broad<'_, '_, '_> {
     /// compares by `linear`.
     fn rewrites(&mut self, b: &mut Branch, goal: &Tm, equations: &[Equation]) -> bool {
         let n = b.facts.len();
-        for (call, _) in b.ground(goal) {
+        for (call, _) in self.ground(b, goal) {
             let call = &*call;
-            for (ty, x, y, h) in equations {
-                let made = || Made::Rewrite(call.clone(), eq(ty.clone(), x.clone(), y.clone()));
-                if !in_parts(call, x) || !b.made.insert(made()) {
+            for e in equations {
+                if !in_parts(call, &e.left) || !b.made.insert(Made::rewrite(call, e)) {
                     continue;
                 }
-                let Some((result, 1)) = self.host.logic.type_of(&b.l, call) else {
+                let Some((ty, 1)) = self.host.logic.type_of(&b.l, call) else {
                     continue;
                 };
-                let (Some(at), Some(under)) =
-                    (abstract_term(call, x, 0), abstract_term(call, x, 1))
-                else {
+                let Some(r) = self.host.logic.rewrite(&b.l, call, e) else {
                     continue;
                 };
-                let body = eq(shift(&result, 2), shift(call, 2), under);
-                let refl = apps(c::tree::c("Eq.refl", &[1]), [result.clone(), call.clone()]);
-                let p = eq(result, call.clone(), instantiate(&at, y));
-                self.bind(b, forward(ty, x, y, h, body, refl), p);
+                let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), call.clone()]);
+                let p = eq(ty.clone(), call.clone(), r.result.clone());
+                let r = r.map(|t| eq(shift(&ty, 2), shift(call, 2), t));
+                self.bind(b, r.forward(e, refl), p);
             }
         }
         b.facts.len() > n
@@ -965,18 +979,16 @@ impl Broad<'_, '_, '_> {
             let mut on = vec![];
             matched(&b.facts[i].1, &mut on);
             let on: Vec<Tm> = on.into_iter().cloned().collect();
-            for (ty, x, y, h) in equations.iter().filter(|(_, x, _, _)| on.contains(x)) {
-                let (proof, p) = &b.facts[i];
-                let equation = eq(ty.clone(), x.clone(), y.clone());
-                if !b.made.insert(Made::Rewrite(p.clone(), equation)) {
+            for e in equations.iter().filter(|e| on.contains(&e.left)) {
+                let (proof, p) = b.facts[i].clone();
+                if !b.made.insert(Made::rewrite(&p, e)) {
                     continue;
                 }
-                let (Some(at), Some(body)) = (abstract_term(p, x, 0), abstract_term(p, x, 1))
-                else {
+                let Some(r) = self.host.logic.rewrite(&b.l, &p, e) else {
                     continue;
                 };
-                let proof = forward(ty, x, y, h, body, proof.clone());
-                self.bind(b, proof, instantiate(&at, y));
+                let p = r.result.clone();
+                self.bind(b, r.forward(e, proof), p);
             }
         }
         b.facts.len() > n
@@ -989,13 +1001,17 @@ impl Broad<'_, '_, '_> {
         let equations = data_equations(b);
         let mut at = goal.clone();
         let mut steps = vec![];
-        while let Some(e) = equations.iter().find(|(_, x, _, _)| occurs(x, &at)) {
+        let logic = &mut self.host.logic;
+        let mut next = |t: &Tm| {
+            let mut all = equations.iter().filter(|e| occurs(&e.left, t));
+            all.find_map(|e| Some((e, logic.rewrite(&b.l, t, e)?)))
+        };
+        while let Some((e, r)) = next(&at) {
             if b.replaced + steps.len() == ROUNDS {
                 return None;
             }
-            let body = abstract_term(&at, &e.1, 1)?;
-            at = instantiate(&abstract_term(&at, &e.1, 0)?, &e.2);
-            steps.push((e, body));
+            at = r.result.clone();
+            steps.push((e, r));
         }
         if steps.is_empty() {
             return None;
@@ -1003,8 +1019,8 @@ impl Broad<'_, '_, '_> {
         let mut inner = b.inner();
         inner.replaced += steps.len();
         let back = |mut proof: Tm| {
-            for ((ty, x, y, h), body) in steps.into_iter().rev() {
-                proof = forward(ty, y, x, &symm(ty, x, y, h), body, proof);
+            for (e, r) in steps.into_iter().rev() {
+                proof = r.back(e, proof);
             }
             proof
         };
@@ -1064,8 +1080,7 @@ impl Broad<'_, '_, '_> {
     /// `equal` has proofs that they are equal numbers.
     fn congruent(&mut self, b: &mut Branch, sort: Sort, x: &Tm, y: &Tm, equal: &[(usize, Tm)]) {
         let nat = konst("Nat");
-        let mut xs: Vec<Tm> = arguments(x).into_iter().cloned().collect();
-        let ys = arguments(y);
+        let (xs, ys) = (arguments(x), arguments(y));
         // what is stated of `y`, and the motive's start: `P x` itself, or
         // `f x = f x`
         let (ty, mut proof) = if sort == Sort::Prop {
@@ -1073,7 +1088,7 @@ impl Broad<'_, '_, '_> {
                 (Some(h), None) => (None, h),
                 (None, Some(_)) => {
                     // the other way round
-                    let flip = |(i, h): &(usize, Tm)| (*i, symm(&nat, &xs[*i], ys[*i], h));
+                    let flip = |(i, h): &(usize, Tm)| (*i, symm(&nat, xs[*i], ys[*i], h));
                     let equal: Vec<_> = equal.iter().map(flip).collect();
                     return self.congruent(b, sort, y, x, &equal);
                 }
@@ -1090,12 +1105,20 @@ impl Broad<'_, '_, '_> {
             Some(ty) => eq(shift(ty, by), shift(x, by), t),
             None => t,
         };
+        let (f, mut at) = (head(x).0, x.clone());
         for (i, h) in equal {
-            let mut at: Vec<Tm> = xs.iter().map(|x| shift(x, 2)).collect();
-            at[*i] = Tm::Bound { i: 1 };
-            let body = states(apps(head(x).0.clone(), at), 2);
-            proof = forward(&nat, &xs[*i], ys[*i], h, body, proof);
-            xs[*i] = ys[*i].clone();
+            let e = Equation {
+                ty: nat.clone(),
+                left: xs[*i].clone(),
+                right: ys[*i].clone(),
+                proof: h.clone(),
+            };
+            let call = (f, &*arguments(&at));
+            let Some(r) = self.host.logic.rewrite_argument(&b.l, call, *i, &e) else {
+                return;
+            };
+            at = r.result.clone();
+            proof = r.map(|t| states(t, 2)).forward(&e, proof);
         }
         self.bind(b, proof, states(y.clone(), 0));
     }
@@ -1309,14 +1332,14 @@ impl Broad<'_, '_, '_> {
                 .chain([&p.concl])
                 .any(mentions)
             {
-                b.wait(p);
+                self.wait(b, p);
             }
         }
         let (same, changed): (Vec<_>, Vec<_>) = facts
             .into_iter()
             .partition(|(_, p)| *p == e.states || !mentions(p));
         for (h, p) in same {
-            b.know(h, p);
+            self.know(b, h, p);
         }
         // each of these is new to all the others
         for (h, p) in changed {
@@ -1348,7 +1371,7 @@ impl Broad<'_, '_, '_> {
             // a goal with a decided `if` is proved at its arm
             if let Some((d, value, h)) = self.decided_if(b, goal) {
                 let known = condition(&d, value, h);
-                let r = self.host.logic.decide(goal, &known)?;
+                let r = self.host.logic.decide(&b.l, goal, &known)?;
                 let p = self.prove(b.inner(), &r.result, depth)?;
                 return Some(r.back(&known, p));
             }
@@ -1646,9 +1669,6 @@ impl Variable {
     }
 }
 
-/// An equation to use from left to right: type, sides and proof.
-type Equation = (Tm, Tm, Tm, Tm);
-
 /// The equations between values that are not numbers in the facts, from a
 /// variable, a call or a field to a term without it. A variable goes to what
 /// it equals, as in [`Broad::substitute`], and a call or a field to a struct
@@ -1672,9 +1692,14 @@ fn data_equations(b: &Branch) -> Vec<Equation> {
             && known_as(x)
             && !occurs(x, y)
             && !waits(y)
-            && !out.iter().any(|(_, u, v, _)| u == y && v == x)
+            && !out.iter().any(|e| e.left == *y && e.right == *x)
         {
-            out.push((ty.clone(), x.clone(), y.clone(), h));
+            out.push(Equation {
+                ty: ty.clone(),
+                left: x.clone(),
+                right: y.clone(),
+                proof: h,
+            });
         }
     }
     out
@@ -1802,20 +1827,31 @@ fn is_field(t: &Tm) -> bool {
 }
 
 /// The calls in `t` that name no binder of `t`, outermost first. `t` itself
-/// may be known to be `closed`.
-fn calls(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
+/// may be known to be `closed`. The proofs in it are not looked into: which
+/// they are does not matter.
+fn calls(logic: &mut Logic<'_, '_>, t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
     let call = is_call(t);
     let closed = closed || (call && super::term::closed(t));
     if call && closed {
         f(t);
     }
     match t {
-        Tm::App { .. } => arguments_of(t, closed, f),
-        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-            calls(domain, closed, f);
-            calls(body, false, f);
+        Tm::App { .. } => {
+            let (of, args) = (head(t).0, arguments(t));
+            if !matches!(of, Tm::Const { .. }) {
+                calls(logic, of, closed, f);
+            }
+            for (i, a) in args.into_iter().enumerate() {
+                if !matches!(of, Tm::Const { .. }) || !logic.is_proof(of, i) {
+                    calls(logic, a, closed, f);
+                }
+            }
         }
-        Tm::IsBool { t, .. } => calls(t, closed, f),
+        Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
+            calls(logic, domain, closed, f);
+            calls(logic, body, false, f);
+        }
+        Tm::IsBool { t, .. } => calls(logic, t, closed, f),
         _ => {}
     }
 }
@@ -1828,18 +1864,6 @@ fn arguments(mut t: &Tm) -> Vec<&Tm> {
     }
     out.reverse();
     out
-}
-
-/// The calls in what is called in `t` and in its arguments, in order.
-fn arguments_of(t: &Tm, closed: bool, f: &mut dyn FnMut(&Tm)) {
-    match t {
-        Tm::App { f: g, a } => {
-            arguments_of(g, closed, f);
-            calls(a, closed, f);
-        }
-        Tm::Const { .. } => {}
-        _ => calls(t, closed, f),
-    }
 }
 
 /// Whether `x` stands in `t` outside the arguments of another call.

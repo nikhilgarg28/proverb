@@ -274,7 +274,11 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         }
         let (mut args, mut f) = (vec![], t.clone());
         while let Form::Call(g, a) = self.logic.form(&f) {
-            args.push(self.term(&a));
+            // which proof it is does not matter
+            args.push(match self.logic.holds_proof(&f) {
+                true => "_".into(),
+                false => self.term(&a),
+            });
             f = g;
         }
         args.reverse();

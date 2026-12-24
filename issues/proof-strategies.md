@@ -126,4 +126,6 @@ review:
 | Type arguments in a `Term` | They are part of the `Symbol`, so `Call` has arguments that are values only. Two uses of a fn at different types have different symbols |
 | A lemma that only a trait states | `names!` refuses it, both through a bound (`T::comm`) and where a type takes the trait's default. The rule allows it, as it allows any lemma that may be called, so this is still to build. Until then a call of it bound with `let` is a fact that a strategy has |
 | The fields of a struct in an error | A strategy that fails shows `match a { .. }` for a field `a.left` that it opened, since the terms it works on do not hold the names of fields |
+| Values of run-time code in an error | A value that the program does not name there is shown as what it is defined as, or as `_`: `xs[_] < 10`. A fact that says nothing of a named value is left out. Naming the variable that holds the value (`xs[i] < 10`) is still to build |
+| A proof in a term, such as that `i` is in range in `xs[i]` | Which proof it is does not matter to any step. Where a step replaces `i`, the proof goes along |
 | Incremental builds | A body records the logic fns that a strategy ran for it, and is checked again when the body of one changes |

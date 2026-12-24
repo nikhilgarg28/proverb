@@ -971,6 +971,7 @@ impl Host<'_, '_> {
         m.charge(size(t))?;
         // every part that could be rewritten, in order: whether it can is
         // for the search to say, which needs all of `self`
+        let l = self.goals[goal.0].l.clone();
         let gives = names.iter().map(|n| Ok((*n, self.gives(*n)?)));
         let gives: Vec<_> = gives.collect::<R<_>>()?;
         let mut parts: Vec<(Tm, Option<usize>)> = vec![];
@@ -999,7 +1000,7 @@ impl Host<'_, '_> {
         for (part, name) in parts {
             if let Some(name) = name {
                 if let Some(e) = self.equation(m, goal, name, &part)?
-                    && let Some(r) = self.logic.rewrite(t, &e.left, &e.right)
+                    && let Some(r) = self.logic.rewrite(&l, t, &e)
                 {
                     return Ok(Some((e, r)));
                 }
@@ -1011,7 +1012,7 @@ impl Host<'_, '_> {
             match self.decided(m, goal, &part)? {
                 Some((value, proof)) => {
                     let known = condition(&part, value, proof);
-                    if let Some(r) = self.logic.decide(t, &known) {
+                    if let Some(r) = self.logic.decide(&l, t, &known) {
                         return Ok(Some((known, r)));
                     }
                 }
@@ -1026,8 +1027,11 @@ impl Host<'_, '_> {
         if !self.in_scope(goal, &e.proof) || !self.in_scope(goal, &e.right) {
             return goal;
         }
-        let want = self.goals[goal.0].want.clone();
-        match self.logic.rewrite(&want, &e.left, &e.right) {
+        let (l, want) = (
+            self.goals[goal.0].l.clone(),
+            self.goals[goal.0].want.clone(),
+        );
+        match self.logic.rewrite(&l, &want, &e) {
             Some(r) => self.rewritten(goal, e, r),
             None => goal,
         }
@@ -1096,7 +1100,7 @@ impl Host<'_, '_> {
         let kind = PartKind::Case(c.clone(), holds, x.clone());
         let part = self.part(goal, kind, want.clone(), Some((x.clone(), is(c, holds))));
         let known = condition(c, holds, var(&x));
-        Some(match self.logic.decide(&want, &known) {
+        Some(match self.logic.decide(&l, &want, &known) {
             Some(r) => self.rewritten(part, known, r),
             None => part,
         })
@@ -1430,7 +1434,7 @@ impl run::Host for Host<'_, '_> {
                 let e = self.equations[self.id(m, e)?].clone();
                 let fact = self.facts[about].clone();
                 m.charge(size(&fact.says))?;
-                let fact = match self.logic.rewrite(&fact.says, &e.left, &e.right) {
+                let fact = match self.logic.rewrite(&last, &fact.says, &e) {
                     Some(r) => moved(fact, &e, r),
                     None => fact,
                 };
