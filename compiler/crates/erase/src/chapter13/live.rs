@@ -119,7 +119,12 @@ impl Extension<'_> {
 fn store_independent(ty: &c::Ty) -> bool {
     use c::Ty;
     !super::ty::any_component(ty, &|t| match t {
-        Ty::Named { indices, .. } | Ty::Assoc { indices, .. } => !indices.is_empty(),
+        Ty::Named {
+            indices, evidence, ..
+        }
+        | Ty::Assoc {
+            indices, evidence, ..
+        } => !indices.is_empty() || !evidence.0.iter().all(evidence_independent),
         Ty::Logical { .. } | Ty::Any { .. } | Ty::Param { .. } => true,
         Ty::Array { len, .. } => matches!(len, c::Len::Param { .. }),
         Ty::Int { .. }
@@ -134,6 +139,22 @@ fn store_independent(ty: &c::Ty) -> bool {
         | Ty::ExternFn { .. }
         | Ty::Never => false,
     })
+}
+
+fn evidence_independent(e: &c::Ev) -> bool {
+    match e {
+        c::Ev::Impl {
+            types,
+            indices,
+            reqs,
+            ..
+        } => {
+            indices.is_empty()
+                && types.iter().all(store_independent)
+                && reqs.iter().all(evidence_independent)
+        }
+        c::Ev::Bound { .. } => false,
+    }
 }
 
 impl LibraryInstances {
@@ -176,12 +197,10 @@ impl LibraryInstances {
                 return None;
             }
         }
-        if let Some(old) = extension.prior
-            && (!extension.structs().eq(&old.structs) || !extension.enums().eq(&old.enums))
-        {
-            return None;
-        }
-        Some(extension)
+        let same = |old: &Published| {
+            c::exactly(|| extension.structs().eq(&old.structs) && extension.enums().eq(&old.enums))
+        };
+        (extension.prior.is_none_or(same)).then_some(extension)
     }
 
     // The same eligibility test guards both batch and live publication.
@@ -204,6 +223,7 @@ impl LibraryInstances {
                 InstanceKey::Function { .. } | InstanceKey::Shared(_)
             )
             && input.types.iter().all(store_independent)
+            && input.evidence.iter().all(evidence_independent)
     }
 
     /// Collect a one-shot target. Share only closed library instances, keeping
@@ -393,7 +413,7 @@ struct Snapshot {
 fn same_instances(name: &str, old: &c::FnSig, new: &c::FnSig) -> bool {
     let root = |sig| Instance::root(name, sig).is_some();
     root(old) == root(new)
-        && old.type_params == new.type_params
+        && c::exactly(|| old.type_params == new.type_params)
         && old.generic == new.generic
         && (old.erased, &old.intrinsic) == (new.erased, &new.intrinsic)
 }
@@ -417,7 +437,7 @@ impl Snapshot {
             .filter_map(|(_, old)| old.as_ref())
             .filter(|old| {
                 let now = cx.static_ids.get(old.name.as_str());
-                now.is_some_and(|&i| shape(cx.statics[i].decl) != shape(old))
+                now.is_some_and(|&i| c::exactly(|| shape(cx.statics[i].decl) != shape(old)))
             })
             .map(|old| old.name.as_str())
             .collect();
@@ -604,30 +624,33 @@ impl Snapshot {
         }
     }
 
-    /// Whether no function refers to one that is gone, nor to a type of a
-    /// declaration as it was.
+    /// Whether no function or table refers to a function that is gone, nor
+    /// to a type of a declaration as it was.
     #[cfg(debug_assertions)]
     fn leads_nowhere(&self, removed: &[usize], types: &HashSet<crate::TypeId>) -> bool {
         use crate::ir::GlobalRef;
         let removed: HashSet<_> = removed.iter().collect();
-        self.ir.functions.iter().all(|f| {
-            let mut locals = f.locals.iter().map(|local| local.ty).chain([f.result]);
-            let mut statements = f.statements.iter();
-            !locals.any(|t| types.contains(&t))
-                && statements.all(|stmt| {
-                    let fresh = stmt.try_for_each_global(|r| {
-                        let stale = match r {
-                            GlobalRef::Function(i) => removed.contains(i),
-                            GlobalRef::Type(t) => types.contains(t),
-                            GlobalRef::Static(_) | GlobalRef::Struct(_) | GlobalRef::Enum(_) => {
-                                false
-                            }
-                        };
-                        if stale { Err(()) } else { Ok(()) }
-                    });
-                    fresh.is_ok()
-                })
-        })
+        let gone =
+            |o: &crate::Operand| matches!(o, crate::Operand::Function(i) if removed.contains(i));
+        !(self.ir.statics.iter()).any(|table| table.init.iter().any(gone))
+            && self.ir.functions.iter().all(|f| {
+                let mut locals = f.locals.iter().map(|local| local.ty).chain([f.result]);
+                let mut statements = f.statements.iter();
+                !locals.any(|t| types.contains(&t))
+                    && statements.all(|stmt| {
+                        let fresh = stmt.try_for_each_global(|r| {
+                            let stale = match r {
+                                GlobalRef::Function(i) => removed.contains(i),
+                                GlobalRef::Type(t) => types.contains(t),
+                                GlobalRef::Static(_)
+                                | GlobalRef::Struct(_)
+                                | GlobalRef::Enum(_) => false,
+                            };
+                            if stale { Err(()) } else { Ok(()) }
+                        });
+                        fresh.is_ok()
+                    })
+            })
     }
 
     /// Forget the instances of a function that `gone` picks.
@@ -982,8 +1005,7 @@ impl<'p> PendingRevision<'_, 'p> {
             let new = checked.program.fns.get(*i);
             if let (Some((name, old)), Some((at, new))) = (old, new)
                 && name == at
-                && same_except_parameters(old, new)
-                && old.params == new.params
+                && c::exactly(|| same_except_parameters(old, new) && old.params == new.params)
                 && limits(checked.st, &old.needs) == limits(checked.st, &new.needs)
             {
                 continue;
@@ -1154,6 +1176,7 @@ fn sibling_arguments_exclude_nested_store_local_indices() {
                 name: "Family".into(),
                 args: vec![c::Ty::Bool],
                 indices,
+                evidence: c::Evidence::default(),
             }],
             proofs: vec![],
         }),

@@ -2,9 +2,10 @@
 //!
 //! What the checker reads of a declaration it finds by name: one that the
 //! checked row writes, or one that some declaration it found so writes in
-//! turn. An implementation is found by the types and the trait that it is
-//! for. So when some rows differ, the results of a row stand unless it leads
-//! to one of them by names, and [`Naming::reached`] finds those that do.
+//! turn. The search finds an implementation also by the types and the trait
+//! that it is for. So when some rows differ, the results of a row stand
+//! unless it leads to one of them by names, and [`Naming::reached`] finds
+//! those that do.
 
 use super::terms::{STORED_ID, with_ids};
 use super::{Impl, Tm, Ty};
@@ -121,22 +122,25 @@ impl Naming {
     }
 
     /// The rows that lead to one of `names`, and those names with the ones
-    /// on the way. `name` says under which name other rows find a row, if
+    /// on the way. `found` says under which names other rows find a row, if
     /// they read it at all, given which names are reached.
     pub fn reached<'p>(
         &self,
         mut names: FxSet<&'p str>,
-        name: impl Fn(Row, &dyn Fn(&str) -> bool) -> Option<&'p str>,
+        found: impl Fn(Row, &dyn Fn(&str) -> bool) -> [Option<&'p str>; 2],
     ) -> (FxSet<Row>, FxSet<&'p str>) {
         let mut open: Vec<&str> = names.iter().copied().collect();
         let mut reached = FxSet::default();
         while let Some(next) = open.pop() {
             for row in self.holding(next) {
-                if reached.insert(row)
-                    && let Some(name) = name(row, &|name| names.contains(name))
-                    && names.insert(name)
-                {
-                    open.push(name);
+                if reached.insert(row) {
+                    let found = found(row, &|name| names.contains(name));
+                    open.extend(
+                        found
+                            .into_iter()
+                            .flatten()
+                            .filter(|name| names.insert(name)),
+                    );
                 }
             }
         }
@@ -170,11 +174,11 @@ impl Naming {
     }
 }
 
-/// The name under which an implementation is found: one of the program's own
-/// types that it is for, or else its trait, if that is its own. It applies to
-/// no type that does not hold every type its head does, so any of them will
-/// do, and one that is `reached` already leads nowhere new. None when neither
-/// is the program's own.
+/// The name by which the search finds an implementation, where evidence names
+/// it by its own: one of the program's own types that it is for, or else its
+/// trait, if that is its own. It applies to no type that does not hold every
+/// type its head does, so any of them will do, and one that is `reached`
+/// already leads nowhere new. None when neither is the program's own.
 pub(super) fn found_by<'p>(
     d: &'p Impl,
     own: &dyn Fn(&str) -> bool,

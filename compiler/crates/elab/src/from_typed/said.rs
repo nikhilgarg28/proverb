@@ -41,8 +41,10 @@ macro_rules! said {
             /// Whether the maps and the sets say the same of a name as
             /// before.
             pub(super) fn still_says(&self, name: &str, said: &Said) -> bool {
-                $(self.$map.get(name) == said.$map.as_ref())&&+
-                    $(&& self.$set.contains(name) == said.$set)+
+                c::exactly(|| {
+                    $(self.$map.get(name) == said.$map.as_ref())&&+
+                        $(&& self.$set.contains(name) == said.$set)+
+                })
             }
         }
     };
@@ -59,9 +61,13 @@ said! {
         logic_types: LogicSignature,
         gives: GiveCounts,
         simple_supers: Vec<String>,
+        supertraits: Vec<String>,
+        assoc_bounds: Vec<(String, String)>,
+        bound_traits: Vec<Vec<String>>,
         interfaces: Interface,
         impl_members: BTreeMap<String, String>,
         member_indices: Vec<String>,
+        index_slots: Vec<Option<IndexSlot>>,
         param_indices: Vec<Option<ParamIndices>>,
         dependent_results: (Vec<String>, c::Ty),
         result_tuples: results::ResultTuple,
@@ -188,6 +194,6 @@ impl Env {
             by_name(&mut env.model_inductives);
             env
         }
-        ordered(self) == ordered(other)
+        c::exactly(|| ordered(self) == ordered(other))
     }
 }

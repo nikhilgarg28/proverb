@@ -10,7 +10,7 @@ use proverb_work::Pending;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use super::body::{LocalSlots, Lowered, lower, thunk_abi};
+use super::body::{LocalSlots, Lowered, TableAt, lower, thunk_abi};
 use super::data;
 use super::mentions::Mentions;
 use super::ty::{RTy, RTyKind};
@@ -43,7 +43,7 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<
     }
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
-        .map(|(_, t)| cx.rty(t))
+        .map(|(_, t, _)| cx.rty(t))
         .collect::<Result<_>>()?;
     if !matches!(&*inst.key, InstanceKey::Function { arguments, .. } if arguments.is_empty()) {
         item.slots.generated_symbol = Some(inst.key.symbol());
@@ -90,7 +90,7 @@ pub(super) enum Roots<'a> {
 pub(super) type Job = (usize, Instance);
 
 /// Every table made for one receiver, with its data slot.
-type Tables = Vec<(Table, usize)>;
+type Tables = Vec<(Table, usize, Arc<[c::Ev]>)>;
 
 /// What the numbers of a linked program stand for. A session keeps it with
 /// the program, and a later revision extends both: a number keeps its
@@ -167,12 +167,12 @@ impl Index {
         for row in self.tabled.of(names) {
             let (receiver, slot) = &row;
             let tables = self.tables.get_mut(receiver).expect("the tables of a type");
-            let at = tables.iter().position(|(_, other)| other == slot);
-            let (table, _) = tables.swap_remove(at.expect("the table of a slot"));
+            let at = tables.iter().position(|(_, other, _)| other == slot);
+            let (table, _, evidence) = tables.swap_remove(at.expect("the table of a slot"));
             if tables.is_empty() {
                 self.tables.remove(receiver);
             }
-            self.tabled.remove(&row, |each| table.names(receiver, each));
+            (self.tabled).remove(&row, |each| table.names(receiver, &evidence, each));
             if let Table::Members(bound) = &table
                 && let Some(family) = self.families.get_mut(&bound.r#trait.as_str().into())
             {
@@ -197,9 +197,10 @@ impl Index {
         }
         let mut slots = HashSet::new();
         for (receiver, tables) in &self.tables {
-            for (table, slot) in tables {
+            for (table, slot, evidence) in tables {
                 slots.insert(slot);
-                assert!(!any(names, |each| table.names(receiver, each)), "{table:?}");
+                let named = any(names, |each| table.names(receiver, evidence, each));
+                assert!(!named, "{table:?}");
             }
         }
         for (name, family) in &self.families {
@@ -272,14 +273,14 @@ struct Drawing {
 }
 
 impl Drawing {
-    fn new(cx: &Cx<'_>, table: &Table, t: &Ty, rt: &RTy) -> Result<Self> {
+    fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, rt: &RTy) -> Result<Self> {
         let key = match table {
             Table::Record => super::DataKey::Record(*rt),
             Table::Members(b) => super::DataKey::members(cx.st, *rt, b)?,
         };
         Ok(Self {
             symbol: key.symbol(),
-            recipe: data::table(cx, table, t, *rt)?,
+            recipe: data::table(cx, table, t, evidence, *rt)?,
         })
     }
 }
@@ -295,7 +296,8 @@ type Slot = Arc<Mutex<Option<Result<Drawing>>>>;
 
 impl Drawings {
     fn make(&self, cx: &Cx<'_>, l: &LocalSlots) {
-        for ((table, t), rt) in l.tables.iter().zip(&l.receivers) {
+        for (at, rt) in l.tables.iter().zip(&l.receivers) {
+            let (table, ..) = at;
             let slot = Slot::default();
             let mut value = slot.lock().unwrap();
             {
@@ -306,7 +308,7 @@ impl Drawings {
                 }
                 made.push((table.clone(), slot.clone()));
             }
-            *value = Some(Drawing::new(cx, table, t, rt));
+            *value = Some(Drawing::new(cx, at, rt));
         }
     }
 
@@ -536,26 +538,21 @@ impl<'a, 'p> Linker<'a, 'p> {
             }
         }
         let tables = (l.tables.iter().zip(&l.receivers))
-            .map(|((table, t), rt)| self.table(table, t, rt, pending))
+            .map(|(at, rt)| self.table(at, rt, pending))
             .collect::<Result<_>>()?;
         Ok(Imports { callees, tables })
     }
 
-    fn table(
-        &mut self,
-        table: &Table,
-        t: &Ty,
-        rt: &RTy,
-        pending: &mut Pending<Job>,
-    ) -> Result<usize> {
+    fn table(&mut self, at: &TableAt, rt: &RTy, pending: &mut Pending<Job>) -> Result<usize> {
+        let (table, _, evidence) = at;
         if let Some(found) = self.index.tables.get(rt)
-            && let Some((_, slot)) = found.iter().find(|(b, _)| b == table)
+            && let Some((_, slot, _)) = found.iter().find(|(b, ..)| b == table)
         {
             return Ok(*slot);
         }
         let drawing = match self.drawings.and_then(|made| made.take(table, rt)) {
             Some(drawing) => drawing?,
-            None => Drawing::new(self.cx, table, t, rt)?,
+            None => Drawing::new(self.cx, at, rt)?,
         };
         let Drawing { symbol, recipe } = drawing;
         let entries = recipe.entries();
@@ -576,9 +573,9 @@ impl<'a, 'p> Linker<'a, 'p> {
             family.tables.push((slot, members));
         }
         let tabled = &mut self.index.tabled;
-        tabled.add(&(*rt, slot), |each| table.names(rt, each));
+        tabled.add(&(*rt, slot), |each| table.names(rt, evidence, each));
         let tables = self.index.tables.entry(*rt).or_default();
-        tables.push((table.clone(), slot));
+        tables.push((table.clone(), slot, evidence.as_slice().into()));
         Ok(slot)
     }
 
@@ -762,6 +759,7 @@ fn to_ty(t: &RTy) -> Ty {
             name: name.to_string(),
             args: all(args),
             indices: vec![],
+            evidence: Default::default(),
         },
         RTyKind::FnPtr(ps, r) => Ty::FnPtr {
             modes: ps

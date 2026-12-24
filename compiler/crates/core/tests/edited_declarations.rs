@@ -20,7 +20,7 @@ fn every_declaration_comes_goes_and_changes_beside_kept_results() {
             let whole = c::check::check_and_fill(&mut st, &mut fresh, &Intro, Some(&library), 1);
             let result = live.check_and_fill(&mut st, &mut filled, 1);
             assert_eq!(result.map(drop), whole);
-            assert_eq!(filled, fresh);
+            assert!(c::exactly(|| filled == fresh));
             edits.judged(whole.is_ok());
             if whole.is_ok() {
                 accepted += 1;
