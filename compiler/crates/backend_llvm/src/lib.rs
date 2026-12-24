@@ -1,6 +1,7 @@
 //! Direct lowering of verified runtime IR to LLVM, with checked arithmetic.
 mod abi;
 mod llvm;
+mod loops;
 mod lower;
 pub use llvm::llvm_major;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
@@ -288,10 +289,15 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .enumerate()
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
-    let llvm = llvm_major()?;
     let ids = prepared.emitted_functions().collect::<Vec<_>>();
+    // LLVM 19 cannot be told that a slice of any length is readable.
+    let readable = if llvm_major()? >= 23 {
+        loops::reach_loops(p, &ids)
+    } else {
+        vec![false; p.functions.len()]
+    };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(prepared, &layouts, &type_ids, llvm, ids[i])
+        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
     });
     for result in results {
         ir.push_str(&result?);

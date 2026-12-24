@@ -107,6 +107,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.evidence")]
+    CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
     CheckImplFounded,
     #[serde(rename = "core.check.impl.founded.assoc")]
@@ -195,6 +197,7 @@ impl Rule {
             Rule::CheckStatic => "core.check.static",
             Rule::CheckTake => "core.check.take",
             Rule::CheckTrait => "core.check.trait",
+            Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",
             Rule::CheckImplFoundedAssoc => "core.check.impl.founded.assoc",
             Rule::TypesDeclFinite => "types.decl.finite",
