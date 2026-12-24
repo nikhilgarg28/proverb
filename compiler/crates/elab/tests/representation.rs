@@ -154,22 +154,33 @@ fn word_codecs() {
     .unwrap();
 }
 
-// Include exactly the representation module so its primitive trait impls
-// are checked once, at their real std paths, alongside the client.
+// Include exactly the representation module, and the modules that its proofs
+// need, each by an item in it. Its primitive trait impls are then checked
+// once, at their real std paths, alongside the client.
 fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
+    const USED: [&str; 6] = [
+        "::representation::Encode",
+        "foundation::proof::Goal",
+        "foundation::logical::List",
+        "foundation::option::Option",
+        "foundation::cmp::PartialEq",
+        "foundation::ops::unreachable",
+    ];
     let resolved = resolve(PackageSource::from_example(text));
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let st = &mut c::new_store();
     let std = proverb_types::typed_out::emit_std_named(&resolved, &checked);
-    let file = std
-        .iter()
-        .find(|(_, name, _)| name.ends_with("::representation::Encode"))
-        .unwrap()
-        .0;
+    let files = USED.map(|used| {
+        let (file, ..) = std
+            .iter()
+            .find(|(_, name, _)| name.ends_with(used))
+            .unwrap();
+        *file
+    });
     let mut ds: Vec<_> = std
         .into_iter()
-        .filter(|(i, _, _)| *i == file)
+        .filter(|(i, _, _)| files.contains(i))
         .map(|(_, _, r)| r.unwrap())
         .collect();
     ds.extend(
