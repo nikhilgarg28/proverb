@@ -102,7 +102,7 @@ impl Toolchain {
         if record.target != PLATFORM
             || record.backend != options.backend.name()
             || !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-            || options.platform != Platform::host()
+            || options.platform.triple() != Platform::host().triple()
             || options.target != Target::host()
         {
             return Err(invalid(format!(

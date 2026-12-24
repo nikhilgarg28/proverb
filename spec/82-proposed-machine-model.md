@@ -3,7 +3,9 @@
 **The rules of this chapter are from
 [RFC 0082](../design/rfcs/0082-machine-model.md), except that
 [RFC 0107](../design/rfcs/0107-access-through-claims.md) adds `corp.claim`,
-`ptr.borrow` and `ptr.offset` and changes `heap.grant`.** Until they are
+`ptr.borrow` and `ptr.offset` and changes `heap.grant`, and
+[RFC 0112](../design/rfcs/0112-sizes-known-to-proofs.md) changes `mach.value`
+and adds `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -46,13 +48,19 @@ checked program never reaches a fault, provided the contracts of its
 trusted declarations are true.
 
 r[mach.value]
-A load or a store moves a whole value. Layout is opaque:
-`size_of<T>()` and `align_of<T>()` are constants of the target. Proofs
-see them through `Layout.size` and `Layout.align` of `T`'s snapshot type,
-which unfold to `m * 2^k` and `2^k` for a pair `(k, m)` the opaque
-`Layout.of` gives: the alignment is a power of two and divides the size,
-and nothing else about a layout is known. Runtime types with the same
-snapshot type have the same layout. The
+A load or a store moves a whole value. `size_of<T>()` and `align_of<T>()`
+are constants of the target. Proofs see them through `Layout.size` and
+`Layout.align` of `T`'s layout, a pair `(k, m)`, which unfold to `m * 2^k`
+and `2^k`: the alignment is a power of two and divides the size. The
+layout is `T`'s own, not its snapshot type's. It is computed by the rule
+the backends lay values out with ([mach.value.size]), so two types whose
+layouts are known have provably equal sizes exactly where their sizes are
+equal. Three kinds of type have a layout that is not known: a type
+parameter and an associated type of one, which have one layout each, equal
+to that of a type the bounds fix them to; a hidden type of a trait value;
+and a trait value itself, whose layout is one for the same payload type
+under the same bounds. A type made of these has a layout computed from
+theirs. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into
 abstract bytes and a decoding back. A value's ghost part (the tags of its
 unions, its logical and proof fields, and its `Phantom` parts) has no
@@ -62,6 +70,41 @@ from memory's ghost record, never from the permission it is made through,
 so the permissions inside a stored value are held by the cell exactly
 once. No other fact
 about a type's bytes is available.
+
+r[mach.value.size]
+A type with no run-time representation, that is a logical type or a
+`Phantom` one, takes no bytes and is aligned to 1. An integer or a float
+of `n` bits takes `n / 8` bytes, `bool` takes 1 and `char` takes 4. Each
+has the alignment the target's C gives it, a power of two that is at most
+its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
+`u128` on s390x. `Ptr<T>`, a function pointer, `usize` and
+`isize` have the target's pointer width, whatever `T` is. A reference to a
+slice or to a `str` is a pointer and a `usize`. An array of `n` elements
+takes `n` times the element's size and has its alignment, or 1 where the
+size is 0. A struct and a tuple place their run-time fields in turn, each
+at the next multiple of its alignment. A union places its variants, each
+as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
+its variants placed as a union's at the next multiple of their alignment;
+where no variant has bytes it is the tag alone. A struct, tuple, union or
+enum is aligned to the largest alignment in it, and its size is rounded up
+to a multiple of that. One kind of enum has no tag: one without a `repr`
+and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
+nothing else with bytes, has the size and alignment of that pointer, and
+null stands for the variant without bytes. `Option<Ptr<T>>` is one. The
+pointer may be inside structs and tuples whose other fields have no bytes.
+A function pointer does not count, nor does an enum that is stored this way
+itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
+`Option<T>` has a tag depends on the type parameter, so its size is not
+known. Where a size computed this way is over the target's
+largest `isize`, the layout is instead that of a type without bytes. This
+holds for each struct, tuple, array and union, and for each variant of an
+enum, as a part of a larger type too, so the larger type's layout is computed
+from it as from any other part. A program is not built when a run-time type
+in it is over that limit or has a part that is, also where the program has
+only a borrow of the type or a pointer to it. A
+fact about a type parameter's size therefore holds of a type made of it
+only as far as the sizes stay within that limit: `layout_size<[T; 2]>()` is
+`2 * layout_size<T>()` where that product is at most the largest `isize`.
 
 r[corp.trait]
 A Corp is a type implementing `foundation::Corp`. It names the charter of

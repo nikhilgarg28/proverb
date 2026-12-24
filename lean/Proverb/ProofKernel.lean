@@ -83,7 +83,8 @@ def primitives : List String := [
   "And", "And.intro", "And.left", "And.right",
   "Or", "Or.inl", "Or.inr", "Or.elim", "Eq", "Eq.refl", "Eq.rec",
   "Nat.le", "Nat.le.refl", "Nat.le.step", "Nat.le.rec",
-  "PSigma", "PSigma.mk", "PSigma.fst", "PSigma.snd"]
+  "PSigma", "PSigma.mk", "PSigma.fst", "PSigma.snd",
+  "Prop.classical", "Prop.classical.law"]
 
 /-- A checked name in Lean: each dot of `n` is a component, so the recursor
 `T.rec` Lean generates for `T` is the name written `T.rec`. -/
@@ -138,6 +139,34 @@ private def rejected : String := "Lean kernel rejected the declaration, term, or
 private def kernelError {α : Type} : Except Kernel.Exception α → Except String α
   | .ok a => .ok a
   | .error _ => .error rejected
+
+/-- `initial` with `Prop.classical : Prop -> Bool` and its law, that
+`Prop.classical p = true` implies `p` and `p` implies it (`logic.classical`,
+`assumed.classical`). The compiler's kernel has both without a body. Lean's
+library derives them from its `Classical.choice`, so assuming them adds
+nothing to Lean's logic, and neither kernel evaluates one: `choice` has no
+value. -/
+private def withClassical (initial : Environment) : Except String Environment := do
+  let p := Expr.bvar 0
+  let const (n : Name) := Expr.const n []
+  let decidable := Expr.app (const ``Classical.propDecidable) p
+  let isTrue (p : Expr) := mkApp3 (.const ``Eq [1]) (const ``Bool)
+    (.app (const (String.toName "Prop.classical")) p) (const ``Bool.true)
+  let arrow (a b : Expr) := Expr.forallE `h a b .default
+  let env ← kernelError (initial.addDeclCore 0 0 (.defnDecl {
+    name := String.toName "Prop.classical", levelParams := []
+    type := arrow (.sort .zero) (const ``Bool)
+    value := .lam `p (.sort .zero) (mkApp2 (const ``Decidable.decide) p decidable) .default
+    hints := .regular 0, safety := .safe }) none)
+  -- the halves, under `p`; a half's result is under its premise too
+  let sound := arrow (isTrue p) (.bvar 1)
+  let complete := arrow p (isTrue (.bvar 1))
+  kernelError (env.addDeclCore 0 0 (.thmDecl {
+    name := String.toName "Prop.classical.law", levelParams := []
+    type := .forallE `p (.sort .zero) (mkApp2 (const ``And) sound complete) .default
+    value := .lam `p (.sort .zero) (mkApp4 (const ``And.intro) sound complete
+      (mkApp2 (const ``of_decide_eq_true) p decidable)
+      (mkApp2 (const ``decide_eq_true) p decidable)) .default }) none)
 
 /-- Whether an inductive's type is a declared proposition's: past its
 parameters, any indices, then `Prop`. A logical type's is `Type` right after
@@ -226,7 +255,8 @@ private def admitted (initial : Environment) (inductives : List Inductive)
     if let some d := i.after then
       unless definitions.any (·.name == d) do
         throw ("", s!"the logical types are not admitted: {i.name} follows no definition {d}")
-  let mut A ← add { env := initial } none
+  let env ← (withClassical initial).mapError fun e => ("", e)
+  let mut A ← add { env } none
   for d in definitions do
     A ← (A.addDefinition d).mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
     A ← add A (some d.name)
@@ -277,7 +307,8 @@ def infer (initial : Environment) (definitions : List Definition) (term : Term)
 
 /-- No axioms, unchecked declarations, metavariables, or elaborator tactics are
 introduced by the comparison adapter. The environment is the same declaration
-sequence supplied to the Rust checker, plus the fixed logical prelude. -/
+sequence supplied to the Rust checker, plus the fixed logical prelude, whose
+`Prop.classical` rests on Lean's own axioms ([`withClassical`]). -/
 def check (initial : Environment) (r : Request) : Except String Unit := do
   let { env, names } ← (admitted initial r.inductives r.definitions r.reserved).mapError (·.2)
   let term ← expression names r.term
