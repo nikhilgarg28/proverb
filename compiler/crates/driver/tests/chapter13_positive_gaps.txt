@@ -19,15 +19,11 @@ fn-contract/unit-inputs-before-erasure.accept.prvb P0300
 gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
 gen-equiv-laws/generic-symm.accept.prvb P0312
 gen-equiv-laws/generic-trans.accept.prvb P0312
-gen-equiv-laws/helper-relation.accept.prvb P0105
-gen-equiv-laws/members-written.accept.prvb P0105
-gen-equiv-laws/parenthesized-relation.accept.prvb P0105
-gen-exact-equiv/generic-bound.accept.prvb P0300
-gen-exact-equiv/goal-equiv.accept.prvb P0300
+gen-exact-equiv/generic-bound.accept.prvb P0312
+gen-exact-equiv/goal-equiv.accept.prvb P0312
 gen-exact-equiv/list.accept.prvb P0312
 gen-exact-equiv/option-model.accept.prvb P0312
-gen-exact-equiv/refl-written.accept.prvb P0105
-gen-exact-equiv/runtime-branch.accept.prvb P0017
+gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-exact-equiv/struct-derive.accept.prvb P0312
 gen-exact-equiv/tuple-fact.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300
@@ -64,7 +60,6 @@ logic-rewrite/snapshot-rewrite-dependent-fields.accept.prvb P0312
 machine/assign-replace-then-drop.accept.prvb P0100
 machine/birth-corp-binding.accept.prvb P0100
 machine/birth-own-permission.accept.prvb P0100
-machine/claim-own-wrapper.accept.prvb P0312
 machine/grant-read-write.accept.prvb P0100
 machine/halves-read.accept.prvb P0100
 machine/heap-cycle.accept.prvb P0100
