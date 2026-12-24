@@ -79,13 +79,26 @@ preserves visibility, coherence, bounds and logical-index obligations.
 ## Recursive dependencies
 
 r[gen.recursion]
-Both development and release checking conservatively reject type-growing
-recursive instantiation cycles. The analysis covers indirect calls,
-trait dispatch, the trait's type arguments and a member's own type
-arguments, as well as types used by declarations. Unchanged-type runtime
-recursion is allowed. A decreasing runtime counter does not justify an
-unbounded type family. No arbitrary specialization-depth limit or release
-dictionary fallback defines language acceptance.
+A program whose functions need instances without end is rejected. A function
+needs an instance of each generic function that it calls or whose address it
+takes, of each `drop` that ends one of its values, and of each method that a
+trait value it makes holds. An instance needs others in the same way. Each
+function of the program is followed from its own type and const parameters,
+whether it is used or not. A trait method called on a type parameter needs an
+instance only inside an instance that fixes the parameter. Erased calls need
+none.
+
+An instance may not take a type argument that is nested more than 128 deep or
+has more than 65,536 parts. A type without type arguments is 1 deep and has 1
+part. Any other type is one deeper than its deepest argument, and has one part
+more than its arguments have together. An operator in a const argument counts
+as a type with its operands as arguments. Logical arguments don't count. The
+limits are part of the language: checking, development builds and release
+builds reject the same programs.
+
+Recursion at unchanged types is allowed. A runtime counter that decreases does
+not justify types that grow. A declared type may not lead back to itself at
+larger type arguments, whether it is used or not.
 
 r[core.check.impl.founded]
 Bound resolution and associated-type normalization must satisfy a static

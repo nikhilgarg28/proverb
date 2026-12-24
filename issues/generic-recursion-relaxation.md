@@ -49,3 +49,12 @@ The owner accepted conservative static rejection for the current milestone
 and asked to create an issue about potentially relaxing it someday.
 Recorded this as unscheduled design work, without adopting a relaxation or
 delaying the current generic-core section.
+
+### 2026-12-24, a proposal
+
+The owner chose iterator adapters that pass their inner iterator's `fold` a closure
+of their own, as in Rust, and today's rule rejects them.
+[RFC 0124](../design/rfcs/0124-generic-instances-are-followed.md) proposes to follow
+the instances up to a limit on depth, which it states as part of the language. Its
+choices are in [following-generic-instances](following-generic-instances.md). This
+issue closes if the owner accepts it.

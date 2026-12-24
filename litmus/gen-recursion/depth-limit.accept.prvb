@@ -1,0 +1,31 @@
+//~ question: May a finite program nest a type argument 121 deep?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct W<T> { v: T }
+
+// Calls itself on a shorter `Level`, with a type argument 8 deeper.
+trait Level { fn depth<T>(&self) -> u32; }
+
+struct Bottom {}
+
+struct Eight<L> { below: L }
+
+impl Level for Bottom { fn depth<T>(&self) -> u32 { 0 } }
+
+impl<L: Level> Level for Eight<L> {
+    fn depth<T>(&self) -> u32 {
+        self.below.depth<W<W<W<W<W<W<W<W<T>>>>>>>>>().wrapping_add(8)
+    }
+}
+
+fn five<L>(below: L) -> Eight<Eight<Eight<Eight<Eight<L>>>>> {
+    Eight { below: Eight { below: Eight { below: Eight { below: Eight { below } } } } }
+}
+
+fn main() -> u32 {
+    let levels = five(five(five(Bottom {})));
+    levels.depth<u32>()
+}
+
+//~ run: main() => 120
