@@ -1,0 +1,27 @@
+//~ question: Is growth found that comes from an argument of a trait?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait Join<B> { type Out; }
+
+struct Joined {}
+
+impl<B> Join<B> for Joined { type Out = Wrap<B>; }
+
+fn step<T, J: Join<T>>(more: u32, _by: &J, _x: Option<T>) -> u32 {
+    if more == 0 { return 0; }
+    let next: Option<J::Out> = None;
+    again(more.wrapping_sub(1), next) //~ error[P0237]: main needs step at Wrap<u32>, then Wrap<Wrap<u32>>, without end
+}
+
+fn again<T>(more: u32, x: Option<T>) -> u32 {
+    let by = Joined {};
+    step(more, &by, x)
+}
+
+fn main() -> u32 {
+    let x: Option<u32> = None;
+    again(3, x)
+}
