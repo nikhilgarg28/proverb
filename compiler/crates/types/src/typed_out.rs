@@ -232,6 +232,7 @@ pub struct SignatureEnd {
     pub tys: usize,
     pub terms: usize,
     pub locals: usize,
+    pub type_impls: usize,
 }
 
 fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
@@ -259,8 +260,11 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let more = Default::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.owner = f.owner;
+    e.more = Some(&more);
+    e.assumed = &f.bounds;
     e.equalities = &f.equalities;
     e.projected_copy = &f.projected_copy;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
@@ -268,7 +272,11 @@ fn emit_function(
     if !f.logic {
         e.returning = Some(decl);
     }
-    let (kind, end) = e.fn_decl(decl, f)?;
+    let (mut kind, end) = e.fn_decl(decl, f)?;
+    // what meets a bound may be indexed by the declaration's locals
+    e.locals = std::mem::take(&mut kind.locals);
+    e.type_impls(decl);
+    kind.locals = std::mem::take(&mut e.locals);
     let kind = if f.logic {
         t::DeclKind::LogicFn(kind)
     } else {
@@ -417,8 +425,11 @@ pub fn emit_impl(
         local: store.into_local(),
         ..header
     };
+    let more = Default::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
+    e.assumed = &imp.bounds;
+    e.more = Some(&more);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
@@ -555,6 +566,7 @@ pub fn emit_impl(
             super_types.push((at, n.clone(), e.ty(decl, *t)?));
         }
     }
+    e.type_impls(decl);
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -605,6 +617,17 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
+    /// the declaration's bounds, under which [`Self::type_impls`] finds
+    /// what meets those of a type's parameters
+    assumed: &'a [crate::items::TraitApplication],
+    /// The instances of bounded structs and enums emitted since the last
+    /// [`Self::type_impls`], each with its declaration and its arguments.
+    bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
+    /// Where the types the search for them makes are kept, those of the
+    /// signature and those of the body, for the view to read. `None` for a
+    /// declaration that records none.
+    more: Option<&'a [std::cell::OnceCell<crate::ty::Interner>; 2]>,
     tys: Vec<t::Ty>,
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -751,6 +774,10 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
+            assumed: &[],
+            bounded: Vec::new(),
+            type_impls: Vec::new(),
+            more: None,
             tys: Vec::new(),
             ty_index: FastMap::default(),
             terms: Vec::new(),
@@ -783,6 +810,7 @@ impl<'a> Emit<'a> {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
+            type_impls: self.type_impls,
             path,
             paths: self.paths,
             file: file.0,
@@ -795,6 +823,41 @@ impl<'a> Emit<'a> {
             terms: self.terms,
             kind,
         }
+    }
+
+    /// What meets the bounds of each instance of a bounded struct or enum
+    /// emitted since the last call (`TypedDecl.type_impls`), under the
+    /// declaration's own bounds. One first emitted for what meets another
+    /// has none recorded.
+    fn type_impls(&mut self, at: Node<'_>) {
+        let bounded = std::mem::take(&mut self.bounded);
+        let kept = self.more.and_then(|m| m.iter().find(|m| m.get().is_none()));
+        let Some(kept) = kept.filter(|_| !bounded.is_empty()) else {
+            return;
+        };
+        let mut store = crate::ty::Types::with_local(&self.sigs.interner, self.view.local.clone());
+        let met: Vec<_> = bounded
+            .iter()
+            .map(|(_, item, args)| {
+                crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    args,
+                )
+            })
+            .collect();
+        self.view.local = kept.get_or_init(|| store.into_local());
+        for ((id, ..), met) in bounded.iter().zip(&met) {
+            let refs = met
+                .iter()
+                .map(|m| self.impl_ref(at, m.as_ref()?).ok())
+                .collect::<Option<Vec<_>>>();
+            self.type_impls.extend(refs.map(|refs| (*id, refs)));
+        }
+        self.bounded.clear();
     }
 
     // ---- tables ------------------------------------------------------
@@ -1367,7 +1430,28 @@ impl<'a> Emit<'a> {
             Kind::Unknown => return unsupported(at, "this type"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
-        Ok(self.intern(out))
+        let id = self.intern(out);
+        // a bounded instance, whose bounds `Self::type_impls` meets once the
+        // signature or the body is emitted; a parameter's are its own
+        if args.is_none()
+            && self.more.is_some()
+            && let Kind::Adt(item, l) = self.view.kind(ty)
+            && let Some(adt) = self.sigs.adts.get(&item)
+            && adt
+                .bounds
+                .iter()
+                .any(|b| match self.sigs.interner.global_kind(b.receiver) {
+                    Kind::Param(i) => (self.view.list(l).get(i as usize))
+                        .is_some_and(|&a| !matches!(self.view.kind(a), Kind::Param(_))),
+                    _ => false,
+                })
+            && self.type_impls.iter().all(|(t, _)| *t != id)
+            && self.bounded.iter().all(|(t, ..)| *t != id)
+        {
+            let parts = self.view.list(l).to_vec();
+            self.bounded.push((id, item, parts));
+        }
+        Ok(id)
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -1802,11 +1886,13 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
+        self.type_impls(decl);
         let end = SignatureEnd {
             paths: self.paths.len(),
             tys: self.tys.len(),
             terms: self.terms.len(),
             locals: self.locals.len(),
+            type_impls: self.type_impls.len(),
         };
         // a logical constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
@@ -7191,6 +7277,7 @@ pub fn emit_adt(
     let decl = file.parsed.tree.node(it.node);
     require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
+    let more = Default::default();
     let mut e = Emit::new(
         resolved,
         sigs,
@@ -7198,6 +7285,8 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.assumed = &adt.bounds;
+    e.more = Some(&more);
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
@@ -7274,6 +7363,7 @@ pub fn emit_adt(
                 }
             }
             let fields = out;
+            e.type_impls(decl);
             let locals = std::mem::take(&mut e.locals);
             let align = (adt.align.map(|n| e.length(decl, n, None))).transpose()?;
             t::DeclKind::Struct(t::StructDecl {
@@ -7310,6 +7400,7 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
+            e.type_impls(decl);
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,

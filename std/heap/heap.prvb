@@ -41,6 +41,7 @@ use foundation::mem::{
     layout_align,
     layout_align_is_pow2,
     layout_size,
+    pow2_is_pow2,
 };
 use std::alloc::{AllocId, Allocator, Issuer, Raw, SYS, System, is_pow2};
 use std::loans;
@@ -467,6 +468,9 @@ impl<a: Loc, n: Nat> Receipt<a, n> {
     // The alignment of the block that `n` bytes at `a` are in.
     pub logic fn align(self: Snap<Self>) -> Nat;
 
+    // Somebody takes the bytes back.
+    pub logic fn issued(t: Snap<Self>) -> @(Self::issuer(t) !== Issuer::Nobody);
+
     // The receipt for a loan of the ledger `k`.
     pub fn of_loan<k: Asset<Loans>, i: Nat, al: Nat>(entry: Lent<k, i, a, n, al>) -> (ticket: Self)
         needs(some: @(n > 0), power: @(is_pow2(al)))
@@ -829,6 +833,26 @@ pub fn nothing(align: usize) -> (a: Loc, p: Ptr<u8>, b: Bytes<a, 0>, ticket: Rec
 // Ends what `nothing` made.
 pub fn forget_nothing<a: Loc, n: Nat>(b: Bytes<a, n>, ticket: Receipt<a, n>)
     needs(@(n === 0), @(ticket.align() === b.block_align()));
+
+// A claim to nothing, and its end: what an allocator written in Proverb
+// holds of a page of no bytes.
+pub fn claim_nothing() -> Holding<
+    HeapStake,
+    Heap,
+    {
+        <HeapStake as Charter>::empty()
+    },
+>;
+
+pub fn forget_claim(
+    h: Holding<
+        HeapStake,
+        Heap,
+        {
+            <HeapStake as Charter>::empty()
+        },
+    >,
+);
 
 // All cells of a typed move must be initialized. Slots erase at run time.
 pub logic fn all_init<T: ?Discard>(l: List<Snap<Slot<T>>>) -> Prop;

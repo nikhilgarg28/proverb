@@ -299,6 +299,11 @@ pub struct Env {
     /// snapshot names the receiver but has no call-site selection record.
     #[serde(default)]
     field_witnesses: LayeredMap<String, String>,
+    /// The traits of the bounds of each type parameter of each struct and
+    /// enum with any, by its path, as the type checker writes what meets
+    /// them (`TypedDecl.type_impls`).
+    #[serde(default)]
+    bound_traits: LayeredMap<String, Vec<Vec<String>>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -358,6 +363,10 @@ pub struct Env {
     /// snapshot types, model types and model functions.
     #[serde(default)]
     pub own_model_fns: LayeredSet<String>,
+    /// The structs and enums that hold a value of a struct with its own
+    /// model, in a field at any depth (`Kernel::holds_own`).
+    #[serde(default)]
+    own_holders: LayeredSet<String>,
     /// Each declared proposition, by its name in Core (`logic.prop.decl`).
     #[serde(default)]
     props: LayeredMap<String, props::PropInfo>,
@@ -375,6 +384,38 @@ pub struct OwnModel {
 }
 
 impl Env {
+    /// Whether the struct or enum `name` has its own model or holds a value
+    /// of a struct that has one, whatever its arguments
+    /// (`Kernel::declares_own`).
+    fn declares_own(&self, name: &str) -> bool {
+        self.own_models.contains_key(name) || self.own_holders.contains(name)
+    }
+
+    /// Enters the struct or enum `name`, whose fields have the types
+    /// `fields`, into `own_holders` where it belongs there, and with it
+    /// those of `waiting` that hold it: by a type's name, the declarations
+    /// that hold one and were made before it was known to hold its own.
+    fn note_holder<'t>(
+        &mut self,
+        waiting: &mut BTreeMap<String, Vec<String>>,
+        name: &str,
+        fields: impl Iterator<Item = &'t c::Ty>,
+    ) {
+        let mut held = vec![];
+        fields.for_each(|u| c::founded::held_by(u, &mut held));
+        if !held.iter().any(|n| self.declares_own(n)) {
+            for n in held {
+                waiting.entry(n.into()).or_default().push(name.into());
+            }
+            return;
+        }
+        let mut found = vec![name.to_string()];
+        while let Some(n) = found.pop() {
+            found.extend(waiting.remove(&n).into_iter().flatten());
+            self.own_holders.insert(n);
+        }
+    }
+
     fn memory_interface(&self) -> Option<&str> {
         self.memory_bound
             .as_ref()
@@ -531,6 +572,7 @@ impl Env {
         self.dependent_results.freeze();
         self.result_tuples.freeze();
         self.field_witnesses.freeze();
+        self.bound_traits.freeze();
         self.witnesses.freeze();
         self.assoc_terms.freeze();
         self.fn_proofs.freeze();
@@ -545,6 +587,7 @@ impl Env {
         self.logical_args.freeze();
         self.own_models.freeze();
         self.own_model_fns.freeze();
+        self.own_holders.freeze();
         self.props.freeze();
     }
 
@@ -1103,6 +1146,7 @@ impl Env {
             law_calls: BTreeMap::new(),
             runtime_calls: BTreeMap::new(),
             field_witnesses: LayeredMap::new(),
+            bound_traits: LayeredMap::new(),
             witnesses: LayeredMap::new(),
             assoc_terms: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
@@ -1116,6 +1160,7 @@ impl Env {
             logical_args: LayeredMap::new(),
             own_models: LayeredMap::new(),
             own_model_fns: LayeredSet::new(),
+            own_holders: LayeredSet::new(),
             props: LayeredMap::new(),
             exists: None,
         }
@@ -1165,6 +1210,13 @@ impl Env {
                 if let Some(core) = bound_name(lang) {
                     env.bound.insert(d.path_of(*p).to_string(), core);
                 }
+            }
+            if let t::DeclKind::Struct(t::StructDecl { type_params, .. })
+            | t::DeclKind::Enum(t::EnumDecl { type_params, .. }) = &d.kind
+                && type_params.iter().any(|q| !q.bounds.is_empty())
+            {
+                env.bound_traits
+                    .insert(path.to_string(), bound_traits(d, type_params));
             }
             match &d.kind {
                 t::DeclKind::Static { ty, init, .. } => statics.push((path, d, *ty, init)),
@@ -1715,6 +1767,7 @@ impl Env {
                 _ => false,
             })
             .collect();
+        let mut holders = BTreeMap::new();
         loop {
             env.awaited = declared
                 .iter()
@@ -1753,13 +1806,18 @@ impl Env {
                         if !args.is_empty() {
                             env.logical_args.insert(s.name.clone(), args);
                         }
+                        env.note_holder(&mut holders, &s.name, s.fields.iter().map(|f| &f.1));
                         if let Some(special) = env.semantic_record(&s) {
+                            let fields = special.fields.iter().map(|f| &f.1);
+                            env.note_holder(&mut holders, &special.name, fields);
                             env.adts.0.push(special);
                         }
                         env.adts.0.push(s);
                         added = true;
                     }
                     Ok(Elaborated::Enum(e)) => {
+                        let payloads = e.variants.iter().flat_map(|v| &v.1);
+                        env.note_holder(&mut holders, &e.name, payloads);
                         env.adts.1.push(e);
                         added = true;
                     }
@@ -1923,6 +1981,7 @@ impl Env {
                     DependentResult {
                         params,
                         types,
+                        bounds: bound_traits(d, &f.type_params),
                         generic,
                         results: f
                             .logical_results
@@ -5727,12 +5786,26 @@ pub struct DependentResult {
     /// The type parameters: a trait member's trait's `Self` and
     /// parameters first.
     pub types: Vec<String>,
+    /// Each type parameter's bounds, by trait path, in declaration order.
+    pub bounds: Vec<Vec<String>>,
     /// The generic logical parameters, an implementation's first.
     pub generic: Vec<String>,
     /// The logical results the result begins with
     /// (`types.tuple.dependent`), which `ty`, the type of the rest, names.
     pub results: Vec<String>,
     pub ty: c::Ty,
+}
+
+/// The traits of each type parameter's bounds, by path, in declaration
+/// order.
+fn bound_traits(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<Vec<String>> {
+    let traits = |q: &t::TyParam| {
+        q.bounds
+            .iter()
+            .map(|b| d.path_of(b.r#trait).to_string())
+            .collect()
+    };
+    params.iter().map(traits).collect()
 }
 
 /// Whether `ty` has an index the typer keeps no term for, a hole that is
@@ -15955,14 +16028,13 @@ impl<'a> Body<'a> {
     }
 
     /// The function whose declared result a call of `callee` has: the
-    /// implementation's own member when the call selects a non-generic
-    /// implementation, as [`Types::target`] calls it
-    /// (`gen.trait.contract.restate`), and otherwise the callee.
+    /// implementation's own member when the call selects one, as
+    /// [`Self::target`] calls it (`gen.trait.contract.restate`), and
+    /// otherwise the callee.
     fn dependent_callee(&self, callee: &t::Callee) -> &str {
         let d = self.tys.d;
         if let Some(m) = self.tys.env.members.get(d.path_of(callee.item))
-            && let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
-            && args.is_empty()
+            && let Some(t::ImplRef::Impl { path, .. }) = callee.impls.first()
             && let Some(f) = self
                 .tys
                 .env
@@ -15973,6 +16045,28 @@ impl<'a> Body<'a> {
             return f;
         }
         d.path_of(callee.item)
+    }
+
+    /// The type arguments a call of [`Self::dependent_callee`] gives it,
+    /// and what meets its bounds: an implementation's own member takes the
+    /// implementation's, then the member's own.
+    fn dependent_arguments<'c>(
+        &self,
+        callee: &'c t::Callee,
+    ) -> (Vec<t::TyId>, Vec<&'c t::ImplRef>) {
+        let path = self.tys.d.path_of(callee.item);
+        if self.dependent_callee(callee) != path
+            && let Some(m) = self.tys.env.members.get(path)
+            && let Some(t::ImplRef::Impl { args, impls, .. }) = callee.impls.first()
+        {
+            let own = callee.types.iter().skip(m.trait_arity);
+            let met = callee.impls.iter().skip(1);
+            return (
+                args.iter().chain(own).copied().collect(),
+                impls.iter().chain(met).collect(),
+            );
+        }
+        (callee.types.clone(), callee.impls.iter().collect())
     }
 
     /// The call `e` ([`Self::dependent_call`]) into a fresh temporary at
@@ -16005,6 +16099,7 @@ impl<'a> Body<'a> {
         let DependentResult {
             params,
             types: names,
+            bounds,
             generic,
             results,
             ty: ret,
@@ -16031,7 +16126,7 @@ impl<'a> Body<'a> {
         if types.len() != names.len() || f.indices.len() != generic.len() {
             return unsupported(node, "a generic call with a dependent result");
         }
-        let types: Vec<(String, c::Ty)> = names.into_iter().zip(types).collect();
+        let types: Vec<(String, c::Ty)> = names.iter().cloned().zip(types).collect();
         let mut values: Vec<(String, c::Tm)> =
             generic.into_iter().zip(f.indices.iter().copied()).collect();
         // a type parameter given another one stands for it in the terms
@@ -16067,6 +16162,22 @@ impl<'a> Body<'a> {
             for (x, y) in renamed {
                 let v = self.id(&c::TmTree::Var { x: y });
                 values.push((x, v));
+            }
+        }
+        // the terms of the other types, where the result names them
+        let logical = |a: &str, x: &str| {
+            (x.strip_prefix(a)).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        };
+        let declared = ret.subst(self.st, &types, &values);
+        let named = |x: &str| {
+            (types.iter()).any(|(a, t)| !matches!(t, c::Ty::Param { .. }) && logical(a, x))
+        };
+        if declared.any_name(self.st, &named) {
+            let (at, impls) = self.dependent_arguments(callee);
+            for (x, v) in (self.tys).type_values(node, (&names, &bounds), &at, impls)? {
+                if values.iter().all(|(y, _)| *y != x) {
+                    values.push((x, self.id(&v)));
+                }
             }
         }
         for (x, a) in params.iter().zip(args) {

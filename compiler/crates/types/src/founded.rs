@@ -1071,6 +1071,45 @@ pub(crate) fn where_evidence(
         .collect()
 }
 
+/// What meets each bound of the struct or enum `item`'s type parameters
+/// at the arguments `args`, one per bound, in the order of the parameters
+/// and then of the bounds on each, under the bounds `assumed` of the
+/// declaration whose type it is, and never by `own`, the implementation
+/// that declaration is part of. `None` where a bound is not met.
+pub(crate) fn instance_evidence(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    own: Option<crate::items::ImplId>,
+    assumed: &[TraitApplication],
+    item: ItemId,
+    args: &[Ty],
+) -> Vec<Option<crate::check::CallImpl>> {
+    let Some(adt) = sigs.adts.get(&item) else {
+        return Vec::new();
+    };
+    let mut solver = Solver {
+        sigs,
+        own,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, assumed);
+    let mut out = vec![];
+    for i in 0..adt.generics.len() {
+        for b in &adt.bounds {
+            if !matches!(store.kind(b.receiver), Kind::Param(j) if j as usize == i) {
+                continue;
+            }
+            let goal = TraitApplication {
+                interface: b.interface,
+                receiver: store.subst(b.receiver, args),
+                arguments: b.arguments.iter().map(|t| store.subst(*t, args)).collect(),
+            };
+            out.push(solver.evidence(store, &goal, 0));
+        }
+    }
+    out
+}
+
 /// What meets each supertrait with logical members of the trait an
 /// implementation implements, at its receiver and arguments, under its
 /// bounds: an interface may take those dictionaries (`core.check.trait`),

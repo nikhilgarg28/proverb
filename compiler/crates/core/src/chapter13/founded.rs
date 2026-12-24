@@ -312,26 +312,60 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
     }
 }
 
+/// The structs and enums whose values a value of the type holds, in its
+/// fields' types as they are written: not what a pointer points at
+/// (`heldBy`).
+pub fn held_by<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    match t {
+        Ty::Named { name, args, .. } => {
+            out.push(name);
+            args.iter().for_each(|t| held_by(t, out));
+        }
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| held_by(t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => held_by(elem, out),
+        _ => {}
+    }
+}
+
+/// Whether `found` holds of a struct or enum that the fields of `name`
+/// name, themselves or through the fields of the declarations they name.
+/// `names` says what a field's type names (`Program.reaches`).
+fn reaches<'p>(
+    p: &'p Program,
+    name: &'p str,
+    names: impl Fn(&'p Ty, &mut Vec<&'p str>),
+    found: impl Fn(&str) -> bool,
+) -> bool {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut next = vec![name];
+    while let Some(n) = next.pop() {
+        let mut here = vec![];
+        if let Some(d) = p.structs.iter().find(|d| d.name == n) {
+            d.fields.iter().for_each(|f| names(&f.1, &mut here));
+        } else if let Some(d) = p.enums.iter().find(|d| d.name == n) {
+            let payloads = d.variants.iter().flat_map(|v| &v.1);
+            payloads.for_each(|t| names(t, &mut here));
+        }
+        if here.iter().any(|n| found(n)) {
+            return true;
+        }
+        next.extend(here.into_iter().filter(|n| seen.insert(n)));
+    }
+    false
+}
+
 /// Whether the fields of the struct or enum `name` mention it, themselves
 /// or through the fields of the declarations they mention
 /// (`Program.mentionsItself`).
 pub(super) fn mentions_itself(p: &Program, name: &str) -> bool {
-    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let mut next = vec![name];
-    while let Some(n) = next.pop() {
-        let mut names = vec![];
-        if let Some(d) = p.structs.iter().find(|d| d.name == n) {
-            d.fields.iter().for_each(|f| mentioned(&f.1, &mut names));
-        } else if let Some(d) = p.enums.iter().find(|d| d.name == n) {
-            let payloads = d.variants.iter().flat_map(|v| &v.1);
-            payloads.for_each(|t| mentioned(t, &mut names));
-        }
-        if names.contains(&name) {
-            return true;
-        }
-        next.extend(names.into_iter().filter(|n| seen.insert(n)));
-    }
-    false
+    reaches(p, name, mentioned, |n| n == name)
+}
+
+/// Whether the struct or enum `name` has its own model or holds a value of
+/// a struct that has one (`Program.holdsOwn`).
+pub(super) fn declares_own(p: &Program, name: &str) -> bool {
+    let own = |n: &str| p.structs.iter().any(|d| d.name == n && d.own.is_some());
+    own(name) || reaches(p, name, held_by, own)
 }
 
 /// `types.decl.finite`: no struct or enum holds a value of its own type

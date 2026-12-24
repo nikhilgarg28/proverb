@@ -4,7 +4,7 @@
 use foundation::logical;
 use foundation::logical::Nat;
 
-use std::alloc::{Allocator, Arena, Issuer, Raw};
+use std::alloc::{Allocator, Arena, Global, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
 use std::mem::StaticBlock;
 use std::ops::{abort, assert};
@@ -55,34 +55,23 @@ fn round() -> bool needs(&Heap, &Abort, &Globals) {
             let align: Nat = Bytes::block_align(snap!(page.bytes));
             let from: @(issuer === Issuer::Direct(PAGE.id())) = _;
             let of: @(align === 4096) = _;
-            let (k, arena) = Arena::new(page, 1048576, 4096);
+            let (k, arena) = Arena::start_in(page, 1048576, 4096, Global {});
             let source: @(k.source === Issuer::Direct(PAGE.id())) = logical::trans(_, from);
             let whole: @(k.align === 4096) = logical::trans(_, of);
             let mut arena = arena;
-            let small =
-                fill<
-                    Arena<
-                        k,
-                        a,
-                        {
-                            1 << 20
-                        },
-                    >,
-                >(1000);
-            let large =
-                fill<
-                    Arena<
-                        k,
-                        a,
-                        {
-                            1 << 20
-                        },
-                    >,
-                >(140000);
+            let small = fill<Arena<k>>(1000);
+            let large = fill<Arena<k>>(140000);
             if !arena.is_unused() {
                 abort()
             }
-            let page = arena.finish();
+            let (page, _global) =
+                arena
+                    .finish_in<
+                        a,
+                        {
+                            1 << 20
+                        },
+                    >();
             let issued: @(page.ticket.issuer() === Issuer::Direct(PAGE.id())) =
                 logical::trans(_, source);
             let aligned: @(page.bytes.block_align() === 4096) = logical::trans(_, whole);

@@ -903,6 +903,66 @@ def ownModelGiven : TraitCase :=
         (.ret (.copy (loc "r")) [.term (refl (c "Nat") (.nat 0))]))
     expect := "ok" }
 
+def modelInductive (name : String) (fields : List KTerm) : ProofKernel.Inductive :=
+  { name, params := 0, type := .sort 1
+    ctors := [{ name := name ++ ".mk"
+                type := fields.foldr (fun A B => .pi A (RuntimeModel.shift 1 B)) (.constant name []) }] }
+
+/-- `fn seen<T>(x: &T) -> (bool; pf: @(x.model === x.model))` called at `p:
+&arg` by a function that gives `value === value : M` from what it gave: the
+model of `p` is `value`. -/
+def seenAt (arg : Ty) (structs : List StructDecl) (M value : KTm) (name : String) : TraitCase :=
+  { ownModelGiven with
+      name := name, structs := structs
+      sig := { params := [("p", .shr, arg)], ret := .owned .bool, gives := [("pf", .ty (eq M value value))] }
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "seen", types := [arg] } [.shr (loc "p")] [] ["h"] [])
+          (.ret (.copy (loc "r")) [.term (v "h")])) }
+
+/-- `struct Keeps { n: Nat, same: @(n = n), w: Wrap<u8> }`, around a struct
+with its own model: its model's constructor at that model
+(`types.logical.model.structural`), its proof field left out. And `struct
+Far { k: Keeps, d: bool }` around that one. -/
+def heldOwnCases : List TraitCase :=
+  let n := v "n"
+  let keeps : StructDecl :=
+    { name := "Keeps", plain := true, proofs := ["same"], model := some "KeepsM"
+      fields := [("n", .logical (.ty (c "Nat"))), ("same", .logical (.ty (eq (c "Nat") n n))), ("w", wrapOf u8)] }
+  let far : StructDecl :=
+    { name := "Far", plain := true, model := some "FarM"
+      fields := [("k", .named "Keeps" [] []), ("d", .bool)] }
+  let inductives := [modelInductive "KeepsM" [.constant "Nat" [], .constant "Nat" []],
+    modelInductive "FarM" [.constant "KeepsM" [], .constant "Bool" []]]
+  let kept (x : KTm) := apps (c "KeepsM.mk") [.field x "n", .model (.field (.field x "w") "v") (c "Nat")]
+  let at_ (n : String) (value : KTm) (name : String) :=
+    { seenAt (.named n [] []) [ownWrap, keeps, far] (c (n ++ "M")) value name with inductives }
+  [at_ "Keeps" (kept (v "p")) "the model of a struct whose field has its own model",
+   at_ "Far" (apps (c "FarM.mk") [kept (.field (v "p") "k"), .field (v "p") "d"])
+    "the model of a struct around one whose field has its own model"]
+
+/-- `trait Size { logic fn size(m: ModelOf<Self>) -> Nat; }`, implemented for
+`Wrap<T>` through `T: Size` by a witness that names `T::model`, and `struct
+Uses<T: Size> { t: T, is: @(size(t) = size(t)) }`: at `Wrap<u8>` the witness
+in its proof field is the implementation's at every logical variable of
+`u8` (`core.check.trait`). -/
+def genericWitnessInField : TraitCase :=
+  let size : TraitDecl := { name := "Size", interface := .lam (.sort 1) (.pi (.bound 0) (c "Nat")) }
+  let bound : List TyParam := [{ name := "T", bounds := ["Size"] }]
+  let dict := KTm.var (dictName "T" "Size")
+  let of (x : String) := KTm.app dict (.app (.var (modelFnName "T")) (v x))
+  let uses : StructDecl :=
+    { name := "Uses", typeParams := bound, plain := true, proofs := ["is"]
+      fields := [("t", .param "T"), ("is", .logical (.ty (eq (c "Nat") (of "t") (of "t"))))] }
+  let held := KTm.model (.field (.bound 0) "v") (c "Nat")
+  let shape := Shape.record "Uses" (.ofList [("t", .record "Wrap" (.ofList [("v", .scalar (intTy 8 false))])),
+    ("is", .proof (eq (c "Nat") held held))])
+  { seenAt (.named "Uses" [wrapOf u8] []) [ownWrap, uses] (.shapeTy shape) (v "p")
+      "a generic implementation's witness in a field's type" with
+    traits := [size]
+    impls := [flagImpl, { ty := u8, trait := "Size", witness := .lam (c "Nat") (.bound 0) },
+      { typeParams := bound, ty := wrapOf (.param "T"), trait := "Size"
+        witness := .lam (.var (modelName "T")) (.app dict (.bound 0)) }] }
+
 /-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
 parameter's model type (`types.logical.model`). -/
 def capDecl : StructDecl :=
@@ -949,11 +1009,6 @@ def agreeDecl : StructDecl :=
 with a proof field. -/
 def holdsDecl : StructDecl :=
   { name := "Holds", fields := [("inner", .named "Agree" [] []), ("d", .bool)], plain := true }
-
-def modelInductive (name : String) (fields : List KTerm) : ProofKernel.Inductive :=
-  { name, params := 0, type := .sort 1
-    ctors := [{ name := name ++ ".mk"
-                type := fields.foldr (fun A B => .pi A (RuntimeModel.shift 1 B)) (.constant name []) }] }
 
 /-- `struct Cell2<; k: Nat> { v: bool, at: @(k = k) }` and `struct Tagged
 { n: Nat, w: Cell2<; n> }`, whose second field's snapshot names the first
@@ -1172,7 +1227,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
@@ -1190,6 +1245,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     (decl := { wrapDecl with own := some { ty := boolTy, fn := "wrap_model" } })
     "a struct's own model read by a definition of another type",
   ownModelGiven,
+  genericWitnessInField,
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"

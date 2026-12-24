@@ -6,6 +6,9 @@
 // loan, the end of a page it has left, or a loan that came back. The pages
 // are always the rest and the pieces together, so once nothing is out the
 // claim is to the pages themselves.
+//
+// An arena that was given no page starts with one of no bytes, so that both
+// kinds are one.
 
 // A piece of a page: out on loan, or kept.
 #[derive(Logical, Copy)]
@@ -987,17 +990,18 @@ logic fn spans_at(
     is
 }
 
-// A page from `Global`, which gets it back when the arena ends. Its bytes
-// are in the arena's own claim.
+// A page from the allocator `source`, which gets it back when the arena is
+// reset or ends. Its bytes are in the arena's own claim.
 #[derive(!Discard)]
 struct Page {
     at: Loc,
     len: Nat,
     align: Nat,
+    source: Issuer,
     ptr: Ptr<u8>,
     here: @(ptr.loc() === at),
     ticket: Receipt<at, len>,
-    names: @(ticket.issuer() === Global::id() && ticket.align() === align),
+    names: @(ticket.issuer() === source && ticket.align() === align),
     some: @(len > 0 && is_pow2(align)),
 }
 
@@ -1143,6 +1147,234 @@ logic fn later_push(
     rewrite later_pages(l) => unfold!(later_pages(l));
     rewrite x => place(p) by is;
     pages_push(l, p, |p: Snap<Page>| place(p))
+}
+
+// Every page of a list is from the allocator `from`, `by` giving each one's.
+// The proofs take any type of page, as those about `pages` do.
+logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
+    match l {
+        List::Nil => true,
+        List::Cons(p, more) => by(p) === from && all_by(more, by, from),
+    }
+}
+
+logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
+    all_by<P>(List::Nil, by, from)
+) {
+    rewrite all_by<P>(List::Nil, by, from) => unfold!(all_by<P>(List::Nil, by, from));
+    _
+}
+
+logic fn all_by_cons<P: Logical + Copy>(
+    p: P,
+    more: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    h: @(all_by(List::Cons(p, more), by, from)),
+) -> @(by(p) === from && all_by(more, by, from)) {
+    let step: @(unfold!(all_by(List::Cons(p, more), by, from))) = h;
+    _
+}
+
+logic fn all_by_prepend<P: Logical + Copy>(
+    p: P,
+    more: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    one: @(by(p) === from),
+    rest: @(all_by(more, by, from)),
+) -> @(all_by(List::Cons(p, more), by, from)) {
+    rewrite all_by(List::Cons(p, more), by, from) => unfold!(all_by(List::Cons(p, more), by, from));
+    _
+}
+
+// One page more at the end, and one less.
+logic fn all_by_push<P: Logical + Copy>(
+    l: List<P>,
+    p: P,
+    by: P -> Issuer,
+    from: Issuer,
+    one: @(by(p) === from),
+) -> @(all_by(l, by, from) ==> all_by(append(l, List::Cons(p, List::Nil)), by, from)) {
+    match l {
+        List::Nil => |h: @(all_by<P>(List::Nil, by, from))| {
+            rewrite append(List::Nil, List::Cons(p, List::Nil))
+                => List::Cons(p, List::Nil)
+                by append_nil(List::Cons(p, List::Nil));
+            all_by_prepend(p, List::Nil, by, from, one, h)
+        },
+        List::Cons(q, more) => |h: @(all_by(List::Cons(q, more), by, from))| {
+            let parts: @(by(q) === from && all_by(more, by, from)) =
+                all_by_cons(q, more, by, from, h);
+            let rest: @(all_by(append(more, List::Cons(p, List::Nil)), by, from)) =
+                all_by_push(more, p, by, from, one)(_);
+            rewrite append(List::Cons(q, more), List::Cons(p, List::Nil))
+                => List::Cons(q, append(more, List::Cons(p, List::Nil)))
+                by append_cons(q, more, List::Cons(p, List::Nil));
+            all_by_prepend(q, append(more, List::Cons(p, List::Nil)), by, from, _, rest)
+        },
+    }
+}
+
+logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: Issuer) -> @(
+    all_by(append(l, List::Cons(p, List::Nil)), by, from) ==> all_by(l, by, from) && by(p) === from
+) {
+    match l {
+        List::Nil => |h: @(all_by(append(List::Nil, List::Cons(p, List::Nil)), by, from))| {
+            let flat: @(all_by(List::Cons(p, List::Nil), by, from)) =
+                all_by_same(
+                    append(List::Nil, List::Cons(p, List::Nil)),
+                    List::Cons(p, List::Nil),
+                    by,
+                    from,
+                    append_nil(List::Cons(p, List::Nil)),
+                    h,
+                );
+            let parts: @(by(p) === from && all_by<P>(List::Nil, by, from)) =
+                all_by_cons(p, List::Nil, by, from, flat);
+            _
+        },
+        List::Cons(q, more) => |
+            h: @(all_by(append(List::Cons(q, more), List::Cons(p, List::Nil)), by, from)),
+        | {
+            let flat: @(all_by(List::Cons(q, append(more, List::Cons(p, List::Nil))), by, from)) =
+                all_by_same(
+                    append(List::Cons(q, more), List::Cons(p, List::Nil)),
+                    List::Cons(q, append(more, List::Cons(p, List::Nil))),
+                    by,
+                    from,
+                    append_cons(q, more, List::Cons(p, List::Nil)),
+                    h,
+                );
+            let parts: @(
+                by(q) === from && all_by(append(more, List::Cons(p, List::Nil)), by, from)
+            ) =
+                all_by_cons(q, append(more, List::Cons(p, List::Nil)), by, from, flat);
+            let rest: @(all_by(more, by, from) && by(p) === from) =
+                all_by_pop(more, p, by, from)(_);
+            let whole: @(all_by(List::Cons(q, more), by, from)) =
+                all_by_prepend(q, more, by, from, _, _);
+            _
+        },
+    }
+}
+
+logic fn all_by_same<P: Logical + Copy>(
+    l: List<P>,
+    m: List<P>,
+    by: P -> Issuer,
+    from: Issuer,
+    same: @(l === m),
+    h: @(all_by(l, by, from)),
+) -> @(all_by(m, by, from)) {
+    rewrite m => l by logical::sym(same);
+    h
+}
+
+logic fn sourced(l: List<Snap<Page>>, from: Issuer) -> Prop {
+    all_by(l, |p: Snap<Page>| p.source, from)
+}
+
+logic fn sourced_none(l: List<Snap<Page>>, from: Issuer, none: @(l === List::Nil)) -> @(
+    sourced(l, from)
+) {
+    rewrite l => List::Nil by none;
+    rewrite sourced(List::Nil, from) => unfold!(sourced(List::Nil, from));
+    all_by_nil<Snap<Page>>(|p: Snap<Page>| p.source, from)
+}
+
+logic fn sourced_same(
+    l: List<Snap<Page>>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    same: @(m === l),
+) -> @(sourced(m, from)) {
+    rewrite m => l by same;
+    was
+}
+
+logic fn sourced_push(
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    more: @(m === append(l, List::Cons(p, List::Nil))),
+    one: @(p.source === from),
+) -> @(sourced(m, from)) {
+    let old: @(unfold!(sourced(l, from))) = was;
+    rewrite m => append(l, List::Cons(p, List::Nil)) by more;
+    rewrite sourced(append(l, List::Cons(p, List::Nil)), from)
+        => unfold!(sourced(append(l, List::Cons(p, List::Nil)), from));
+    all_by_push(l, p, |p: Snap<Page>| p.source, from, one)(old)
+}
+
+logic fn sourced_pop(
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    from: Issuer,
+    was: @(sourced(l, from)),
+    last: @(l === append(m, List::Cons(p, List::Nil))),
+) -> @(sourced(m, from) && p.source === from) {
+    let apart: @(sourced(append(m, List::Cons(p, List::Nil)), from)) =
+        sourced_same(l, append(m, List::Cons(p, List::Nil)), from, was, logical::sym(last));
+    let old: @(unfold!(sourced(append(m, List::Cons(p, List::Nil)), from))) = apart;
+    rewrite sourced(m, from) => unfold!(sourced(m, from));
+    all_by_pop(m, p, |p: Snap<Page>| p.source, from)(old)
+}
+
+// So is the page an arena lends from, if it is one of these.
+logic fn top_by(top: Snap<Option<Page>>, from: Issuer) -> Prop {
+    match top {
+        Option::None => true,
+        Option::Some(p) => p.source === from,
+    }
+}
+
+logic fn top_by_none(top: Snap<Option<Page>>, from: Issuer, none: @(top === Option::None)) -> @(
+    top_by(top, from)
+) {
+    rewrite top_by(top, from) => unfold!(top_by(top, from));
+    rewrite top => Option::None by none;
+    _
+}
+
+logic fn top_by_some(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    from: Issuer,
+    some: @(top === Option::Some(p)),
+    one: @(p.source === from),
+) -> @(top_by(top, from)) {
+    rewrite top => Option::Some(p) by some;
+    rewrite top_by(Option::Some(p), from) => unfold!(top_by(Option::Some(p), from));
+    one
+}
+
+logic fn top_by_is(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    from: Issuer,
+    some: @(top === Option::Some(p)),
+    was: @(top_by(top, from)),
+) -> @(p.source === from) {
+    let it: @(top_by(Option::Some(p), from)) =
+        top_by_same(top, Option::Some(p), from, was, logical::sym(some));
+    let one: @(unfold!(top_by(Option::Some(p), from))) = it;
+    one
+}
+
+logic fn top_by_same(
+    top: Snap<Option<Page>>,
+    now: Snap<Option<Page>>,
+    from: Issuer,
+    was: @(top_by(top, from)),
+    same: @(now === top),
+) -> @(top_by(now, from)) {
+    rewrite now => top by same;
+    was
 }
 
 // ---------------------------------------------------------------------
@@ -1360,7 +1592,7 @@ logic fn agree_opened(
 // The arena's body
 // ---------------------------------------------------------------------
 
-// The page the arena was made with, and the receipt that gives it back to
+// The page a caller gave the arena, and the receipt that gives it back to
 // whoever lent it.
 #[derive(!Discard)]
 struct Given {
@@ -1381,12 +1613,20 @@ impl Given {
     }
 }
 
-// What an arena says of its body: its ledger, the page it was made with, and
-// how many loans are out.
+// What never changes: the page the arena was made with, and the allocator
+// that the others come from.
+#[derive(Logical, Copy)]
+struct Home {
+    page: Span,
+    from: Issuer,
+}
+
+// What an arena says of its body: its ledger, its home, and how many loans
+// are out.
 #[derive(Logical, Copy)]
 struct Says {
     loans: Asset<Loans>,
-    root: Span,
+    root: Home,
     busy: Nat,
 }
 
@@ -1396,6 +1636,7 @@ struct Says {
 #[derive(!Discard)]
 struct Body {
     says: Says,
+    from: Issuer,
     loans: Asset<Loans>,
     g: Books,
     out: Out,
@@ -1406,10 +1647,21 @@ struct Body {
     align: usize,
     used: usize,
     live: usize,
-    said: @(says.loans === loans && says.busy === live),
-    later: Vec<Page, Global>,
+    said: @(says.loans === loans && says.busy === live && says.root.from === from),
+    // that page, if the arena took it from its allocator, and the ones it
+    // has left
+    top: Option<Page>,
+    left: Parts<Page>,
+    // they are all from its allocator, and so is the list itself
+    first_by: @(top_by(snap!(top), from)),
+    rest_by: @(sourced(Parts::elems(snap!(left)), from)),
+    kept: @(Parts::is_from(snap!(left), from)),
+    now: @(g.page === front(says.root.page, snap!(top))),
     agree: @(agree(g, out, base.loc(), end, align, used, live)),
-    backed: @(whole(g.rest, g.l) === both(bytes_of(says.root), later_pages(later.elems()))),
+    backed: @(
+        whole(g.rest, g.l)
+            === both(bytes_of(says.root.page), taken(snap!(top), Parts::elems(snap!(left))))
+    ),
     free: Holding<
         HeapStake,
         Heap,
@@ -1582,6 +1834,21 @@ logic fn lent_whole<sum: HeapStake>(
         cut_whole(g.rest, pad, size, left, g.l, total)
     };
     follow(same, was)
+}
+
+logic fn lent_front(
+    g: Books,
+    pad: Nat,
+    size: Nat,
+    left: Nat,
+    b: Books,
+    is: @(b === lent(g, pad, size, left)),
+    now: Span,
+    was: @(g.page === now),
+) -> @(b.page === now) {
+    rewrite b => lent(g, pad, size, left) by is;
+    rewrite lent(g, pad, size, left) => unfold!(lent(g, pad, size, left));
+    was
 }
 
 logic fn lent_out(
@@ -1759,6 +2026,19 @@ logic fn returned_unused(
     rewrite b => returned(g, i) by is;
     rewrite returned(g, i) => unfold!(returned(g, i));
     settle_unused(g.rest, g.l, i, x, was)
+}
+
+logic fn returned_front(
+    g: Books,
+    i: Nat,
+    b: Books,
+    is: @(b === returned(g, i)),
+    now: Span,
+    was: @(g.page === now),
+) -> @(b.page === now) {
+    rewrite b => returned(g, i) by is;
+    rewrite returned(g, i) => unfold!(returned(g, i));
+    was
 }
 
 logic fn returned_whole<sum: HeapStake>(
@@ -1958,16 +2238,22 @@ logic fn sixteen() -> @(is_pow2(16)) {
 }
 
 // How long the next page is: twice the last one if a `usize` holds that, so
-// that there are few of them, and enough for the loan that asks for it.
+// that there are few of them, at least 1024, and enough for the loan that
+// asks for it.
 fn next_len(end: usize, size: usize) -> (len: usize) gives(@(size <= len)) {
     let twice = match end.checked_mul(2) {
         Some(n) => n,
         None => end,
     };
-    if twice < size {
-        size
+    let len = if twice < 1024 {
+        1024
     } else {
         twice
+    };
+    if len < size {
+        size
+    } else {
+        len
     }
 }
 
@@ -1990,13 +2276,15 @@ logic fn power_of(x: Span, al: Nat, power: @(is_pow2(x.align)), same: @(al === x
     power
 }
 
-// A block from `Global`, as a page and the claim to its bytes, and back.
+// A block from the allocator `from`, as a page and the claim to its bytes,
+// and back.
 fn page_from<a: Loc, n: Nat>(
     raw: Raw<a, n>,
     x: Span,
+    from: Issuer,
     is: @(x === spans(a, n, raw.bytes.block_align())),
     some: @(n > 0),
-    from: @(raw.ticket.issuer() === Global::id()),
+    issued: @(raw.ticket.issuer() === from),
 ) -> (
     start: Ptr<u8>,
     page: Page,
@@ -2011,7 +2299,7 @@ fn page_from<a: Loc, n: Nat>(
     gives(
         @(start.loc() === x.at && x.len === n),
         @(is_pow2(x.align) && first_align(x) === raw.bytes.align()),
-        @(x === place(snap!(page))),
+        @(x === place(snap!(page)) && page.source === from),
     )
 {
     let shape = spans_is(x, a, n, Bytes::block_align(snap!(raw.bytes)), is);
@@ -2021,8 +2309,18 @@ fn page_from<a: Loc, n: Nat>(
     let mine = bytes.into_holding(x);
     let claim = restate(mine, bytes_of(x), _);
     let even = power_of(x, al, _, _);
-    let names: @(ticket.issuer() === Global::id() && ticket.align() === al) = _;
-    let page = Page { at: a, len: n, align: al, ptr, here: at, ticket, names, some: _ };
+    let names: @(ticket.issuer() === from && ticket.align() === al) = _;
+    let page = Page {
+        at: a,
+        len: n,
+        align: al,
+        source: from,
+        ptr,
+        here: at,
+        ticket,
+        names,
+        some: _,
+    };
     let seen = place_is(snap!(page));
     (ptr, page, claim)
 }
@@ -2030,7 +2328,8 @@ fn page_from<a: Loc, n: Nat>(
 fn page_into(
     page: Page,
     x: Span,
-    is: @(x === place(snap!(page))),
+    from: Issuer,
+    is: @(x === place(snap!(page)) && page.source === from),
     claim: Holding<
         HeapStake,
         Heap,
@@ -2038,9 +2337,13 @@ fn page_into(
             bytes_of(x)
         },
     >,
-) -> (a: Loc, n: Nat, raw: Raw<a, n>, h: @(n > 0 && raw.ticket.issuer() === Global::id())) {
+) -> (a: Loc, n: Nat, raw: Raw<a, n>, h: @(n > 0 && raw.ticket.issuer() === from)) {
     let seen = place_is(snap!(page));
-    let Page { at: b, len: m, align: al, ptr, here, ticket, names, some } = page;
+    let own: @(page.source === from) = _;
+    let Page { at: b, len: m, align: al, source, ptr, here, ticket, names, some } = page;
+    let mine: @(source === from) = own;
+    let taker: @(ticket.issuer() === source) = _;
+    let back: @(ticket.issuer() === from) = logical::trans(taker, mine);
     let shape = spans_is(x, b, m, al, _);
     let bytes: Bytes<b, m> = Bytes::from_holding(x, claim);
     let even: @(x.align === al) = _;
@@ -2050,53 +2353,299 @@ fn page_into(
     (b, m, block, _)
 }
 
-logic fn same_pages(l: List<Snap<Page>>, m: List<Snap<Page>>, same: @(m === l)) -> @(
-    later_pages(m) === later_pages(l)
+logic fn issued_by(
+    i: Issuer,
+    from: Issuer,
+    id: Issuer,
+    is: @(i === from),
+    named: @(id === from),
+) -> @(i === id) {
+    rewrite id => from by named;
+    is
+}
+
+// Gives one page back.
+fn free_page<B: ?Discard + Allocator>(
+    page: Page,
+    x: Span,
+    from: Issuer,
+    is: @(x === place(snap!(page)) && page.source === from),
+    claim: Holding<
+        HeapStake,
+        Heap,
+        {
+            bytes_of(x)
+        },
+    >,
+    pages: &mut B,
+    named: @(B::id() === from),
 ) {
-    rewrite m => l by same;
+    let (_at, _size, raw, h) = page_into(page, x, from, is, claim);
+    let own = issued_by(Receipt::issuer(snap!(raw.ticket)), from, B::id(), _, named);
+    pages.free(raw)
+}
+
+// The bytes of the page an arena lends from, if it took that page from its
+// allocator, and of the pages it has left.
+logic fn taken(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> HeapStake {
+    match top {
+        Some(p) => both(bytes_of(place(p)), later_pages(l)),
+        None => later_pages(l),
+    }
+}
+
+// The page an arena lends from: the one it took last, or `root`, the one it
+// was made with.
+logic fn front(root: Span, top: Snap<Option<Page>>) -> Span {
+    match top {
+        Some(p) => place(p),
+        None => root,
+    }
+}
+
+logic fn taken_some(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    x: Span,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+) -> @(taken(top, l) === both(bytes_of(x), later_pages(l))) {
+    rewrite top => Option::Some(p) by is;
+    rewrite x => place(p) by at;
+    prove!(taken(Option::Some(p), l) === unfold!(taken(Option::Some(p), l)))
+}
+
+logic fn taken_none(top: Snap<Option<Page>>, l: List<Snap<Page>>, is: @(top === Option::None)) -> @(
+    taken(top, l) === later_pages(l)
+) {
+    rewrite top => Option::None by is;
+    prove!(taken(Option::None, l) === unfold!(taken(Option::None, l)))
+}
+
+logic fn front_some(
+    root: Span,
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    x: Span,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+) -> @(front(root, top) === x) {
+    rewrite top => Option::Some(p) by is;
+    rewrite x => place(p) by at;
+    prove!(front(root, Option::Some(p)) === unfold!(front(root, Option::Some(p))))
+}
+
+logic fn front_none(root: Span, top: Snap<Option<Page>>, is: @(top === Option::None)) -> @(
+    front(root, top) === root
+) {
+    rewrite top => Option::None by is;
+    prove!(front(root, Option::None) === unfold!(front(root, Option::None)))
+}
+
+// The page `p` was the one lent from, and goes on the list of those left.
+logic fn shelved(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    m: List<Snap<Page>>,
+    is: @(top === Option::Some(p)),
+    more: @(m === append(l, List::Cons(p, List::Nil))),
+) -> @(later_pages(m) === taken(top, l)) {
+    let two = taken_some(top, p, l, place(p), is, _);
+    rewrite taken(top, l) => both(bytes_of(place(p)), later_pages(l)) by two;
+    later_push(l, p, m, place(p), more, _)
+}
+
+logic fn later_same(
+    m: List<Snap<Page>>,
+    now: List<Snap<Page>>,
+    all: HeapStake,
+    is: @(later_pages(m) === all),
+    same: @(now === m),
+) -> @(later_pages(now) === all) {
+    rewrite now => m by same;
+    is
+}
+
+logic fn pushed_same(
+    before: List<Snap<Page>>,
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    m: List<Snap<Page>>,
+    alike: @(before === l),
+    pushed: @(m === append(before, List::Cons(p, List::Nil))),
+) -> @(m === append(l, List::Cons(p, List::Nil))) {
+    rewrite l => before by logical::sym(alike);
+    pushed
+}
+
+// The page lent from is `p` again.
+logic fn some_again(
+    was: Snap<Option<Page>>,
+    p: Snap<Page>,
+    now: Snap<Option<Page>>,
+    q: Snap<Page>,
+    had: @(was === Option::Some(p)),
+    has: @(now === Option::Some(q)),
+    same: @(q === p),
+) -> @(now === was) {
+    rewrite was => Option::Some(p) by had;
+    rewrite now => Option::Some(q) by has;
+    rewrite q => p by same;
     _
 }
 
-// Puts a new page on the list, and hands back the claim to its bytes. If
-// the list can't grow, the page goes back to `Global`.
-fn keep_page<c: HeapStake>(
-    later: &mut Vec<Page, Global>,
-    page: Page,
-    x: Span,
-    is: @(x === place(snap!(page))),
-    made: @(c === bytes_of(x)),
-    claim: Holding<HeapStake, Heap, c>,
-) -> (r: Option<Holding<HeapStake, Heap, c>>)
+// What `shelve` says when the list has grown, and when it could not.
+logic fn shelf_grown(
+    ok: bool,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    was: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    is: @(ok === true),
+    gone: @(now === Option::None),
+    more: @(later_pages(m) === taken(was, l)),
+) -> @(
+    (ok ==> now === Option::None && later_pages(m) === taken(was, l))
+        && (ok === false ==> now === was && m === l)
+) {
+    rewrite ok => true by is;
+    _
+}
+
+logic fn shelf_kept(
+    ok: bool,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    was: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    is: @(ok === false),
+    again: @(now === was),
+    same: @(m === l),
+) -> @(
+    (ok ==> now === Option::None && later_pages(m) === taken(was, l))
+        && (ok === false ==> now === was && m === l)
+) {
+    rewrite ok => false by is;
+    _
+}
+
+// Puts the page lent from on the list of those left. If the list can't
+// grow, everything stays as it was.
+fn shelve<B: ?Discard + Allocator>(
+    top: Option<Page>,
+    left: Parts<Page>,
+    from: Issuer,
+    one: @(top_by(snap!(top), from)),
+    all: @(sourced(Parts::elems(snap!(left)), from)),
+    kept: @(Parts::is_from(snap!(left), from)),
+    pages: &mut B,
+    named: @(B::id() === from),
+) -> (ok: bool, now: Option<Page>, more: Parts<Page>)
     needs(&Heap)
     gives(
         @(
-            match snap!(r) {
-                Some(_) => later_pages(Vec::elems(snap!(final!(later))))
-                    === both(bytes_of(x), later_pages(Vec::elems(snap!(later)))),
-                None => later_pages(Vec::elems(snap!(final!(later))))
-                    === later_pages(Vec::elems(snap!(later))),
-            }
+            ok
+                ==> snap!(now) === Option::None
+                    && later_pages(Parts::elems(snap!(more)))
+                        === taken(snap!(top), Parts::elems(snap!(left)))
         ),
+        @(
+            ok === false
+                ==> snap!(now) === snap!(top)
+                    && Parts::elems(snap!(more)) === Parts::elems(snap!(left))
+        ),
+        @(sourced(Parts::elems(snap!(more)), from) && Parts::is_from(snap!(more), from)),
     )
 {
-    let kept: Snap<Page> = snap!(page);
-    let before: List<Snap<Page>> = Vec::elems(snap!(later));
-    match later.try_push(page) {
-        Ok(_) => {
-            let more = later_push(before, kept, Vec::elems(snap!(later)), x, _, is);
-            Some(claim)
+    let was: Snap<Option<Page>> = snap!(top);
+    let l: List<Snap<Page>> = Parts::elems(snap!(left));
+    match top {
+        None => {
+            let same = taken_none(was, l, _);
+            (true, None, left)
         },
-        Err(page) => {
-            let same: @(Vec::elems(snap!(later)) === before) = _;
-            let sum = same_pages(before, Vec::elems(snap!(later)), same);
-            let back: @(snap!(page) === kept) = _;
-            let placed = same_place(x, kept, snap!(page), is, back);
-            let (_at, _size, raw, h) =
-                page_into(page, x, placed, restate(claim, bytes_of(x), made));
-            let mut global = Global {};
-            global.free(raw);
-            None
+        Some(page) => {
+            let p: Snap<Page> = snap!(page);
+            let own = top_by_is(was, p, from, _, one);
+            let mut list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+            let before: List<Snap<Page>> = Vec::elems(snap!(list));
+            let alike: @(before === l) = _;
+            match list.try_push(page) {
+                Ok(_) => {
+                    let m: List<Snap<Page>> = Vec::elems(snap!(list));
+                    let pushed = pushed_same(before, l, p, m, alike, _);
+                    let more = shelved(was, p, l, m, _, pushed);
+                    let listed = sourced_push(l, p, m, from, all, pushed, own);
+                    let list = list.into_parts(from, named);
+                    let same: @(Parts::elems(snap!(list)) === m) = _;
+                    let listed = sourced_same(m, Parts::elems(snap!(list)), from, listed, same);
+                    let more = later_same(m, Parts::elems(snap!(list)), taken(was, l), more, same);
+                    let now: Option<Page> = None;
+                    let gone: @(snap!(now) === Option::None) = _;
+                    let ok = true;
+                    let says =
+                        shelf_grown(
+                            ok,
+                            snap!(now),
+                            Parts::elems(snap!(list)),
+                            was,
+                            l,
+                            _,
+                            gone,
+                            more,
+                        );
+                    (ok, now, list)
+                },
+                Err(page) => {
+                    let m: List<Snap<Page>> = Vec::elems(snap!(list));
+                    let kept_all: @(m === before) = _;
+                    let list = list.into_parts(from, named);
+                    let moved: @(Parts::elems(snap!(list)) === m) = _;
+                    let whole: @(m === l) = logical::trans(kept_all, alike);
+                    let same: @(Parts::elems(snap!(list)) === l) = logical::trans(moved, whole);
+                    let listed = sourced_same(l, Parts::elems(snap!(list)), from, all, same);
+                    let q: Snap<Page> = snap!(page);
+                    let back: @(q === p) = _;
+                    let now: Option<Page> = Some(page);
+                    let again: @(snap!(now) === was) =
+                        some_again(was, p, snap!(now), q, _, _, back);
+                    let ok = false;
+                    let says =
+                        shelf_kept(
+                            ok,
+                            snap!(now),
+                            Parts::elems(snap!(list)),
+                            was,
+                            l,
+                            _,
+                            again,
+                            same,
+                        );
+                    (ok, now, list)
+                },
+            }
         },
+    }
+}
+
+// A proof under an equation of its proposition, both ways.
+logic fn folded<p: Prop, q: Prop>(same: @(p === q), h: @(q)) -> @(p) {
+    rewrite p => q by same;
+    h
+}
+
+logic fn opened_by<p: Prop, q: Prop>(same: @(p === q), h: @(p)) -> @(q) {
+    rewrite q => p by logical::sym(same);
+    h
+}
+
+// No page is left where there was none.
+fn no_page(top: Option<Page>, none: @(snap!(top) === Option::None)) {
+    match top {
+        None => (),
+        Some(_page) => unreachable(_),
     }
 }
 
@@ -2113,6 +2662,18 @@ logic fn turned_unused(
     rewrite b => turned(g, x) by is;
     rewrite turned(g, x) => unfold!(turned(g, x));
     back(turn_unused(x, g.rest, g.l))
+}
+
+// The same books, over the same pages in other words.
+logic fn kept_whole<root: HeapStake>(
+    g: Books,
+    old: HeapStake,
+    new: HeapStake,
+    was: @(whole(g.rest, g.l) === both(root, old)),
+    same: @(new === old),
+) -> @(whole(g.rest, g.l) === both(root, new)) {
+    rewrite new => old by same;
+    was
 }
 
 logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
@@ -2134,29 +2695,6 @@ logic fn turned_whole<root: HeapStake, old: HeapStake, new: HeapStake>(
     };
     rewrite new => both(bytes_of(x), old) by more;
     follow(one, two)
-}
-
-logic fn same_place(
-    x: Span,
-    p: Snap<Page>,
-    q: Snap<Page>,
-    was: @(x === place(p)),
-    same: @(q === p),
-) -> @(x === place(q)) {
-    rewrite q => p by same;
-    was
-}
-
-// The books are as they were if the list of later pages is.
-logic fn kept_whole<root: HeapStake>(
-    g: Books,
-    old: HeapStake,
-    new: HeapStake,
-    was: @(whole(g.rest, g.l) === both(root, old)),
-    same: @(new === old),
-) -> @(whole(g.rest, g.l) === both(root, new)) {
-    rewrite new => old by same;
-    was
 }
 
 logic fn turned_agree(
@@ -2199,18 +2737,15 @@ logic fn popped(
     both_swap(root, bytes_of(x), later_pages(m))
 }
 
-logic fn ended_whole(
+logic fn same_pages(
     c: HeapStake,
     root: HeapStake,
-    x: Span,
-    is: @(root === bytes_of(x)),
-    first: Span,
-    kept: @(first === x),
     l: List<Snap<Page>>,
-    was: @(c === both(bytes_of(first), later_pages(l))),
-) -> @(c === both(root, later_pages(l))) {
-    rewrite root => bytes_of(x) by is;
-    rewrite x => first by logical::sym(kept);
+    m: List<Snap<Page>>,
+    was: @(c === both(root, later_pages(l))),
+    same: @(m === l),
+) -> @(c === both(root, later_pages(m))) {
+    rewrite m => l by same;
     was
 }
 
@@ -2226,38 +2761,45 @@ logic fn no_later(
     none_right(root)
 }
 
-// Gives the later pages back to `Global`, and leaves the claim to `root`.
-fn free_pages<c: HeapStake>(
-    later: Vec<Page, Global>,
+// Gives the pages on the list back to their allocator, and leaves the claim
+// to `root`.
+fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
+    left: Vec<Page, B>,
     root: HeapStake,
-    is: @(c === both(root, later_pages(Vec::elems(snap!(later))))),
+    from: Issuer,
+    is: @(c === both(root, later_pages(Vec::elems(snap!(left))))),
+    all: @(sourced(Vec::elems(snap!(left)), from)),
     claim: Holding<HeapStake, Heap, c>,
-) -> Holding<HeapStake, Heap, root> {
-    let mut later = later;
-    let all: List<Snap<Page>> = Vec::elems(snap!(later));
-    match later.pop() {
+    pages: &mut B,
+    named: @(B::id() === from),
+) -> (none: Vec<Page, B>, claim: Holding<HeapStake, Heap, root>)
+    gives(@(Vec::elems(snap!(none)) === List::Nil))
+{
+    let mut left = left;
+    let l: List<Snap<Page>> = Vec::elems(snap!(left));
+    match left.pop() {
         Some(page) => {
             let last: Snap<Page> = snap!(page);
-            let left: List<Snap<Page>> = Vec::elems(snap!(later));
+            let fewer: List<Snap<Page>> = Vec::elems(snap!(left));
+            let popped_is: @(l === append(fewer, List::Cons(last, List::Nil))) = _;
             let x: Span = place(last);
             let mine: @(x === place(last)) = _;
-            let rest: HeapStake = both(root, later_pages(left));
+            let parts: @(sourced(fewer, from) && last.source === from) =
+                sourced_pop(l, last, fewer, from, all, popped_is);
+            let rest: HeapStake = both(root, later_pages(fewer));
             let (one, others) =
                 part_with(
                     claim,
                     bytes_of(x),
                     rest,
-                    popped(root, c, all, last, left, x, is, _, mine),
+                    popped(root, c, l, last, fewer, x, is, popped_is, mine),
                 );
-            let (_at, _size, raw, h) = page_into(page, x, mine, one);
-            let mut global = Global {};
-            global.free(raw);
-            free_pages(later, root, _, others)
+            free_page(page, x, from, _, one, &mut pages, named);
+            free_pages(left, root, from, _, _, others, &mut pages, named)
         },
         None => {
-            let same = no_later(root, c, all, is, _);
-            later.deinit();
-            restate(claim, root, same)
+            let same = no_later(root, c, l, is, _);
+            (left, restate(claim, root, same))
         },
     }
 }
@@ -2297,15 +2839,399 @@ logic fn opened_whole(
     x: Span,
     b: Books,
     is: @(b === opened(x)),
+    top: Snap<Option<Page>>,
     l: List<Snap<Page>>,
+    bare: @(top === Option::None),
     none: @(l === List::Nil),
-) -> @(whole(b.rest, b.l) === both(bytes_of(x), later_pages(l))) {
+) -> @(whole(b.rest, b.l) === both(bytes_of(x), taken(top, l))) {
     rewrite b => opened(x) by is;
     rewrite opened(x) => unfold!(opened(x));
     rewrite whole(x, List::Nil) => unfold!(whole(x, List::Nil));
     rewrite all(List::Nil) => unfold!(all(List::Nil));
+    rewrite taken(top, l) => later_pages(l) by taken_none(top, l, bare);
     rewrite later_pages(l) => no_bytes() by later_none(l, none);
     _
+}
+
+// The new arena lends from the page it was made with.
+logic fn opened_front(x: Span, b: Books, is: @(b === opened(x)), now: Span, at: @(now === x)) -> @(
+    b.page === now
+) {
+    rewrite b => opened(x) by is;
+    rewrite opened(x) => unfold!(opened(x));
+    logical::sym(at)
+}
+
+// The same page and the same list, for a snapshot written another way.
+logic fn taken_same(
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    now: Snap<Option<Page>>,
+    m: List<Snap<Page>>,
+    one: @(now === top),
+    two: @(m === l),
+) -> @(taken(now, m) === taken(top, l)) {
+    rewrite now => top by one;
+    rewrite m => l by two;
+    _
+}
+
+logic fn front_same(
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: Snap<Option<Page>>,
+    page: Span,
+    was: @(page === front(root, top)),
+    same: @(now === top),
+) -> @(page === front(root, now)) {
+    rewrite now => top by same;
+    was
+}
+
+// The arena goes on to the page `x`, with the last one on the list.
+logic fn taken_more(
+    top: Snap<Option<Page>>,
+    p: Snap<Page>,
+    l: List<Snap<Page>>,
+    x: Span,
+    old: HeapStake,
+    is: @(top === Option::Some(p)),
+    at: @(x === place(p)),
+    listed: @(later_pages(l) === old),
+) -> @(taken(top, l) === both(bytes_of(x), old)) {
+    rewrite old => later_pages(l) by logical::sym(listed);
+    taken_some(top, p, l, x, is, at)
+}
+
+logic fn turned_front(
+    g: Books,
+    x: Span,
+    b: Books,
+    is: @(b === turned(g, x)),
+    now: Span,
+    at: @(now === x),
+) -> @(b.page === now) {
+    rewrite b => turned(g, x) by is;
+    rewrite turned(g, x) => unfold!(turned(g, x));
+    logical::sym(at)
+}
+
+// The page it lends from, set apart from the others.
+logic fn taken_split(top: Snap<Option<Page>>, l: List<Snap<Page>>) -> @(
+    taken(top, l) === both(taken(top, List::Nil), later_pages(l))
+) {
+    match top {
+        Some(p) => {
+            let is: @(top === Option::Some(p)) = _;
+            rewrite top => Option::Some(p) by is;
+            rewrite taken(Option::Some(p), l)
+                => both(bytes_of(place(p)), later_pages(l))
+                by taken_some(Option::Some(p), p, l, place(p), _, _);
+            rewrite taken(Option::Some(p), List::Nil) => bytes_of(place(p)) by taken_one(p);
+            _
+        },
+        None => {
+            let is: @(top === Option::None) = _;
+            rewrite top => Option::None by is;
+            rewrite taken(Option::None, l) => later_pages(l) by taken_none(Option::None, l, _);
+            rewrite taken(Option::None, List::Nil) => no_bytes() by taken_nothing();
+            back(none_left(later_pages(l)))
+        },
+    }
+}
+
+logic fn taken_one(p: Snap<Page>) -> @(taken(Option::Some(p), List::Nil) === bytes_of(place(p))) {
+    let empty: @(later_pages(List::Nil) === no_bytes()) = later_none(List::Nil, _);
+    rewrite taken(Option::Some(p), List::Nil)
+        => both(bytes_of(place(p)), later_pages(List::Nil))
+        by taken_some(Option::Some(p), p, List::Nil, place(p), _, _);
+    rewrite later_pages(List::Nil) => no_bytes() by empty;
+    none_right(bytes_of(place(p)))
+}
+
+logic fn taken_nothing() -> @(taken(Option::None, List::Nil) === no_bytes()) {
+    rewrite taken(Option::None, List::Nil)
+        => later_pages(List::Nil)
+        by taken_none(Option::None, List::Nil, _);
+    later_none(List::Nil, _)
+}
+
+// The pages on the list, set apart from those the arena keeps when it is
+// emptied.
+logic fn taken_apart(
+    c: HeapStake,
+    root: Span,
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    was: @(c === both(bytes_of(root), taken(top, l))),
+) -> @(c === both(both(bytes_of(root), taken(top, List::Nil)), later_pages(l))) {
+    let split: @(taken(top, l) === both(taken(top, List::Nil), later_pages(l))) =
+        taken_split(top, l);
+    rewrite c => both(bytes_of(root), taken(top, l)) by was;
+    rewrite taken(top, l) => both(taken(top, List::Nil), later_pages(l)) by split;
+    back(both_assoc(bytes_of(root), taken(top, List::Nil), later_pages(l)))
+}
+
+// The pieces of an arena that was emptied: the page it was made with, if it
+// lends from another.
+logic fn spare(root: Span, top: Snap<Option<Page>>) -> List<Slot> {
+    match top {
+        Some(_p) => List::Cons(Slot::Kept(root), List::Nil),
+        None => List::Nil,
+    }
+}
+
+logic fn spare_some(root: Span, p: Snap<Page>) -> @(
+    spare(root, Option::Some(p)) === List::Cons(Slot::Kept(root), List::Nil)
+) {
+    prove!(spare(root, Option::Some(p)) === unfold!(spare(root, Option::Some(p))))
+}
+
+logic fn spare_none(root: Span) -> @(spare(root, Option::None) === List::Nil) {
+    prove!(spare(root, Option::None) === unfold!(spare(root, Option::None)))
+}
+
+// Its books. All of the page it lends from is free again.
+logic fn cleared(g: Books, root: Span, top: Snap<Option<Page>>) -> Books {
+    Books { page: g.page, rest: g.page, l: spare(root, top) }
+}
+
+logic fn cleared_front(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+    was: @(g.page === front(root, top)),
+) -> @(b.page === front(root, top)) {
+    rewrite b => cleared(g, root, top) by is;
+    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
+    was
+}
+
+logic fn spare_all(
+    page: Span,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(page === front(root, top)),
+) -> @(whole(page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) {
+    rewrite page => front(root, top) by now;
+    match top {
+        Some(p) => {
+            let is: @(top === Option::Some(p)) = _;
+            rewrite top => Option::Some(p) by is;
+            rewrite front(root, Option::Some(p))
+                => place(p)
+                by front_some(root, Option::Some(p), p, place(p), _, _);
+            rewrite spare(root, Option::Some(p))
+                => List::Cons(Slot::Kept(root), List::Nil)
+                by spare_some(root, p);
+            rewrite taken(Option::Some(p), List::Nil) => bytes_of(place(p)) by taken_one(p);
+            rewrite whole(place(p), List::Cons(Slot::Kept(root), List::Nil))
+                => both(bytes_of(place(p)), whole(root, List::Nil))
+                by turn_whole(place(p), root, List::Nil);
+            rewrite whole(root, List::Nil) => bytes_of(root) by start_whole(root);
+            both_sym(bytes_of(place(p)), bytes_of(root))
+        },
+        None => {
+            let is: @(top === Option::None) = _;
+            rewrite top => Option::None by is;
+            rewrite front(root, Option::None) => root by front_none(root, Option::None, _);
+            rewrite spare(root, Option::None) => List::Nil by spare_none(root);
+            rewrite taken(Option::None, List::Nil) => no_bytes() by taken_nothing();
+            rewrite whole(root, List::Nil) => bytes_of(root) by start_whole(root);
+            back(none_right(bytes_of(root)))
+        },
+    }
+}
+
+logic fn start_whole(page: Span) -> @(whole(page, List::Nil) === bytes_of(page)) {
+    rewrite whole(page, List::Nil)
+        => unused(page, List::Nil)
+        by back(end_unused(page, List::Nil, count_nil()));
+    start_unused(page)
+}
+
+// Nothing is lent of it.
+logic fn spare_count(root: Span, top: Snap<Option<Page>>) -> @(count(spare(root, top)) === 0) {
+    let none = count_nil();
+    match top {
+        Some(p) => {
+            let is: @(top === Option::Some(p)) = _;
+            rewrite top => Option::Some(p) by is;
+            rewrite spare(root, Option::Some(p))
+                => List::Cons(Slot::Kept(root), List::Nil)
+                by spare_some(root, p);
+            rewrite count(List::Cons(Slot::Kept(root), List::Nil))
+                => count(List::Nil)
+                by count_kept(root, List::Nil);
+            none
+        },
+        None => {
+            let is: @(top === Option::None) = _;
+            rewrite top => Option::None by is;
+            rewrite spare(root, Option::None) => List::Nil by spare_none(root);
+            none
+        },
+    }
+}
+
+// A list with nothing out has no loan under any number.
+logic fn none_lent(l: List<Slot>, i: Nat) -> @(count(l) === 0 ==> loan(l, i) === Option::None) {
+    match l {
+        List::Nil => |_none: @(count(List::Nil) === 0)| {
+            prove!(loan(List::Nil, i) === unfold!(loan(List::Nil, i)))
+        },
+        List::Cons(s, rest) => none_lent_of(s, rest, i, none_lent(rest, i)),
+    }
+}
+
+logic fn none_lent_of(
+    s: Slot,
+    rest: List<Slot>,
+    i: Nat,
+    more: @(count(rest) === 0 ==> loan(rest, i) === Option::None),
+) -> @(count(List::Cons(s, rest)) === 0 ==> loan(List::Cons(s, rest), i) === Option::None) {
+    match s {
+        Slot::Kept(x) => |none: @(count(List::Cons(Slot::Kept(x), rest)) === 0)| {
+            let same: @(count(List::Cons(Slot::Kept(x), rest)) === count(rest)) =
+                count_kept(x, rest);
+            let fewer: @(count(rest) === 0) = {
+                rewrite count(rest) => count(List::Cons(Slot::Kept(x), rest)) by logical::sym(same);
+                none
+            };
+            rewrite loan(List::Cons(Slot::Kept(x), rest), i)
+                => loan(rest, i)
+                by kept_silent(x, rest, i);
+            more(fewer)
+        },
+        Slot::Out(x) => |none: @(count(List::Cons(Slot::Out(x), rest)) === 0)| {
+            let one: @(count(List::Cons(Slot::Out(x), rest)) === count(rest) + 1) =
+                count_out(x, rest);
+            unreachable(_)
+        },
+    }
+}
+
+logic fn cleared_unused(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(g.page === front(root, top)),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+) -> @(both(bytes_of(root), taken(top, List::Nil)) === unused(b.rest, b.l)) {
+    rewrite b => cleared(g, root, top) by is;
+    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
+    let every: @(whole(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
+        spare_all(g.page, root, top, now);
+    let free: @(unused(g.page, spare(root, top)) === whole(g.page, spare(root, top))) =
+        end_unused(g.page, spare(root, top), spare_count(root, top));
+    let same: @(unused(g.page, spare(root, top)) === both(bytes_of(root), taken(top, List::Nil))) =
+        follow(free, every);
+    back(same)
+}
+
+logic fn cleared_whole(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    now: @(g.page === front(root, top)),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+    l: List<Snap<Page>>,
+    bare: @(l === List::Nil),
+) -> @(whole(b.rest, b.l) === both(bytes_of(root), taken(top, l))) {
+    rewrite b => cleared(g, root, top) by is;
+    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
+    rewrite l => List::Nil by bare;
+    spare_all(g.page, root, top, now)
+}
+
+logic fn cleared_agree(
+    g: Books,
+    root: Span,
+    top: Snap<Option<Page>>,
+    out: Out,
+    base: Loc,
+    end: Nat,
+    align: Nat,
+    used: Nat,
+    live: Nat,
+    ok: @(agree(g, out, base, end, align, used, live)),
+    none: @(live === 0),
+    b: Books,
+    is: @(b === cleared(g, root, top)),
+) -> @(agree(b, out, base, end, align, 0, live)) {
+    let was = agree_parts(g, out, base, end, align, used, live, ok);
+    let idle: @(count(g.l) === 0) = _;
+    let read: @(forall |j: Nat| (out.at)(j) === loan(g.l, j)) = _;
+    let quiet: @(count(spare(root, top)) === 0) = spare_count(root, top);
+    let says: @(forall |j: Nat| (out.at)(j) === loan(spare(root, top), j)) =
+        |j: Nat| {
+            let one: @(loan(g.l, j) === Option::None) = none_lent(g.l, j)(idle);
+            let two: @(loan(spare(root, top), j) === Option::None) =
+                none_lent(spare(root, top), j)(quiet);
+            rewrite loan(spare(root, top), j) => Option::None by two;
+            rewrite (out.at)(j) => loan(g.l, j) by read(j);
+            one
+        };
+    let first: @(g.page.at === g.page.at.byte(0)) = logical::sym(Loc::byte_zero(g.page.at));
+    rewrite b => cleared(g, root, top) by is;
+    rewrite agree(cleared(g, root, top), out, base, end, align, 0, live)
+        => unfold!(agree(cleared(g, root, top), out, base, end, align, 0, live));
+    rewrite cleared(g, root, top) => unfold!(cleared(g, root, top));
+    _
+}
+
+// What an arena with no pages on its list holds at the end: the page `x` it
+// was made with, and the one it took last.
+logic fn bare_root(
+    all: HeapStake,
+    c: HeapStake,
+    root: Span,
+    x: Span,
+    first: @(root === x),
+    is: @(c === bytes_of(x)),
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    was: @(all === both(bytes_of(root), taken(top, l))),
+    bare: @(top === Option::None),
+    gone: @(l === List::Nil),
+) -> @(all === c) {
+    rewrite all => both(bytes_of(root), taken(top, l)) by was;
+    rewrite taken(top, l) => later_pages(l) by taken_none(top, l, bare);
+    rewrite later_pages(l) => no_bytes() by later_none(l, gone);
+    rewrite root => x by first;
+    rewrite c => bytes_of(x) by is;
+    none_right(bytes_of(x))
+}
+
+logic fn bare_top(
+    all: HeapStake,
+    c: HeapStake,
+    root: Span,
+    x: Span,
+    first: @(root === x),
+    is: @(c === bytes_of(x)),
+    top: Snap<Option<Page>>,
+    l: List<Snap<Page>>,
+    p: Snap<Page>,
+    y: Span,
+    was: @(all === both(bytes_of(root), taken(top, l))),
+    last: @(top === Option::Some(p)),
+    at: @(y === place(p)),
+    gone: @(l === List::Nil),
+) -> @(all === both(bytes_of(y), c)) {
+    rewrite all => both(bytes_of(root), taken(top, l)) by was;
+    rewrite taken(top, l)
+        => both(bytes_of(y), later_pages(l))
+        by taken_some(top, p, l, y, last, at);
+    rewrite later_pages(l) => no_bytes() by later_none(l, gone);
+    rewrite both(bytes_of(y), no_bytes()) => bytes_of(y) by none_right(bytes_of(y));
+    rewrite root => x by first;
+    rewrite c => bytes_of(x) by is;
+    both_sym(bytes_of(x), bytes_of(y))
 }
 
 // All that the books held is back, once nothing is lent.
@@ -2385,7 +3311,7 @@ fn first_raw<a: Loc, n: Nat>(
     let ticket = old.renamed(here, size);
     let same: @(ticket.issuer() === Receipt::issuer(was)) = _;
     let from: @(ticket.issuer() === source) = logical::trans(same, lent);
-    let even: @(ticket.align() === al) = _;
+    let level: @(ticket.align() === al) = _;
     let whole: @(bytes.block_align() === al) = _;
     let raw: Raw<a, n> = Raw { ptr, at: logical::trans(at, here), bytes, ticket, paired: _ };
     raw
@@ -2404,9 +3330,37 @@ logic fn says_next_is(s: Says, busy: Nat) -> @(
     _
 }
 
+logic fn page_same(now: Home, was: Home, x: Span, same: @(now === was), is: @(was.page === x)) -> @(
+    now.page === x
+) {
+    rewrite now => was by same;
+    is
+}
+
+// The page `x` is the one that was given.
+logic fn root_is(
+    g: Snap<Given>,
+    x: Span,
+    at: @(g.at === x.at),
+    len: @(g.len === x.len),
+    align: @(g.align === x.align),
+) -> @(x === g.root()) {
+    rewrite g.root() => spans(g.at, g.len, g.align);
+    rewrite spans(g.at, g.len, g.align) => unfold!(spans(g.at, g.len, g.align));
+    rewrite g.at => x.at by at;
+    rewrite g.len => x.len by len;
+    rewrite g.align => x.align by align;
+    match x {
+        Span { at: _a, len: _n, align: _l } => _,
+    }
+}
+
 impl Body {
     // What it says of its ledger and its loans is so.
-    fn says_is(&self) -> @(self.says.loans === self.loans && self.says.busy === self.live) {
+    fn says_is(&self) -> @(
+        self.says.loans === self.loans && self.says.busy === self.live
+            && self.says.root.from === self.from
+    ) {
         self.said
     }
 
@@ -2434,6 +3388,7 @@ impl Body {
     {
         let Body {
             says,
+            from,
             loans,
             g,
             out,
@@ -2443,7 +3398,12 @@ impl Body {
             used,
             live,
             said,
-            later,
+            top,
+            left: old,
+            first_by,
+            rest_by,
+            kept,
+            now,
             agree: ok,
             backed,
             free,
@@ -2471,8 +3431,11 @@ impl Body {
         let raw: Raw<a, n> = Raw { ptr, at: _, bytes, ticket, paired: _ };
         let next_says: Says = says_next(says, more);
         let says_is = says_next_is(says, more);
+        let lends: @(b.page === front(says.root.page, snap!(top))) =
+            lent_front(g, pad, size, left, b, is, front(says.root.page, snap!(top)), now);
         let next = Body {
             says: next_says,
+            from,
             loans,
             g: b,
             out: after,
@@ -2482,7 +3445,12 @@ impl Body {
             used: to,
             live: more,
             said: _,
-            later,
+            top,
+            left: old,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
             agree: lent_agree(
                 g,
                 out,
@@ -2519,6 +3487,7 @@ impl Body {
     {
         let Body {
             says,
+            from,
             loans,
             g,
             out,
@@ -2528,7 +3497,12 @@ impl Body {
             used,
             live,
             said,
-            later,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
             agree: ok,
             backed,
             free,
@@ -2550,8 +3524,11 @@ impl Body {
         let fewer = one_less(live, count(mark(g.l, i)), _);
         let next_says: Says = says_next(says, fewer);
         let says_is = says_next_is(says, fewer);
+        let lends: @(b.page === front(says.root.page, snap!(top))) =
+            returned_front(g, i, b, is, front(says.root.page, snap!(top)), now);
         Body {
             says: next_says,
+            from,
             loans,
             g: b,
             out: after,
@@ -2561,7 +3538,12 @@ impl Body {
             used,
             live: fewer,
             said: _,
-            later,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
             agree: returned_agree(
                 g,
                 out,
@@ -2587,10 +3569,16 @@ impl Body {
         }
     }
 
-    // Goes on to a new page from `Global`, with room for `size` bytes
-    // aligned to `align`. What is left of the old one waits for the end.
-    // Nothing changes if `Global` has no room.
-    fn turn(self, size: usize, align: usize) -> (ok: bool, next: Body)
+    // Goes on to a new page from `pages`, with room for `size` bytes aligned
+    // to `align`. What is left of the old one waits for the end. Nothing
+    // changes if there is no such page.
+    fn turn<B: ?Discard + Allocator>(
+        self,
+        size: usize,
+        align: usize,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (ok: bool, next: Body)
         needs(&Heap, some: @(size > 0), power: @(is_pow2(align)))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
@@ -2600,19 +3588,30 @@ impl Body {
     {
         let len = next_len(self.end, size);
         let al = next_align(align, power);
-        let mut global = Global {};
-        if let Some((_a, _n, raw, h)) = global.alloc(len, al) {
-            self.onto(raw, len, al)
-        } else {
-            (false, self)
+        if let Some((_a, _n, raw, h)) = pages.alloc(len, al) {
+            return self.onto(raw, len, al, &mut pages, named);
         }
+        // There may still be room for this one loan.
+        if size < len {
+            if let Some((_a, _n, raw, h)) = pages.alloc(size, al) {
+                return self.onto(raw, size, al, &mut pages, named);
+            }
+        }
+        (false, self)
     }
 
-    fn onto<a: Loc, n: Nat>(self, raw: Raw<a, n>, len: usize, al: usize) -> (ok: bool, next: Body)
+    fn onto<B: ?Discard + Allocator, a: Loc, n: Nat>(
+        self,
+        raw: Raw<a, n>,
+        len: usize,
+        al: usize,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (ok: bool, next: Body)
         needs(
             &Heap,
             some: @(len > 0 && n === len),
-            from: @(raw.ticket.issuer() === Global::id()),
+            mine: @(raw.ticket.issuer() === B::id()),
             least: @(al <= raw.bytes.align()),
         )
         gives(
@@ -2623,6 +3622,7 @@ impl Body {
     {
         let Body {
             says,
+            from,
             loans,
             g,
             out,
@@ -2632,112 +3632,148 @@ impl Body {
             used,
             live,
             said,
-            later,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
             agree: ok,
             backed,
             free,
             book,
         } = self;
+        let before: HeapStake = taken(snap!(top), Parts::elems(snap!(left)));
+        let root: Span = says.root.page;
+        let was: @(whole(g.rest, g.l) === both(bytes_of(root), before)) = _;
+        let old_top: Snap<Option<Page>> = snap!(top);
+        let old_left: List<Snap<Page>> = Parts::elems(snap!(left));
+        let (ok_list, gone, left) =
+            shelve(top, left, from, first_by, rest_by, kept, &mut pages, named);
+        let rest_by: @(sourced(Parts::elems(snap!(left)), from)) = _;
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        if !ok_list {
+            pages.free(raw);
+            let same: @(taken(snap!(gone), Parts::elems(snap!(left))) === before) =
+                taken_same(old_top, old_left, snap!(gone), Parts::elems(snap!(left)), _, _);
+            let first_by: @(top_by(snap!(gone), from)) =
+                top_by_same(old_top, snap!(gone), from, first_by, _);
+            let lends: @(g.page === front(root, snap!(gone))) =
+                front_same(root, old_top, snap!(gone), g.page, now, _);
+            let backed =
+                kept_whole(g, before, taken(snap!(gone), Parts::elems(snap!(left))), was, same);
+            let next = Body {
+                says,
+                from,
+                loans,
+                g,
+                out,
+                base,
+                end,
+                align,
+                used,
+                live,
+                said,
+                top: gone,
+                left,
+                first_by,
+                rest_by,
+                kept,
+                now: lends,
+                agree: ok,
+                backed,
+                free,
+                book,
+            };
+            return (false, next);
+        }
+        let listed: @(later_pages(Parts::elems(snap!(left))) === before) = _;
+        no_page(gone, _);
         let x: Span = spans(a, n, Bytes::block_align(snap!(raw.bytes)));
         let first: Nat = as_nat(Bytes::align(snap!(raw.bytes)));
         let first_is = as_nat_is(Bytes::align(snap!(raw.bytes)));
         let low: @(al <= first) = _;
-        let (start, page, claim) = page_from(raw, x, _, _, from);
+        let issued: @(raw.ticket.issuer() === from) = logical::trans(mine, named);
+        let (start, page, claim) = page_from(raw, x, from, _, _, issued);
         let here: @(start.loc() === x.at && len === x.len) = _;
         let even: @(is_pow2(x.align)) = _;
         let lead: @(first_align(x) === first) = _;
         let wide: @(is_pow2(x.align) && al <= first_align(x)) = _;
-        let mine: @(x === place(snap!(page))) = _;
-        let mut later = later;
-        let before: HeapStake = later_pages(Vec::elems(snap!(later)));
-        let was: @(whole(g.rest, g.l) === both(bytes_of(says.root), before)) = _;
+        let seen: Snap<Page> = snap!(page);
+        let mine: @(x === place(seen)) = _;
         let c: HeapStake = bytes_of(x);
         let made: @(c === bytes_of(x)) = _;
         let claim = restate(claim, c, back(made));
-        match keep_page(&mut later, page, x, mine, made, claim) {
-            Some(claim) => {
-                let b: Books = turned(g, x);
-                let is: @(b === turned(g, x)) = _;
-                let free =
-                    put_back(claim, free, unused(b.rest, b.l), turned_unused(g, x, c, made, b, is));
-                let more: @(
-                    later_pages(Vec::elems(snap!(later))) === both(bytes_of(x), before)
-                ) = _;
-                let none: usize = 0;
-                let sound: @(agree(b, out, start.loc(), len, al, none, live)) =
-                    turned_agree(
-                        g,
-                        out,
-                        base.loc(),
-                        end,
-                        align,
-                        used,
-                        live,
-                        ok,
-                        x,
-                        start.loc(),
-                        len,
-                        al,
-                        here,
-                        wide,
-                        b,
-                        is,
-                    );
-                let full: @(
-                    whole(b.rest, b.l) === both(bytes_of(says.root), later_pages(later.elems()))
-                ) =
-                    turned_whole(g, x, b, is, was, more);
-                let next = Body {
-                    says,
-                    loans,
-                    g: b,
-                    out,
-                    base: start,
-                    end: len,
-                    align: al,
-                    used: none,
-                    live,
-                    said,
-                    later,
-                    agree: sound,
-                    backed: full,
-                    free,
-                    book,
-                };
-                (true, next)
-            },
-            None => {
-                let same: @(later_pages(Vec::elems(snap!(later))) === before) = _;
-                let full: @(
-                    whole(g.rest, g.l) === both(bytes_of(says.root), later_pages(later.elems()))
-                ) =
-                    kept_whole(g, before, later_pages(Vec::elems(snap!(later))), was, same);
-                let next = Body {
-                    says,
-                    loans,
-                    g,
-                    out,
-                    base,
-                    end,
-                    align,
-                    used,
-                    live,
-                    said,
-                    later,
-                    agree: ok,
-                    backed: full,
-                    free,
-                    book,
-                };
-                (false, next)
-            },
-        }
+        let b: Books = turned(g, x);
+        let is: @(b === turned(g, x)) = _;
+        let free = put_back(claim, free, unused(b.rest, b.l), turned_unused(g, x, c, made, b, is));
+        let top: Option<Page> = Some(page);
+        let topped: @(snap!(top) === Option::Some(seen)) = _;
+        let own: @(seen.source === from) = _;
+        let first_by: @(top_by(snap!(top), from)) =
+            top_by_some(snap!(top), seen, from, topped, own);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let more = taken_more(snap!(top), seen, l, x, before, topped, mine, listed);
+        let none: usize = 0;
+        let sound: @(agree(b, out, start.loc(), len, al, none, live)) =
+            turned_agree(
+                g,
+                out,
+                base.loc(),
+                end,
+                align,
+                used,
+                live,
+                ok,
+                x,
+                start.loc(),
+                len,
+                al,
+                here,
+                wide,
+                b,
+                is,
+            );
+        let lends: @(b.page === front(root, snap!(top))) =
+            turned_front(
+                g,
+                x,
+                b,
+                is,
+                front(root, snap!(top)),
+                front_some(root, snap!(top), seen, x, topped, mine),
+            );
+        let next = Body {
+            says,
+            from,
+            loans,
+            g: b,
+            out,
+            base: start,
+            end: len,
+            align: al,
+            used: none,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
+            agree: sound,
+            backed: turned_whole(g, x, b, is, was, more),
+            free,
+            book,
+        };
+        (true, next)
     }
 
     // A new arena that lends from the page `x`, which starts at `base` and
-    // is aligned to `align`.
+    // is aligned to `align`, and takes other pages from the allocator `from`.
     fn open<c: HeapStake>(
         x: Span,
+        from: Issuer,
         base: Ptr<u8>,
         size: usize,
         align: usize,
@@ -2746,7 +3782,7 @@ impl Body {
         here: @(base.loc() === x.at && size === x.len),
         wide: @(is_pow2(x.align) && align <= first_align(x)),
     ) -> (body: Body)
-        gives(@(body.says.root === x && body.says.busy === 0))
+        gives(@(body.says.root.page === x && body.says.root.from === from), @(body.says.busy === 0))
     {
         let b: Books = opened(x);
         let is: @(b === opened(x)) = _;
@@ -2755,14 +3791,23 @@ impl Body {
         let same: @(c === all) = logical::trans(of, spanned);
         let free = restate(claim, all, same);
         let (loans, out, book) = loans::open();
-        let later: Vec<Page, Global> = Vec::new();
+        let top: Option<Page> = None;
+        let left: Parts<Page> = Parts::new(from);
         let none: usize = 0;
         let sound: @(agree(b, out, base.loc(), size, align, none, none)) =
             opened_agree(x, b, is, out, base.loc(), size, align, none, none, here, wide, _, _);
-        let full = opened_whole(x, b, is, Vec::elems(snap!(later)), _);
-        let says: Says = Says { loans, root: x, busy: 0 };
+        let bare: @(snap!(top) === Option::None) = _;
+        let first_by = top_by_none(snap!(top), from, bare);
+        let rest_by = sourced_none(Parts::elems(snap!(left)), from, _);
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        let full = opened_whole(x, b, is, snap!(top), Parts::elems(snap!(left)), bare, _);
+        let root: Home = Home { page: x, from: from };
+        let says: Says = Says { loans: loans, root: root, busy: 0 };
+        let lends: @(b.page === front(x, snap!(top))) =
+            opened_front(x, b, is, front(x, snap!(top)), front_none(x, snap!(top), bare));
         Body {
             says,
+            from,
             loans,
             g: b,
             out,
@@ -2772,7 +3817,12 @@ impl Body {
             used: none,
             live: none,
             said: _,
-            later,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: lends,
             agree: sound,
             backed: full,
             free,
@@ -2780,18 +3830,138 @@ impl Body {
         }
     }
 
+    // Empties the arena once nothing is lent. The page it lends from stays,
+    // and the page it was made with. The others go back.
+    fn clear<B: ?Discard + Allocator>(self, pages: &mut B, named: @(B::id() === self.from)) -> (
+        next: Body,
+    )
+        needs(none: @(self.says.busy === 0))
+        gives(
+            @(next.says.root === self.says.root && next.loans === self.loans),
+            @(next.says.busy === 0),
+            @(Parts::elems(snap!(next.left)) === List::Nil),
+            @(next.from === self.from),
+        )
+    {
+        let Body {
+            says,
+            from,
+            loans,
+            g,
+            out,
+            base,
+            end,
+            align,
+            used,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
+            agree: ok,
+            backed,
+            free,
+            book,
+        } = self;
+        let idle: @(live === 0) = _;
+        let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);
+        let every = restate(free, whole(g.rest, g.l), same);
+        let root: Span = says.root.page;
+        let t: Snap<Option<Page>> = snap!(top);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let keep: HeapStake = both(bytes_of(root), taken(t, List::Nil));
+        let apart: @(whole(g.rest, g.l) === both(keep, later_pages(l))) =
+            taken_apart(whole(g.rest, g.l), root, t, l, backed);
+        let list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+        let m: List<Snap<Page>> = Vec::elems(snap!(list));
+        let same: @(m === l) = _;
+        let apart = same_pages(whole(g.rest, g.l), keep, l, m, apart, same);
+        let listed = sourced_same(l, m, from, rest_by, same);
+        let (list, claim) = free_pages(list, keep, from, apart, listed, every, &mut pages, named);
+        let last: List<Snap<Page>> = Vec::elems(snap!(list));
+        let none_left: @(last === List::Nil) = _;
+        let left = list.into_parts(from, named);
+        let moved: @(Parts::elems(snap!(left)) === last) = _;
+        let bare: @(Parts::elems(snap!(left)) === List::Nil) = logical::trans(moved, none_left);
+        let rest_by = sourced_none(Parts::elems(snap!(left)), from, bare);
+        let kept: @(Parts::is_from(snap!(left), from)) = _;
+        let b: Books = cleared(g, root, t);
+        let is: @(b === cleared(g, root, t)) = _;
+        let free = restate(claim, unused(b.rest, b.l), cleared_unused(g, root, t, now, b, is));
+        let none: usize = 0;
+        let backed = cleared_whole(g, root, t, now, b, is, Parts::elems(snap!(left)), bare);
+        Body {
+            says,
+            from,
+            loans,
+            g: b,
+            out,
+            base,
+            end,
+            align,
+            used: none,
+            live,
+            said,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now: cleared_front(g, root, t, b, is, now),
+            agree: cleared_agree(
+                g,
+                root,
+                t,
+                out,
+                base.loc(),
+                end,
+                align,
+                used,
+                live,
+                ok,
+                idle,
+                b,
+                is,
+            ),
+            backed,
+            free,
+            book,
+        }
+    }
+
     // Everything back, once nothing is lent: `c` is the claim to `x`, the
     // page it was made with.
-    fn end(
+    fn end<B: ?Discard + Allocator>(
         self,
         x: Span,
         c: HeapStake,
-        first: @(self.says.root === x),
+        first: @(self.says.root.page === x),
         is: @(c === bytes_of(x)),
-        none: @(self.says.busy === 0),
-    ) -> (claim: Holding<HeapStake, Heap, c>) {
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (claim: Holding<HeapStake, Heap, c>)
+        needs(none: @(self.says.busy === 0))
+    {
+        let same_from: Issuer = self.from;
+        let own = self.says_is();
+        let origin: @(self.says.root.from === same_from) = _;
+        let made_with: Home = self.says.root;
+        let begins: @(made_with.page === x) = _;
+        let bare = self.clear(&mut pages, named);
+        let still = bare.says_is();
+        let onward: @(bare.from === same_from) = _;
+        let same_home: @(bare.says.root === made_with) = _;
+        let now_home: Home = bare.says.root;
+        let same_home: @(now_home === made_with) = same_home;
+        let placed: @(now_home.page === x) = page_same(now_home, made_with, x, same_home, begins);
+        let mine: @(B::id() === bare.from) =
+            issued_by(B::id(), same_from, bare.from, named, onward);
         let Body {
             says,
+            from,
             loans: _loans,
             g,
             out,
@@ -2801,20 +3971,63 @@ impl Body {
             used,
             live,
             said,
-            later,
+            top,
+            left,
+            first_by,
+            rest_by,
+            kept,
+            now,
             agree: ok,
             backed,
             free,
             book: _book,
-        } = self;
-        let same = ended(g, out, base.loc(), end, align, used, live, ok, _);
-        let all: HeapStake = whole(g.rest, g.l);
-        let every = restate(free, all, _);
-        let l: List<Snap<Page>> = Vec::elems(snap!(later));
-        let kept: @(says.root === x) = _;
-        let was: @(all === both(bytes_of(says.root), later_pages(l))) = backed;
-        let parts = ended_whole(all, c, x, is, says.root, kept, l, was);
-        free_pages(later, c, parts, every)
+        } = bare;
+        let named: @(B::id() === from) = mine;
+        let idle: @(live === 0) = _;
+        let same = ended(g, out, base.loc(), end, align, used, live, ok, idle);
+        let every = restate(free, whole(g.rest, g.l), same);
+        let l: List<Snap<Page>> = Parts::elems(snap!(left));
+        let gone: @(l === List::Nil) = _;
+        let list: Vec<Page, B> = Vec::from_parts(left, from, kept, named);
+        let moved: @(Vec::elems(snap!(list)) === l) = _;
+        let empty: @(Vec::elems(snap!(list)) === List::Nil) = logical::trans(moved, gone);
+        list.deinit();
+        let root: Span = says.root.page;
+        let home: @(root === x) = _;
+        let t: Snap<Option<Page>> = snap!(top);
+        match top {
+            None => {
+                let alone =
+                    bare_root(whole(g.rest, g.l), c, root, x, home, is, t, l, backed, _, gone);
+                restate(every, c, alone)
+            },
+            Some(page) => {
+                let p: Snap<Page> = snap!(page);
+                let y: Span = place(p);
+                let mine: @(y === place(p)) = _;
+                let own = top_by_is(t, p, from, _, first_by);
+                let parts =
+                    bare_top(
+                        whole(g.rest, g.l),
+                        c,
+                        root,
+                        x,
+                        home,
+                        is,
+                        t,
+                        l,
+                        p,
+                        y,
+                        backed,
+                        _,
+                        mine,
+                        gone,
+                    );
+                let (one, claim) = part_with(every, bytes_of(y), c, parts);
+                free_page(page, y, from, _, one, &mut pages, named);
+                claim
+            },
+        }
     }
 }
 
@@ -2822,13 +4035,13 @@ impl Body {
 // The arena's state, held whole by the arena
 // ---------------------------------------------------------------------
 
-// The arena as proofs see it: its body, and the page it was given. A type
+// The arena as proofs see it: its body, and the page it was given, if any. A type
 // of its own, so that a proof about it names this type and does not write
 // out theirs.
 #[derive(Logical, Copy)]
 struct Seen {
     body: Snap<Body>,
-    given: Snap<Given>,
+    given: Snap<Option<Given>>,
 }
 
 #[derive(Logical, Copy)]
@@ -3314,10 +4527,16 @@ logic fn lease_is(
 impl Body {
     // Lends `size` bytes aligned to `align`, if this page has room.
     // Otherwise it goes on to a new page. None if there is no such page.
-    fn take(self, size: usize, align: usize, s: Nat, al: Nat, loans: Asset<Loans>) -> (
-        next: Body,
-        r: Option<Lease<loans, s, al>>,
-    )
+    fn take<B: ?Discard + Allocator>(
+        self,
+        size: usize,
+        align: usize,
+        s: Nat,
+        al: Nat,
+        loans: Asset<Loans>,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (next: Body, r: Option<Lease<loans, s, al>>)
         needs(
             &Heap,
             some: @(size > 0),
@@ -3328,7 +4547,7 @@ impl Body {
         gives(@(next.says.root === self.says.root && next.loans === loans))
     {
         let own: Asset<Loans> = self.loans;
-        let root: Span = self.says.root;
+        let root: Home = self.says.root;
         let ledger: @(self.loans === loans) = logical::sym(mine);
         // The pointer into the page moves by bytes. No proof knows the size
         // of `u8` yet (RFC 0112), so this asks for it. The answer is a
@@ -3379,7 +4598,7 @@ impl Body {
                 return (next, Some(Lease { a, n, raw, h }));
             }
         }
-        let (ok, next) = self.turn(size, align);
+        let (ok, next) = self.turn(size, align, &mut pages, named);
         let first: @(next.says.root === root) = _;
         let kept: @(next.loans === own) = _;
         let ledger: @(next.loans === loans) = logical::trans(kept, logical::sym(mine));
@@ -3392,7 +4611,7 @@ impl Body {
         let pad: usize = 0;
         let room = fits_first(next.used, next.end, size, align, empty, ample);
         let now: Asset<Loans> = next.loans;
-        let begun: Span = next.says.root;
+        let begun: Home = next.says.root;
         let begins: @(begun === root) = _;
         let own_now: @(loans === now) = logical::sym(ledger);
         let now_own: @(now === loans) = logical::sym(own_now);
@@ -3424,30 +4643,117 @@ impl Body {
 // The arena
 // ---------------------------------------------------------------------
 
-// The arena `k` was made with the page `page`: what it says of its body, and
-// where the page it was given is and what takes it back.
-logic fn belongs(
-    k: ArenaKey,
-    page: Loc,
-    room: Nat,
-    says: Says,
-    at: Loc,
-    len: Nat,
-    align: Nat,
+// The arena `k`, which takes its pages from the allocator `from`: what it says
+// of its body, and where the page it was made with is and what takes it back.
+logic fn home(page: Span, from: Issuer) -> Home {
+    Home { page: page, from: from }
+}
+
+logic fn home_is(h: Home, page: Span, from: Issuer, is: @(h === home(page, from))) -> @(
+    h.page === page && h.from === from
+) {
+    rewrite h => home(page, from) by is;
+    rewrite home(page, from) => unfold!(home(page, from));
+    _
+}
+
+logic fn home_at(
+    h: Home,
+    x: Span,
+    y: Span,
+    from: Issuer,
+    same: @(y === x),
+    is: @(h === home(x, from)),
+) -> @(h === home(y, from)) {
+    rewrite y => x by same;
+    is
+}
+
+logic fn home_of(
+    h: Home,
+    page: Span,
+    from: Issuer,
+    one: @(h.page === page),
+    two: @(h.from === from),
+) -> @(h === home(page, from)) {
+    rewrite home(page, from) => unfold!(home(page, from));
+    rewrite page => h.page by logical::sym(one);
+    rewrite from => h.from by logical::sym(two);
+    match h {
+        Home { page: _p, from: _f } => _,
+    }
+}
+
+// The page the arena `k` was made with.
+logic fn first_page(k: ArenaKey) -> Span {
+    spans(k.page, k.room, k.align)
+}
+
+logic fn belongs(k: ArenaKey, from: Issuer, says: Says) -> Prop {
+    says.loans === k.loans && says.root === home(first_page(k), from)
+}
+
+// Whether `given` is the page `x` of the allocator `source`, or is no page
+// and `x` has no bytes.
+logic fn is_page(given: Snap<Option<Given>>, x: Span, source: Issuer) -> Prop {
+    match given {
+        None => x.len === 0,
+        Some(g) => (g.at === x.at && g.len === x.len)
+            && (g.align === x.align && g.source === source),
+    }
+}
+
+logic fn page_at(
+    given: Snap<Option<Given>>,
+    x: Span,
+    y: Span,
     source: Issuer,
-) -> Prop {
-    (at === page && len === room) && (source === k.source && align === k.align)
-        && (says.loans === k.loans && says.root === spans(at, len, align))
+    from: Issuer,
+    same: @(y === x),
+    by: @(from === source),
+    is: @(is_page(given, x, source)),
+) -> @(is_page(given, y, from)) {
+    rewrite y => x by same;
+    rewrite from => source by by;
+    is
+}
+
+logic fn is_page_none(
+    given: Snap<Option<Given>>,
+    x: Span,
+    source: Issuer,
+    is: @(given === Option::None),
+) -> @(is_page(given, x, source) === (x.len === 0)) {
+    rewrite given => Option::None by is;
+    prove!(is_page(Option::None, x, source) === unfold!(is_page(Option::None, x, source)))
+}
+
+logic fn is_page_some(
+    given: Snap<Option<Given>>,
+    g: Snap<Given>,
+    x: Span,
+    source: Issuer,
+    is: @(given === Option::Some(g)),
+) -> @(
+    is_page(given, x, source)
+        === ((g.at === x.at && g.len === x.len) && (g.align === x.align && g.source === source))
+) {
+    rewrite given => Option::Some(g) by is;
+    prove!(is_page(Option::Some(g), x, source) === unfold!(is_page(Option::Some(g), x, source)))
 }
 
 // `says` comes first, as it does in the body.
-struct Arena<k: ArenaKey, page: Loc, room: Nat> {
+struct Arena<k: ArenaKey, B: ?Discard + Allocator = Global> {
     says: Says,
     body: Body,
-    // the page it was given, with the receipt that gives it back
-    given: Given,
+    // the page a caller gave it, if one did, and the receipt that gives it
+    // back
+    given: Option<Given>,
+    // where the others come from
+    pages: B,
     same: @(body.says === says),
-    owned: @(belongs(k, page, room, says, given.at, given.len, given.align, given.source)),
+    owned: @(belongs(k, B::id(), says)),
+    held: @(is_page(snap!(given), first_page(k), k.source)),
     stake: ArenaBook,
     is: @(stake === all_of_it(Seen { body: snap!(body), given: snap!(given) })),
     share: Share<
@@ -3459,39 +4765,21 @@ struct Arena<k: ArenaKey, page: Loc, room: Nat> {
     >,
 }
 
-logic fn belongs_parts(
-    k: ArenaKey,
-    page: Loc,
-    room: Nat,
-    says: Says,
-    at: Loc,
-    len: Nat,
-    align: Nat,
-    source: Issuer,
-    h: @(belongs(k, page, room, says, at, len, align, source)),
-) -> @(
-    (at === page && len === room) && (source === k.source && align === k.align)
-        && (says.loans === k.loans && says.root === spans(at, len, align))
+logic fn belongs_parts(k: ArenaKey, from: Issuer, says: Says, h: @(belongs(k, from, says))) -> @(
+    says.loans === k.loans && says.root === home(first_page(k), from)
 ) {
-    let open: @(unfold!(belongs(k, page, room, says, at, len, align, source))) = h;
+    let open: @(unfold!(belongs(k, from, says))) = h;
     open
 }
 
 logic fn belongs_is(
     k: ArenaKey,
-    page: Loc,
-    room: Nat,
+    from: Issuer,
     says: Says,
-    at: Loc,
-    len: Nat,
-    align: Nat,
-    source: Issuer,
-    here: @(at === page && len === room),
-    back: @(source === k.source && align === k.align),
-    said: @(says.loans === k.loans && says.root === spans(at, len, align)),
-) -> @(belongs(k, page, room, says, at, len, align, source)) {
-    rewrite belongs(k, page, room, says, at, len, align, source)
-        => unfold!(belongs(k, page, room, says, at, len, align, source));
+    ledger: @(says.loans === k.loans),
+    root: @(says.root === home(first_page(k), from)),
+) -> @(belongs(k, from, says)) {
+    rewrite belongs(k, from, says) => unfold!(belongs(k, from, says));
     _
 }
 
@@ -3529,28 +4817,24 @@ logic fn ledger_named(
     h
 }
 
-logic fn key_of(
-    loans: Asset<Loans>,
-    state: Asset<ArenaBook>,
-    source: Issuer,
-    align: Nat,
-) -> ArenaKey {
-    ArenaKey { loans: loans, state: state, source: source, align: align }
+// The key of an arena that was made with the page `x` of `source`.
+logic fn key_of(loans: Asset<Loans>, state: Asset<ArenaBook>, x: Span, source: Issuer) -> ArenaKey {
+    ArenaKey { loans: loans, state: state, page: x.at, room: x.len, source: source, align: x.align }
 }
 
 logic fn key_is(
     k: ArenaKey,
     loans: Asset<Loans>,
     state: Asset<ArenaBook>,
+    x: Span,
     source: Issuer,
-    align: Nat,
-    is: @(k === key_of(loans, state, source, align)),
-) -> @((k.loans === loans && k.state === state) && (k.source === source && k.align === align)) {
-    let one: ArenaKey = ArenaKey { loans: loans, state: state, source: source, align: align };
-    let shape: @(key_of(loans, state, source, align) === one) = prove!(
-        key_of(loans, state, source, align) === unfold!(key_of(loans, state, source, align))
-    );
-    rewrite k => one by logical::trans(is, shape);
+    is: @(k === key_of(loans, state, x, source)),
+) -> @(
+    (k.loans === loans && k.state === state) && (k.page === x.at && k.room === x.len)
+        && (k.source === source && k.align === x.align)
+) {
+    rewrite k => key_of(loans, state, x, source) by is;
+    rewrite key_of(loans, state, x, source) => unfold!(key_of(loans, state, x, source));
     _
 }
 
@@ -3563,9 +4847,28 @@ fn share_at<at: Asset<ArenaBook>, s: ArenaBook>(
     share by e
 }
 
+// The page of the key made for `x`.
+logic fn key_page(
+    k: ArenaKey,
+    loans: Asset<Loans>,
+    state: Asset<ArenaBook>,
+    x: Span,
+    source: Issuer,
+    is: @(k === key_of(loans, state, x, source)),
+) -> @(first_page(k) === x) {
+    rewrite k => key_of(loans, state, x, source) by is;
+    rewrite first_page(key_of(loans, state, x, source))
+        => unfold!(first_page(key_of(loans, state, x, source)));
+    rewrite key_of(loans, state, x, source) => unfold!(key_of(loans, state, x, source));
+    rewrite spans(x.at, x.len, x.align) => unfold!(spans(x.at, x.len, x.align));
+    match x {
+        Span { at: _a, len: _n, align: _l } => _,
+    }
+}
+
 // The arena goes on with the body `next`, which says the same of its ledger
-// and its first page.
-fn go_on<k: ArenaKey, page: Loc, room: Nat, s: ArenaBook>(
+// and its home.
+fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
     seen: Seen,
     is: @(s === all_of_it(seen)),
     share: Share<
@@ -3576,12 +4879,14 @@ fn go_on<k: ArenaKey, page: Loc, room: Nat, s: ArenaBook>(
         s,
     >,
     next: Body,
-    given: Given,
-    here: @(given.at === page && given.len === room),
-    back: @(given.source === k.source && given.align === k.align),
+    given: Option<Given>,
+    pages: B,
+    held: @(is_page(snap!(given), first_page(k), k.source)),
     ledger: @(next.loans === k.loans),
-    root: @(next.says.root === spans(given.at, given.len, given.align)),
-) -> Arena<k, page, room> {
+    root: @(next.says.root === home(first_page(k), B::id())),
+) -> (arena: Arena<k, B>)
+    gives(@(arena.live() === next.says.busy))
+{
     let keeps = next.says_is();
     let kept: @(next.says.loans === next.loans) = _;
     let named: @(next.says.loans === k.loans) = logical::trans(kept, ledger);
@@ -3590,34 +4895,111 @@ fn go_on<k: ArenaKey, page: Loc, room: Nat, s: ArenaBook>(
     let is_now: @(stake === all_of_it(now)) = _;
     let share = Share::update(share, stake, step(seen, now, s, stake, is, is_now));
     let says: Says = next.says;
-    let owned =
-        belongs_is(
-            k,
-            page,
-            room,
-            says,
-            given.at,
-            given.len,
-            given.align,
-            given.source,
-            here,
-            back,
-            _,
-        );
-    Arena { says, body: next, given, same: _, owned, stake, is: _, share }
+    let owned = belongs_is(k, B::id(), says, named, root);
+    let arena: Arena<k, B> = Arena {
+        says,
+        body: next,
+        given,
+        pages,
+        same: _,
+        owned,
+        held,
+        stake,
+        is: _,
+        share,
+    };
+    let live = Arena::live_is(snap!(arena));
+    arena
 }
 
-impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
+// An arena that lends from the page `x`, which `source` takes back, and then
+// takes pages from `pages`. `x` starts at `base`, aligned to `align`.
+fn start<B: ?Discard + Allocator, c: HeapStake>(
+    x: Span,
+    source: Issuer,
+    given: Option<Given>,
+    claim: Holding<HeapStake, Heap, c>,
+    of: @(c === bytes_of(x)),
+    held: @(is_page(snap!(given), x, source)),
+    base: Ptr<u8>,
+    size: usize,
+    align: usize,
+    pages: B,
+    here: @(base.loc() === x.at && size === x.len),
+    wide: @(is_pow2(x.align) && align <= first_align(x)),
+) -> (key: ArenaKey, arena: Arena<key, B>)
+    gives(
+        @(key.page === x.at && key.room === x.len),
+        @(key.source === source && key.align === x.align),
+        @(arena.live() === 0),
+    )
+{
+    let body = Body::open(x, B::id(), base, size, align, claim, of, here, wide);
+    let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
+    let stake: ArenaBook = all_of_it(seen);
+    let is: @(stake === all_of_it(seen)) = _;
+    let (state, share) = Share::create(stake, all_valid(seen, stake, is));
+    let says: Says = body.says;
+    let key: ArenaKey = key_of(says.loans, state, x, source);
+    let made: @(key === key_of(says.loans, state, x, source)) = _;
+    let known = key_is(key, says.loans, state, x, source, made);
+    let first = key_page(key, says.loans, state, x, source, made);
+    let root: @(says.root === home(x, B::id())) = home_of(says.root, x, B::id(), _, _);
+    let root = home_at(says.root, x, first_page(key), B::id(), first, root);
+    let owned = belongs_is(key, B::id(), says, _, root);
+    let by: @(key.source === source) = _;
+    let held = page_at(snap!(given), x, first_page(key), source, key.source, first, by, held);
+    let arena: Arena<key, B> = Arena {
+        says,
+        body,
+        given,
+        pages,
+        same: _,
+        owned,
+        held,
+        stake,
+        is: _,
+        share: share_at(share, key.state, _),
+    };
+    let live = Arena::live_is(snap!(arena));
+    (key, arena)
+}
+
+impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     logic fn live(self: Snap<Self>) -> Nat {
         self.says.busy
     }
 
-    fn new(first: Raw<page, room>, size: usize, align: usize) -> (
-        key: ArenaKey,
-        arena: Arena<key, page, room>,
-    )
+    logic fn live_is(s: Snap<Self>) -> @(s.live() === s.says.busy) {
+        rewrite s.live() => unfold!(s.live());
+        _
+    }
+
+    fn new(pages: B) -> (key: ArenaKey, arena: Arena<key, B>)
+        gives(@(key.room === 0), @(arena.live() === 0))
+    {
+        let even = sixteen();
+        let (a, base, bytes, ticket) = nothing(16);
+        forget_nothing(bytes, ticket);
+        let x: Span = spans(a, 0, 16);
+        let shape = spans_is(x, a, 0, 16, _);
+        let none = back(bytes_none(x, _));
+        let claim = claim_nothing();
+        let claim = restate(claim, bytes_of(x), none);
+        let given: Option<Given> = None;
+        let held = folded(is_page_none(snap!(given), x, Issuer::Nobody, _), _);
+        start(x, Issuer::Nobody, given, claim, _, held, base, 0, 0, pages, _, _)
+    }
+
+    fn start_in<page: Loc, room: Nat>(
+        first: Raw<page, room>,
+        size: usize,
+        align: usize,
+        pages: B,
+    ) -> (key: ArenaKey, arena: Arena<key, B>)
         needs(some: @(room > 0 && size === room), least: @(align <= first.bytes.align()))
         gives(
+            @(key.page === page && key.room === room),
             @(key.source === first.ticket.issuer() && key.align === first.bytes.block_align()),
             @(arena.live() === 0),
         )
@@ -3627,65 +5009,29 @@ impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
         let x: Span = spans(page, room, al);
         let shape = spans_is(x, page, room, al, _);
         let base = first.ptr;
-        let start: @(first.ptr.loc() === page) = first.at;
+        let at: @(first.ptr.loc() === page) = first.at;
         let begins: @(base.loc() === page) = _;
         let here: @(base.loc() === x.at && size === x.len) = _;
         let lead: Nat = as_nat(Bytes::align(snap!(first.bytes)));
         let lead_is = as_nat_is(Bytes::align(snap!(first.bytes)));
         let least: @(align <= lead) = _;
+        let source: Issuer = Receipt::issuer(snap!(first.ticket));
         let c: HeapStake = bytes_of(x);
         let of: @(c === bytes_of(x)) = _;
-        let (given, claim) = first_given(first, al, _, x, _, _, of);
+        let (page_given, claim) = first_given(first, al, _, x, _, _, of);
         let starts: @(first_align(x) === lead) = _;
         let wide: @(is_pow2(x.align) && align <= first_align(x)) = _;
-        let body = Body::open(x, base, size, align, claim, of, here, wide);
-        let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
-        let stake: ArenaBook = all_of_it(seen);
-        let is: @(stake === all_of_it(seen)) = _;
-        let (state, share) = Share::create(stake, all_valid(seen, stake, is));
-        let says: Says = body.says;
-        let key: ArenaKey = key_of(says.loans, state, given.source, given.align);
-        let known = key_is(key, says.loans, state, given.source, given.align, _);
-        let here: @(given.at === page && given.len === room) = _;
-        let back: @(given.source === key.source && given.align === key.align) = _;
-        let ledger: @(says.loans === key.loans) = _;
-        let first: @(says.root === x) = _;
-        let place: @(x === spans(given.at, given.len, given.align)) =
-            spans_at(x, page, room, al, given.at, given.len, given.align, _, _);
-        let root: @(says.root === spans(given.at, given.len, given.align)) =
-            logical::trans(first, place);
-        let owned =
-            belongs_is(
-                key,
-                page,
-                room,
-                says,
-                given.at,
-                given.len,
-                given.align,
-                given.source,
-                here,
-                back,
-                _,
-            );
-        let arena: Arena<key, page, room> = Arena {
-            says,
-            body,
-            given,
-            same: _,
-            owned,
-            stake,
-            is: _,
-            share: share_at(share, key.state, _),
-        };
-        let live: @(arena.live() === arena.says.busy) = prove!(
-            arena.live() === unfold!(arena.live())
-        );
-        (key, arena)
+        let g: Snap<Given> = snap!(page_given);
+        let mine: @(
+            (g.at === x.at && g.len === x.len) && (g.align === x.align && g.source === source)
+        ) = _;
+        let given: Option<Given> = Some(page_given);
+        let held = folded(is_page_some(snap!(given), g, x, source, _), mine);
+        start(x, source, given, claim, of, held, base, size, align, pages, here, wide)
     }
 
     fn is_unused(&self) -> (unused: bool) gives(@(unused === true ==> self.live() === 0)) {
-        let live: @(self.live() === self.says.busy) = prove!(self.live() === unfold!(self.live()));
+        let live = Self::live_is(snap!(self));
         let alike = says_same(self.body.says, self.says, self.same);
         let said = self.body.says_is();
         let busy: @(self.says.busy === self.body.live) = _;
@@ -3695,40 +5041,146 @@ impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
         false
     }
 
-    fn finish(self) -> (first: Raw<page, room>)
+    fn reset(&mut self)
         needs(none: @(self.live() === 0))
-        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
+        gives(@(Self::live(snap!(final!(self))) === 0))
     {
-        let live: @(self.live() === self.says.busy) = prove!(self.live() === unfold!(self.live()));
-        let Arena { says, body, given, same, owned, stake: _stake, is, share: _share } = self;
-        let known =
-            belongs_parts(
-                k,
-                page,
-                room,
-                says,
-                given.at,
-                given.len,
-                given.align,
-                given.source,
-                owned,
-            );
+        self = self.cleared(none);
+    }
+
+    fn cleared(self, none: @(self.live() === 0)) -> (next: Self) gives(@(next.live() === 0)) {
+        let live = Self::live_is(snap!(self));
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
         let alike = says_same(body.says, says, same);
-        let x: Span = Given::root(snap!(given));
+        let said = body.says_is();
+        let ledger: @(k.loans === body.loans) =
+            same_ledger(body.says, says, k.loans, body.loans, same, _, _);
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let own: Asset<Loans> = body.loans;
+        let ours: @(own === k.loans) = logical::sym(ledger);
+        let mut pages = pages;
+        let next = body.clear(&mut pages, from);
+        let same: @(next.says.root === root) = _;
+        let still: @(next.says.root === h) = logical::trans(same, first);
+        let kept: @(next.loans === own) = _;
+        let named: @(next.loans === k.loans) = logical::trans(kept, ours);
+        go_on(seen, _, share, next, given, pages, held, named, still)
+    }
+
+    // Ends it: the page it was made with, if it was given one, the claim to
+    // that, and the allocator the others came from.
+    fn ended(self, none: @(self.live() === 0)) -> (
+        given: Option<Given>,
+        claim: Holding<
+            HeapStake,
+            Heap,
+            {
+                bytes_of(first_page(k))
+            },
+        >,
+        pages: B,
+    )
+        gives(@(is_page(snap!(given), first_page(k), k.source)))
+    {
+        let live = Self::live_is(snap!(self));
+        let Arena {
+            says,
+            body,
+            given,
+            pages,
+            same,
+            owned,
+            held,
+            stake: _stake,
+            is,
+            share: _share,
+        } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
+        let alike = says_same(body.says, says, same);
+        let said = body.says_is();
+        let x: Span = first_page(k);
         let c: HeapStake = bytes_of(x);
         let of: @(c === bytes_of(x)) = _;
-        let claim = body.end(x, c, _, of, _);
-        let claim = restate(claim, bytes_of(x), of);
-        let source: Issuer = given.source;
-        let least: Nat = given.align;
-        let back: @(source === k.source) = _;
-        let level: @(least === k.align) = _;
-        let first = first_raw<page, room>(given, _, _, x, _, claim);
-        let from: @(first.ticket.issuer() === source) = _;
-        let even: @(first.bytes.block_align() === least) = _;
-        let named: @(first.ticket.issuer() === k.source) = logical::trans(from, back);
-        let whole: @(first.bytes.block_align() === k.align) = logical::trans(even, level);
-        first
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
+        let alike_root: @(root === says.root) = _;
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let parts = home_is(root, first_page(k), B::id(), first);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let mut pages = pages;
+        let claim = body.end(x, c, _, of, &mut pages, from);
+        (given, restate(claim, bytes_of(first_page(k)), of), pages)
+    }
+
+    fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0)) {
+        let (given, claim, pages) = self.ended(none);
+        let x: Span = first_page(k);
+        let shape = spans_is(x, k.page, k.room, k.align, _);
+        let bare: @(x.len === 0) = _;
+        let g: Snap<Option<Given>> = snap!(given);
+        let held: @(is_page(g, x, k.source)) = _;
+        match given {
+            None => {
+                let claim =
+                    restate(
+                        claim,
+                        <HeapStake as Charter>::empty(),
+                        bytes_none(first_page(k), bare),
+                    );
+                forget_claim(claim);
+                pages
+            },
+            Some(page) => {
+                let p: Snap<Given> = snap!(page);
+                let parts = opened_by(is_page_some(g, p, x, k.source, _), held);
+                let some: @(p.len > 0 && is_pow2(p.align)) = page.some;
+                unreachable(_)
+            },
+        }
+    }
+
+    fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
+        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
+        gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
+    {
+        let (given, claim, pages) = self.ended(none);
+        let x: Span = first_page(k);
+        let shape = spans_is(x, k.page, k.room, k.align, _);
+        let g: Snap<Option<Given>> = snap!(given);
+        let held: @(is_page(g, x, k.source)) = _;
+        match given {
+            None => {
+                let bare: @(x.len === 0) = opened_by(is_page_none(g, x, k.source, _), held);
+                unreachable(_)
+            },
+            Some(given) => {
+                let p: Snap<Given> = snap!(given);
+                let parts = opened_by(is_page_some(g, p, x, k.source, _), held);
+                let back: @(p.source === k.source) = _;
+                let level: @(p.align === k.align) = _;
+                let starts: @(p.at === k.page) = _;
+                let wide: @(p.len === k.room) = _;
+                let at_page: @(k.page === page) = _;
+                let of_room: @(k.room === room) = _;
+                let starts: @(p.at === page) = logical::trans(starts, at_page);
+                let wide: @(p.len === room) = logical::trans(wide, of_room);
+                let whole = root_is(p, x, _, _, _);
+                let first: Raw<page, room> = first_raw(given, starts, wide, x, whole, claim);
+                let from: @(first.ticket.issuer() === p.source) = _;
+                let even: @(first.bytes.block_align() === p.align) = _;
+                let named: @(first.ticket.issuer() === k.source) = logical::trans(from, back);
+                let whole: @(first.bytes.block_align() === k.align) = logical::trans(even, level);
+                (first, pages)
+            },
+        }
     }
 
     // The arena's loans are its body's.
@@ -3750,54 +5202,34 @@ impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
             is: @(s === size && al === align),
         )
     {
-        let Arena { says, body, given, same, owned, stake: _stake, is, share } = self;
-        let known =
-            belongs_parts(
-                k,
-                page,
-                room,
-                says,
-                given.at,
-                given.len,
-                given.align,
-                given.source,
-                owned,
-            );
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
         let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
         let alike = says_same(body.says, says, same);
         let said = body.says_is();
         let ledger: @(k.loans === body.loans) =
             same_ledger(body.says, says, k.loans, body.loans, same, _, _);
-        let held: @(loans === body.loans) = logical::trans(mine, ledger);
-        let x: Span = spans(given.at, given.len, given.align);
-        let root: Span = body.says.root;
+        let owner: @(loans === body.loans) = logical::trans(mine, ledger);
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
         let alike_root: @(root === says.root) = _;
-        let known_root: @(says.root === x) = _;
-        let first: @(root === x) = logical::trans(alike_root, known_root);
-        let (next, r) = body.take(size, align, s, al, loans);
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
+        let from = body_from(root, first_page(k), B::id(), body.from, first, _);
+        let mut pages = pages;
+        let (next, r) = body.take(size, align, s, al, loans, &mut pages, from);
         let same: @(next.says.root === root) = _;
-        let still: @(next.says.root === x) = logical::trans(same, first);
+        let still: @(next.says.root === h) = logical::trans(same, first);
         let kept: @(next.loans === loans) = _;
         let named: @(next.loans === k.loans) = logical::trans(kept, mine);
-        (go_on(seen, _, share, next, given, _, _, named, still), r)
+        (go_on(seen, _, share, next, given, pages, held, named, still), r)
     }
 
     fn settle_from<a: Loc, n: Nat>(self, raw: Raw<a, n>) -> Self
         needs(some: @(n > 0), mine: @(raw.ticket.issuer() === Issuer::Ledger(k.loans)))
     {
-        let Arena { says, body, given, same, owned, stake: _stake, is, share } = self;
-        let known =
-            belongs_parts(
-                k,
-                page,
-                room,
-                says,
-                given.at,
-                given.len,
-                given.align,
-                given.source,
-                owned,
-            );
+        let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
+        let known = belongs_parts(k, B::id(), says, owned);
         let seen: Seen = Seen { body: snap!(body), given: snap!(given) };
         let alike = says_same(body.says, says, same);
         let said = body.says_is();
@@ -3805,20 +5237,35 @@ impl<k: ArenaKey, page: Loc, room: Nat> Arena<k, page, room> {
             same_ledger(body.says, says, k.loans, body.loans, same, _, _);
         let named: @(raw.ticket.issuer() === Issuer::Ledger(body.loans)) =
             ledger_named(Receipt::issuer(snap!(raw.ticket)), k.loans, body.loans, mine, ledger);
-        let x: Span = spans(given.at, given.len, given.align);
-        let root: Span = body.says.root;
+        let h: Home = home(first_page(k), B::id());
+        let root: Home = body.says.root;
         let alike_root: @(root === says.root) = _;
-        let known_root: @(says.root === x) = _;
-        let first: @(root === x) = logical::trans(alike_root, known_root);
+        let known_root: @(says.root === h) = _;
+        let first: @(root === h) = logical::trans(alike_root, known_root);
         let own: Asset<Loans> = body.loans;
         let ours: @(own === k.loans) = logical::sym(ledger);
         let next = body.settle(raw);
         let same: @(next.says.root === root) = _;
-        let still: @(next.says.root === x) = logical::trans(same, first);
+        let still: @(next.says.root === h) = logical::trans(same, first);
         let kept: @(next.loans === own) = _;
         let named: @(next.loans === k.loans) = logical::trans(kept, ours);
-        go_on(seen, _, share, next, given, _, _, named, still)
+        go_on(seen, _, share, next, given, pages, held, named, still)
     }
+}
+
+// The body's pages come from the arena's allocator.
+logic fn body_from(
+    root: Home,
+    page: Span,
+    id: Issuer,
+    from: Issuer,
+    is: @(root === home(page, id)),
+    own: @(root.from === from),
+) -> @(id === from) {
+    let parts = home_is(root, page, id, is);
+    let mine: @(root.from === id) = _;
+    rewrite id => root.from by logical::sym(mine);
+    own
 }
 
 logic fn says_agree(
@@ -3861,7 +5308,7 @@ logic fn seen_given(x: Seen, y: Seen, e: @(x === y)) -> @(x.given === y.given) {
     _
 }
 
-impl<k: ArenaKey, page: Loc, room: Nat> Fungible for Arena<k, page, room> {
+impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         let either: @(
             a.stake === b.stake
@@ -3883,6 +5330,7 @@ impl<k: ArenaKey, page: Loc, room: Nat> Fungible for Arena<k, page, room> {
         let given: @(snap!(a.given) === snap!(b.given)) = seen_given(x, y, state);
         let says = says_agree(snap!(a.body), snap!(b.body), a.says, b.says, body, a.same, b.same);
         let stake = stakes_agree(x, y, a.stake, b.stake, state, a.is, b.is);
+        let pages = B::same(&a.pages, &b.pages);
         // an arena is its data: what its proofs and its share hold follows
         let one: Snap<Self> = snap!(a);
         let two: Snap<Self> = snap!(b);
@@ -3895,7 +5343,7 @@ impl<k: ArenaKey, page: Loc, room: Nat> Fungible for Arena<k, page, room> {
     }
 }
 
-impl<k: ArenaKey, page: Loc, room: Nat> Allocator for Arena<k, page, room> {
+impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
     logic fn id() -> Issuer {
         Issuer::Ledger(k.loans)
     }

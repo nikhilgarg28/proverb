@@ -54,6 +54,11 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 }
 
 #[test]
+fn an_arena_takes_its_pages_from_any_allocator_and_uses_them_again() {
+    assert_source_returns_42(include_str!("source-runs/arena-pages.prvb"));
+}
+
+#[test]
 fn an_arena_on_a_static_page_grows_into_the_heap_and_gives_the_page_back() {
     assert_source_returns_42(include_str!("source-runs/arena-on-static.prvb"));
 }
@@ -205,16 +210,12 @@ fn a_constant_is_rewritten_beside_a_result_whose_type_names_it() {
 #[test]
 fn a_block_goes_back_to_the_arena_that_lent_it() {
     let text = r#"
-use foundation::logical::Nat;
-use foundation::mem::{Loc, is_pow2, pow2_is_pow2};
+use foundation::mem::{is_pow2, pow2_is_pow2};
 use std::alloc::Allocator;
 use std::arena::{Arena, ArenaKey};
 use std::perm::Heap;
 
-fn lend_and_return<k: ArenaKey, j: ArenaKey, page: Loc, room: Nat>(
-    one: &mut Arena<k, page, room>,
-    two: &mut Arena<j, page, room>,
-)
+fn lend_and_return<k: ArenaKey, j: ArenaKey>(one: &mut Arena<k>, two: &mut Arena<j>)
     needs(&Heap)
 {
     let power: @(is_pow2(4)) = pow2_is_pow2(2);
@@ -390,6 +391,30 @@ fn main() -> u32 needs(Heap, Abort) {
         proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
             .unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn a_generic_member_calls_what_its_bounds_supertrait_gives() {
+    assert_source_returns_42(include_str!(
+        "source-runs/generic-member-of-bounded-trait.prvb"
+    ));
+}
+
+#[test]
+fn a_member_of_a_generic_implementation_gives_a_result_with_its_proof() {
+    assert_source_returns_42(include_str!(
+        "source-runs/dependent-result-of-generic-impl.prvb"
+    ));
+}
+
+#[test]
+fn a_field_names_what_meets_a_bound_at_the_arguments_own_arguments() {
+    assert_source_returns_42(include_str!("source-runs/bounded-argument-in-field.prvb"));
+}
+
+#[test]
+fn a_list_keeps_the_facts_of_values_that_hold_one_with_its_own_model() {
+    assert_source_returns_42(include_str!("source-runs/own-model-in-fields.prvb"));
 }
 
 #[test]

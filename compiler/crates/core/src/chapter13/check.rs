@@ -5328,8 +5328,8 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
             for s in super::kernel::super_dicts_at(t, &i.ty, &i.args) {
-                let image = |st: &mut Store, u: &Ty| under.image(st, u);
-                let Some(w) = under.witness_of(st, &image, true, &i.ty, &s.r#trait, &s.args) else {
+                let walk = super::kernel::Walk::TOP;
+                let Some(w) = under.witness_of(st, walk, &i.ty, &s.r#trait, &s.args) else {
                     fail!(
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {}",

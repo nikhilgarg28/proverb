@@ -19,17 +19,19 @@ use std::loans::Loans;
 use std::perm::Heap;
 
 pub use foundation::corp::AllocId;
-pub use std::arena::Arena;
+pub use std::arena::{Arena, ArenaKey};
 
 // The C library's allocator, as the source of a `Fresh`.
 pub const SYS: AllocId = AllocId::named(0);
 
 // Who takes a block back: the C allocator that a `Fresh` names, or the
-// allocator written in Proverb that keeps this ledger.
+// allocator written in Proverb that keeps this ledger. `Nobody` hands out
+// nothing, so no receipt names it (`Receipt::issued`).
 #[derive(Logical, Copy)]
 pub enum Issuer {
     Direct(AllocId),
     Ledger(Asset<Loans>),
+    Nobody,
 }
 
 // `n` is a power of two (foundation's).
@@ -127,6 +129,31 @@ impl Fungible for Global {
 }
 
 impl Allocator for Global {
+    logic fn id() -> Issuer;
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, @(size > 0 && is_pow2(align)));
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+}
+
+// An allocator that never has memory. An arena over it lends the page it was
+// given and no more.
+pub struct NoPages {}
+
+impl Fungible for NoPages {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Allocator for NoPages {
     logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
