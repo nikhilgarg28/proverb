@@ -2527,23 +2527,15 @@ fn elaborate_with_reads(
                 // A primitive whose `gives` states its result: a body that
                 // calls the primitive, whose `gives` the search proves from
                 // what the operation computes (`core.check.prim`), so it
-                // is not taken on trust.
-                // A memory operation's contract is its declaration's.
-                None if sig.intrinsic.is_some()
-                    && !sig.gives.is_empty()
-                    && !matches!(
-                        sig.intrinsic,
-                        Some(c::Intrinsic::Mem {
-                            op: c::MemOp::Load
-                                | c::MemOp::Take
-                                | c::MemOp::Store
-                                | c::MemOp::FreshEmpty
-                                | c::MemOp::PtrCast
-                                | c::MemOp::Offset
-                                | c::MemOp::Via
-                                | c::MemOp::ViaMut
-                        })
-                    ) =>
+                // is not taken on trust. A memory operation's contract is its
+                // declaration's, unless the kernel computes its result.
+                None if !sig.gives.is_empty()
+                    && match sig.intrinsic {
+                        Some(c::Intrinsic::Mem { op }) => {
+                            matches!(op, c::MemOp::SizeOf | c::MemOp::AlignOf)
+                        }
+                        i => i.is_some(),
+                    } =>
                 {
                     let scope = sig.type_params.clone();
                     let classes = tys.env.classes(&scope);

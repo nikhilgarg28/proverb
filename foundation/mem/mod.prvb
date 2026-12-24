@@ -4,7 +4,7 @@
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
 
-use foundation::logical::{Nat, pow, pow2_pos};
+use foundation::logical::{Nat, pow, pow2_pos, sym};
 
 // A type's layout as proofs see it (RFC 0082 `mach.value`): the size and
 // alignment of `T` itself, not of its snapshot type: `Snap<u32>` has
@@ -68,6 +68,12 @@ pub logic fn pow2_says(n: Nat, h: @(is_pow2(n))) -> @(!(forall |k: Nat| n !== po
     let p: @(is_pow2(n)) = h;
     rewrite is_pow2(n) => unfold!(is_pow2(n)) by prove!(is_pow2(n) === unfold!(is_pow2(n)));
     _
+}
+
+// What equals a power of two is one.
+pub logic fn pow2_same(n: Nat, m: Nat, same: @(n === m), power: @(is_pow2(n))) -> @(is_pow2(m)) {
+    rewrite m => n by sym(same);
+    power
 }
 
 // No power of two is zero.

@@ -17,6 +17,8 @@ pub struct Scope {
 pub struct Classes {
     pub copy: bool,
     pub discard: bool,
+    /// Dropping it runs nothing (`values.drop.union`).
+    pub plain: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -460,6 +462,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: p.copy,
                         discard: p.discard,
+                        plain: p.copy,
                     }
                 }
                 Ty::Assoc(n, _, _, _, member, _) => {
@@ -472,6 +475,7 @@ impl<'p> Environment<'p> {
                     Classes {
                         copy: a.copy,
                         discard: a.discard,
+                        plain: a.copy,
                     }
                 }
                 Ty::Bool
@@ -482,6 +486,7 @@ impl<'p> Environment<'p> {
                 | Ty::ExternFn(..) => Classes {
                     copy: true,
                     discard: true,
+                    plain: true,
                 },
                 Ty::Array(u, _) => this.classes(scope, u)?,
                 Ty::Slice(_) => Classes::default(),
@@ -490,6 +495,7 @@ impl<'p> Environment<'p> {
                         Classes {
                             copy: d.copy,
                             discard: !d.linear,
+                            plain: !d.linear && !d.drops,
                         }
                     } else {
                         return Err(format!("unknown type {n}"));
@@ -505,43 +511,38 @@ impl<'p> Environment<'p> {
                             ..Classes::default()
                         });
                     }
-                    let (parameters, logical, fields, copy, discard, drops) =
-                        if let Some(d) = this.program.structure(n) {
-                            (
-                                &d.parameters,
-                                &d.indices,
-                                d.definition
-                                    .fields
-                                    .iter()
-                                    .map(|(_, t)| t)
-                                    .collect::<Vec<_>>(),
-                                d.definition.copy,
-                                !d.definition.linear,
-                                d.definition.drops,
-                            )
-                        } else {
-                            return Err(format!("unknown generic type {n}"));
-                        };
-                    if parameters.len() != args.len() || logical.len() != indices.len() {
+                    let Some(d) = this.program.structure(n) else {
+                        return Err(format!("unknown generic type {n}"));
+                    };
+                    if d.parameters.len() != args.len() || d.indices.len() != indices.len() {
                         return Err(format!("{n}: wrong generic argument count"));
                     }
                     let subst = Substitution {
-                        types: parameters
+                        types: (d.parameters)
                             .iter()
                             .map(|p| p.name.clone())
                             .zip(args.iter().cloned())
                             .collect(),
-                        indices: logical
+                        indices: (d.indices)
                             .iter()
                             .cloned()
                             .zip(indices.iter().cloned())
                             .collect(),
                     };
-                    let mut c = Classes { copy, discard };
-                    for f in fields {
+                    let d = &d.definition;
+                    let mut c = Classes {
+                        copy: d.copy,
+                        discard: !d.linear,
+                        plain: !d.linear && !d.drops,
+                    };
+                    for (_, f) in &d.fields {
                         let f = this.classes(scope, &subst.ty(f))?;
                         c.copy &= f.copy;
-                        c.discard &= drops || f.discard;
+                        c.discard &= d.drops || f.discard;
+                        c.plain &= f.plain;
+                    }
+                    if d.union {
+                        c.discard = c.plain;
                     }
                     c
                 }

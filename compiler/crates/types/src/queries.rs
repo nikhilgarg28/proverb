@@ -74,11 +74,6 @@ fn own_index_name(decl: u32) -> String {
     format!("source own {decl}")
 }
 
-/// A numeral written as a logical argument, as a name no parameter has.
-fn numeral_name(n: u64) -> String {
-    format!("source numeral {n}")
-}
-
 /// The atom a logical type is to the trait solver: a logical value is
 /// copied and dropped freely, as a primitive is.
 fn logical_atom(kind: Kind) -> &'static str {
@@ -213,6 +208,7 @@ fn structure(
         copy,
         linear,
         drops: false,
+        union: false,
     }
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
@@ -388,22 +384,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     let argument = self.store.read_at(l, i);
                     if binder.kind == GenericKind::Logical {
                         indices.push(match self.store.read_kind(argument) {
-                            Kind::Param(index) => model::Term::Var(parameter(trait_scope, index)),
-                            Kind::ScopedIndex(scope, actual)
-                                if binder.opaque_index == Some(actual) =>
+                            // a key of another opaque type than the parameter's
+                            other @ (Kind::ScopedIndex(_, actual)
+                            | Kind::LocalIndex(_, actual))
+                                if binder.opaque_index.is_some_and(|i| i != actual) =>
                             {
-                                scope_term(scope, actual)
+                                other_index(other)
                             }
-                            Kind::LocalIndex(decl, actual)
-                                if binder.opaque_index == Some(actual) =>
-                            {
-                                model::Term::Var(own_index_name(decl))
-                            }
-                            // a logical argument that is no opaque key
-                            _ if binder.opaque_index.is_none() => {
-                                self.index_term(argument, trait_scope)
-                            }
-                            other => other_index(other),
+                            _ => self.index_term(argument, trait_scope),
                         });
                     } else {
                         types.push(self.encode(argument, trait_scope)?);
@@ -536,7 +524,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 model::Term::Part(i as usize, Box::new(self.index_term(key, trait_scope)))
             }
             Kind::LocalTerm(decl) => model::Term::Var(own_index_name(decl)),
-            Kind::Numeral(n) => model::Term::Var(numeral_name(n)),
+            Kind::Numeral(n) => model::Term::Number(n),
+            Kind::Constant(id) => model::Term::Constant(id),
             other => other_index(other),
         }
     }
@@ -956,7 +945,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
         };
-        if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
+        if a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
         let node = self.reader.node(a.file, self.reader.item(id).node);
@@ -1031,6 +1020,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 // Its `Drop` holds at every instance: it is written at the
                 // type's own parameters and bounds.
                 drops: self.sigs.drop_impl(id).is_some(),
+                union: a.kind == AdtKind::Union,
                 ..structure(data_name(id), fields, a.copy, a.not_discard)
             },
         });
@@ -1337,19 +1327,18 @@ fn decode_index(
 ) -> Result<Ty> {
     match term {
         model::Term::Var(n) => {
-            let number = |prefix: &str| n.strip_prefix(prefix).and_then(|u| u.parse::<u64>().ok());
-            let node = |prefix: &str| number(prefix).and_then(|u| u32::try_from(u).ok());
+            let node = |prefix: &str| n.strip_prefix(prefix).and_then(|u| u.parse::<u32>().ok());
             if let Some(using) = node("source scope ") {
                 Ok(store.mk(Kind::ScopeKey(using)))
             } else if let Some(decl) = node("source own ") {
                 Ok(store.mk(Kind::LocalTerm(decl)))
-            } else if let Some(n) = number("source numeral ") {
-                Ok(store.mk(Kind::Numeral(n)))
             } else {
                 decode(store, sigs, &model::Ty::Param(n.clone()), trait_scope)
             }
         }
         model::Term::Scope(scope, id) => Ok(store.mk(Kind::ScopedIndex(*scope, *id))),
+        model::Term::Constant(id) => Ok(store.mk(Kind::Constant(*id))),
+        model::Term::Number(n) => Ok(store.mk(Kind::Numeral(*n))),
         model::Term::Part(i, key) => {
             let key = decode_index(store, sigs, key, trait_scope)?;
             let part = u32::try_from(*i).map_err(|_| "a tuple of too many scopes")?;

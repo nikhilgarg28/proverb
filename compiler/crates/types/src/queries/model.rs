@@ -10,6 +10,9 @@ pub enum Term {
     /// Part `j` of a tuple key, as the compiler's tuple scope reads its
     /// components' keys (`gen.scope.tuple`).
     Part(usize, Box<Term>),
+    /// a named logical constant
+    Constant(ItemId),
+    Number(u64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -92,6 +95,9 @@ pub struct StructDecl {
     /// Implements `Drop`: `Discard` whatever its fields are
     /// (`values.drop.discharges`).
     pub drops: bool,
+    /// No tag says which field it holds (`types.union`), so it is `Discard`
+    /// only where each has no cleanup (`values.drop.union`).
+    pub union: bool,
 }
 pub struct GenericStructDecl {
     pub parameters: Vec<TypeParameter>,
