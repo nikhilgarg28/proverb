@@ -329,9 +329,42 @@ pub(super) fn open(st: &mut Store, t: Tm, names: &[String]) -> Tm {
     )
 }
 
-/// `body` in the scope of the definitions `defs`, outermost first, each a
-/// fresh name, its type and its value, which name those before it.
+/// The definitions `(name, type, value)` of `defs` that `body` uses, itself
+/// or through a later one, in their order. A search adds many facts to its
+/// scope and its proof uses few of them. A proof that is part of a value is
+/// part of every later fact on that value, so one that carried them all would
+/// make the next proof a multiple of it.
+pub(super) fn used(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Vec<(String, Tm, Tm)> {
+    fn read(st: &Store, id: Id, names: &[Tm], needed: &mut [bool], seen: &mut FxMap<Id, ()>) {
+        if !st.info(id).has_var() || seen.insert(id, ()).is_some() {
+            return;
+        }
+        match names.iter().rposition(|x| x.0 == id) {
+            Some(i) => needed[i] = true,
+            None => st.children(id, &mut |c| read(st, c, names, needed, seen)),
+        }
+    }
+    let names: Vec<Tm> = defs.iter().map(|(x, ..)| mk::var(st, x)).collect();
+    let mut needed = vec![false; defs.len()];
+    let seen = &mut FxMap::default();
+    read(st, body.0, &names, &mut needed, seen);
+    for (i, (_, ty, value)) in defs.iter().enumerate().rev() {
+        if needed[i] {
+            read(st, ty.0, &names, &mut needed, seen);
+            read(st, value.0, &names, &mut needed, seen);
+        }
+    }
+    let kept = defs.iter().zip(needed);
+    kept.filter(|(_, needed)| *needed)
+        .map(|(d, _)| d.clone())
+        .collect()
+}
+
+/// `body` in the scope of those of the definitions `defs` that it uses
+/// ([`used`]), outermost first, each a fresh name, its type and its value,
+/// which name those before it.
 pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Option<Tm> {
+    let defs = used(st, body, defs);
     let names: Vec<String> = defs.iter().map(|(x, ..)| x.clone()).collect();
     let mut out = under(st, body, &names)?;
     for (i, &(_, ty, value)) in defs.iter().enumerate().rev() {
@@ -399,16 +432,43 @@ pub(super) fn rewrite_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Option<Tm
     Some(c::terms::instantiate(st, open, to))
 }
 
-/// `(fun x => b) a ..` with its head redexes reduced.
-pub(super) fn beta_head(st: &mut Store, mut t: Tm) -> Tm {
-    while let Some((f, a)) = app(st, t) {
-        let f = beta_head(st, f);
-        match st.tm_view(f) {
-            View::Lam { body, .. } => t = c::terms::instantiate(st, body, a),
-            _ => return mk::app(st, f, a),
+/// `body` with the variables of the binders just outside it replaced by
+/// `values`, the outermost binder's first, in one walk.
+fn instantiate_all(st: &mut Store, body: Tm, values: &[Tm]) -> Tm {
+    let n = values.len();
+    replace(st, body, &|_, _| false, &mut |st, u, depth| {
+        if st.info(u.0).loose() <= depth {
+            return Some(u);
         }
+        let View::Bound { i } = st.tm_view(u) else {
+            return None;
+        };
+        let out = (i - depth) as usize;
+        Some(match n.checked_sub(out + 1) {
+            Some(at) => c::terms::shift(st, values[at], depth),
+            None => mk::bound(st, i - n as u32),
+        })
+    })
+}
+
+/// `(fun x => b) a ..` with its head redexes reduced.
+pub(super) fn beta_head(st: &mut Store, t: Tm) -> Tm {
+    let mut t = t;
+    loop {
+        let (f, args) = mk::spine(st, t);
+        let (mut body, mut taken) = (f, 0);
+        while taken < args.len()
+            && let View::Lam { body: inner, .. } = st.tm_view(body)
+        {
+            (body, taken) = (inner, taken + 1);
+        }
+        if taken == 0 {
+            return t;
+        }
+        let (values, rest) = args.split_at(taken);
+        let reduced = instantiate_all(st, body, values);
+        t = mk::apps(st, reduced, rest.iter().copied());
     }
-    t
 }
 
 /// An equation `h : t = v` at the type `ty`, of universe `level`.
@@ -525,6 +585,27 @@ mod tests {
         let inner = mk::let_e(st, of_a, same, body_at);
         let expected = mk::let_e(st, outer, one, inner);
         assert_eq!(lets(st, body, &defs), Some(expected));
+    }
+
+    /// `b` is used only by `c`, and `a` and `d` by nothing in the result.
+    #[test]
+    fn a_definition_that_the_body_does_not_need_is_left_out() {
+        let st = &mut c::new_store();
+        let [a, b, c, f] = ["a", "b", "c", "f"].map(|x| mk::var(st, x));
+        let [one, two, three, four] = [1, 2, 3, 4].map(|n| mk::nat(st, n));
+        let (of_b, of_a) = (tm!(st, [f b]), tm!(st, [f a]));
+        let defs = [
+            ("a".to_string(), f, one),
+            ("b".to_string(), f, two),
+            ("c".to_string(), of_b, three),
+            ("d".to_string(), of_a, four),
+        ];
+        let body = tm!(st, [f c]);
+        let of_b = tm!(st, [f {0}]);
+        let inner = mk::let_e(st, of_b, three, of_b);
+        let expected = mk::let_e(st, f, two, inner);
+        assert_eq!(lets(st, body, &defs), Some(expected));
+        assert_eq!(lets(st, f, &defs), Some(f));
     }
 
     #[test]

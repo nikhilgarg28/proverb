@@ -112,6 +112,7 @@ pub fn foreign_declarations(
                         name: item_path(resolved, sigs, a),
                         args: vec![],
                         indices: vec![],
+                        evidence: Default::default(),
                     },
                     _ => {
                         return Err(Box::new((
@@ -481,38 +482,41 @@ mod tests {
 
     #[test]
     fn locate_only_the_failed_certificate_in_a_rejected_definition() {
-        // Both definitions are rejected. In the second, the computation
-        // succeeds but proves a proposition other than the declared one.
-        for (rhs, blame) in [(3, true), (2, false)] {
-            let text = format!("logic fn bad() -> @(2 === 3) {{ prove!(2 === {rhs}) by compute }}");
+        // In the first the computation fails. In the others it succeeds, but
+        // proves a proposition other than the declared one: that is the
+        // program's error also where the definition leaves proofs to find.
+        let other = "this proof could not be checked against the declared result";
+        for (text, expected) in [
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 3) by compute }",
+                "cannot prove 2 === 3 by compute",
+            ),
+            (
+                "logic fn bad() -> @(2 === 3) { prove!(2 === 2) by compute }",
+                other,
+            ),
+            (
+                "logic fn bad(n: Nat, h: @(n < 1)) -> @(2 === 3) { let k = prove!(n < 1); prove!(2 === 2) }",
+                other,
+            ),
+        ] {
             let resolved =
-                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
             let checked = proverb_types::check_with_locals(&resolved, 1);
-            let own = own_trees(&resolved, &checked).expect(&text);
+            let own = own_trees(&resolved, &checked).expect(text);
             let st = &mut c::new_store();
             let env = Env::empty(64).source(&own).with(st, &own);
-            let result = elaborate_program_with_origins(st, &env, &own);
-            let diagnostic = if blame {
-                result
-                    .expect_err("false computation")
-                    .diagnostic
-                    .expect("source diagnostic")
-            } else {
-                let (p, origins) = result.expect(&text);
-                let mut program = p.after(c::prelude());
-                let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
-                assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
-                let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
-                origin.rejected_proof().expect("a rejected proof result").0
-            };
-            assert_eq!(diagnostic.code, 312);
-            assert_eq!(
-                diagnostic.message.render("goal").contains("by compute"),
-                blame
-            );
+            let error = elaborate_program_with_origins(st, &env, &own).expect_err(text);
+            assert!(!error.internal, "{text}: {error:?}");
+            let diagnostic = error.diagnostic.expect(text);
+            assert_eq!(diagnostic.code, 312, "{text}");
+            assert_eq!(diagnostic.message.render(), expected, "{text}");
         }
     }
 
+    /// Whether `text` checks: a proof of another proposition is found where
+    /// its definition is admitted, which elaboration does itself when the
+    /// definition leaves proofs to find.
     fn check_logical_definition(text: &str, valid: bool) {
         let r = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
         assert_eq!(r.errors(), 0, "{}", r.render());
@@ -521,9 +525,14 @@ mod tests {
         let own = own_trees(&r, &checked).expect(text);
         let st = &mut c::new_store();
         let env = Env::empty(64).source(&own).with(st, &own);
-        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(text);
-        let mut program = p.after(c::prelude());
-        let result = crate::from_typed::fill_holes(st, &mut program);
+        let result = match elaborate_program_with_origins(st, &env, &own) {
+            Ok((p, _)) => crate::from_typed::fill_holes(st, &mut p.after(c::prelude()))
+                .map_err(|e| format!("{e:?}")),
+            Err(e) => {
+                assert!(!e.internal, "{text}: {e:?}");
+                Err(format!("{e:?}"))
+            }
+        };
         assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
     }
 
@@ -1393,6 +1402,28 @@ fn inspect(x: u8) {
             (
                 "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
                 "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
+            ),
+            // so also of a value computed from places
+            (
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { prove!(z + 1 > 3 || y > 3); z = 0; }",
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { z = 0; prove!(z + 1 > 3 || y > 3); }",
+            ),
+            (
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 1)); }",
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 2)); }",
+            ),
+            (
+                "if h: x / 2 < 4 { let k: @(x / 2 < 4) = h; }",
+                "if h: x / 2 < 4 { let k: @(x / 2 < 3) = h; }",
+            ),
+            // a name proves in the other branch that the condition is false
+            (
+                "if h: x < 4 { } else { let g = h; let k: @(!(x < 4)) = g; }",
+                "if h: x < 4 { } else { let g = h; let k: @(x < 4) = g; }",
+            ),
+            (
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(x < 4 && a)) = h; }",
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(z < 4 && a)) = h; }",
             ),
             // a proof a branch or a test assigns goes on with the paths that
             // ran it, and one that writes what it reads assigns it again

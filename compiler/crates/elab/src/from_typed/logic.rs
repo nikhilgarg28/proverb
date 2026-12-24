@@ -79,6 +79,11 @@ pub(super) struct Scope<'s> {
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
     proof_sites: Vec<super::ProofSite>,
+    /// The holes that a strategy fills, and where it is written.
+    pub(super) strategies: Vec<(u32, t::NodeId)>,
+    /// What each name of the strategy being lowered gives, by its number
+    /// (`super::strategy::name`).
+    given: Vec<c::TmTree>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -443,6 +448,8 @@ impl<'s> Scope<'s> {
             next_id: None,
             holes: None,
             proof_sites: vec![],
+            strategies: vec![],
+            given: vec![],
             interface: None,
             goal: None,
             goal_is_type: false,
@@ -466,6 +473,11 @@ impl<'s> Scope<'s> {
             next_id: Some(next_id),
             ..Scope::new(logical, &[], names)
         }
+    }
+
+    /// The next free number, and the holes that strategies fill.
+    pub fn numbered(self) -> (Option<u32>, Vec<(u32, t::NodeId)>) {
+        (self.next_id, self.strategies)
     }
 
     /// The type of local `x` where no written type says it: its binder's,
@@ -2445,7 +2457,7 @@ impl Types<'_> {
 
     // Fields are checked in the scope of their enclosing declaration.
     // Dictionary selection and associated type substitution must agree.
-    fn scope_params(&self) -> &[t::TyParam] {
+    pub(super) fn scope_params(&self) -> &[t::TyParam] {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
@@ -3640,23 +3652,6 @@ impl Types<'_> {
                     body: Box::new(c::TmTree::Bound { i: 0 }),
                 })
             }
-            K::ByProcedure(t::Procedure::Linear, p) => {
-                let goal = self.written_goal(p, s)?;
-                self.proof_request(e.node, goal, "", Some(t::Procedure::Linear), s)
-            }
-            K::ByProcedure(t::Procedure::Compute, p) => {
-                let goal = self.written_goal(p, s)?;
-                let Some(proof) = super::trees::by_compute(&goal) else {
-                    return Err(super::Unsupported {
-                        node: p.node,
-                        file: None,
-                        construct: "a proof by compute".into(),
-                        diagnostic: Some(super::SourceError::cannot_compute(self.d.file)),
-                        internal: false,
-                    });
-                };
-                Ok(proof)
-            }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
@@ -3688,7 +3683,16 @@ impl Types<'_> {
                     return unsupported(e.node, "a proof left to find here");
                 };
                 s.next_id = Some(id + 1);
-                Ok(c::TmTree::Hole { id })
+                self.hole_at(id, e.node, s)
+            }
+            K::Names(names) => self.strategy_names(e, names, s),
+            // An argument of a call whose signature is not lowered yet: a
+            // later round has it.
+            K::Hole
+                if matches!(self.d.ty(e.ty), t::Ty::Proof(p)
+                    if matches!(self.d.term(*p).kind, K::Hole)) =>
+            {
+                unsupported(e.node, "a proof of what is not known here")
             }
             K::Hole => {
                 let goal = self.entry_type(e.node, e.ty, s)?;
@@ -4116,81 +4120,152 @@ impl Types<'_> {
         callee: &str,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        if let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal)) {
+        if self.d.strategy(node).is_none()
+            && let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal))
+        {
             return Ok(proof);
         }
-        self.proof_request(node, goal, callee, None, s)
-    }
-
-    /// The id of a new hole at `node`.
-    pub(super) fn fresh_hole(&self, node: t::NodeId, s: &mut Scope) -> R<u32> {
-        let Some(holes) = &mut s.holes else {
-            let Some(id) = s.next_id else {
-                return unsupported(node, "a proof left to find here");
-            };
-            s.next_id = Some(id + 1);
-            return Ok(super::holes::request(id, None));
-        };
-        if holes.len() >= super::holes::LIMIT as usize {
-            return unsupported(node, "too many proof slots in one declaration");
-        }
-        let id = super::holes::request(holes.len() as u32, None);
-        holes.push(super::holes::Hole {
-            id,
-            node,
-            callee: String::new(),
-        });
-        Ok(id)
-    }
-
-    fn proof_request(
-        &self,
-        node: t::NodeId,
-        goal: c::TmTree,
-        callee: &str,
-        procedure: Option<t::Procedure>,
-        s: &mut Scope,
-    ) -> R<c::TmTree> {
-        let Some(holes) = &mut s.holes else {
-            // In a run-time body, a proof is a hole the checker's fill
-            // pass gives the search, with the term it stands in; one under
-            // a binder of the logic is solved with the binders around it
-            // as locals (`elab.hole`).
-            let Some(id) = s.next_id else {
-                return unsupported(node, "a proof left to find here");
-            };
-            if !callee.is_empty()
-                && s.binders.is_empty()
-                && let Some(needs) = &mut s.prerequisites
-            {
-                let slot = if let Some((slot, _)) = needs
-                    .iter()
-                    .find(|(_, prior)| super::opening::same_site(prior, &goal))
-                {
-                    *slot
-                } else {
-                    s.next_id = Some(id + 1);
-                    needs.push((id, goal));
+        // In a run-time body, a proof is a hole the checker's fill pass gives
+        // the search, with the term it stands in; one under a binder of the
+        // logic is solved with the binders around it as locals (`elab.hole`).
+        // What a call needs is found once for each place.
+        if s.holes.is_none()
+            && !callee.is_empty()
+            && s.binders.is_empty()
+            && let Some(needs) = &s.prerequisites
+        {
+            let mut asked = needs.iter();
+            let slot = match asked.find(|(_, prior)| super::opening::same_site(prior, &goal)) {
+                Some((slot, _)) => *slot,
+                None => {
+                    let id = self.fresh_hole(node, callee, s)?;
+                    s.prerequisites.get_or_insert_default().push((id, goal));
                     id
-                };
-                return Ok(c::TmTree::Var { x: need(slot) });
-            }
+                }
+            };
+            return Ok(c::TmTree::Var { x: need(slot) });
+        }
+        let id = self.fresh_hole(node, callee, s)?;
+        let hole = self.hole_at(id, node, s)?;
+        Ok(super::holes::written(goal, hole))
+    }
+
+    /// The id of a new hole at `node`; `callee` as [`Self::hole`] takes it.
+    pub(super) fn fresh_hole(&self, node: t::NodeId, callee: &str, s: &mut Scope) -> R<u32> {
+        let Some(holes) = &mut s.holes else {
+            let Some(id) = s.next_id else {
+                return unsupported(node, "a proof left to find here");
+            };
             s.next_id = Some(id + 1);
-            return Ok(super::holes::written(
-                goal,
-                super::holes::request(id, procedure),
-            ));
+            return Ok(id);
         };
         if holes.len() >= super::holes::LIMIT as usize {
             return unsupported(node, "too many proof slots in one declaration");
         }
-        let id = super::holes::request(holes.len() as u32, procedure);
+        let id = holes.len() as u32;
         holes.push(super::holes::Hole {
             id,
             node,
             callee: callee.to_string(),
         });
-        Ok(super::holes::written(goal, id))
+        Ok(id)
+    }
+
+    /// The proof `p` written for `goal`, which a proof left to find is of.
+    fn given_proof(&self, p: &t::Expr, goal: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
+        match p.kind {
+            t::ExprKind::Hole => self.hole(p.node, goal, "", s),
+            _ => self.term(p, s),
+        }
+    }
+
+    /// The hole `id`, left at `node`, with what the strategy written there
+    /// reads (`logic.prove.strategy`).
+    pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
+        use super::strategy::{COMPUTE, LINEAR, crate_of, request};
+        let within = crate_of(self.d.path_of(self.d.path));
+        let strategy = match self.d.strategy(node) {
+            None => return Ok(c::TmTree::Hole { id }),
+            Some(t::Strategy::Compute) => t_::c(COMPUTE, &[]),
+            Some(t::Strategy::Linear) => t_::c(LINEAR, &[]),
+            Some(t::Strategy::Run(e)) => {
+                // its body is no part of what is proved here
+                let goal = s.goal.take();
+                let outer = std::mem::take(&mut s.given);
+                let strategy = self.term(e, s);
+                let given = std::mem::replace(&mut s.given, outer);
+                s.goal = goal;
+                s.strategies.push((id, node));
+                return Ok(request(id, strategy?, within, self.named_binders(s), given));
+            }
+        };
+        s.strategies.push((id, node));
+        Ok(request(id, strategy, within, self.named_binders(s), vec![]))
+    }
+
+    /// The binders in scope and what the program calls them.
+    fn named_binders(&self, s: &Scope) -> Vec<(String, c::TmTree)> {
+        let binders = s.binders.iter().rev().enumerate();
+        binders
+            .filter_map(|(i, x)| {
+                let name = s.names.get((*x)?.0 as usize)?;
+                Some((name.clone(), c::TmTree::Bound { i: i as u32 }))
+            })
+            .collect()
+    }
+
+    /// `names!(f, ..)` (`logic.strategy.names`): the numbers of what the
+    /// strategy around it is given, a definition with how the kernel opens a
+    /// call of it.
+    fn strategy_names(
+        &self,
+        e: &t::Expr,
+        names: &[t::StrategyName],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        use super::strategy::{Opens, name};
+        let (_, _, args) = self.adt_at(e.node, e.ty)?;
+        let [c::TmTree::Const { name: of, .. }] = args.as_slice() else {
+            return unsupported(e.node, "a list of names of this type");
+        };
+        let of = t_::c(&format!("{of}.mk"), &[]);
+        let mut list = self.construct(e, "Nil", vec![])?;
+        let first = s.given.len();
+        for f in names {
+            let path = self.d.path_of(f.path);
+            if f.lemma {
+                s.given.push(name(path, None));
+                continue;
+            }
+            let Some(def) = self.definition(path) else {
+                return unsupported(e.node, "a logic fn here whose definition does not lower");
+            };
+            // as for `unfold!`: a fn with a measure has its equation once
+            // its proofs are found
+            let equation = if def.fuel.is_some() {
+                Some(super::fuel::unfold_name(path))
+            } else if def.elided {
+                return unsupported(e.node, "a logic fn here without a body");
+            } else if !def.holes.is_empty() {
+                return unsupported(e.node, "a logic fn here whose body has proofs to find");
+            } else {
+                def.opaque
+                    .then(|| proverb_core::proof_kernel::unfold::equation_name(path))
+            };
+            s.given.push(name(
+                path,
+                Some(Opens {
+                    equation,
+                    arity: def.parameters.len(),
+                    recursive: def.recursive,
+                }),
+            ));
+        }
+        for i in (first..s.given.len()).rev() {
+            let name = t_::app(of.clone(), t_::nat(i as u128));
+            list = self.construct(e, "Cons", vec![name, list])?;
+        }
+        Ok(list)
     }
 
     fn lit(&self, e: &t::Expr, l: &t::Lit) -> R<c::TmTree> {
@@ -4573,6 +4648,7 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
+                ..
             } if indices.is_empty() => {
                 let args = args
                     .iter()
@@ -4847,7 +4923,9 @@ impl Types<'_> {
                 &proverb_core::proof_kernel::unfold::equation_name(path),
                 &[],
             );
-            let mut body = super::opening::one_layer(self.env, head, value, spine.clone());
+            let recursion = super::opening::recursion();
+            let f = if def.recursive { &recursion } else { head };
+            let mut body = super::opening::one_layer(self.env, f, value, spine.clone());
             if !needs.is_empty() && (s.prerequisites.is_none() || !s.binders.is_empty()) {
                 // Beta reduction can drop an unused proof parameter. Keep
                 // the original application in a checked let so its needs
@@ -4861,18 +4939,18 @@ impl Types<'_> {
                     body: Box::new(super::holes::shift(&body, 1)),
                 };
             }
-            let proof = if def.recursive {
+            let (body, proof) = if def.recursive {
                 let Some(result) = self.call_result(path, &lhs) else {
                     return unsupported(call.node, "the type of this recursive opening");
                 };
-                let Some(proof) =
+                let Some(opened) =
                     super::opening::recursive_equation(def, equation, head, spine, result, &body)
                 else {
                     return unsupported(call.node, "this recursive opening");
                 };
-                proof
+                opened
             } else {
-                t_::apps(equation, spine)
+                (body, t_::apps(equation, spine))
             };
             s.openings.push(super::opening::Opening {
                 ty: self.call_result(path, &lhs),
@@ -5698,7 +5776,7 @@ impl Types<'_> {
                 return unsupported(e.node, "a call of a logic fn with this many proofs");
             };
             let proof = match n {
-                t::Entry::Given(p) => self.term(p, s)?,
+                t::Entry::Given(p) => self.given_proof(p, *domain, s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
                     self.hole(e.node, *domain, callee, s)?
@@ -5994,12 +6072,10 @@ impl Types<'_> {
         needs: &[t::Entry],
         s: &mut Scope,
     ) -> R<Vec<c::TmTree>> {
-        let (locals, domains, logical) = {
+        let (locals, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
-            (this.locals.clone(), this.domains.clone(), this.logical)
+            (this.locals.clone(), this.logical)
         };
-        // Each of the fn's binders at the call: the arguments, then the
-        // proofs, each due at its `needs` over those before it.
         let mut vals: Vec<c::TmTree> = vec![];
         for x in &locals[..logical] {
             match s.local_at(*x) {
@@ -6007,20 +6083,38 @@ impl Types<'_> {
                 None => return unsupported(e.node, "a logical parameter out of scope"),
             }
         }
+        self.at_binders(e, args, needs, vals, s)
+    }
+
+    /// Each of the fn's binders at a recursive call of it: the logical ones
+    /// `vals`, the arguments, then the proofs, each due at its binder's type
+    /// over those before it.
+    fn at_binders(
+        &self,
+        e: &t::Expr,
+        args: &[t::Expr],
+        needs: &[t::Entry],
+        mut vals: Vec<c::TmTree>,
+        s: &mut Scope,
+    ) -> R<Vec<c::TmTree>> {
+        let domains = {
+            let this = s.this.as_ref().expect("in a logic fn");
+            this.domains.clone()
+        };
         for a in args {
             let j = vals.len();
             let t = self.recursive_arg(a, &rebase(&domains[j], j, &vals), s)?;
             vals.push(t);
         }
         let callee = this_name(&s.this);
-        for n in needs {
+        for need in needs {
             let j = vals.len();
-            if j >= locals.len() {
+            if j >= domains.len() {
                 return unsupported(e.node, "a recursive call with this many proofs");
             }
             let goal = rebase(&domains[j], j, &vals);
-            let proof = match n {
-                t::Entry::Given(p) => self.term(p, s)?,
+            let proof = match need {
+                t::Entry::Given(p) => self.given_proof(p, goal, s)?,
                 t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -6028,7 +6122,7 @@ impl Types<'_> {
             };
             vals.push(proof);
         }
-        if vals.len() != locals.len() {
+        if vals.len() != domains.len() {
             return unsupported(e.node, "a recursive call with this many proofs");
         }
         Ok(vals)
@@ -6067,9 +6161,9 @@ impl Types<'_> {
         measure: c::TmTree,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        let (locals, domains, logical) = {
+        let (locals, logical) = {
             let this = s.this.as_ref().expect("in a logic fn");
-            (this.locals.clone(), this.domains.clone(), this.logical)
+            (this.locals.clone(), this.logical)
         };
         let n = locals.len();
         // The recursion is the binder after the fn's own.
@@ -6083,32 +6177,9 @@ impl Types<'_> {
                 None => return unsupported(e.node, "a recursive call where a parameter is hidden"),
             }
         }
-        let mut vals: Vec<c::TmTree> = own[..logical].to_vec();
-        for a in args {
-            let j = vals.len();
-            let t = self.recursive_arg(a, &rebase(&domains[j], j, &vals), s)?;
-            vals.push(t);
-        }
-        let callee = this_name(&s.this);
-        for need in needs {
-            let j = vals.len();
-            if j >= n {
-                return unsupported(e.node, "a recursive call with this many proofs");
-            }
-            let goal = rebase(&domains[j], j, &vals);
-            let proof = match need {
-                t::Entry::Given(p) => self.term(p, s)?,
-                t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
-                t::Entry::Perm { .. } => {
-                    return unsupported(e.node, "a permission passed to a logic fn");
-                }
-            };
-            vals.push(proof);
-        }
-        if vals.len() != n {
-            return unsupported(e.node, "a recursive call with this many proofs");
-        }
+        let vals = self.at_binders(e, args, needs, own[..logical].to_vec(), s)?;
         let smaller = t_::nat_lt(rebase(&measure, n, &vals), rebase(&measure, n, &own));
+        let callee = this_name(&s.this);
         let proof = self.hole(e.node, smaller, &callee, s)?;
         Ok(t_::apps(rec, vals.into_iter().chain([proof])))
     }
@@ -6540,9 +6611,10 @@ impl Types<'_> {
         };
         let t = self.term(from, s)?;
         let u = self.term(to, s)?;
+        let due = t_::eq(ty.clone(), t.clone(), u.clone());
         let h = match proof {
-            Some(p) => self.term(p, s)?,
-            None => self.hole(from.node, t_::eq(ty.clone(), t.clone(), u.clone()), "", s)?,
+            Some(p) => self.given_proof(p, due, s)?,
+            None => self.hole(from.node, due, "", s)?,
         };
         s.openings.truncate(outer);
         // each side read as the compared ones are (`logic.rewrite.compare`):
@@ -6776,6 +6848,18 @@ impl Types<'_> {
         if !f.gives.is_empty() {
             return unsupported(node, "a logic fn with `gives`");
         }
+        // the signature's proofs to find: a trait's member has none, its
+        // type being over the trait's variables
+        let mut proofs = super::holes::SignatureProofs {
+            path: self.d.path_of(self.d.path),
+            generic: &binders,
+            found: vec![],
+        };
+        let signature_scope = || {
+            let mut s = new_scope();
+            s.holes = member.is_none().then(Vec::new);
+            s
+        };
         // The logical parameters first, then the parameters, each a binder
         // over those before it (`logic.fn`).
         let mut domains = vec![];
@@ -6798,7 +6882,7 @@ impl Types<'_> {
             .chain(f.params.iter().map(|q| q.local))
         {
             let l = self.d_fn_local(node, x)?;
-            let mut scope = new_scope();
+            let mut scope = signature_scope();
             // a proof parameter's type is its proposition
             let d = self.under_all(&locals, &mut scope, |s| {
                 let result = match self.d.ty(l.ty) {
@@ -6815,19 +6899,23 @@ impl Types<'_> {
             // A model type may read the binders before it, as an indexed
             // member does (`ModelOf<Self::Inside<{k}>>`).
             let d = self.over_binders(node, f, &locals, d)?;
-            domains.push(d);
+            let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
+            let openings = openings.expect("those of this binder");
+            domains.push(proofs.name(d, &domains, &holes, openings));
             locals.push(x);
         }
         // Each `needs` a proof binder after the parameters, its
         // proposition over them and the proofs before it (`fn.contract`).
         for n in &f.needs {
-            let mut scope = new_scope();
+            let mut scope = signature_scope();
             let r#type = self.under_all(&locals, &mut scope, |s| {
                 let result = self.entry_type(node, n.ty, s);
                 opened.push(std::mem::take(&mut s.openings));
                 result
             })?;
-            domains.push(r#type);
+            let (holes, openings) = (scope.holes.unwrap_or_default(), opened.last_mut());
+            let openings = openings.expect("those of this binder");
+            domains.push(proofs.name(r#type, &domains, &holes, openings));
             locals.push(n.local);
         }
         // The result's type, over the parameters and proofs: a proof's
@@ -6835,16 +6923,18 @@ impl Types<'_> {
         let mut return_openings = vec![];
         let ret = match self.d.ty(f.ret) {
             t::Ty::Proof(_) | t::Ty::Arrow { .. } => {
-                let mut scope = new_scope();
+                let mut scope = signature_scope();
                 if !with_body && member.is_none() {
                     scope.width_predecessor = Some(t_::var(super::PRED));
                 }
 
-                self.under_all(&locals, &mut scope, |s| {
+                let ty = self.under_all(&locals, &mut scope, |s| {
                     let ty = self.entry_type(node, f.ret, s)?;
                     return_openings = std::mem::take(&mut s.openings);
                     Ok(ty)
-                })?
+                })?;
+                let holes = scope.holes.unwrap_or_default();
+                proofs.name(ty, &domains, &holes, &mut return_openings)
             }
             _ => {
                 let ret = self.logical_type(node, f.ret)?;
@@ -6881,11 +6971,19 @@ impl Types<'_> {
         let mut proof_sites = None;
         let mut fuel = None;
         let mut recursive = false;
+        // a step of `std::proof` that the compiler runs
+        let mut step = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
                 Some(name) => t_::c(name, &[]),
-                None => return unsupported(node, "this language item in logic"),
+                None => match super::strategy::declared(item, path, &domains, &ret) {
+                    Some(value) => {
+                        step = true;
+                        value
+                    }
+                    None => return unsupported(node, "this language item in logic"),
+                },
             },
             (None, None) => return unsupported(node, "a logic fn without a body"),
             (Some(b), _) => {
@@ -7016,6 +7114,15 @@ impl Types<'_> {
             let (t, v) = std::mem::replace(&mut **pair, (t_::c("True", &[]), t_::c("True", &[])));
             **pair = (close(t, &names, CONTRACT)?, close(v, &names, CONTRACT)?);
         }
+        let mut found = vec![];
+        for p in proofs.found {
+            const SIGNATURE: &str = "a generic logic fn with this signature";
+            found.push(super::holes::SignatureProof {
+                ty: close(p.ty, &names, SIGNATURE)?,
+                value: close(p.value, &names, SIGNATURE)?,
+                ..p
+            });
+        }
         for (_, domain) in binders.iter().rev() {
             names.pop();
             let domain = close(domain.clone(), &names, BODY)?;
@@ -7028,6 +7135,12 @@ impl Types<'_> {
                     std::mem::replace(&mut **pair, (t_::c("True", &[]), t_::c("True", &[])));
                 **pair = (pi(domain.clone(), t), lam(v));
             }
+            let over = |p: super::holes::SignatureProof| super::holes::SignatureProof {
+                ty: pi(domain.clone(), p.ty),
+                value: lam(p.value),
+                ..p
+            };
+            found = found.into_iter().map(over).collect();
             value = lam(value);
             ty = pi(domain, ty);
         }
@@ -7058,23 +7171,44 @@ impl Types<'_> {
                 internal: false,
             });
         }
-        let mut parameters: Vec<String> = binders.into_iter().map(|(x, _)| x).collect();
+        let mut parameters: Vec<String> = binders.iter().map(|(x, _)| x.clone()).collect();
         for x in &locals {
             parameters.push(self.d_fn_local(node, *x)?.name);
         }
+        let opaque = step
+            || !own
+                && self
+                    .env
+                    .source_logic
+                    .contains_key(self.d.path_of(self.d.path));
+        let proof = |p: super::holes::SignatureProof| {
+            let over = binders.len() + p.arity;
+            let def = super::LogicDef {
+                proof_sites: None,
+                adapter: None,
+                ty: p.ty,
+                value: p.value.into(),
+                holes: vec![p.hole],
+                signature: vec![],
+                fuel: None,
+                elided: false,
+                opaque,
+                parameters: parameters.iter().take(over).cloned().collect(),
+                recursive: false,
+                level: 0,
+            };
+            (p.name, def)
+        };
         Ok(super::LogicDef {
             proof_sites,
             adapter,
             ty,
             value: value.into(),
             holes,
+            signature: found.into_iter().map(proof).collect(),
             fuel,
-            elided: with_body && f.body.is_none(),
-            opaque: !own
-                && self
-                    .env
-                    .source_logic
-                    .contains_key(self.d.path_of(self.d.path)),
+            elided: with_body && f.body.is_none() && !step,
+            opaque,
             parameters,
             recursive,
             level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
@@ -7276,14 +7410,10 @@ impl Types<'_> {
             }
             O::Add | O::Mul => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::Add, Sort::Nat) => "Nat.add",
-                    (O::Mul, Sort::Nat) => "Nat.mul",
-                    (O::Add, Sort::Int) => "Int.add",
-                    (O::Mul, Sort::Int) => "Int.mul",
-                    _ => return unsupported(node, "arithmetic of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "arithmetic of this type"),
+                }
             }
             O::Sub => {
                 if result != Sort::Int {
@@ -7303,19 +7433,12 @@ impl Types<'_> {
                 }
                 t_::app(t_::c("Int.neg", &[]), at(s, 0, Sort::Int)?)
             }
-            // `Nat` division is the prelude's, total (`n / 0` is `0`); `Int`
-            // division rounds toward zero and the remainder has the
-            // dividend's sign (`ops.int.div`).
             O::Div | O::Rem => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::Div, Sort::Nat) => "Nat.div",
-                    (O::Rem, Sort::Nat) => "Nat.mod",
-                    (O::Div, Sort::Int) => "Int.tdiv",
-                    (O::Rem, Sort::Int) => "Int.tmod",
-                    _ => return unsupported(node, "arithmetic of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "arithmetic of this type"),
+                }
             }
             O::Lt | O::Le | O::Gt | O::Ge => {
                 let (a, b) = two(s, common)?;
@@ -7400,39 +7523,21 @@ impl Types<'_> {
                 let p_under = s.under(None, |s| at(s, 0, Sort::Prop))?;
                 t_::and_prop(pi(p, q_under), pi(q, p_under))
             }
-            // On `Nat` the kernel's own; on `Int` the prelude's, on the
-            // infinite two's complement bits (`ops.trait.logic`).
             O::BitAnd | O::BitOr | O::BitXor => {
                 let (a, b) = two(s, result)?;
-                let name = match (op, result) {
-                    (O::BitAnd, Sort::Nat) => "Nat.land",
-                    (O::BitOr, Sort::Nat) => "Nat.lor",
-                    (O::BitXor, Sort::Nat) => "Nat.xor",
-                    (O::BitAnd, Sort::Int) => "Int.land",
-                    (O::BitOr, Sort::Int) => "Int.lor",
-                    (O::BitXor, Sort::Int) => "Int.xor",
-                    _ => return unsupported(node, "a bit operation of this type"),
-                };
-                t_::nat_op(name, a, b)
+                match arithmetic(op, result, a, b) {
+                    Some(t) => t,
+                    None => return unsupported(node, "a bit operation of this type"),
+                }
             }
-            // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the
-            // floor of `a / 2^n` (`Int.fdivNat` on `Int`).
             O::Shl | O::Shr => {
                 if args.len() != 2 || sorts[1] != Sort::Nat {
                     return unsupported(node, "a shift with this count");
                 }
                 let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
-                // `2^n` by the prelude's `pow2`, as the core states a
-                // shift's result with it.
-                let p = t_::pow2_of(n);
-                match (op, result) {
-                    (O::Shl, Sort::Nat) => t_::nat_op("Nat.mul", a, p),
-                    (O::Shr, Sort::Nat) => t_::nat_op("Nat.div", a, p),
-                    (O::Shl, Sort::Int) => {
-                        t_::nat_op("Int.mul", a, t_::app(t_::c("Int.ofNat", &[]), p))
-                    }
-                    (O::Shr, Sort::Int) => t_::nat_op("Int.fdivNat", a, p),
-                    _ => return unsupported(node, "a shift of this type"),
+                match arithmetic(op, result, a, n) {
+                    Some(t) => t,
+                    None => return unsupported(node, "a shift of this type"),
                 }
             }
             O::Complement => {
@@ -7467,6 +7572,51 @@ fn ordered(sort: Sort, strict: bool, a: c::TmTree, b: c::TmTree) -> Option<c::Tm
         (Sort::Int, false) => t_::nat_op("Int.le", a, b),
         _ => return None,
     })
+}
+
+/// `a op b` on two `Nat`s or two `Int`s, `sort` theirs and the result's, or a
+/// shift of `a` by the `Nat` `b`. None for a `-` of `Nat`s, whose result is an
+/// `Int`, and where logic has no such operation.
+pub(super) fn arithmetic(
+    op: t::LogicOp,
+    sort: Sort,
+    a: c::TmTree,
+    b: c::TmTree,
+) -> Option<c::TmTree> {
+    use t::LogicOp as O;
+    // The count is a `Nat`: `a << n` is `a * 2^n`, `a >> n` the floor of
+    // `a / 2^n`, `2^n` by the prelude's `pow2`, as the core states a shift's
+    // result with it.
+    let b = match (op, sort) {
+        (O::Shl, Sort::Int) => t_::app(t_::c("Int.ofNat", &[]), t_::pow2_of(b)),
+        (O::Shl | O::Shr, _) => t_::pow2_of(b),
+        _ => b,
+    };
+    let name = match (op, sort) {
+        (O::Add, Sort::Nat) => "Nat.add",
+        (O::Add, Sort::Int) => "Int.add",
+        (O::Sub, Sort::Int) => "Int.sub",
+        (O::Mul | O::Shl, Sort::Nat) => "Nat.mul",
+        (O::Mul | O::Shl, Sort::Int) => "Int.mul",
+        // `Nat` division is the prelude's, total (`n / 0` is `0`); `Int`
+        // division rounds toward zero and the remainder has the dividend's
+        // sign (`ops.int.div`).
+        (O::Div | O::Shr, Sort::Nat) => "Nat.div",
+        (O::Rem, Sort::Nat) => "Nat.mod",
+        (O::Div, Sort::Int) => "Int.tdiv",
+        (O::Rem, Sort::Int) => "Int.tmod",
+        (O::Shr, Sort::Int) => "Int.fdivNat",
+        // On `Nat` the kernel's own; on `Int` the prelude's, on the infinite
+        // two's complement bits (`ops.trait.logic`).
+        (O::BitAnd, Sort::Nat) => "Nat.land",
+        (O::BitOr, Sort::Nat) => "Nat.lor",
+        (O::BitXor, Sort::Nat) => "Nat.xor",
+        (O::BitAnd, Sort::Int) => "Int.land",
+        (O::BitOr, Sort::Int) => "Int.lor",
+        (O::BitXor, Sort::Int) => "Int.xor",
+        _ => return None,
+    };
+    Some(t_::nat_op(name, a, b))
 }
 
 /// What the run-time comparison `op` of two numbers states of their models
