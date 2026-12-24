@@ -162,8 +162,10 @@ pub(super) fn expand(world: &mut World, done: usize) {
                 .map(|d| d.3)
                 .or_else(|| model.first().map(|m| m.1));
             // the law proofs open `PartialEquiv`'s relation by its path
-            let partial_equiv = world
-                .lang_item("logic.partial_equiv")
+            let mut relations = (direct.iter().map(|d| d.0)).chain(model.iter().map(|m| m.0));
+            let partial_equiv = (relations.any(|relation| relation != DECIDABLE_EQ))
+                .then(|| world.lang_item("logic.partial_equiv"))
+                .flatten()
                 .map(|id| import(world, id, &prefix, &mut imports))
                 .unwrap_or_default();
             for (relation, path, id, at) in direct {
