@@ -287,6 +287,9 @@ struct Walk<'a, 'p> {
     k: &'a c::kernel::Kernel<'p>,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
+    /// The law entries of the first entries of `l` ([`super::laws::entries`]),
+    /// read when a hole first needs them.
+    laws: Vec<Vec<super::laws::Entry>>,
     /// The `Nat` quotients written in the term the walk began at and in
     /// each binder's body it has opened on the way to where it stands, its
     /// variables named locals: they give their facts to a hole
@@ -312,6 +315,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             k,
             l: l.to_vec(),
             fresh: 0,
+            laws: vec![],
             written: vec![quotient::quotients(st, t)],
             parameters: &[],
             names: vec![],
@@ -369,6 +373,17 @@ impl<'a, 'p> Walk<'a, 'p> {
     /// context the search reads, each bound by a `let` around the proof
     /// found.
     fn solve(&mut self, st: &mut Store, id: u32, goal: c::Tm) -> Result<c::Tm, Unfilled> {
+        // `rewrite x => unfold!(f(y));` asks for `x === u` with `u` the body
+        // of `x`: true by conversion, so it needs none of the facts below
+        if !is_written(id)
+            && procedure(id).is_none()
+            && let Some(("Eq", _, args)) = term::spine(st, goal)
+            && let [ty, _, _] = args[..]
+            && matches!(st.tm_view(ty), View::Sort { u: 0 })
+            && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
+        {
+            return Ok(proof);
+        }
         let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
         for q in self.written.iter().flatten() {
             if !pairs.contains(q) {
@@ -383,7 +398,10 @@ impl<'a, 'p> Walk<'a, 'p> {
         }
         // each law of each relation's dictionary in scope, named
         // (`logic.hole.laws`)
-        facts.extend(super::laws::entries(self.k, st, &self.l));
+        for (x, a) in &self.l[self.laws.len()..] {
+            self.laws.push(super::laws::entries(self.k, st, x, a));
+        }
+        facts.extend(self.laws.iter().flatten().cloned());
         facts.extend(super::laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
@@ -422,6 +440,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         let filled = self.term(st, open);
         self.written.pop();
         self.l.pop();
+        self.laws.truncate(self.l.len());
         term::bind_var(st, filled?, &x).ok_or(Unfilled::Form)
     }
 

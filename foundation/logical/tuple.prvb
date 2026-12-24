@@ -6,6 +6,20 @@
 use foundation::cmp::{PartialEq, Eq};
 use foundation::logical;
 
+// `&&` taken apart and put together. The laws below name each part
+// with these: a `_` for each would read every fact before it.
+logic fn init<p: Prop, q: Prop>(h: @(p && q)) -> @(p) {
+    _
+}
+
+logic fn last<p: Prop, q: Prop>(h: @(p && q)) -> @(q) {
+    _
+}
+
+logic fn both<p: Prop, q: Prop>(x: @(p), y: @(q)) -> @(p && q) {
+    _
+}
+
 impl logical::PartialEquiv for () {
     logic fn equiv(a: Self, b: Self) -> Prop {
         a === b
@@ -53,33 +67,61 @@ impl<A0: ?Discard + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h1: @(a.0 == b.0) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(b.0 == a.0) = {
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let r1: @(b.0 == a.0) = e0;
+            r1
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let e0 = A0::symm(a.0, b.0, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h11: @(a.0 == b.0) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h21: @(b.0 == c.0) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(a.0 == c.0) = {
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let r1: @(a.0 == c.0) = e0;
+            r1
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        _
+        r
     }
 }
 
 impl<A0: ?Discard + logical::Equiv> logical::Equiv for (A0,) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(a.0 == a.0) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let r1: @(a.0 == a.0) = e0;
+            r1
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        _
+        r
     }
 }
 
 impl<A0: ?Discard + logical::ExactEquiv> logical::ExactEquiv for (A0,) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let e0 = A0::exact(a.0, b.0, _);
+        let h1: @(a.0 == b.0) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
         let g: @((a.0,) === (b.0,)) = _;
         g
     }
@@ -106,29 +148,62 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h2: @(a.0 == b.0 && a.1 == b.1) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(b.0 == a.0 && b.1 == a.1) = {
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            r2
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h12: @(a.0 == b.0 && a.1 == b.1) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h22: @(b.0 == c.0 && b.1 == c.1) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(a.0 == c.0 && a.1 == c.1) = {
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            r2
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        _
+        r
     }
 }
 
 impl<A0: ?Discard + logical::Equiv, A1: ?Discard + logical::Equiv> logical::Equiv for (A0, A1) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(a.0 == a.0 && a.1 == a.1) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            r2
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        _
+        r
     }
 }
 
@@ -137,9 +212,15 @@ impl<
     A1: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
         let g: @((a.0, a.1) === (b.0, b.1)) = _;
         g
     }
@@ -167,22 +248,58 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = {
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            r3
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = {
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            r3
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        _
+        r
     }
 }
 
@@ -192,11 +309,17 @@ impl<
     A2: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            r3
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        _
+        r
     }
 }
 
@@ -206,10 +329,18 @@ impl<
     A2: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
         let g: @((a.0, a.1, a.2) === (b.0, b.1, b.2)) = _;
         g
     }
@@ -242,24 +373,68 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = {
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            r4
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = {
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            r4
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        _
+        r
     }
 }
 
@@ -270,12 +445,19 @@ impl<
     A3: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            r4
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        _
+        r
     }
 }
 
@@ -286,11 +468,21 @@ impl<
     A3: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
         let g: @((a.0, a.1, a.2, a.3) === (b.0, b.1, b.2, b.3)) = _;
         g
     }
@@ -330,29 +522,80 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) = {
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            r5
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) = {
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            r5
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        _
+        r
     }
 }
 
@@ -364,13 +607,22 @@ impl<
     A4: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            r5
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        _
+        r
     }
 }
 
@@ -382,13 +634,24 @@ impl<
     A4: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
         let g: @((a.0, a.1, a.2, a.3, a.4) === (b.0, b.1, b.2, b.3, b.4)) = _;
         g
     }
@@ -431,31 +694,109 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+        ) = {
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            r6
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h16: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h26: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+        ) = {
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            r6
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        _
+        r
     }
 }
 
@@ -468,14 +809,29 @@ impl<
     A5: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            r6
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        _
+        r
     }
 }
 
@@ -488,14 +844,29 @@ impl<
     A5: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
         let g: @((a.0, a.1, a.2, a.3, a.4, a.5) === (b.0, b.1, b.2, b.3, b.4, b.5)) = _;
         g
     }
@@ -543,33 +914,141 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+        ) = {
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            r7
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h17: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h27: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                && b.6 == c.6
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+        ) = {
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            r7
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let bc4: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        _
+        r
     }
 }
 
@@ -583,15 +1062,36 @@ impl<
     A6: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            r7
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        _
+        r
     }
 }
 
@@ -605,15 +1105,36 @@ impl<
     A6: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
         let g: @((a.0, a.1, a.2, a.3, a.4, a.5, a.6) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6)) = _;
         g
     }
@@ -667,38 +1188,178 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+                && b.7 == a.7
+        ) = {
+            let h_7: @(a.7 == b.7) = last(h8);
+            let h7: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h8);
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let e7: @(b.7 == a.7) = A7::symm(a.7, b.7, h_7);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+            ) =
+                both(r7, e7);
+            r8
+        };
         rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        let e7 = A7::symm(a.7, b.7, _);
-        _
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+        let h18: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h28: @(
+            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                && b.6 == c.6
+                && b.7 == c.7
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+                && a.7 == c.7
+        ) = {
+            let h1_7: @(a.7 == b.7) = last(h18);
+            let h17: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h18);
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_7: @(b.7 == c.7) = last(h28);
+            let h27: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+            ) =
+                init(h28);
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let e7: @(a.7 == c.7) = A7::trans(a.7, b.7, c.7, h1_7, h2_7);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+            ) =
+                both(r7, e7);
+            r8
+        };
         rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let bc5: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = _;
-        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        let e7 = A7::trans(a.7, b.7, c.7, _, _);
-        _
+        r
     }
 }
 
@@ -713,16 +1374,44 @@ impl<
     A7: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+                && a.7 == a.7
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let e7: @(a.7 == a.7) = A7::refl(a.7);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+            ) =
+                both(r7, e7);
+            r8
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        let e7 = A7::refl(a.7);
-        _
+        r
     }
 }
 
@@ -737,17 +1426,44 @@ impl<
     A7: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
-        let e7 = A7::exact(a.7, b.7, _);
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_7: @(a.7 == b.7) = last(h8);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) =
+            init(h8);
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
+        let e7 = A7::exact(a.7, b.7, h_7);
         let g: @(
             (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7)
         ) = _;
@@ -808,46 +1524,220 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab6: @(
+        let h9: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        let e7 = A7::symm(a.7, b.7, _);
-        let e8 = A8::symm(a.8, b.8, _);
-        _
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+                && b.7 == a.7
+                && b.8 == a.8
+        ) = {
+            let h_8: @(a.8 == b.8) = last(h9);
+            let h8: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h9);
+            let h_7: @(a.7 == b.7) = last(h8);
+            let h7: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h8);
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let e7: @(b.7 == a.7) = A7::symm(a.7, b.7, h_7);
+            let e8: @(b.8 == a.8) = A8::symm(a.8, b.8, h_8);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+            ) =
+                both(r8, e8);
+            r9
+        };
+        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab6: @(
+        let h19: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let bc6: @(
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h29: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
-        ) = _;
-        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        let e7 = A7::trans(a.7, b.7, c.7, _, _);
-        let e8 = A8::trans(a.8, b.8, c.8, _, _);
-        _
+                && b.6 == c.6
+                && b.7 == c.7
+                && b.8 == c.8
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+                && a.7 == c.7
+                && a.8 == c.8
+        ) = {
+            let h1_8: @(a.8 == b.8) = last(h19);
+            let h18: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h19);
+            let h1_7: @(a.7 == b.7) = last(h18);
+            let h17: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h18);
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_8: @(b.8 == c.8) = last(h29);
+            let h28: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+            ) =
+                init(h29);
+            let h2_7: @(b.7 == c.7) = last(h28);
+            let h27: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+            ) =
+                init(h28);
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let e7: @(a.7 == c.7) = A7::trans(a.7, b.7, c.7, h1_7, h2_7);
+            let e8: @(a.8 == c.8) = A8::trans(a.8, b.8, c.8, h1_8, h2_8);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+            ) =
+                both(r8, e8);
+            r9
+        };
+        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
+        r
     }
 }
 
@@ -863,17 +1753,53 @@ impl<
     A8: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+                && a.7 == a.7
+                && a.8 == a.8
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let e7: @(a.7 == a.7) = A7::refl(a.7);
+            let e8: @(a.8 == a.8) = A8::refl(a.8);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+            ) =
+                both(r8, e8);
+            r9
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        let e7 = A7::refl(a.7);
-        let e8 = A8::refl(a.8);
-        _
+        r
     }
 }
 
@@ -889,20 +1815,53 @@ impl<
     A8: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab6: @(
+        let h9: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
-        let e7 = A7::exact(a.7, b.7, _);
-        let e8 = A8::exact(a.8, b.8, _);
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_8: @(a.8 == b.8) = last(h9);
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) =
+            init(h9);
+        let h_7: @(a.7 == b.7) = last(h8);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) =
+            init(h8);
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
+        let e7 = A7::exact(a.7, b.7, h_7);
+        let e8 = A8::exact(a.8, b.8, h_8);
         let g: @(
             (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8)
                 === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8)
@@ -969,51 +1928,267 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab7: @(
+        let h10: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = _;
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        let e7 = A7::symm(a.7, b.7, _);
-        let e8 = A8::symm(a.8, b.8, _);
-        let e9 = A9::symm(a.9, b.9, _);
-        _
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+                && b.7 == a.7
+                && b.8 == a.8
+                && b.9 == a.9
+        ) = {
+            let h_9: @(a.9 == b.9) = last(h10);
+            let h9: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h10);
+            let h_8: @(a.8 == b.8) = last(h9);
+            let h8: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h9);
+            let h_7: @(a.7 == b.7) = last(h8);
+            let h7: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h8);
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let e7: @(b.7 == a.7) = A7::symm(a.7, b.7, h_7);
+            let e8: @(b.8 == a.8) = A8::symm(a.8, b.8, h_8);
+            let e9: @(b.9 == a.9) = A9::symm(a.9, b.9, h_9);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+            ) =
+                both(r9, e9);
+            r10
+        };
+        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab7: @(
+        let h110: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = _;
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let bc7: @(
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h210: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
-        ) = _;
-        let bc4: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        let e7 = A7::trans(a.7, b.7, c.7, _, _);
-        let e8 = A8::trans(a.8, b.8, c.8, _, _);
-        let e9 = A9::trans(a.9, b.9, c.9, _, _);
-        _
+                && b.7 == c.7
+                && b.8 == c.8
+                && b.9 == c.9
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+                && a.7 == c.7
+                && a.8 == c.8
+                && a.9 == c.9
+        ) = {
+            let h1_9: @(a.9 == b.9) = last(h110);
+            let h19: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h110);
+            let h1_8: @(a.8 == b.8) = last(h19);
+            let h18: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h19);
+            let h1_7: @(a.7 == b.7) = last(h18);
+            let h17: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h18);
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_9: @(b.9 == c.9) = last(h210);
+            let h29: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+            ) =
+                init(h210);
+            let h2_8: @(b.8 == c.8) = last(h29);
+            let h28: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+            ) =
+                init(h29);
+            let h2_7: @(b.7 == c.7) = last(h28);
+            let h27: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+            ) =
+                init(h28);
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let e7: @(a.7 == c.7) = A7::trans(a.7, b.7, c.7, h1_7, h2_7);
+            let e8: @(a.8 == c.8) = A8::trans(a.8, b.8, c.8, h1_8, h2_8);
+            let e9: @(a.9 == c.9) = A9::trans(a.9, b.9, c.9, h1_9, h2_9);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+            ) =
+                both(r9, e9);
+            r10
+        };
+        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
+        r
     }
 }
 
@@ -1030,18 +2205,63 @@ impl<
     A9: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+                && a.7 == a.7
+                && a.8 == a.8
+                && a.9 == a.9
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let e7: @(a.7 == a.7) = A7::refl(a.7);
+            let e8: @(a.8 == a.8) = A8::refl(a.8);
+            let e9: @(a.9 == a.9) = A9::refl(a.9);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+            ) =
+                both(r9, e9);
+            r10
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        let e7 = A7::refl(a.7);
-        let e8 = A8::refl(a.8);
-        let e9 = A9::refl(a.9);
-        _
+        r
     }
 }
 
@@ -1058,22 +2278,63 @@ impl<
     A9: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab7: @(
+        let h10: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = _;
-        let ab4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
-        let e7 = A7::exact(a.7, b.7, _);
-        let e8 = A8::exact(a.8, b.8, _);
-        let e9 = A9::exact(a.9, b.9, _);
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_9: @(a.9 == b.9) = last(h10);
+        let h9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) =
+            init(h10);
+        let h_8: @(a.8 == b.8) = last(h9);
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) =
+            init(h9);
+        let h_7: @(a.7 == b.7) = last(h8);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) =
+            init(h8);
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
+        let e7 = A7::exact(a.7, b.7, h_7);
+        let e8 = A8::exact(a.8, b.8, h_8);
+        let e9 = A9::exact(a.9, b.9, h_9);
         let g: @(
             (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9)
                 === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9)
@@ -1146,59 +2407,319 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab8: @(
+        let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = _;
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        let e7 = A7::symm(a.7, b.7, _);
-        let e8 = A8::symm(a.8, b.8, _);
-        let e9 = A9::symm(a.9, b.9, _);
-        let e10 = A10::symm(a.10, b.10, _);
-        _
+                && a.8 == b.8
+                && a.9 == b.9
+                && a.10 == b.10
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+                && b.7 == a.7
+                && b.8 == a.8
+                && b.9 == a.9
+                && b.10 == a.10
+        ) = {
+            let h_10: @(a.10 == b.10) = last(h11);
+            let h10: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+            ) =
+                init(h11);
+            let h_9: @(a.9 == b.9) = last(h10);
+            let h9: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h10);
+            let h_8: @(a.8 == b.8) = last(h9);
+            let h8: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h9);
+            let h_7: @(a.7 == b.7) = last(h8);
+            let h7: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h8);
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let e7: @(b.7 == a.7) = A7::symm(a.7, b.7, h_7);
+            let e8: @(b.8 == a.8) = A8::symm(a.8, b.8, h_8);
+            let e9: @(b.9 == a.9) = A9::symm(a.9, b.9, h_9);
+            let e10: @(b.10 == a.10) = A10::symm(a.10, b.10, h_10);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+                    && b.10 == a.10
+            ) =
+                both(r10, e10);
+            r11
+        };
+        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab8: @(
+        let h111: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = _;
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let bc8: @(
+                && a.8 == b.8
+                && a.9 == b.9
+                && a.10 == b.10
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h211: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
                 && b.7 == c.7
-        ) = _;
-        let bc5: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = _;
-        let bc2: @(b.0 == c.0 && b.1 == c.1) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        let e7 = A7::trans(a.7, b.7, c.7, _, _);
-        let e8 = A8::trans(a.8, b.8, c.8, _, _);
-        let e9 = A9::trans(a.9, b.9, c.9, _, _);
-        let e10 = A10::trans(a.10, b.10, c.10, _, _);
-        _
+                && b.8 == c.8
+                && b.9 == c.9
+                && b.10 == c.10
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+                && a.7 == c.7
+                && a.8 == c.8
+                && a.9 == c.9
+                && a.10 == c.10
+        ) = {
+            let h1_10: @(a.10 == b.10) = last(h111);
+            let h110: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+            ) =
+                init(h111);
+            let h1_9: @(a.9 == b.9) = last(h110);
+            let h19: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h110);
+            let h1_8: @(a.8 == b.8) = last(h19);
+            let h18: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h19);
+            let h1_7: @(a.7 == b.7) = last(h18);
+            let h17: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h18);
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_10: @(b.10 == c.10) = last(h211);
+            let h210: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+                    && b.9 == c.9
+            ) =
+                init(h211);
+            let h2_9: @(b.9 == c.9) = last(h210);
+            let h29: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+            ) =
+                init(h210);
+            let h2_8: @(b.8 == c.8) = last(h29);
+            let h28: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+            ) =
+                init(h29);
+            let h2_7: @(b.7 == c.7) = last(h28);
+            let h27: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+            ) =
+                init(h28);
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let e7: @(a.7 == c.7) = A7::trans(a.7, b.7, c.7, h1_7, h2_7);
+            let e8: @(a.8 == c.8) = A8::trans(a.8, b.8, c.8, h1_8, h2_8);
+            let e9: @(a.9 == c.9) = A9::trans(a.9, b.9, c.9, h1_9, h2_9);
+            let e10: @(a.10 == c.10) = A10::trans(a.10, b.10, c.10, h1_10, h2_10);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+                    && a.10 == c.10
+            ) =
+                both(r10, e10);
+            r11
+        };
+        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
+        r
     }
 }
 
@@ -1216,19 +2737,74 @@ impl<
     A10: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+                && a.7 == a.7
+                && a.8 == a.8
+                && a.9 == a.9
+                && a.10 == a.10
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let e7: @(a.7 == a.7) = A7::refl(a.7);
+            let e8: @(a.8 == a.8) = A8::refl(a.8);
+            let e9: @(a.9 == a.9) = A9::refl(a.9);
+            let e10: @(a.10 == a.10) = A10::refl(a.10);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+                    && a.10 == a.10
+            ) =
+                both(r10, e10);
+            r11
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        let e7 = A7::refl(a.7);
-        let e8 = A8::refl(a.8);
-        let e9 = A9::refl(a.9);
-        let e10 = A10::refl(a.10);
-        _
+        r
     }
 }
 
@@ -1246,25 +2822,74 @@ impl<
     A10: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab8: @(
+        let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = _;
-        let ab5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = _;
-        let ab2: @(a.0 == b.0 && a.1 == b.1) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
-        let e7 = A7::exact(a.7, b.7, _);
-        let e8 = A8::exact(a.8, b.8, _);
-        let e9 = A9::exact(a.9, b.9, _);
-        let e10 = A10::exact(a.10, b.10, _);
+                && a.8 == b.8
+                && a.9 == b.9
+                && a.10 == b.10
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_10: @(a.10 == b.10) = last(h11);
+        let h10: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+        ) =
+            init(h11);
+        let h_9: @(a.9 == b.9) = last(h10);
+        let h9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) =
+            init(h10);
+        let h_8: @(a.8 == b.8) = last(h9);
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) =
+            init(h9);
+        let h_7: @(a.7 == b.7) = last(h8);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) =
+            init(h8);
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
+        let e7 = A7::exact(a.7, b.7, h_7);
+        let e8 = A8::exact(a.8, b.8, h_8);
+        let e9 = A9::exact(a.9, b.9, h_9);
+        let e10 = A10::exact(a.10, b.10, h_10);
         let g: @(
             (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10)
                 === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10)
@@ -1342,70 +2967,376 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        let ab9: @(
+        let h12: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = _;
-        let ab6: @(
-            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::symm(a.0, b.0, _);
-        let e1 = A1::symm(a.1, b.1, _);
-        let e2 = A2::symm(a.2, b.2, _);
-        let e3 = A3::symm(a.3, b.3, _);
-        let e4 = A4::symm(a.4, b.4, _);
-        let e5 = A5::symm(a.5, b.5, _);
-        let e6 = A6::symm(a.6, b.6, _);
-        let e7 = A7::symm(a.7, b.7, _);
-        let e8 = A8::symm(a.8, b.8, _);
-        let e9 = A9::symm(a.9, b.9, _);
-        let e10 = A10::symm(a.10, b.10, _);
-        let e11 = A11::symm(a.11, b.11, _);
-        _
+                && a.9 == b.9
+                && a.10 == b.10
+                && a.11 == b.11
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let r: @(
+            b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                && b.6 == a.6
+                && b.7 == a.7
+                && b.8 == a.8
+                && b.9 == a.9
+                && b.10 == a.10
+                && b.11 == a.11
+        ) = {
+            let h_11: @(a.11 == b.11) = last(h12);
+            let h11: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+                    && a.10 == b.10
+            ) =
+                init(h12);
+            let h_10: @(a.10 == b.10) = last(h11);
+            let h10: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+            ) =
+                init(h11);
+            let h_9: @(a.9 == b.9) = last(h10);
+            let h9: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h10);
+            let h_8: @(a.8 == b.8) = last(h9);
+            let h8: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h9);
+            let h_7: @(a.7 == b.7) = last(h8);
+            let h7: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h8);
+            let h_6: @(a.6 == b.6) = last(h7);
+            let h6: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h7);
+            let h_5: @(a.5 == b.5) = last(h6);
+            let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h6);
+            let h_4: @(a.4 == b.4) = last(h5);
+            let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+            let h_3: @(a.3 == b.3) = last(h4);
+            let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+            let h_2: @(a.2 == b.2) = last(h3);
+            let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+            let h_1: @(a.1 == b.1) = last(h2);
+            let h1: @(a.0 == b.0) = init(h2);
+            let h_0: @(a.0 == b.0) = h1;
+            let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
+            let e1: @(b.1 == a.1) = A1::symm(a.1, b.1, h_1);
+            let e2: @(b.2 == a.2) = A2::symm(a.2, b.2, h_2);
+            let e3: @(b.3 == a.3) = A3::symm(a.3, b.3, h_3);
+            let e4: @(b.4 == a.4) = A4::symm(a.4, b.4, h_4);
+            let e5: @(b.5 == a.5) = A5::symm(a.5, b.5, h_5);
+            let e6: @(b.6 == a.6) = A6::symm(a.6, b.6, h_6);
+            let e7: @(b.7 == a.7) = A7::symm(a.7, b.7, h_7);
+            let e8: @(b.8 == a.8) = A8::symm(a.8, b.8, h_8);
+            let e9: @(b.9 == a.9) = A9::symm(a.9, b.9, h_9);
+            let e10: @(b.10 == a.10) = A10::symm(a.10, b.10, h_10);
+            let e11: @(b.11 == a.11) = A11::symm(a.11, b.11, h_11);
+            let r1: @(b.0 == a.0) = e0;
+            let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
+            let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
+            let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
+            let r5: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+                    && b.10 == a.10
+            ) =
+                both(r10, e10);
+            let r12: @(
+                b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
+                    && b.6 == a.6
+                    && b.7 == a.7
+                    && b.8 == a.8
+                    && b.9 == a.9
+                    && b.10 == a.10
+                    && b.11 == a.11
+            ) =
+                both(r11, e11);
+            r12
+        };
+        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
+        r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        let ab9: @(
+        let h112: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = _;
-        let ab6: @(
-            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let bc9: @(
+                && a.9 == b.9
+                && a.10 == b.10
+                && a.11 == b.11
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h1
+        };
+        let h212: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
                 && b.7 == c.7
                 && b.8 == c.8
-        ) = _;
-        let bc6: @(
-            b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
-        ) = _;
-        let bc3: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = _;
-        let e0 = A0::trans(a.0, b.0, c.0, _, _);
-        let e1 = A1::trans(a.1, b.1, c.1, _, _);
-        let e2 = A2::trans(a.2, b.2, c.2, _, _);
-        let e3 = A3::trans(a.3, b.3, c.3, _, _);
-        let e4 = A4::trans(a.4, b.4, c.4, _, _);
-        let e5 = A5::trans(a.5, b.5, c.5, _, _);
-        let e6 = A6::trans(a.6, b.6, c.6, _, _);
-        let e7 = A7::trans(a.7, b.7, c.7, _, _);
-        let e8 = A8::trans(a.8, b.8, c.8, _, _);
-        let e9 = A9::trans(a.9, b.9, c.9, _, _);
-        let e10 = A10::trans(a.10, b.10, c.10, _, _);
-        let e11 = A11::trans(a.11, b.11, c.11, _, _);
-        _
+                && b.9 == c.9
+                && b.10 == c.10
+                && b.11 == c.11
+        ) = {
+            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
+            h2
+        };
+        let r: @(
+            a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                && a.6 == c.6
+                && a.7 == c.7
+                && a.8 == c.8
+                && a.9 == c.9
+                && a.10 == c.10
+                && a.11 == c.11
+        ) = {
+            let h1_11: @(a.11 == b.11) = last(h112);
+            let h111: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+                    && a.10 == b.10
+            ) =
+                init(h112);
+            let h1_10: @(a.10 == b.10) = last(h111);
+            let h110: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+                    && a.9 == b.9
+            ) =
+                init(h111);
+            let h1_9: @(a.9 == b.9) = last(h110);
+            let h19: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+                    && a.8 == b.8
+            ) =
+                init(h110);
+            let h1_8: @(a.8 == b.8) = last(h19);
+            let h18: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+                    && a.7 == b.7
+            ) =
+                init(h19);
+            let h1_7: @(a.7 == b.7) = last(h18);
+            let h17: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                    && a.6 == b.6
+            ) =
+                init(h18);
+            let h1_6: @(a.6 == b.6) = last(h17);
+            let h16: @(
+                a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+            ) =
+                init(h17);
+            let h1_5: @(a.5 == b.5) = last(h16);
+            let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) =
+                init(h16);
+            let h1_4: @(a.4 == b.4) = last(h15);
+            let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
+            let h1_3: @(a.3 == b.3) = last(h14);
+            let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
+            let h1_2: @(a.2 == b.2) = last(h13);
+            let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
+            let h1_1: @(a.1 == b.1) = last(h12);
+            let h11: @(a.0 == b.0) = init(h12);
+            let h1_0: @(a.0 == b.0) = h11;
+            let h2_11: @(b.11 == c.11) = last(h212);
+            let h211: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+                    && b.9 == c.9
+                    && b.10 == c.10
+            ) =
+                init(h212);
+            let h2_10: @(b.10 == c.10) = last(h211);
+            let h210: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+                    && b.9 == c.9
+            ) =
+                init(h211);
+            let h2_9: @(b.9 == c.9) = last(h210);
+            let h29: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+                    && b.8 == c.8
+            ) =
+                init(h210);
+            let h2_8: @(b.8 == c.8) = last(h29);
+            let h28: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+                    && b.7 == c.7
+            ) =
+                init(h29);
+            let h2_7: @(b.7 == c.7) = last(h28);
+            let h27: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+                    && b.6 == c.6
+            ) =
+                init(h28);
+            let h2_6: @(b.6 == c.6) = last(h27);
+            let h26: @(
+                b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
+            ) =
+                init(h27);
+            let h2_5: @(b.5 == c.5) = last(h26);
+            let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) =
+                init(h26);
+            let h2_4: @(b.4 == c.4) = last(h25);
+            let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = init(h25);
+            let h2_3: @(b.3 == c.3) = last(h24);
+            let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = init(h24);
+            let h2_2: @(b.2 == c.2) = last(h23);
+            let h22: @(b.0 == c.0 && b.1 == c.1) = init(h23);
+            let h2_1: @(b.1 == c.1) = last(h22);
+            let h21: @(b.0 == c.0) = init(h22);
+            let h2_0: @(b.0 == c.0) = h21;
+            let e0: @(a.0 == c.0) = A0::trans(a.0, b.0, c.0, h1_0, h2_0);
+            let e1: @(a.1 == c.1) = A1::trans(a.1, b.1, c.1, h1_1, h2_1);
+            let e2: @(a.2 == c.2) = A2::trans(a.2, b.2, c.2, h1_2, h2_2);
+            let e3: @(a.3 == c.3) = A3::trans(a.3, b.3, c.3, h1_3, h2_3);
+            let e4: @(a.4 == c.4) = A4::trans(a.4, b.4, c.4, h1_4, h2_4);
+            let e5: @(a.5 == c.5) = A5::trans(a.5, b.5, c.5, h1_5, h2_5);
+            let e6: @(a.6 == c.6) = A6::trans(a.6, b.6, c.6, h1_6, h2_6);
+            let e7: @(a.7 == c.7) = A7::trans(a.7, b.7, c.7, h1_7, h2_7);
+            let e8: @(a.8 == c.8) = A8::trans(a.8, b.8, c.8, h1_8, h2_8);
+            let e9: @(a.9 == c.9) = A9::trans(a.9, b.9, c.9, h1_9, h2_9);
+            let e10: @(a.10 == c.10) = A10::trans(a.10, b.10, c.10, h1_10, h2_10);
+            let e11: @(a.11 == c.11) = A11::trans(a.11, b.11, c.11, h1_11, h2_11);
+            let r1: @(a.0 == c.0) = e0;
+            let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
+            let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
+            let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
+            let r5: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+                    && a.10 == c.10
+            ) =
+                both(r10, e10);
+            let r12: @(
+                a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
+                    && a.6 == c.6
+                    && a.7 == c.7
+                    && a.8 == c.8
+                    && a.9 == c.9
+                    && a.10 == c.10
+                    && a.11 == c.11
+            ) =
+                both(r11, e11);
+            r12
+        };
+        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
+        r
     }
 }
 
@@ -1424,20 +3355,86 @@ impl<
     A11: ?Discard + logical::Equiv,
 > logical::Equiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn refl(a: Self) -> @(a == a) {
+        let r: @(
+            a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                && a.6 == a.6
+                && a.7 == a.7
+                && a.8 == a.8
+                && a.9 == a.9
+                && a.10 == a.10
+                && a.11 == a.11
+        ) = {
+            let e0: @(a.0 == a.0) = A0::refl(a.0);
+            let e1: @(a.1 == a.1) = A1::refl(a.1);
+            let e2: @(a.2 == a.2) = A2::refl(a.2);
+            let e3: @(a.3 == a.3) = A3::refl(a.3);
+            let e4: @(a.4 == a.4) = A4::refl(a.4);
+            let e5: @(a.5 == a.5) = A5::refl(a.5);
+            let e6: @(a.6 == a.6) = A6::refl(a.6);
+            let e7: @(a.7 == a.7) = A7::refl(a.7);
+            let e8: @(a.8 == a.8) = A8::refl(a.8);
+            let e9: @(a.9 == a.9) = A9::refl(a.9);
+            let e10: @(a.10 == a.10) = A10::refl(a.10);
+            let e11: @(a.11 == a.11) = A11::refl(a.11);
+            let r1: @(a.0 == a.0) = e0;
+            let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
+            let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
+            let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
+            let r5: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4) =
+                both(r4, e4);
+            let r6: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+            ) =
+                both(r5, e5);
+            let r7: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+            ) =
+                both(r6, e6);
+            let r8: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+            ) =
+                both(r7, e7);
+            let r9: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+            ) =
+                both(r8, e8);
+            let r10: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+            ) =
+                both(r9, e9);
+            let r11: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+                    && a.10 == a.10
+            ) =
+                both(r10, e10);
+            let r12: @(
+                a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3 && a.4 == a.4 && a.5 == a.5
+                    && a.6 == a.6
+                    && a.7 == a.7
+                    && a.8 == a.8
+                    && a.9 == a.9
+                    && a.10 == a.10
+                    && a.11 == a.11
+            ) =
+                both(r11, e11);
+            r12
+        };
         rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        let e0 = A0::refl(a.0);
-        let e1 = A1::refl(a.1);
-        let e2 = A2::refl(a.2);
-        let e3 = A3::refl(a.3);
-        let e4 = A4::refl(a.4);
-        let e5 = A5::refl(a.5);
-        let e6 = A6::refl(a.6);
-        let e7 = A7::refl(a.7);
-        let e8 = A8::refl(a.8);
-        let e9 = A9::refl(a.9);
-        let e10 = A10::refl(a.10);
-        let e11 = A11::refl(a.11);
-        _
+        r
     }
 }
 
@@ -1456,29 +3453,86 @@ impl<
     A11: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        let ab9: @(
+        let h12: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = _;
-        let ab6: @(
+                && a.9 == b.9
+                && a.10 == b.10
+                && a.11 == b.11
+        ) = {
+            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
+            h
+        };
+        let h_11: @(a.11 == b.11) = last(h12);
+        let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = _;
-        let ab3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = _;
-        let e0 = A0::exact(a.0, b.0, _);
-        let e1 = A1::exact(a.1, b.1, _);
-        let e2 = A2::exact(a.2, b.2, _);
-        let e3 = A3::exact(a.3, b.3, _);
-        let e4 = A4::exact(a.4, b.4, _);
-        let e5 = A5::exact(a.5, b.5, _);
-        let e6 = A6::exact(a.6, b.6, _);
-        let e7 = A7::exact(a.7, b.7, _);
-        let e8 = A8::exact(a.8, b.8, _);
-        let e9 = A9::exact(a.9, b.9, _);
-        let e10 = A10::exact(a.10, b.10, _);
-        let e11 = A11::exact(a.11, b.11, _);
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+                && a.10 == b.10
+        ) =
+            init(h12);
+        let h_10: @(a.10 == b.10) = last(h11);
+        let h10: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+                && a.9 == b.9
+        ) =
+            init(h11);
+        let h_9: @(a.9 == b.9) = last(h10);
+        let h9: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+                && a.8 == b.8
+        ) =
+            init(h10);
+        let h_8: @(a.8 == b.8) = last(h9);
+        let h8: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+                && a.7 == b.7
+        ) =
+            init(h9);
+        let h_7: @(a.7 == b.7) = last(h8);
+        let h7: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+                && a.6 == b.6
+        ) =
+            init(h8);
+        let h_6: @(a.6 == b.6) = last(h7);
+        let h6: @(
+            a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
+        ) =
+            init(h7);
+        let h_5: @(a.5 == b.5) = last(h6);
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
+        let h_4: @(a.4 == b.4) = last(h5);
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
+        let h_3: @(a.3 == b.3) = last(h4);
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
+        let h_2: @(a.2 == b.2) = last(h3);
+        let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
+        let h_1: @(a.1 == b.1) = last(h2);
+        let h1: @(a.0 == b.0) = init(h2);
+        let h_0: @(a.0 == b.0) = h1;
+        let e0 = A0::exact(a.0, b.0, h_0);
+        let e1 = A1::exact(a.1, b.1, h_1);
+        let e2 = A2::exact(a.2, b.2, h_2);
+        let e3 = A3::exact(a.3, b.3, h_3);
+        let e4 = A4::exact(a.4, b.4, h_4);
+        let e5 = A5::exact(a.5, b.5, h_5);
+        let e6 = A6::exact(a.6, b.6, h_6);
+        let e7 = A7::exact(a.7, b.7, h_7);
+        let e8 = A8::exact(a.8, b.8, h_8);
+        let e9 = A9::exact(a.9, b.9, h_9);
+        let e10 = A10::exact(a.10, b.10, h_10);
+        let e11 = A11::exact(a.11, b.11, h_11);
         let g: @(
             (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11)
                 === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10, b.11)

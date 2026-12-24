@@ -1,0 +1,43 @@
+//~ question: May a block be left by `?` while its permission is used up?
+//~ spec: ops.using.deed
+//~ rfc: 0109
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _seal: () }
+
+impl<k: Nat> Fungible for Pass<k> {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+pub struct Gate { n: u32 }
+
+impl Scope for Gate {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = Pass<k>;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) gives(Pass<k>, @(x === self.n)) {
+        let p: Pass<3> = Pass { _seal: () };
+        (3, self.n) # (p, _)
+    }
+    fn exit<k: Nat>(&self) needs(p: Pass<k>) { let Pass { _seal } = p; }
+}
+
+fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go }
+fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _seal: () }; () # (p) }
+
+fn bad(g: &Gate, input: Option<u32>) -> Option<u32> {
+    using<k> g as x {
+        let ended = end<k>(true);
+        let v = input?; //~ error[P0316]: the exit where `?` returns has no permission
+        issue<k>();
+        Some(v)
+    }
+}
+
+fn main() {}
