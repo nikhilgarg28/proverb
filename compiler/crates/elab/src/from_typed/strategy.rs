@@ -33,7 +33,7 @@ use proverb_store::terms::Store;
 
 use c::TmTree as Tree;
 
-use super::search::{self, ProofSearch, by_compute, prop, prop_of};
+use super::search::{self, ProofSearch, by_compute, has_type, prop, prop_of};
 use super::term::{
     Along, Tm, args_of, bind_var, bool_const, bool_eq, bool_value, eq_parts, head_const, is_const,
     konst, occurs, pi, spine, tm,
@@ -327,10 +327,14 @@ pub(super) fn prove(
             Ok(proof) => return Ok(proof),
             Err(why) => Some(("linear", Some(why.reason()))),
         },
-        Some(COMPUTE) => match by_compute(k, st, want) {
-            Some(proof) => return Ok(proof),
-            None => Some(("compute", None)),
-        },
+        // computation does not look at the scope, and proves nothing in one
+        // with a `let` that is wrong: the error is of that `let`
+        Some(COMPUTE) => {
+            match by_compute(k, st, want).filter(|p| has_type(k, st, l, *p, &prop(want))) {
+                Some(proof) => return Ok(proof),
+                None => Some(("compute", None)),
+            }
+        }
         _ => None,
     };
     if st.info(strategy.0).has_hole() || st.info(strategy.0).has_now() {
@@ -1613,7 +1617,11 @@ impl Host<'_, '_> {
         let want = self.goals[goal.0].want;
         let (step, proof) = match step {
             "check" => ("check", self.check(&l, want)),
-            "compute" => ("compute", by_compute(self.logic.k, self.logic.st, want)),
+            "compute" => {
+                let proof = by_compute(self.logic.k, self.logic.st, want);
+                let proof = proof.filter(|p| self.logic.has_type(&l, *p, want));
+                ("compute", proof)
+            }
             "linear" => {
                 let (k, st) = (self.logic.k, &mut *self.logic.st);
                 let proof = linear::prove_id(k, st, &l, want, self.search.plans());
