@@ -158,8 +158,15 @@ logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
 machine/assign-replace-then-drop.accept.prvb: P0202
+machine/corp-own-books.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/corp-value-unowned.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 machine/heap-cell-always-claimed.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 machine/heap-claim-for-nothing.reject.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+machine/store-with-owner.accept.prvb: P0203 P0203 P0203 P0203
+machine/store-without-owner.reject.prvb: P0203 P0203 P0203 P0203
+machine/unclaimed-value.accept.prvb: P0203 P0203 P0203 P0203 P0203
+machine/write-with-owner.accept.prvb: P0203 P0203 P0203 P0203
+machine/write-without-owner.reject.prvb: P0203 P0203 P0203 P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
 mod-method/one-trait-no-application.reject.prvb: P0225

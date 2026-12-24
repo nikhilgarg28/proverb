@@ -31,7 +31,7 @@ logic-decide/wrong-decider.reject.prvb: std::logical
 logic-prop/std-propositions.reject.prvb: P0103 Fact
 logic-prop/visible-proposition-arms-variant-2.reject.prvb: P0102
 machine/assign-replace-then-drop.accept.prvb: P0103 New alloc init take free
-machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Asset a
+machine/birth-corp-binding.accept.prvb: foundation foundation foundation foundation foundation Addr Loc Asset a
 machine/birth-foreign-grant.reject.prvb: P0103 Loc Grant
 machine/birth-own-permission.accept.prvb: Addr a
 machine/birth-wrapped-grant.reject.prvb: P0103 Loc Grant a
@@ -51,8 +51,10 @@ machine/claim-swap-states.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapS
 machine/claim-without-invariant.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
 machine/claim-write-other-field.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled may_read reads copyable cell_reads may_read_of writes cell_writes may_write may_write_of Claim a borrow_mut
 machine/claim-wrong-stake.reject.prvb: P0103 P0103 P0103 P0103 P0103 State HeapStake Loc cell_of filled Holding a Claim claim
-machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr
-machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr
+machine/corp-empty-books.reject.prvb: foundation foundation foundation Addr Loc
+machine/corp-invalid-born.reject.prvb: foundation foundation foundation Addr Loc
+machine/corp-own-books.accept.prvb: P0103 P0103 P0103 P0103 P0103 P0103 P0103 P0103 Corp HeapStake View Addr Loc nothing Charter put_fresh drop_block Rec
+machine/corp-value-unowned.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 P0103 P0103 Corp HeapStake View Addr Loc nothing Charter put_fresh drop_block Rec
 machine/free-while-init.reject.prvb: P0103 New alloc init free
 machine/grant-read-write.accept.prvb: P0103 New alloc init take free
 machine/grant-write-half.reject.prvb: P0103 New alloc init halves take whole free
@@ -77,7 +79,12 @@ machine/size-over-limit.reject.prvb: P0103 layout_size
 machine/size-pointer-or-nothing.accept.prvb: P0103 P0103 layout_size
 machine/size-rounded.accept.prvb: P0103 P0103 layout_size
 machine/star-on-ptr.reject.prvb: P0103 New alloc init take free
+machine/store-with-owner.accept.prvb: P0103 P0103 P0103 P0103 P0103 P0103 Corp Loc copyable alone Mem view typeid Charter store stored stores stores_of keeps_of
+machine/store-without-owner.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 Corp Loc Mem view typeid Charter store copyable stored stores stores_of
 machine/struct-roundtrip.accept.prvb: P0103 New alloc init take free
+machine/unclaimed-value.accept.prvb: P0103 P0103 P0103 P0103 P0103 Corp View Loc Rec Charter
+machine/write-with-owner.accept.prvb: P0103 P0103 P0103 P0103 P0103 P0103 P0103 Corp Loc copyable alone Mem view typeid Charter take with_rec store stored writes writes_of keeps_of
+machine/write-without-owner.reject.prvb: P0103 P0103 P0103 P0103 P0103 P0103 P0103 Corp Loc Mem view typeid Charter take copyable with_rec store stored writes writes_of
 mem-cell/nested-ownership.accept.prvb: halves whole
 mod-method/method-clash.reject.prvb: P0103 P0103 geo
 mod-method/method-outside-not-imported.reject.prvb: geo P0103

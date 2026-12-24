@@ -580,6 +580,7 @@ machine/claim-write-other-field.reject.prvb:105 P0312: stopped: P0103 on line 5
 machine/claim-wrong-stake.reject.prvb:25 P0312: wrong: reports P0100
 machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
+machine/corp-value-unowned.reject.prvb:126 P0312: stopped: P0103 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
 machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
 machine/heap-claim-for-nothing.reject.prvb:27 P0203: reported
@@ -594,6 +595,8 @@ machine/size-of-union.reject.prvb:11 P0312: stopped: P0103 on line 5
 machine/size-option-of-parameter.reject.prvb:8 P0312: stopped: P0103 on line 5
 machine/size-over-limit.reject.prvb:9 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
+machine/store-without-owner.reject.prvb:34 P0312: wrong: reports P0100
+machine/write-without-owner.reject.prvb:45 P0312: wrong: reports P0100
 mem-alloc/free-interior.reject.prvb:9 P0224: not yet: a permission the compiler could not type
 mem-alloc/free-with-empty-block.reject.prvb:12 P0312: not yet: a call the compiler could not resolve to a function
 mem-alloc/free-with-wrong-allocator.reject.prvb:10 P0225: not yet: a call the compiler could not resolve to a function
