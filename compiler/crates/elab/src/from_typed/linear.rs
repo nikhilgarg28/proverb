@@ -76,6 +76,12 @@ pub(super) enum GaveUp {
 }
 
 impl GaveUp {
+    /// Whether a smaller step or a linear one could help. Otherwise the facts
+    /// do not give the goal.
+    pub(super) fn by_its_size_or_form(&self) -> bool {
+        matches!(self, GaveUp::Cap(..) | GaveUp::NonLinear(_))
+    }
+
     /// Why `linear` stopped, in the program's words, and what to do
     /// (`logic.hole.linear.fail`).
     pub(super) fn reason(&self) -> String {
