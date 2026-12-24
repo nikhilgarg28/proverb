@@ -76,7 +76,7 @@ inductive Mistake where
   /-- A local written in a loop's round and read after the loop, but not
   listed at the loop's head and exit. -/
   | unlistedWrite
-  /-- A field of a local written in a loop's round, where the loop's exit
+  /-- A field of a local moved out in a loop's round, where the loop's exit
   lists another field of it. -/
   | unlistedField
   /-- One local lent by `&mut` twice to one call. -/
@@ -479,12 +479,14 @@ def Gen.planted (g : Gen) (m : Mistake) (c : Ctx) (rest : Gen → Ctx → S × G
     let (t, g) := g.fresh "t"
     let (v, g) := g.fresh "v"
     let a : Op := .const (.int 0 (width T) (isSigned T) false)
-    let b : Op := .const (.int 1 (width T) (isSigned T) false)
     let second := Place.field (loc t) "1"
     let (r, g) := rest g c
+    -- The field is left moved-out. Another value there is a mistake too
+    -- (`KernelLitmus.partCases`), but one Lean's kernel can take minutes to
+    -- see among a random program's definitions.
     (.var t (.tuple [T, T]) (.assign (loc t) (.tuple [a, a])
       (.loop l [] [] [] [{ place := t, fields := ["0"], var := v }] []
-        (.unpack (loc t) (.clear second (.assign second (.use b) (.pack (loc t) [] (.break l []))))) r)), g)
+        (.unpack (loc t) (.clear second (.break l []))) r)), g)
   | .mutAlias | .argMode =>
     let ps := if m == .mutAlias then [("a", Mode.mut, T), ("b", .mut, T)] else [("a", Mode.mut, T)]
     let (f, g) := g.declare { params := ps, ret := .owned (.tuple []) }

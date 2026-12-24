@@ -715,6 +715,15 @@ impl Listed {
                 f: f.clone(),
             })
     }
+
+    /// The place as printed, `x.f`.
+    pub fn shown(&self) -> String {
+        let steps: Vec<&str> = std::iter::once(&self.place)
+            .chain(&self.fields)
+            .map(String::as_str)
+            .collect();
+        steps.join(".")
+    }
 }
 
 impl Serialize for Listed {

@@ -197,6 +197,15 @@ end
 def Listed.at {Tm LT : Type} (xv : Listed Tm) : Place Tm LT :=
   xv.fields.foldl .field (.loc xv.place)
 
+/-- The fields of the local `x` that are listed, each as the path to it: the
+empty path where all of `x` is. -/
+def Listed.fieldsOf {Tm : Type} (x : String) (listed : List (Listed Tm)) : List (List String) :=
+  (listed.filter (·.place == x)).map (·.fields)
+
+/-- The place as printed, `x.f`. -/
+def Listed.shown {Tm : Type} (xv : Listed Tm) : String :=
+  ".".intercalate (xv.place :: xv.fields)
+
 /-- Shape of a shared tuple of places, in postfix order. Zero takes the
 next place. A positive arity joins that many preceding children, in order.
 Every leaf must be consumed and there must be exactly one result. -/

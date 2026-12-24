@@ -2128,13 +2128,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         for l in listed {
             let v = &l.var;
             let Content::Whole(t) = self.place(s, &l.at())?.2 else {
-                fail!(Rule::CheckJoin, "the place {v} names is not whole")
+                fail!(Rule::CheckJoin, "the place {} is not whole", l.shown())
             };
             if let Some(u) = &l.value {
                 need!(
                     self.k.same(self.st, &s.logic, &t, u),
                     Rule::CheckJoin,
-                    "the content of the place {v} names is not the value it is defined as"
+                    "the content of {} is not the value its variable is defined as",
+                    l.shown()
                 );
             }
             inst = inst.bind(v, t)
@@ -2152,6 +2153,69 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(s)
     }
 
+    /// `ListedAgree`.
+    fn listed_agree(&mut self, s: &State, listed: &[Listed], base: &State) -> Chk<()> {
+        for (i, x) in listed.iter().map(|l| &l.place).enumerate() {
+            if lists(&listed[..i], x) {
+                continue;
+            }
+            let (Some(l), Some(b)) = (s.lookup(x), base.lookup(x)) else {
+                fail!(Rule::CheckJoin, "no local {x}")
+            };
+            need!(
+                l.ty == b.ty && l.access == b.access,
+                Rule::CheckJoin,
+                "a listed local's type differs from that at the join point"
+            );
+            let fields: Vec<&[String]> = listed
+                .iter()
+                .filter(|l| l.place == *x)
+                .map(|l| l.fields.as_slice())
+                .collect();
+            need!(
+                self.agree_but(&s.logic, &fields, &l.ty, &b.content, &l.content),
+                Rule::CheckJoin,
+                "{x} differs from its state at the join point in a field that is not listed"
+            );
+        }
+        Ok(())
+    }
+
+    /// `AgreeBut`.
+    fn agree_but(
+        &mut self,
+        l: &[(String, LogicalTy)],
+        listed: &[&[String]],
+        ty: &Ty,
+        c: &Content,
+        d: &Content,
+    ) -> bool {
+        if listed.iter().any(|fields| fields.is_empty()) || c == d {
+            return true;
+        }
+        let (Content::Whole(t), Content::Whole(u)) = (c, d) else {
+            return false;
+        };
+        if listed.is_empty() {
+            return self.k.same(self.st, l, t, u);
+        }
+        let Some(fields) = self.k.fields_of(self.st, ty) else {
+            return false;
+        };
+        fields.iter().all(|(f, ty)| {
+            let below: Vec<&[String]> = listed
+                .iter()
+                .filter_map(|fields| fields.split_first())
+                .filter(|(g, _)| *g == f)
+                .map(|(_, rest)| rest)
+                .collect();
+            let step = RProj::Field(f.clone());
+            let c = Content::Whole(self.k.part(self.st, t, &step));
+            let d = Content::Whole(self.k.part(self.st, u, &step));
+            self.agree_but(l, &below, ty, &c, &d)
+        })
+    }
+
     /// `Mergeable`.
     fn mergeable(&mut self, s: &State, x: &str) -> bool {
         match s.lookup(x) {
@@ -2162,9 +2226,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// The unlisted locals of two states that differ, when the two have the
     /// same unlisted locals in the same order with the same types and
-    /// accesses. A local with listed fields must hold what it holds in
-    /// `base` but for them.
-    fn differing(&mut self, listed: &[Listed], s: &State, base: &State) -> Chk<Vec<String>> {
+    /// accesses.
+    fn differing(listed: &[Listed], s: &State, base: &State) -> Chk<Vec<String>> {
         fn unlisted<'a>(listed: &[Listed], st: &'a State) -> Vec<&'a (String, Local)> {
             st.locals.iter().filter(|e| !lists(listed, &e.0)).collect()
         }
@@ -2182,43 +2245,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckJoin,
             "a local's type differs from that at the join point"
         );
-        need!(
-            listed
-                .iter()
-                .all(|l| match (s.lookup(&l.place), base.lookup(&l.place)) {
-                    (Some(a), Some(b)) => a.ty == b.ty && a.access == b.access,
-                    _ => false,
-                }),
-            Rule::CheckJoin,
-            "a listed local's type differs from that at the join point"
-        );
-        let mut parts = vec![];
-        for l in listed.iter().filter(|l| !l.fields.is_empty()) {
-            let (rp, _, c) = self.place(s, &l.at())?;
-            parts.push((rp, c));
-        }
-        if !parts.is_empty() {
-            let mut b = base.clone();
-            for (rp, c) in &parts {
-                b = self.writes(b, rp, c.clone())?;
-            }
-            for (x, l) in &s.locals {
-                if !parts.iter().any(|(rp, _)| rp.root == Root::Loc(x.clone())) {
-                    continue;
-                }
-                let same = match (&l.content, b.lookup(x).map(|l| &l.content)) {
-                    (Content::Whole(t), Some(Content::Whole(u))) => {
-                        self.k.same(self.st, &s.logic, t, u)
-                    }
-                    (c, d) => Some(c) == d,
-                };
-                need!(
-                    same,
-                    Rule::CheckJoin,
-                    "{x} differs from its state at the join point in a field that is not listed"
-                );
-            }
-        }
         Ok(mine
             .iter()
             .zip(&theirs)
@@ -2321,7 +2347,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
-        let d = self.differing(&sig.listed, s, &sig.base)?;
+        self.listed_agree(s, &sig.listed, &sig.base)?;
+        let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
             .locals
             .iter()
@@ -2610,7 +2637,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     need!(
                         k.has_type(self.st, &base.logic, t, &a),
                         Rule::CheckJoin,
-                        "the value defining {v} is not of its place's type at the join point"
+                        "the value defining {v} is not of the type of {} at the join point",
+                        l.shown()
                     );
                     typed.push((
                         v.clone(),

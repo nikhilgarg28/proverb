@@ -1,0 +1,102 @@
+//! A loop or branch that writes one field of a struct leaves the others as
+//! they were (`core.check.join`, `elab.join`), with what is known of them.
+
+struct Point {
+    x: u32,
+    y: u32,
+}
+
+struct Tag {
+    n: u32,
+}
+
+struct Shape {
+    at: Point,
+    tag: Tag,
+    size: u32,
+}
+
+fn next(t: Tag) -> Tag {
+    Tag { n: t.n.wrapping_add(1) }
+}
+
+fn set(x: &mut u32) {
+    x = 5;
+}
+
+/// A round writes one field, by assignment and by `&mut`.
+fn rounds(p: &mut Point, n: u32) needs(@(p.y === 1)) gives(@(final!(p).y === 1)) {
+    let mut i: u32 = 0;
+    while i < n {
+        p.x = i;
+        set(&mut p.x);
+        prove!(p.y === 1);
+        i = i + 1;
+    }
+}
+
+/// Loops one in the other, the inner writing a field of a field.
+fn nested(s: &mut Shape, n: u32)
+    needs(@(s.at.y === 1), @(s.size === 2))
+    gives(@(final!(s).at.y === 1), @(final!(s).size === 2))
+{
+    for i in 0..n {
+        for j in 0..n {
+            s.at.x = j;
+        }
+        if i == 3 {
+            break;
+        }
+        s.tag.n = i;
+    }
+}
+
+/// A field moved out and put back in each round.
+fn moved(s: &mut Shape, n: u32) needs(@(s.size === 2)) gives(@(final!(s).size === 2)) {
+    for _i in 0..n {
+        s.tag = next(s.tag);
+    }
+}
+
+/// A condition about a field that the loop does not write.
+fn count(p: &mut Point) gives(@(final!(p).y === p.y), @(final!(p).x >= final!(p).y)) {
+    while p.x < p.y {
+        p.x = p.x + 1;
+    }
+}
+
+/// Each branch another field, a tuple's among them.
+fn branches(k: u32) -> u32 {
+    let mut p = Point { x: 1, y: 1 };
+    let mut t: (u32, u32, u32) = (4, 5, 6);
+    match k {
+        0 => {
+            p.x = 2;
+            t.0 = 7;
+        }
+        1 => {
+            t.1 = 8;
+        }
+        _ => {},
+    }
+    prove!(p.y === 1);
+    prove!(t.2 === 6);
+    p.y + t.2
+}
+
+fn main() -> u32 {
+    let mut p = Point { x: 0, y: 1 };
+    rounds(&mut p, 3);
+    let mut s = Shape { at: Point { x: 0, y: 1 }, tag: Tag { n: 0 }, size: 2 };
+    nested(&mut s, 9);
+    let tagged = s.tag.n;
+    moved(&mut s, 4);
+    let mut q = Point { x: 0, y: 7 };
+    count(&mut q);
+    if p.x == 5 && p.y == 1 && s.at.x == 8 && tagged == 2 && s.tag.n == 6 && q.x == 7
+        && branches(0) == 7 {
+        40 + s.size
+    } else {
+        0
+    }
+}

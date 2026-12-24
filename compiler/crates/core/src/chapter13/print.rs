@@ -638,8 +638,8 @@ fn listed(st: &Store, xs: &[super::Listed]) -> String {
         format!(
             "[{}]",
             commas(xs.iter().map(|l| match &l.value {
-                None => format!("{} -> {}", place(st, &l.at()), l.var),
-                Some(t) => format!("{} -> {} := {}", place(st, &l.at()), l.var, term(st, t)),
+                None => format!("{} -> {}", l.shown(), l.var),
+                Some(t) => format!("{} -> {} := {}", l.shown(), l.var, term(st, t)),
             }))
         )
     }

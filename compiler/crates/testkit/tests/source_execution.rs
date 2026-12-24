@@ -654,6 +654,47 @@ fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
 }
 
+#[test]
+fn a_loop_or_branch_keeps_the_fields_it_does_not_write() {
+    assert_source_returns_42(include_str!("source-runs/unwritten-fields.prvb"));
+}
+
+/// A field that a round or a branch writes, by itself or with all of its
+/// local, is a new version (`logic.version`), and nothing is known of it
+/// after them.
+#[test]
+fn a_loop_or_branch_forgets_the_fields_it_writes() {
+    const TYPES: &str = "struct P { x: u32, y: u32 } struct S { at: P, size: u32 } \
+        fn set(x: &mut u32) { x = 7; } ";
+    const P: &str = "let mut p = P { x: 1, y: 1 };";
+    const S: &str = "let mut s = S { at: P { x: 1, y: 1 }, size: 1 };";
+    for body in [
+        format!("{P} for i in 0..n {{ p.y = i; }} prove!(p.y === 1);"),
+        format!("{P} for i in 0..n {{ prove!(p.y === 1); p.y = i; }}"),
+        format!("{P} for i in 0..n {{ p.x = i; }} prove!(p === P {{ x: 1, y: 1 }});"),
+        format!("{P} for i in 0..n {{ set(&mut p.y); }} prove!(p.y === 1);"),
+        format!("{P} for i in 0..n {{ p.x = i; p = P {{ x: 1, y: i }}; }} prove!(p.y === 1);"),
+        format!(
+            "{P} for i in 0..n {{ if i == 3 {{ p.y = 2; break; }} p.x = i; }} prove!(p.y === 1);"
+        ),
+        format!("{P} for i in 0..n {{ for j in 0..n {{ p.y = j; }} p.x = i; }} prove!(p.y === 1);"),
+        format!("{P} if n == 3 {{ p.y = 2; }} else {{ p.x = 2; }} prove!(p.y === 1);"),
+        format!(
+            "{P} match n {{ 0 => {{ p.x = 2; }} 1 => {{ p.y = 2; }} _ => {{}} }} prove!(p.y === 1);"
+        ),
+        format!("{S} for i in 0..n {{ s.at.y = i; }} prove!(s.at.y === 1);"),
+        format!(
+            "{S} if n == 3 {{ s.at.x = 2; }} else {{ s.at = P {{ x: 1, y: 2 }}; }} prove!(s.at.y === 1);"
+        ),
+        "let mut t: (u32, u32) = (1, 1); for i in 0..n { t.1 = i; } prove!(t.1 === 1);".to_string(),
+    ] {
+        let source = format!("{TYPES}fn f(n: u32) {{ {body} }}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
 /// What a loop's exit knows of its condition is about the values the
 /// condition read, and is known only where every exit knows it
 /// (`logic.facts.loop-exit`, `logic.version`).

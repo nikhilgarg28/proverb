@@ -863,33 +863,35 @@ def listedWhole (S : State Tm LT) : List (Listed Tm) → Inst Tm LT → M Tm LT 
     | (_, _, .whole t) => do
       if let some u := xv.value then
         need (O.same S.logic t u)
-          (err "core.check.join" s!"the content of the place {xv.var} names is not the value it is defined as")
+          (err "core.check.join" s!"the content of {xv.shown} is not the value its variable is defined as")
       listedWhole S rest (σ.bind xv.var t)
-    | _ => throw (err "core.check.join" s!"the place {xv.var} names is not whole")
+    | _ => throw (err "core.check.join" s!"the place {xv.shown} is not whole")
 
-/-- `FieldsFrom`. -/
-def fieldsFrom (S : State Tm LT) : List (Listed Tm) → State Tm LT → M Tm LT (State Tm LT)
-  | [], B => pure B
-  | xv :: rest, B => do
-    if xv.fields.isEmpty then fieldsFrom S rest B else do
-      let (rp, _, c) ← place K D O S xv.at
-      let B1 ← writes K D O B rp c
-      fieldsFrom S rest B1
+/-- `AgreeBut`, by the fields down to the deepest one listed. -/
+def agreeBut (L : List (String × LT)) :
+    Nat → List (List String) → CTy Tm LT → Content Tm LT → Content Tm LT → Bool
+  | depth, ps, T, c, d =>
+    ps.contains [] || c == d ||
+    match depth, c, d with
+    | 0, .whole t, .whole u => O.same L t u
+    | depth + 1, .whole t, .whole u =>
+      if ps.isEmpty then O.same L t u else
+      match D.fieldsOf T with
+      | some fs => fs.all fun e => agreeBut L depth (below e.1 ps) e.2
+          (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))
+      | none => false
+    | _, _, _ => false
 
 /-- `ListedAgree`. -/
-def listedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) :
-    M Tm LT Unit := do
-  let B ← fieldsFrom K D O S listed base
-  for xv in listed do
-    let (some l, some b) := (S.lookup xv.place, B.lookup xv.place)
-      | throw (err "core.check.join" s!"no local {xv.place}")
+def listedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Chk Unit := do
+  for x in (listed.map (·.place)).eraseDups do
+    let (some l, some b) := (S.lookup x, base.lookup x)
+      | throw (err "core.check.join" s!"no local {x}")
     need (l.ty == b.ty && l.access == b.access)
-      (err "core.check.join" "a local's type differs from that at the join point")
-    let same := match l.content, b.content with
-      | .whole t, .whole u => O.same S.logic t u
-      | c, d => c == d
-    need (xv.fields.isEmpty || same)
-      (err "core.check.join" s!"{xv.place} differs from its state at the join point in a field that is not listed")
+      (err "core.check.join" "a listed local's type differs from that at the join point")
+    let ps := Listed.fieldsOf x listed
+    need (agreeBut K D O S.logic ((ps.map List.length).foldl max 0) ps l.ty b.content l.content)
+      (err "core.check.join" s!"{x} differs from its state at the join point in a field that is not listed")
 
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
@@ -981,7 +983,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
     | none => pure (xv.var, K.snap T)
     | some t => do
       need (O.hasType base.logic t (K.snap T))
-        (err "core.check.join" s!"the value defining {xv.var} is not of its place's type at the join point")
+        (err "core.check.join" s!"the value defining {xv.var} is not of the type of {xv.shown} at the join point")
       pure (xv.var, K.defined (K.snap T) t)
   need (unavailable.all fun x => (mergeable O base x || moved.contains x) && x ∉ listed.map (·.place))
     (err "core.check.join" "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path")

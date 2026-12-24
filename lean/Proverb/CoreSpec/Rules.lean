@@ -188,30 +188,31 @@ inductive ListedWhole : State Tm LT → List (Listed Tm) → Inst Tm LT → Inst
       ListedWhole S rest (σ.bind xv.var t) σ' →
       ListedWhole S (xv :: rest) σ σ'
 
-/-- `B'` is `B` with each listed field of a local at the content it has in
-`S`. -/
-inductive FieldsFrom (S : State Tm LT) :
-    List (Listed Tm) → State Tm LT → State Tm LT → Prop
-  | nil {B} : FieldsFrom S [] B B
-  | whole {xv rest B B'} : xv.fields = [] → FieldsFrom S rest B B' →
-      FieldsFrom S (xv :: rest) B B'
-  | field {xv rp T c rest B B1 B'} : xv.fields ≠ [] →
-      PlaceOk K D S xv.at rp T c → Writes K D B rp c B1 →
-      FieldsFrom S rest B1 B' → FieldsFrom S (xv :: rest) B B'
+/-- What listed fields, each a path from a local, leave below its field
+`f`. -/
+def below (f : String) (listed : List (List String)) : List (List String) :=
+  listed.filterMap fun
+    | g :: rest => if g == f then some rest else none
+    | [] => none
 
-/-- Two contents are one: the same, or whole at terms the kernel converts
-to each other. -/
-def SameContent (L : List (String × LT)) (c d : Content Tm LT) : Prop :=
-  c = d ∨ ∃ t u, c = .whole t ∧ d = .whole u ∧ K.same L t u
+/-- `AgreeBut listed T c d`: a place of type `T` holds in `d` what it holds
+in `c`, but for its `listed` fields. -/
+inductive AgreeBut (L : List (String × LT)) :
+    List (List String) → CTy Tm LT → Content Tm LT → Content Tm LT → Prop
+  | listed {ps T c d} : [] ∈ ps → AgreeBut L ps T c d
+  | eq {ps T c} : AgreeBut L ps T c c
+  | same {ps T t u} : K.same L t u → AgreeBut L ps T (.whole t) (.whole u)
+  | fields {ps T t u fs} : D.fieldsOf T = some fs →
+      (∀ e ∈ fs, AgreeBut L (below e.1 ps) e.2
+        (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
+      AgreeBut L ps T (.whole t) (.whole u)
 
-/-- Each listed local has the type and access it has in `base`, and where a
-field of it is listed, what it holds in `base` but for the fields that
-are. -/
+/-- Each listed local has the type and access it has in `base`, and every
+part of it that is not listed holds what it holds there. -/
 def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=
-  ∃ B, FieldsFrom K D S listed base B ∧
-    ∀ xv ∈ listed, ∃ l b, S.lookup xv.place = some l ∧ B.lookup xv.place = some b ∧
-      l.ty = b.ty ∧ l.access = b.access ∧
-      (xv.fields = [] ∨ SameContent K S.logic l.content b.content)
+  ∀ xv ∈ listed, ∃ l b, S.lookup xv.place = some l ∧ base.lookup xv.place = some b ∧
+    l.ty = b.ty ∧ l.access = b.access ∧
+    AgreeBut K D S.logic (Listed.fieldsOf xv.place listed) l.ty b.content l.content
 
 /-- The locals a join point does not list, with each one that merges as
 unavailable taken as moved-out. -/
