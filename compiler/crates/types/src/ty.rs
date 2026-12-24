@@ -500,7 +500,7 @@ impl Interner {
                 | Kind::LocalTerm(at)
                 | Kind::ArgTerm(at)
                 | Kind::FieldOf(at, ..) => *at = node(*at)?,
-                Kind::Adt(id, _) | Kind::Trait(id, _) => {
+                Kind::Adt(id, _) | Kind::Trait(id, _) | Kind::Constant(id) => {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, ..) => *id = f(*id, Some(token))?,

@@ -2102,6 +2102,8 @@ fn a_stored_body_follows_an_edit_above_it() {
                 made.x
             }
             fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
+            const FULL: Nat = 10;
+            fn a_constant(of: &Of<FULL>) { same(&of, &of); }
             fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
             .to_string(),
     )];
