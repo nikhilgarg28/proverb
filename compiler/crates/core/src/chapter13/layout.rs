@@ -50,22 +50,11 @@ pub fn logical(w: u32) -> Tm {
 
 /// The layout of `t` as a term; none where a part's is not known.
 ///
-/// The lengths of `t` are marked as its own. A length met without the mark
-/// is an index of a declaration or an implementation on the way, which `t`
-/// may name too: nothing says yet what it is there.
+/// A length that is a const parameter is a parameter where `t` stands: those
+/// of a declaration on the way are replaced by its arguments.
 pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
-    let marked = t.rename_lens(&|n| Some(format!("{OWN_LEN}{n}")))?;
-    let layout = of(d, DEPTH, marked)?;
+    let layout = of(d, DEPTH, t.clone())?;
     Some(Rule(d.width()).term(layout))
-}
-
-/// What [`layout_of`] puts before a length of the type it is asked about
-/// (`Kernel.ownLen`). No declared name has a space.
-const OWN_LEN: &str = "length ";
-
-/// The name of a length of the type asked about; none for any other.
-fn own_len(n: &str) -> Option<String> {
-    n.strip_prefix(OWN_LEN).map(str::to_owned)
 }
 
 /// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
@@ -195,23 +184,22 @@ impl Rule {
         self.scalar(self.0, self.0 / 8)
     }
 
-    /// None for a length that is not the asked type's own.
-    fn array(self, l: Layout, n: &Len) -> Option<Layout> {
+    fn array(self, l: Layout, n: &Len) -> Layout {
         let n = match (&l, n) {
-            (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Some(Layout::ZERO),
+            (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
             (Layout::Known { log, count, .. }, Len::Lit { n }) => {
-                return Some(match count.checked_mul(u128::from(*n)) {
+                return match count.checked_mul(u128::from(*n)) {
                     Some(0) | None => Layout::ZERO,
                     Some(count) => self.make(*log, count),
-                });
+                };
             }
             (_, Len::Lit { n }) => nat(u128::from(*n)),
-            (_, Len::Param { name }) => var(&own_len(name)?),
+            (_, Len::Param { name }) => var(name),
         };
-        Some(match l {
+        match l {
             Layout::Known { count: 0, .. } => Layout::ZERO,
             l => Layout::Open(self.call("Layout.array", [self.term(l), n])),
-        })
+        }
     }
 
     fn field(self, p: Parts, l: Layout) -> Parts {
@@ -330,9 +318,7 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
     Some(match d.normal(t) {
         // a hidden type of a trait value around it has no layout here
         Ty::Param { name } if super::any_binder_depth(&name).is_some() => return None,
-        t @ (Ty::Param { .. } | Ty::Assoc { .. }) => {
-            Layout::Open(d.open(&t.rename_lens(&own_len)?)?)
-        }
+        t @ (Ty::Param { .. } | Ty::Assoc { .. }) => Layout::Open(d.open(&t)?),
         Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => rule.word(),
         Ty::Int { width, .. } => rule.scalar(width, align.int(width)),
         Ty::Float { width } => rule.scalar(width, align.float(width)),
@@ -342,9 +328,10 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
         Ty::FnPtr { .. } | Ty::ExternFn { .. } => rule.word(),
         Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
+        Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {
             let l = of(d, depth, *elem)?;
-            rule.array(l, &len)?
+            rule.array(l, &len)
         }
         Ty::Tuple { elems, .. } => fields(d, depth, &elems, None)?,
         t @ Ty::Named { .. } => {

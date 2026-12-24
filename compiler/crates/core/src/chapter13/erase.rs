@@ -29,7 +29,7 @@ fn place_ok(p: &Place) -> bool {
 fn operand_ok(o: &Operand) -> bool {
     match o {
         Operand::Copy { p } | Operand::Move { p } => place_ok(p),
-        Operand::Const { .. } => true,
+        Operand::Const { .. } | Operand::Param { .. } => true,
         Operand::FnAddr { .. } => false,
     }
 }

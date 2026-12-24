@@ -193,12 +193,35 @@ pub enum Mode {
     Mut,
 }
 
-/// The length of an array type: a literal or a const parameter.
+/// A const argument (`core.syntax.const`), which is also what the length of
+/// an array type is: a number, or a const parameter by its name. Every const
+/// parameter is a `usize`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
     Lit { n: u64 },
     Param { name: String },
+}
+
+impl Len {
+    /// The argument with const parameters replaced (`Len.subst`).
+    pub fn subst(&self, types: &[(String, Ty)]) -> Len {
+        match self {
+            Len::Param { name } => match types.iter().find(|(a, _)| a == name) {
+                Some((_, Ty::Const { arg })) => arg.clone(),
+                _ => self.clone(),
+            },
+            Len::Lit { .. } => self.clone(),
+        }
+    }
+
+    /// The const parameter it is.
+    pub fn param(&self) -> Option<&str> {
+        match self {
+            Len::Param { name } => Some(name),
+            Len::Lit { .. } => None,
+        }
+    }
 }
 
 /// `T` of `core.syntax.types`.
@@ -262,6 +285,12 @@ pub enum Ty {
     Never,
     Param {
         name: String,
+    },
+    /// A const argument among the arguments of a declaration
+    /// (`core.syntax.const`). It is the type of nothing: it stands only
+    /// where the declaration has a const parameter.
+    Const {
+        arg: Len,
     },
     /// A logical type in a field or parameter position.
     Logical {
@@ -412,6 +441,10 @@ pub enum Operand {
     Const {
         c: Const,
     },
+    /// The value of a const parameter, a `usize` (`core.syntax.const`).
+    Param {
+        n: String,
+    },
     FnAddr {
         g: String,
         types: Vec<Ty>,
@@ -554,7 +587,7 @@ pub enum RVal {
     },
     Repeated {
         o: Operand,
-        n: u64,
+        n: Len,
     },
     Len {
         p: Place,
@@ -1008,6 +1041,10 @@ impl<'de> Deserialize<'de> for Bound {
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
     pub name: String,
+    /// `const name: usize`, whose argument is a number (`core.syntax.const`).
+    /// It has no bounds and none of the marks below.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub r#const: bool,
     pub bounds: Vec<Bound>,
     /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
     #[serde(default)]
@@ -1020,6 +1057,29 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+}
+
+impl TyParam {
+    /// The parameter as an argument: what its declaration is applied to at
+    /// its own parameters (`TyParam.arg`).
+    pub fn arg(&self) -> Ty {
+        let name = self.name.clone();
+        match self.r#const {
+            true => Ty::Const {
+                arg: Len::Param { name },
+            },
+            false => Ty::Param { name },
+        }
+    }
+}
+
+/// Each argument is of its parameter's kind: a const one for a const
+/// parameter, a type for any other (`core.check.const`, `kindsMatch`).
+pub fn kinds_match(params: &[TyParam], args: &[Ty]) -> bool {
+    params
+        .iter()
+        .zip(args)
+        .all(|(q, t)| q.r#const == matches!(t, Ty::Const { .. }))
 }
 
 /// An owned result, or the places an accessor yields with their modes
@@ -1887,6 +1947,7 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;

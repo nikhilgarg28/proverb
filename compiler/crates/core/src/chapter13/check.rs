@@ -1223,6 +1223,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::CheckCall,
             "the number of type arguments differs"
         );
+        need!(
+            super::kinds_match(type_params, &f.types),
+            Rule::CheckConst,
+            "a const argument stands for a type, or a type for a const argument"
+        );
         // Member signatures exclude the enclosing parameters. The default
         // retains their refinements, including associated equalities.
         if let super::Callee::Member {
@@ -1641,6 +1646,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "an unsized constant is not an operand"
                 );
                 Ok((t, k.const_(self.st, c), s))
+            }
+            Operand::Param { n } => {
+                let t = Ty::Int {
+                    width: k.usize(),
+                    signed: false,
+                    size: true,
+                };
+                let v = k.const_param(self.st, n);
+                let of = k.snap(self.st, &t);
+                need!(
+                    k.has_type(self.st, &s.logic, &v, &of),
+                    Rule::CheckConst,
+                    "{n} is not a const parameter in scope"
+                );
+                Ok((t, v, s))
             }
             Operand::FnAddr { g, types, indices } => {
                 let Some(sig) = k.sig(self.st, &super::Callee::Fn { g: g.clone() }) else {
@@ -3085,15 +3105,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
-                    k.copy(self.st, &t) || *n == 1,
+                    k.copy(self.st, &t) || *n == super::Len::Lit { n: 1 },
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
-                let v = k.repeated(self.st, &t, &v, *n);
+                let v = k.repeated(self.st, &t, &v, n);
                 Ok((
                     Ty::Array {
                         elem: Box::new(t),
-                        len: super::Len::Lit { n: *n },
+                        len: n.clone(),
                     },
                     v,
                     s1,
@@ -5003,6 +5023,7 @@ fn traits_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> 
                     && fs.type_params[lead.len()..] == msig.type_params[..]
                     && fs.type_params.iter().zip(&lead).all(|(q, r)| {
                         q.name == r.name
+                            && q.r#const == r.r#const
                             && q.copy == r.copy
                             && q.maybe_linear == r.maybe_linear
                             && q.phantom == r.phantom
@@ -5135,12 +5156,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
         let Some(&t) = impls.traits.get(i.r#trait.as_str()) else {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
-        let vars: Vec<String> = i.type_params.iter().map(|q| q.name.clone()).collect();
-        let mut head = vec![];
+        let (mut head, mut const_head) = (vec![], vec![]);
         for t in std::iter::once(&i.ty).chain(&i.args) {
             super::kernel::ty_params_of(t, &mut head);
+            super::kernel::const_params_of(t, &mut const_head);
         }
-        if !vars.iter().all(|a| head.contains(a)) {
+        let placed = |q: &TyParam| match q.r#const {
+            true => const_head.contains(&q.name),
+            false => head.contains(&q.name),
+        };
+        if !i.type_params.iter().all(placed) {
             fail!(
                 Rule::CheckTrait,
                 "a parameter of an implementation of {} is not in its type or arguments",
@@ -5326,8 +5351,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             // The function takes the implementation's parameters first, as
             // it declares them, and its indices first among its logical
             // parameters.
-            if fs.type_params.len() < vars.len()
-                || fs.type_params[..vars.len()] != i.type_params[..]
+            if !fs.type_params.starts_with(&i.type_params)
                 || fs.generic.len() < i.indices.len()
                 || fs.generic[..i.indices.len()] != i.indices[..]
             {
@@ -5336,7 +5360,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
                     "{f} does not take the parameters of its implementation first"
                 )
             }
-            fs.type_params.drain(..vars.len());
+            fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
@@ -5347,7 +5371,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
                 let value = default.as_ref()
                     .and_then(|d| projected_param(d, &u.name, &types))
-                    .unwrap_or_else(|| Ty::Param { name: v.name.clone() });
+                    .unwrap_or_else(|| v.arg());
                 types.push((u.name.clone(), value));
             }
             let mut lead = super::kernel::lead(st, t);
@@ -5365,7 +5389,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             // parameter and result types are compared, up to conversion, by
             // `entries_convert`
             let signature = if fs.params.len() == exp.params.len()
-                && fs.type_params.len() == exp.type_params.len()
+                && fs.type_params.iter().map(|q| q.r#const).eq(exp.type_params.iter().map(|q| q.r#const))
                 && fs.results == exp.results
             {
                 entries_convert(&under, st, &i.indices, &fs, &exp)
@@ -7191,12 +7215,7 @@ fn copy_decls_ok(p: &Program, functions: &Functions) -> Chk<()> {
         };
         let this = Ty::Named {
             name: name.clone(),
-            args: ps
-                .iter()
-                .map(|q| Ty::Param {
-                    name: q.name.clone(),
-                })
-                .collect(),
+            args: ps.iter().map(TyParam::arg).collect(),
             indices: vec![],
         };
         let unit =
@@ -7929,13 +7948,7 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let under = k.scoped(d.type_params.clone());
         let me = Ty::Named {
             name: d.name.clone(),
-            args: d
-                .type_params
-                .iter()
-                .map(|a| Ty::Param {
-                    name: a.name.clone(),
-                })
-                .collect(),
+            args: d.type_params.iter().map(TyParam::arg).collect(),
             indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
         };
         let Some(shape) = under.shape_of_ty(st, &me) else {
@@ -7944,6 +7957,10 @@ fn declaration_checks(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) ->
         let mut xs = vec![];
         for a in &d.type_params {
             xs.push(mk::var(st, &a.name));
+            if a.r#const {
+                xs.push(mk::var(st, &super::kernel::fits_var(&a.name)));
+                continue;
+            }
             xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
             xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
@@ -8032,6 +8049,7 @@ fn check_program_bodies(
         defined,
     } = function_bodies(p, base)?;
     super::names::none_reserved(&functions, p)?;
+    super::consts::consts_ok(&functions, st, p, base)?;
     let p = &*super::any::prepare_types(&functions, st, p)?;
     // Match only after generating the trait-value declarations: a
     // body edit can change that set without changing a written signature.
