@@ -199,8 +199,8 @@ compiler's test programs and the examples, and last the statement itself.
 
 ### 2026-12-24, project thread "Build proof strategies": the statement is gone
 
-The compiler no longer has the statement, from the parser to the proof search, and neither
-does the Lean reference. `rewrite` is a reserved word, and P0017 says what to write
+With [#651](https://github.com/nikhilgarg28/proverb/pull/651) the compiler no longer has the
+statement, from the parser to the proof search, and neither does the Lean reference. `rewrite` is a reserved word, and P0017 says what to write
 instead (`syntax.lex.rewrite`). Taking it out removed about 950 lines of compiler code and
 added no step to the search.
 
