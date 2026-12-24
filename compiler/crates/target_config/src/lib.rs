@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 mod platform;
-pub use platform::{COLUMNS, EVERY, Platform, values_in};
+pub use platform::{COLUMNS, EVERY, Platform, X86_FEATURES, values_in};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PointerWidth {
