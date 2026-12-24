@@ -2,12 +2,12 @@
 //~ spec: transmute.proof
 //~ rfc: 0111
 
-use foundation::mem::transmute;
+use foundation::mem::IntoBytes;
 
 fn letter(n: u32) -> char
     needs(@(0xE000 <= n && n < 0x110000))
 {
-    transmute<u32, char>(n)
+    n.transmute()
 }
 
 fn main() {}

@@ -1,0 +1,11 @@
+//~ question: May nothing say which type a call converts to?
+//~ spec: transmute.value, fn.contract.determined
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn bits(n: u32) {
+    let _x = n.transmute(); //~ error[P0201]: must supply an explicit argument for B
+}
+
+fn main() {}

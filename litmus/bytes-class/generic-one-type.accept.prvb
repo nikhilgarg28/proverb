@@ -2,7 +2,7 @@
 //~ spec: bytes.class.derive
 //~ rfc: 0111
 
-use foundation::mem::{transmute, IntoBytes};
+use foundation::mem::IntoBytes;
 
 #[repr(C)]
 #[derive(IntoBytes)]
@@ -12,7 +12,7 @@ struct Pair<T: IntoBytes> {
 }
 
 fn write(p: Pair<u16>) -> [u8; 4] {
-    transmute<Pair<u16>, [u8; 4]>(p)
+    p.transmute()
 }
 
 fn main() {}

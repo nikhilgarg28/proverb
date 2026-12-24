@@ -2,12 +2,12 @@
 //~ spec: transmute.proof
 //~ rfc: 0111
 
-use foundation::mem::transmute;
+use foundation::mem::IntoBytes;
 
 fn flag(n: i8) -> bool
     needs(@(0 <= n && n < 2))
 {
-    transmute<i8, bool>(n) //~ error[P0312]: cannot prove
+    n.transmute() //~ error[P0312]: cannot prove
 }
 
 fn main() {}

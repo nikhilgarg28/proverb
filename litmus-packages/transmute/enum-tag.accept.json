@@ -7,7 +7,7 @@
   "rfc": "0111",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use foundation::mem::{transmute, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n    Reset,\n}\n\nfn ack() -> Kind {\n    transmute<u8, Kind>(4)\n}\n\nfn reset() -> Kind {\n    transmute<u8, Kind>(5)\n}\n\nfn main() {}\n"
+    "app/main.prvb": "use foundation::mem::{IntoBytes, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Kind {\n    Data = 1,\n    Ack = 4,\n    Reset,\n}\n\nfn ack() -> Kind {\n    4u8.transmute()\n}\n\nfn reset() -> Kind {\n    5u8.transmute()\n}\n\nfn main() {}\n"
   },
   "unparsed": {
     "app/main.prvb": "a variant's `= value` awaits implementation"

@@ -2,12 +2,12 @@
 //~ spec: transmute.proof
 //~ rfc: 0111
 
-use foundation::mem::{layout_size, transmute, FromBytes};
+use foundation::mem::{layout_size, FromBytes, IntoBytes};
 
 fn read<B: FromBytes>(p: [u8; 8]) -> B
     needs(@(layout_size<B>() === 8))
 {
-    transmute<[u8; 8], B>(p)
+    p.transmute()
 }
 
 fn main() {}

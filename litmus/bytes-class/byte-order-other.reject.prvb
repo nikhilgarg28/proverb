@@ -2,12 +2,12 @@
 //~ spec: bytes.order, types.target.proofs
 //~ rfc: 0111
 
-use foundation::mem::transmute;
+use foundation::mem::IntoBytes;
 
 #[cfg(target_endian = "little")]
 fn one() -> u32 {
     let b = [0u8, 0u8, 0u8, 1u8];
-    let n = transmute<[u8; 4], u32>(b);
+    let n = b.transmute<u32>();
     let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);
     prove!(n === 1); //~ error[P0312]: cannot prove
     n

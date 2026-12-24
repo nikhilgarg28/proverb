@@ -2,11 +2,11 @@
 //~ spec: transmute.view
 //~ rfc: 0111
 
-use foundation::mem::view;
+use foundation::mem::IntoBytes;
 
 fn stale() -> u8 {
     let mut b = 7u32;
-    let v = &view<u32, [u8; 4]>(&b);
+    let v = &b.view<[u8; 4]>();
     b = 0; //~ error[P0307]: `b`
     v[0]
 }

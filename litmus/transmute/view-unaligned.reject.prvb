@@ -2,10 +2,10 @@
 //~ spec: transmute.view, types.array
 //~ rfc: 0111
 
-use foundation::mem::view;
+use foundation::mem::IntoBytes;
 
 fn words(b: &[u8; 16]) -> &[u64; 2] {
-    view<[u8; 16], [u64; 2]>(&b) //~ error[P0312]: alignment
+    b.view() //~ error[P0312]: alignment
 }
 
 fn main() {}

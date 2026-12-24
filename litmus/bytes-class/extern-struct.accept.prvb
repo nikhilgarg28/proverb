@@ -2,7 +2,7 @@
 //~ spec: bytes.class.derive, layout.repr
 //~ rfc: 0111
 
-use foundation::mem::{transmute, FromBytes, IntoBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 #[derive(Copy, FromBytes, IntoBytes)]
 extern struct Point {
@@ -11,7 +11,7 @@ extern struct Point {
 }
 
 fn both(p: Point) -> u64 {
-    transmute<Point, u64>(p)
+    p.transmute()
 }
 
 fn main() {}

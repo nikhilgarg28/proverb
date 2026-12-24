@@ -2,7 +2,7 @@
 //~ spec: bytes.class.derive, bytes.value
 //~ rfc: 0111
 
-use foundation::mem::{transmute, FromBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 #[repr(C)]
 #[derive(FromBytes)]
@@ -12,7 +12,7 @@ struct Gap {
 }
 
 fn read(p: [u8; 8]) -> Gap {
-    transmute<[u8; 8], Gap>(p) // the three bytes after `a` may be anything
+    p.transmute() // the three bytes after `a` may be anything
 }
 
 fn main() {}

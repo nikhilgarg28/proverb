@@ -2,7 +2,7 @@
 //~ spec: transmute.proof
 //~ rfc: 0111
 
-use foundation::mem::{transmute, TryFromBytes};
+use foundation::mem::{IntoBytes, TryFromBytes};
 
 #[repr(u8)]
 #[derive(Copy, TryFromBytes)]
@@ -15,7 +15,7 @@ enum Color {
 fn color(n: u8) -> Color
     needs(@(n < 3))
 {
-    transmute<u8, Color>(n)
+    n.transmute()
 }
 
 fn main() {}

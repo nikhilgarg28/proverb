@@ -2,7 +2,7 @@
 //~ spec: bytes.class, transmute.value, ops.no-reinterpret, trust.base, mod.std.trusted, mach.value
 //~ rfc: 0111
 
-use foundation::mem::transmute;
+use foundation::mem::IntoBytes;
 
 #[repr(C)]
 #[derive(Copy)]
@@ -11,7 +11,7 @@ struct File {
 }
 
 fn forge(n: i32) -> File {
-    transmute<i32, File>(n) //~ error[P0225]: `File`
+    n.transmute() //~ error[P0225]: `File`
 }
 
 fn main() {}

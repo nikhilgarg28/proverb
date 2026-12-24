@@ -22,7 +22,7 @@ these choices.
 | T6 | Whether a borrow can be viewed at another type | Yes, in this RFC, both `&` and `&mut`, when the alignment of the types allows it | the owner agreed, 2026-12-23 16:42Z |
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
-| T9 | Whether a call of `transmute` writes both types | Yes: `transmute<u32, f32>(n)` | open |
+| T9 | How a call of `transmute` gets its types | A method whose target is written or comes from the context, `let x: f32 = n.transmute()`; RFC 0003 is relaxed for types that a contract names only in proofs | open |
 | T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
 | T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | the owner agreed, 2026-12-24 05:56Z |
 
@@ -105,7 +105,7 @@ closed list of steps in RFC 0104, accepted the same day.
   `IntoBytes` with padding for some argument. It is now refused.
 - `offset_of!` could exceed `usize` in a proof. It is 0 for a struct over the limit.
 - `fn.contract.determined` (RFC 0003) refuses a call that leaves out the target
-  type. This is T9. The examples write both types.
+  type. This is T9.
 - `mach.model` faults on a load through a view, for want of a record of its type. A
   view is therefore a part of the viewed place, read and written at that
   place's type.
@@ -146,10 +146,38 @@ What followed in the text:
 - `IntoBytes` is refused where only the `align` mentions a parameter. The rule had
   spoken of parameters in the fields' types.
 - T11. The build (PR 600) gives such a type its layout without the `align` and says
-  nothing. `InlineBlock::new`, its first user, asks for a proof of the alignment.
+  nothing. The block type of that PR, its first user, asks for a proof of the
+  alignment.
 - P0296 is the one code for a `repr` that does not fit its declaration, for `align`
   too. Tags have P0298, `offset_of!` has P0329, and the derives keep P0297.
 
 ### 2026-12-24 05:56Z, the owner on T11
 A program with a struct such as `Block<4096, 100>` is not built. The other answer
 was to ignore the `align`, as PR 600 did first.
+
+### 2026-12-24 05:59Z, the owner on T9
+The recommendation had been both types at every call. The owner asked when that is
+better, and leaned to a method whose target type can be inferred from what
+receives the result, as with Rust's `into`. The draft now has that, and the owner
+was asked to confirm the change to RFC 0003 that it needs.
+
+What was tried on the compiler of PR 463:
+- A generic method without a contract infers its result type from a binding, an
+  argument, the function's result, a field or a later use. With a `needs` or a
+  `gives` that names the type, every such call is refused (P0201).
+- A type parameter of the trait itself, as in `Into<T>`, is inferred with a
+  contract too. One implementation for every pair of types is refused (P0236), and a
+  call cannot write that parameter.
+- Written targets, `n.transmute<f32>()`, check today with a contract.
+
+The exception is only for type parameters. A logical parameter such as a
+lifetime stays as it is
+(`litmus-packages/fn-determined/expected-result-does-not-fix.reject.json`).
+
+The examples were run on the compiler of PR 463 with stand-in declarations of these
+methods, which have no contract. The target is found from the function's result, a
+binding, an argument, a field and a later use. That compiler still refuses, with
+P0300 or P0200, three forms that the build needs:
+- a method of a trait called on an array, `packet.transmute()`;
+- a trait method that gives a borrow, called through a bound (`T: IntoBytes`);
+- a body in the trait itself for a method that gives a borrow.

@@ -1,0 +1,29 @@
+//~ question: Does the type a result must have choose which permission the call needs?
+//~ spec: fn.contract.determined, fn.contract.determined.gives
+//~ rfc: 0111
+
+use std::perm::{Abort, Fungible};
+
+trait Make {
+    type Needs: Fungible;
+    fn make() -> Self;
+}
+
+impl Make for u32 {
+    type Needs = Abort;
+    fn make() -> u32 { 0 }
+}
+
+fn built<T: Make>() -> T
+    needs(&T::Needs)
+{
+    T::make()
+}
+
+fn zero() -> u32
+    needs(&Abort)
+{
+    built() //~ error[P0201]: must supply an explicit argument for T
+}
+
+fn main() {}

@@ -14,14 +14,16 @@ bytes are a value of the target, which the compiler finds by itself when
 every run of bytes is one, and no unsafe code is involved.
 
 This is the second phase that RFC 0082 planned. It adds rules and changes
-the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
+the text of `trust.layout`, `mem.layout` and `types.struct`. It also relaxes
+`fn.contract.determined` (RFC 0003), so that a type a contract names only in
+proofs may come from a call's context. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112, now accepted, specifies.
 
-PR 600, a draft, builds its `align(..)` with `const` parameters, for a block of bytes
-with a size and an alignment. Nothing else in it has been built or run. Its choices are
-T1 to T11 in the issue. The text below takes the owner's answers, and the
-recommended one to T9, which is open. The rules are in
+PR 600, a draft, builds its `align(..)` with `const` parameters, for a block of
+bytes with a size and an alignment. Nothing else in it has been built or run.
+Its choices are T1 to T11 in the issue. The text below takes the owner's
+answers, and the recommended one to T9, which is open. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -56,13 +58,16 @@ published in a C header.
 struct Header { kind: [u8; 2], len: [u8; 2], id: u32 }
 
 fn read(packet: [u8; 8]) -> Header {
-    transmute<[u8; 8], Header>(packet)  // any 8 bytes are a Header, so nothing to write
+    packet.transmute()      // any 8 bytes are a Header, so nothing to write
 }
 
 fn write(h: Header) -> [u8; 8] {
-    transmute<Header, [u8; 8]>(h)       // Header has no padding, so every byte is data
+    h.transmute()           // Header has no padding, so every byte is data
 }
 ```
+
+The target comes from the context, as it does for Rust's `into`, or is written:
+`packet.transmute<Header>()`.
 
 `transmute` always owes a proof that the bytes are a value of the target.
 For `Header` the compiler finds it. `bool` has two values and 256 possible
@@ -72,11 +77,11 @@ bytes, so the caller must know something, or ask at run time:
 fn known(n: u8) -> bool
     needs(@(n < 2))
 {
-    transmute<u8, bool>(n)
+    n.transmute()
 }
 
 fn asked(n: u8) -> Option<bool> {
-    match try_transmute<u8, bool>(n) {
+    match n.try_transmute<bool>() {
         Ok(b) => Some(b),
         Err(_) => None,
     }
@@ -269,29 +274,49 @@ three classes.
 ### Transmute (`transmute.value`)
 
 ```proverb
-pub fn transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()), @(B::valid(A::bytes(snap!(a)))))
-    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+// methods of `IntoBytes`; `Self` is the type converted from
+fn transmute<B: TryFromBytes>(self) -> (b: B)
+    needs(@(layout_size<Self>() === layout_size<B>()), @(B::valid(Self::bytes(snap!(self)))))
+    gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))));
 
-pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
-    needs(@(layout_size<A>() === layout_size<B>()))
-    gives(..);       // `Ok` of the value of the bytes, or `Err(a)` where they are not valid
+fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
+    needs(@(layout_size<Self>() === layout_size<B>()))
+    gives(..);       // `Ok` of the value of the bytes, or `Err(self)` where they are not valid
 ```
 
-A call writes both types, as in `transmute<u32, f32>(n)`. `B` is in the contract
-and in no parameter, and `fn.contract.determined` (RFC 0003) never takes such a
-type from the one a call's context expects. (Choice T9, open.)
+The target is written at the call or comes from its context (choice T9, open):
+
+```proverb
+let x: f32 = n.transmute();        // from the binding
+let x = n.transmute<f32>();        // written
+let x = n.transmute();             // reject, if no later use says which type
+```
+
+RFC 0003 refuses the first line today. `B` is in the contract and in no
+parameter, and `fn.contract.determined` takes nothing in a contract from the
+type a call's context expects. Without its contract, the same method would
+check. The rule keeps which permission a call uses from depending on the
+context, and a proof uses no permission. So the rule gains an exception, for
+every function: a type parameter that is in the result's type, and in no
+entry of the contract but proofs, is inferred as if there were no contract. A
+`parse` that promises something about its result gains by it as well.
+
+An inferred target follows the context when that changes. If a field goes from
+`f32` to `i32`, `Sample { level: n.transmute() }` still checks, and gives
+another number. In Rust the same slip can be undefined behavior. Here it can
+only be a wrong number, and code that depends on which can write the type
+or prove a fact about the result.
 
 `transmute` is the only primitive, and every call owes the same two proofs.
-The result has the bits of `a`: `transmute` of the `u32` 1 is the `f32`
+The result has the bits of the receiver: `transmute` of the `u32` 1 is the `f32`
 1.4e-45, as with `f32::from_bits`, and a pattern that is a NaN gives a NaN.
 
 `try_transmute` tests the bytes, with a test the compiler generates from
 the table above, and gives the value back when they are not valid. Both
-consume `a` and run no destructor, and there is none to run.
+consume the receiver and run no destructor, and there is none to run.
 
 A size that differs is reported at the call with both sizes and the
-target. In generic code the sizes of `A` and `B` are unknown, and the
+target. In generic code the sizes of the two types are unknown, and the
 function passes the requirement on to its caller.
 
 Some equations hold in generic code but do not follow by computing. The
@@ -322,9 +347,9 @@ has a trait lets the hole use that trait's law.
    part for each run of tags, and proves the law.
 
 ```proverb
-let x = transmute<u32, f32>(n);                     // step 1
-let k = transmute<u8, Kind>(4);                     // step 2, then `compute`
-fn known(n: u8) -> bool needs(@(n < 2)) { transmute<u8, bool>(n) }    // step 2, then the fact
+let x: f32 = n.transmute();                         // step 1
+let k: Kind = 4u8.transmute();                      // step 2, then `compute`
+fn known(n: u8) -> bool needs(@(n < 2)) { n.transmute() }    // step 2, then the fact
 ```
 
 Both meet the two conditions of RFC 0104: the goal says which law, and what
@@ -337,21 +362,23 @@ uses `try_transmute`.
 ### Viewing a borrow at another type (`transmute.view`)
 
 ```proverb
-pub fn view<A: IntoBytes, B: TryFromBytes>(a: &A) -> (b: &B)
-    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()),
-          @(B::valid(A::bytes(snap!(a)))));
+// methods of `IntoBytes`
+fn view<B: TryFromBytes>(&self) -> (b: &B)
+    needs(@(layout_size<Self>() === layout_size<B>()), @(layout_align<B>() <= layout_align<Self>()),
+          @(B::valid(Self::bytes(snap!(self)))));
 
-pub fn view_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut A) -> (b: &mut B)
-    needs(@(layout_size<A>() === layout_size<B>()), @(layout_align<B>() <= layout_align<A>()));
+fn view_mut<B: IntoBytes + FromBytes>(&mut self) -> (b: &mut B)
+    where Self: FromBytes
+    needs(@(layout_size<Self>() === layout_size<B>()), @(layout_align<B>() <= layout_align<Self>()));
 ```
 
-Both are accessors (`fn.accessor`): the view borrows `a`, and nothing is
-copied. `view` owes the proof that `transmute` owes. `view_mut` needs all
-four promises instead, because what is written through
-`b` is read back as an `A`: bytes that the write leaves as padding would
-not be data. When the loan ends, `a` holds the value of the bytes left in
-`b`. `view_slice` and `view_slice_mut` do the same for `[A]` and `[B]` when
-the size of `B` divides the size of `A`. Any bytes must be a value of `B`
+Both are accessors (`fn.accessor`): the view borrows the receiver, and nothing
+is copied. `view` owes the proof that `transmute` owes. `view_mut` needs all
+four promises instead, because what is written through `b` is read back as a
+`Self`: bytes that the write leaves as padding would not be data. When the loan
+ends, the viewed place holds the value of the bytes left in `b`. `view_slice`
+and `view_slice_mut`, methods of a slice `[A]`, do the same and give a `[B]`,
+when the size of `B` divides the size of `A`. Any bytes must be a value of `B`
 there, so that no proof speaks of every element of a slice.
 
 In the machine model a view is a part of the viewed place, as a field is. A
@@ -369,17 +396,17 @@ aligned data says so in its type:
 #[derive(FromBytes, IntoBytes)]
 struct Page { bytes: [u8; 4096] }
 
-fn rows(p: &Page) -> &[Row; 256] { view<Page, [Row; 256]>(&p) }          // Row: 16 bytes, alignment 8
+fn rows(p: &Page) -> &[Row; 256] { p.view() }          // Row: 16 bytes, alignment 8
 ```
 
 A slice from a mapped file has the type `[u8]`, whose alignment is 1, though
 its address may well be a multiple of 8. `try_view` tests the address, the
 length and the bytes at run time, and gives `None` when one does not fit. A
-`None` proves nothing. It takes and gives a `Ref` of `std::lifetime`, since an
-`Option` cannot hold a borrow:
+`None` proves nothing. It is a method of `Ref<k, [u8]>` of `std::lifetime` and
+gives a `Ref`, since an `Option` cannot hold a borrow:
 
 ```proverb
-pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
+fn try_view<B: TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
     needs(&Alive<k>);
 ```
 
@@ -458,7 +485,7 @@ by byte unless it asks to.
 | `bytes.class.derive` | `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
 | `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
-| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/types-not-written.reject.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
+| `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/target-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
 | `transmute.try` | `litmus/transmute/try-bool.accept.prvb`, `litmus/transmute/try-sizes-differ.reject.prvb` |
 | `transmute.proof` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/char-above-surrogates.accept.prvb`, `litmus/transmute/char-known.accept.prvb`, `litmus/transmute/char-surrogate.reject.prvb`, `litmus/transmute/enum-tags-in-a-row.accept.prvb`, `litmus/transmute/generic-any-bytes.accept.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/signed-to-bool.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb`, `litmus-packages/transmute/enum-not-a-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json` |
 | `transmute.view` | `litmus/transmute/view-holds-the-place.reject.prvb`, `litmus/transmute/view-over-limit.reject.prvb`, `litmus/transmute/view-page.accept.prvb`, `litmus/transmute/view-slice.accept.prvb`, `litmus/transmute/view-unaligned.reject.prvb` |
@@ -481,6 +508,8 @@ by byte unless it asks to.
 | `types.class.derive.compiler` | `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb` |
 | `types.target.proofs` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/byte-order-other.reject.prvb` |
 | `logic.unfold.lookup` | `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
+| `fn.contract.determined` | `litmus/transmute/target-from-context.accept.prvb`, `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/transmute/target-not-fixed.reject.prvb`, `litmus/fn-contract/needed-permission-not-from-context.reject.prvb` |
+| `fn.contract.determined.gives` | `litmus/fn-contract/result-type-from-context.accept.prvb`, `litmus/fn-contract/needed-permission-not-from-context.reject.prvb` |
 | `logic.hole.laws` | `litmus/transmute/bool-known.accept.prvb`, `litmus/transmute/two-bools.reject.prvb` |
 
 ## Interactions
@@ -488,7 +517,7 @@ by byte unless it asks to.
 | Area | Effect |
 |---|---|
 | Types and interfaces | `repr` and tag values are new in declarations. The derives are part of a type's public interface: removing one, or changing the fields of a type that has one, breaks clients. |
-| Contracts, logic and proofs | Three classes with logical members, and two steps of `logic.hole.laws` that run only on a goal `B::valid(..)`. |
+| Contracts, logic and proofs | A call may leave out a type that a contract names only in proofs, where its context gives it, for every function. Three classes with logical members, and two steps of `logic.hole.laws` that run only on a goal `B::valid(..)`. |
 | Ownership and permissions | A transmuted type holds no permission and is never linear, so `transmute` neither makes nor loses one. A view is an ordinary loan. |
 | Erasure and runtime behavior | `transmute` is a copy of bytes, usually none. The C backend emits `memcpy`, and must be compiled with `-fno-strict-aliasing` for the views. |
 | Modules, compilation and caching | A layout depends on the target, so a cached proof about one does too (`types.target.proofs`). |
@@ -509,6 +538,16 @@ by byte unless it asks to.
   value of. Such a call would need no proof search. There would be two names
   for one operation, and the owner preferred that every `transmute` owe the
   same proof, usually found by the compiler (T3).
+- **Both types at every call**, `transmute<u32, f32>(n)`, with RFC 0003 as it is.
+  Changing a declared type elsewhere could not change what a call does. Rust's
+  Clippy asks for both types for that reason, where a slip can be undefined
+  behavior.
+- **A method whose target is always written**, `n.transmute<f32>()`, with RFC 0003
+  as it is. It repeats a type that the binding or the signature next to it
+  often has.
+- **The target as a parameter of the trait**, as in Rust's `Into<T>`. RFC 0003
+  allows inferring that today. It would need one implementation for every pair of
+  types, which RFC 0044 refuses, and a call could not write the target.
 - **The definition of `valid` opened by a hole**, in place of the two steps. A
   hole opens no definition, and for a page of bytes the opened form would be
   as long as the page.
@@ -534,7 +573,7 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T9, whether a call writes both types, is open in
+T9, whether the target may come from a call's context, is open in
 [the issue](../../issues/repr-and-transmute.md). The others are settled.
 The build, in order:
 
@@ -548,10 +587,11 @@ The build, in order:
    three classes, their derives and their logical members, with the
    round-trip laws proved in Lean.
 4. The size of `Self` in a trait's logic fn, which the build of RFC 0112 refuses
-   today (P0300), and indexing a snapshot of an array.
-5. `transmute` in Core and the backends, the two steps of a hole on top of RFC
-   0104's build (PR 518), and `try_transmute`. The check of std is timed
-   before and after the steps.
+   today (P0300), indexing a snapshot of an array, and calling a trait's method on
+   an array.
+5. The exception in `fn.contract.determined`, then `transmute` in Core and the
+   backends, the two steps of a hole on top of RFC 0104's build (PR 518), and
+   `try_transmute`. The check of std is timed before and after the steps.
 6. The views. The Lean machine model has their proofs on the branch of PR 463.
    `view_slice` can give more elements than its argument has, so it waits for slices
    that store their length at the target's width

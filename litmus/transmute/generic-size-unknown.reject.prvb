@@ -2,10 +2,10 @@
 //~ spec: transmute.value
 //~ rfc: 0111
 
-use foundation::mem::{transmute, FromBytes, IntoBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 fn cast<A: IntoBytes, B: FromBytes>(a: A) -> B {
-    transmute<A, B>(a) //~ error[P0312]: cannot prove
+    a.transmute() //~ error[P0312]: cannot prove
 }
 
 fn main() {}

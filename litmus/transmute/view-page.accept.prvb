@@ -2,7 +2,7 @@
 //~ spec: transmute.view, layout.repr.align, types.array, ops.no-reinterpret, mem.retype
 //~ rfc: 0111
 
-use foundation::mem::{view, FromBytes, IntoBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 #[repr(C, align(8))]
 #[derive(FromBytes, IntoBytes)]
@@ -19,7 +19,7 @@ struct Row {
 }
 
 fn rows(p: &Page) -> &[Row; 256] {
-    view<Page, [Row; 256]>(&p)
+    p.view()
 }
 
 fn main() {}

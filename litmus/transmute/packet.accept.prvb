@@ -2,7 +2,7 @@
 //~ spec: transmute.value, transmute.proof, trust.base, mod.std.trusted, mach.value
 //~ rfc: 0111
 
-use foundation::mem::{transmute, FromBytes, IntoBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 #[repr(C)]
 #[derive(Copy, FromBytes, IntoBytes)]
@@ -13,11 +13,11 @@ struct Header {
 }
 
 fn read(packet: [u8; 8]) -> Header {
-    transmute<[u8; 8], Header>(packet)
+    packet.transmute()
 }
 
 fn write(h: Header) -> [u8; 8] {
-    transmute<Header, [u8; 8]>(h)
+    h.transmute()
 }
 
 fn main() {}

@@ -2,10 +2,10 @@
 //~ spec: transmute.view.mut
 //~ rfc: 0111
 
-use foundation::mem::view_mut;
+use foundation::mem::IntoBytes;
 
 fn set(b: &mut bool) {
-    view_mut<bool, u8>(&mut b) = 2; //~ error[P0225]: `bool`
+    b.view_mut<u8>() = 2; //~ error[P0225]: `bool`
 }
 
 fn main() {}

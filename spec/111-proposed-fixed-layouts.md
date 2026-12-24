@@ -296,7 +296,7 @@ the same order. A hole opens no definition, so the proof names the law:
 
 ```
 let b = [1u8, 0u8, 0u8, 0u8];
-let n = transmute<[u8; 4], u32>(b);
+let n: u32 = b.transmute();
 let sum = u32::sum_of_bytes(snap!(b), snap!(n), _);     // n is b[0] + 256 * b[1] + ..
 prove!(n === 1);                                        // accept on x86-64, reject on s390x
 ```
@@ -304,24 +304,31 @@ prove!(n === 1);                                        // accept on x86-64, rej
 ## Transmute
 
 r[transmute.value]
-`transmute` gives the value that has the bytes of its argument:
+`transmute` gives the value that has the bytes of its receiver. It is a method of
+`IntoBytes`, as are `try_transmute`, `view` and `view_mut`. Every type with the class
+has the same four, and no type has its own version of one:
 
 ```
-pub fn transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
-    needs(@(layout_size<A>() === layout_size<B>()),
-          @(B::valid(A::bytes(snap!(a)))))
-    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+trait IntoBytes {
+    fn transmute<B: TryFromBytes>(self) -> (b: B)
+        needs(@(layout_size<Self>() === layout_size<B>()),
+              @(B::valid(Self::bytes(snap!(self)))))
+        gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))));
+}
 ```
 
-It consumes `a` and runs no destructor, and neither type has one. It copies bytes
-at most. A call writes both types, since `B` is in the contract and in no
-parameter (`fn.contract.determined`). Where the sizes are known and differ, the
-error gives both and names the target.
+It consumes the receiver and runs no destructor, and neither type has one. It
+copies bytes at most. The target `B` is written at the call, or comes from its
+context, as for a function without a contract (`fn.contract.determined`, as
+amended below). Where the sizes are known and differ, the error gives both and
+names the target.
 
 ```
-let x = transmute<u32, f32>(1);              // the f32 with these bits, 1.4e-45
-let b = transmute<u8, bool>(2);              // reject: P0312
-let y = transmute<[u8; 4], u64>([0u8; 4]);   // reject: 4 bytes and 8 bytes
+let x: f32 = 1u32.transmute();               // the f32 with these bits, 1.4e-45
+let x = 1u32.transmute<f32>();               // the same
+let b = 2u8.transmute<bool>();               // reject: P0312
+let y: u64 = [0u8; 4].transmute();           // reject: 4 bytes and 8 bytes
+let z = 1u32.transmute();                    // reject: P0201, nothing says which type
 ```
 
 For generic code, `foundation::mem` has the equations between sizes that do not
@@ -334,11 +341,11 @@ r[transmute.try]
 argument back when they are not:
 
 ```
-pub fn try_transmute<A: IntoBytes, B: TryFromBytes>(a: A) -> (r: Result<B, A>)
-    needs(@(layout_size<A>() === layout_size<B>()))
+fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
+    needs(@(layout_size<Self>() === layout_size<B>()))
     gives(@(match snap!(r) {
-        Ok(b) => B::reads(A::bytes(snap!(a)), b),
-        Err(e) => e === snap!(a) && !B::valid(A::bytes(snap!(a))),
+        Ok(b) => B::reads(Self::bytes(snap!(self)), b),
+        Err(e) => e === snap!(self) && !B::valid(Self::bytes(snap!(self))),
     }));
 ```
 
@@ -370,46 +377,47 @@ that neither step fits is proved with the laws of `bytes.value`.
 #[repr(u8)] enum Kind { Data = 1, Ack = 4, Reset }                    // n === 1 || 4 <= n && n <= 5
 #[repr(u8)] enum Color { Red, Green, Blue }                           // n < 3
 
-fn bits(n: u32) -> f32 { transmute<u32, f32>(n) }                     // accept: step 1
+fn bits(n: u32) -> f32 { n.transmute() }                              // accept: step 1
 fn each<B: FromBytes>(p: [u8; 8]) -> B
-    needs(@(layout_size<B>() === 8)) { transmute<[u8; 8], B>(p) }     // accept: step 1, by the bound
-fn flag(n: u8) -> bool needs(@(n < 2)) { transmute<u8, bool>(n) }     // accept: step 2
-fn wrong(n: u8) -> bool needs(@(n < 3)) { transmute<u8, bool>(n) }    // reject: P0312
+    needs(@(layout_size<B>() === 8)) { p.transmute() }                // accept: step 1, by the bound
+fn flag(n: u8) -> bool needs(@(n < 2)) { n.transmute() }              // accept: step 2
+fn wrong(n: u8) -> bool needs(@(n < 3)) { n.transmute() }             // reject: P0312
 ```
 
 r[transmute.view]
-A borrow of an `A` can be used as a borrow of a `B`, without a copy:
+A borrow of an `A` can be used as a borrow of a `B`, without a copy. `Self` is `A`:
 
 ```
-pub fn view<A: IntoBytes, B: TryFromBytes>(a: &A) -> (b: &B)
-    needs(@(layout_size<A>() === layout_size<B>()),
-          @(layout_align<B>() <= layout_align<A>()),
-          @(B::valid(A::bytes(snap!(a)))))
-    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+fn view<B: TryFromBytes>(&self) -> (b: &B)
+    needs(@(layout_size<Self>() === layout_size<B>()),
+          @(layout_align<B>() <= layout_align<Self>()),
+          @(B::valid(Self::bytes(snap!(self)))))
+    gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))));
 ```
 
-It is an accessor (`fn.accessor`): `a` stays borrowed while `b` is in use. In
-the machine model `b` is a part of `a`, as a field is. A read through it reads
-`a` at the type `A` and gives the value of the bytes read, and a write through a
-`view_mut` writes to `a` the `A` that has the new bytes. So memory keeps its
-record of an `A` (`mach.model`), and nothing about the permission to `a`
-changes. The alignment is compared between the types, since no proof speaks of
-the address of a borrow (`mem.no-local-ptr`). A buffer that is viewed as aligned
-data says so in its type, with `align(N)`.
+It is an accessor (`fn.accessor`): the viewed place stays borrowed while `b` is
+in use. In the machine model `b` is a part of that place, as a field is. A read
+through it reads the place at the type `A` and gives the value of the bytes
+read, and a write through a `view_mut` writes to the place the `A` that has the
+new bytes. So memory keeps its record of an `A` (`mach.model`), and nothing
+about the permission to the place changes. The alignment is compared between the
+types, since no proof speaks of the address of a borrow (`mem.no-local-ptr`). A
+buffer that is viewed as aligned data says so in its type, with `align(N)`.
 
-`view_slice` does the same for a slice, whose elements may be split:
+`view_slice` does the same for a slice, whose elements may be split. It and
+`view_slice_mut` are methods of `[A]`:
 
 ```
-pub fn view_slice<A: IntoBytes, B: IntoBytes + FromBytes>(a: &[A]) -> (b: &[B])
+fn view_slice<B: IntoBytes + FromBytes>(&self) -> (b: &[B])          // A: IntoBytes
     needs(@(layout_size<B>() > 0 && layout_size<A>() % layout_size<B>() === 0),
           @(layout_align<B>() <= layout_align<A>()))
-    gives(@(b.len() * layout_size<B>() === a.len() * layout_size<A>()),
-          @(slice_bytes<B>(snap!(b)) === slice_bytes<A>(snap!(a))));
+    gives(@(b.len() * layout_size<B>() === self.len() * layout_size<A>()),
+          @(slice_bytes<B>(snap!(b)) === slice_bytes<A>(snap!(self))));
 ```
 
 `slice_bytes<T>(s)` is the bytes of the elements of `s`, one element after
 another, and `slice_part` says of it what `array_part` says of an array. The
-elements of `a` are in memory, which has no more bytes than a `usize` can count,
+viewed elements are in memory, which has no more bytes than a `usize` can count,
 so the length of `b` is a `usize` too.
 
 r[transmute.view.mut]
@@ -417,29 +425,30 @@ A view for writing needs any bytes to be a value of both types, and every byte
 of both to be data, since what is written through `b` is read back as an `A`:
 
 ```
-pub fn view_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut A) -> (b: &mut B)
-    needs(@(layout_size<A>() === layout_size<B>()),
-          @(layout_align<B>() <= layout_align<A>()))
-    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))),
-          @(A::reads(B::bytes(snap!(final!(b))), snap!(final!(a)))));
+fn view_mut<B: IntoBytes + FromBytes>(&mut self) -> (b: &mut B)
+    where Self: FromBytes
+    needs(@(layout_size<Self>() === layout_size<B>()),
+          @(layout_align<B>() <= layout_align<Self>()))
+    gives(@(B::reads(Self::bytes(snap!(self)), snap!(b))),
+          @(Self::reads(B::bytes(snap!(final!(b))), snap!(final!(self)))));
 
-pub fn view_slice_mut<A: IntoBytes + FromBytes, B: IntoBytes + FromBytes>(a: &mut [A]) -> (b: &mut [B])
+fn view_slice_mut<B: IntoBytes + FromBytes>(&mut self) -> (b: &mut [B])    // A: IntoBytes + FromBytes
     needs(@(layout_size<B>() > 0 && layout_size<A>() % layout_size<B>() === 0),
           @(layout_align<B>() <= layout_align<A>()))
-    gives(@(b.len() * layout_size<B>() === a.len() * layout_size<A>()),
-          @(slice_bytes<B>(snap!(b)) === slice_bytes<A>(snap!(a))),
-          @(slice_bytes<A>(snap!(final!(a))) === slice_bytes<B>(snap!(final!(b)))));
+    gives(@(b.len() * layout_size<B>() === self.len() * layout_size<A>()),
+          @(slice_bytes<B>(snap!(b)) === slice_bytes<A>(snap!(self))),
+          @(slice_bytes<A>(snap!(final!(self))) === slice_bytes<B>(snap!(final!(b)))));
 ```
 
 r[transmute.view.try]
 A run of bytes from a file or a device has the type `[u8]`, whose alignment is 1
-whatever its address is. `try_view` tests the length, the address and the bytes
-at run time:
+whatever its address is. `try_view`, a method of `Ref<k, [u8]>`, tests the length,
+the address and the bytes at run time:
 
 ```
-pub fn try_view<k: Lifetime, B: TryFromBytes>(a: Ref<k, [u8]>) -> (r: Option<Ref<k, B>>)
+fn try_view<B: TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
     needs(&Alive<k>)
-    gives(@(match r { Some(b) => reads_model<B>(a, b), None => 0 === 0 }));
+    gives(@(match r { Some(b) => reads_model<B>(self, b), None => 0 === 0 }));
 ```
 
 It takes and gives a `Ref`, since an `Option` holds no borrow
@@ -450,6 +459,18 @@ bits a NaN has is not known. A `None` proves nothing, since a proof does not
 know the address.
 
 ## Amended rules
+
+`fn.contract.determined`: "and not from an expected type" gains: "The exception is
+a type parameter that occurs in the type of the function's result, and in no
+entry of `needs` or `gives` but proofs, `@(P)`. Where the call fixes it in neither
+way and it has no default, its type is found as for a function without a
+contract, from the type the result must have or from how the result is used.
+Such an entry only states what must be proved or what is known. Which permission
+a call uses never depends on the call's context."
+
+`fn.contract.determined.gives`: "that occurrence cannot fix it from an expected
+type" gains "unless it is a type parameter that the entries mention only in
+proofs (`fn.contract.determined`)".
 
 `types.struct`: "an ordinary struct has implementation-defined layout" gains
 "unless it has a `repr` (`layout.repr`)".

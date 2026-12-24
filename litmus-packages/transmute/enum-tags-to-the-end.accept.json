@@ -7,7 +7,7 @@
   "rfc": "0111",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use foundation::mem::{transmute, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Top {\n    Low = 254,\n    High,\n}\n\nfn top(n: u8) -> Top\n    needs(@(254 <= n))\n{\n    transmute<u8, Top>(n)\n}\n\nfn main() {}\n"
+    "app/main.prvb": "use foundation::mem::{IntoBytes, TryFromBytes};\n\n#[repr(u8)]\n#[derive(Copy, TryFromBytes)]\nenum Top {\n    Low = 254,\n    High,\n}\n\nfn top(n: u8) -> Top\n    needs(@(254 <= n))\n{\n    n.transmute()\n}\n\nfn main() {}\n"
   },
   "unparsed": {
     "app/main.prvb": "a variant's `= value` awaits implementation"

@@ -2,14 +2,13 @@
 //~ spec: transmute.view.try
 //~ rfc: 0111
 
-use foundation::mem::try_view;
 use std::lifetime::{Alive, Lifetime, Ref};
 use std::logical::len;
 
 fn first<k: Lifetime>(b: Ref<k, [u8]>)
     needs(&Alive<k>)
 {
-    match try_view<k, u32>(b) {
+    match b.try_view<u32>() {
         Some(_) => {}
         None => {
             prove!(len(b) !== 4); //~ error[P0312]: cannot prove

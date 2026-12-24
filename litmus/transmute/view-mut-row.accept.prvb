@@ -2,7 +2,7 @@
 //~ spec: transmute.view.mut
 //~ rfc: 0111
 
-use foundation::mem::{view_mut, FromBytes, IntoBytes};
+use foundation::mem::{FromBytes, IntoBytes};
 
 #[repr(C, align(8))]
 #[derive(FromBytes, IntoBytes)]
@@ -19,7 +19,7 @@ struct Row {
 }
 
 fn bump(p: &mut Page) {
-    let rows = &mut view_mut<Page, [Row; 256]>(&mut p);
+    let rows = &mut p.view_mut<[Row; 256]>();
     rows[0].kind = 7;
 }
 

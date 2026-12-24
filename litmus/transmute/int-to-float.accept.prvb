@@ -2,10 +2,10 @@
 //~ spec: transmute.value, transmute.proof
 //~ rfc: 0111
 
-use foundation::mem::transmute;
+use foundation::mem::IntoBytes;
 
 fn bits(n: u32) -> f32 {
-    transmute<u32, f32>(n)
+    n.transmute()
 }
 
 fn main() {}

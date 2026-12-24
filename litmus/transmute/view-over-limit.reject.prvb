@@ -2,10 +2,10 @@
 //~ spec: transmute.view, mach.value.size
 //~ rfc: 0111
 
-use foundation::mem::view;
+use foundation::mem::IntoBytes;
 
 fn read(u: &()) -> u8 {
-    view<(), [u8; 0x8000_0000_0000_0000]>(&u)[5] //~ error[P0901]: too large
+    u.view<[u8; 0x8000_0000_0000_0000]>()[5] //~ error[P0901]: too large
 }
 
 fn main() {}

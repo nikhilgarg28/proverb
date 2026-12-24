@@ -7,7 +7,7 @@
   "rfc": "0111",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use foundation::mem::{transmute, TryFromBytes};\n\n#[repr(i8)]\n#[derive(Copy, TryFromBytes)]\nenum Order {\n    Less = -1,\n    Equal, // 0\n    Greater,\n}\n\nfn order(n: i8) -> Order\n    needs(@(-1 <= n && n <= 1))\n{\n    transmute<i8, Order>(n)\n}\n\nfn main() {}\n"
+    "app/main.prvb": "use foundation::mem::{IntoBytes, TryFromBytes};\n\n#[repr(i8)]\n#[derive(Copy, TryFromBytes)]\nenum Order {\n    Less = -1,\n    Equal, // 0\n    Greater,\n}\n\nfn order(n: i8) -> Order\n    needs(@(-1 <= n && n <= 1))\n{\n    n.transmute()\n}\n\nfn main() {}\n"
   },
   "unparsed": {
     "app/main.prvb": "a variant's `= value` awaits implementation"

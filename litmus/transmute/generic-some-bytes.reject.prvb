@@ -2,12 +2,12 @@
 //~ spec: transmute.proof, bytes.class
 //~ rfc: 0111
 
-use foundation::mem::{layout_size, transmute, TryFromBytes};
+use foundation::mem::{layout_size, IntoBytes, TryFromBytes};
 
 fn read<B: TryFromBytes>(p: [u8; 8]) -> B
     needs(@(layout_size<B>() === 8))
 {
-    transmute<[u8; 8], B>(p) //~ error[P0312]: cannot prove
+    p.transmute() //~ error[P0312]: cannot prove
 }
 
 fn main() {}
