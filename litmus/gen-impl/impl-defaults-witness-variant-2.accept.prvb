@@ -27,8 +27,8 @@ impl<T: Good> Good for Wrap<T> {
 }
 logic fn good<T: Good>(n: Nat) -> Prop { T::ok(n) }
 fn certified(x: u32) -> (r: u32) gives(@(good<Alias<u32>>(r))) {
-    let known: @(good<Alias<u32>>(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     let proof: @(<Alias<u32> as Good>::ok(x)) = <Alias<u32> as Good>::law(x);
+    let known: @(good<Alias<u32>>(x)) = prove!(_) by |g: Goal| g.open(names!(good)).check();
     x
 }
 fn main() -> u32 { certified(<Alias<u32> as Good>::identity(42)) }
