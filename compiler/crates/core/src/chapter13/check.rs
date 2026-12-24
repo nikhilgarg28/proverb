@@ -430,7 +430,8 @@ pub trait Search: Sync {
     }
 
     /// A term for each hole of `t`, a term with holes in it written where
-    /// a term of type `a` is wanted (`elab.hole`).
+    /// a term of type `a` is wanted (`elab.hole`), or why there is none, as
+    /// [`Self::solve_or_why`] says it.
     fn complete(
         &self,
         _context: SearchContext<'_, '_>,
@@ -438,8 +439,8 @@ pub trait Search: Sync {
         _l: &[(String, LogicalTy)],
         _t: &Tm,
         _a: &LogicalTy,
-    ) -> Option<Vec<(u32, Tm)>> {
-        None
+    ) -> Result<Vec<(u32, Tm)>, Option<String>> {
+        Err(None)
     }
 
     /// The proposition of a `let` that elaboration leaves a hole for, and
@@ -630,15 +631,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
-            let found = self
-                .search
-                .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
-            let Some(fs) = found else {
-                fail!(
-                    Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+            let found = match self.search {
+                Some(f) => f.complete(context, self.st, &s.logic, &t, a),
+                None => Err(None),
             };
+            let fs = found.map_err(|why| {
+                let mut e = CoreError::new(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs",
+                );
+                e.why = why.map(Box::new);
+                e
+            })?;
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
         };
