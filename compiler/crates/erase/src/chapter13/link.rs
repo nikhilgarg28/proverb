@@ -315,6 +315,9 @@ fn to_ty(t: &RTy) -> Ty {
             ret: Box::new(to_ty(r)),
         },
         RTy::Never => Ty::Never,
+        RTy::Const(n) => Ty::Const {
+            arg: c::Len::Lit { n: *n },
+        },
         RTy::Erased => Ty::Logical {
             ty: c::LogicalTy::None,
         },
@@ -466,6 +469,7 @@ impl<'a, 'p> Types<'a, 'p> {
             RTy::Char => Type::Char,
             RTy::Float(w) => Type::Float(*w),
             RTy::Never => Type::Unit,
+            RTy::Const(_) => return Err(unsupported("a const argument where a type is needed")),
             RTy::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTy::Ptr(e) => Type::Pointer(self.runtime(e)?),
             RTy::Array(e, n) => Type::Array(self.runtime(e)?, *n),

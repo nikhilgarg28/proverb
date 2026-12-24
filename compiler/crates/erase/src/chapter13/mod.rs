@@ -340,6 +340,7 @@ pub(crate) fn tuple_scope_fn(p: &c::Program, g: &str) -> Option<(c::FnSig, c::St
         .iter()
         .map(|a| c::TyParam {
             name: a.clone(),
+            r#const: false,
             bounds: vec![c::Bound::new(i)],
             maybe_linear: false,
             copy: false,
@@ -469,7 +470,8 @@ pub enum InstanceKey {
     Glue(RuntimeType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<RuntimeType>),
-    SharedNamedGlue(String),
+    /// A struct or enum and its const arguments.
+    SharedNamedGlue(String, Vec<u64>),
     SharedTupleGlue(usize),
 }
 

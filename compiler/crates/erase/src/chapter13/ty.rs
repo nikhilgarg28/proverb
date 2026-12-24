@@ -59,6 +59,8 @@ pub enum RTy {
     FnPtr(Vec<(crate::Mode, RTy)>, Box<RTy>),
     /// `!`: no value exists, so any representation serves; it is `()`.
     Never,
+    /// A const argument, which only a struct or an enum holds.
+    Const(u64),
     /// A logical type: nothing at run time.
     Erased,
     /// The member table of a trait: a function pointer per runtime member,
@@ -80,6 +82,14 @@ impl RTy {
 
     pub(crate) fn is_runtime(&self) -> bool {
         !matches!(self, RTy::Erased)
+    }
+}
+
+/// The number a const argument is in an instance.
+pub(super) fn number(n: &Len) -> Result<u64> {
+    match n {
+        Len::Lit { n } => Ok(*n),
+        Len::Param { .. } => Err(unsupported("an unsubstituted const parameter")),
     }
 }
 
@@ -137,6 +147,7 @@ impl fmt::Display for RTy {
                 write!(f, ") -> {r}")
             }
             RTy::Never => f.write_str("!"),
+            RTy::Const(n) => write!(f, "{n}"),
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
@@ -165,7 +176,7 @@ pub(crate) fn bind(params: &[TyParam], args: &[Ty]) -> Result<Subst> {
         .collect())
 }
 
-impl Cx<'_> {
+impl<'p> Cx<'p> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
@@ -383,12 +394,8 @@ impl Cx<'_> {
             Ty::Char => RTy::Char,
             Ty::Float { width } => RTy::Float(*width),
             Ty::Ptr { target } => RTy::Ptr(Box::new(self.rty(target)?)),
-            Ty::Array { elem, len } => match len {
-                Len::Lit { n } => RTy::Array(Box::new(self.rty(elem)?), *n),
-                Len::Param { .. } => {
-                    return Err(unsupported("an array whose length is a parameter"));
-                }
-            },
+            Ty::Array { elem, len } => RTy::Array(Box::new(self.rty(elem)?), number(len)?),
+            Ty::Const { arg } => RTy::Const(number(arg)?),
             Ty::Slice { elem } => RTy::Slice(Box::new(self.rty(elem)?)),
             Ty::Str => RTy::Str,
             Ty::Tuple { elems, .. } => RTy::Tuple(all(elems)?),
@@ -435,6 +442,19 @@ impl Cx<'_> {
             }
             Ty::Logical { .. } => RTy::Erased,
         })
+    }
+
+    /// The function of the `Drop` implementation of `t`'s struct or enum.
+    pub(crate) fn drop_fn(&self, t: &Ty) -> Option<&'p str> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        let (s, e) = (
+            self.structs.get(name.as_str()),
+            self.enums.get(name.as_str()),
+        );
+        let drop = s.map(|d| &d.drop).or_else(|| e.map(|d| &d.drop));
+        drop?.as_deref()
     }
 
     /// The fields of a struct type, as closed core types, in declaration order.

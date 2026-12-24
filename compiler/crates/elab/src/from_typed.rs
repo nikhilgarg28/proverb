@@ -738,6 +738,7 @@ pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
             name: "T".into(),
+            r#const: false,
             bounds: vec![],
             maybe_linear: false,
             copy: false,
@@ -6537,6 +6538,7 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),
+                    r#const: false,
                     bounds,
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
@@ -15917,7 +15919,7 @@ impl<'a> Body<'a> {
             }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,
-                n: *len,
+                n: c::Len::Lit { n: *len },
             },
             K::Struct { fields, base } => {
                 if base.is_some() {
