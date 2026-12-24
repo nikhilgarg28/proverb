@@ -8900,6 +8900,11 @@ impl Types<'_> {
             let inst = self.law_instance(node, imp, tr)?;
             let props = domains.iter().chain([&ret]);
             let sites = opened.iter_mut().chain([&mut return_openings]);
+            // A result that is itself an implication (`!P` is one too) or a
+            // `forall` calls no member: what its type goes on with after the
+            // parameters is a part of the result.
+            let whole = calls.len() == domains.len() + 1;
+            let calls = calls.iter().take(domains.len() + usize::from(whole));
             for ((prop, sites), call) in props.zip(sites).zip(calls) {
                 if let Some((pred, args)) = call
                     && let args = args

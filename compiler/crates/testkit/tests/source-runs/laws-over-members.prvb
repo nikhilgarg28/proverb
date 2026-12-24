@@ -1,0 +1,51 @@
+// A law of a trait may say more about a member than that it holds: that it
+// does not, or what follows from it for every value.
+
+trait Owner {
+    logic fn owns(x: Nat, at: Nat) -> Prop;
+
+    logic fn first(x: Nat, h: @(0 < x)) -> @(Self::owns(x, 0));
+
+    logic fn nobody(at: Nat) -> @(!Self::owns(0, at));
+
+    logic fn inside(x: Nat) -> @(forall |at: Nat| Self::owns(x, at) ==> at < x);
+}
+
+struct Below {}
+
+impl Owner for Below {
+    logic fn owns(x: Nat, at: Nat) -> Prop {
+        at < x
+    }
+
+    logic fn first(x: Nat, h: @(0 < x)) -> @(Self::owns(x, 0)) {
+        rewrite Self::owns(x, 0) => unfold!(Self::owns(x, 0));
+        h
+    }
+
+    logic fn nobody(at: Nat) -> @(!Self::owns(0, at)) {
+        rewrite Self::owns(0, at) => unfold!(Self::owns(0, at));
+        |h: @(at < 0)| unreachable(_)
+    }
+
+    logic fn inside(x: Nat) -> @(forall |at: Nat| Self::owns(x, at) ==> at < x) {
+        |at: Nat| |h: @(Self::owns(x, at))| {
+            let open: @(unfold!(Self::owns(x, at))) = h;
+            open
+        }
+    }
+}
+
+fn at_most<K: Owner>(n: u32, i: u32, h: @(K::owns(n, i))) -> (r: u32) gives(@(r === n - i)) {
+    let below: @(i < n) = K::inside(n)(i)(h);
+    n - i
+}
+
+logic fn free<K: Owner>(at: Nat) -> @(!K::owns(0, at)) {
+    K::nobody(at)
+}
+
+fn main() -> u32 {
+    let none: @(!<Below as Owner>::owns(0, 7)) = free<Below>(7);
+    at_most<Below>(42, 0, Below::first(42, _))
+}
