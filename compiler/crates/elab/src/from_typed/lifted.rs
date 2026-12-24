@@ -12,7 +12,7 @@
 //! (`Body::read_term`).
 
 use super::holes::{self, Hole};
-use super::{LogicDef, R, search, unsupported};
+use super::{LogicDef, R, trees, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;
 use proverb_typed as t;
@@ -223,8 +223,8 @@ impl<'a> Signature<'a> {
             let (mut ty, mut value) = (proof.ty, proof.value);
             for (x, domain) in self.generic.iter().rev() {
                 let (Some(over_ty), Some(over_value)) = (
-                    search::abstract_var(&ty, x, 0),
-                    search::abstract_var(&value, x, 0),
+                    trees::abstract_var(&ty, x, 0),
+                    trees::abstract_var(&value, x, 0),
                 ) else {
                     return unsupported(hole.node, "a proof in this generic signature");
                 };

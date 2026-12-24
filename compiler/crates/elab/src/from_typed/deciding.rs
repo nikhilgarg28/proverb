@@ -11,13 +11,12 @@
 //! the positions that a decider reads have marks: the operands of a
 //! connective, the arms of a `match`, the body of a `forall`.
 
-use super::deciders::{self, Decider};
 use super::decision::{
     After, Constructors, Decision, Into, Open, Recursor, close, has_hole, names, not,
 };
 use super::holes::{instantiate, unshift};
 use super::opening::same_site;
-use super::search::{beta_head, konst, spine};
+use super::trees::{Decider, beta_head, konst, spine};
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, c, lam, nat, var};
 use proverb_typed as t;
@@ -253,7 +252,7 @@ impl Reader<'_> {
                 });
             }
             Some((BY, d, p)) => {
-                let by = deciders::call(d).ok_or(Why::Form)?;
+                let by = Decider::call(d).ok_or(Why::Form)?;
                 return Ok(leaf(by, plain(p)));
             }
             Some((_, _, p)) => return self.decide(p, open),
@@ -340,13 +339,13 @@ impl Reader<'_> {
             }
             _ => {}
         }
-        if let Some(by) = deciders::of(p) {
+        if let Some(by) = Decider::of(p) {
             return Ok(leaf(by, p.clone()));
         }
         if self.0.decidable(name) {
             let args = args.iter().map(|a| (*a).clone());
             let d = apps(konst(&decider_name(name)), args);
-            let by = deciders::call(&d).ok_or(Why::Form)?;
+            let by = Decider::call(&d).ok_or(Why::Form)?;
             return Ok(leaf(by, p.clone()));
         }
         if let Some(rec) = Recursor::read(p, Into::Prop, |name| self.0.constructors(name)) {
@@ -520,7 +519,8 @@ impl Part<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::decisions;
-    use super::super::search::{has_type, prop};
+    use super::super::search::{self, has_type};
+    use super::super::trees::prop;
     use super::*;
     use proverb_core::chapter13 as c;
     use proverb_core::chapter13::tree::{bool_ty, bound, eq, nat_le, nat_lt, not_prop, pi};
@@ -740,36 +740,39 @@ mod tests {
             assert_eq!(inner.proof, d.proof.bind_names(&around, 0), "{p:?}");
             let ty = apps(konst("Bool.Decides"), [d.bool.clone(), d.prop]);
             let ty = prop(st, &ty);
-            assert!(has_type(&k, st, &context, &d.proof, &ty), "{p:?}");
+            let proof = c::tree::id(st, &d.proof);
+            assert!(has_type(&k, st, &context, proof, &ty), "{p:?}");
             // the `bool` of any form is read back as the proposition, known
             // or to be proved
-            if !decisions::is_connective(&k, st, &d.bool) {
+            let bool = c::tree::id(st, &d.bool);
+            if !decisions::is_connective(&k, st, bool) {
                 continue;
             }
+            let h = c::tree::id(st, &var("h"));
             for value in [true, false] {
-                let given = super::super::decision::is(&d.bool, value);
+                let given = prop(st, &super::super::decision::is(&d.bool, value));
                 let mut l = context.clone();
-                l.push(("h".to_string(), prop(st, &given)));
-                let facts = decisions::facts(&k, st, &d.bool, value, &var("h"));
+                l.push(("h".to_string(), given.clone()));
+                let facts = decisions::facts(&k, st, bool, value, h);
                 assert!(!facts.is_empty(), "{p:?} is {value}");
                 let says = if value {
                     p.clone()
                 } else {
                     not_prop(p.clone())
                 };
+                let says = c::tree::id(st, &says);
                 assert!(
                     facts.iter().any(|(_, u)| *u == says) || through_not(p),
-                    "{p:?} is {value}: {facts:?}"
+                    "{p:?} is {value}"
                 );
                 for (proof, u) in facts {
-                    let u = prop(st, &u);
-                    assert!(has_type(&k, st, &l, &proof, &u), "{p:?} is {value}");
+                    let u = search::prop(u);
+                    assert!(has_type(&k, st, &l, proof, &u), "{p:?} is {value}");
                 }
-                let goal = decisions::to_prove(&k, st, &d.bool, value).expect("a decider");
-                l.last_mut().expect("the fact").1 = prop(st, &goal.said(value));
-                let proof = goal.goal(value, &var("h"));
-                let given = prop(st, &given);
-                assert!(has_type(&k, st, &l, &proof, &given), "{p:?} from {value}");
+                let goal = decisions::to_prove(&k, st, bool, value).expect("a decider");
+                l.last_mut().expect("the fact").1 = search::prop(goal.said(st, value));
+                let proof = goal.goal(st, value, h).expect("a proof");
+                assert!(has_type(&k, st, &l, proof, &given), "{p:?} from {value}");
             }
         }
     }

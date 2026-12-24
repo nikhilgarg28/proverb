@@ -14,7 +14,7 @@
 use super::deciding::{self, Declarations, Undecided};
 use super::fuel::{self, Fuel};
 use super::logic::project_interface;
-use super::search::{bool_const, konst};
+use super::trees::{bool_const, konst};
 use super::{Interface, binding, holes};
 use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::tree::{app, apps, bool_ty, c, eq, var};
@@ -432,7 +432,7 @@ pub(super) fn stated(
     own: usize,
 ) -> Option<Decides> {
     let (xs, says) = Parameters::of(ty);
-    let Some(("And", _, sides)) = super::search::spine(&says) else {
+    let Some(("And", _, sides)) = super::trees::spine(&says) else {
         return None;
     };
     let &[to, back] = sides.as_slice() else {
@@ -446,7 +446,7 @@ pub(super) fn stated(
     if converse != (prop.clone(), is_true.clone()) {
         return None;
     }
-    let Some(("Eq", _, equation)) = super::search::spine(&is_true) else {
+    let Some(("Eq", _, equation)) = super::trees::spine(&is_true) else {
         return None;
     };
     let &[of, bool, value] = equation.as_slice() else {
@@ -457,7 +457,7 @@ pub(super) fn stated(
     }
     // a call of a logic fn at the parameters, each once and in order
     let calls = |t: &Tm| {
-        let (name, _, args) = super::search::spine(t)?;
+        let (name, _, args) = super::trees::spine(t)?;
         let mut left = xs.0.iter().enumerate();
         let mut taken = vec![];
         for a in args {
