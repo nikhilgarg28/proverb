@@ -1073,11 +1073,11 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_rewrite_survives_renaming_the_predicate_to_equiv() {
+    fn an_opened_predicate_may_be_named_equiv() {
         let source = r#"logic fn relation(n: Nat) -> Prop { n === n }
 fn identity(x: u32) -> (r: u32)
     gives(@(relation(x))) {
-    rewrite relation(x) => x === x by prove!(relation(x) === unfold!(relation(x)));
+    let known: @(relation(x)) = prove!(unfold!(relation(x)));
     x
 }"#;
         for name in ["relation", "equiv"] {
@@ -1085,7 +1085,7 @@ fn identity(x: u32) -> (r: u32)
             check_example(&named).unwrap();
             let closed = named
                 .lines()
-                .filter(|line| !line.contains("rewrite"))
+                .filter(|line| !line.contains("let known"))
                 .collect::<Vec<_>>()
                 .join("\n");
             assert!(check_example(&closed).is_err());
@@ -1124,7 +1124,7 @@ fn identity(x: u32) -> (r: u32)
     fn loop_proof_reassignment_on_every_backedge() {
         let source = r#"logic fn same(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> (r: u32) gives(@(same(r))) {
-    rewrite same(n) => n === n by prove!(same(n) === unfold!(same(n)));
+    let known: @(same(n)) = prove!(unfold!(same(n)));
     n
 }
 fn example(stop: bool) {
@@ -1388,8 +1388,7 @@ trait Family {
 impl Family for u32 {
     logic fn pred(n: Nat) -> Prop { n === n }
     logic fn law(n: Nat) -> @(Self::pred(n)) {
-        rewrite Self::pred(n) => (n === n) by prove!(Self::pred(n) === unfold!(Self::pred(n)));
-        _
+        prove!(unfold!(Self::pred(n)))
     }
 }
 "#;
