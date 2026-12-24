@@ -55,6 +55,8 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   foreign function carries no such promise.
 - Every element of a borrowed slice parameter is `dereferenceable`, so that a
   search may load several elements before it knows that it needs them all.
+  Only a function that runs a loop, or calls one that does, says so. Inlined
+  into a loop, the statement would keep LLVM from vectorizing a search.
   This needs LLVM 23: LLVM 19 accepts only a constant size there.
   LLVM 23 uses it only where it cannot see how the slice was cut out of a
   larger one, so not for a search inlined into a call like `find(&xs[n..], x)`.

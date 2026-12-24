@@ -176,6 +176,38 @@ pub fn main() -> u32 { kernel(7) }",
     }
 }
 
+/// A function without a loop does not repeat the fact above. Inlined into the
+/// loop of a search, that would keep LLVM from comparing several elements at
+/// once.
+#[test]
+fn llvm_vectorizes_a_search_that_reads_through_a_function() {
+    let source = "fn first(xs: &[u8]) -> u8 { if xs.len() == 0 { 0 } else { xs[0] } }
+fn ascii(xs: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < xs.len() {
+        if first(&xs[i..]) >= 128 { return false; }
+        i = i + 1;
+    }
+    true
+}
+fn all(xs: &[u8]) -> bool { ascii(&xs) }
+pub fn kernel(n: u32) -> u32 {
+    let xs = [u8::truncate(n); 999];
+    if all(&xs[..]) { 1 } else { 0 }
+}
+pub fn main() -> u32 { kernel(7) }";
+    let known = proverb_backend_llvm::llvm_major().unwrap() >= 23;
+    let facts = |text: &str| text.matches("[ \"dereferenceable\"(ptr ").count();
+    // `ascii` and its caller `all` say it. `first` does not: its `if` joins two
+    // paths but runs no loop.
+    let text = llvm_kernel(source, false);
+    assert_eq!(facts(&text), if known { 2 } else { 0 }, "{text}");
+    if known {
+        let text = llvm_kernel(source, true);
+        assert!(text.contains("load <16 x i8>"), "{text}");
+    }
+}
+
 /// The numbers in `needs` that bound a parameter reach LLVM. Facts of another
 /// form are left out, and limits that say nothing about the type are too.
 #[test]
