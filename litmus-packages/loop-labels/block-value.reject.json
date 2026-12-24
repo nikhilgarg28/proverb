@@ -1,5 +1,5 @@
 {
-  "question": "Must the body of a labeled block have type `()`?",
+  "question": "Is a labeled block an error where a value is expected, whatever its last expression is?",
   "spec": [
     "ops.block.label"
   ],
@@ -8,11 +8,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(c: bool) {\n    'a: {\n        if c { break 'a; }\n        3\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(c: bool) -> u32 {\n    'a: {\n        if c { return 1; }\n        3\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "expected `()`, found `{integer}`"
+    "contains": "expected `u32`, found `()`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0097 labels are not parsed yet; this is paper source."

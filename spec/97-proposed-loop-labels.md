@@ -1,8 +1,8 @@
 # 97. Proposed: labels on loops and blocks (RFC 0097)
 
 **Every rule in this chapter is proposed by
-[RFC 0097](../design/rfcs/0097-loop-labels.md), a draft. None is accepted
-or implemented.** If it is accepted, `syntax.lex.label` and
+[RFC 0097](../design/rfcs/0097-loop-labels.md). None is accepted or
+implemented.** If it is accepted, `syntax.lex.label` and
 `syntax.loop.label` move to chapter 30, the `ops.loop.label` rules and
 `ops.block.label` to chapter 6 and `elab.loop.writes` to chapter 14.
 
@@ -27,12 +27,14 @@ break       = `break` label? (expr | entries)?
 continue    = `continue` label?
 ```
 
-A labeled loop or block is an expression wherever the loop or block alone
-is one, and needs no `;` as a statement where it alone needs none. A label
-before any other expression, `if`, `match`, `using` and `try` included, is
-an error, and so is one before the block that is a part of another form,
-as a branch of an `if` or a function's body. A labeled loop or block as
-the value of a `break` is parenthesized: `break ('a: loop { .. })`.
+A labeled loop or block is an expression, also as a match arm or as the
+body of a closure, and needs no `;` as a statement. A label before any
+other expression, `if`, `match`, `using` and `try` included, is an error,
+and so is one where the grammar asks for a `block` and not an expression,
+as for a branch of an `if` or a function's body. A labeled loop or block as
+the value of a `break`, labeled or not, stands in parentheses:
+`break ('a: loop { .. })`. Without them a reader takes the label for the
+one that `break` leaves.
 
 ## What a label names
 
@@ -43,7 +45,7 @@ block, which are outside the loop (`ops.loop.gives`), nor in the body of a
 closure or a declaration written inside the loop, which is a function of
 its own. `'a: { .. }` names that block `'a` inside it, in the same way.
 Labels are apart from every other name: a label and a local may be spelled
-alike.
+alike. In a logic fn and in a proof nothing jumps, and a label is an error.
 
 `break 'a` and `continue 'a` are those of the loop `'a`, and `break 'a`
 that of the block `'a`, across any loops and blocks between. Without a
@@ -65,7 +67,9 @@ r[ops.loop.label.break]
 is a value of the loop `'a` and has that loop's type; it proves the
 entries of the `gives` of `'a`, as holes or after `#`, from the facts at
 the `break`. It proves nothing for the `gives` of a loop between, runs
-none of their `else` blocks nor that of `'a`, and gives them no value.
+none of their `else` blocks nor that of `'a`, and gives them no value. A
+`try` block between is left as by a `return`, with nothing wrapped
+(`ops.try.control`).
 Every scope it leaves ends first, innermost first, as at a `return`:
 locals are dropped, `using` scopes are exited, and a linear value still
 owned is an error.
@@ -90,19 +94,18 @@ proved there, and it is an exit of no loop. Scopes it leaves end as at
 r[ops.block.label]
 `'a: { .. }` is a block that `break 'a` leaves early, and what follows the
 block runs next. The block has no value and no `gives`: its body is
-checked as a loop's is, at type `()`, and `break 'a` with a value or with
-proofs is an error. It has type `!` where nothing arrives at its end,
-neither its own last statement nor a `break 'a`. `continue 'a` is an
-error, since a block has no next pass. The scopes that `break 'a` leaves
-end as at `ops.loop.label.break`.
+checked at type `()`, as a loop's is, and `break 'a` with a value, `()`
+included, or with proofs is an error. It has type `!` where nothing arrives
+at its end, neither its own last statement nor a `break 'a`. `continue 'a`
+is an error, since a block has no next pass. The scopes that `break 'a`
+leaves end as at `ops.loop.label.break`.
 
-The end of the block is a merge of its own last statement, if that can
-finish, and of every `break 'a`, as the end of an `if` is of its branches:
-places agree there as `values.open.join` says, a kept binding that some
-path assigns proves its template on each, and a fact that only some of
-them know is not known after it unless a kept binding carries it. A fact
-from before the block is lost only when some path that arrives writes a
-place it is about.
+The end of the block is a merge (`elab.join`) of its own last statement, if
+that can finish, and of every `break 'a`. Places are there as
+`values.open.join` says. A kept binding that some path assigns is a proof
+after the block if every path that arrives proves its template there. A
+fact from before the block stays known unless some path that arrives writes
+a place that it reads.
 
 ```
 let mut miss = false;
@@ -118,12 +121,24 @@ let mut miss = false;
 ## Which facts a loop forgets
 
 r[elab.loop.writes]
-A loop's body is checked knowing, at its top, every fact from before the
-loop about a place that no path back to the top writes. A write on a path
-that leaves the loop, by `return`, `?`, or a `break` or `continue` of this
-loop or one around it, forgets nothing at the top. The code after the loop
-likewise forgets only what some path that arrives there writes, in any
-iteration.
+A *path back* of a loop starts at the top of the loop's body, stays in the
+loop, and ends at the end of the body or at a `continue` of this loop.
+Paths follow the written control flow, as in `ops.reachable`: no condition
+is evaluated, so a write under `if false` is on one.
+
+At the top of a loop's body, a fact from before the loop is known if no
+path back writes a place that it reads. A write on a path that leaves the
+loop, by `return`, `?`, or a `break` or `continue` of a loop or block
+around it, changes nothing at the top, also where the loop is later entered
+again. At an exit of the loop, and in its `else` block, a fact from before
+the loop is known if neither a path back nor the way from the top to that
+exit writes a place that it reads. The code after the loop knows it if
+every exit does.
+
+What counts as a written place, where only a part of it is written, is
+said by `core.check.loop`. The rule is about places alone: a kept binding
+that the loop assigns, on whichever path, is still proved on entry
+(`logic.kept.loop`).
 
 ```
 'rows: while i < 10 {
@@ -138,16 +153,28 @@ iteration.
 
 ## Revised rules
 
+`syntax.expr`, revised: the rows of `break` and `continue` and the loops
+gain the labels of `syntax.loop.label`, and `labeled` joins `atom`.
+`syntax.stmt`, revised: `labeled` joins `block-like`.
+
+`syntax.rust`, revised: "a lifetime `'a`" reads "a lifetime `'a`, which is
+a label only where `syntax.lex.label` allows one".
+
 `ops.reachable`, revised: in its list of statements that cannot finish,
 "a `loop` with no `break`" reads "a `loop` that no `break` is of
 (`ops.loop.label`)". So a `loop` left only by `break 'a` or `continue 'a`
 of a loop around it does not finish, and has type `!`. The list gains "a
 labeled block whose last statement cannot finish and that no `break` is
-of".
+of", and "a `while` or `for` whose `else` block cannot finish and that no
+`break` is of", which the compiler already treats so.
 
 `ops.loop.gives`, revised: "each `break` that leaves this loop" reads
 "each `break` of this loop (`ops.loop.label`)", and "a `break` that leaves
-only an inner loop" reads "a `break` of another loop".
+only an inner loop" reads "a `break` of another loop or of a block". What
+the condition-false exit knows of facts from before the loop, for `while`
+and for `for`, is what `elab.loop.writes` says, in place of "the facts
+about places the loop does not write (`core.check.loop`); facts from
+before the loop about a place the loop writes are not known there".
 
 `logic.kept.loop`, revised: "on every path back to the top" gains "a
 `continue` of this loop inside a nested loop included".
@@ -157,4 +184,6 @@ written in some branch" reads "At a merge after an `if` or `match`, or at
 the end of a labeled block (`ops.block.label`), each place written on some
 path that arrives there", and "assigned in some branch" and "known in only
 one branch" read "assigned on some such path" and "known on only one
-path".
+path". `elab.join.value` stays about `if` alone. The table of chapter 14
+gains the row "`'a: { body }` followed by more code | A join point that the
+end of `body` and each `break 'a` jump to".

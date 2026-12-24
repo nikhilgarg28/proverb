@@ -23,7 +23,8 @@ B3 asked what takes a label, and is decided: loops and plain blocks. A
 block gives no value.
 
 B4 has an effect without labels too: it accepts a program whose inner
-loop writes a place and then returns.
+loop writes a place and then returns. It says which paths count, not which
+places: that a loop forgets only the fields it writes is separate work.
 
 ## Log
 
@@ -36,3 +37,24 @@ Raised with the draft of RFC 0097.
 B3 decided, in the discussion of asm code. The draft had recommended loops
 only. Asm code needs labeled blocks, and the owner agreed to have them in
 ordinary code too, with no arguments and no value.
+
+A fresh review of the draft found no unsound rule and these points, each
+answered in the text or by a case:
+
+- `elab.loop.writes` contradicted a sentence of `ops.loop.gives` about the
+  `else` block. The sentence is now revised, for `for` too, and the rule
+  defines a path back and says what holds at an exit.
+- The end of a labeled block did not merge moved values as an `if` does. It
+  is now a join point of the core.
+- A kept binding is a proof after a labeled block only if every path that
+  arrives proves it. The text left that open.
+- The revisions of `syntax.expr`, `syntax.stmt`, `syntax.rust` and part of
+  `ops.reachable` were missing, and so were the parentheses around a
+  labeled value of a `break`, keyword labels, labels in logic code and
+  jumps out of a `try` block.
+- Three rejected cases had a second error.
+- A `break` in the `else` block of an inner loop is of the inner loop in
+  today's compiler, against RFC 0040. It needs no label to show and is
+  fixed on its own.
+- A loop refuses a value moved before only some of its exits:
+  [loop-exit-moved-on-one-path](loop-exit-moved-on-one-path.md).
