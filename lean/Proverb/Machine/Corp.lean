@@ -478,38 +478,41 @@ theorem exchange_step {w : World S} (hw : Inv S w) {c : Nat} {x y : S.F.S c} {o 
 
 /-- The runs a checked program can make: memory operations justified by a
     Corp's triple, births and retires through trusted declarations, and
-    exchanges. A Corp's claims are linear, so none is dropped. -/
-inductive Run (S : Setting) : World S → World S → Prop
-  | refl w : Run S w w
+    exchanges. A Corp's claims are linear, so none is dropped. `Ok` is what
+    else the rule for an operation asks (`Owns.lean`). -/
+inductive Run (S : Setting)
+    (Ok : (c : Nat) → Op S.Vs → (Reply S.Vs → S.F.S c) → Prop := fun _ _ _ => True) :
+    World S → World S → Prop
+  | refl w : Run S Ok w w
   | op {w w' : World S} (c : Nat) (x : S.F.S c) (op : Op S.Vs) (y : Reply S.Vs → S.F.S c)
       (o : Holding S.F) (r : Reply S.Vs) (m' : Mem S.Vs) :
-      Run S w w' → Triple S c x op y →
+      Run S Ok w w' → Triple S c x op y → Ok c op y →
       w'.own = join (Holding.single c x) (join (moveIn S op) o) → Step w'.mem op r m' →
-      Run S w ⟨m', join (Holding.single c (y r)) (join (moveOut S op r) o)⟩
+      Run S Ok w ⟨m', join (Holding.single c (y r)) (join (moveOut S op r) o)⟩
   | birth {w w' : World S} (c n al : Nat) (r : Reply S.Vs) (m' : Mem S.Vs) :
-      Run S w w' → Step w'.mem (.birth c n al) r m' →
-      Run S w ⟨m', birthOwn S w'.own c n al r⟩
+      Run S Ok w w' → Step w'.mem (.birth c n al) r m' →
+      Run S Ok w ⟨m', birthOwn S w'.own c n al r⟩
   | retire {w w' : World S} (c i n al : Nat) (o : Holding S.F) (r : Reply S.Vs) (m' : Mem S.Vs) :
-      Run S w w' → CleanOnReturn S c i ((S.C c).born ⟨i, 0⟩ n al) →
+      Run S Ok w w' → CleanOnReturn S c i ((S.C c).born ⟨i, 0⟩ n al) →
       w'.own = join (Holding.single c ((S.C c).born ⟨i, 0⟩ n al)) o →
-      Step w'.mem (.retire c i) r m' → Run S w ⟨m', o⟩
+      Step w'.mem (.retire c i) r m' → Run S Ok w ⟨m', o⟩
   | exchange {w w' : World S} (c : Nat) (x y : S.F.S c) (o : Holding S.F) :
-      Run S w w' → w'.own = join (Holding.single c x) o →
+      Run S Ok w w' → w'.own = join (Holding.single c x) o →
       (∀ v rest, (S.C c).books v (join x rest) → (S.C c).books v (join y rest)) →
-      Run S w ⟨w'.mem, join (Holding.single c y) o⟩
+      Run S Ok w ⟨w'.mem, join (Holding.single c y) o⟩
 
 /-- Adequacy: every run from a world where every book holds keeps every
     book, for every Corp at once. -/
-theorem adequacy {w0 w : World S} (h0 : Inv S w0) (run : Run S w0 w) : Inv S w := by
+theorem adequacy {Ok} {w0 w : World S} (h0 : Inv S w0) (run : Run S Ok w0 w) : Inv S w := by
   induction run with
   | refl => exact h0
-  | op c x op y o r m' _ T ho s ih => exact (triple_step ih T ho).2 r m' s
+  | op c x op y o r m' _ T _ ho s ih => exact (triple_step ih T ho).2 r m' s
   | birth c n al r m' _ s ih => exact birth_step ih s
   | retire c i n al o r m' _ clean ho s ih => exact (retire_step ih clean ho).2 r m' s
   | exchange c x y o _ ho E ih => exact exchange_step ih ho E
 
 /-- No justified operation of a run faults. -/
-theorem no_fault {w0 w : World S} (h0 : Inv S w0) (run : Run S w0 w) {c : Nat} {x : S.F.S c}
+theorem no_fault {Ok} {w0 w : World S} (h0 : Inv S w0) (run : Run S Ok w0 w) {c : Nat} {x : S.F.S c}
     {op : Op S.Vs} {y : Reply S.Vs → S.F.S c} {o : Holding S.F} (T : Triple S c x op y)
     (ho : w.own = join (Holding.single c x) (join (moveIn S op) o)) : ¬ Faults w.mem op :=
   (triple_step (adequacy h0 run) T ho).1
