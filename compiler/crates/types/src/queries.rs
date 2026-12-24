@@ -221,12 +221,12 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
         if p.kind == GenericKind::Logical {
             continue;
         }
-        if p.kind != GenericKind::Type {
-            return Err("unrepresented logical or constant query parameter".into());
-        }
+        // a const parameter stands where a type's does, and its values are
+        // copied and dropped freely
+        let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy,
+            copy: p.copy || counts,
             discard: !p.maybe_linear,
         });
     }
@@ -452,7 +452,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Box::new(
                 self.encode(self.store.read_at(l, 0), trait_scope)?,
             )),
-            Kind::Array(t, Some(n)) => model::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
+            Kind::Array(t, n) => model::Ty::Array(
+                Box::new(self.encode(t, trait_scope)?),
+                Box::new(self.encode(n, trait_scope)?),
+            ),
+            Kind::Numeral(n) => model::Ty::Number(n),
             Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
@@ -657,6 +661,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
+        if t.generics.iter().any(|p| p.kind == GenericKind::Const) {
+            return Err("unrepresented const parameter of a trait".into());
+        }
         // Logical binders occupy index slots, including those with a
         // dependent domain. Each actual must still encode as an index.
         let ps = parameters(&t.generics, false)?;
@@ -1391,7 +1398,11 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 Kind::Param(if trait_scope { i + 1 } else { i })
             }
         }
-        model::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
+        model::Ty::Array(t, n) => Kind::Array(
+            decode(store, sigs, t, trait_scope)?,
+            decode(store, sigs, n, trait_scope)?,
+        ),
+        model::Ty::Number(n) => Kind::Numeral(*n),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
         model::Ty::FnPtr(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
@@ -1454,15 +1465,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             let mut ts = Vec::with_capacity(declaration.generics.len());
             for binder in &declaration.generics {
                 let t = match binder.kind {
-                    GenericKind::Type => decode(
+                    GenericKind::Type | GenericKind::Const => decode(
                         store,
                         sigs,
                         args.next().ok_or("wrong source arity")?,
                         trait_scope,
                     )?,
-                    GenericKind::Const => {
-                        return Err("unrepresented constant query parameter".into());
-                    }
                     GenericKind::Logical => decode_index(
                         store,
                         sigs,
@@ -1562,7 +1570,7 @@ pub(crate) fn comparison_arguments(
         || implementation
             .generics
             .iter()
-            .any(|p| p.kind != GenericKind::Type)
+            .any(|p| p.kind == GenericKind::Logical)
         || implementation.interface_args.as_deref() != Some(&[])
     {
         return Err("unrepresented comparison implementation prerequisites".into());

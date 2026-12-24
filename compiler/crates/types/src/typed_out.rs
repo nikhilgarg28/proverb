@@ -283,7 +283,7 @@ fn emit_function(
 fn param_name(generics: &[crate::items::Generic], i: usize) -> String {
     let name = &generics[i].name;
     let shadowed = (generics[..i].iter())
-        .filter(|g| g.kind == GenericKind::Type && g.name == *name)
+        .filter(|g| g.kind != GenericKind::Logical && g.name == *name)
         .count();
     match shadowed {
         0 => name.clone(),
@@ -309,8 +309,12 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         default: None,
         in_contract: false,
         closed: false,
+        counts: false,
     }];
     scope.extend(tr.generics.iter().cloned());
+    if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
+        return unsupported(decl, "a trait with a const parameter");
+    }
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, sigs, id));
@@ -1110,6 +1114,27 @@ impl<'a> Emit<'a> {
         id
     }
 
+    /// An array's length, `n` in `Kind::Array(_, n)`.
+    fn length(&mut self, at: Node<'_>, n: Ty, args: Option<&[t::TyId]>) -> R<t::LenKey> {
+        let known = match (self.view.kind(n), args) {
+            (Kind::Numeral(n), _) => Some(t::LenKey::Lit(n)),
+            (Kind::Param(i), Some(args)) => {
+                args.get(i as usize)
+                    .and_then(|id| match &self.tys[id.0 as usize] {
+                        t::Ty::Const(n) => Some(n.clone()),
+                        _ => None,
+                    })
+            }
+            (Kind::Param(i), None) => self
+                .generics
+                .get(i as usize)
+                .filter(|g| g.counts)
+                .map(|_| t::LenKey::Param(param_name(self.generics, i as usize))),
+            _ => None,
+        };
+        known.ok_or_else(|| Unsupported::new(at.index(), "this array length"))
+    }
+
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
         let out =
             match self.view.kind(ty) {
@@ -1122,8 +1147,8 @@ impl<'a> Emit<'a> {
                 Kind::Nat => t::Ty::Nat,
                 Kind::LogicInt => t::Ty::IntLogic,
                 Kind::Prop => t::Ty::Prop,
-                Kind::Numeral(_)
-                | Kind::Constant(_)
+                Kind::Numeral(n) => t::Ty::Const(t::LenKey::Lit(n)),
+                Kind::Constant(_)
                 | Kind::ValueParam(_)
                 | Kind::FieldParam(_)
                 | Kind::LocalTerm(_) => {
@@ -1179,11 +1204,10 @@ impl<'a> Emit<'a> {
                     self.components.pop();
                     t::Ty::Tuple(parts?)
                 }
-                Kind::Array(elem, Some(n)) => t::Ty::Array {
+                Kind::Array(elem, n) => t::Ty::Array {
                     elem: self.ty_in(at, elem, args)?,
-                    len: t::LenKey::Lit(n),
+                    len: self.length(at, n, args)?,
                 },
-                Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
                 Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
                 Kind::Adt(item, l) => {
                     let parts = self.view.list(l).to_vec();
@@ -1258,10 +1282,14 @@ impl<'a> Emit<'a> {
                     let Some(g) = self.generics.get(i as usize) else {
                         return unsupported(at, "a type parameter out of place");
                     };
-                    if g.kind != GenericKind::Type {
-                        return unsupported(at, "a type that depends on a logical parameter");
+                    let name = param_name(self.generics, i as usize);
+                    match g.kind {
+                        GenericKind::Type => t::Ty::Param(name),
+                        GenericKind::Const => t::Ty::Const(t::LenKey::Param(name)),
+                        GenericKind::Logical => {
+                            return unsupported(at, "a type that depends on a logical parameter");
+                        }
                     }
-                    t::Ty::Param(param_name(self.generics, i as usize))
                 }
                 // `<T as Trait<..>>::Name`: the receiver first, then the trait's
                 // arguments
@@ -1474,13 +1502,6 @@ impl<'a> Emit<'a> {
             // a tuple with a proof component: likewise, its proposition is
             // the one expected where the tuple stands (`types.tuple.dependent`)
             Some(&ty) if self.has_proof_part(ty) => self.expected_parts_ty(n, ty),
-            Some(&ty)
-                if matches!(self.view.kind(ty), Kind::Array(_, None))
-                    && let Some(Def::Local(l)) = self.def_of_path(n)
-                    && let Some(&id) = self.local_index.get(&l.decl) =>
-            {
-                Ok(self.locals[id.0 as usize].ty)
-            }
             Some(&ty) => self.ty(n, ty),
             None => unsupported(n, "an expression the compiler could not type"),
         }
@@ -1537,33 +1558,13 @@ impl<'a> Emit<'a> {
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
         // their types, which the signature's types and terms name
         let mut generic = Vec::new();
+        let own = f.generics.iter().skip(f.inherited_generics);
+        if f.trait_owner.is_some() && own.into_iter().any(|g| g.kind == GenericKind::Const) {
+            return unsupported(decl, "a trait's function with a const parameter");
+        }
         let free = self.free_generics(f);
         for (i, (g, lt)) in f.generics.iter().zip(&f.logical_tys).enumerate() {
             if free.contains(&i) {
-                continue;
-            }
-            // A length is universally quantified in the contract. Keep
-            // its binder separate from type parameters and runtime locals.
-            if g.kind == GenericKind::Const {
-                let declared = decl.child(K::Generics).and_then(|params| {
-                    params.children().find(|p| {
-                        p.kind() == K::ConstParam
-                            && p.child(K::Ident).is_some_and(|id| id.index() == g.decl)
-                    })
-                });
-                let name = declared
-                    .and_then(|p| p.child(K::PathType))
-                    .and_then(crate::items::last_segment);
-                if f.logic
-                    || g.default.is_some()
-                    || !matches!(name.and_then(|n| self.def_at(n)),
-                        Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "usize")
-                {
-                    return unsupported(decl, "this const parameter");
-                }
-                let ty = self.intern(t::Ty::Nat);
-                let local = self.declare(tree.node(g.decl), &g.name, ty, false);
-                generic.push((local, None));
                 continue;
             }
             if g.kind != GenericKind::Logical {
@@ -1649,6 +1650,7 @@ impl<'a> Emit<'a> {
                 maybe_linear: false,
                 copy: f.projected_copy.contains(&projection),
                 logical: false,
+                r#const: false,
             });
             aliases.push((id, param));
         }
@@ -1671,6 +1673,7 @@ impl<'a> Emit<'a> {
                     maybe_linear: true,
                     copy: false,
                     logical: false,
+                    r#const: false,
                 });
             }
         }
@@ -2272,15 +2275,16 @@ impl<'a> Emit<'a> {
             // a logical parameter is not a type parameter: a function's
             // are locals, an opaque index (`k: Lifetime`) is an index of
             // any declaration (`types.logical.opaque`)
-            if (g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()))
-                || (g.kind == GenericKind::Const && self.local_index.contains_key(&g.decl))
-            {
+            if g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()) {
                 position.push(None);
                 continue;
             }
             position.push(Some(type_params.len()));
-            if g.kind != GenericKind::Type {
-                return unsupported(decl, "a declaration with a logical or const parameter");
+            if g.kind == GenericKind::Logical {
+                return unsupported(decl, "a declaration with a logical parameter");
+            }
+            if g.kind == GenericKind::Const && !g.counts {
+                return unsupported(decl, "a const parameter of another type than `usize`");
             }
             let default = match self.sigs.defaults.get(&(self.file, g.decl)) {
                 Some(&ty) => Some(self.ty(decl, ty)?),
@@ -2293,6 +2297,7 @@ impl<'a> Emit<'a> {
                 maybe_linear: g.maybe_linear,
                 copy: g.copy,
                 logical: g.logical,
+                r#const: g.kind == GenericKind::Const,
             });
         }
         for b in bounds {
@@ -2483,12 +2488,10 @@ impl<'a> Emit<'a> {
                 .get(i)
                 .is_some_and(|g| g.kind == GenericKind::Logical)
         };
-        if sig.generics.iter().any(|g| g.kind == GenericKind::Const)
-            || (call.arguments.len()
-                != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
-                && sig.generics.iter().any(|g| g.kind != GenericKind::Type))
+        if call.arguments.len() != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
+            && sig.generics.iter().any(|g| g.kind == GenericKind::Logical)
         {
-            return unsupported(n, "a call of a function with a const parameter");
+            return unsupported(n, "a call of a function with a logical parameter");
         }
         let mut types = Vec::new();
         let mut all = Vec::new();
@@ -3806,7 +3809,8 @@ impl<'a> Emit<'a> {
                 .child(K::Str)
                 .is_some_and(|tok| crate::check::text_literal(tok.text(self.text))),
             K::PathExpr => {
-                matches!(self.def_of_path(n), Some(Def::Local(_)))
+                // a const parameter is a value, with no place
+                matches!(self.def_of_path(n), Some(Def::Local(l)) if self.const_name(l.decl).is_none())
                     || matches!(self.variant_def(n), Some(Def::Item(id))
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
@@ -4114,7 +4118,10 @@ impl<'a> Emit<'a> {
             K::PathExpr | K::PathType => match self.def_of_path(n) {
                 Some(Def::Local(l)) => match self.local_index.get(&l.decl) {
                     Some(&id) => t::ExprKind::Local(id),
-                    None => return unsupported(n, "a name bound outside this function"),
+                    None => match self.const_name(l.decl) {
+                        Some(name) => t::ExprKind::ConstParam(name),
+                        None => return unsupported(n, "a name bound outside this function"),
+                    },
                 },
                 // a function's address (`fn.pointer.from`): the use was
                 // recorded as a call is
@@ -4234,15 +4241,8 @@ impl<'a> Emit<'a> {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
                 let value = Box::new(self.value(value)?);
                 let ty = self.expr_ty(n)?;
-                let t::Ty::Array {
-                    len: t::LenKey::Lit(len),
-                    ..
-                } = self.tys[ty.0 as usize]
-                else {
-                    return unsupported(
-                        n,
-                        "an array repeated a number of times that is not a literal",
-                    );
+                let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
+                    return unsupported(n, "a repeated value of another type than an array");
                 };
                 t::ExprKind::Repeat { value, len }
             }

@@ -169,6 +169,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// `const N: usize`: its arguments are [`Ty::Const`]
+    /// (`types.param.const`). It has no bounds and no class of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub r#const: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -785,12 +789,16 @@ pub enum ExprKind {
         places: Vec<Expr>,
     },
 
+    /// A const parameter (`types.param.const.value`): its value, a `usize`,
+    /// in code that runs, and the number that it is, a `Nat`, in a proof.
+    ConstParam(String),
+
     // Construction.
     Tuple(Vec<Expr>),
     Array(Vec<Expr>),
     Repeat {
         value: Box<Expr>,
-        len: u64,
+        len: LenKey,
     },
     Struct {
         fields: Vec<(String, Expr)>,
@@ -1335,6 +1343,10 @@ pub enum Ty {
         indices: Vec<TermId>,
     },
     Param(String),
+    /// A const argument (`types.arg.const`), which stands among the
+    /// arguments of a declaration where it has a const parameter. It is the
+    /// type of nothing.
+    Const(LenKey),
     /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
     /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
     /// type identity; at a call they are the callee's, read from its
@@ -1391,7 +1403,8 @@ pub enum IntTy {
     Usize,
 }
 
-/// An array length as part of a type's identity.
+/// A const argument as part of a type's identity, an array's length
+/// included: a number, or a const parameter by the name its `TyParam` has.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LenKey {

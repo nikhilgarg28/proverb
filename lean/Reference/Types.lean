@@ -313,7 +313,9 @@ structure TFile where
   unresolved : Bool := false
   deriving Inhabited
 
-inductive GKind | type | const | logical
+/-- `other` is a const parameter of another type than `usize`, whose
+arguments this reference does not follow. -/
+inductive GKind | type | const | other | logical
   deriving BEq, Inhabited
 
 structure Generic where
@@ -855,7 +857,12 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
     let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
         ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" "Closed")).getD false
-    { generic with kind := if generic.kind == .const then .const else if logical then .logical else .type,
+    let isUsize := ((f.constParam generic.decl).bind (f.child · "PathType")).any fun t =>
+      match (segments f t).1.back?.bind (tf.names[·]?) with
+      | some (.builtin "prim" "usize") => true
+      | _ => false
+    { generic with kind := if generic.kind == .const then (if isUsize then .const else .other)
+                           else if logical then .logical else .type,
                    closed }
 
 /-- Why a written const argument gives no number: another expression is
@@ -882,7 +889,8 @@ partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Cou
     let some last := (segments f n).1.back? | throw none
     match tf.names[last]?.getD .unresolved with
     | .builtin .. | .selfType => throw (some "P0209")
-    | .loc d "generic" => throw (if (f.constParam d).isSome then none else some "P0209")
+    -- no type computes with a const parameter (`types.arg.const`)
+    | .loc d "generic" => throw (some (if (f.constParam d).isSome then "P0294" else "P0209"))
     | .item key =>
       if busy.contains key then throw none
       if w.kinds[key]? != some "ConstItem" then
@@ -895,7 +903,8 @@ partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Cou
       | some (.builtin "prim" "usize") =>
         let some value := ((g.src.children decl).toList.dropWhile (g.src.kind · != "Eq")).find?
           (fun c => !g.src.isToken c) | throw none
-        countValue w gi value (key :: busy)
+        -- what is wrong with a constant is reported at its declaration
+        (countValue w gi value (key :: busy)).mapError fun _ => none
       | some (.builtin "prim" _) => throw (some "P0200")
       | _ => throw none
     | _ => throw none
@@ -930,13 +939,13 @@ def countParameter (w : World) (sc : TyScope) (n : Nat) : Option Nat := do
   guard (["PathType", "PathExpr"].contains (tf.src.kind n))
   let #[last] := (segments tf.src n).1 | none
   let some (.loc d "generic") := tf.names[last]? | none
-  sc.generics.findIdx? fun g => g.decl == d && g.kind == .const
+  sc.generics.findIdx? fun g => g.decl == d && (g.kind == .const || g.kind == .other)
 
 /-- A const argument (`types.arg.const`): a const parameter by its name, or
 a constant expression's value. -/
 def readCount (w : World) (sc : TyScope) (n : Nat) : Count Ty :=
   match countParameter w sc n with
-  | some i => pure (.param i)
+  | some i => if sc.generics[i]!.kind == .const then pure (.param i) else throw (some "P0200")
   | none => return .number (← countValue w sc.file n)
 
 /-- A const argument as part of a type. -/
@@ -1346,7 +1355,7 @@ where
           match f.kind a, (segments f a).1.back? with
           | "PathType", some t => match tf.names[t]? with
             | some (.loc d "generic") =>
-              if (sc.generics.find? (·.decl == d)).map (·.kind) == some .const then .unknown
+              if (sc.generics.find? (·.decl == d)).any (·.kind matches .const | .other) then .unknown
               else readTy w sc a busy
             | _ => readTy w sc a busy
           | _, _ => readTy w sc a busy
@@ -1361,7 +1370,8 @@ where
             else if params[i]?.any (·.kind == .logical) && f.kind node == "PathType" then
               match (segments f node).1.back?.bind (tf.names[·]?) with
               | some (.item k) => if logicalConstant w k then .indexConst k else arg node
-              | _ => ((countParameter w sc node).map Ty.param).getD (arg node)
+              | _ => (((countParameter w sc node).filter (sc.generics[·]!.kind == .const)).map
+                  Ty.param).getD (arg node)
             else arg node
         | none => []
       -- as many arguments as the declaration has parameters
@@ -1396,7 +1406,7 @@ where
       | .selfType => sc.selfTy.getD .error
       | .loc d "generic" | .loc d "hidden" =>
         match sc.generics.findIdx? (·.decl == d) with
-        | some i => if sc.generics[i]!.kind == .const then .unknown else .param i
+        | some i => if sc.generics[i]!.kind matches .const | .other then .unknown else .param i
         | none => .unknown
       -- a binder of a trait value type around (`gen.any.type`)
       | .loc d "binder" =>

@@ -50,7 +50,7 @@ impl Measure {
 }
 
 /// The size of a type: the names and type parameters written in it, each
-/// occurrence counted; logical arguments count nothing.
+/// occurrence counted; logical and const arguments count nothing.
 fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
     let mut m = Measure::default();
     let list = |m: &mut Measure, l| {
@@ -69,7 +69,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
                 m.occurs[i as usize] = 1;
             }
         }
-        Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
+        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => {}
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
@@ -1175,7 +1175,9 @@ pub(crate) fn matches(
             lists(p, a, subst) && lists(po, ao, subst)
         }
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
-        (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),
+        (Kind::Array(p, n), Kind::Array(a, m)) => {
+            matches(store, p, a, subst) && matches(store, n, m, subst)
+        }
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
         (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
         (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {

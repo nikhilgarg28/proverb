@@ -27,7 +27,10 @@ pub enum Ty {
     Unit,
     Named(String),
     Ptr(Box<Ty>),
-    Array(Box<Ty>, u64),
+    /// its length stands as a type argument does
+    Array(Box<Ty>, Box<Ty>),
+    /// a const argument
+    Number(u64),
     Slice(Box<Ty>),
     FnPtr(Vec<(Mode, Ty)>, Box<Ty>),
     ExternFn(Vec<Ty>, Box<Ty>),

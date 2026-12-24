@@ -175,8 +175,8 @@ pub enum Kind {
     Str,
     /// a tuple; `()` is the empty one
     Tuple(List),
-    /// `[T; N]`, with `N` when it is a literal
-    Array(Ty, Option<u64>),
+    /// `[T; N]`; the length is a const argument
+    Array(Ty, Ty),
     /// `[T]`, which exists only behind a borrow
     Slice(Ty),
     /// a struct, enum or union of the program, with its arguments
@@ -212,9 +212,10 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
-    /// A numeral given as a logical type argument (`types.param.index`):
-    /// `Right<7>`. Two are the same argument when they are the same
-    /// number.
+    /// A numeral given as a logical type argument (`types.param.index`),
+    /// `Right<7>`, or the number a const argument stands for
+    /// (`types.arg.const`), an array's length included. Two are the same
+    /// argument when they are the same number.
     Numeral(u64),
     /// A logical constant named as a logical type argument
     /// (`const.logical`, `types.param.index`): `Grant<T, a, FULL>`. Two
@@ -302,6 +303,14 @@ pub const HIDDEN_COPY: u8 = 2;
 pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
+    /// The number that a const argument is.
+    pub fn number(self) -> Option<u64> {
+        match self {
+            Kind::Numeral(n) => Some(n),
+            _ => None,
+        }
+    }
+
     /// A type with no runtime values: the logical numbers, propositions,
     /// proofs, logical functions and snapshots.
     pub fn logical(self) -> bool {
@@ -452,11 +461,12 @@ impl Interner {
                 Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
                 Kind::FieldOf(_, _, ty)
                 | Kind::KeyPart(ty, _)
-                | Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
                 | Kind::Lent(ty, _) => in_scope(ty, i),
-                Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
+                Kind::Array(a, b) | Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+                    in_scope(a, i) && in_scope(b, i)
+                }
                 _ => true,
             }
         })
@@ -610,7 +620,10 @@ pub(crate) fn import_type(
     }
     let kind = match from.kind(ty) {
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
-        Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
+        Kind::Array(e, n) => Kind::Array(
+            import_type(into, from, e, memo),
+            import_type(into, from, n, memo),
+        ),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
         Kind::Arrow(a, b) => Kind::Arrow(
             import_type(into, from, a, memo),
@@ -750,6 +763,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_at(e, values, named, depth);
+                let n = self.subst_at(n, values, named, depth);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -807,6 +821,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst_own(e, decls, values);
+                let n = self.subst_own(n, decls, values);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {
@@ -856,6 +871,7 @@ pub trait Store {
             }
             Kind::Array(e, n) => {
                 let e = self.subst(e, args);
+                let n = self.subst(n, args);
                 self.mk(Kind::Array(e, n))
             }
             Kind::Slice(e) => {

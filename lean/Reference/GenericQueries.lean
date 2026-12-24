@@ -248,7 +248,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let f := tf.src
   if f.kind n != "TraitItem" then throw "unrepresented trait declaration"
   let gs := genericsOf w fi n
-  if gs.any (·.kind == .const) then throw "unrepresented const parameter of a trait"
+  if gs.any (·.kind matches .const | .other) then throw "unrepresented const parameter of a trait"
   let ps ← parameters w fi gs
   let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type}
   let selfApp : TraitApplication := {

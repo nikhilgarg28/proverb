@@ -186,8 +186,9 @@ impl<'p> Environment<'p> {
     }
     fn typed_evidence(&mut self, scope: &Scope, a: &TraitApplication) -> Result<Evidence<'p>> {
         let parts: Vec<Ty> = match &a.receiver {
-            Ty::Bool | Ty::Unit => vec![],
-            Ty::Ptr(t) | Ty::Array(t, _) | Ty::Slice(t) => vec![(**t).clone()],
+            Ty::Bool | Ty::Unit | Ty::Number(_) => vec![],
+            Ty::Ptr(t) | Ty::Slice(t) => vec![(**t).clone()],
+            Ty::Array(t, n) => vec![(**t).clone(), (**n).clone()],
             Ty::Apply(name, types, indices) => {
                 let indexed = self
                     .program
@@ -426,7 +427,10 @@ impl<'p> Environment<'p> {
                 });
             }
             Ty::Ptr(u) => Ty::Ptr(Box::new(self.normalize(scope, u)?)),
-            Ty::Array(u, n) => Ty::Array(Box::new(self.normalize(scope, u)?), *n),
+            Ty::Array(u, n) => Ty::Array(
+                Box::new(self.normalize(scope, u)?),
+                Box::new(self.normalize(scope, n)?),
+            ),
             Ty::Slice(u) => Ty::Slice(Box::new(self.normalize(scope, u)?)),
             Ty::FnPtr(ps, r) => Ty::FnPtr(
                 ps.iter()
@@ -470,7 +474,12 @@ impl<'p> Environment<'p> {
                         discard: a.discard,
                     }
                 }
-                Ty::Bool | Ty::Unit | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => Classes {
+                Ty::Bool
+                | Ty::Unit
+                | Ty::Ptr(_)
+                | Ty::Number(_)
+                | Ty::FnPtr(..)
+                | Ty::ExternFn(..) => Classes {
                     copy: true,
                     discard: true,
                 },
@@ -612,7 +621,11 @@ impl<'p> Environment<'p> {
                 }
                 self.evidence(scope, &a)?;
             }
-            Ty::Ptr(u) | Ty::Array(u, _) | Ty::Slice(u) => self.well_formed(scope, u)?,
+            Ty::Ptr(u) | Ty::Slice(u) => self.well_formed(scope, u)?,
+            Ty::Array(u, n) => {
+                self.well_formed(scope, u)?;
+                self.well_formed(scope, n)?;
+            }
             Ty::FnPtr(ps, r) => {
                 for (_, t) in ps {
                     self.well_formed(scope, t)?;
@@ -630,7 +643,7 @@ impl<'p> Environment<'p> {
                     return Err(format!("unknown type {n}"));
                 }
             }
-            Ty::Bool | Ty::Unit => {}
+            Ty::Bool | Ty::Unit | Ty::Number(_) => {}
         }
         Ok(())
     }
