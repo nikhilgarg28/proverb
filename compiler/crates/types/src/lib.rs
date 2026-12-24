@@ -393,7 +393,7 @@ impl TypesPrefix {
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(&sigs);
-        let reports = reports(&reader, &sigs, &foreign);
+        let reports = reports(&reader, &sigs, &foreign, threads);
         TypesPrefix {
             sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
@@ -687,10 +687,10 @@ fn run(
         None => std::sync::Arc::new(match prefix {
             Some(p) => {
                 let mut identities = (*p.identities).clone();
-                identities.extend(&resolved.world);
+                identities.extend(&resolved.world, threads);
                 identities
             }
-            None => identity::Identities::new(&resolved.world),
+            None => identity::Identities::new(&resolved.world, threads),
         }),
     };
     if let Some(indexed) = stream.and_then(|s| s.indexed) {
@@ -703,6 +703,7 @@ fn run(
             target,
             identities.clone(),
             prefix.map(|p| &p.sources),
+            threads,
         )),
     });
     let incremental = cache.zip(table.as_deref());
@@ -878,7 +879,7 @@ fn run(
         }
         // the prefix's, found once
         let found = prefix.map_or(&[][..], |p| &p.reports);
-        for (file, d) in reports(&cx.reader, &sigs, &foreign)
+        for (file, d) in reports(&cx.reader, &sigs, &foreign, threads)
             .into_iter()
             .chain(found.iter().cloned())
         {
@@ -2127,27 +2128,34 @@ fn reports(
     reader: &Reader<'_>,
     sigs: &Sigs,
     foreign: &foreign::Values,
+    threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
-    let mut found = declaration_reports(reader, sigs);
+    let mut found = declaration_reports(reader, sigs, threads);
     found.extend(foreign::types(reader, foreign));
     found.retain(|(file, _)| !sigs.done(*file));
     found
 }
 
 /// Those of [`reports`] that take each declaration on its own terms.
-fn declaration_reports(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
-    classes(reader, sigs)
-        .into_iter()
-        .chain(growth::check(reader, sigs))
-        .chain(own_clashes(reader, sigs))
-        .chain(coherence::check(reader, sigs))
-        .chain(drop_heads(reader, sigs))
-        .chain(members::check(reader, sigs))
-        .chain(founded::requirements(reader, sigs))
-        .chain(defaults::check(reader, sigs))
-        .chain(foreign::trusted_roots(reader, sigs))
-        .chain(contract_permissions(reader, sigs))
-        .collect()
+fn declaration_reports(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    threads: usize,
+) -> Vec<(FileId, Diagnostic)> {
+    type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
+    const PASSES: [Pass; 10] = [
+        classes,
+        growth::check,
+        own_clashes,
+        coherence::check,
+        drop_heads,
+        members::check,
+        founded::requirements,
+        defaults::check,
+        foreign::trusted_roots,
+        contract_permissions,
+    ];
+    proverb_resolve::in_parallel(PASSES.len(), threads, |i| PASSES[i](reader, sigs)).concat()
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`

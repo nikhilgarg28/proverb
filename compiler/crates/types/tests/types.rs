@@ -823,7 +823,7 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
     let target = proverb_target::Target::host();
     let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
     let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
-    let ids = Identities::new(&resolved.world);
+    let ids = Identities::new(&resolved.world, 1);
     let key = |tree: &proverb_typed::TypedDecl| {
         ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
             .unwrap()
@@ -877,7 +877,7 @@ fn direct_call_hints_follow_replay_and_retargeting() {
         ));
         let parsed = parse_all(&sources, 1);
         let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
-        let ids = Identities::new(&resolved.world);
+        let ids = Identities::new(&resolved.world, 1);
         let target = Mutex::new(None);
         let hints = Mutex::new(Vec::new());
         let stream = ExportRequests {
@@ -2258,7 +2258,7 @@ fn sibling_identity_indices_match_clean_numbering_and_reverse_lookups() {
         )));
         let world = &resolved.world;
         let ids = &checked.sigs.identities;
-        let clean = Identities::new(world);
+        let clean = Identities::new(world, 1);
         assert_eq!(ids.item_counts(), (count, world.items.len() - count));
         for i in 0..world.files.len() {
             let file = FileId(i as u32);

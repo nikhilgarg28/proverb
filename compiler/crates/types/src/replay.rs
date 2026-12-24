@@ -1013,9 +1013,20 @@ impl Revisions {
         target: proverb_target::Target,
         identities: std::sync::Arc<Identities>,
         sources: Option<&LibrarySources>,
+        threads: usize,
     ) -> Self {
         let world = &resolved.world;
         let by_identity = Names::Identities(&identities, world);
+        let headers = proverb_resolve::in_parallel(world.files.len(), threads, |index| {
+            let file = &world.files[index];
+            if world.in_std(file.module) {
+                return vec![];
+            }
+            let mut uses = HeaderUses(&resolved.files[index].uses);
+            (file.parsed.tree.root().children())
+                .map(|decl| Header::of(file, decl, &mut uses, by_identity))
+                .collect()
+        });
         let mut layout = Hasher::new();
         write(&mut layout, &target);
         for module in &world.modules {
@@ -1049,7 +1060,7 @@ impl Revisions {
         environment.update(&layout);
         let mut units = Units::default();
         let mut named: Vec<Vec<ItemId>> = Vec::new();
-        for (index, file) in world.files.iter().enumerate() {
+        for ((index, file), headers) in world.files.iter().enumerate().zip(headers) {
             let mut at = Vec::new();
             if standard[index] {
                 // Embedded std is fixed by the compiler and target cache
@@ -1058,8 +1069,7 @@ impl Revisions {
                 continue;
             }
             let names = &resolved.files[index];
-            let mut uses = HeaderUses(&names.uses);
-            for decl in file.parsed.tree.root().children() {
+            for (decl, header) in file.parsed.tree.root().children().zip(headers) {
                 if decl.kind() == Kind::TraitItem
                     && let Some(members) = decl.child(Kind::ItemList)
                 {
@@ -1076,7 +1086,6 @@ impl Revisions {
                         );
                     }
                 }
-                let header = Header::of(file, decl, &mut uses, by_identity);
                 let key = header.key;
                 if decl.kind() == Kind::FnItem
                     && decl.child(Kind::Logic).is_none()

@@ -3496,7 +3496,8 @@ pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) 
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
 pub(crate) fn collect(resolved: &Resolved, threads: usize) -> Sigs {
-    let identities = std::sync::Arc::new(crate::identity::Identities::new(&resolved.world));
+    let identities =
+        std::sync::Arc::new(crate::identity::Identities::new(&resolved.world, threads));
     collect_with_cache(resolved, identities, threads, None, false, None, None).0
 }
 

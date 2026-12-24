@@ -86,22 +86,22 @@ impl Identities {
         }
     }
 
-    pub fn new(world: &World) -> Self {
+    pub fn new(world: &World, threads: usize) -> Self {
         let mut out = Self::default();
-        out.extend(world);
+        out.extend(world, threads);
         out
     }
 
     /// Add the files of `world` after those already here, which keep
     /// theirs: a prefix of the world, as the standard library is, is not
     /// walked again.
-    pub fn extend(&mut self, world: &World) {
-        let offset = self.base.files.len();
-        let from = offset + self.own.files.len();
-        let mut unique = FastMap::default();
+    pub fn extend(&mut self, world: &World, threads: usize) {
+        let from = self.base.files.len() + self.own.files.len();
+        let mut unique = Unique::default();
         let mut unloaded = FastMap::default();
-        let mut scratch = Vec::new();
-        for file in &world.files[from..] {
+        let files = &world.files[from..];
+        let mut roots = Vec::with_capacity(files.len());
+        for (local, file) in files.iter().enumerate() {
             let module = world.module(file.module);
             let package = &world.packages[module.package.0 as usize].name;
             // the file by its name alone: the path it was read from
@@ -124,7 +124,7 @@ impl Identities {
             // one file (`mod.spec`): each is a file of its own, by its
             // kind. A block that is not loaded has no declarations, and is
             // told apart by how many like it are declared before.
-            let id = FileId((offset + self.own.files.len()) as u32);
+            let id = FileId((from + local) as u32);
             if let Some(block) = world.spec_blocks.get(&id) {
                 let kind: u8 = match block.kind {
                     proverb_resolve::organization::BlockKind::Spec => 1,
@@ -142,26 +142,28 @@ impl Identities {
                 module_hash.update(&(part.len() as u64).to_le_bytes());
                 module_hash.update(part.as_bytes());
             }
-            let roots = [
+            roots.push([
                 *hash.finalize().as_bytes(),
                 *module_hash.finalize().as_bytes(),
-            ];
-            let map = FileIndex::of(file, id, roots, &mut unique, &mut scratch);
+            ]);
+        }
+        let indexed = proverb_resolve::in_parallel(files.len(), threads, |i| {
+            FileIndex::of(&files[i], roots[i])
+        });
+        for (local, (index, [root, _])) in indexed.into_iter().zip(roots).enumerate() {
+            let id = FileId((from + local) as u32);
+            unique.add(id, index.tops);
+            let map = index.map;
             self.own
                 .located
                 .extend(map.iter().map(|(&node, &identity)| (identity, (id, node))));
-            let root = roots[0];
             self.own.files.push(map);
             self.own.file_at.insert(root, id);
             self.own.roots.push(root);
         }
         // The prefix contains only complete modules. If two siblings
         // have the same module identity, both keep their file identities.
-        self.own.by_module.extend(
-            unique
-                .into_iter()
-                .filter_map(|(identity, at)| Some((at?, identity))),
-        );
+        self.own.by_module.extend(unique.found());
         let (shared, local) = self.item_counts();
         let known = shared + local;
         self.own.items.reserve(world.items.len() - known);
@@ -175,8 +177,7 @@ impl Identities {
     /// by something else now.
     pub(crate) fn revise(&mut self, world: &World, files: &[FileId]) -> Vec<IdentityChange> {
         let mut changes = Vec::new();
-        let mut unique = FastMap::default();
-        let mut scratch = Vec::new();
+        let mut unique = Unique::default();
         for &id in files {
             let local = id.0 as usize - self.base.files.len();
             let file = world.file(id);
@@ -188,8 +189,9 @@ impl Identities {
                 module.update(part.as_bytes());
             }
             let roots = [self.own.roots[local], *module.finalize().as_bytes()];
-            let map = FileIndex::of(file, id, roots, &mut unique, &mut scratch);
-            let before = std::mem::replace(&mut self.own.files[local], map);
+            let index = FileIndex::of(file, roots);
+            unique.add(id, index.tops);
+            let before = std::mem::replace(&mut self.own.files[local], index.map);
             let map = &self.own.files[local];
             for (&node, &identity) in &before {
                 if map.get(&node) != Some(&identity) {
@@ -232,8 +234,7 @@ impl Identities {
         }
         // Resolution refuses two declarations of one name in a module, and
         // the caller goes on only from those that have a name.
-        for (identity, at) in unique {
-            let Some(at) = at else { continue };
+        for (at, identity) in unique.found() {
             if changes
                 .binary_search_by_key(&(at.0.0, at.1), |c| (c.at.0.0, c.at.1))
                 .is_ok()
@@ -364,26 +365,45 @@ pub(crate) struct IdentityChange {
     pub now: Option<Identity>,
 }
 
+/// The declaration with each identity by its module alone, none where two
+/// have the same.
+#[derive(Default)]
+struct Unique(FastMap<Identity, Option<(FileId, u32)>>);
+
+impl Unique {
+    fn add(&mut self, file: FileId, tops: Vec<(Identity, u32)>) {
+        for (identity, node) in tops {
+            (self.0.entry(identity))
+                .and_modify(|at| *at = None)
+                .or_insert(Some((file, node)));
+        }
+    }
+
+    fn found(self) -> impl Iterator<Item = ((FileId, u32), Identity)> {
+        let rows = self.0.into_iter();
+        rows.filter_map(|(identity, at)| Some((at?, identity)))
+    }
+}
+
 struct FileIndex<'a> {
-    file: FileId,
     text: &'a str,
     table: &'a [(u32, u32)],
     module_root: Identity,
-    unique: &'a mut FastMap<Identity, Option<(FileId, u32)>>,
-    scratch: &'a mut Vec<u8>,
+    scratch: Vec<u8>,
+    found: Indexed,
+}
+
+#[derive(Default)]
+struct Indexed {
     map: FastMap<u32, Identity>,
+    /// Each declaration at the top, by its module's identity too.
+    tops: Vec<(Identity, u32)>,
 }
 
 impl<'a> FileIndex<'a> {
     /// The identity of every declaration of `file`, given its own and its
-    /// module's. Each at the top goes to `unique` by its module's too.
-    fn of(
-        file: &proverb_resolve::File,
-        id: FileId,
-        [root, module_root]: [Identity; 2],
-        unique: &'a mut FastMap<Identity, Option<(FileId, u32)>>,
-        scratch: &'a mut Vec<u8>,
-    ) -> FastMap<u32, Identity> {
+    /// module's.
+    fn of(file: &proverb_resolve::File, [root, module_root]: [Identity; 2]) -> Indexed {
         let counted;
         let table = match &file.parsed.ordinals {
             Some(table) => table.as_ref(),
@@ -393,16 +413,14 @@ impl<'a> FileIndex<'a> {
             }
         };
         let mut index = FileIndex {
-            file: id,
             text: &file.text,
             table,
             module_root,
-            unique,
-            scratch,
-            map: FastMap::default(),
+            scratch: vec![],
+            found: Indexed::default(),
         };
         index.walk(file.parsed.tree.root(), &root, true);
-        index.map
+        index.found
     }
 
     fn walk(&mut self, parent: Node<'_>, within: &Identity, top: bool) {
@@ -421,12 +439,10 @@ impl<'a> FileIndex<'a> {
             let identity = *blake3::hash(bytes).as_bytes();
             if top {
                 bytes[..self.module_root.len()].copy_from_slice(&self.module_root);
-                self.unique
-                    .entry(*blake3::hash(bytes).as_bytes())
-                    .and_modify(|at| *at = None)
-                    .or_insert(Some((self.file, child.index())));
+                let by_module = *blake3::hash(bytes).as_bytes();
+                self.found.tops.push((by_module, child.index()));
             }
-            self.map.insert(child.index(), identity);
+            self.found.map.insert(child.index(), identity);
             self.walk(child, &identity, false);
         }
     }
@@ -442,18 +458,15 @@ mod tests {
         let text = "#[cfg(false)] fn example() {} fn example() { fn inner() {} }";
         let parsed = select(parse(text), text, &Default::default());
         assert!(parsed.diags.is_empty());
-        let mut unique = FastMap::default();
-        let mut scratch = Vec::new();
         let mut index = FileIndex {
-            file: FileId(3),
             text,
             table: parsed.ordinals.as_ref().unwrap(),
             module_root: [5; 32],
-            unique: &mut unique,
-            scratch: &mut scratch,
-            map: FastMap::default(),
+            scratch: vec![],
+            found: Indexed::default(),
         };
         index.walk(parsed.tree.root(), &[4; 32], true);
+        let Indexed { map, tops } = index.found;
         let mut decls = parsed.tree.all().filter(|n| n.kind() == Kind::FnItem);
         let outer = decls.next().unwrap().index();
         let inner = decls.next().unwrap().index();
@@ -468,13 +481,9 @@ mod tests {
             *hash.finalize().as_bytes()
         };
         let parent = key([4; 32], "example", 1);
-        assert_eq!(index.map[&outer], parent);
-        assert_eq!(index.map[&inner], key(parent, "inner", 0));
-        assert_eq!(unique.len(), 1);
-        assert_eq!(
-            unique[&key([5; 32], "example", 1)],
-            Some((FileId(3), outer))
-        );
+        assert_eq!(map[&outer], parent);
+        assert_eq!(map[&inner], key(parent, "inner", 0));
+        assert_eq!(tops, [(key([5; 32], "example", 1), outer)]);
     }
 
     #[test]

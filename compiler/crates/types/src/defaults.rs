@@ -29,11 +29,15 @@ struct Declaration<'s> {
     trait_context: Option<TraitApplication>,
 }
 
-/// The parameters of each declaration that the passes over every one still
-/// have to go through.
+/// The parameters of each declaration with a default that the passes over
+/// every declaration still have to go through.
 fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<Declaration<'s>> {
+    let defaults = |generics: &[Generic]| generics.iter().any(|g| g.default.is_some());
     let mut declarations = Vec::new();
     for adt in sigs.pending_adts().iter().map(|id| &sigs.adts[id]) {
+        if !defaults(&adt.generics) {
+            continue;
+        }
         declarations.push(Declaration {
             row: Row::Adt(adt.item),
             file: adt.file,
@@ -47,6 +51,9 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
     }
     for id in sigs.pending_traits() {
         let tr = &sigs.traits[&id];
+        if !defaults(&tr.generics) {
+            continue;
+        }
         let mut generics = vec![self_generic()];
         generics.extend(tr.generics.iter().cloned());
         declarations.push(Declaration {
@@ -62,6 +69,9 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
     }
     for i in sigs.pending_ids() {
         let f = &sigs.fns[i];
+        if !defaults(&f.generics) {
+            continue;
+        }
         let declared = reader
             .node(f.file, f.node)
             .child(K::Generics)

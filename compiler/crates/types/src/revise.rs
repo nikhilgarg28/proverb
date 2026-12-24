@@ -531,7 +531,7 @@ impl Sigs {
             )
             .is_empty()
             && crate::recursive::check(self).is_empty()
-            && crate::declaration_reports(reader, self).is_empty()
+            && crate::declaration_reports(reader, self, 1).is_empty()
     }
 
     /// Take away the rows of a declaration that is gone, but for those with
