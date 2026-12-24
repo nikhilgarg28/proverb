@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn truth(x: u8) -> bool {\n    asm x86_64 { rax.set(x as u64); rax.bool() }\n}\n"
+    "app/src/lib.prvb": "fn truth(x: u8) -> bool {\n    asm x86_64 [rax = x as u64] { rax.bool() }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

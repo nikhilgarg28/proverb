@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::mov_mem;\nfn f(y: &mut u32) {\n    asm x86_64 {\n        rdi.set(y.ptr().addr());\n        mov_mem(rdi.mem(&mut y), 7);\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::mov_mem;\nfn f(y: &mut u32) {\n    asm x86_64 [rdi = y.ptr()] {\n        mov_mem(rdi.mem(&mut y), 7);\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

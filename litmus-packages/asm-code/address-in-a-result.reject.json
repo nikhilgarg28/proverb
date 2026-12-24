@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn at(x: u64) -> (r: usize, h: @(r === x.ptr().addr())) {\n    let r = asm x86_64 {\n        rax.set(x.ptr().addr());\n        rax.usize()\n    };\n    (r, _)\n}\n"
+    "app/src/lib.prvb": "fn at(x: u64) -> (r: usize, h: @(r === x.ptr().addr())) {\n    let r = asm x86_64 [rax = x.ptr()] {\n        rax.usize()\n    };\n    (r, _)\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

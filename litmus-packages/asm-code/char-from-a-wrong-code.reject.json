@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::False;\n\nfn bad() -> @(False) {\n    asm x86_64 {\n        rax.set(1114112);\n        prove!(rax.char() === 1114112);\n    }\n    _\n}\n"
+    "app/src/lib.prvb": "use std::logical::False;\n\nfn bad() -> @(False) {\n    asm x86_64 [rax = 1114112] {\n        prove!(rax.char() === 1114112);\n    }\n    _\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

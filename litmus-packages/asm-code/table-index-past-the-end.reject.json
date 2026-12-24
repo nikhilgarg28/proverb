@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::mov;\nfn run(x: u64) -> u64 {\n    asm x86_64 {\n        rdi.set(x);\n        jump 'op[rdi] using r8;\n\n        'op[i] = ['zero, 'one];\n\n        'zero { mov(&mut rax, 0); rax.get() }\n\n        'one { mov(&mut rax, 1); rax.get() }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::mov;\nfn run(x: u64) -> u64 {\n    asm x86_64 [rdi = x] {\n        jump 'op[rdi] using r8;\n\n        'op[i] = ['zero, 'one];\n\n        'zero { mov(&mut rax, 0); rax.get() }\n\n        'one { mov(&mut rax, 1); rax.get() }\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::lea;\nfn second(xs: &[u64]) -> Ptr<u64> {\n    asm x86_64 {\n        rax.set(xs.ptr().addr());\n        lea(&mut rax, rax.at(8));\n        rax.read<Ptr<u64>>()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::lea;\nfn second(xs: &[u64]) -> Ptr<u64> {\n    asm x86_64 [rax = xs.ptr()] {\n        lea(&mut rax, rax.at(8));\n        rax.read<Ptr<u64>>()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

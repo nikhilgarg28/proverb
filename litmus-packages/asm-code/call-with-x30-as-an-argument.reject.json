@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::aarch64::{Gpr, add};\nasm aarch64 fn next(d: &mut Gpr)\n    needs(@(matches!(d, Set(_))))\n    gives(@(matches!(final!(d), Set(_))))\n{\n    add(&mut d, d, 1);\n}\nfn f(x: u64) -> u64 {\n    asm aarch64 { x30.set(x); next(&mut x30); x30.get() }\n}\n"
+    "app/src/lib.prvb": "use std::arch::aarch64::{Gpr, add};\nasm aarch64 fn next(d: &mut Gpr)\n    needs(@(matches!(d, Set(_))))\n    gives(@(matches!(final!(d), Set(_))))\n{\n    add(&mut d, d, 1);\n}\nfn f(x: u64) -> u64 {\n    asm aarch64 [x30 = x] { next(&mut x30); x30.get() }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -12,7 +12,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::mul;\nfn wide(x: u64, y: u64) -> (lo: u64, hi: u64)\n    gives(@(lo + hi * 18446744073709551616 === x * y))\n{\n    asm x86_64 {\n        rax.set(x);\n        rcx.set(y);\n        mul(rcx);\n        (rax.get(), rdx.get())\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::mul;\nfn wide(x: u64, y: u64) -> (lo: u64, hi: u64)\n    gives(@(lo + hi * 18446744073709551616 === x * y))\n{\n    asm x86_64 [rax = x, rcx = y] {\n        mul(rcx);\n        (rax.get(), rdx.get())\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

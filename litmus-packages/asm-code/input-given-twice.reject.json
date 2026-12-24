@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, may `set` move an array into a vector register?",
+  "question": "On x86-64, may a register be an input twice?",
   "spec": [
-    "asm.move"
+    "asm.input"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::movq;\nfn f(x: [u32; 4]) -> u64 {\n    asm x86_64 {\n        xmm0.set(x);\n        movq(&mut rax, xmm0);\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64, y: u64) -> u64 {\n    asm x86_64 [rax = x, rax = y] {\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "16 bytes go into a register with an instruction, such as `movdqu`"
+    "contains": "`rax` is an input already"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

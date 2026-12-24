@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Flags, Gpr, Has, Rdx, add, mulx};\nasm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)\n    needs(a: &Rdx, f: &mut Flags, @Has(Bmi2), @(matches!(acc, Set(_))))\n    gives(@(matches!(final!(acc), Set(_))), @(matches!(final!(hi), Set(_))))\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm x86_64 {\n        rax.set(x);\n        rdx.set(x);\n        rcx.set(x);\n        mul_add(&mut rax, &mut r9, &mut r8, &rcx);\n        r8.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Bmi2, Flags, Gpr, Has, Rdx, add, mulx};\nasm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)\n    needs(a: &Rdx, f: &mut Flags, @Has(Bmi2), @(matches!(acc, Set(_))))\n    gives(@(matches!(final!(acc), Set(_))), @(matches!(final!(hi), Set(_))))\n{\n    mulx(&mut hi, &mut t, b);\n    add(&mut acc, t);\n}\nfn f(x: u64) -> u64\n    needs(@Has(Bmi2))\n{\n    asm x86_64 [rax = x, rdx = x, rcx = x] {\n        mul_add(&mut rax, &mut r9, &mut r8, &rcx);\n        r8.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

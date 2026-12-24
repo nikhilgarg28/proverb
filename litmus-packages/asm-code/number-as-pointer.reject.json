@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64, p: Ptr<u64>) -> Ptr<u64> {\n    asm x86_64 { rax.set(x); rax.ptr(snap!(p)) }\n}\n"
+    "app/src/lib.prvb": "fn f(x: u64, p: Ptr<u64>) -> Ptr<u64> {\n    asm x86_64 [rax = x] { rax.ptr(snap!(p)) }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

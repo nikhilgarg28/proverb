@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn run(x: u64) -> u64\n    needs(@(x < 2))\n{\n    asm x86_64 {\n        rdi.set(x);\n        r8.set(5);\n        jump 'op[rdi](_) using r8;\n\n        'op[i](h: @(r8 === Set(5))) = ['a(h), 'b(h)];\n\n        'a(h: @(r8 === Set(5))) { r8.get() }\n\n        'b(h: @(r8 === Set(5))) { r8.get() }\n    }\n}\n"
+    "app/src/lib.prvb": "fn run(x: u64) -> u64\n    needs(@(x < 2))\n{\n    asm x86_64 [rdi = x, r8 = 5] {\n        jump 'op[rdi](_) using r8;\n\n        'op[i](h: @(r8 === Set(5))) = ['a(h), 'b(h)];\n\n        'a(h: @(r8 === Set(5))) { r8.get() }\n\n        'b(h: @(r8 === Set(5))) { r8.get() }\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

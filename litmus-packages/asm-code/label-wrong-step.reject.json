@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, not_equal};\nfn f(n: u64) -> u64\n    needs(@(0 < n), @(n < 1000000))\n{\n    asm x86_64 {\n        rax.set(0);\n        rcx.set(n);\n        jump 'top(0, n);\n\n        'top(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))\n        {\n            add(&mut rax, 3);\n            dec(&mut rcx);\n            if not_equal() { jump 'top(a + 3, c - 1); }\n            rax.get()\n        }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, not_equal};\nfn f(n: u64) -> u64\n    needs(@(0 < n), @(n < 1000000))\n{\n    asm x86_64 [rax = 0, rcx = n] {\n        jump 'top(0, n);\n\n        'top(a: Nat, c: Nat)\n            needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))\n        {\n            add(&mut rax, 3);\n            dec(&mut rcx);\n            if not_equal() { jump 'top(a + 3, c - 1); }\n            rax.get()\n        }\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

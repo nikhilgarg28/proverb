@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, equal, mov, sub};\nasm x86_64 fn down(d: &mut Gpr)\n    needs(f: &mut Flags, @(matches!(d, Set(_))), @(0 < d.get()))\n    gives(@(final!(d) === Set(0)))\n{\n    sub(&mut d, 1);\n    if !equal() { down(&mut d); return; }\n    mov(&mut d, 0);\n}\nfn f(x: u64) -> (r: u64)\n    needs(@(0 < x))\n    gives(@(r === 0))\n{\n    asm x86_64 { rax.set(x); down(&mut rax); rax.get() }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{Flags, Gpr, equal, mov, sub};\nasm x86_64 fn down(d: &mut Gpr)\n    needs(f: &mut Flags, @(matches!(d, Set(_))), @(0 < d.get()))\n    gives(@(final!(d) === Set(0)))\n{\n    sub(&mut d, 1);\n    if !equal() { down(&mut d); return; }\n    mov(&mut d, 0);\n}\nfn f(x: u64) -> (r: u64)\n    needs(@(0 < x))\n    gives(@(r === 0))\n{\n    asm x86_64 [rax = x] { down(&mut rax); rax.get() }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

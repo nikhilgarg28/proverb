@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, may an `asm fn` set a register?",
+  "question": "On x86-64, is a `u32` an input of a general register as it stands?",
   "spec": [
-    "asm.move"
+    "asm.input"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::Gpr;\nasm x86_64 fn one(d: &mut Gpr)\n    gives(@(final!(d) === Set(1)))\n{\n    d.set(1);\n}\n"
+    "app/src/lib.prvb": "fn f(x: u32) -> u64 {\n    asm x86_64 [rax = x] {\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "an `asm fn` has no inputs of its own: write `mov(&mut d, 1)`"
+    "contains": "an input of `rax` is a `u64` or a pointer: write `x as u64`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

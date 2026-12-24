@@ -1,7 +1,7 @@
 {
   "question": "On x86-64, may asm code store a register in a variable of the function around it?",
   "spec": [
-    "asm.move",
+    "asm.input",
     "asm.operand.memory"
   ],
   "rfc": "0121",
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{mov_mem, mul};\nfn both(x: u64, y: u64) -> (r: u64) {\n    let mut high = 0u64;\n    let low = asm x86_64 {\n        rax.set(x);\n        rcx.set(y);\n        mul(rcx);\n        mov_mem(&mut high, rdx);\n        rax.get()\n    };\n    if high == 0 { low } else { high }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{mov_mem, mul};\nfn both(x: u64, y: u64) -> (r: u64) {\n    let mut high = 0u64;\n    let low = asm x86_64 [rax = x, rcx = y] {\n        mul(rcx);\n        mov_mem(&mut high, rdx);\n        rax.get()\n    };\n    if high == 0 { low } else { high }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

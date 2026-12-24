@@ -1,14 +1,14 @@
 {
   "question": "On x86-64, may a pointer to a value without bytes go into a register?",
   "spec": [
-    "asm.move"
+    "asm.input"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f() -> usize {\n    let u = ();\n    asm x86_64 {\n        rax.set(u.ptr().addr());\n        rax.usize()\n    }\n}\n"
+    "app/src/lib.prvb": "fn f() -> usize {\n    let u = ();\n    asm x86_64 [rax = u.ptr()] {\n        rax.usize()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
