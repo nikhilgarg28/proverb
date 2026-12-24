@@ -99,7 +99,7 @@ impl Corp for Pool {
     }
 
     logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
-        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+        prove!(_) by |g: Goal| g.search(names!(Self::owns))
     }
 
     logic fn owns_join(
