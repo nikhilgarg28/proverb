@@ -823,18 +823,6 @@ pub(super) fn facts_in_scope(
     facts(k, st, l)
 }
 
-/// [`order`] at its usual depth, for the `linear` procedure.
-pub(super) fn order_le(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    x: Tm,
-    y: Tm,
-) -> Option<Tm> {
-    let known = facts(k, st, l);
-    order(k, st, l, x, y, ORDER_DEPTH, &known)
-}
-
 /// A branch records IsBool. A function postcondition such as `gives(@c)`
 /// can instead supply its kernel equation. Both carry the same evidence.
 pub(super) fn decided(st: &Store, t: Tm) -> Option<(Tm, bool)> {
@@ -6096,6 +6084,10 @@ mod comparison_tests {
             ("h".into(), prop(st, &and_prop(strict, weak))),
         ];
         let [x, z] = ["x", "z"].map(|v| id(st, &var(v)));
+        let order_le = |k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[_], x, y| {
+            let known = facts(k, st, l);
+            order(k, st, l, x, y, ORDER_DEPTH, &known)
+        };
         let proof = order_le(&k, st, &l, x, z).unwrap();
         let goal = prop(st, &le(var("x"), var("z")));
         assert!(has_type(&k, st, &l, proof, &goal));

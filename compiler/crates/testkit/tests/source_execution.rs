@@ -452,6 +452,29 @@ fn a_remainder_by_one_subtraction_is_the_remainder() {
     assert_source_returns_42(include_str!("source-runs/rem-once.prvb"));
 }
 
+/// The natural of an `Int` is what its own proof says it is, whatever bound
+/// the scope has.
+#[test]
+fn an_integer_passed_as_a_natural_is_that_number() {
+    assert_source_returns_42(include_str!("source-runs/naturals-of-integers.prvb"));
+}
+
+/// It is that number and no other: each bound is exact.
+#[test]
+fn an_integer_passed_as_a_natural_is_no_other_number() {
+    let callee = "logic fn f(x: Nat, y: Nat, h: @(x === y)) -> Nat { x }\n";
+    for source in [
+        "logic fn g(a: Nat, b: Nat, h: @(b <= a)) -> Nat { f(a - b, a - b + 1, _) }",
+        "logic fn g(z: Int, h: @(0 <= z)) -> Nat { f(z, 0, _) }",
+        "logic fn g(z: Int) -> Nat { f(z, z, _) }",
+        "logic fn g(a: Nat) -> Nat { f(a - 1, a - 1, _) }",
+    ] {
+        let report = proverb_testkit::litmus::report(&format!("{callee}{source}"));
+        let error = report.all().next().expect(source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
+
 #[test]
 fn runtime_code_computes_the_numbers_of_the_logic_it_takes() {
     assert_source_returns_42(include_str!("source-runs/numbers-of-the-logic.prvb"));
