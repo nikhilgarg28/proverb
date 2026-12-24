@@ -4,6 +4,7 @@ use std::marker::{Copy, Logical, Phantom};
 use std::logical::{False, Model, ModelOf, Snap, sym};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Fungible, Share};
+use std::proof::Goal;
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[attr(Lang { item: "lifetime" })]
@@ -327,20 +328,16 @@ impl State {
     ) -> @(predicate(a)) {
         match a {
             arm: State::Empty => {
-                rewrite a => State::Empty by arm;
-                empty
+                prove!(_) by |g: Goal| g.substitute().check()
             },
             arm: State::Live => {
-                rewrite a => State::Live by arm;
-                live
+                prove!(_) by |g: Goal| g.substitute().check()
             },
             arm: State::Ended => {
-                rewrite a => State::Ended by arm;
-                ended
+                prove!(_) by |g: Goal| g.substitute().check()
             },
             arm: State::Conflict => {
-                rewrite a => State::Conflict by arm;
-                conflict
+                prove!(_) by |g: Goal| g.substitute().check()
             },
         }
     }
@@ -434,32 +431,18 @@ impl State {
             |candidate: State| State::join(State::Live, candidate)
                 === State::join(candidate, State::Live),
             {
-                rewrite State::join(State::Empty, State::Live)
-                    => State::Live
-                    by State::empty_left(State::Live);
-                rewrite State::join(State::Live, State::Empty)
-                    => State::Live
-                    by State::empty_right(State::Live);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::empty_left, State::empty_right)).check()
             },
             _,
             {
-                rewrite State::join(State::Live, State::Ended)
-                    => State::Conflict
-                    by State::live_ended();
-                rewrite State::join(State::Ended, State::Live)
-                    => State::Conflict
-                    by State::ended_live();
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::live_ended, State::ended_live)).check()
             },
             {
-                rewrite State::join(State::Conflict, State::Live)
-                    => State::Conflict
-                    by State::conflict_left(State::Live);
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::conflict_left, State::conflict_right))
+                        .check()
             },
         )
     }
@@ -472,32 +455,18 @@ impl State {
             |candidate: State| State::join(State::Ended, candidate)
                 === State::join(candidate, State::Ended),
             {
-                rewrite State::join(State::Empty, State::Ended)
-                    => State::Ended
-                    by State::empty_left(State::Ended);
-                rewrite State::join(State::Ended, State::Empty)
-                    => State::Ended
-                    by State::empty_right(State::Ended);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::empty_left, State::empty_right)).check()
             },
             {
-                rewrite State::join(State::Ended, State::Live)
-                    => State::Conflict
-                    by State::ended_live();
-                rewrite State::join(State::Live, State::Ended)
-                    => State::Conflict
-                    by State::live_ended();
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::ended_live, State::live_ended)).check()
             },
             _,
             {
-                rewrite State::join(State::Conflict, State::Ended)
-                    => State::Conflict
-                    by State::conflict_left(State::Ended);
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::conflict_left, State::conflict_right))
+                        .check()
             },
         )
     }
@@ -515,11 +484,7 @@ impl State {
         left: @(State::join(ab, c) === result),
         right: @(State::join(a, bc) === result),
     ) -> @(State::join(State::join(a, b), c) === State::join(a, State::join(b, c))) {
-        rewrite State::join(a, b) => ab by left_inner;
-        rewrite State::join(b, c) => bc by right_inner;
-        rewrite State::join(ab, c) => result by left;
-        rewrite State::join(a, bc) => result by right;
-        _
+        prove!(_) by |g: Goal| g.substitute().substitute().check()
     }
 
     logic fn assoc_live_live(c: State) -> @(
@@ -531,13 +496,7 @@ impl State {
             |candidate: State| State::join(State::join(State::Live, State::Live), candidate)
                 === State::join(State::Live, State::join(State::Live, candidate)),
             {
-                rewrite State::join(State::join(State::Live, State::Live), State::Empty)
-                    => State::join(State::Live, State::Live)
-                    by State::empty_right(State::join(State::Live, State::Live));
-                rewrite State::join(State::Live, State::Empty)
-                    => State::Live
-                    by State::empty_right(State::Live);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::empty_right)).check()
             },
             {
                 State::assoc_through(
@@ -568,16 +527,7 @@ impl State {
                 )
             },
             {
-                rewrite State::join(State::join(State::Live, State::Live), State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::join(State::Live, State::Live));
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::conflict_right)).check()
             },
         )
     }
@@ -591,13 +541,7 @@ impl State {
             |candidate: State| State::join(State::join(State::Live, State::Ended), candidate)
                 === State::join(State::Live, State::join(State::Ended, candidate)),
             {
-                rewrite State::join(State::join(State::Live, State::Ended), State::Empty)
-                    => State::join(State::Live, State::Ended)
-                    by State::empty_right(State::join(State::Live, State::Ended));
-                rewrite State::join(State::Ended, State::Empty)
-                    => State::Ended
-                    by State::empty_right(State::Ended);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::empty_right)).check()
             },
             {
                 State::assoc_through(
@@ -628,16 +572,7 @@ impl State {
                 )
             },
             {
-                rewrite State::join(State::join(State::Live, State::Ended), State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::join(State::Live, State::Ended));
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::conflict_right)).check()
             },
         )
     }
@@ -650,28 +585,15 @@ impl State {
             |candidate: State| State::join(State::join(State::Live, candidate), c)
                 === State::join(State::Live, State::join(candidate, c)),
             {
-                rewrite State::join(State::Live, State::Empty)
-                    => State::Live
-                    by State::empty_right(State::Live);
-                rewrite State::join(State::Empty, c) => c by State::empty_left(c);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::empty_right, State::empty_left)).check()
             },
             State::assoc_live_live(c),
             State::assoc_live_ended(c),
             {
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                rewrite State::join(State::Conflict, c)
-                    => State::Conflict
-                    by State::conflict_left(c);
-                rewrite State::join(State::Conflict, c)
-                    => State::Conflict
-                    by State::conflict_left(c);
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::conflict_right, State::conflict_left))
+                        .check()
             },
         )
     }
@@ -685,13 +607,7 @@ impl State {
             |candidate: State| State::join(State::join(State::Ended, State::Live), candidate)
                 === State::join(State::Ended, State::join(State::Live, candidate)),
             {
-                rewrite State::join(State::join(State::Ended, State::Live), State::Empty)
-                    => State::join(State::Ended, State::Live)
-                    by State::empty_right(State::join(State::Ended, State::Live));
-                rewrite State::join(State::Live, State::Empty)
-                    => State::Live
-                    by State::empty_right(State::Live);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::empty_right)).check()
             },
             {
                 State::assoc_through(
@@ -722,16 +638,7 @@ impl State {
                 )
             },
             {
-                rewrite State::join(State::join(State::Ended, State::Live), State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::join(State::Ended, State::Live));
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::conflict_right)).check()
             },
         )
     }
@@ -745,13 +652,7 @@ impl State {
             |candidate: State| State::join(State::join(State::Ended, State::Ended), candidate)
                 === State::join(State::Ended, State::join(State::Ended, candidate)),
             {
-                rewrite State::join(State::join(State::Ended, State::Ended), State::Empty)
-                    => State::join(State::Ended, State::Ended)
-                    by State::empty_right(State::join(State::Ended, State::Ended));
-                rewrite State::join(State::Ended, State::Empty)
-                    => State::Ended
-                    by State::empty_right(State::Ended);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::empty_right)).check()
             },
             {
                 State::assoc_through(
@@ -782,16 +683,7 @@ impl State {
                 )
             },
             {
-                rewrite State::join(State::join(State::Ended, State::Ended), State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::join(State::Ended, State::Ended));
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::conflict_right)).check()
             },
         )
     }
@@ -805,28 +697,15 @@ impl State {
             |candidate: State| State::join(State::join(State::Ended, candidate), c)
                 === State::join(State::Ended, State::join(candidate, c)),
             {
-                rewrite State::join(State::Ended, State::Empty)
-                    => State::Ended
-                    by State::empty_right(State::Ended);
-                rewrite State::join(State::Empty, c) => c by State::empty_left(c);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::empty_right, State::empty_left)).check()
             },
             State::assoc_ended_live(c),
             State::assoc_ended_ended(c),
             {
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                rewrite State::join(State::Conflict, c)
-                    => State::Conflict
-                    by State::conflict_left(c);
-                rewrite State::join(State::Conflict, c)
-                    => State::Conflict
-                    by State::conflict_left(c);
-                rewrite State::join(State::Ended, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Ended);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::conflict_right, State::conflict_left))
+                        .check()
             },
         )
     }
@@ -837,53 +716,18 @@ impl State {
     ) {
         match f {
             arm: State::Empty => {
-                rewrite f => State::Empty by arm;
-                rewrite State::join(State::Ended, State::Empty)
-                    => State::Ended
-                    by State::empty_right(State::Ended);
-                rewrite State::valid(State::Ended)
-                    => (0 === 0)
-                    by prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
-                _
+                prove!(_)
+                    by |g: Goal| g.substitute().simplify(names!(State::empty_right, State::valid))
+                        .check()
             },
             arm: State::Live => {
-                rewrite f => State::Live by arm;
-                rewrite State::join(State::Live, State::Live)
-                    => State::Conflict
-                    by State::live_live();
-                rewrite State::valid(State::Conflict)
-                    => False
-                    by prove!(
-                        State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
-                    );
-                let impossible: @False = live;
-                match impossible {}
+                prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid))
             },
             arm: State::Ended => {
-                rewrite f => State::Ended by arm;
-                rewrite State::join(State::Live, State::Ended)
-                    => State::Conflict
-                    by State::live_ended();
-                rewrite State::valid(State::Conflict)
-                    => False
-                    by prove!(
-                        State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
-                    );
-                let impossible: @False = live;
-                match impossible {}
+                prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid))
             },
             arm: State::Conflict => {
-                rewrite f => State::Conflict by arm;
-                rewrite State::join(State::Live, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(State::Live);
-                rewrite State::valid(State::Conflict)
-                    => False
-                    by prove!(
-                        State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
-                    );
-                let impossible: @False = live;
-                match impossible {}
+                prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))
             },
         }
     }
@@ -896,10 +740,7 @@ impl State {
     }
 
     logic fn valid_live() -> @(State::valid(State::Live)) {
-        rewrite State::valid(State::Live)
-            => (0 === 0)
-            by prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(State::valid)).check()
     }
 }
 
@@ -936,20 +777,15 @@ impl Charter for State {
             a,
             |candidate: State| State::join(candidate, b) === State::join(b, candidate),
             {
-                rewrite State::join(State::Empty, b) => b by State::empty_left(b);
-                rewrite State::join(b, State::Empty) => b by State::empty_right(b);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::empty_left, State::empty_right)).check()
             },
             State::comm_live(b),
             State::comm_ended(b),
             {
-                rewrite State::join(State::Conflict, b)
-                    => State::Conflict
-                    by State::conflict_left(b);
-                rewrite State::join(b, State::Conflict)
-                    => State::Conflict
-                    by State::conflict_right(b);
-                _
+                prove!(_)
+                    by |g: Goal| g.simplify(names!(State::conflict_left, State::conflict_right))
+                        .check()
             },
         )
     }
@@ -962,34 +798,18 @@ impl Charter for State {
             |candidate: State| State::join(State::join(candidate, b), c)
                 === State::join(candidate, State::join(b, c)),
             {
-                rewrite State::join(State::Empty, b) => b by State::empty_left(b);
-                rewrite State::join(State::Empty, State::join(b, c))
-                    => State::join(b, c)
-                    by State::empty_left(State::join(b, c));
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::empty_left)).check()
             },
             State::assoc_live(b, c),
             State::assoc_ended(b, c),
             {
-                rewrite State::join(State::Conflict, b)
-                    => State::Conflict
-                    by State::conflict_left(b);
-                rewrite State::join(State::Conflict, c)
-                    => State::Conflict
-                    by State::conflict_left(c);
-                rewrite State::join(State::Conflict, State::join(b, c))
-                    => State::Conflict
-                    by State::conflict_left(State::join(b, c));
-                _
+                prove!(_) by |g: Goal| g.simplify(names!(State::conflict_left)).check()
             },
         )
     }
 
     logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
-        rewrite State::empty()
-            => State::Empty
-            by prove!(State::empty() === unfold!(State::empty()));
-        State::empty_right(a)
+        prove!(_) by |g: Goal| g.simplify(names!(State::empty, State::empty_right)).check()
     }
 
     logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(
@@ -997,50 +817,22 @@ impl Charter for State {
     ) {
         match a {
             arm: State::Empty => {
-                rewrite a => State::Empty by arm;
-                rewrite State::valid(State::Empty)
-                    => (0 === 0)
-                    by prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
-                _
+                prove!(_) by |g: Goal| g.substitute().simplify(names!(State::valid)).check()
             },
             arm: State::Live => {
-                rewrite a => State::Live by arm;
-                rewrite State::valid(State::Live)
-                    => (0 === 0)
-                    by prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
-                _
+                prove!(_) by |g: Goal| g.substitute().simplify(names!(State::valid)).check()
             },
             arm: State::Ended => {
-                rewrite a => State::Ended by arm;
-                rewrite State::valid(State::Ended)
-                    => (0 === 0)
-                    by prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
-                _
+                prove!(_) by |g: Goal| g.substitute().simplify(names!(State::valid)).check()
             },
             arm: State::Conflict => {
-                rewrite a => State::Conflict by arm;
-                rewrite State::join(State::Conflict, b)
-                    => State::Conflict
-                    by State::conflict_left(b);
-                rewrite State::valid(State::Conflict)
-                    => False
-                    by prove!(
-                        State::valid(State::Conflict) === unfold!(State::valid(State::Conflict))
-                    );
-                let impossible: @False = v;
-                match impossible {}
+                prove!(_) by |g: Goal| g.search(names!(State::conflict_left, State::valid))
             },
         }
     }
 
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
-        rewrite State::empty()
-            => State::Empty
-            by prove!(State::empty() === unfold!(State::empty()));
-        rewrite State::valid(State::Empty)
-            => (0 === 0)
-            by prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
-        _
+        prove!(_) by |g: Goal| g.simplify(names!(State::empty, State::valid)).check()
     }
 }
 
@@ -1056,8 +848,8 @@ fn new_live() -> (asset: Asset<State>, s: State, live: Share<State, asset, s>) {
 logic fn end_frame_at(s: State, is_live: @(s === State::Live)) -> @(
     forall |f: State| State::valid(State::join(s, f)) ==> State::valid(State::join(State::Ended, f))
 ) {
-    rewrite s => State::Live by is_live;
-    State::end_frame()
+    let end = State::end_frame();
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 #[attr(Erase)]
