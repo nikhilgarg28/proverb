@@ -98,7 +98,11 @@ impl Abi {
             .collect();
         // Core keeps a borrowed place exclusive for the whole call: nothing
         // else reaches it while `&mut` holds it, and nothing writes to it
-        // while `&` does (`values.exclusive`, `core.check.call`).
+        // while `&` does (`values.exclusive`, `core.check.call`). A value comes
+        // back to a `&mut` place whether or not the body writes one
+        // (`values.modes.meaning`), so LLVM may write there where the body
+        // doesn't. A slice's size isn't known here, and its parameter points
+        // to its address and length, which nobody writes.
         let arg_ext = params
             .iter()
             .map(|&(mode, t)| match mode {
@@ -108,7 +112,13 @@ impl Abi {
                     let size = layouts[t.0].size;
                     format!("noalias readonly dereferenceable({size})")
                 }
-                Mode::Mutable => format!("noalias dereferenceable({})", layouts[t.0].size),
+                Mode::Mutable => {
+                    let writable = match p.types[t.0] {
+                        Type::Slice(_) => "",
+                        _ => "writable ",
+                    };
+                    format!("noalias {writable}dereferenceable({})", layouts[t.0].size)
+                }
             })
             .collect();
         Self {
