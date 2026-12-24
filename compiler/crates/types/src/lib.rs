@@ -410,8 +410,9 @@ pub fn check_beside_prefix(
 
 /// Check only the bodies that `wanted` lists from the signatures, for a
 /// source transformation that reads nothing else. The other bodies are
-/// absent, and their errors are not reported. No body's check depends on
-/// another's, so each listed body is what a full check finds.
+/// absent, and no errors of them or of the declarations are reported. No
+/// body's check depends on another's, so each listed body is what a full
+/// check finds.
 pub fn check_selected(
     prefix: Option<&TypesPrefix>,
     resolved: &Resolved,
@@ -844,7 +845,7 @@ fn run(
         .iter()
         .map(|_| FileTypes::default())
         .collect();
-    if parent.is_none() {
+    if parent.is_none() && !matches!(plan, Bodies::Selected(_)) {
         for (file, d) in &sigs.diags {
             files[file.0 as usize].diags.push(d.clone());
         }

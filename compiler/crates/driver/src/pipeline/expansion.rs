@@ -85,24 +85,12 @@ impl Trace {
         }
     }
 
-    /// Record a file's declarations before its first rewriting.
-    pub(super) fn begin(&mut self, slot: usize, tree: &proverb_syntax::Tree, len: usize) {
-        if self.places.len() <= slot {
-            self.places.resize(slot + 1, None);
+    /// The records of the package's files, in their order.
+    pub(super) fn files(&mut self, files: usize) -> impl Iterator<Item = FileTrace<'_>> {
+        if self.places.len() < files {
+            self.places.resize(files, None);
         }
-        self.places[slot].get_or_insert_with(|| {
-            let items = tree.root().children().flat_map(splice::declarations);
-            let starts = items.map(|n| n.span().start).chain([len as u32]);
-            Arc::new(starts.map(|at| (at, at)).collect())
-        });
-    }
-
-    pub(super) fn moved(&mut self, slot: usize, translate: &dyn Fn(u32) -> u32) {
-        if let Some(places) = &mut self.places[slot] {
-            for (_, at) in Arc::make_mut(places) {
-                *at = translate(*at);
-            }
-        }
+        self.places.iter_mut().map(FileTrace)
     }
 
     /// Whether the function at `at` neither writes a callback nor names
@@ -127,6 +115,26 @@ impl Trace {
             }
             _ => true,
         }))
+    }
+}
+
+/// The record of one file.
+pub(super) struct FileTrace<'a>(&'a mut Option<Places>);
+
+impl FileTrace<'_> {
+    /// Record the file's declarations before its first rewriting.
+    pub(super) fn begin(&mut self, tree: &proverb_syntax::Tree, len: usize) {
+        self.0.get_or_insert_with(|| {
+            let items = tree.root().children().flat_map(splice::declarations);
+            let starts = items.map(|n| n.span().start).chain([len as u32]);
+            Arc::new(starts.map(|at| (at, at)).collect())
+        });
+    }
+
+    pub(super) fn moved(&mut self, translate: &dyn Fn(u32) -> u32) {
+        for (_, at) in self.0.iter_mut().flat_map(Arc::make_mut) {
+            *at = translate(*at);
+        }
     }
 }
 
@@ -556,8 +564,14 @@ pub(super) fn expand_callbacks(
             options.target,
             &|sigs| callbacks::readers(&provisional, sigs, start),
         );
-        let names = callbacks::Names::new(&provisional, &checked.sigs, start);
-        let immediate = callbacks::diagnostics::validate(&mut provisional, &checked, &names, start);
+        let names = callbacks::Names::new(&provisional, &checked.sigs, start, options.threads);
+        let immediate = callbacks::diagnostics::validate(
+            &mut provisional,
+            &checked,
+            &names,
+            start,
+            options.threads,
+        );
         if provisional.errors() != 0 {
             return Ok(Expanded::Rejected(Box::new(provisional)));
         }
@@ -565,6 +579,7 @@ pub(super) fn expand_callbacks(
             resolved: &provisional,
             checked: &checked,
             names: &names,
+            threads: options.threads,
         };
         let files = Arc::make_mut(&mut inputs.files).as_mut_slice();
         if !callbacks::lower(round, &mut files[first..], wrappers, immediate, trace) {

@@ -760,6 +760,11 @@ pub(crate) struct FunctionChanges<'a> {
 }
 
 impl Sigs {
+    /// The implementations of a trait, in order.
+    pub fn implementations(&self, of: ItemId) -> &[ImplId] {
+        self.impls_of_trait.get(&of).map_or(&[], |all| all)
+    }
+
     /// The method `name` of a derived trait, which every type has.
     pub(crate) fn derived_method(&self, name: &str) -> Option<FnId> {
         crate::record::record(crate::record::Dep::Derived(5));

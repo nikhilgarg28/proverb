@@ -20,6 +20,14 @@ struct Table {
 }
 
 impl Uses {
+    /// The names used among these nodes.
+    pub fn within(&self, nodes: std::ops::Range<u32>) -> &[Use] {
+        let rows: &[Use] = self;
+        let from = rows.partition_point(|u| u.at < nodes.start);
+        let rows = &rows[from..];
+        &rows[..rows.partition_point(|u| u.at < nodes.end)]
+    }
+
     pub(crate) fn image_work(&self) -> (usize, usize) {
         match &self.0 {
             Storage::Live(_) => (0, 0),

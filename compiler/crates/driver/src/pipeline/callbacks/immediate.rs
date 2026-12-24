@@ -61,10 +61,8 @@ pub(super) fn paths(
         return Some(names);
     }
     let file = r.world.file(from);
-    for u in &r.files[from.0 as usize].uses {
-        if !(root.index()..root.end_index()).contains(&u.at) {
-            continue;
-        }
+    let uses = &r.files[from.0 as usize].uses;
+    for u in uses.within(root.index()..root.end_index()) {
         let Def::Item(id) = u.def else { continue };
         let name = file.parsed.tree.node(u.at);
         if file.text.as_str()[..name.span().start as usize]
@@ -170,13 +168,8 @@ fn invocations(
     // first use. Only a direct move into a simple binding preserves the
     // interface. Keep the let itself for the ordinary move checker.
     let mut bindings = HashSet::from([decl]);
-    let mut refs = r.files[f.file.0 as usize]
-        .uses
-        .iter()
-        .filter(|u| (block.index()..block.end_index()).contains(&u.at))
-        .collect::<Vec<_>>();
-    refs.sort_by_key(|u| u.at);
-    for u in refs {
+    let refs = &r.files[f.file.0 as usize].uses;
+    for u in refs.within(block.index()..block.end_index()) {
         if !matches!(u.def,Def::Local(l) if bindings.contains(&l.decl)) {
             continue;
         }
@@ -240,12 +233,8 @@ fn overrides(checked: &Checked, id: FnId) -> Vec<FnId> {
     let f = &sigs.fns[id.0 as usize];
     let mut overrides = Vec::new();
     if let Some(id) = f.trait_owner {
-        for imp in sigs
-            .impls
-            .iter()
-            .filter(|imp| matches!(imp.interface,Some((Def::Item(t),_)) if t==id))
-        {
-            for m in &imp.methods {
+        for imp in sigs.implementations(id) {
+            for m in &sigs.impls[imp.0 as usize].methods {
                 let other = &sigs.fns[m.0 as usize];
                 if other.name == f.name && other.restated_by.is_none() {
                     overrides.push(*m);
@@ -702,6 +691,7 @@ pub(super) fn expand(
         resolved: r,
         checked,
         names,
+        ..
     } = round;
     let sigs = &checked.sigs;
     let owner = &sigs.fns[id.0 as usize];

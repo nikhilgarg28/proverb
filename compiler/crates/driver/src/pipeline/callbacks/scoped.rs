@@ -88,6 +88,7 @@ impl Scoped {
             resolved,
             checked,
             names,
+            ..
         } = round;
         let sigs = &checked.sigs;
         let f = &sigs.fns[id.0 as usize];
@@ -114,7 +115,9 @@ impl Scoped {
         };
         let forwarded = (self.calls[&id].iter())
             .any(|&(caller, at)| argument(caller, at).is_some_and(|a| a.kind() == K::PathExpr));
-        let indirect = resolved.files[file.0 as usize].uses.iter().any(|u| {
+        let uses = &resolved.files[file.0 as usize].uses;
+        let mut within = uses.within(item.index()..item.end_index()).iter();
+        let indirect = within.any(|u| {
             matches!(u.def,Def::Local(l) if l.decl==binding.index())
                 && !(item.index()..u.at).rev().map(|i| tree.node(i)).any(|n| {
                     n.kind() == K::CallExpr
@@ -132,10 +135,8 @@ impl Scoped {
                 item,
                 &source.input(file),
                 |path, binding| {
-                    resolved.files[file.0 as usize].uses.iter().any(|u| {
-                        (path.index()..path.end_index()).contains(&u.at)
-                            && matches!(u.def,Def::Local(l) if l.decl==binding.index())
-                    })
+                    (uses.within(path.index()..path.end_index()).iter())
+                        .any(|u| matches!(u.def,Def::Local(l) if l.decl==binding.index()))
                 },
             ) {
                 edits[file.0 as usize - start].push(edit);
@@ -332,7 +333,8 @@ impl Signature<'_> {
         };
         let decl = quote!([marker_decl] [visibility] "trait" [interface] [declarations] "{ fn" [invoke] "(&mut self" [inputs] ") ->" [result] [contract] "; }");
         let mut calls = Vec::new();
-        for u in &self.resolved.files[self.file.0 as usize].uses {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        for u in uses.within(self.item.index()..self.item.end_index()) {
             if !matches!(u.def,Def::Local(l) if l.decl==self.binding.index()) {
                 continue;
             }
@@ -383,8 +385,7 @@ impl Signature<'_> {
         let mut found = HashSet::new();
         let mut open = vec![self.ty];
         while let Some(part) = open.pop() {
-            let first = uses.partition_point(|u| u.at < part.index());
-            for u in uses[first..].iter().take_while(|u| u.at < part.end_index()) {
+            for u in uses.within(part.index()..part.end_index()) {
                 let Def::Local(l) = u.def else { continue };
                 let param = params
                     .children()
@@ -409,12 +410,12 @@ impl Signature<'_> {
         checked: &Checked,
     ) -> Option<(Tokens, Tokens)> {
         let uses = &self.resolved.files[self.site.0 as usize].uses;
-        let Def::Local(local) = uses.iter().find(|u| u.at == name.index())?.def else {
+        let own = uses.within(name.index()..name.end_index()).first()?;
+        let Def::Local(local) = own.def else {
             return None;
         };
-        if uses
-            .iter()
-            .any(|u| u.at < name.index() && matches!(u.def,Def::Local(l) if l.decl==local.decl))
+        if (uses.within(local.decl..name.index()).iter())
+            .any(|u| matches!(u.def,Def::Local(l) if l.decl==local.decl))
         {
             return None;
         }

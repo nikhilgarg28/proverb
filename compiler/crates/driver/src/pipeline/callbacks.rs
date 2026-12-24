@@ -12,7 +12,7 @@ use proverb_types::{
     Body, BodyCall, Checked, FnId, FnSig, Generic, GenericKind, Kind, Mode, Sigs, View,
 };
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub(super) mod diagnostics;
 pub(super) mod immediate;
@@ -230,6 +230,7 @@ fn callback(
         resolved,
         checked,
         names,
+        ..
     } = round;
     let sigs = &checked.sigs;
     let file_id = owner.file;
@@ -256,13 +257,11 @@ fn callback(
         .callback_inputs
         .iter()
         .find(|(pos, i, _)| *pos == position && *i == closure.index())?;
-    let mut methods = sigs
-        .fns
-        .iter()
-        .filter(|f| f.trait_owner == Some(bound.interface) && f.owner.is_none());
-    let method = methods.next()?;
-    if methods.next().is_some()
-        || method.logic
+    let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
+        return None;
+    };
+    let method = &sigs.fns[method.0 as usize];
+    if method.logic
         || method.erase
         || method.written_receiver.is_some()
         || method.ret_mode != Mode::Val
@@ -412,13 +411,10 @@ fn callback(
         return None;
     }
     let uses = &resolved.files[file_id.0 as usize].uses;
-    let outer = uses
-        .iter()
+    let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
             Def::Local(l)
-                if l.kind != proverb_resolve::LocalKind::Generic
-                    && inside.contains(&u.at)
-                    && !inside.contains(&l.decl) =>
+                if l.kind != proverb_resolve::LocalKind::Generic && !inside.contains(&l.decl) =>
             {
                 Some((u.at, l.decl))
             }
@@ -505,7 +501,7 @@ fn callback(
             if let Some(path) = imports.get(&at) {
                 return Some(quote!([path]));
             }
-            let Def::Local(l) = refs.iter().find(|r| r.at == at)?.def else {
+            let Def::Local(l) = refs.within(at..at + 1).first()?.def else {
                 return None;
             };
             if let Some((_, arg)) = params_by_decl.iter().find(|(d, _)| *d == l.decl) {
@@ -669,6 +665,7 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
         resolved: r,
         checked,
         names,
+        ..
     } = round;
     let view = View {
         global: &checked.sigs.interner,
@@ -726,6 +723,7 @@ pub(super) struct Round<'a> {
     pub(super) resolved: &'a Resolved,
     pub(super) checked: &'a Checked,
     pub(super) names: &'a Names,
+    pub(super) threads: usize,
 }
 
 /// What every generated name begins with. The parameters and bindings of
@@ -767,7 +765,7 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub(super) fn new(resolved: &Resolved, sigs: &Sigs, first: usize) -> Self {
+    pub(super) fn new(resolved: &Resolved, sigs: &Sigs, first: usize, threads: usize) -> Self {
         let file = |id: FileId| resolved.world.file(id);
         let mut functions = (sigs.fns.beside_image())
             .filter(|(_, f)| f.file.0 as usize >= first && file(f.file).parsed.tree.has_callbacks())
@@ -804,9 +802,12 @@ impl Names {
                 ((f.file, node), format!("{head}_{}", *next - 1))
             })
             .collect();
-        let files = resolved.world.files[first..].iter();
-        let words: HashSet<_> = files.flat_map(|f| Invented::words(&f.text)).collect();
-        let mut taken: Vec<_> = words.into_iter().map(str::to_owned).collect();
+        let files = &resolved.world.files[first..];
+        let words = proverb_resolve::in_parallel(files.len(), threads, |i| {
+            let words: HashSet<_> = Invented::words(&files[i].text).collect();
+            words.into_iter().map(str::to_owned).collect::<Vec<_>>()
+        });
+        let mut taken = words.concat();
         taken.sort_unstable();
         Self { owners, taken }
     }
@@ -918,31 +919,44 @@ pub(super) fn lower(
     trace: &mut super::expansion::Trace,
 ) -> bool {
     let Round {
-        resolved, checked, ..
+        resolved,
+        checked,
+        threads,
+        ..
     } = round;
-    let mut changed = false;
     let start = resolved.world.files.len() - files.len();
     let slot = |file: FileId| file.0 as usize - start;
-    let readers =
-        || bodies(checked).filter(|(_, f, _)| f.file.0 as usize >= start && !f.logic && !f.erase);
+    let readers = bodies(checked)
+        .filter(|(_, f, _)| f.file.0 as usize >= start && !f.logic && !f.erase)
+        .collect::<Vec<_>>();
+    // Each function finds its own edits, whatever the others do.
+    let each = |step: &(dyn Fn(FnId, &FnSig, &Body) -> Vec<Edit> + Sync)| {
+        let found = proverb_resolve::in_parallel(readers.len(), threads, |i| {
+            let (id, f, body) = readers[i];
+            step(id, f, body)
+        });
+        let files = readers.iter().map(|&(id, f, _)| (id, slot(f.file)));
+        files.zip(found).filter(|(_, edits)| !edits.is_empty())
+    };
     let mut edits: Vec<Vec<Edit>> = (0..files.len()).map(|_| Vec::new()).collect();
     let mut busy = HashSet::new();
-    for (id, f, body) in readers() {
+    let first = each(&|_, f, body| {
         let tree = &resolved.world.file(f.file).parsed.tree;
-        let edits = &mut edits[slot(f.file)];
-        let before = edits.len();
-        edits.extend(body.exprs.keys().filter_map(|&i| {
+        let pointers = body.exprs.keys().filter_map(|&i| {
             let c = tree.node(i);
             (c.kind() == K::ClosureExpr).then(|| pointer(round, f, body, c))?
-        }));
+        });
+        let mut edits: Vec<Edit> = pointers.collect();
         // A binding can be passed to several immediate callbacks. Lower it
         // before erasing their closure types, so each use can reborrow it.
-        if edits.len() == before {
+        if edits.is_empty() {
             edits.extend(local::lower(round, f, body));
         }
-        if edits.len() != before {
-            busy.insert(id);
-        }
+        edits
+    });
+    for ((id, slot), found) in first {
+        busy.insert(id);
+        edits[slot].extend(found);
     }
     // A closure-typed parameter changes together with the calls of its
     // function, so these wait until none of them has an earlier step left.
@@ -985,12 +999,12 @@ pub(super) fn lower(
     }
     busy.extend(extended);
     busy.extend(borrowed);
-    for (id, f, body) in readers() {
+    let last = each(&|id, f, body| {
+        let mut edits: Vec<Edit> = Vec::new();
         if busy.contains(&id) {
-            continue;
+            return edits;
         }
         let file = resolved.world.file(f.file);
-        let edits = &mut edits[slot(f.file)];
         let mut calls = body.calls.iter().collect::<Vec<_>>();
         calls.sort_by_key(|(at, _)| **at);
         for (_, call) in calls {
@@ -1003,10 +1017,53 @@ pub(super) fn lower(
                 }
             }
         }
+        edits
+    });
+    for ((_, slot), found) in last {
+        edits[slot].extend(found);
     }
-    for (slot, (file, changes)) in files.iter_mut().zip(edits).enumerate() {
+    let mut wrappers = wrappers.iter_mut();
+    let traces = trace.files(files.len());
+    let rows = files.iter_mut().zip(edits).zip(traces);
+    // Files without callbacks keep their source revision.
+    let rows = (rows.enumerate())
+        .map(|(slot, ((file, edits), trace))| Rewriting {
+            slot: (start + slot) as u32,
+            file,
+            edits,
+            trace,
+            wrappers: wrappers.next(),
+        })
+        .filter(|row| !row.edits.is_empty())
+        .map(|row| Mutex::new(Some(row)))
+        .collect::<Vec<_>>();
+    let changed = proverb_resolve::in_parallel(rows.len(), threads, |i| {
+        let row = rows[i].lock().unwrap().take();
+        row.is_some_and(Rewriting::finish)
+    });
+    changed.contains(&true)
+}
+
+/// A file and what one round changes in it.
+struct Rewriting<'a> {
+    slot: u32,
+    file: &'a mut Arc<FileInput>,
+    edits: Vec<Edit>,
+    trace: super::expansion::FileTrace<'a>,
+    wrappers: Option<&'a mut crate::testing::FileWrappers>,
+}
+
+impl Rewriting<'_> {
+    /// Rewrite the file, and report whether that was possible.
+    fn finish(self) -> bool {
+        let Self {
+            slot,
+            file,
+            edits: mut changes,
+            mut trace,
+            wrappers,
+        } = self;
         // Expand inner callbacks before wrapping a call that contains them.
-        let mut changes = changes;
         changes.sort_by_key(|e| e.0);
         let mut next = u32::MAX;
         changes.reverse();
@@ -1017,23 +1074,15 @@ pub(super) fn lower(
             next = e.0;
             true
         });
-        // Files without callbacks keep their source revision.
-        if changes.is_empty() {
-            continue;
-        }
-        trace.begin(slot, &file.parsed.tree, file.text.len());
+        trace.begin(&file.parsed.tree, file.text.len());
         let FileInput { parsed, text, .. } = Arc::make_mut(file);
-        let file = (start + slot) as u32;
-        changed |= expand_expressions(parsed, text, file, changes, |indices, translate| {
-            trace.moved(slot, translate);
-            if let Some(tests) = wrappers.get_mut(slot) {
-                for test in Arc::make_mut(tests) {
-                    test.remap(indices, translate);
-                }
+        expand_expressions(parsed, text, slot, changes, |indices, translate| {
+            trace.moved(translate);
+            for test in wrappers.into_iter().flat_map(Arc::make_mut) {
+                test.remap(indices, translate);
             }
-        });
+        })
     }
-    changed
 }
 
 #[cfg(test)]

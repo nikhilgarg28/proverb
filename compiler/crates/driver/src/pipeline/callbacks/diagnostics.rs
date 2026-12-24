@@ -6,42 +6,72 @@ use proverb_resolve::{
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, Checked, codes};
+use proverb_types::{Body, Checked, FnId, FnSig, codes};
 
 pub(crate) fn validate(
     resolved: &mut Resolved,
     checked: &Checked,
     names: &super::Names,
     first: usize,
+    threads: usize,
 ) -> Vec<super::immediate::Expansion> {
+    let functions = (checked.sigs.fns.beside_image())
+        .filter(|(id, f)| {
+            f.file.0 as usize >= first
+                && (f.restates.is_some() || checked.bodies[id.0 as usize].is_some())
+        })
+        .collect::<Vec<_>>();
+    let round = super::Round {
+        resolved,
+        checked,
+        names,
+        threads,
+    };
+    let found = proverb_resolve::in_parallel(functions.len(), threads, |i| {
+        let (id, f) = functions[i];
+        validate_function(round, id, f, first)
+    });
     let mut expansions = Vec::new();
-    for (id, f) in checked.sigs.fns.beside_image() {
-        if f.file.0 as usize >= first
-            && f.restates.is_some()
-            && let Some(error) = proverb_types::closure_restatement(resolved, &checked.sigs, id)
-        {
-            resolved.files[f.file.0 as usize].diags.push(error);
-        }
-        let Some(body) = &checked.bodies[id.0 as usize] else {
-            continue;
-        };
-        if (f.file.0 as usize) < first || f.logic || f.erase {
-            continue;
-        }
+    for ((_, f), (diags, found)) in functions.iter().zip(found) {
+        resolved.files[f.file.0 as usize].diags.extend(diags);
+        expansions.extend(found);
+    }
+    expansions
+}
+
+fn validate_function(
+    round: super::Round<'_>,
+    id: FnId,
+    f: &FnSig,
+    first: usize,
+) -> (Vec<Diagnostic>, Vec<super::immediate::Expansion>) {
+    let super::Round {
+        resolved, checked, ..
+    } = round;
+    let (mut diags, mut expansions) = (Vec::new(), Vec::new());
+    if f.restates.is_some() {
+        diags.extend(proverb_types::closure_restatement(
+            resolved,
+            &checked.sigs,
+            id,
+        ));
+    }
+    if let Some(body) = &checked.bodies[id.0 as usize]
+        && !f.logic
+        && !f.erase
+    {
         let tree = &resolved.world.file(f.file).parsed.tree;
         for (pos, p) in f.params.iter().enumerate() {
             if (super::immediate::declared(resolved, f, pos)
                 || super::immediate::immediate(checked, f, pos))
                 && !super::immediate::valid_body(resolved, checked, f, body, pos)
             {
-                resolved.files[f.file.0 as usize]
-                    .diags
-                    .push(Diagnostic::new(
-                        codes::BORROW_AS_VALUE,
-                        "a closure parameter cannot escape",
-                        tree.node(p.decl).span(),
-                        "invoke it or forward it to a closure-typed parameter",
-                    ));
+                diags.push(Diagnostic::new(
+                    codes::BORROW_AS_VALUE,
+                    "a closure parameter cannot escape",
+                    tree.node(p.decl).span(),
+                    "invoke it or forward it to a closure-typed parameter",
+                ));
             }
         }
         let mut literals = Vec::new();
@@ -53,11 +83,6 @@ pub(crate) fn validate(
             if target.logic || target.erase {
                 continue;
             }
-            let round = super::Round {
-                resolved,
-                checked,
-                names,
-            };
             for c in args.children().filter(|n| n.kind() == K::ClosureExpr) {
                 let stored = super::immediate::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
@@ -94,7 +119,7 @@ pub(crate) fn validate(
                 )
             {
                 if let Some(entry) = n.child(K::CaptureList).and_then(|l| l.child(K::Capture)) {
-                    resolved.files[f.file.0 as usize].diags.push(
+                    diags.push(
                         Diagnostic::new(
                             codes::FN_POINTER,
                             "a function pointer cannot carry a closure environment",
@@ -122,12 +147,10 @@ pub(crate) fn validate(
         }
         literals.sort_by_key(|(n, _)| n.index());
         for (literal, stored) in literals {
-            if let Some(d) = diagnose(resolved, f.file, body, literal, stored) {
-                resolved.files[f.file.0 as usize].diags.push(d);
-            }
+            diags.extend(diagnose(resolved, f.file, body, literal, stored));
         }
     }
-    expansions
+    (diags, expansions)
 }
 
 fn diagnose(
@@ -147,15 +170,10 @@ fn diagnose(
         .filter_map(|p| p.child(K::IdentPat)?.child(K::Ident))
         .map(|n| n.text(src))
         .collect::<Vec<_>>();
-    let reads = r.files[file.0 as usize]
-        .uses
-        .iter()
+    let uses = &r.files[file.0 as usize].uses;
+    let reads = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
-            Def::Local(l)
-                if inside.contains(&u.at)
-                    && !inside.contains(&l.decl)
-                    && body.locals.contains_key(&l.decl) =>
-            {
+            Def::Local(l) if !inside.contains(&l.decl) && body.locals.contains_key(&l.decl) => {
                 Some((u.at, l.decl))
             }
             _ => None,

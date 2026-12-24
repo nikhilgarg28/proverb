@@ -30,6 +30,7 @@ pub(super) fn sites<'a>(
         .rev()
         .map(|j| tree.node(j))
         .find(|b| b.kind() == K::Block && b.end_index() > stmt.index())?;
+    // A local name is used only in the block that binds it.
     let refs = &resolved.files[file.0 as usize].uses;
     let mut bindings = HashSet::from([name.index()]);
     let mut moves = HashSet::new();
@@ -39,17 +40,14 @@ pub(super) fn sites<'a>(
             && n.child(K::Colon).is_none()
             && let Some(path) = n.child(K::PathExpr)
             && let Some(alias) = n.child(K::IdentPat).and_then(|p| p.child(K::Ident))
-            && let Some(u) = refs.iter().find(|u| {
-                (path.index()..path.end_index()).contains(&u.at)
-                    && matches!(u.def,Def::Local(l) if bindings.contains(&l.decl))
-            })
+            && let Some(u) = (refs.within(path.index()..path.end_index()).iter())
+                .find(|u| matches!(u.def,Def::Local(l) if bindings.contains(&l.decl)))
         {
             bindings.insert(alias.index());
             moves.insert(u.at);
         }
     }
-    let uses = refs
-        .iter()
+    let uses = (refs.within(block.index()..block.end_index()).iter())
         .filter(|u| {
             matches!(u.def,Def::Local(l) if bindings.contains(&l.decl)) && !moves.contains(&u.at)
         })
@@ -117,6 +115,7 @@ pub(super) fn lower(
         resolved,
         checked,
         names,
+        ..
     } = round;
     let owner = f.node;
     let file = f.file;
@@ -242,10 +241,8 @@ pub(super) fn lower(
                 if escapes {
                     return None;
                 }
-                let local = resolved.files[file.0 as usize]
-                    .uses
-                    .iter()
-                    .find(|u| u.at == ident.index())?;
+                let uses = &resolved.files[file.0 as usize].uses;
+                let local = uses.within(ident.index()..ident.end_index()).first()?;
                 let Def::Local(l) = local.def else {
                     return None;
                 };
