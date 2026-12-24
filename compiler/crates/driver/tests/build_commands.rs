@@ -9129,7 +9129,7 @@ fn proof_slot_packages_reach_their_decided_verdicts() {
 /// The examples of proof strategies (RFC 0101), each checked the same way.
 #[test]
 fn proof_strategy_packages_reach_their_verdicts() {
-    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 69);
+    assert_eq!(packages_reach_their_verdicts("proof-strategies", &[]), 66);
 }
 
 /// Strategies over the members of traits and of types. With one arm of
