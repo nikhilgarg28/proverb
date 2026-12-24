@@ -1,4 +1,6 @@
 //~ question: Do quantified signatures keep exact bodies and lexical facts (a program with `bad`) (variant 3)?
 //~ spec: logic.prop.forall, logic.facts.flow
 
-logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat)->@(p(n)) { let q=forall |x:Nat| { rewrite p(n) => (n === n) by prove!(p(n) === unfold!(p(n))); prove(p(n)); x === x }; _ } //~ error[P0312]: cannot prove `@(p(n))`
+use std::proof::Goal;
+
+logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat)->@(p(n)) { let q=forall |x:Nat| { let known: @(p(n)) = prove!(_) by |g: Goal| g.open(names!(p)).check(); prove(p(n)); x === x }; _ } //~ error[P0312]: no fact in scope proves what this needs
