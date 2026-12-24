@@ -357,8 +357,8 @@ fn checks(decls: &[t::TypedDecl]) -> c::Program {
     p
 }
 
-fn body_of<'p>(p: &'p c::Program, name: &str) -> &'p c::Stmt {
-    &p.bodies.iter().find(|b| b.0 == name).expect("a body").1
+fn body_of<'p>(p: &'p c::Program, name: &str) -> c::Reading<'p> {
+    p.bodies.find(name).expect("a body").read()
 }
 
 /// `fn id(x: i32) -> i32 { x }`
@@ -375,8 +375,8 @@ fn id_fn() -> t::TypedDecl {
 fn a_parameter_is_returned() {
     let p = checks(&[id_fn()]);
     assert_eq!(
-        body_of(&p, "app::id"),
-        &c::Stmt::Ret {
+        *body_of(&p, "app::id"),
+        c::Stmt::Ret {
             o: c::Operand::Copy {
                 p: c::Place::Loc { x: "x".into() }
             },
@@ -409,7 +409,7 @@ fn a_call_takes_a_temporary() {
     let body = b.block(i32, vec![], Some(call));
     let two = b.func("app::two", vec![], i32, body);
     let p = checks(&[id_fn(), two]);
-    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::two") else {
+    let c::Stmt::Var { x, rest, .. } = &*body_of(&p, "app::two") else {
         panic!("a temporary for the call")
     };
     assert!(x.starts_with('$'));
@@ -447,7 +447,7 @@ fn an_if_value_is_listed_at_its_join_point() {
         body,
     );
     let p = checks(&[f]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::pick") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::pick") else {
         panic!("m is declared")
     };
     let c::Stmt::Join { listed, .. } = &**rest else {
@@ -494,7 +494,7 @@ fn arms_that_all_return_need_no_join_point() {
     let body = b.block(i32, vec![], Some(iff));
     let f = b.func("app::both", vec![(cond, t::Mode::Val)], i32, body);
     let p = checks(&[f]);
-    let mut s = body_of(&p, "app::both");
+    let mut s = &*body_of(&p, "app::both");
     while let c::Stmt::Var { rest, .. } = s {
         s = rest;
     }
@@ -540,7 +540,7 @@ fn a_local_written_in_a_loop_is_listed_at_its_exit() {
     let body = b.block(i32, vec![let_x, t::Stmt::Expr(lp)], Some(tail));
     let f = b.func("app::first", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::first") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::first") else {
         panic!("x is declared")
     };
     let c::Stmt::Loop {
@@ -599,7 +599,7 @@ fn a_loop_without_break_does_not_exit() {
     let body = b.block(i32, vec![], Some(lp));
     let f = b.func("app::ever", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Loop { rest, .. } = body_of(&p, "app::ever") else {
+    let c::Stmt::Loop { rest, .. } = &*body_of(&p, "app::ever") else {
         panic!("a loop")
     };
     assert!(matches!(**rest, c::Stmt::Absurd { .. }), "{rest:?}");
@@ -638,7 +638,7 @@ fn a_shadowing_local_is_named_apart() {
     let body = b.block(i32, vec![l0, l1], Some(tail));
     let f = b.func("app::shadow", vec![], i32, body);
     let p = checks(&[f]);
-    let c::Stmt::Var { x, rest, .. } = body_of(&p, "app::shadow") else {
+    let c::Stmt::Var { x, rest, .. } = &*body_of(&p, "app::shadow") else {
         panic!()
     };
     assert_eq!(x, "x");
@@ -843,7 +843,7 @@ fn overwrite_fn(value: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDecl {
 #[test]
 fn overwriting_a_plain_local_clears_it_first() {
     let p = checks(&[overwrite_fn(|b, _| b.int(2))]);
-    let text = serde_json::to_string(body_of(&p, "app::again")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::again")).unwrap();
     assert!(text.contains("\"clear\""), "{text}");
 }
 
@@ -979,7 +979,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::get", vec![(s, t::Mode::Val)], i32, body));
     let p = elaborated(&decls);
-    let mut st = body_of(&p, "app::get");
+    let mut st = &*body_of(&p, "app::get");
     while let c::Stmt::Var { rest, .. } = st {
         st = rest;
     }
@@ -1026,7 +1026,7 @@ fn a_match_in_place_copies_from_the_payload() {
     let body = b.block(i32, vec![], Some(m));
     decls.push(b.func("app::peek", vec![(s, t::Mode::Shr)], i32, body));
     let p = checks(&decls);
-    let text = serde_json::to_string(body_of(&p, "app::peek")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::peek")).unwrap();
     assert!(text.contains("casePlace"), "{text}");
 }
 
@@ -1079,7 +1079,7 @@ fn arm_reached_twice(plain: bool) -> String {
         body,
     );
     let p = checks(&[f]);
-    serde_json::to_string(body_of(&p, "app::pick")).unwrap()
+    serde_json::to_string(&*body_of(&p, "app::pick")).unwrap()
 }
 
 /// `match s { Shape::Dot(_) | Shape::Empty => 1 }`
@@ -1171,7 +1171,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         logical: false,
     }];
     let p = checks(&[d]);
-    let text = serde_json::to_string(body_of(&p, "app::ignore")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::ignore")).unwrap();
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
     assert!(text.contains("unpack"), "{text}");
 }
@@ -1255,7 +1255,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         logical: false,
     }];
     let p = checks(&[e, d]);
-    let text = show(body_of(&p, "app::ignore"));
+    let text = show(&body_of(&p, "app::ignore"));
     assert!(text.contains("case move o as"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1343,7 +1343,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     };
     f.type_params = vec![param];
     let p = checks(&[e, st, d]);
-    let text = show(body_of(&p, "app::id"));
+    let text = show(&body_of(&p, "app::id"));
     assert!(text.contains(":= move s.item;"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1370,7 +1370,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         logical: false,
     }];
     let p = checks(&[d]);
-    let text = serde_json::to_string(body_of(&p, "app::id")).unwrap();
+    let text = serde_json::to_string(&*body_of(&p, "app::id")).unwrap();
     assert!(!text.contains(DROP), "{text}");
 }
 
@@ -1402,7 +1402,7 @@ fn moving_a_field_out_drops_the_others_at_the_return() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::second"));
+    let text = show(&body_of(&p, "app::second"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(text.contains("move t.0"), "{text}");
     assert!(text.contains("move t.1"), "{text}");
@@ -1422,7 +1422,7 @@ fn moving_a_nested_field_out_opens_each_level() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::inner"));
+    let text = show(&body_of(&p, "app::inner"));
     assert!(text.contains("unpack t;"), "{text}");
     assert!(text.contains("unpack t.0;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1448,7 +1448,7 @@ fn a_place_with_every_field_moved_out_drops_nothing() {
     let body = b.block(pair, vec![let_a, let_b], Some(tail));
     let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
     let p = checks(&[d]);
-    let text = show(body_of(&p, "app::both"));
+    let text = show(&body_of(&p, "app::both"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(!text.contains(DROP), "{text}");
 }
@@ -1545,7 +1545,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[st, d]);
-    let text = show(body_of(&p, "app::second"));
+    let text = show(&body_of(&p, "app::second"));
     assert!(text.contains("move t.first"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }
@@ -1654,7 +1654,7 @@ fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
     let body = b.block(u32_, vec![], Some(mt));
     let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
     let p = checks(&[e, f]);
-    let text = show(body_of(&p, "app::tag"));
+    let text = show(&body_of(&p, "app::tag"));
     assert!(text.contains("Neither() =>"), "{text}");
     assert!(!text.contains("Skip =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1706,7 +1706,7 @@ fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
         body,
     ));
     let p = checks(&[e, f]);
-    let text = show(body_of(&p, "app::or_else"));
+    let text = show(&body_of(&p, "app::or_else"));
     assert!(text.contains("None() =>"), "{text}");
     assert!(text.contains(":= move d;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1736,7 +1736,7 @@ fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
         body,
     ));
     let p = checks(&[f]);
-    let text = show(body_of(&p, "app::keep"));
+    let text = show(&body_of(&p, "app::keep"));
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
 }
 
@@ -1783,7 +1783,7 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
             "app::area"
         ]
     );
-    let text = show(body_of(&p, "app::area"));
+    let text = show(&body_of(&p, "app::area"));
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
@@ -1826,7 +1826,7 @@ fn a_proved_operator_takes_its_proof_from_scope() {
         after: None,
     }];
     let p = checks(&[f]);
-    let text = show(body_of(&p, "app::half"));
+    let text = show(&body_of(&p, "app::half"));
     assert!(
         text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
         "{text}"
@@ -2328,7 +2328,7 @@ fn a_generic_logical_argument_is_the_calls_index() {
     let body = b.block(u32, vec![], Some(call));
     let use_it = b.func("app::use_it", vec![(y, t::Mode::Val)], u32, body);
     let p = checks(&[pass, use_it]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::use_it") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::use_it") else {
         panic!("a temporary for the call")
     };
     let c::Stmt::Assign {
@@ -2405,7 +2405,7 @@ fn a_written_proof_passes_to_the_callee() {
         }
     };
     assert_eq!(
-        largs(body_of(&p, "app::outer")),
+        largs(&body_of(&p, "app::outer")),
         vec![
             vec![c::LArg::Term {
                 t: id(&c::TmTree::Var { x: "h".into() }),
@@ -2530,7 +2530,7 @@ fn proving(b: &mut B, tail: impl FnOnce(&mut B, LocalId) -> Expr) -> t::TypedDec
 fn a_prove_in_a_body_is_a_fact_found_in_scope() {
     let d = proving(&mut B::default(), |b, x| b.copy(x));
     let p = checks(&[d]);
-    let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
+    let c::Stmt::LetE { ty, value, .. } = &*body_of(&p, "app::g") else {
         panic!("a fact")
     };
     assert_eq!(value, &id(&c::TmTree::Var { x: "h".into() }));
@@ -2577,7 +2577,7 @@ fn a_hole_at_a_call_is_the_callers_fact() {
         after: None,
     }];
     let p = checks(&[below(), d]);
-    let c::Stmt::Var { rest, .. } = body_of(&p, "app::outer") else {
+    let c::Stmt::Var { rest, .. } = &*body_of(&p, "app::outer") else {
         panic!("a temporary for the call")
     };
     let c::Stmt::Assign {
@@ -2644,7 +2644,7 @@ fn a_gives_proof_at_return_is_found_in_scope() {
         at_release: false,
     }];
     let p = checks(&[d]);
-    let c::Stmt::Ret { gives, .. } = body_of(&p, "app::keep") else {
+    let c::Stmt::Ret { gives, .. } = &*body_of(&p, "app::keep") else {
         panic!("a return")
     };
     assert_eq!(
@@ -3568,7 +3568,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             ty: lt(k::c("app::Credits", &[]))
         }
     );
-    let text = show(body_of(&p, "app::open"));
+    let text = show(&body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
 
@@ -3727,7 +3727,7 @@ fn a_closed_condition_is_proved_by_computation() {
         b.op(prop, t::LogicOp::And, vec![lt, eq])
     });
     let p = checks(&[d]);
-    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+    let c::Stmt::LetE { value, .. } = &*body_of(&p, "app::k") else {
         panic!("a fact")
     };
     let value = tree(*value);
@@ -3764,7 +3764,7 @@ fn a_closed_inequality_is_proved_by_computation() {
         b.op(prop, t::LogicOp::Ne, vec![three, four])
     });
     let p = checks(&[d]);
-    let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
+    let c::Stmt::LetE { value, .. } = &*body_of(&p, "app::k") else {
         panic!("a fact")
     };
     let value = tree(*value);

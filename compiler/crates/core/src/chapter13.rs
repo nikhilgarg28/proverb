@@ -23,7 +23,7 @@
 pub(crate) mod bodies;
 use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
-pub use bodies::{Bodies, SharedBody};
+pub use bodies::{Bodies, BodyRow, Reading, SharedBody, Uses};
 mod signatures;
 use serde::{Deserialize, Serialize};
 pub use signatures::Signatures;
@@ -349,6 +349,11 @@ pub fn exactly<R>(compare: impl FnOnce() -> R) -> R {
     }
     let _before = Before(EXACT.replace(true));
     compare()
+}
+
+/// Whether this runs inside [`exactly`].
+fn exact() -> bool {
+    EXACT.get()
 }
 
 /// The name by which a trait value type's body writes its type binder `i`,
@@ -1694,7 +1699,7 @@ impl Program {
             .collect();
         drop(functions);
         for (slot, fs) in writes {
-            slot.body_mut(&mut self).fill(st, fs);
+            slot.edit(&mut self, |body| body.fill(st, fs));
         }
         self
     }
@@ -1715,9 +1720,7 @@ impl Program {
             }
         }
         let mut m = Erased(terms::mk::c(st, "$erased", &[]));
-        for (_, b) in self.function_bodies_mut() {
-            b.map(&mut m);
-        }
+        self.edit_bodies(|_, body| body.map(&mut m));
         self
     }
 

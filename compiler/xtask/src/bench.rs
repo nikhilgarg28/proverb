@@ -125,7 +125,8 @@ fn generate(spec: &Spec) -> PreludeProgram {
         .map(|i| {
             let n = name(i);
             let sig = p.fns.iter().find(|(x, _)| x == &n).unwrap().1.clone();
-            let body = p.bodies.iter().find(|(x, _)| x == &n).unwrap().1.clone();
+            let body = p.bodies.names().position(|x| x == n).unwrap();
+            let body = p.bodies.read(body).clone();
             (sig, body)
         })
         .collect();
@@ -151,7 +152,7 @@ fn statements(p: &PreludeProgram) -> usize {
         .bodies
         .iter()
         .skip(c::prelude().bodies.len())
-        .map(|(_, body)| proverb_erase::chapter13::statement_count(body))
+        .map(|row| proverb_erase::chapter13::statement_count(&row.read()))
         .sum()
 }
 

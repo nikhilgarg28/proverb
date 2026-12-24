@@ -79,11 +79,8 @@ pub fn read(text: &str) -> Result<Chapter13> {
     }
     let program = suffix.after(prefix);
     let main = input.main.or_else(|| {
-        program
-            .bodies
-            .iter()
-            .any(|(n, _)| n == "main")
-            .then(|| "main".into())
+        let mut names = program.bodies.names();
+        names.any(|n| n == "main").then(|| "main".into())
     });
     Ok(Chapter13 {
         store,

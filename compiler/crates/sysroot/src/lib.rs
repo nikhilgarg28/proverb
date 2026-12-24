@@ -810,7 +810,7 @@ mod tests {
         let calls = |bodies: &c::Bodies, i| {
             use proverb_core::generics::chapter13::InstanceUse;
             let mut result = Vec::new();
-            bodies.imports(i, |u| {
+            bodies.uses(i).visit(|u| {
                 result.push(match u {
                     InstanceUse::Call(t) => Ok(t.clone()),
                     InstanceUse::Address(n, ts) => Err((n.to_owned(), ts.to_vec())),
@@ -823,8 +823,14 @@ mod tests {
         }
         assert_eq!(clone.bodies.image_work(), (rows, 0));
         let mut fork = clone.clone();
-        fork.bodies[0].0.push_str("_edited");
-        assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
+        fork.bodies.replace(
+            0,
+            &c::Stmt::RetPlaces {
+                ps: vec![],
+                gives: vec![],
+            },
+        );
+        assert_ne!(fork.bodies.row(0), clone.bodies.row(0));
         assert_eq!(clone.definitions[0], library.program.definitions[0]);
         assert_eq!(back.program.definitions.image_work(), (defs, 1));
         assert_eq!(back.program, library.program);

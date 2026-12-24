@@ -1146,7 +1146,7 @@ fn an_erased_function_takes_only_phantom_values() {
         if decl == runtime {
             // `make` builds `S` from a unit, which no longer fits
             p.fns.retain(|f| f.0 != "make");
-            p.bodies.retain(|b| b.0 != "make");
+            p.bodies.retain(|row| row.name() != "make");
         }
         let r = super::check::check_program(&mut st, &p);
         match want {
@@ -1645,15 +1645,14 @@ fn an_unused_tuple_parameter_checks_its_proof_positions() {
         tup["tuple"]["proofs"] = serde_json::json!(positions);
         let mut p = tuple_program_at(&mut st, false, "a", true, "Tag", tup);
         p.fns.retain(|(name, _)| name != "make");
-        p.bodies.retain(|(name, _)| name != "make");
-        let (_, body) = p
-            .bodies
-            .iter_mut()
-            .find(|(name, _)| name == "take")
-            .unwrap();
-        *body = from_json(
-            &mut st,
-            serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+        p.bodies.retain(|row| row.name() != "make");
+        let at = p.bodies.position("take").unwrap();
+        p.bodies.replace(
+            at,
+            &from_json(
+                &mut st,
+                serde_json::json!({"ret": {"o": {"const": {"c": "unit"}}, "gives": []}}),
+            ),
         );
         let result = super::check::check_program(&mut st, &p);
         assert_eq!(
@@ -1673,7 +1672,7 @@ fn a_dependent_tuple_result_is_checked_without_a_constructor() {
         let mut p = tuple_program_at(&mut st, true, "a", true, "Tag", tup);
         p.fns.retain(|(name, _)| name != "take");
         p.bodies
-            .retain(|(name, _)| name != "take" && name != "make");
+            .retain(|row| row.name() != "take" && row.name() != "make");
         let result = super::check::check_program(&mut st, &p);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
@@ -1696,8 +1695,8 @@ fn a_dependent_tuple_literal_checks_its_proof_positions() {
         // Exercise the constructor even when admission would reject the signature.
         let k = super::kernel::Kernel::new(&mut st, &p);
         let (_, sig) = p.fns.iter().find(|(n, _)| n == "make").unwrap();
-        let (_, body) = p.bodies.iter().find(|(n, _)| n == "make").unwrap();
-        let result = super::check::check_fn(&k, &mut st, sig, body);
+        let body = p.bodies.find("make").unwrap().read();
+        let result = super::check::check_fn(&k, &mut st, sig, &body);
         assert_eq!(
             result.as_ref().err().map(|e| &e.rule),
             Some(&super::error::Rule::TypesTupleDependent),

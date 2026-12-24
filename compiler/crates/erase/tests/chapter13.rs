@@ -274,27 +274,26 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     let p = &mut fixture.program;
     p.pointer_width = Some(64);
     let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
-    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let main = p.bodies.names().position(|n| n == "main").unwrap();
     p.fns.push(("alternate".into(), sig.clone()));
     p.bodies
-        .push(("alternate".into(), p.bodies[main].1.clone()));
+        .push(("alternate".into(), p.bodies.read(main).clone()));
     p.fns.push(("leaf".into(), sig));
-    p.bodies.push(("leaf".into(), p.bodies[main].1.clone()));
-    p.bodies[main].1 = serde_json::from_value(serde_json::json!({
-        "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
-            "assign":{"p":{"loc":{"x":"r"}},"r":{"call":{
-                "f":{"callee":{"fn":{"g":"leaf"}},"types":[],"indices":[]},
-                "args":[],"binds":[],"apart":[],"largs":[]
-            }},"rest":{"ret":{"o":{"copy":{"p":{"loc":{"x":"r"}}}},"gives":[]}}}
-        }}
-    }))
-    .unwrap();
+    p.bodies.push(("leaf".into(), p.bodies.read(main).clone()));
+    p.bodies.replace(
+        main,
+        &serde_json::from_value(serde_json::json!({
+            "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
+                "assign":{"p":{"loc":{"x":"r"}},"r":{"call":{
+                    "f":{"callee":{"fn":{"g":"leaf"}},"types":[],"indices":[]},
+                    "args":[],"binds":[],"apart":[],"largs":[]
+                }},"rest":{"ret":{"o":{"copy":{"p":{"loc":{"x":"r"}}}},"gives":[]}}}
+            }}
+        }))
+        .unwrap(),
+    );
     let mut p = fixture.program.after(c::prelude());
-    let leaf = p
-        .bodies
-        .iter()
-        .position(|(name, _)| name == "leaf")
-        .unwrap();
+    let leaf = p.bodies.names().position(|name| name == "leaf").unwrap();
     let mut session = LiveSession::default();
     let target = Target::LITTLE_64;
     let cold = session
@@ -349,10 +348,8 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     // Core keys bodies by name. Moving them without changing their
     // contents skips erasure altogether, so the retained directory still
     // points to the old slots when the next edit arrives.
-    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
-    let old_main = p.bodies[main].clone();
-    p.bodies[main] = p.bodies[leaf].clone();
-    p.bodies[leaf] = old_main;
+    let main = p.bodies.names().position(|n| n == "main").unwrap();
+    p.bodies.swap(main, leaf);
     let leaf = main;
     let moved = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
@@ -361,13 +358,15 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert!(Arc::ptr_eq(moved.ir(), &pinned));
 
     // Change a constant while preserving both the call graph and the ABI.
-    let mut edited =
-        c::terms::with_store(&mut st, || serde_json::to_value(&p.bodies[leaf].1).unwrap());
+    let mut edited = c::terms::with_store(&mut st, || {
+        serde_json::to_value(&*p.bodies.read(leaf)).unwrap()
+    });
     let literal = &mut edited["var"]["rest"]["assign"]["rest"]["var"]["rest"]["assign"]["r"]["call"]
         ["args"][1]["val"]["o"]["const"]["c"]["int"]["value"];
     assert_eq!(*literal, "1");
     *literal = "2".into();
-    p.bodies[leaf].1 = c::terms::with_store(&mut st, || serde_json::from_value(edited).unwrap());
+    let edited = c::terms::with_store(&mut st, || serde_json::from_value(edited).unwrap());
+    p.bodies.replace(leaf, &edited);
     let updated = session
         .update(&mut st, &p, target, AlwaysSpecialize, 3)
         .unwrap();
@@ -418,14 +417,15 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     // The case fact is checked but erased. Both the shared generic
     // function and the adapter must agree with a clean build.
     let specialized = updated.ir().clone();
-    let generic = p.bodies.iter().position(|(n, _)| n == "get_or").unwrap();
+    let generic = p.bodies.names().position(|n| n == "get_or").unwrap();
     let rename_fact = |body: &mut c::Stmt, name: &str| {
         let c::Stmt::Case { h, .. } = body else {
             panic!("expected the generic case")
         };
         *h = name.into();
     };
-    rename_fact(&mut p.bodies[generic].1, "fresh_fact");
+    p.bodies
+        .edit(generic, |body| rename_fact(body, "fresh_fact"));
     let proof = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
@@ -440,12 +440,15 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     let last = proof.ir().clone();
 
     let mut bad = p.clone();
-    bad.bodies[leaf].1 = c::Stmt::Ret {
-        o: c::Operand::Const {
-            c: c::Const::Bool { value: false },
+    bad.bodies.replace(
+        leaf,
+        &c::Stmt::Ret {
+            o: c::Operand::Const {
+                c: c::Const::Bool { value: false },
+            },
+            gives: vec![],
         },
-        gives: vec![],
-    };
+    );
     assert!(
         session
             .update(&mut st, &bad, target, AlwaysSpecialize, 2)
@@ -477,7 +480,8 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .matches(&erase_with(shared.checked(), target, AlwaysShare, 1).unwrap())
         .unwrap();
     let original_shared = shared.ir().clone();
-    rename_fact(&mut p.bodies[generic].1, "another_fact");
+    p.bodies
+        .edit(generic, |body| rename_fact(body, "another_fact"));
     let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(renamed.lowered_instances, 2);
     assert_eq!(renamed.linked_instances, 0);
@@ -495,12 +499,13 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
 
     // Same number and types of imports, different target. Even the
     // local call operand is unchanged. Its old global number is wrong.
-    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
-    let mut call = serde_json::to_value(&p.bodies[main].1).unwrap();
+    let main = p.bodies.names().position(|n| n == "main").unwrap();
+    let mut call = serde_json::to_value(&*p.bodies.read(main)).unwrap();
     let g = &mut call["var"]["rest"]["assign"]["r"]["call"]["f"]["callee"]["fn"]["g"];
     assert_eq!(*g, "leaf");
     *g = "alternate".into();
-    p.bodies[main].1 = serde_json::from_value(call).unwrap();
+    p.bodies
+        .replace(main, &serde_json::from_value(call).unwrap());
     let redirected = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(redirected.lowered_instances, 1);
     assert_eq!(redirected.linked_instances, 1);
@@ -536,8 +541,8 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     let redirected_base = Arc::downgrade(restored.ir());
     // Replacing the root call by a generic import changes the order a clean
     // build discovers instances in. The numbers stay.
-    let alternate = p.bodies.iter().position(|(n, _)| n == "alternate").unwrap();
-    p.bodies[main].1 = p.bodies[alternate].1.clone();
+    let alternate = p.bodies.names().position(|n| n == "alternate").unwrap();
+    p.bodies.replace(main, &p.bodies.read(alternate).clone());
     let generic_call = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(generic_call.lowered_instances, 1);
     assert!(generic_call.patch_since(&redirected_base).is_some());
@@ -551,7 +556,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     // the same functions are defined. Swap which function is bodyless.
     for absent in ["leaf", "alternate", "leaf"] {
         let mut partial = p.clone();
-        partial.bodies.retain(|(name, _)| name != absent);
+        partial.bodies.retain(|row| row.name() != absent);
         let live = session
             .update(&mut st, &partial, target, AlwaysShare, 3)
             .unwrap();
@@ -634,15 +639,9 @@ fn live_function_lists_match_clean_erasure() {
     let p = &mut fixture.program;
     p.pointer_width = Some(64);
     let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
-    let body = p
-        .bodies
-        .iter()
-        .find(|(n, _)| n == "main")
-        .unwrap()
-        .1
-        .clone();
+    let body = p.bodies.find("main").unwrap().read().clone();
     p.fns.retain(|(n, _)| n != "main");
-    p.bodies.retain(|(n, _)| n != "main");
+    p.bodies.retain(|row| row.name() != "main");
     let base = fixture.program.after(c::prelude());
     let call = |callee: &str| -> c::Stmt {
         serde_json::from_value(serde_json::json!({
@@ -772,12 +771,8 @@ fn live_threshold_crossings_match_clean_erasure() {
         &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
     );
     let mut p = fixture.whole(&mut st, c::prelude());
-    let generic = p
-        .bodies
-        .iter()
-        .position(|(name, _)| name == "get_or")
-        .unwrap();
-    let short = p.bodies[generic].1.clone();
+    let generic = p.bodies.names().position(|name| name == "get_or").unwrap();
+    let short = p.bodies.read(generic).clone();
     let policy = Threshold(statement_count(&short));
     let long = c::Stmt::Var {
         x: "scratch".into(),
@@ -787,7 +782,7 @@ fn live_threshold_crossings_match_clean_erasure() {
     let target = Target::LITTLE_64;
     let mut session = LiveSession::default();
     for (body, shared) in [(&short, false), (&long, true), (&short, false)] {
-        p.bodies[generic].1 = body.clone();
+        p.bodies.replace(generic, &body.clone());
         let live = session.update(&mut st, &p, target, policy, 3).unwrap();
         let clean = erase_with(live.checked(), target, policy, 1).unwrap();
         assert_eq!(
@@ -955,7 +950,7 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
     let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
     p.fns.push(("other".into(), sig));
     p.bodies
-        .push(("other".into(), other.program.bodies[0].1.clone()));
+        .push(("other".into(), other.program.bodies.read(0).clone()));
     let mut base = c::prelude().clone();
     base.freeze();
     let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
@@ -986,12 +981,15 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
             0 => revision.bodies.make_mut().swap(offset, offset + 1),
             1 => {
                 // Replace the hole with its checked term in the input.
-                revision.bodies.make_mut()[offset] = control.bodies[offset].clone();
+                revision.bodies.set(offset, control.bodies.shared(offset));
                 let mut bad = revision.clone();
-                bad.bodies.make_mut()[offset + 1].1 = c::Stmt::Ret {
-                    o: c::Operand::Const { c: c::Const::Unit },
-                    gives: vec![],
-                };
+                bad.bodies.replace(
+                    offset + 1,
+                    &c::Stmt::Ret {
+                        o: c::Operand::Const { c: c::Const::Unit },
+                        gives: vec![],
+                    },
+                );
                 let original = bad.clone();
                 assert!(
                     session
@@ -1007,7 +1005,9 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
     // A diagnostic policy can stop a request between admission and
     // lowering. The following no-op is relative to the abandoned program,
     // so its IR cannot come from the revision before that edit.
-    revision.bodies[offset + 1].1 = other.program.bodies[0].1.clone();
+    revision
+        .bodies
+        .replace(offset + 1, &other.program.bodies.read(0).clone());
     let mut dropped = revision.clone();
     let admission = session.check_and_fill(&mut st, &mut dropped, 2).unwrap();
     assert_eq!(admission.retained_checks, 1);
@@ -1046,8 +1046,8 @@ fn an_instance_keeps_its_number_when_its_first_caller_changes() {
         .unwrap()
         .1
         .clone();
-    let main = base.bodies.iter().position(|(n, _)| n == "main").unwrap();
-    let call = base.bodies[main].1.clone();
+    let main = base.bodies.names().position(|n| n == "main").unwrap();
+    let call = base.bodies.read(main).clone();
     let constant = c::Stmt::Ret {
         o: c::Operand::Const {
             c: c::Const::Int {
@@ -1079,7 +1079,7 @@ fn an_instance_keeps_its_number_when_its_first_caller_changes() {
             (main, &call),
             (later, &constant),
         ] {
-            p.bodies[pos].1 = body.clone();
+            p.bodies.replace(pos, &body.clone());
             let rev = session.update(&mut st, &p, target, policy, 3).unwrap();
             assert_eq!(rev.lowered_instances, 1);
             assert!(rev.patch_since(&Arc::downgrade(&previous)).is_some());
@@ -1116,7 +1116,7 @@ fn static_redirects_relocate_even_when_local_operands_match() {
         value: "world".into(),
     };
     p.statics.push(other);
-    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let main = p.bodies.names().position(|n| n == "main").unwrap();
     let target = Target::LITTLE_64;
     let mut session = LiveSession::default();
     let cold = session
@@ -1125,14 +1125,16 @@ fn static_redirects_relocate_even_when_local_operands_match() {
     let pinned = cold.ir().clone();
     let mut previous = pinned.clone();
     for name in ["%str1", "%str0"] {
-        let c::Stmt::Hold {
-            p: c::Place::Stat { x },
-            ..
-        } = &mut p.bodies[main].1
-        else {
-            unreachable!()
-        };
-        *x = name.into();
+        p.bodies.edit(main, |body| {
+            let c::Stmt::Hold {
+                p: c::Place::Stat { x },
+                ..
+            } = body
+            else {
+                unreachable!()
+            };
+            *x = name.into();
+        });
         let rev = session
             .update(&mut st, &p, target, AlwaysSpecialize, 2)
             .unwrap();
@@ -1238,11 +1240,13 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     // Remove the postcondition and its proof, keeping the same static read.
     let main = p.fns.iter().position(|(n, _)| n == "main").unwrap();
     p.fns.make_mut()[main].1.gives.clear();
-    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
-    let c::Stmt::Ret { gives, .. } = &mut p.bodies.make_mut()[main].1 else {
-        unreachable!()
-    };
-    gives.clear();
+    let main = p.bodies.names().position(|n| n == "main").unwrap();
+    p.bodies.edit(main, |body| {
+        let c::Stmt::Ret { gives, .. } = body else {
+            unreachable!()
+        };
+        gives.clear();
+    });
     let before = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
@@ -1407,11 +1411,11 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     // Insert an unchanged caller between main and the edited generic.
     // A dynamic call to sum<GPair<T>> needs a concrete table. The
     // alternate implementation needs only T's own member table.
-    let body = |n: &str| p.bodies.iter().position(|(name, _)| name == n).unwrap();
+    let body = |n: &str| p.bodies.names().position(|name| name == n).unwrap();
     let wrapper = body("pair_sum");
     let dormant = body("gval");
-    let shareable = p.bodies[dormant].1.clone();
-    let concrete = p.bodies[wrapper].1.clone();
+    let shareable = p.bodies.read(dormant).clone();
+    let concrete = p.bodies.read(wrapper).clone();
     let signature = p
         .fns
         .iter()
@@ -1422,7 +1426,8 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
     p.fns.push(("inner".into(), signature));
     let inner = p.bodies.len();
     p.bodies.push(("inner".into(), concrete.clone()));
-    let c::Stmt::Var { rest, .. } = &mut p.bodies[wrapper].1 else {
+    let mut body = p.bodies.read(wrapper).into_owned();
+    let c::Stmt::Var { rest, .. } = &mut body else {
         panic!()
     };
     let c::Stmt::Assign {
@@ -1441,6 +1446,7 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
         via: vec![],
     }];
     args.truncate(1);
+    p.bodies.replace(wrapper, &body);
 
     let mut session = LiveSession::default();
     let target = Target::LITTLE_64;
@@ -1448,7 +1454,7 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
         .into_iter()
         .enumerate()
     {
-        p.bodies[inner].1 = body.clone();
+        p.bodies.replace(inner, &body.clone());
         let rev = session.update(&mut st, &p, target, AlwaysShare, 3).unwrap();
         let clean = erase_with(rev.checked(), target, AlwaysShare, 1).unwrap();
         rev.ir().matches(&clean).unwrap();
@@ -1476,7 +1482,7 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
         .unwrap()
         .ir()
         .clone();
-    p.bodies[dormant].1 = concrete;
+    p.bodies.replace(dormant, &concrete);
     let rev = session.update(&mut st, &p, target, AlwaysShare, 4).unwrap();
     assert_eq!((rev.lowered_instances, rev.linked_instances), (0, 0));
     assert!(std::sync::Arc::ptr_eq(&pinned, rev.ir()));
@@ -1525,16 +1531,14 @@ fn publication_recycles_only_unpinned_images() {
             .any(|e| e == (main, "report"))
     );
     let original = old.verified.interface().program().clone();
-    let (_, body) = p
-        .bodies
-        .make_mut()
-        .iter_mut()
-        .find(|(name, _)| name == "main")
-        .unwrap();
-    *body = serde_json::from_value(serde_json::json!({
-        "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
-    }))
-    .unwrap();
+    let at = p.bodies.position("main").unwrap();
+    p.bodies.replace(
+        at,
+        &serde_json::from_value(serde_json::json!({
+            "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
+        }))
+        .unwrap(),
+    );
     let edited = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
@@ -1593,12 +1597,8 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     let mut session = LiveSession::default();
     let mut live = DirectPublication::default();
     let mut skipped = DirectPublication::default();
-    let main = p
-        .bodies
-        .iter()
-        .position(|(name, _)| name == "main")
-        .unwrap();
-    let original = p.bodies[main].1.clone();
+    let main = p.bodies.names().position(|name| name == "main").unwrap();
+    let original = p.bodies.read(main).clone();
     let target = Target::LITTLE_64;
     let cold = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
@@ -1612,10 +1612,13 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     let storage = cold.ir().types.as_ptr();
     let prior = Arc::downgrade(cold.ir());
     drop(cold);
-    p.bodies[main].1 = serde_json::from_value(serde_json::json!({
-        "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
-    }))
-    .unwrap();
+    p.bodies.replace(
+        main,
+        &serde_json::from_value(serde_json::json!({
+            "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
+        }))
+        .unwrap(),
+    );
     let edited = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
@@ -1627,7 +1630,7 @@ fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
     assert_eq!(reader.retained_checks, count - 1);
     drop(edited);
 
-    p.bodies[main].1 = original;
+    p.bodies.replace(main, &original);
     let revert = session
         .update(&mut st, &p, target, AlwaysSpecialize, 2)
         .unwrap();
@@ -1811,13 +1814,7 @@ fn share_only_frozen_roots_between_sibling_targets() {
         .unwrap()
         .1
         .clone();
-    let body = base
-        .bodies
-        .iter()
-        .find(|(n, _)| n == "main")
-        .unwrap()
-        .1
-        .clone();
+    let body = base.bodies.find("main").unwrap().read().clone();
     // An invalid runtime binding can fail after the library roots
     // have been lowered. A failed link must never seed the next target.
     let mut bad = base.clone();
@@ -1937,12 +1934,16 @@ fn share_only_frozen_roots_between_sibling_targets() {
         .unwrap()
         .ir()
         .clone();
-    p.bodies.iter_mut().find(|(n, _)| n == "main").unwrap().1 = c::Stmt::Ret {
-        o: c::Operand::Const {
-            c: c::Const::Bool { value: false },
+    let at = p.bodies.position("main").unwrap();
+    p.bodies.replace(
+        at,
+        &c::Stmt::Ret {
+            o: c::Operand::Const {
+                c: c::Const::Bool { value: false },
+            },
+            gives: vec![],
         },
-        gives: vec![],
-    };
+    );
     let edited = session
         .check_and_fill(&mut st, &mut p, 2)
         .unwrap()
@@ -2187,13 +2188,7 @@ fn sibling_targets_reuse_the_library_generic_and_its_adapter() {
             .unwrap()
             .1
             .clone();
-        let body = base
-            .bodies
-            .iter()
-            .find(|(n, _)| n == "main")
-            .unwrap()
-            .1
-            .clone();
+        let body = base.bodies.find("main").unwrap().read().clone();
         program.fns.push(("client".into(), sig));
         program.bodies.push(("client".into(), body));
         let projected = session
@@ -2235,13 +2230,7 @@ fn requested_roots_share_transitive_imports_in_first_request_order() {
     );
     let mut p = fixture.whole(&mut st, c::prelude());
     let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
-    let body = p
-        .bodies
-        .iter()
-        .find(|(n, _)| n == "main")
-        .unwrap()
-        .1
-        .clone();
+    let body = p.bodies.find("main").unwrap().read().clone();
     p.fns.push(("another".into(), sig));
     p.bodies.push(("another".into(), body));
     let checked = Checked13::new(&mut st, &p).unwrap();
@@ -2282,7 +2271,7 @@ fn a_session_links_what_it_is_asked_for() {
         let mut p = fixture.whole(&mut st, c::prelude());
         let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
         let copy = |p: &mut Program, name: &str, of: &str| {
-            let body = p.bodies.iter().find(|(n, _)| n == of).unwrap().1.clone();
+            let body = p.bodies.find(of).unwrap().read().clone();
             p.fns.push((name.into(), sig.clone()));
             p.bodies.push((name.into(), body));
         };
@@ -2338,7 +2327,8 @@ fn a_session_links_what_it_is_asked_for() {
         }});
         let ret: c::Stmt = serde_json::from_value(zero).unwrap();
         let edit = |p: &mut Program, name: &str| {
-            p.bodies.iter_mut().find(|(n, _)| n == name).unwrap().1 = ret.clone();
+            let at = p.bodies.position(name).unwrap();
+            p.bodies.replace(at, &ret.clone());
         };
         edit(&mut p, "third");
         assert_eq!(link(&p, Some(&["main"])), both(0));
@@ -2389,13 +2379,7 @@ fn a_session_checks_what_nobody_asked_for() {
         let mut p = fixture.whole(&mut st, c::prelude());
         let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
         let copy = |p: &mut Program, name: &str| {
-            let body = p
-                .bodies
-                .iter()
-                .find(|(n, _)| n == "main")
-                .unwrap()
-                .1
-                .clone();
+            let body = p.bodies.find("main").unwrap().read().clone();
             p.fns.push((name.into(), sig.clone()));
             p.bodies.push((name.into(), body));
         };
@@ -2457,12 +2441,12 @@ fn a_session_checks_what_nobody_asked_for() {
         }});
         let ret: c::Stmt = serde_json::from_value(zero).unwrap();
         for name in ["another", "main", "third"] {
-            let body = p.bodies.iter_mut().find(|(n, _)| n == name).unwrap();
-            let old = std::mem::replace(&mut body.1, ret.clone());
+            let at = p.bodies.position(name).unwrap();
+            let old = p.bodies.read(at).into_owned();
+            p.bodies.replace(at, &ret);
             assert_eq!(rest(&p, main).unwrap(), redone, "{name}");
             // An edit that is undone, with one that nobody checked between.
-            let body = p.bodies.iter_mut().find(|(n, _)| n == name).unwrap();
-            body.1 = old;
+            p.bodies.replace(at, &old);
             assert_eq!(rest(&p, main).unwrap(), redone, "{name}");
         }
         // One that cannot be translated is found until it is gone.
@@ -2492,8 +2476,8 @@ fn the_rest_of_a_program_can_wait() {
     let mut p = fixture.whole(&mut st, c::prelude());
     let (sig, body) = {
         let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap();
-        let body = p.bodies.iter().find(|(n, _)| n == "main").unwrap();
-        (sig.1.clone(), body.1.clone())
+        let body = p.bodies.find("main").unwrap().read();
+        (sig.1.clone(), body.clone())
     };
     let add = |p: &mut Program, name: &str| {
         p.fns.push((name.into(), sig.clone()));
@@ -2537,9 +2521,11 @@ fn the_rest_of_a_program_can_wait() {
         "gives": [],
     }});
     let ret: c::Stmt = serde_json::from_value(zero).unwrap();
-    p.bodies.iter_mut().find(|(n, _)| n == "f1").unwrap().1 = ret;
+    let at = p.bodies.position("f1").unwrap();
+    p.bodies.replace(at, &ret);
     step(&p, false);
-    p.bodies.iter_mut().find(|(n, _)| n == "f1").unwrap().1 = body.clone();
+    let at = p.bodies.position("f1").unwrap();
+    p.bodies.replace(at, &body.clone());
     step(&p, false);
     assert_eq!(step(&p, true), Some(2));
     assert_eq!(step(&p, true), None);

@@ -563,11 +563,7 @@ fn chapter13_report(
             "reason": file.trust_reason(decl),
         }))
     };
-    let defined: std::collections::HashSet<_> = program
-        .bodies
-        .iter()
-        .map(|(name, _)| name.as_str())
-        .collect();
+    let defined: std::collections::HashSet<_> = program.bodies.names().collect();
     // The Core term tree can exceed a consumer's default JSON nesting
     // limit even for std. Keep the exact wire signature as a field that
     // can be decoded independently of the assumption inventory.

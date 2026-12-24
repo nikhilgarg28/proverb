@@ -8,6 +8,7 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
+use super::bodies::BodyRef;
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
@@ -742,18 +743,13 @@ pub(super) struct BodyTypes {
 
 impl BodyTypes {
     pub(super) fn index(p: &Program) -> Self {
-        let mut nodes = Vec::new();
-        let mut contributes = |body| {
-            nodes.clear();
+        let contributes = |body: &Stmt| {
+            let mut nodes = Vec::new();
             stmt_tys(body, &mut nodes);
             !nodes.is_empty()
         };
         Self {
-            ordinary: p
-                .bodies
-                .admission()
-                .filter_map(|(i, body)| contributes(body).then_some(i))
-                .collect(),
+            ordinary: p.bodies.admission().map(|(i, _)| i).collect(),
             ordinary_len: p.bodies.len(),
             inline: p
                 .erased_fns
@@ -767,22 +763,14 @@ impl BodyTypes {
 
     // Body order is significant for generated constants. All ordinary
     // bodies, including the client's, precede the first inline body.
-    fn bodies<'a>(&'a self, p: &'a Program) -> impl Iterator<Item = &'a Stmt> {
-        self.ordinary
-            .iter()
-            .map(|&i| &p.bodies[i].1)
-            .chain(p.bodies.iter_after(self.ordinary_len).map(|(_, body)| body))
-            .chain(
-                self.inline
-                    .iter()
-                    .filter_map(|&i| p.erased_fns[i].1.1.as_ref()),
-            )
-            .chain(
-                p.erased_fns
-                    .iter()
-                    .skip(self.inline_len)
-                    .filter_map(|(_, (_, body))| body.as_ref()),
-            )
+    fn bodies<'a>(&'a self, p: &'a Program) -> impl Iterator<Item = BodyRef<'a>> {
+        let ordinary = self.ordinary.iter().map(|&i| p.bodies.row(i));
+        let clients = p.bodies.iter_after(self.ordinary_len);
+        let clients = clients.filter(|row| !row.inert());
+        let inline = self.inline.iter().map(|&i| &p.erased_fns[i]);
+        let inline = inline.chain(p.erased_fns.iter().skip(self.inline_len));
+        let inline = inline.filter_map(|(_, (_, body))| body.as_ref());
+        (ordinary.chain(clients).map(BodyRef::Row)).chain(inline.map(BodyRef::Erased))
     }
 }
 
@@ -860,20 +848,21 @@ pub(super) fn prepare_types<'p>(
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
-    fn select(mut nodes: Vec<&Ty>) -> Option<Vec<&Ty>> {
+    fn select(nodes: &[&Ty]) -> Option<Vec<Ty>> {
         let positions = nodes.iter().all(|t| proof_positions_ok(t));
-        nodes.retain(|t| matches!(t, Ty::Any { .. }));
-        positions.then_some(nodes)
+        let values = nodes.iter().filter(|t| matches!(t, Ty::Any { .. }));
+        positions.then(|| values.map(|&t| t.clone()).collect())
     }
     let empty = BodyTypes::default();
     let bodies: Vec<_> = library.unwrap_or(&empty).bodies(p).collect();
     let groups: Vec<_> = bodies.chunks(64).collect();
     let of_bodies = proverb_work::map_items(groups.len(), threads, |i| {
+        let bodies: Vec<_> = groups[i].iter().map(|body| body.read()).collect();
         let mut nodes = vec![];
-        groups[i].iter().for_each(|body| stmt_tys(body, &mut nodes));
-        select(nodes)
+        bodies.iter().for_each(|body| stmt_tys(body, &mut nodes));
+        select(&nodes)
     });
-    let nodes = std::iter::once(select(nodes)).chain(of_bodies);
+    let nodes = std::iter::once(select(&nodes)).chain(of_bodies);
     let Some(nodes) = nodes.collect::<Option<Vec<_>>>() else {
         return Err(super::error::CoreError::new(
             super::error::Rule::TypesTupleDependent,
@@ -887,7 +876,7 @@ pub(super) fn prepare_types<'p>(
     let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
     for t in nodes {
-        let t = k.norm_ty(st, t);
+        let t = k.norm_ty(st, &t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
             if !defs.iter().any(|d| d.name == name)
@@ -1032,9 +1021,8 @@ mod tests {
         assert_eq!(index.bodies(&p).count(), 4);
         let project = |index: &BodyTypes| {
             let mut nodes = vec![];
-            for body in index.bodies(&p) {
-                stmt_tys(body, &mut nodes);
-            }
+            let bodies: Vec<_> = index.bodies(&p).map(BodyRef::read).collect();
+            bodies.iter().for_each(|body| stmt_tys(body, &mut nodes));
             nodes.into_iter().cloned().collect::<Vec<_>>()
         };
         assert_eq!(project(&index), project(&full));

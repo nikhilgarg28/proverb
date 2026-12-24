@@ -300,12 +300,12 @@ impl<'p> Cx<'p> {
 
     /// A function's body: declared, or the built-in tuple scope's
     /// (`Kernel.Program.bodyOf`).
-    pub(crate) fn body(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Stmt>> {
+    pub(crate) fn body(&self, name: &str) -> Option<c::Reading<'p>> {
         match self.fn_id(name) {
-            Some(_) => self.declared_body(name).map(std::borrow::Cow::Borrowed),
+            Some(_) => self.declared_body(name),
             None => self
                 .tuple_scope_fn(name)
-                .map(|(_, b)| std::borrow::Cow::Owned(b)),
+                .map(|(_, b)| c::Reading::Own(b.into())),
         }
     }
 

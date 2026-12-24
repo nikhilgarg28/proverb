@@ -2891,29 +2891,25 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     if sig.type_params.iter().any(|p| sig.closed.contains(&p.name)) {
         return Some(Requirement::concrete());
     }
-    use proverb_core::generics::chapter13::{InstanceUse, instance_uses};
+    use proverb_core::generics::chapter13::InstanceUse;
     // The built-in tuple scope's body is in no table.
-    let built = match cx.fn_id(name) {
-        Some(_) => None,
-        None => cx.tuple_scope_fn(name).map(|(_, body)| body),
+    let uses = match (cx.body_slot(name), cx.fn_id(name)) {
+        (Some(slot), _) => cx.p.bodies.uses(slot),
+        // An external declaration has no body to share.
+        (None, Some(_)) => return Some(Requirement::concrete()),
+        (None, None) => match cx.body(name) {
+            Some(body) => c::Uses::Of(body),
+            None => return Some(Requirement::concrete()),
+        },
     };
     let mut targets = vec![];
     let mut concrete = false;
-    let mut uses = vec![];
-    match (cx.body_slot(name), &built) {
-        (Some(slot), _) => cx.p.bodies.imports(slot, |request| uses.push(request)),
-        (None, Some(body)) => instance_uses(body, |request, _| uses.push(request)),
-        // An external declaration has no body to share.
-        (None, None) => return Some(Requirement::concrete()),
-    }
-    for request in uses {
-        match request {
-            InstanceUse::Call(target) => targets.push(target),
-            // A function pointer carries no type records. Its address must
-            // name the adapter for the actual type arguments at this site.
-            InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
-        }
-    }
+    uses.visit(|request| match request {
+        InstanceUse::Call(target) => targets.push(target),
+        // A function pointer carries no type records. Its address must
+        // name the adapter for the actual type arguments at this site.
+        InstanceUse::Address(_, types) => concrete |= types.iter().any(mentions_param),
+    });
     if concrete {
         return Some(Requirement::concrete());
     }

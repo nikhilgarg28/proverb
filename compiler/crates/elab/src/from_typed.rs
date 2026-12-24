@@ -1942,7 +1942,7 @@ impl Elaborated {
                     pair.body.ids(m);
                 }
                 if let Some(b) = &mut f.body {
-                    Arc::make_mut(b).1.ids(m);
+                    b.ids(m);
                 }
                 (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
             }
@@ -2159,7 +2159,7 @@ fn elaborate_with_reads(
             Ok(Elaborated::Fn(Box::new(ElabFn {
                 adapter,
                 sig,
-                body: body.map(|body| Arc::new((name.clone(), body))),
+                body: body.map(|body| c::SharedBody::new(name.clone(), &body)),
                 name,
                 origins: Arc::new(origins),
                 prims,
@@ -3309,7 +3309,7 @@ pub(crate) fn elaborate_program_over(
                 holes: rows.unfilled.signature,
             });
         }
-        rows.bodies.into_iter().for_each(|body| p.bodies.push(body));
+        (rows.bodies.into_iter()).for_each(|body| p.bodies.push_shared(body));
         p.statics.extend(rows.statics);
         p.structs.extend(rows.structs);
         p.enums.extend(rows.enums);

@@ -2,7 +2,7 @@
 //! representation. The dependency graph is on parameters, not functions.
 //! Each edge retains the call site that introduced it.
 use crate::chapter13::{Arg, Callee, FnSig, Operand, Program, RVal, Stmt, Ty, TyParam, erase};
-use crate::chapter13::{Bodies, Impl, Signatures, Target, TraitDecl};
+use crate::chapter13::{Bodies, BodyRow, Impl, Signatures, Target, TraitDecl};
 use crate::intern::{FxMap, FxSet};
 use crate::layered::LayeredVec;
 use proverb_unify::Pattern;
@@ -92,23 +92,22 @@ struct Pages {
 }
 
 /// The rows at these places of a revision, and of another one, that matter.
-struct Changed<'a, T>([Vec<&'a T>; 2]);
+struct Changed<Row>([Vec<Row>; 2]);
 
-impl<'a, T: PartialEq> Changed<'a, T> {
+impl<Row> Changed<Row> {
     fn new(
         places: &[usize],
-        old: impl Fn(usize) -> Option<&'a T>,
-        new: impl Fn(usize) -> Option<&'a T>,
-        matters: impl Fn(&T) -> bool,
+        old: impl Fn(usize) -> Option<Row>,
+        new: impl Fn(usize) -> Option<Row>,
+        matters: impl Fn(&Row) -> bool,
     ) -> Self {
-        let matters = |row: &&T| matters(row);
-        let old = places.iter().filter_map(|&i| old(i)).filter(matters);
-        let new = places.iter().filter_map(|&i| new(i)).filter(matters);
+        let old = places.iter().filter_map(|&i| old(i)).filter(&matters);
+        let new = places.iter().filter_map(|&i| new(i)).filter(&matters);
         Self([old.collect(), new.collect()])
     }
 
     /// Whether the revisions have the same ones, wherever these stand.
-    fn same(&self, equal: impl Fn(&T, &T) -> bool) -> bool {
+    fn same(&self, equal: impl Fn(&Row, &Row) -> bool) -> bool {
         let [old, new] = &self.0;
         old.len() == new.len() && new.iter().all(|a| old.iter().any(|b| equal(b, a)))
     }
@@ -129,22 +128,22 @@ impl Pages {
     fn preserves(&self, p: &Program, old: &Finite) -> Option<bool> {
         let places = self.functions.client_changes(&p.fns)?;
         let rows = |i| self.functions.get(i);
-        let functions = Changed::new(&places, rows, |i| p.fns.get(i), generic);
+        let functions = Changed::new(&places, rows, |i| p.fns.get(i), |f| generic(f));
         let places = self.bodies.client_changes(&p.bodies)?;
-        let named = |body: &(String, Stmt)| old.names.contains(&body.0);
+        let named = |body: &BodyRow| old.names.contains(body.name());
         let bodies = Changed::new(&places, |i| self.bodies.get(i), |i| p.bodies.get(i), named);
         let places = self.traits.client_changes(&p.traits)?;
         let rows = |i| self.traits.get(i);
-        let traits = Changed::new(&places, rows, |i| p.traits.get(i), |t| old.dispatches(t));
+        let traits = Changed::new(&places, rows, |i| p.traits.get(i), |t| old.dispatches(*t));
         let places = self.impls.client_changes(&p.impls)?;
         let rows = |i| self.impls.get(i);
-        let impls = Changed::new(&places, rows, |i| p.impls.get(i), |t| old.dispatches(t));
+        let impls = Changed::new(&places, rows, |i| p.impls.get(i), |t| old.dispatches(*t));
         Some(
             functions.same(PartialEq::eq)
                 && traits.same(PartialEq::eq)
                 && impls.same(PartialEq::eq)
-                && bodies.same(|a, b| a.0 == b.0)
-                && bodies.0[1].iter().all(|body| old.requests(body)),
+                && bodies.same(|a, b| a.name() == b.name())
+                && bodies.0[1].iter().all(|&body| old.requests(body)),
         )
     }
 }
@@ -176,7 +175,7 @@ impl Dispatch for Impl {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) enum SavedUse {
+pub enum SavedUse {
     Call(Target),
     Address(String, Vec<Ty>),
 }
@@ -198,12 +197,11 @@ impl Finite {
     fn capture(p: &Program, threads: usize) -> Arc<Self> {
         let names: FxSet<_> = p.fns.generic_names().cloned().collect();
         let (library, clients) = p.bodies.layers();
-        let clients: Vec<_> = clients.filter(|(name, _)| names.contains(name)).collect();
+        let clients: Vec<_> = clients.filter(|row| names.contains(row.name())).collect();
         let bodies = proverb_work::map_items(clients.len(), threads, |i| {
-            let (name, body) = clients[i];
             let mut calls = vec![];
-            instance_uses(body, |request, _| calls.push(request.into()));
-            (name.clone(), calls)
+            instance_uses(&clients[i].read(), |request, _| calls.push(request.into()));
+            (clients[i].name().to_owned(), calls)
         });
         let mut finite = Finite {
             functions: p.fns.select_clients(generic),
@@ -224,13 +222,13 @@ impl Finite {
     }
 
     /// Whether this body of a generic function asks for what it asked for.
-    fn requests(&self, (name, body): &(String, Stmt)) -> bool {
-        let Some(calls) = self.bodies.get(name) else {
+    fn requests(&self, body: BodyRow) -> bool {
+        let Some(calls) = self.bodies.get(body.name()) else {
             return false;
         };
         let mut expected = calls.iter();
         let mut same = true;
-        instance_uses(body, |request, _| {
+        instance_uses(&body.read(), |request, _| {
             same &= match (expected.next(), request) {
                 (Some(SavedUse::Call(a)), InstanceUse::Call(b)) => a == b,
                 (Some(SavedUse::Address(a, ts)), InstanceUse::Address(b, us)) => a == b && ts == us,
@@ -244,7 +242,7 @@ impl Finite {
     /// is the same.
     fn matches(&self, p: &Program) -> bool {
         let (library, clients) = p.bodies.layers();
-        let mut clients = clients.filter(|(name, _)| self.names.contains(name));
+        let mut clients = clients.filter(|row| self.names.contains(row.name()));
         let mut count = 0;
         Arc::ptr_eq(&self.library, library)
             && self.functions.matches_clients(&p.fns, generic)
@@ -404,7 +402,7 @@ pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
     }
     let bodies = p.bodies.iter();
     let bodies: Vec<_> = bodies
-        .filter_map(|(name, body)| Some((name, functions.get(name.as_str())?, body)))
+        .filter_map(|body| Some((body.name(), functions.get(body.name())?, body)))
         .collect();
     // Every group of functions solves its calls with its own table.
     let groups: Vec<_> = bodies.chunks(64).collect();
@@ -412,7 +410,7 @@ pub fn growing_call(p: &Program, threads: usize) -> Option<Growth<'_>> {
         let mut solved = crate::intern::FxMap::default();
         let mut found = vec![];
         for &(name, src, body) in groups[group] {
-            instance_uses(body, |request, path| {
+            instance_uses(&body.read(), |request, path| {
                 let mut edge = |dst: Function<'_>,
                                 head: Option<&crate::chapter13::Impl>,
                                 args: &[Ty],

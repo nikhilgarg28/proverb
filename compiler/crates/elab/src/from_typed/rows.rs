@@ -109,8 +109,8 @@ impl Rows {
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {
                     let restate::Adapter { sig, body, origins } = *pair;
-                    rows.fns.push((origins.name.clone(), sig));
-                    rows.bodies.push(Arc::new((origins.name, body)));
+                    rows.fns.push((origins.name, sig));
+                    rows.bodies.push(body);
                 }
                 rows.bodies.extend(body);
                 rows.unfilled.signature = sig_holes;

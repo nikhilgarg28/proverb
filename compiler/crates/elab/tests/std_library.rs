@@ -27,8 +27,8 @@ fn own_bodies(
         .filled(st, fills)
         .bodies
         .iter()
-        .filter(|(n, _)| own.contains(n))
-        .cloned()
+        .filter(|row| own.contains(row.name()))
+        .map(|row| (row.name().to_owned(), row.read().clone()))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out

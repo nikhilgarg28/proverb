@@ -1251,7 +1251,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
 /// bodies are printed last, even when the input fails admission.
 pub fn program(st: &Store, p: &Program) -> String {
     let functions = super::Functions::new(p);
-    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1);
+    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1.read());
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
@@ -1267,13 +1267,13 @@ pub fn program(st: &Store, p: &Program) -> String {
     decls.extend(
         functions
             .ordinary()
-            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n).as_deref())),
     );
     decls.extend(
         p.bodies
             .iter()
-            .filter(|(n, _)| functions.ordinary_by_name(n).is_none())
-            .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
+            .filter(|row| functions.ordinary_by_name(row.name()).is_none())
+            .map(|row| format!("body {}{}", row.name(), body(st, Some(&row.read())))),
     );
     hashed(&decls.join("\n"))
 }

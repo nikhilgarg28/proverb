@@ -509,14 +509,14 @@ mod tests {
         );
 
         let mut forged = program;
-        forged
-            .bodies
-            .find_mut(|(n, _)| n.ends_with("::spin"))
-            .unwrap()
-            .1 = c::Stmt::Ret {
-            o: c::Operand::Const { c: c::Const::Unit },
-            gives: vec![],
-        };
+        let spin = forged.bodies.names().position(|n| n.ends_with("::spin"));
+        forged.bodies.replace(
+            spin.unwrap(),
+            &c::Stmt::Ret {
+                o: c::Operand::Const { c: c::Const::Unit },
+                gives: vec![],
+            },
+        );
         assert_eq!(
             c::check::check_program(st, &forged).unwrap_err().rule,
             Rule::CheckReturn

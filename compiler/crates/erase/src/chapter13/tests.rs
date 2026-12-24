@@ -121,9 +121,9 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
     ] {
         let st = &mut c::new_store();
         let program = corpus_program(st, name);
-        let main = program.bodies.iter().position(|b| b.0 == function).unwrap();
+        let main = program.bodies.names().position(|n| n == function).unwrap();
         let mut all = vec![];
-        paths(&mut program.bodies[main].1.clone(), &[], &mut all);
+        paths(&mut program.bodies.read(main).clone(), &[], &mut all);
         assert!(all.iter().any(|p| p == expected), "{name}: {all:?}");
         // Both bodies have one type parameter. An all-roots link can
         // skip them entirely when the fixture has no concrete caller.
@@ -138,7 +138,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         };
         for path in all {
             let mut broken = program.clone();
-            break_at(&mut broken.bodies[main].1, &path).unwrap();
+            (broken.bodies).edit(main, |body| break_at(body, &path).unwrap());
             let cx = Cx::new(
                 st,
                 &broken,
@@ -386,7 +386,7 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     // nest<T> calls id<GPair<T>>. Keep the original caller summary
     // while removing and restoring the callee definition.
     let mut without = p.clone();
-    without.bodies.retain(|(name, _)| name != "id");
+    without.bodies.retain(|row| row.name() != "id");
     let missing = Cx::new(
         cx.st,
         &without,
@@ -528,7 +528,7 @@ fn erasure_shares_current_checked_positions_across_rejection_and_reordering() {
     };
     let first = check(&mut st, &p, &mut session);
     let mut broken = p.clone();
-    broken.bodies.push(p.bodies[0].clone());
+    broken.bodies.push_shared(p.bodies.shared(0));
     assert!(Checked13::in_session(&mut st, &broken, &mut session, 1).is_err());
     let name = p.bodies.name(0).to_owned();
     p.bodies.make_mut().swap(0, 1);

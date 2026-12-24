@@ -421,7 +421,7 @@ pub(super) fn logical(
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Adapter {
     pub sig: c::FnSig,
-    pub body: c::Stmt,
+    pub body: c::SharedBody,
     pub origins: super::ContractOrigins,
 }
 
@@ -595,11 +595,12 @@ pub(super) fn runtime(
             rest: Box::new(rest),
         }),
     };
+    let name = name(path);
     Ok(Adapter {
         sig: contract,
-        body,
+        body: c::SharedBody::new(name.clone(), &body),
         origins: super::ContractOrigins {
-            name: name(path),
+            name,
             gives: f
                 .gives
                 .iter()

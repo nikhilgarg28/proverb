@@ -1,7 +1,7 @@
 //! Canonical storage for callable declarations during checking. Program
 //! remains the lossless interchange and construction format: it can express
 //! duplicates, orphan bodies and declarations still under construction.
-use super::{FnSig, Program, Stmt};
+use super::{BodyRow, FnSig, Program, Stmt, bodies::BodyRef};
 use crate::intern::FxMap;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, OnceLock};
@@ -12,7 +12,7 @@ pub(super) struct Function<'p> {
     /// Ordinary signatures are tracked individually by incremental replay.
     /// Inline declarations are part of the frozen environment instead.
     pub signature: Option<usize>,
-    pub body: Option<(Slot, &'p Stmt)>,
+    pub body: Option<(Slot, BodyRef<'p>)>,
 }
 
 /// The index owns positions, never references into a particular program.
@@ -179,7 +179,7 @@ impl Directory {
             }
         }
         for b in unplaced {
-            let Some((name, _)) = new.bodies.get(b) else {
+            let Some(name) = new.bodies.get(b).map(BodyRow::name) else {
                 continue;
             };
             let Some(Row::Ordinary(i)) = names.get(name) else {
@@ -300,7 +300,7 @@ impl<'p> Functions<'p> {
                     name,
                     sig,
                     signature: Some(id),
-                    body: body.map(|i| (Slot::Ordinary(i), &self.p.bodies[i].1)),
+                    body: body.map(|i| (Slot::Ordinary(i), BodyRef::Row(self.p.bodies.row(i)))),
                 }
             }
             Row::Erased(i) => {
@@ -309,7 +309,7 @@ impl<'p> Functions<'p> {
                     name,
                     sig,
                     signature: None,
-                    body: body.as_ref().map(|b| (Slot::Erased(i), b)),
+                    body: (body.as_ref()).map(|b| (Slot::Erased(i), BodyRef::Erased(b))),
                 }
             }
         }
@@ -322,7 +322,7 @@ impl<'p> Functions<'p> {
             .get(name)
     }
 
-    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<&'p Stmt>)> {
+    pub fn runtime(&self, name: &str) -> Option<(&'p FnSig, Option<BodyRef<'p>>)> {
         let row = self.ordinary_by_name(name)?;
         (!row.sig.erased).then(|| (row.sig, row.body.map(|(_, b)| b)))
     }
@@ -376,7 +376,7 @@ impl<'p> Functions<'p> {
     pub(super) fn named_bodies<'a>(
         &'a self,
         base: Option<&'a Program>,
-    ) -> impl Iterator<Item = (&'p str, &'p Stmt)> + 'a {
+    ) -> impl Iterator<Item = (&'p str, BodyRef<'p>)> + 'a {
         let jobs = self.jobs(base).filter(|b| !b.checked);
         jobs.map(|b| (b.name, b.body))
     }
@@ -438,10 +438,10 @@ pub(super) enum Slot {
 }
 
 impl Slot {
-    pub fn body_mut(self, p: &mut Program) -> &mut Stmt {
+    pub fn edit(self, p: &mut Program, change: impl FnOnce(&mut Stmt)) {
         match self {
-            Self::Ordinary(i) => &mut p.bodies[i].1,
-            Self::Erased(i) => p.erased_fns[i].1.1.as_mut().expect("admitted erased body"),
+            Self::Ordinary(i) => p.bodies.edit(i, change),
+            Self::Erased(i) => change(p.erased_fns[i].1.1.as_mut().expect("admitted erased body")),
         }
     }
 
@@ -454,7 +454,7 @@ impl Slot {
 
     pub fn name(self, p: &Program) -> &str {
         match self {
-            Self::Ordinary(i) => &p.bodies[i].0,
+            Self::Ordinary(i) => p.bodies.name(i),
             Self::Erased(i) => &p.erased_fns[i].0,
         }
     }
@@ -467,17 +467,19 @@ pub(super) struct Body<'a> {
     pub slot: Slot,
     pub name: &'a str,
     pub sig: &'a FnSig,
-    pub body: &'a Stmt,
+    pub body: BodyRef<'a>,
     pub checked: bool,
 }
 
 impl Program {
-    /// A single visit to each serialized body, even before admission.
-    pub fn function_bodies_mut(&mut self) -> impl Iterator<Item = (&str, &mut Stmt)> {
-        self.bodies.iter_mut().map(|(n, b)| (n.as_str(), b)).chain(
-            self.erased_fns
-                .iter_mut()
-                .filter_map(|(n, (_, b))| Some((n.as_str(), b.as_mut()?))),
-        )
+    /// Change the statements of each body, with the name of its function.
+    pub fn edit_bodies(&mut self, mut change: impl FnMut(&str, &mut Stmt)) {
+        for i in 0..self.bodies.len() {
+            let name = self.bodies.name(i).to_owned();
+            self.bodies.edit(i, |body| change(&name, body));
+        }
+        for (name, (_, body)) in self.erased_fns.iter_mut() {
+            body.iter_mut().for_each(|body| change(name, body));
+        }
     }
 }

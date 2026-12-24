@@ -214,7 +214,9 @@ fn cached_library_requires_its_declarations_and_store() {
     };
     mismatch(&mut c::new_store(), &p);
     let mut altered = p.clone();
-    altered.bodies.make_mut()[0].1 = p.bodies.iter().last().unwrap().1.clone();
+    altered
+        .bodies
+        .replace(0, &p.bodies.read(p.bodies.len() - 1));
     mismatch(&mut st, &altered);
     let mut altered = p.clone();
     altered.definitions.make_mut()[0].opaque_body ^= true;
@@ -1023,19 +1025,25 @@ fn checked_pages_are_tied_to_the_last_successful_revision() {
     assert!(!session.sparse());
     let mut value = two_bool_functions();
     value["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
-    p.bodies[i + 1].1 = read(&mut st, value).bodies[1].1.clone();
+    p.bodies
+        .replace(i + 1, &read(&mut st, value).bodies.read(1));
     assert_eq!(session.check_and_fill(&mut st, &mut p, 2).unwrap(), 1);
     assert!(session.sparse());
     for edit in 0..3 {
         let mut bad = p.clone();
         match edit {
-            0 => {
-                bad.bodies[i].1 = c::Stmt::Ret {
+            0 => bad.bodies.replace(
+                i,
+                &c::Stmt::Ret {
                     o: c::Operand::Const { c: c::Const::Unit },
                     gives: vec![],
-                }
+                },
+            ),
+            1 => {
+                let name = bad.bodies.name(i + 1).to_owned();
+                let body = c::SharedBody::new(name, &bad.bodies.read(i));
+                bad.bodies.set(i, body);
             }
-            1 => bad.bodies[i].0 = bad.bodies[i + 1].0.clone(),
             _ => bad.fns[c::prelude().fns.len()].0 = "different".into(),
         }
         let expected = c::check::check_program(&mut st, &bad).unwrap_err();
@@ -1075,12 +1083,15 @@ fn sparse_edits_replay_proofs_only_for_unchanged_bodies() {
     // Replace one hole by its explicit proof. The second function still
     // needs its own fill, despite using the same local hole number.
     let mut explicit = base.clone();
-    explicit.bodies[i].1 = filled.bodies[i].1.clone();
+    explicit.bodies.replace(i, &filled.bodies.read(i));
     let mut bad = base.clone();
-    bad.bodies[i].1 = c::Stmt::Ret {
-        o: c::Operand::Const { c: c::Const::Unit },
-        gives: vec![],
-    };
+    bad.bodies.replace(
+        i,
+        &c::Stmt::Ret {
+            o: c::Operand::Const { c: c::Const::Unit },
+            gives: vec![],
+        },
+    );
     for (mut input, hits) in [
         (explicit.clone(), Some(1)),
         (bad, None),
@@ -1205,7 +1216,9 @@ fn library_primitive_checks_cannot_cover_client_obligations_or_bodies() {
     wrong.fns.push(("wrong".into(), sig));
     compare(&wrong, &mut sibling);
     let mut defined = client;
-    defined.bodies.push(("op".into(), base.bodies[0].1.clone()));
+    defined
+        .bodies
+        .push(("op".into(), base.bodies.read(0).clone()));
     compare(&defined, &mut sibling);
 }
 
@@ -1323,13 +1336,13 @@ fn functions_come_go_and_change_beside_kept_results() {
                     _ => f.value = !f.value,
                 }
                 let one = f.program(&mut st);
-                let (sig, body) = (one.fns[0].clone(), one.bodies[0].clone());
+                let (sig, body) = (one.fns[0].clone(), one.bodies.shared(0));
                 if fns + i == given.fns.len() {
                     given.fns.push(sig);
-                    given.bodies.push(body);
+                    given.bodies.push_shared(body);
                 } else {
                     given.fns[fns + i] = sig;
-                    given.bodies[bodies + i] = body;
+                    given.bodies.set(bodies + i, body);
                 }
             }
             let (mut fresh, mut filled) = (given.clone(), given.clone());

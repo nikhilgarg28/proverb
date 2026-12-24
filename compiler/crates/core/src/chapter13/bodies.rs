@@ -1,8 +1,16 @@
+//! The bodies of a program's functions.
+//!
 //! A checked library can expose the names and generic calls of its
 //! ordinary functions without reconstructing statement trees. Only the
-//! stamped sysroot uses this format. Source, Core interchange, and client
-//! edits always carry the actual statements.
-use super::{Shape, Stmt, Tm, exactly, ids::Ids, terms};
+//! stamped sysroot uses this format.
+//!
+//! Every other body is kept as bytes, in about a twentieth of the memory
+//! that its statements take. A build goes through each a few times and a
+//! session keeps them all, while an edit reads only those it reaches.
+use super::check::BodyFills;
+use super::ids::Ids;
+use super::terms::{self, Packed};
+use super::{Shape, Stmt, Tm, exact, exactly};
 use crate::generics::chapter13::{InstanceUse, SavedUse, instance_uses};
 use crate::layered::LayeredVec;
 use proverb_store::{
@@ -11,22 +19,126 @@ use proverb_store::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    ops::Range,
+    ops::{Deref, Range},
     sync::{Arc, OnceLock},
 };
 
-type Named = (String, Stmt);
 /// A body with its name. Elaboration, the program and what a check knows of
 /// the program before it hold the same ones.
-pub type SharedBody = Arc<Named>;
+#[derive(Clone)]
+pub struct SharedBody(Arc<Named>);
+
+#[derive(Clone)]
+struct Named {
+    name: String,
+    body: Packed,
+    /// Admission has nothing to look at in it ([`BodyRow::inert`]).
+    inert: bool,
+}
+
+/// The statements of a body, for as long as someone reads them.
+pub enum Reading<'a> {
+    Row(&'a Stmt),
+    Own(Box<Stmt>),
+}
+
+impl Reading<'_> {
+    pub fn into_owned(self) -> Stmt {
+        match self {
+            Self::Row(body) => body.clone(),
+            Self::Own(body) => *body,
+        }
+    }
+}
+
+impl Deref for Reading<'_> {
+    type Target = Stmt;
+    fn deref(&self) -> &Stmt {
+        match self {
+            Self::Row(body) => body,
+            Self::Own(body) => body,
+        }
+    }
+}
+
+impl SharedBody {
+    pub fn new(name: String, body: &Stmt) -> Self {
+        let mut nodes = vec![];
+        super::any::stmt_tys(body, &mut nodes);
+        let inert = nodes.is_empty() && super::names::body(&name, body).is_ok();
+        let body = Packed::new(body);
+        Self(Arc::new(Named { name, body, inert }))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    pub fn read(&self) -> Reading<'static> {
+        Reading::Own(self.0.body.read())
+    }
+
+    /// Change the statements of this holder alone.
+    pub fn edit(&mut self, change: impl FnOnce(&mut Stmt)) {
+        let mut body = self.read().into_owned();
+        change(&mut body);
+        *self = Self::new(self.0.name.clone(), &body);
+    }
+
+    /// Every term and shape id of the body, replaced as `m` says. They may
+    /// not decide what types it writes.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        Arc::make_mut(&mut self.0).body.ids(m);
+    }
+}
+
+impl PartialEq for SharedBody {
+    fn eq(&self, other: &Self) -> bool {
+        // Evidence takes part in a comparison only inside [`exactly`]. The
+        // bytes hold it in any case.
+        Arc::ptr_eq(&self.0, &other.0)
+            || self.name() == other.name()
+                && (self.0.body == other.0.body || !exact() && *self.read() == *other.read())
+    }
+}
+impl Eq for SharedBody {}
+impl std::fmt::Debug for SharedBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.name(), &*self.read()).fmt(f)
+    }
+}
+
+/// The calls and addresses of instances in a body, for as long as someone
+/// reads them.
+pub enum Uses<'a> {
+    Saved(&'a [SavedUse]),
+    Of(Reading<'a>),
+}
+
+impl Uses<'_> {
+    /// In the order of a walk of the body.
+    pub fn visit<'s>(&'s self, mut visit: impl FnMut(InstanceUse<'s>)) {
+        match self {
+            Self::Saved(uses) => uses.iter().for_each(|used| {
+                visit(match used {
+                    SavedUse::Call(t) => InstanceUse::Call(t),
+                    SavedUse::Address(n, ts) => InstanceUse::Address(n, ts),
+                })
+            }),
+            Self::Of(body) => instance_uses(body, |used, _| visit(used)),
+        }
+    }
+}
 
 pub(crate) struct Mapped {
     name: String,
     bytes: Bytes,
     range: Range<usize>,
     store: Arc<Frozen>,
-    imports: Vec<SavedUse>,
-    value: OnceLock<Box<Named>>,
+    /// None if admission reads the statements in any case, which are
+    /// there from the start then.
+    imports: Option<Vec<SavedUse>>,
+    value: OnceLock<Box<Stmt>>,
 }
 
 #[derive(Clone)]
@@ -38,60 +150,131 @@ pub(crate) enum Row {
 impl Row {
     fn name(&self) -> &str {
         match self {
-            Self::Local(v) => &v.0,
+            Self::Local(v) => v.name(),
             Self::Image(v) => &v.name,
         }
     }
-    fn get(&self) -> &Named {
+    fn read(&self) -> Reading<'_> {
         match self {
-            Self::Local(v) => v,
-            Self::Image(v) => v.value.get_or_init(|| {
+            Self::Local(v) => v.read(),
+            Self::Image(v) => Reading::Row(v.value.get_or_init(|| {
                 let mut store = Store::over(v.store.clone());
                 let body = terms::with_ids(&mut store, || {
                     postcard::from_bytes(&v.bytes[v.range.clone()])
                 })
                 .expect("checked toolchain body round-trips");
-                Box::new((v.name.clone(), body))
-            }),
+                Box::new(body)
+            })),
+        }
+    }
+    fn inert(&self) -> bool {
+        match self {
+            Self::Local(v) => v.0.inert,
+            Self::Image(v) => v.imports.is_some(),
         }
     }
     fn shared(&self) -> SharedBody {
         match self {
             Self::Local(v) => v.clone(),
-            Self::Image(_) => Arc::new(self.get().clone()),
+            Self::Image(v) => SharedBody::new(v.name.clone(), &self.read()),
         }
     }
-    fn local(&mut self) -> &mut Named {
+    /// The body, as this table's own.
+    fn own(&mut self) -> &mut SharedBody {
         if let Self::Image(_) = self {
-            *self = Self::Local(Arc::new(self.get().clone()));
+            *self = Self::Local(self.shared());
         }
         let Self::Local(v) = self else { unreachable!() };
-        Arc::make_mut(v)
+        v
+    }
+}
+/// A row of a table of bodies.
+#[derive(Clone, Copy)]
+pub struct BodyRow<'a>(&'a Row);
+
+impl<'a> BodyRow<'a> {
+    pub fn name(self) -> &'a str {
+        self.0.name()
+    }
+    pub fn read(self) -> Reading<'a> {
+        self.0.read()
+    }
+    /// Whether the body writes no type that admission prepares or checks
+    /// the form of, and binds no reserved name.
+    pub(super) fn inert(self) -> bool {
+        self.0.inert()
+    }
+}
+impl std::fmt::Debug for BodyRow<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl PartialEq for BodyRow<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl PartialEq<SharedBody> for BodyRow<'_> {
+    fn eq(&self, other: &SharedBody) -> bool {
+        match self.0 {
+            Row::Local(own) => own == other,
+            row => row.name() == other.name() && *row.read() == *other.read(),
+        }
+    }
+}
+
+/// The body of an ordinary or an erased function of a program.
+#[derive(Clone, Copy)]
+pub enum BodyRef<'a> {
+    Row(BodyRow<'a>),
+    Erased(&'a Stmt),
+}
+
+impl<'a> BodyRef<'a> {
+    /// Whether admission has nothing to look at, as far as that is known.
+    pub fn inert(self) -> bool {
+        matches!(self, Self::Row(row) if row.inert())
+    }
+    pub fn read(self) -> Reading<'a> {
+        match self {
+            Self::Row(row) => row.read(),
+            Self::Erased(body) => Reading::Row(body),
+        }
+    }
+}
+impl PartialEq<SharedBody> for BodyRef<'_> {
+    fn eq(&self, other: &SharedBody) -> bool {
+        match self {
+            Self::Row(row) => row == other,
+            Self::Erased(body) => **body == *other.read(),
+        }
     }
 }
 impl PartialEq for Row {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Image(a), Self::Image(b)) if Arc::ptr_eq(a, b) => true,
-            (Self::Local(a), Self::Local(b)) if Arc::ptr_eq(a, b) => true,
-            _ => self.get() == other.get(),
+            (Self::Local(a), Self::Local(b)) => a == b,
+            _ => self.name() == other.name() && *self.read() == *other.read(),
         }
     }
 }
 impl Eq for Row {}
 impl std::fmt::Debug for Row {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.get().fmt(f)
+        (self.name(), &*self.read()).fmt(f)
     }
 }
 impl Serialize for Row {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.get().serialize(s)
+        (self.name(), &*self.read()).serialize(s)
     }
 }
 impl<'de> Deserialize<'de> for Row {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Arc::deserialize(d).map(Self::Local)
+        let (name, body) = Deserialize::deserialize(d)?;
+        Ok(Self::Local(SharedBody::new(name, &body)))
     }
 }
 
@@ -119,30 +302,82 @@ impl Bodies {
     pub fn clear(&mut self) {
         self.0.clear()
     }
-    pub fn get(&self, i: usize) -> Option<&Named> {
-        (i < self.len()).then(|| &self[i])
+    pub fn get(&self, i: usize) -> Option<BodyRow<'_>> {
+        (i < self.len()).then(|| self.row(i))
+    }
+    pub fn find(&self, name: &str) -> Option<BodyRow<'_>> {
+        self.iter().find(|row| row.name() == name)
+    }
+    pub fn row(&self, i: usize) -> BodyRow<'_> {
+        BodyRow(&self.0[i])
+    }
+    /// The statements of the body at `i`.
+    pub fn read(&self, i: usize) -> Reading<'_> {
+        self.0[i].read()
+    }
+    /// Change the statements of the body at `i` in this table.
+    pub fn edit(&mut self, i: usize, change: impl FnOnce(&mut Stmt)) {
+        self.0[i].own().edit(change)
+    }
+    /// Give the function of the body at `i` another one.
+    pub fn replace(&mut self, i: usize, body: &Stmt) {
+        let name = self.name(i).to_owned();
+        self.set(i, SharedBody::new(name, body));
+    }
+    /// Write what was found for its holes into each of these bodies.
+    pub(super) fn fill(&mut self, st: &mut Store, found: &[(usize, BodyFills)], threads: usize) {
+        #[cfg(debug_assertions)]
+        let reference: Vec<_> = (found.iter())
+            .map(|(i, found)| {
+                let mut body = self.shared(*i);
+                body.edit(|body| found.apply(st, body));
+                body
+            })
+            .collect();
+        for (i, found) in found {
+            self.0[*i].own().ids(&mut found.writer(st));
+        }
+        // Few bodies have a place where parameters or arguments are added.
+        let added: Vec<_> = found.iter().filter(|(_, found)| found.adds()).collect();
+        let bodies = proverb_work::map_items(added.len(), threads, |k| {
+            let (i, found) = added[k];
+            let mut body = self.shared(*i);
+            body.edit(|body| found.add(st, body));
+            body
+        });
+        for ((i, _), body) in added.into_iter().zip(bodies) {
+            self.set(*i, body);
+        }
+        #[cfg(debug_assertions)]
+        for ((i, _), reference) in found.iter().zip(reference) {
+            assert!(exactly(|| self.row(*i) == reference), "{}", self.name(*i));
+        }
+    }
+    /// Every term and shape id of the bodies, replaced as `m` says.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.0.iter_mut().for_each(|row| row.own().ids(m));
     }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Named> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = BodyRow<'_>> {
         self.iter_after(0)
     }
-    pub(crate) fn iter_after(&self, skip: usize) -> impl DoubleEndedIterator<Item = &Named> {
+    pub(crate) fn iter_after(&self, skip: usize) -> impl DoubleEndedIterator<Item = BodyRow<'_>> {
         let (base, clients) = self.0.layers();
         base[skip.min(base.len())..]
             .iter()
             .chain(clients.skip(skip.saturating_sub(base.len())))
-            .map(Row::get)
+            .map(BodyRow)
     }
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Named> {
-        self.0.iter_mut().map(Row::local)
+    pub fn position(&self, name: &str) -> Option<usize> {
+        self.names().position(|own| own == name)
     }
-    pub fn find_mut(&mut self, mut f: impl FnMut(&Named) -> bool) -> Option<&mut Named> {
-        self.0.find_mut(|r| f(r.get())).map(Row::local)
+    pub fn push(&mut self, (name, body): (String, Stmt)) {
+        self.push_shared(SharedBody::new(name, &body))
     }
-    pub fn push(&mut self, v: impl Into<SharedBody>) {
-        self.0.push(Row::Local(v.into()))
+    pub fn push_shared(&mut self, body: SharedBody) {
+        self.0.push(Row::Local(body))
     }
     pub fn shared(&self, i: usize) -> SharedBody {
         self.0[i].shared()
@@ -154,26 +389,13 @@ impl Bodies {
     pub fn set(&mut self, i: usize, v: SharedBody) {
         self.0[i] = Row::Local(v)
     }
-    /// Give this table its own copy of these rows, ahead of writing them.
-    pub(super) fn own(&mut self, rows: &[usize], threads: usize) {
-        let copies = proverb_work::map_items(rows.len(), threads, |i| {
-            let row = &self.0[rows[i]];
-            let owned = matches!(row, Row::Local(body) if Arc::strong_count(body) == 1);
-            (!owned).then(|| Arc::new(row.get().clone()))
-        });
-        for (&i, copy) in rows.iter().zip(copies) {
-            if let Some(copy) = copy {
-                self.set(i, copy);
-            }
-        }
-    }
     /// Take away a body that no library shares. The last one stands in its
     /// place then.
     pub fn swap_remove(&mut self, i: usize) {
         self.0.swap_remove(i);
     }
-    pub fn retain(&mut self, mut f: impl FnMut(&Named) -> bool) {
-        self.0.retain(|r| f(r.get()))
+    pub fn retain(&mut self, mut f: impl FnMut(BodyRow<'_>) -> bool) {
+        self.0.retain(|row| f(BodyRow(row)))
     }
     pub fn freeze(&mut self) {
         self.0.freeze()
@@ -194,9 +416,9 @@ impl Bodies {
     pub fn client_changes(&self, other: &Self) -> Option<Vec<usize>> {
         exactly(|| self.0.client_changes(&other.0))
     }
-    pub(crate) fn layers(&self) -> (&Arc<Vec<Row>>, impl Iterator<Item = &Named>) {
+    pub(crate) fn layers(&self) -> (&Arc<Vec<Row>>, impl Iterator<Item = BodyRow<'_>>) {
         let (base, clients) = self.0.layers();
-        (base, clients.map(Row::get))
+        (base, clients.map(BodyRow))
     }
     pub(crate) fn after(self, base: &Self) -> Self {
         Self(self.0.after(&base.0))
@@ -207,59 +429,48 @@ impl Bodies {
     pub(crate) fn suffix(self, n: usize) -> Self {
         Self(self.0.into_suffix(n).collect())
     }
-    pub(crate) fn admission(&self) -> impl Iterator<Item = (usize, &Stmt)> {
-        self.0.iter().enumerate().filter_map(|(i, r)| match r {
-            Row::Local(v) => Some((i, &v.1)),
-            Row::Image(_) => None,
-        })
+    /// The bodies that admission has to look at.
+    pub(crate) fn admission(&self) -> impl Iterator<Item = (usize, BodyRow<'_>)> {
+        self.iter().enumerate().filter(|(_, row)| !row.inert())
     }
-    /// The same calls and addresses as a walk of the stored body.
-    pub fn imports<'a>(&'a self, i: usize, mut visit: impl FnMut(InstanceUse<'a>)) {
+    /// What the body at `i` calls and takes the address of. This reads no
+    /// body of the toolchain's library.
+    pub fn uses(&self, i: usize) -> Uses<'_> {
         match &self.0[i] {
-            Row::Local(v) => instance_uses(&v.1, |u, _| visit(u)),
-            Row::Image(v) => {
-                for entry in &v.imports {
-                    visit(match entry {
-                        SavedUse::Call(t) => InstanceUse::Call(t),
-                        SavedUse::Address(n, ts) => InstanceUse::Address(n, ts),
-                    })
-                }
-            }
+            Row::Local(v) => Uses::Of(v.read()),
+            Row::Image(v) => match &v.imports {
+                Some(imports) => Uses::Saved(imports),
+                None => Uses::Of(self.read(i)),
+            },
         }
     }
     pub fn image_work(&self) -> (usize, usize) {
-        self.0
-            .iter()
-            .fold((0, 0), |(count, decoded), row| match row {
-                Row::Local(_) => (count, decoded),
-                Row::Image(v) => (count + 1, decoded + usize::from(v.value.get().is_some())),
-            })
+        let mut work = (0, 0);
+        for row in self.0.iter() {
+            if let Row::Image(v) = row
+                && v.imports.is_some()
+            {
+                work.0 += 1;
+                work.1 += usize::from(v.value.get().is_some());
+            }
+        }
+        work
     }
 }
-impl std::ops::Index<usize> for Bodies {
-    type Output = Named;
-    fn index(&self, i: usize) -> &Named {
-        self.0[i].get()
+impl Extend<(String, Stmt)> for Bodies {
+    fn extend<I: IntoIterator<Item = (String, Stmt)>>(&mut self, iter: I) {
+        iter.into_iter().for_each(|row| self.push(row));
     }
 }
-impl std::ops::IndexMut<usize> for Bodies {
-    fn index_mut(&mut self, i: usize) -> &mut Named {
-        self.0[i].local()
+impl FromIterator<(String, Stmt)> for Bodies {
+    fn from_iter<I: IntoIterator<Item = (String, Stmt)>>(it: I) -> Self {
+        let mut bodies = Self::default();
+        bodies.extend(it);
+        bodies
     }
 }
-impl Extend<Named> for Bodies {
-    fn extend<I: IntoIterator<Item = Named>>(&mut self, iter: I) {
-        self.0
-            .extend(iter.into_iter().map(|row| Row::Local(Arc::new(row))));
-    }
-}
-impl FromIterator<Named> for Bodies {
-    fn from_iter<I: IntoIterator<Item = Named>>(it: I) -> Self {
-        Self(it.into_iter().map(|v| Row::Local(Arc::new(v))).collect())
-    }
-}
-impl From<Vec<Named>> for Bodies {
-    fn from(v: Vec<Named>) -> Self {
+impl From<Vec<(String, Stmt)>> for Bodies {
+    fn from(v: Vec<(String, Stmt)>) -> Self {
         v.into_iter().collect()
     }
 }
@@ -294,11 +505,10 @@ impl Bodies {
     /// Part of the compiler-stamped sysroot. Call inside terms::with_ids.
     pub fn write_image(&self) -> Result<Vec<u8>, postcard::Error> {
         let mut out = postcard::to_allocvec(&self.len())?;
-        for (name, stmt) in self.iter() {
-            let mut nodes = Vec::new();
-            super::any::stmt_tys(stmt, &mut nodes);
-            // Types contributing to admission are always read in full.
-            let projection = nodes.is_empty().then(|| {
+        for row in self.iter() {
+            let stmt = &*row.read();
+            // What admission looks at is always read in full.
+            let projection = row.inert().then(|| {
                 let mut ids = References::default();
                 stmt.clone().ids(&mut ids);
                 let mut imports = vec![];
@@ -308,7 +518,7 @@ impl Bodies {
             let bytes = postcard::to_allocvec(stmt)?;
             out = postcard::to_extend(
                 &Record {
-                    name: name.clone(),
+                    name: row.name().to_owned(),
                     bytes: &bytes,
                     projection,
                 },
@@ -330,25 +540,21 @@ impl Bodies {
         while !input.is_empty() {
             let (record, tail) = postcard::take_from_bytes::<Record>(input).ok()?;
             input = tail;
-            let row = match record.projection {
-                None => Row::Local(Arc::new((
-                    record.name,
-                    postcard::from_bytes(record.bytes).ok()?,
-                ))),
-                Some((_, imports)) => {
-                    let stop = end - tail.len();
-                    let start = stop.checked_sub(record.bytes.len())?;
-                    Row::Image(Arc::new(Mapped {
-                        name: record.name,
-                        bytes: bytes.clone(),
-                        range: start..stop,
-                        store: store.clone(),
-                        imports,
-                        value: OnceLock::new(),
-                    }))
-                }
-            };
-            rows.push(row);
+            let value = OnceLock::new();
+            if record.projection.is_none() {
+                let body = postcard::from_bytes(record.bytes).ok()?;
+                value.get_or_init(|| Box::new(body));
+            }
+            let stop = end - tail.len();
+            let start = stop.checked_sub(record.bytes.len())?;
+            rows.push(Row::Image(Arc::new(Mapped {
+                name: record.name,
+                bytes: bytes.clone(),
+                range: start..stop,
+                store: store.clone(),
+                imports: record.projection.map(|(_, imports)| imports),
+                value,
+            })));
         }
         (rows.len() == count).then(|| Self(rows.into()))
     }
@@ -357,7 +563,52 @@ impl Bodies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chapter13::{Ty, terms::mk};
+    use crate::chapter13::{LogicalTy, Ty, terms::mk};
+
+    #[test]
+    fn what_one_holder_changes_of_a_body_is_its_own() {
+        let mut st = Store::new();
+        let t = mk::c(&mut st, "fact", &[]);
+        let shape = mk::scalar(&mut st, t);
+        let shape = mk::record_shape(&mut st, "Pair", &[("a".into(), shape)]);
+        let body = |t: Tm, depth: usize| {
+            (0..depth).fold(Stmt::Absurd { t }, |rest, i| Stmt::LetE {
+                x: format!("v{i}"),
+                ty: LogicalTy::Snap { s: shape },
+                value: t,
+                rest: Box::new(rest),
+            })
+        };
+        let mut program = Bodies::from(vec![("f".into(), body(t, 3)), ("g".into(), body(t, 1))]);
+        let (elaborated, last) = (program.shared(0), program.clone());
+        assert_eq!(*program.read(0), body(t, 3));
+        assert!(program.row(0) == elaborated && program.row(1) != elaborated);
+        program.edit(0, |body| {
+            let Stmt::LetE { rest, .. } = body else {
+                unreachable!()
+            };
+            *body = std::mem::replace(rest, Stmt::Absurd { t });
+        });
+        assert_eq!(*program.read(0), body(t, 2));
+        assert_eq!(*elaborated.read(), body(t, 3));
+        assert_ne!(program, last);
+        program.replace(0, &body(t, 3));
+        assert_eq!(program, last);
+        // Its ids can be replaced without a look at the statements.
+        struct Other(Tm);
+        impl Ids for Other {
+            fn tm(&mut self, _: Tm) -> Tm {
+                self.0
+            }
+            fn shape(&mut self, s: Shape) -> Shape {
+                s
+            }
+        }
+        let u = mk::c(&mut st, "other", &[]);
+        program.ids(&mut Other(u));
+        assert_eq!(*program.read(0), body(u, 3));
+        assert_eq!(*last.read(0), body(t, 3));
+    }
 
     #[test]
     fn image_checks_ids_and_keeps_admission_rows_eager() {
@@ -392,7 +643,8 @@ mod tests {
         assert_eq!(rows.image_work(), (1, 1));
         // Only a deferred statement refers to this id. A missing term
         // must reject the image before any statement is demanded.
-        let only_lazy: Bodies = vec![bodies[0].clone()].into();
+        let mut only_lazy = Bodies::default();
+        only_lazy.push_shared(bodies.shared(0));
         let bytes = emit(&mut st, &only_lazy);
         assert!(Bodies::read_image(&bytes, 0..bytes.len(), &frozen(&Store::new())).is_none());
     }

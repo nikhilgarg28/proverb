@@ -28,8 +28,8 @@ use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
 use super::{
-    Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
-    Stmt, Target, Tm, Ty, TyParam, exactly,
+    Arg, BodyRow, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program,
+    RVal, Stmt, Target, Tm, Ty, TyParam, exactly,
 };
 use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv, LogicRows};
 
@@ -376,9 +376,28 @@ pub struct BodyFills {
 }
 
 impl BodyFills {
-    fn apply(&self, st: &mut Store, body: &mut Stmt) {
+    pub(super) fn apply(&self, st: &mut Store, body: &mut Stmt) {
         body.fill(st, &self.terms);
+        self.add(st, body);
+    }
+
+    /// Write in all but the terms.
+    pub(super) fn add(&self, st: &Store, body: &mut Stmt) {
         body.splice(st, &self.splices, &self.defines);
+    }
+
+    /// Whether more than terms was found: parameters and arguments that the
+    /// body has no place for yet.
+    pub(super) fn adds(&self) -> bool {
+        !self.splices.is_empty() || !self.defines.is_empty()
+    }
+
+    /// Writes the terms, given each id of the body.
+    pub(super) fn writer<'a>(&'a self, st: &'a mut Store) -> impl super::ids::Ids + 'a {
+        super::fill::Fill {
+            st,
+            fs: &self.terms,
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -7302,11 +7321,14 @@ pub fn check_and_fill_library(
 }
 
 fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers, threads: usize) {
-    let ordinary = fills.iter().filter_map(|(slot, _)| slot.ordinary());
-    p.bodies.own(&ordinary.collect::<Vec<_>>(), threads);
-    for (slot, terms) in fills {
-        terms.apply(st, slot.body_mut(p));
+    let mut ordinary = Vec::with_capacity(fills.len());
+    for (slot, found) in fills {
+        match slot.ordinary() {
+            Some(i) => ordinary.push((i, found)),
+            None => slot.edit(p, |body| found.apply(st, body)),
+        }
     }
+    p.bodies.fill(st, &ordinary, threads);
 }
 
 struct BodyIndex<'a> {
@@ -7664,8 +7686,8 @@ impl Session {
 impl Snapshot {
     /// Whether the program had this body, under the same name.
     fn has_body(&self, body: &super::functions::Body) -> bool {
-        (self.bodies.get(body.name))
-            .is_some_and(|old| std::ptr::eq(&old.1, body.body) || exactly(|| old.1 == *body.body))
+        let old = self.bodies.get(body.name);
+        old.is_some_and(|old| exactly(|| body.body == *old))
     }
 
     fn capture(
@@ -7696,7 +7718,7 @@ impl Snapshot {
             scope_trait_mut: p.scope_trait_mut.clone(),
         };
         let bodies = p.bodies.shared_after(prefix);
-        let bodies = bodies.map(|body| (body.0.clone(), body)).collect();
+        let bodies = bodies.map(|body| (body.name().to_owned(), body)).collect();
         Self {
             lineage: st.lineage(),
             environment,
@@ -8239,7 +8261,7 @@ impl Placement {
             bodies.swap_remove(bodies.len() - 1);
         }
         for i in bodies.len()..given.len() {
-            bodies.push(given.shared(i));
+            bodies.push_shared(given.shared(i));
         }
         for &i in &self.checked {
             bodies.set(i, given.shared(i));
@@ -8312,8 +8334,8 @@ impl Session {
         let signatures = RowChanges::signatures(&base.program.fns, &p.fns);
         let (last, given) = (&base.program.bodies, &p.bodies);
         let stay = |&i: &usize| {
-            let names = last.get(i).zip(given.get(i));
-            names.is_some_and(|(a, b)| a.0 == b.0)
+            let rows = last.get(i).zip(given.get(i));
+            rows.is_some_and(|(a, b)| a.name() == b.name())
         };
         let implemented = retyped.touches(&[Table::Impl]);
         let directory = if signatures.is_empty() && !implemented && edits.iter().all(stay) {
@@ -8335,17 +8357,17 @@ impl Session {
             moved: vec![],
         };
         // Functions whose signature, or lack of one, is another.
-        let mut declared = vec![];
+        let mut declared: Vec<&str> = vec![];
         let mut gone = vec![];
         for &i in &edits {
-            if let Some((name, _)) = last.get(i)
-                && body(name).is_none()
+            if let Some(row) = last.get(i)
+                && body(row.name()).is_none()
             {
-                gone.push(name);
+                gone.push(row.name());
             }
-            if let Some((name, now)) = given.get(i) {
-                match base.body(name) {
-                    Some(b) if exactly(|| last[b].1 == *now) => placed.moved.push((i, b)),
+            if let Some(row) = given.get(i) {
+                match base.body(row.name()) {
+                    Some(b) if exactly(|| last.row(b) == row) => placed.moved.push((i, b)),
                     _ => drop(checks.insert(i, true)),
                 }
             }
@@ -8376,7 +8398,7 @@ impl Session {
                         restated.push(i);
                         base.program.fns.name(i)
                     } else {
-                        &last[i].0
+                        last.name(i)
                     };
                     if let Some(b) = body(name) {
                         checks.entry(b).or_insert(false);
@@ -8405,7 +8427,7 @@ impl Session {
                     match body(name) {
                         Some(b) => drop(checks.entry(b).or_insert(false)),
                         // an erased function's, which has its own table
-                        None if !gone.contains(&name) => return None,
+                        None if !gone.contains(&name.as_str()) => return None,
                         None => {}
                     }
                 }
@@ -8421,11 +8443,7 @@ impl Session {
             .iter()
             .map(|&i| base.program.fns.name(i).as_str())
             .collect();
-        for name in declared
-            .iter()
-            .map(|name| name.as_str())
-            .chain(restating.iter().copied())
-        {
+        for name in declared.iter().chain(&restating).copied() {
             let members = named.impls.get(name).into_iter().flatten();
             rows.extend(members.map(|&i| (Table::Impl, i)));
             if named.others.contains_key(name) {
@@ -8451,14 +8469,14 @@ impl Session {
         let jobs: Vec<_> = (checks.keys())
             .map(|&i| functions.ordinary_job(i))
             .collect();
-        let erased = |name: &String| base.signature(name).is_some_and(|sig| sig.erased);
+        let erased = |name: &str| base.signature(name).is_some_and(|sig| sig.erased);
         let erased = jobs.iter().any(|b| b.sig.erased)
             || retyped.touches(&[Table::Trait, Table::Impl])
             || declared.iter().chain(&gone).any(|name| erased(name));
         if erased {
             let all: Vec<_> = functions.jobs(Some(pinned)).collect();
             let all: Vec<_> = (all.iter().filter(|b| b.sig.erased))
-                .map(|b| (b.name, b.body))
+                .map(|b| (b.name, b.body.read()))
                 .collect();
             erase::erased_acyclic(&p.traits, &p.impls, &all).ok()?;
         }
@@ -8508,10 +8526,9 @@ impl Session {
 
         // What the edit declares has to be right on its own, and so has
         // what leads to a type that differs.
-        let new = |(&i, new): (&usize, &bool)| new.then(|| &p.bodies[i]);
+        let new = |(&i, new): (&usize, &bool)| new.then(|| p.bodies.row(i));
         let functions: std::collections::BTreeSet<_> = (declared.iter().copied())
-            .chain(checks.iter().filter_map(new).map(|b| &b.0))
-            .map(String::as_str)
+            .chain(checks.iter().filter_map(new).map(BodyRow::name))
             .chain(restating)
             .filter_map(|name| directory.positions(name))
             .collect();
@@ -8519,11 +8536,9 @@ impl Session {
         for &(i, _) in &functions {
             super::any::collect(p.fns[i].1.signature_types(), &mut nodes);
         }
-        for (&i, &new) in &checks {
-            if new || !retyped.is_empty() {
-                super::any::stmt_tys(&p.bodies[i].1, &mut nodes);
-            }
-        }
+        let read = (checks.iter()).filter(|&(_, &new)| new || !retyped.is_empty());
+        let read: Vec<_> = read.map(|(&i, _)| p.bodies.read(i)).collect();
+        (read.iter()).for_each(|body| super::any::stmt_tys(body, &mut nodes));
         rows.extend(statics.positions.iter().map(|&i| (Table::Static, i)));
         for &(table, i) in &rows {
             super::any::row_tys(p, table, i, &mut nodes);
@@ -8531,8 +8546,8 @@ impl Session {
         if !super::any::prepared(&k, st, &nodes) {
             return None;
         }
-        for (name, body) in checks.iter().filter_map(new) {
-            names::body(name, body).ok()?;
+        for body in checks.iter().filter_map(new) {
+            names::body(body.name(), &body.read()).ok()?;
         }
         let mut proved = 0;
         for &(i, body) in &functions {
@@ -8610,7 +8625,7 @@ impl Session {
             old.bodies.remove(name);
             old.solutions.remove(name);
             old.reads.remove(name);
-            bodies_changed.insert(name.clone());
+            bodies_changed.insert(name.to_owned());
         }
         old.reads.extend(reads);
         for (slot, terms) in &fills {
@@ -8828,7 +8843,7 @@ fn check_program_bodies(
         let erased_bodies: Vec<_> = bodies
             .iter()
             .filter(|b| b.sig.erased)
-            .map(|b| (b.name, b.body))
+            .map(|b| (b.name, b.body.read()))
             .collect();
         erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     }
@@ -8917,16 +8932,13 @@ fn check_program_bodies(
                 old.lineage = st.lineage();
                 for i in changed {
                     let body = p.bodies.shared(i);
-                    edits.insert(body.0.clone());
-                    old.bodies.insert(body.0.clone(), body);
+                    edits.insert(body.name().to_owned());
+                    old.bodies.insert(body.name().to_owned(), body);
                 }
             }
             if old.bodies.len() != p.bodies.len() - prefix {
-                let live: std::collections::HashSet<_> = p
-                    .bodies
-                    .iter_after(prefix)
-                    .map(|(n, _)| n.as_str())
-                    .collect();
+                let live: std::collections::HashSet<_> =
+                    p.bodies.iter_after(prefix).map(BodyRow::name).collect();
                 old.bodies.retain(|name, _| {
                     if live.contains(name.as_str()) {
                         true
@@ -9059,9 +9071,10 @@ fn check_local(
                             return Ok(None);
                         };
                         let job = &jobs[i];
-                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, job.body));
+                        let body = &*job.body.read();
+                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, body));
                         let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.sig, job.body, search)?;
+                            check_job(&kernel, &mut local, job.sig, body, search)?;
                         if fills.is_empty() {
                             return Ok(Some((reads, None)));
                         }
@@ -9122,8 +9135,9 @@ fn check_local(
         if checked {
             continue;
         }
-        k.rescope(super::any::fn_scope(st, sig, body));
-        match check_job(&k, st, sig, body, search) {
+        let body = body.read();
+        k.rescope(super::any::fn_scope(st, sig, &body));
+        match check_job(&k, st, sig, &body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {

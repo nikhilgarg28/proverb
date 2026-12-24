@@ -98,12 +98,15 @@ fn obligations_are_checked_before_they_disappear() {
     rejects(p, "arguments");
     let mut p = program(vec![]);
     p.fns.make_mut()[0].1.ret = c::FnResult::Owned { ty: c::Ty::Bool };
-    p.bodies.make_mut()[0].1 = c::Stmt::Ret {
-        o: c::Operand::Const {
-            c: c::Const::Bool { value: true },
+    p.bodies.replace(
+        0,
+        &c::Stmt::Ret {
+            o: c::Operand::Const {
+                c: c::Const::Bool { value: true },
+            },
+            gives: vec![],
         },
-        gives: vec![],
-    };
+    );
     rejects(p, "return unit or u32");
     let mut p = program(vec![]);
     p.fns.make_mut()[0].1.c_abi = true;
