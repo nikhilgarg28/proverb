@@ -563,6 +563,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Adt(id, _), c) => {
                 let adt = &self.cx.sigs.adts[&id];
                 let (name, tuple, field_names) = match c {
+                    Ctor::Variant(i) if adt.variants[*i].unlisted => return "_".into(),
                     Ctor::Variant(i) => (adt.variants[*i].name.clone(), true, Vec::new()),
                     _ => (
                         adt.name.clone(),
@@ -661,6 +662,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "values no arm matches".to_string()
             },
         );
+        if let Kind::Adt(id, _) = self.kind(sty)
+            && let adt = &self.cx.sigs.adts[&id]
+            && adt.variants.iter().any(|v| v.unlisted)
+        {
+            d = d.note(format!(
+                "`{}` has other forms, which have no name: only `_` or a binding matches them",
+                adt.name
+            ));
+        }
         if missing.iter().any(|m| m.contains('_'))
             && matches!(self.kind(sty), Kind::Int(IntTy::Usize | IntTy::Isize))
         {

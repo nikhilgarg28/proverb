@@ -26,10 +26,10 @@ use super::{
     Arg, Const, FnResult, FnSig, LArg, Listed, LogicalTy, Mode, Operand, Place, Program, RVal,
     Stmt, Target, Tm, Ty, TyParam,
 };
-use crate::proof_kernel::CheckedLogicEnv;
+use crate::proof_kernel::{AdmissionReuse, CheckedLogicEnv};
 
 use super::error::{Cause, FieldIndex};
-pub use super::error::{CoreError, Rule};
+pub use super::error::{CoreError, Rule, Why};
 use super::functions::{Body, Functions, Slot};
 
 /// A rejection, with the rule that rejects.
@@ -308,9 +308,17 @@ struct BodyReads {
     // renaming any static invalidates the entire snapshot.
     statics: Vec<usize>,
     signatures: Vec<usize>,
+    /// The definitions whose bodies the proof strategies of this body ran
+    /// (`logic.strategy.crate`). Everything else reads an opaque definition
+    /// by its type.
+    ran: std::collections::BTreeSet<String>,
 }
 
 impl BodyReads {
+    fn is_empty(&self) -> bool {
+        self.statics.is_empty() && self.signatures.is_empty() && self.ran.is_empty()
+    }
+
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
@@ -330,6 +338,9 @@ pub struct SearchContext<'a, 'p> {
     /// The elaborator's opaque identifier for a single hole. For a
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
+    /// The hole as written, applied to its request, where it has one
+    /// (`logic.prove.strategy`). The checker does not look at a request.
+    pub request: Option<Tm>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut BodyReads,
 }
@@ -416,21 +427,21 @@ pub trait Search: Sync {
         a: &LogicalTy,
     ) -> Option<Tm>;
 
-    /// `solve`, or why it found nothing, in the program's words, when the
-    /// search can say (`logic.hole.linear.fail`). The reason is for the
-    /// diagnostic only: it changes no verdict.
+    /// `solve`, or why it found nothing, when the search can say
+    /// (`logic.hole.linear.fail`). The reason is for the diagnostic only:
+    /// it changes no verdict.
     fn solve_or_why(
         &self,
         context: SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, LogicalTy)],
         a: &LogicalTy,
-    ) -> Result<Tm, Option<String>> {
+    ) -> Result<Tm, Option<Why>> {
         self.solve(context, st, l, a).ok_or(None)
     }
 
     /// A term for each hole of `t`, a term with holes in it written where
-    /// a term of type `a` is wanted (`elab.hole`).
+    /// a term of type `a` is wanted (`elab.hole`), or why there is none.
     fn complete(
         &self,
         _context: SearchContext<'_, '_>,
@@ -438,8 +449,8 @@ pub trait Search: Sync {
         _l: &[(String, LogicalTy)],
         _t: &Tm,
         _a: &LogicalTy,
-    ) -> Option<Vec<(u32, Tm)>> {
-        None
+    ) -> Result<Vec<(u32, Tm)>, Option<Why>> {
+        Err(None)
     }
 
     /// The proposition of a `let` that elaboration leaves a hole for, and
@@ -596,7 +607,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         self.term_here(s, proof, want).map_err(|err| {
             // A subgoal inside an explicit proof need not itself be a bound.
             if err.rule == Rule::ElabHole
-                && let View::Hole { id } = self.st.tm_view(*proof)
+                && let Some(id) = super::terms::hole(self.st, *proof)
             {
                 return err.because(Cause::MissingBounds(id));
             }
@@ -612,10 +623,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let t = t.fill(self.st, &vs);
         let mut context = SearchContext {
             hole: None,
+            request: None,
             kernel: self.k,
             reads: &mut self.reads,
         };
-        let View::Hole { id } = self.st.tm_view(t) else {
+        let Some(id) = super::terms::hole(self.st, t) else {
             let open: Vec<u32> = t.holes(self.st).into_iter().map(|(i, _)| i).collect();
             if open.is_empty() {
                 return Ok(t);
@@ -630,15 +642,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
-            let found = self
-                .search
-                .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
-            let Some(fs) = found else {
-                fail!(
-                    Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+            let found = match self.search {
+                Some(f) => f.complete(context, self.st, &s.logic, &t, a),
+                None => Err(None),
             };
+            let fs = found.map_err(|why| CoreError {
+                why: why.map(Box::new),
+                ..CoreError::new(
+                    Rule::ElabHole,
+                    "no fact in scope proves what the hole needs",
+                )
+            })?;
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
         };
@@ -648,6 +662,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return Ok(*p);
         }
         context.hole = Some(id);
+        context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
         let found = match self.search {
             Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
             None => Err(None),
@@ -690,6 +705,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             None => {
                 let context = SearchContext {
                     hole: Some(id),
+                    request: None,
                     kernel: self.k,
                     reads: &mut self.reads,
                 };
@@ -1941,9 +1957,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     let want = k.subst(self.st, &inst, &q.ty);
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
-                        if err.rule == Rule::ElabHole
-                            && matches!(self.st.tm_view(*t), View::Hole { .. })
-                        {
+                        if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
                             proof_argument_error(fs, err)
                         } else {
                             err
@@ -2366,6 +2380,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             let context = SearchContext {
                 hole: None,
+                request: None,
                 kernel: self.k,
                 reads: &mut self.reads,
             };
@@ -7315,6 +7330,8 @@ struct EnvironmentChanges {
     signatures: Vec<usize>,
     initializers: Vec<usize>,
     definitions: bool,
+    /// The opaque definitions with another body, where no other changed.
+    edited: Vec<String>,
 }
 
 impl EnvironmentChanges {
@@ -7323,13 +7340,14 @@ impl EnvironmentChanges {
     }
 
     fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
-        if self.definitions || (self.signatures.is_empty() && self.initializers.is_empty()) {
+        if self.definitions || (self.unchanged() && self.edited.is_empty()) {
             return self.definitions;
         }
         let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
         job.signature.as_ref().is_some_and(changed)
             || reads.get(job.name).is_some_and(|r| {
                 r.signatures.iter().any(changed)
+                    || self.edited.iter().any(|name| r.ran.contains(name))
                     || r.statics
                         .iter()
                         .any(|i| self.initializers.binary_search(i).is_ok())
@@ -7491,7 +7509,11 @@ impl Snapshot {
             && self.environment.reserved == p.reserved
     }
 
-    fn environment_changes(&self, p: &Program, same_logic: bool) -> Option<EnvironmentChanges> {
+    fn environment_changes(
+        &self,
+        p: &Program,
+        logic: &AdmissionReuse,
+    ) -> Option<EnvironmentChanges> {
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
@@ -7562,7 +7584,8 @@ impl Snapshot {
         Some(EnvironmentChanges {
             signatures,
             initializers,
-            definitions: !same_logic,
+            definitions: !logic.same_interface,
+            edited: logic.edited.clone(),
         })
     }
 }
@@ -7876,7 +7899,7 @@ fn check_program_bodies(
         *out = Some(k.fork_logic());
     }
     let changes = old.and_then(|old| {
-        let delta = old.environment_changes(p, logic.same_interface)?;
+        let delta = old.environment_changes(p, &logic)?;
         // A signature change can change erased status or call expansion.
         // Recheck declarations and cycles even if no body reads the edit.
         let same_set = old.defined == defined;
@@ -8066,9 +8089,10 @@ fn check_job(
     search: Option<&dyn Search>,
 ) -> Chk<BodyResult> {
     let result = check_recorded(k, st, sig, body, search);
-    let signatures = k.take_signatures();
+    let (signatures, ran) = k.take_reads();
     let mut result = result?;
     result.reads.signatures = signatures;
+    result.reads.ran = ran;
     Ok(result)
 }
 
@@ -8086,7 +8110,7 @@ fn check_local(
 ) -> Chk<Answers> {
     let tracking = dependencies.is_some();
     let mut record = |name: &str, reads: BodyReads| {
-        if (!reads.statics.is_empty() || !reads.signatures.is_empty())
+        if !reads.is_empty()
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);
@@ -8138,7 +8162,7 @@ fn check_local(
                 move || {
                     let mut kernel = logic();
                     if tracking {
-                        kernel.record_signatures();
+                        kernel.record_reads();
                     }
                     let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
@@ -8146,7 +8170,7 @@ fn check_local(
                             kernel.scope.clear();
                             impl_ok(&kernel, &mut local, impls, impls.unchecked[i])?;
                             // Only bodies record what they read.
-                            kernel.take_signatures();
+                            kernel.take_reads();
                             return Ok(None);
                         };
                         let job = &jobs[i];
@@ -8199,7 +8223,7 @@ fn check_local(
         impl_ok(&k, st, impls, i)?;
     }
     if tracking {
-        k.record_signatures();
+        k.record_reads();
     }
     for Body {
         signature: _,

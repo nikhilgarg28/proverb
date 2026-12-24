@@ -23,12 +23,14 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 mod admission;
 mod logic;
 mod props;
+
 pub use admission::declaration_errors;
+use logic::Evidence;
 
 /// The output vector is already a lookup table for small declarations.
 /// Build the reverse index only when the fifth distinct entry arrives.
@@ -228,6 +230,7 @@ pub struct SignatureEnd {
     pub tys: usize,
     pub terms: usize,
     pub locals: usize,
+    pub strategies: usize,
 }
 
 fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
@@ -584,6 +587,9 @@ struct Emit<'a> {
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
     opened_bodies: Vec<t::PathId>,
+    /// What finds the proof at each node, where it is not `check`
+    /// (`TypedDecl.strategies`).
+    strategies: BTreeMap<t::NodeId, t::Strategy>,
     tys: Vec<t::Ty>,
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -730,6 +736,7 @@ impl<'a> Emit<'a> {
             path_index: FastMap::default(),
             langs: Vec::new(),
             opened_bodies: Vec::new(),
+            strategies: BTreeMap::new(),
             tys: Vec::new(),
             ty_index: FastMap::default(),
             terms: Vec::new(),
@@ -762,6 +769,7 @@ impl<'a> Emit<'a> {
             lang,
             langs: self.langs,
             opened_bodies: self.opened_bodies,
+            strategies: self.strategies.into_iter().collect(),
             path,
             paths: self.paths,
             file: file.0,
@@ -1705,6 +1713,8 @@ impl<'a> Emit<'a> {
             tys: self.tys.len(),
             terms: self.terms.len(),
             locals: self.locals.len(),
+            // those of the body stand after it in the source
+            strategies: self.strategies.len(),
         };
         let body = match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
             // in a run-time body, a value's proof parts take their
@@ -2807,7 +2817,13 @@ impl<'a> Emit<'a> {
                 from: Box::new(self.term(from)?),
                 to: Box::new(self.term(to)?),
                 proof: match proof.first() {
-                    Some(&p) => Some(Box::new(self.term(p)?)),
+                    Some(&p) => Some(Box::new(match self.evidence(p)? {
+                        Evidence::Proof(term) => *term,
+                        Evidence::Strategy(strategy) => {
+                            self.found_by(p, strategy);
+                            self.open_proof(p)
+                        }
+                    })),
                     None => None,
                 },
             })
@@ -4182,15 +4198,16 @@ impl<'a> Emit<'a> {
                 }
             }
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
-            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+            // so is one of a parameter that is a function of the logic
+            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) || self.applies_function(n) => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
                 return e;
             }
             // `snap!(x)` and `model!(x)` in run-time code are logical: their
-            // value is a term (`logic.capture`)
-            K::SnapExpr | K::ModelExpr => {
+            // value is a term (`logic.capture`), as that of `names!` is
+            K::SnapExpr | K::ModelExpr | K::NamesExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
@@ -4377,13 +4394,9 @@ impl<'a> Emit<'a> {
         else {
             return unsupported(n, "a proof given with `by` to this operation");
         };
-        *proof = Some(if p.kind() == K::ComputeProof {
-            t::PrimProof::By(self.procedure(p)?)
-        } else {
-            let was = std::mem::replace(&mut self.logic, true);
-            let term = self.term(p);
-            self.logic = was;
-            t::PrimProof::Term(Box::new(term?))
+        *proof = Some(match self.evidence(p)? {
+            Evidence::Proof(term) => t::PrimProof::Term(term),
+            Evidence::Strategy(strategy) => t::PrimProof::By(self.found_by(p, strategy)),
         });
         Ok(target)
     }
