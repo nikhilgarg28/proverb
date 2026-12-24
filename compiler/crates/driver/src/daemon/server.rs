@@ -37,7 +37,8 @@ pub fn abandoned() -> bool {
 }
 
 /// How long a daemon stays without a command, in seconds from
-/// `PROVERB_DAEMON_IDLE`. With 0 it ends after the command that started it.
+/// `PROVERB_DAEMON_IDLE`. With 0 it ends after the command that started it,
+/// which waits until the results are on disk.
 pub(super) fn idle_limit() -> Duration {
     let given = std::env::var("PROVERB_DAEMON_IDLE").ok();
     let seconds = given.and_then(|s| s.parse().ok()).unwrap_or(3 * 60 * 60);
@@ -178,25 +179,30 @@ impl Daemon {
 
     fn run(&self, queue: &Receiver<Job>) -> io::Result<()> {
         let session = Session::forever();
-        let end = self.work_off(queue, session);
+        let last = self.work_off(queue, session);
+        let left = self.leave();
         session.save();
-        end
+        crate::kv::shutdown();
+        // Whoever gets the last answer may go on to delete the folders.
+        if let Some((command, reply)) = last? {
+            let _ = reply.send(&command);
+        }
+        left
     }
 
-    fn work_off(&self, queue: &Receiver<Job>, session: &mut Session) -> io::Result<()> {
+    /// Do commands until it is time to leave, and tell what is left to say
+    /// then.
+    fn work_off(
+        &self,
+        queue: &Receiver<Job>,
+        session: &mut Session,
+    ) -> io::Result<Option<(UnixStream, Reply)>> {
         // The command that started it is on its way.
         let mut patience = self.idle.max(Duration::from_secs(10));
         while let Ok(job) = queue.recv_timeout(patience) {
             patience = self.idle;
-            let (command, reply) = match job {
-                Job::Stop(command) => {
-                    self.leave()?;
-                    // Whoever asked may go on to delete the folders.
-                    session.save();
-                    crate::kv::shutdown();
-                    let _ = Reply::Ended(ExitCode::SUCCESS.into()).send(&command);
-                    return Ok(());
-                }
+            let last = match job {
+                Job::Stop(command) => (command, Reply::Ended(ExitCode::SUCCESS.into())),
                 Job::Work(command, request, _) if request.identity != self.identity => {
                     (command, Reply::Replaced)
                 }
@@ -207,6 +213,7 @@ impl Daemon {
                     }
                     self.served.fetch_add(1, Ordering::Relaxed);
                     match self.work(&command, request, &streams, session)? {
+                        Some(outcome) if self.idle.is_zero() => (command, Reply::Ended(outcome)),
                         Some(outcome) => {
                             let _ = Reply::Ended(outcome).send(&command);
                             crate::kv::save();
@@ -218,11 +225,9 @@ impl Daemon {
                     }
                 }
             };
-            self.leave()?;
-            let _ = reply.send(&command);
-            return Ok(());
+            return Ok(Some(last));
         }
-        self.leave()
+        Ok(None)
     }
 
     /// No command finds the daemon after this. One that did but got no

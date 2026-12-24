@@ -77,9 +77,9 @@ proverb daemon stop          # also ends the command that it works for
 A daemon belongs to one compiler and one set of `PROVERB_*` variables. A
 command from another compiler, or with other settings, replaces it. It leaves
 after three hours without a command. `PROVERB_DAEMON_IDLE` sets another number
-of seconds, and with 0 it leaves after each command, as tests and measurements
-want it. Its socket, and a log with its last words, are in
-`/tmp/proverb-<user id>`.
+of seconds. With 0 it leaves after each command, as tests and measurements
+want it, and the command ends when its results are on disk. The socket of a
+daemon, and a log with its last words, are in `/tmp/proverb-<user id>`.
 
 ## Artifacts and profiles
 
