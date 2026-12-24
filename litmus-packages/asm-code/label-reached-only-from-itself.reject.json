@@ -1,14 +1,15 @@
 {
-  "question": "On x86-64, may a block have a part that only the part itself jumps to?",
+  "question": "On x86-64, may a block have a label that only the code after it jumps to?",
   "spec": [
-    "asm.label"
+    "asm.label",
+    "ops.reachable"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        jump 'end;\n\n        'end needs(@(matches!(rax, Set(_)))) { rax.get() }\n\n        'round { jump 'round; }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{jmp};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        jmp('end);\n    'round:\n        jmp('round);\n    'end:\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

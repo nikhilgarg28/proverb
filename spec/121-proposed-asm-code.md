@@ -2,9 +2,9 @@
 
 **Every rule in this chapter is proposed by [RFC 0121](../design/rfcs/0121-asm-code.md), which
 awaits the owner. None is accepted or implemented.** It uses the bytes of a value from chapter 111
-(RFC 0111, proposed), the labels of chapter 97 (RFC 0097, proposed) and the memory rights of [chapter
-82](82-proposed-machine-model.md). The revisions at the end say what changes in other chapters. The
-open choices are on [asm-code](../issues/asm-code.md).
+(RFC 0111, proposed), the labels of chapter 97 (RFC 0097, proposed) and the memory rights of
+[chapter 82](82-proposed-machine-model.md). The revisions at the end say what changes in other
+chapters. The open choices are on [asm-code](../issues/asm-code.md).
 
 *Asm code* is the inside of an `asm` block and the body of an `asm fn`. An
 *instruction* is an `asm fn` that `std::arch` declares for one machine
@@ -16,21 +16,18 @@ r[syntax.asm]
 `asm` is a keyword. After it stand the name of an architecture (`asm.arch`) and a block or `fn`:
 
 ```
-asm-block   = `asm` name inputs? `{` statement* expr? part* `}`
+asm-block   = `asm` name inputs? `{` asm-item* expr? `}`
 inputs      = `[` (name `=` expr),* `]`
-part        = attr* lifetime parameters? needs? block
-            | lifetime `[` name `]` parameters? needs? `=` `[` target,* `]` `;`
+asm-item    = attr* lifetime `:` needs? | statement
 asm-call    = `inline`? call
-jump        = `jump` lifetime (`[` expr `]`)? args? hints? (`using` expr)? `;`
-target      = lifetime args? hints?
+label-table = `let` name `=` `[` lifetime,* `]` `;`
 function    = (`trusted` string)? (`logic` | `extern` | `asm` name)? `fn` ..
 ```
 
-Here `parameters` and `args` are lists in parentheses, and `hints` is a list after `#`
-(`syntax.expr.call`). The body of an `asm fn` may have parts too. An `asm` block is an expression
+The body of an `asm fn` has the same items. A lifetime alone is also an expression in the arguments
+of an `asm-call`, for a parameter of type `Label` (`asm.jump`). An `asm` block is an expression
 wherever an `if` is one, and needs no `;` as a statement. It runs, so it is an error in logical
-code. An `asm fn` is declared where a function is, but not in a trait or an `impl`. `jump` is a
-keyword in asm code only.
+code. An `asm fn` is declared where a function is, but not in a trait or an `impl`.
 
 ## What asm code contains
 
@@ -39,30 +36,34 @@ r[asm.code]
 parts of it that run are these and no others:
 
 - a call of an `asm fn`, `f(..)` or `inline f(..)`, as a statement or as `let () # (h) = f(..);`,
-  which names what it proves (`fn.contract.explicit`);
-- `if` and `while` with a condition for their test (`asm.cond`), and `loop`, with `else`, `break`,
-  `continue`, blocks `{ .. }`, and labels on loops and on blocks (`asm.flow`);
-- `jump`, and the parts that it goes to (`asm.label`);
-- in an `asm fn`, `return;`, which goes to the end of its body;
+  which names what it proves (`fn.contract.explicit`). A jump is such a call (`asm.jump`);
+- in an `asm fn`, `return;` (`asm.fn.call`, `asm.fn.expand`);
 - in an `asm` block, its value (`asm.block`).
 
 A declaration of stack data (`asm.stack`), and `let a = &p;` and `let a = &mut p;` for a register
-`p`, which name it (`values.alias`), emit nothing.
+`p`, which name it (`values.alias`), emit nothing. Nor does a label (`asm.label`). A table of labels
+(`asm.label.table`) puts nothing among the instructions.
 
-So every instruction that asm code runs is one that the program names, or a jump that `asm.flow`
-lists. The inputs of a block, in brackets before it, are ordinary code that runs first
-(`asm.input`). In asm code any other code that would run is an error that names the construct: an
-operator, a store with `=`, a call of another function, a `match`, a `for`, a `using`, a `?`, a
-closure, an `asm` block in asm code. So asm code drops and allocates nothing, and calls no ordinary
-function.
+So every instruction that asm code runs is one that the program writes, jumps included. The inputs
+of a block, in brackets before it, are ordinary code that runs first (`asm.input`). In asm code any
+other code that would run is an error that names the construct: an operator, a store with `=`, a
+call of another function, an `if` but for the one below, an `else`, a `match`, a `loop`, a `while`,
+a `for`, a `break`, a `continue`, a block in braces, a `using`, a `?`, a closure, an `asm` block in
+asm code. So asm code drops and allocates nothing, and calls no ordinary function.
 
+An `if` whose test is made of `cfg!`s alone is selected by `cfg.helpers`, and only what it selects
+is asm code. It emits nothing itself. It has no label in its braces. A label may have a `#[cfg]`
+instead.
+
+No optimization hint (the hints RFC, PR 366) may stand in asm code, since a hint is a preference and
+here every instruction and its place is fixed.
 
 r[asm.proof]
 Logical code may stand in asm code wherever it may stand in a function's body:
 logical `let`s and kept bindings, proofs and proof steps such as `prove`, and calls of
 logic fns and of erased functions (`fn.erase`). It emits nothing. A register named in
 logical code is the union that it is there (`logic.capture`), as a place's name is its
-value. `gives` and kept bindings of a loop mean what they do in ordinary code.
+value.
 
 ## The architecture
 
@@ -230,14 +231,15 @@ add(&mut rcx, r9);            // reject: nothing proves that r9 is `Set`
 r[asm.reg.facts]
 What a register holds is a value of an ordinary type, so facts about it follow the ordinary rules. A
 write is a new version of the place (`logic.version`), and a fact about `rax` outlives a write to
-`rcx`. Joins, loops and their exits are those of `elab.join`, `logic.kept.loop` and
-`logic.facts.loop-exit`. So what a branch or a round proves about a register that it writes ends
-with it, that the register is `Set` included, unless a kept binding carries it:
+`rcx`. Where paths meet, at a label, `asm.label.facts` says what is known. So what one path proves
+about a register that it writes ends there, that the register is `Set` included, unless the label
+asks for it:
 
 ```
-let mut regs: @(rdi === Set(at) && matches!(rax, Set(_))) = _;
-if equal() { mov(&mut rax, 1); regs = _; }
-rax.get()                                       // reject without `regs`
+    jne('one);
+    mov(&mut rax, 1);
+'one: needs(@(matches!(rax, Set(_))))           // each way here proves it
+    rax.get()                                   // reject without the `needs`
 ```
 
 `r === Set(e)`, for a register or a `Mem` `r` that holds a number and any number `e`, says that `r`
@@ -251,8 +253,8 @@ proving `matches!(r, Set(_))` and `r.get() === e`.
 - `num(b) <= 1`, for each `num(b)` in a fact or a goal.
 
 Asm code often has one value that stands for the bytes of another: in a read of a register, a memory
-operand for a place of another type, or a `transmute` in an input. Then, where the bytes are those of
-a value of both types, these are known:
+operand for a place of another type, or a `transmute` in an input. Then, where the bytes are those
+of a value of both types, these are known:
 
 - between unsigned integers of one width, such as `usize` and `u64`, the number is the same;
 - between a signed `s` and an unsigned `x` of `b` bits, `s` is in the range of its type and
@@ -332,8 +334,8 @@ Asm code uses the surrounding function's locals and parameters under the
 ordinary rules for borrowing and assignment: plain frame places as operands,
 and any place, plain or not, lent as the right to memory (`asm.mem.right`).
 
-Control leaves a block only with its value. A `return` or `?` in it, and a
-`break` or `continue` of a loop outside it, are errors.
+Control leaves a block only at its end, with its value. A `return`, a `?` and a jump out of it are
+errors. A block whose end no path reaches has no value there and the type `!`.
 
 To the code around it, a block changes the registers and flags that it or the functions it
 calls take by `&mut` or that are its inputs, the places it lends by `&mut`, and
@@ -341,11 +343,10 @@ nothing else.
 
 r[asm.block.facts]
 What is known at a block's end about its value, and about things that the block does not change, is
-known outside, as for any block. With parts, a block may end in several places (`asm.label`), and
-what is known is what holds at each, about the value that each gives. Where such a fact names a
-register or a flag, it stands for what that held. A fact that names a variable or memory that the
-block changed ends with the block. A block passes such a fact on as a proof in its value, whose type
-may name variables that the block has set by its end:
+known outside, as for any block. Where such a fact names a register or a flag, it stands for what
+that held. A fact that names a variable or memory that the block changed ends with the block. A
+block passes such a fact on as a proof in its value, whose type may name variables that the block
+has set by its end:
 
 ```
 let mut low: u64;
@@ -378,11 +379,12 @@ and, for an instruction only,
 | `R` for a register type `R` | registers that it reads before it writes |
 | `T` for a type that a register can be read as | an input (`asm.operand`) |
 | `Address` | an address (`asm.mem.address`) |
+| `Label` | where it jumps to (`asm.jump`) |
 
 It may have type, const and logical parameters. `Gpr<D>` with a type parameter `D: General` is any
 general register, chosen by each call. In the type of a parameter the name of a register union
 alone, as in `&mut Gpr`, stands for this, with a type parameter of its own. An `asm fn` has no
-result, unless it is a condition (`asm.cond`).
+result, unless it is a jump (`asm.jump`).
 
 A register or a `Mem` that a signature takes by `&` or by value, in parentheses or in `needs`, is
 `Set`: the call proves it and the body knows it. One taken by `&mut` may be `Unset`, so a function
@@ -442,8 +444,7 @@ it does elsewhere. The copy returns by giving the room back, and `ret`. None of 
 or a register that asm code can name. The stack pointer is aligned at each call for what the copies
 behind it need.
 
-Where `asm.flow` makes a jump of a `return`, it goes to the end of the copy. The copy returns there,
-if such a jump or a path through the body arrives. Any other `return` returns in its place.
+A `return;` in the body does this in its place, and so does the body's end where a path reaches it.
 
 A frame place of the caller lies elsewhere for the copy. So a `Mem` argument whose address has one
 as its base, or is one, is an error that names both ways out: `inline`, or its address in a
@@ -466,13 +467,14 @@ asm x86_64 [rdi = s.ptr()] {
 ```
 
 r[asm.fn.expand]
-`inline f(..)`, for an `asm fn` `f` that has a body, stands for the body: its instructions are placed
-where the call is, with the call's registers and places in place of the parameters. There is no call
-instruction and no frame, and the stack data of `f` is in the frame around the call. `inline` is
-about this one call. The calls in the body of `f` are what they are there.
+`inline f(..)`, for an `asm fn` `f` that has a body, stands for the body: its instructions are
+placed where the call is, with the call's registers and places in place of the parameters. There is
+no call instruction and no frame, and the stack data of `f` is in the frame around the call. A
+`return;` in the body is one jump instruction, `jmp` or `b`, to the end of the expansion. `inline`
+is about this one call. The calls in the body of `f` are what they are there.
 
 `inline` is a word of asm code only, and stands only before a call. Something else that is called
-`inline` or `jump` cannot be named in asm code, and the error asks to rename it. An instruction is
+`inline` cannot be named in asm code, and the error asks to rename it. An instruction is
 itself in any case, so `inline` before one is an error. An `asm fn` takes no hint on inlining, since
 each call says it.
 
@@ -724,195 +726,146 @@ mov(&mut rax, rdi.index(rcx, 8).mem(&xs[i]));   // mov rax, [rdi+rcx*8]
 mov(&mut rax, rdi.mem());                       // reject: no right to that memory
 ```
 
-## Conditions and control flow
+## Jumps and labels
 
-r[asm.cond]
-A *condition* is an instruction declared with a result, `-> (b: bool)`: a
-conditional jump, which reads flags or a register, and whose opposite the architecture has too. It
-stands only as the whole test of an `if` or a `while`, or there after one `!`. In a branch its
-`gives` is known, with `true` or `false` in place of `b`. `if h: c()` names that proof.
-An `if` on `cfg!` is selected by `cfg.helpers`. What stays of its test is no condition and emits
-nothing: where `p` holds, `if cfg!(p) { A }` emits only `A`, and its paths are those of an `if`.
-After `cfg!(p) &&` a condition stands as the whole test. The test of a `while` in asm code has no
-`cfg!`.
+r[asm.jump]
+Asm code runs in the order written, but for its jumps, calls and returns. A *jump* is an instruction
+with a parameter of type `Label` and a result that says whether it jumps:
 
 ```
-cmp(rdi, rsi);
-if below() { mov(&mut rax, 1); }            // jae past the mov
+#[instruction("jne {to}")]
+trusted "Intel SDM, Jcc" asm x86_64 fn jne(to: Label) -> (taken: bool)
+    needs(z: Zero, @(matches!(z, Set(_))))
+    gives(@(taken === !z.get()));
+
+#[instruction("loop {to}")]
+trusted "Intel SDM, LOOP" asm x86_64 fn loop_(to: Label) -> (taken: bool)
+    needs(c: &mut Rcx, @(matches!(c, Set(_))))
+    gives(@(final!(c) === Set((c.get() + 18446744073709551615) % 18446744073709551616)),
+          @(taken === (0 < final!(c).get())));
 ```
 
-r[asm.flow]
-Control flow in asm code becomes these jumps and no others, in every build, with the code in the
-order it is written. What emits nothing does not count in these forms: logical code, a name for a
-register, a declaration, plain braces, and an `else` with nothing else in it. A call of an `asm fn`
-always counts, even one that emits nothing. Where several rows fit, the last one does:
+The argument is a label of the same block or body, `jne('next);`, or an element of a table
+(`asm.label.table`). The call is a statement, and its result is used in no other way. At the label
+its `gives` is known with `true` for `taken`, and at the next statement with `false`. What the next
+statement knows is named as after any call, `let () # (h) = jne('next);`. What the instruction
+writes is written on both ways.
 
-| Written | Becomes |
-|---|---|
-| `if c { A }` | a jump past `A` if not `c`; `A` |
-| `if c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump past `B`; `B` |
-| `if c { break; }`, and the same with `continue`, a label, `return`, or a jump to one part | a jump there if `c` |
-| `break;`, `continue;`, with a label or without, and `return;` | a jump there |
-| `'l: { A }` | `A`, in which `break 'l` is a jump to its end |
-| `loop { A }` | `A`; a jump to its top |
-| `loop { A if c { B } }`, where no path reaches the end of `B` or starts the loop's next round | `A`; a jump to the top if not `c`; `B` |
-| `while c { A } else { B }` | a jump to `B` if not `c`; `A`; a jump to the start of `A` if `c`; `B` |
+A jump that always jumps, as `jmp` and `b` do, has the result `!`. No path goes on after it, and the
+next statement is an error unless a label stands before it (`ops.reachable`).
 
-So a `while` runs one jump in each round. Its test is written once and stands in the code twice,
-before the first round and after each one, where `continue` goes. In proofs it is one test at the
-top, as in any `while`.
+So a jump is one instruction, the one that is written, also where it goes to the line that follows.
+Only an instruction has a parameter of type `Label`: an `asm fn` with a body does not jump into the
+code that calls it.
 
-A jump that is never reached, and one to the instruction that comes next, are left
-out, until there is none. A statement that no path reaches is an error, as elsewhere
-(`ops.reachable`).
-
-A label on a block gives forward jumps to one point, by the rules of ordinary code
-(`ops.block.label`). Its end is a join of the paths there, so what a path has proved since the block
-began needs a kept binding.
+```
+    cmp(rdi, rsi);
+    jae('done);
+    prove!(rdi.get() < rsi.get());              // `jae` did not jump
+```
 
 r[asm.label]
-After its statements an `asm` block, and the body of an `asm fn`, may have *parts*, each with a
-label and a contract of its own:
+A *label*, `'next:`, names the place where it stands. It may have a contract, `'next: needs(..)`, a
+list of propositions that is a signature for `unfold!` (`logic.unfold.scope`). It emits nothing.
+Control goes on into it from the line above, where that line can finish, and arrives by the jumps
+that name it. Each of these is a *way in*.
 
-```
-asm x86_64 [rax = 0, rcx = n] {
-    jump 'test(0, n);
+The labels of a block, or of the body of an `asm fn`, are distinct. They are in scope in all of it,
+before and after, and nowhere else: a block does not see the labels around it. A label that no path
+from the start reaches is an error (`ops.reachable`), and so is one that nothing names. A jump that
+`cfg` leaves out names nothing, so a label that only such a jump names has the same `#[cfg]`.
 
-    'top(a: Nat, c: Nat)
-        needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c + 2 === 2 * n))
-    {
-        add(&mut rax, 2);
-        jump 'test(a + 2, c);
-    }
+That a program ends is not proved, as it is not for a loop.
 
-    'test(a: Nat, c: Nat)
-        needs(@(rax === Set(a)), @(rcx === Set(c)), @(0 < c), @(a + 2 * c === 2 * n))
-    {
-        dec(&mut rcx);
-        if not_equal() { jump 'top(a, c - 1); }
-        rax.get()
-    }
-}
-```
+r[asm.label.facts]
+Each way into a label proves the label's `needs`, for the registers, places and logical variables as
+they are then, and with what the jump says where it jumps. It does so with `_`, or by name after
+`#`, as in `jne('next) # (h)`. The code after the label is checked once, whatever the number of ways
+in.
 
-The parameters of a part are logical values and not permissions. Its `needs` holds propositions, and
-is a signature for `unfold!` (`logic.unfold.scope`). Neither emits anything. A permission reaches a
-part under the name that it has outside the part (`asm.label.check`). The labels of a block are
-distinct from each other and from those of its loops and blocks. They are in scope in the whole
-block and nowhere else. A part that no path from the start of the block reaches, by jumps and
-tables, is an error (`ops.reachable`). A jump in code that `cfg` leaves out is no path, so a part
-that only such code reaches has the same `#[cfg]`.
+The *branch point* of a label is the last point before it that every path from the start to the
+label passes: after a jump, before what it says of `taken`, or after another statement or another
+label. For the top of a loop it is the end of the line above, and for code that jumps skip it is the
+first of these jumps. The code after a label knows
 
-`jump 'l(e, ..);` goes to the part `'l`. It proves the `needs` of `'l` for these arguments, as a
-call does, with `_` or a list after `#`. No path goes on after it. It may stand in an `if`, a loop
-or a labelled block, and leaves it. Every alias and loan that the block made after its opening
-(`asm.label.check`) ends first, and what is known of an alias is known of its register.
-
-In a block with parts, each path through the statements ends in a jump or in the block's value, and
-so does each path through a part. All values have one type. A block without a value has `()` there,
-and an `asm fn` has `return;`. Only at the end of the last part neither is needed. So the end of any
-other part, or of the statements, is an error, and is never taken for a way into the part that
-follows. A block that no path ends has the type `!`.
-
-r[asm.label.check]
-The *opening* of a block with parts is its inputs and its statements before the first that contains
-a `jump`. A part is checked once, on its own, whatever jumps to it. In scope are its parameters, the
-names in scope at the block, and those that the opening declares outside braces. These are known at
-a part's start, and nothing else:
-
-- its `needs`;
-- what is known at the end of the opening about things that nothing after the opening changes, in
-  the rest of the statements or in any part, and about values that places held, such as `a0` after
-  `let a0 = snap!(acc);`. A write to a part of a place, or by another name for it, changes it;
+- the label's `needs`;
+- what is known at the branch point, except about what is changed on a path from there to the label.
+  These are the paths that do not come back to the branch point. One may pass the label itself, as a
+  round of a loop does;
 - its kept bindings, below.
 
-So a register that the opening sets and nothing changes later keeps its facts in every part. A jump
-through a table changes its scratch register.
+A path changes what an instruction on it takes by `&mut`, writes or lends for writing, and a logical
+variable that it assigns. Such a thing has a new value at the label, of which nothing else is known.
+A fact about a value that a place held, such as `a0` after `let a0 = snap!(acc);`, is not about the
+place, and stays.
 
-A kept binding in scope at the parts, a proof or a permission, is treated as at the top of a loop
-(`logic.kept.loop`, `logic.kept.deed`). Where something after the opening assigns it, each jump to a
-part proves its template for the things as they are then, and it is known so at each part's start. A
-jump is an error where it does not hold. One that nothing after the opening assigns is known at a
-part only as above, where nothing changes what its type names. So what all parts have in common can
-be said once, and what only some have in common stands in their `needs`:
+The names in scope after a label are those of the branch point. Every alias and loan that was made
+after it ends at the way in, and what is known of an alias is known of its register.
+
+A kept binding, a proof or a permission, that a path from the branch point to the label assigns is
+treated as at the top of a loop (`logic.kept.loop`, `logic.kept.deed`): each way in proves its
+template for the things as they are then, and it is known so after the label. So what many labels
+ask for can be said once:
 
 ```
-let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;
-jump 'next;
-
-'next {                                         // knows `regs`
-    add(&mut rax, rdi);
+    let mut i: Nat = 0;
+    let mut at: @(rdi === Set(xs.ptr().addr() + 8 * i)) = _;
+'next: needs(@(i < xs.len()), @(matches!(rax, Set(_))), @(rcx.get() + i === xs.len()))
+    add(&mut rax, rdi.mem(&xs[i]));             // knows `at` and the `needs`
+    lea(&mut rdi, rdi.at(8));
     dec(&mut rcx);
-    regs = _;                                   // without this the parts do not know `regs`
-    if not_equal() { jump 'next; }
-    rax.get()
-}
+    i = i + 1;
+    at = _;
+    jne('next);                                 // proves all four for the new `i`
 ```
 
-The state of each place at the start of a part is the join of its states at all jumps there, those
-through tables included (`values.open.join`). A place that the block opens for a dependent field
-(`values.open.dependent`) has to be whole at a jump.
+A place without a value at one way in has none after the label (`values.open.join`), so stack data
+counts as written if every way in has written it. A place that the block opens for a dependent
+field (`values.open.dependent`) has to be whole at each way in.
 
-That a program ends is not proved, as for a loop.
-
-r[asm.label.code]
-The parts stand in the order written, after the code of the statements. A `jump` is one jump
-instruction. It is none where its part is the code that comes next. Where a path ends with the
-block's value, the moves that take the value out stand there, and then a jump to the block's end
-where that does not come next.
+An error about something that is not known after a label names the jump or the line whose path
+changes it.
 
 r[asm.label.table]
-A part may be a *table* of parts that have code:
+`let ops = ['add, 'sub, 'stop];` in asm code declares a *table* of labels of the same block or body.
+It emits nothing there. `ops` is a place in memory that the program cannot write, as a static is, of
+the type `[Label; 3]`. A `Label` has 8 bytes, and is read as a `u64`, `l.addr()`: the address of the
+first instruction after the label. A table may be named before the labels in it, and in no value,
+input or call but these:
 
 ```
-'op[i](pc: Nat) needs(@(rsi === Set(pc)), ..) = ['add(pc), 'sub(pc), 'stop(pc)];
+    lea(&mut r8, ops);                          // x86-64: the table's address
+    jmp_mem(r8.index(rdi, 8).mem(&ops[k]));     // goes where the entry says
+
+    adrp(&mut x9, ops);                         // aarch64
+    add_lo12(&mut x9, ops);
+    ldr(&mut x9, x9.index(x1, 8).mem(&ops[k]));
+    br(x9, ops[k]);                             // asks for x9 === Set(ops[k].addr())
 ```
 
-`jump 'op[r](e, ..) using t;` goes to the part at the place in the table that the general register
-`r` holds. `t` is a general register other than `r`, which the jump takes by `&mut`. Nothing is
-known of what it holds afterwards. The jump proves that `r` is `Set` and that its number is less
-than the length of the table. After the change of `t` it proves the rest: that each argument, read
-before the change, has its parameter's type, the `needs` of the table for this number and these
-arguments, and the kept bindings.
+`k` is logical, and has to be less than the length of the table (`asm.mem.right`). Such a jump is a
+way into each label of the table. Into the one at place `j` it knows that `k === j`. It always
+jumps.
 
-The table is checked once: for each place `k`, the `needs` of the part there, for the arguments
-written, are proved from what is known at the start of the table (`asm.label.check`) with `k` for
-`i`. A table stands for no code. A jump through it is these instructions, with the addresses of the
-parts in memory that the program cannot write:
+Where the target asks for it, the code after a label in a table starts with a landing instruction,
+such as `endbr64` or `bti j`.
 
-| x86-64 | aarch64 |
-|---|---|
-| `lea t, [table]`; `jmp [t+r*8]` | `adrp t, table`; `add t, t, :lo12:table`; `ldr t, [t, r, lsl 3]`; `br t` |
-
-`if c { jump 'op[r](..) using t; }` is a jump past these if not `c`, and then these. Where the
-target asks for it, a part in a table starts with a landing instruction, such as `endbr64` or `bti
-j`.
-
-r[asm.flow.align]
-`#[align(N)]` before a `loop` or a `while` in asm code makes the address of the first instruction of
-its body a multiple of `N`, a power of two from 2 to 128. The compiler puts instructions without
-effect before it. They run where the loop is entered and not between its rounds.
-
-r[asm.flow.out-of-line]
-`#[out_of_line]` before an `if` without `else` in asm code places its body behind the code of the
-function, or of the copy (`asm.fn.call`), that contains the asm code: a jump there if `c`, and at
-the body's end a jump back. It takes the place of the rows of `asm.flow` for this `if`. Several such
-bodies stand in the order of their `if`s, and one inside another after it. No optimization hint (the
-hints RFC, PR 366) may stand in asm code, since a hint is a preference and here every place is
-fixed.
+r[asm.label.align]
+`#[align(N)]` before a label makes the address of the first instruction after it a multiple of `N`,
+a power of two from 2 to 128. The compiler puts instructions without effect before it. They run
+where control goes on into the label from the line above, and not on a jump there.
 
 ## What is guaranteed
 
 r[asm.exact]
 From the first instruction of a block to its last, the machine code has the instructions that the
 block and its expansions name, with their operands and in their order, one call instruction for each
-call that is not `inline` (`asm.fn.call`), the jumps and places of
-`asm.flow`, `asm.flow.out-of-line`, `asm.label.code` and `asm.label.table`, and the padding of
-`asm.flow.align`. The compiler adds no other,
-and replaces, merges, reorders and drops none. The assembler may choose among the encodings of one
-instruction that have the same operands in the same places. Where the machine has no encoding for
-what is written, as for a frame place too far from the stack pointer or a jump too long, the program
-is refused and the error names the instruction.
+call that is not `inline` (`asm.fn.call`), one jump for each `return` of an expansion
+(`asm.fn.expand`), the landing instructions of `asm.label.table`, and the padding of
+`asm.label.align`. The compiler adds no other, and replaces, merges, reorders and drops none. The
+assembler may choose among the encodings of one instruction that have the same operands in the same
+places. Where the machine has no encoding for what is written, as for a frame place too far from the
+stack pointer or a jump too long, the program is refused and the error names the instruction.
 
 The same holds of a copy from its first instruction to its last, but for its `ret`s and the
 instructions for its frame that `asm.fn.call` describes.
@@ -957,9 +910,9 @@ One function is one operation of one width: `mov` reads and writes 8 bytes, `mov
 bytes above them to 0, `mov8` one, and `mov_mem` stores 8. A load, store or move of a vector
 register has the type that it moves as a type parameter, which the call writes: `movdqu<[u32; 4]>`.
 A function's name is the manual's mnemonic, with a suffix where one mnemonic is several functions,
-and with `_` where the mnemonic is a Proverb word (`str_`). A condition, and an idiom such as `zero`
-for `xor r, r`, is named for what it does. The attribute of a condition gives two texts, the jump
-and its opposite.
+and with `_` where the mnemonic is a Proverb word (`str_`). An idiom such as `zero` for `xor r, r`
+is named for what it does. Of the names that a manual has for one jump, such as `je` and `jz`, each
+is a function.
 
 No instruction is declared that
 
@@ -967,7 +920,7 @@ No instruction is declared that
   rounding mode;
 - reads something that other instructions change and no register stands for, such as the adjust
   flag;
-- jumps other than as a condition, calls, returns, or enters the operating system. A call of an
+- jumps other than as `asm.jump` says, calls, returns, or enters the operating system. A call of an
   ordinary function stands between two blocks;
 - uses thread or segment registers, or needs a privilege;
 - orders memory between threads, or stores outside that order, as non-temporal stores do.
@@ -978,10 +931,10 @@ No instruction is declared that
 
 Accepting the RFC changes these rules in their own chapters:
 
-- `syntax.lex.names`: `asm` joins the keywords, and `jump` and `inline` in asm code.
-  `syntax.lex.contextual`: `needs` is a word after a part's label and parameters too. `syntax.fn`:
-  the productions of `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a
-  statement may be a `jump`.
+- `syntax.lex.names`: `asm` joins the keywords, and `inline` in asm code. `syntax.lex.contextual`:
+  `needs` is a word after a label in asm code too. `syntax.fn`: the productions of `syntax.asm`.
+  `syntax.stmt`: `block-like` gains `asm-block`, and in asm code an `asm-item` may stand where a
+  statement does.
 - `cfg.helpers`, in all code: "An `if` expression in a body whose test is `cfg!(p)`, or a chain of
   `&&` that begins with it, is selected before names are looked up, as by `#[cfg]`. Where `p` is
   false, it is its `else`, as a block, or `()`. Where `p` is true and is the whole test, an `if`
@@ -997,14 +950,13 @@ Accepting the RFC changes these rules in their own chapters:
 - `cfg.placement`, in all code: "`cfg!`, as the source has it before any `if` is selected, is an
   error in a declaration's own types, parameters, bounds, `needs` and `gives`, and in the conditions
   of a `prop`. In the contents of a body, outside the signature of a declaration nested there, and
-  in the value of a `const` or a `static` it is a Boolean like another, but for `cfg.helpers`. A part
-  of asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains `cfg!`, and still has no `if`:
-  two constants, each with its `#[cfg]`, give one name two values. So the text of a signature says
-  the same in every configuration, as far as the declarations that it names do.
-- `syntax.lex.label` of chapter 97: in asm code a label also stands before a part, before the `[` of
-  a table, among a table's targets, and after `jump`. A part's label is a name as any label is, so no
-  keyword. An `asm` block does not see the labels around it.
-- `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
+  in the value of a `const` or a `static` it is a Boolean like another, but for `cfg.helpers`. A
+  label in asm code (`asm.label`) may have a `#[cfg]`." `const.expr` gains `cfg!`, and still has no
+  `if`: two constants, each with its `#[cfg]`, give one name two values. So the text of a signature
+  says the same in every configuration, as far as the declarations that it names do.
+- `syntax.lex.label` of chapter 97: in asm code a label also stands before any item, among the
+  arguments of a call, and in a table. There it stands before no loop and no block.
+- `syntax.attr`: `#[instruction(..)]`, and `#[align(N)]` before a label in asm code, join the
   table.
 - `builtin.syntax` and `syntax.expr.builtin`: `operand!`, of one register or operand, joins the
   forms. It stands only in asm code and in the signature of an `asm fn`.
@@ -1014,13 +966,13 @@ Accepting the RFC changes these rules in their own chapters:
 - `values.modes.meaning`: "Whether a pointer or a copy is passed is not observable, except where the
   signature has `.ptr()` of the parameter or of a part of it: a place with a name is then passed by
   a pointer (`asm.mem.address`)."
-- `values.alias.exclusive`, `values.local` and `logic.capture`: `p.ptr()` does not use `p`, which may
-  be lent, moved out or without a value.
+- `values.alias.exclusive`, `values.local` and `logic.capture`: `p.ptr()` does not use `p`, which
+  may be lent, moved out or without a value.
 - `values.local`, `values.open.borrowed` and `core.check.element`: a frame place without a value may
   be lent to a `&mut Mem<T>` (`asm.operand.memory`). `heap.grant`: so may the cell of an `Uninit`
   slot, which is then `Init`.
-- `values.open.join`: the paths that meet at a part are all jumps to it. Stack data may be filled
-  element by element (`asm.stack`).
+- `values.open.join`: the paths that meet at a label in asm code are its ways in. Stack data may be
+  filled element by element (`asm.stack`).
 - `ops.union` and `values.drop.union`: "A value of a union type that is `Copy` drops as nothing, so
   assigning to a place of such a type needs nothing known of it."
 - `values.exclusive` and `values.exclusive.extent`: what a call of an `asm fn` holds, and for
@@ -1049,6 +1001,7 @@ Accepting the RFC changes these rules in their own chapters:
 - `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
   `is_aligned` on a target without asm code, and the facts that `asm.mem.address` states about every
   address join what is trusted.
-- `ops.reachable`: a `jump` joins the statements that cannot finish.
+- `ops.reachable`: in asm code a statement that no path reaches, by jumps and from line to line, is
+  an error, and a label is what makes one reached after a jump that always jumps.
 - `fn.erase`: the body of an erased function has no `asm` block, and an `asm fn` is never erased.
 - the optimization hints RFC: no hint stands in asm code or before an `asm fn`.

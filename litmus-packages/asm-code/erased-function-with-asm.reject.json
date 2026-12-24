@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::logical::False;\n\n#[attr(Erase)]\nfn bad() -> @(False) {\n    asm x86_64 { jump 'a; 'a { jump 'a; } }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{jmp};\nuse std::logical::False;\n\n#[attr(Erase)]\nfn bad() -> @(False) {\n    asm x86_64 { 'a: jmp('a); }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

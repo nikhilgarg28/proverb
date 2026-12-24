@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, may a part read a register that every jump leaves `Set`, if its `needs` does not say so?",
+  "question": "On x86-64, may code after a label read a register that a round changes and leaves `Set`, if the label does not ask for it?",
   "spec": [
-    "asm.label.check"
+    "asm.label.facts"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::add;\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        jump 'next;\n\n        'next {\n            add(&mut rax, 1);\n            rax.get()\n        }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, jne};\nfn f(n: u64) -> u64 {\n    asm x86_64 [rcx = n, rax = 0] {\n    'next: needs(@(matches!(rcx, Set(_))))\n        add(&mut rax, 1);\n        dec(&mut rcx);\n        jne('next);\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing here proves that `rax` is `Set`: `'next` does not ask for it"
+    "contains": "nothing here proves that `rax` is `Set`: the way back from `jne('next)` changes it, and `'next` does not ask for it"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

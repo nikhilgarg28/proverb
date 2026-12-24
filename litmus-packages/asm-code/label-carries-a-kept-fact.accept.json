@@ -1,14 +1,14 @@
 {
-  "question": "On x86-64, does a kept binding of the opening hold at the start of every part, if each jump finds it true?",
+  "question": "On x86-64, does a kept binding hold after a label, if each way in finds it true?",
   "spec": [
-    "asm.label.check"
+    "asm.label.facts"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, not_equal};\nfn times(x: u64, n: u64) -> u64\n    needs(@(0 < n))\n{\n    asm x86_64 [rdi = x, rcx = n, rax = 0] {\n        let mut set: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n        jump 'next;\n\n        'next {\n            add(&mut rax, rdi);\n            dec(&mut rcx);\n            set = _;\n            if not_equal() { jump 'next; }\n            rax.get()\n        }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, jne};\nfn times(x: u64, n: u64) -> u64\n    needs(@(0 < n))\n{\n    asm x86_64 [rdi = x, rcx = n, rax = 0] {\n        let mut set: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n    'next:\n        add(&mut rax, rdi);\n        dec(&mut rcx);\n        set = _;\n        jne('next);\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

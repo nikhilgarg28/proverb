@@ -1,15 +1,15 @@
 {
-  "question": "On x86-64, may a statement follow a `jump`?",
+  "question": "On x86-64, may a statement follow a jump that always jumps, without a label?",
   "spec": [
     "ops.reachable",
-    "asm.label"
+    "asm.jump"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::add;\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        jump 'end;\n        add(&mut rax, 1);\n\n        'end needs(@(matches!(rax, Set(_)))) { rax.get() }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, jmp};\nfn f(x: u64) -> u64 {\n    asm x86_64 [rax = x] {\n        jmp('end);\n        add(&mut rax, 1);\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

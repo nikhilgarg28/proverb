@@ -16,11 +16,12 @@ when it is out of date.
 | [An address in asm code is written with methods, `rdi.index(rcx, 8).at(16)`, not with operators](asm-addresses-are-written-with-methods.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [In asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
 | [Assembly code calls only `asm fn`s, never ordinary functions; logical code is allowed in it](asm-code-calls-only-asm-fns.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
-| [Asm code runs the instructions that it names and the fixed jumps of its control flow](asm-code-runs-what-it-names.md) | 2026-12-24 22:20Z | `asm.code`, `asm.flow` (proposed) | — |
+| [Asm code runs only the instructions that it names](asm-code-runs-what-it-names.md) | 2026-12-24 21:32Z | `asm.code` (proposed) | — |
+| [Control flow in asm code is labels and jumps, with no `if` and no loops](asm-control-flow-is-jumps.md) | 2026-12-24 23:29Z | `asm.jump`, `asm.label`, `asm.label.facts`, `asm.label.table` (proposed) | — |
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
 | [The registers that an asm block starts with stand in brackets before it](asm-inputs-stand-in-brackets.md) | 2026-12-24 22:20Z | `syntax.asm`, `asm.input` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |
-| [Asm code has labels with contracts and jump tables, and keeps `if` and loops](asm-labels-and-loops.md) | 2026-12-24 18:18Z | `asm.label`, `asm.label.table`, `asm.flow` (proposed) | — |
+| [The asm RFC leaves atomics to an RFC with threads, and leaves out other rare instructions](asm-leaves-out-atomics.md) | 2026-12-24 23:37Z | `asm.instr` (proposed); threads | — |
 | [Instructions and register types are imported as any other item, and only the registers are there by name](asm-names-are-imported.md) | 2026-12-24 20:51Z | `asm.arch`, `asm.reg` (proposed) | — |
 | [Asm code names its architecture, and `cfg` selects it](asm-names-its-architecture.md) | 2026-12-24 19:32Z | `syntax.asm`, `asm.arch` (proposed) | — |
 | [`asm` is a keyword, and running assembly code needs no permission](asm-needs-no-permission.md) | 2026-12-23 23:05Z | `syntax.asm` (proposed) | — |

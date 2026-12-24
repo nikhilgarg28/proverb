@@ -1,7 +1,7 @@
 {
-  "question": "On x86-64, may a loop in asm code ask for its top to be at a multiple of 32?",
+  "question": "On x86-64, may a label in asm code ask to be at a multiple of 32?",
   "spec": [
-    "asm.flow.align",
+    "asm.label.align",
     "syntax.attr"
   ],
   "rfc": "0121",
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, equal, mov};\nfn count(x: u64) -> u64\n    needs(@(0 < x))\n{\n    asm x86_64 [rcx = x] {\n        mov(&mut rax, 0);\n        let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;\n        #[align(32)]\n        loop {\n            add(&mut rax, 3);\n            dec(&mut rcx);\n            regs = _;\n            if equal() { break; }\n        }\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, dec, jne, mov};\nfn count(x: u64) -> u64\n    needs(@(0 < x))\n{\n    asm x86_64 [rcx = x] {\n        mov(&mut rax, 0);\n    #[align(32)]\n    'next: needs(@(matches!(rcx, Set(_))), @(matches!(rax, Set(_))))\n        add(&mut rax, 3);\n        dec(&mut rcx);\n        jne('next);\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

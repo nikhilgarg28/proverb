@@ -2,7 +2,8 @@
   "question": "On x86-64, can libgcrypt's `_gcry_mpih_add_n` be written with its carry kept in the flag from round to round?",
   "spec": [
     "asm.exact",
-    "asm.flow",
+    "asm.jump",
+    "asm.label.facts",
     "asm.mem.right",
     "asm.mem.address",
     "asm.reg.facts",
@@ -14,7 +15,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{adc, equal, inc, lea, mov, mov_mem, neg, zero};\nfn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)\n    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))\n{\n    asm x86_64 [rsi = a.ptr(), rdi = r.ptr(), rdx = b.ptr(), rcx = n] {\n        lea(&mut rsi, rsi.index(rcx, 8));\n        lea(&mut rdi, rdi.index(rcx, 8));\n        lea(&mut rdx, rdx.index(rcx, 8));\n        neg(&mut rcx);\n        zero(&mut rax);\n        let mut i: Nat = 0;\n        let mut c: Nat = rcx.get();\n        let mut regs: @(rcx === Set(c) && matches!(flags.carry, Set(_))) = _;\n        let mut at: @(c + n === 18446744073709551616 + i) = _;\n        loop {\n            mov(&mut rax, rsi.index(rcx, 8).mem(&a[i]));\n            mov(&mut r10, rdx.index(rcx, 8).mem(&b[i]));\n            adc(&mut rax, r10);\n            mov_mem(rdi.index(rcx, 8).mem(&mut r[i]), rax);\n            inc(&mut rcx);\n            c = rcx.get();\n            regs = _;\n            if equal() { break; }\n            let on: @(0 < c) = _;\n            i = i + 1;\n            at = _;\n        }\n        mov(&mut rax, rcx);\n        adc(&mut rax, rax);\n        rax.get()\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{adc, inc, jne, lea, mov, mov_mem, neg, zero};\nfn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)\n    needs(@(0 < n), @(r.len() === n), @(a.len() === n), @(b.len() === n))\n{\n    asm x86_64 [rsi = a.ptr(), rdi = r.ptr(), rdx = b.ptr(), rcx = n] {\n        lea(&mut rsi, rsi.index(rcx, 8));\n        lea(&mut rdi, rdi.index(rcx, 8));\n        lea(&mut rdx, rdx.index(rcx, 8));\n        neg(&mut rcx);\n        zero(&mut rax);\n        let mut i: Nat = 0;\n    'next: needs(@(matches!(rcx, Set(_)) && matches!(flags.carry, Set(_))),\n                 @(0 < rcx.get()), @(rcx.get() + n === 18446744073709551616 + i))\n        mov(&mut rax, rsi.index(rcx, 8).mem(&a[i]));\n        mov(&mut r10, rdx.index(rcx, 8).mem(&b[i]));\n        adc(&mut rax, r10);\n        mov_mem(rdi.index(rcx, 8).mem(&mut r[i]), rax);\n        inc(&mut rcx);\n        i = i + 1;\n        jne('next);\n        mov(&mut rax, rcx);\n        adc(&mut rax, rax);\n        rax.get()\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

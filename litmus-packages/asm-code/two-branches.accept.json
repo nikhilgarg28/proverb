@@ -1,0 +1,18 @@
+{
+  "question": "On x86-64, may two pieces of code that exclude each other be written with one test and one more jump?",
+  "spec": [
+    "asm.jump",
+    "asm.label",
+    "asm.label.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{add, cmp, jmp, jne, mov};\nfn pick(c: u64, x: u64, y: u64) -> u64 {\n    asm x86_64 [rcx = c, rax = x] {\n        cmp(rcx, 0);\n        jne('other);\n        mov(&mut rax, y);\n        jmp('end);\n    'other:\n        add(&mut rax, 1);\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

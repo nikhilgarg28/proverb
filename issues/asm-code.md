@@ -4,8 +4,8 @@
 - **Status:** open
 - **Blocks:** RFC 0121; code that names machine instructions and registers
 - **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg`, `asm.reg.read`, `asm.reg.facts`,
-  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.cond`,
-  `asm.flow`, `asm.label`, `asm.label.table`, `asm.exact`, `asm.instr`
+  `asm.fn`, `asm.fn.needs`, `asm.operand.memory`, `asm.mem.address`, `asm.mem.right`, `asm.jump`,
+  `asm.label`, `asm.label.facts`, `asm.label.table`, `asm.exact`, `asm.instr`
 
 ## Question
 
@@ -36,27 +36,28 @@ How does a program say exactly which instructions run, and still prove what it d
   a logic fn of `std`, `aligned(xs.ptr(), 32)`;
 - in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
 - a block's inputs stand in brackets before it, `asm x86_64 [rax = x, rdi = xs.ptr()] { .. }`, and
-  are ordinary expressions. Between the braces only instructions run that the program names, and the
-  fixed jumps of `if`, `else`, `loop` and `while`. So a store with `=` is an error there;
-- labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
-  writing and cost no speed;
+  are ordinary expressions. Between the braces only instructions run that the program writes. So a
+  store with `=` is an error there;
+- control flow in asm code is labels and jumps alone, `jne('next);`, with no `if` and no loops. A
+  label may have a `needs`, and what no path to it changes stays known without it. Tables of labels
+  are part of this RFC;
+- the first version leaves out MMX and x87, scalable vectors, stack switches, system calls and CPU
+  modes (choice A8);
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
   arguments (choice A9). A guaranteed tail call is for a later RFC, with
   [call-qualifiers](call-qualifiers.md).
 
-No choice is open. Six defaults follow from what the owner has said, or are easy to change later,
+No choice is open. Four defaults follow from what the owner has said, or are easy to change later,
 and hold unless the owner objects.
 
 ## Defaults
 
 | # | Default | Why | Later |
 |---|---|---|---|
-| A3 | A test is one conditional jump, `if below() { .. }`, and not an expression over flags | It names one instruction, as everything in asm code does | Can be added |
-| A4 | The language fixes which jump each condition, `break` and `continue` becomes | Follows from "emitted exactly as written" | Hard to change, so say so if you disagree |
 | A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
 | A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
-| A8 | Left out: MMX and x87, scalable vectors, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions. The rest is rare in the scanned code | Fiber switches and atomics next, by need |
-| A13 | A branch that writes a register needs a line, `set = _;`, to carry on that it is `Set` | It is the rule for every other fact, and one for registers alone would be an exception | Can be added for all facts at once, or for `Set` alone |
+| A8 | Atomics are left out too, for an RFC with threads | Proverb's memory model has one thread. An atomic instruction needs a model of several, a type for shared places and a way to state what the shared value means | Then they are more instructions in `std::arch` |
+| A13 | A label asks for `Set` where a path to it writes a register, `needs(@(matches!(rax, Set(_))))` | It is the rule for every other fact, and one for registers alone would be an exception | Can be added for all facts at once, or for `Set` alone |
 
 A10 of earlier versions, about proofs of products, is gone: a register copied with `mov` is now
 known to hold the same value.
@@ -188,3 +189,19 @@ and changes no register and no flag. So `else`, `while` and loops without a writ
 in ordinary code again, and only the store with `=` stays an error. A `while` now has its test after
 each round instead of at its top, so a round runs one jump and not two. 1,000 rounds of a small loop
 took 332 ns instead of 430.
+
+The owner then doubted control structures as a whole: "I'm still not honestly sold if we should have
+control structures like if and loops and so on. What is the downside if, let's say, we forced user
+to write jump statements on their own?" The downside had been proofs: a label knew only what it
+stated and what held since the start of the block. A new rule removes most of it. A label keeps what
+was known at the last point that every path to it passes, about things that none of these paths
+changes. The owner agreed: "I really like this - no control flows just straight line sequence of asm
+fns or labels. I also like this label syntax where it's regular label with needs vs having label
+itself taking proofs etc. And yes we should make proof discovery easier if it's guaranteed to not
+change in any branch." So `if`, loops, `#[out_of_line]`, parts with parameters and the combined jump
+through a table are gone, with the defaults A3 and A4. The new rule has no proof in the Lean model
+yet, and no compiler has run it.
+
+On what the first version leaves out (A8) the owner said: "Okay to skip everything else - tell me
+about atomic?" and then agreed to leave atomics to an RFC with threads. What that has to settle is
+on [threads](threads.md).

@@ -2,7 +2,7 @@
   "question": "On x86-64, may an `if` over `cfg!` stand in asm code, where it is no jump?",
   "spec": [
     "cfg.helpers",
-    "asm.flow"
+    "asm.code"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",

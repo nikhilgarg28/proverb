@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, does a label that asks for it know that a register is `Set` which one of its ways in writes?",
+  "spec": [
+    "asm.reg.facts",
+    "asm.label.facts"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::arch::x86_64::{cmp, jne, mov32};\nfn pick(c: u64, x: u32, y: u64) -> u64 {\n    asm x86_64 [rcx = c, rdx = x as u64, rax = y] {\n        cmp(rcx, 0);\n        jne('end);\n        mov32(&mut rax, rdx.u32());\n    'end: needs(@(matches!(rax, Set(_))))\n        rax.get()\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

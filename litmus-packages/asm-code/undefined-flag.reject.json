@@ -1,16 +1,16 @@
 {
-  "question": "On x86-64, may a condition read the zero flag after `mul`, which leaves it undefined?",
+  "question": "On x86-64, may a jump read the zero flag after `mul`, which leaves it undefined?",
   "spec": [
     "asm.reg.read",
     "asm.instr",
-    "asm.cond"
+    "asm.jump"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{equal, mov, mul};\nfn f(x: u64, y: u64) {\n    asm x86_64 [rax = x, rcx = y] {\n        mul(rcx);\n        if equal() { mov(&mut rax, 1); }\n    }\n}\n"
+    "app/src/lib.prvb": "use std::arch::x86_64::{jne, mov, mul};\nfn f(x: u64, y: u64) {\n    asm x86_64 [rax = x, rcx = y] {\n        mul(rcx);\n        jne('end);\n        mov(&mut rax, 1);\n    'end:\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
