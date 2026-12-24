@@ -32,6 +32,48 @@ fn main() -> u32 needs(Abort) {
     source::compare(text, "returns 42", false);
 }
 
+/// One implementation for every array length: the evidence a call carries
+/// names the length, through arrays of arrays, a caller's own length and an
+/// associated type that is an array of it (`core.check.evidence`).
+#[test]
+fn an_implementation_for_arrays_runs_at_each_length() {
+    let text = r#"
+trait Size { type Out: Copy; fn count(&self) -> usize; fn same(self) -> Self::Out; }
+impl Size for u32 { type Out = u32; fn count(&self) -> usize { 1 } fn same(self) -> u32 { self } }
+impl<T: Copy, const N: usize> Size for [T; N] {
+    type Out = [T; N];
+    fn count(&self) -> usize { self.len() }
+    fn same(self) -> [T; N] { self }
+}
+fn through<S: Size + Copy>(s: S) -> S::Out { s.same() }
+fn total<S: Size>(s: &S) -> usize { s.count() }
+fn outer<T: Copy, const M: usize>(xs: &[T; M]) -> usize { total(&xs) }
+fn main() -> u32 {
+    let a = [[1u32, 2, 3], [4, 5, 6]];
+    let b: [[u32; 3]; 2] = through(a);
+    let c = [1u8, 2, 3, 4]; let d: [u32; 5] = through([7u32; 5]);
+    if total(&a) == 2 && total(&b[1]) == 3 && outer(&a) == 2 && outer(&c) == 4 && total(&d) == 5 { 42 } else { 1 }
+}
+"#;
+    source::compare(text, "returns 42", false);
+}
+
+/// The trait's default runs at an array and calls the implementation's own
+/// member, which calls the elements' by their evidence.
+#[test]
+fn a_default_member_runs_at_arrays_of_arrays() {
+    let text = r#"
+trait Tag { fn tag(&self) -> u32; fn twice(&self) -> u32 { self.tag().wrapping_add(self.tag()) } }
+impl Tag for u8 { fn tag(&self) -> u32 { 3 } }
+impl<T: Tag + Copy, const N: usize> Tag for [T; N] {
+    fn tag(&self) -> u32 { let mut s = 0u32; for i in 0..self.len() { s = s.wrapping_add(self[i].tag()); } s }
+}
+fn at<T: Tag>(x: &T) -> u32 { x.twice() }
+fn main() -> u32 { let a = [[1u8, 2], [3, 4], [5, 6]]; if at(&a) == 36 && at(&a[0]) == 12 { 42 } else { at(&a) } }
+"#;
+    source::compare(text, "returns 42", false);
+}
+
 #[test]
 fn adjacent_mutable_results_update_the_original_subslice() {
     let text = r#"

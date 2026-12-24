@@ -1,0 +1,13 @@
+//~ question: Is a callee's bound met by a caller's bound whose trait has it as a supertrait?
+//~ spec: core.check.evidence
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+pub trait Base: Logical {
+    logic fn base(a: Self) -> Nat;
+}
+pub trait Sub: Base {
+    logic fn sub(a: Self) -> Nat;
+}
+logic fn uses_base<T: Base + Copy>(x: T) -> Nat { T::base(x) }
+logic fn through_sub<T: Sub + Copy>(x: T) -> Nat { uses_base(x) }
