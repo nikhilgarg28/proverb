@@ -12,7 +12,7 @@ logic fn four() -> @(half(4) === 2) {
     prove!(_) by |g: Goal| g.open(names!(half, even)).check()
 }
 logic fn odd(n: Nat, h: @(decide!(even(n)) === false)) -> @(n % 2 === 1) {
-    prove!(_) by |g: Goal| g.open(names!(even)).check()
+    prove!(_) by |g: Goal| g.learn(names!(even)).check()
 }
 
 fn main() {}

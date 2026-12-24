@@ -4165,12 +4165,12 @@ fn admit_decider(
     }
     let (mut ds, proved) = match made {
         declared::Decides::Plain { decider, proved } => {
-            let closed = env.logic_fns[&d.of].opaque;
-            let decider = definition(&decider, closed)?;
-            let ds = match closed {
-                true => {
-                    declared::with_equation(&decider).or_else(|_| unsupported(d.node, equation))?
-                }
+            let of = &env.logic_fns[&d.of];
+            let decider = definition(&decider, of.opaque)?;
+            let whole = (d.by.is_none() && of.recursive).then_some(of.level);
+            let ds = match of.opaque {
+                true => declared::with_equation(&decider, whole)
+                    .or_else(|_| unsupported(d.node, equation))?,
                 false => vec![decider],
             };
             (ds, proved)

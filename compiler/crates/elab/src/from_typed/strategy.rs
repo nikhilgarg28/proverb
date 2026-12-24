@@ -108,6 +108,8 @@ pub(super) struct Opens {
     /// It calls itself on a part of an argument, so a call opens only where
     /// that argument is a known constructor.
     pub recursive: bool,
+    /// The decider written from its body, and how a call of that opens.
+    pub decider: Option<(String, Box<Opens>)>,
 }
 
 /// What `path` gives a strategy, in a request: a lemma its statement, and a
@@ -120,7 +122,9 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
     let equation = opens.equation.as_deref().unwrap_or("Eq.refl");
     let arity = nat(opens.arity as u128);
     let recursive = nat(u128::from(opens.recursive));
-    applied_to(named(path), [named(equation), arity, recursive])
+    let decider = opens.decider.map(|(d, opens)| name(&d, Some(*opens)));
+    let parts = [named(equation), arity, recursive];
+    applied_to(named(path), parts.into_iter().chain(decider))
 }
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
@@ -231,13 +235,30 @@ struct Fact {
 
 /// What a name of `names!` gives.
 enum Gives {
-    Definition {
-        path: Tm,
-        arity: usize,
-        /// None where the compiler could not prove the equation.
-        opens: Option<Opening>,
-    },
+    /// A definition, and the decider written from its body where it has one:
+    /// `decide!(f(xs))` opens where `f(xs)` does (`logic.decide.known`).
+    Definition(Defines, Option<Defines>),
     Lemma(Rule),
+}
+
+impl Gives {
+    /// The definitions whose calls it opens.
+    fn defines(&self) -> impl Iterator<Item = Defines> {
+        let (own, decider) = match self {
+            Gives::Definition(own, decider) => (Some(*own), *decider),
+            Gives::Lemma(_) => (None, None),
+        };
+        own.into_iter().chain(decider)
+    }
+}
+
+/// A definition of a name.
+#[derive(Clone, Copy)]
+struct Defines {
+    path: Tm,
+    arity: usize,
+    /// None where the compiler could not prove the equation.
+    opens: Option<Opening>,
 }
 
 #[derive(Clone, Copy)]
@@ -748,25 +769,9 @@ impl Host<'_, '_> {
         let broken = || Stop::Broken("a name that gives nothing");
         let given = *self.given.get(name).ok_or_else(broken)?;
         let (path, args) = mk::spine(self.logic.st, given);
-        let gives = if let &[proof, arity, recursive] = args.as_slice() {
-            let number = |t| match self.logic.st.tm_view(t) {
-                View::Nat { n } => self.logic.st.name(n).parse().ok(),
-                _ => None,
-            };
-            let numbers = number(arity).zip(number(recursive));
-            let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
-            let opens = if is_const(self.logic.st, proof, "Eq.refl") {
-                let name = mk::as_const(self.logic.st, path).map(str::to_string);
-                let value = self.value_of(&name.ok_or_else(broken)?);
-                let value = value.ok_or_else(broken)?;
-                let recursive = recursive != 0;
-                Some(Opening::Body { value, recursive })
-            } else {
-                // a fn with a measure may be without its equation
-                let states = self.logic.declared(proof);
-                states.and_then(|states| self.states(path, arity, proof, states))
-            };
-            Gives::Definition { path, arity, opens }
+        let gives = if let [_, _, _, decider @ ..] = args.as_slice() {
+            let decider = decider.first().map(|d| self.defines(*d));
+            Gives::Definition(self.defines(given)?, decider.transpose()?)
         } else {
             let states = self.logic.declared(path).ok_or_else(broken)?;
             Gives::Lemma(self.rule(path, states))
@@ -774,6 +779,33 @@ impl Host<'_, '_> {
         let gives = Rc::new(gives);
         self.gives[name] = Some(gives.clone());
         Ok(gives)
+    }
+
+    /// The definition that a request names with how it opens.
+    fn defines(&mut self, given: Tm) -> R<Defines> {
+        let broken = || Stop::Broken("a definition that does not open");
+        let (path, args) = mk::spine(self.logic.st, given);
+        let [proof, arity, recursive, ..] = args[..] else {
+            return Err(broken());
+        };
+        let number = |t| match self.logic.st.tm_view(t) {
+            View::Nat { n } => self.logic.st.name(n).parse().ok(),
+            _ => None,
+        };
+        let numbers = number(arity).zip(number(recursive));
+        let (arity, recursive): (usize, usize) = numbers.ok_or_else(broken)?;
+        let opens = if is_const(self.logic.st, proof, "Eq.refl") {
+            let name = mk::as_const(self.logic.st, path).map(str::to_string);
+            let value = self.value_of(&name.ok_or_else(broken)?);
+            let value = value.ok_or_else(broken)?;
+            let recursive = recursive != 0;
+            Some(Opening::Body { value, recursive })
+        } else {
+            // a fn with a measure may be without its equation
+            let states = self.logic.declared(proof);
+            states.and_then(|states| self.states(path, arity, proof, states))
+        };
+        Ok(Defines { path, arity, opens })
     }
 
     /// The value of the definition `name`.
@@ -852,31 +884,24 @@ impl Host<'_, '_> {
         name: usize,
         t: Tm,
     ) -> R<Option<Equation>> {
-        match &*self.gives(name)? {
-            Gives::Definition { path, arity, opens } => {
-                let l = self.goals[goal.0].l.clone();
-                Ok(opens.and_then(|opens| self.opened(&l, *path, *arity, opens, t)))
-            }
-            Gives::Lemma(rule) => self.applied(m, goal, rule, t),
+        let gives = self.gives(name)?;
+        if let Gives::Lemma(rule) = &*gives {
+            return self.applied(m, goal, rule, t);
         }
+        let l = self.goals[goal.0].l.clone();
+        Ok(gives.defines().find_map(|of| self.opened(&l, of, t)))
     }
 
-    /// One layer of the call `t` of the definition `path`.
-    fn opened(
-        &mut self,
-        l: &Context,
-        path: Tm,
-        arity: usize,
-        opens: Opening,
-        t: Tm,
-    ) -> Option<Equation> {
+    /// One layer of `t`, where it is a call of the definition `of`.
+    fn opened(&mut self, l: &Context, of: Defines, t: Tm) -> Option<Equation> {
+        let Defines { path, arity, opens } = of;
         let (f, args) = mk::spine(self.logic.st, t);
         if f != path || args.len() != arity || !closed(self.logic.st, t) || !self.logic.covers(l, t)
         {
             return None;
         }
         let (ty, _) = self.logic.type_of(l, t)?;
-        let (right, proof) = match opens {
+        let (right, proof) = match opens? {
             Opening::Body { value, recursive } => {
                 let layer = self.logic.layer(path, value, &args);
                 if recursive && !layer.taken {
@@ -992,9 +1017,9 @@ impl Host<'_, '_> {
             }
             for (n, gives) in &gives {
                 let may = match &**gives {
-                    Gives::Definition { path, arity, .. } => {
+                    Gives::Definition(..) => {
                         let (f, args) = mk::spine(logic.st, t);
-                        f == *path && args.len() == *arity
+                        (gives.defines()).any(|of| f == of.path && args.len() == of.arity)
                     }
                     Gives::Lemma(rule) => rule.states.is_some_and(|(_, left, _)| {
                         logic.matches(left, t, &rule.binders, false, &mut vec![])
@@ -1048,8 +1073,18 @@ impl Host<'_, '_> {
     fn open(&mut self, m: &mut Machine, mut goal: GoalId, names: &[usize]) -> R<GoalId> {
         for name in names {
             let want = self.goals[goal.0].want;
-            if let Some((e, r)) = self.first(m, goal, &[*name], None, want)? {
-                goal = self.rewritten(goal, e, r);
+            let Some((e, r)) = self.first(m, goal, &[*name], None, want)? else {
+                continue;
+            };
+            goal = self.rewritten(goal, e, r);
+            // the fn's decider at the arguments, or the fn at the decider's
+            let (f, args) = mk::spine(self.logic.st, e.left);
+            for of in self.gives(*name)?.defines().filter(|of| of.path != f) {
+                let l = self.goals[goal.0].l.clone();
+                let call = apps(self.logic.st, of.path, &args);
+                if let Some(e) = self.opened(&l, of, call) {
+                    goal = self.swap(goal, e);
+                }
             }
         }
         Ok(goal)

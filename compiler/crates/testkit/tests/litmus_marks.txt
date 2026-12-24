@@ -325,6 +325,7 @@ logic-decide/fn-with-needs.reject.prvb:9 P0312: reported
 logic-decide/generic-without-the-bound.reject.prvb:5 P0325: reported
 logic-decide/handwritten-is-closed.reject.prvb:32 P0312: reported
 logic-decide/left-side-under-right.reject.prvb:7 P0312: reported
+logic-decide/opened-recursive-fn.reject.prvb:11 P0312: reported
 logic-decide/opened-with-its-fn.reject.prvb:8 P0312: reported
 logic-decide/proof-needs-more-than-its-fn.reject.prvb:17 P0325: reported
 logic-decide/proof-of-something-else.reject.prvb:7 P0200: reported

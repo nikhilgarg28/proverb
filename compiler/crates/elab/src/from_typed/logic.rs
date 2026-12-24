@@ -4498,14 +4498,22 @@ impl Types<'_> {
                 def.opaque
                     .then(|| proverb_core::proof_kernel::unfold::equation_name(path))
             };
-            s.given.push(name(
-                path,
-                Some(Opens {
-                    equation,
-                    arity: def.parameters.len(),
-                    recursive: def.recursive,
-                }),
-            ));
+            let opens = |equation, decider| Opens {
+                equation,
+                arity: def.parameters.len(),
+                recursive: def.recursive,
+                decider,
+            };
+            // a decider written from the body opens as the fn does
+            let decider = self.env.decidable.contains(path).then(|| {
+                let d = super::deciding::decider_name(path);
+                let equation = equation.is_some().then(|| match def.fuel {
+                    Some(_) => super::fuel::unfold_name(&d),
+                    None => proverb_core::proof_kernel::unfold::equation_name(&d),
+                });
+                (d, Box::new(opens(equation, None)))
+            });
+            s.given.push(name(path, Some(opens(equation, decider))));
         }
         for i in (first..s.given.len()).rev() {
             let name = t_::app(of.clone(), t_::nat(i as u128));

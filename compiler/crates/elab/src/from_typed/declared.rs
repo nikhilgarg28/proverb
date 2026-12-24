@@ -206,8 +206,12 @@ impl Opened<'_> {
     }
 }
 
-/// The decider `d` of a logic fn, closed, with its equation.
-pub(super) fn with_equation(d: &KernelDefinition) -> Result<Vec<KernelDefinition>, String> {
+/// The decider `d` of a logic fn, closed, with its equation: one of functions
+/// where that of the fn is, as [`Opened::whole`] says.
+pub(super) fn with_equation(
+    d: &KernelDefinition,
+    whole: Option<u32>,
+) -> Result<Vec<KernelDefinition>, String> {
     use proverb_core::proof_kernel::Term;
     // one over a type is in the universe above the types
     let (mut level, mut arity, mut ty) = (1, 0, &d.r#type);
@@ -217,7 +221,8 @@ pub(super) fn with_equation(d: &KernelDefinition) -> Result<Vec<KernelDefinition
         }
         (arity, ty) = (arity + 1, body);
     }
-    proverb_core::proof_kernel::unfold::definition(d, level, 1, arity)
+    let (result, arity) = whole.map_or((1, arity), |level| (level, 0));
+    proverb_core::proof_kernel::unfold::definition(d, level, result, arity)
 }
 
 /// `Bool.Decides d p`.
@@ -299,10 +304,10 @@ pub(super) fn of_body(
     let Some(shape) = measure else {
         let p = deciding::decide(env, &body)?;
         let equation = f.equation(&xs, ty, &prop, &deciding::plain(value), &p.prop);
+        let decider = Opened { name: &d, ..*f };
         return Ok(plain(
             xs.at(f.name),
-            d,
-            f.closed,
+            &decider,
             &xs,
             p.bool,
             p.prop,
@@ -317,31 +322,26 @@ pub(super) fn of_body(
     Ok(measured(f.name, d, &xs, shape, p))
 }
 
-/// The decider `d` of `call`, a call of a fn at some of `xs`, defined as
+/// The decider `opened` of `call`, a call of a fn at some of `xs`, defined as
 /// `bool`, from `proof`, that `bool` decides `prop`, and the equation of
 /// `call` with `prop`.
-#[allow(clippy::too_many_arguments)]
 fn plain(
     call: Tm,
-    d: String,
-    closed: bool,
+    opened: &Opened<'_>,
     xs: &Parameters,
     bool: Tm,
     prop: Tm,
     equation: Tm,
     proof: Tm,
 ) -> Option<Decides> {
-    let opened = Opened {
-        name: &d,
-        closed,
-        whole: None,
-    };
-    let own = opened.equation(xs, &bool_ty(), &bool_ty(), &bool, &bool);
+    let d = opened.name;
+    let (ty, value) = (xs.all(bool_ty())?, xs.fun(bool.clone())?);
+    let own = opened.equation(xs, &ty, &bool_ty(), &value, &bool);
     let ok = apps(
         konst("Bool.decides.along"),
         [
-            xs.at(&d),
-            bool.clone(),
+            xs.at(d),
+            bool,
             call.clone(),
             prop,
             own,
@@ -350,13 +350,13 @@ fn plain(
         ],
     );
     let mut proved = vec![(
-        ok_name(&d),
-        xs.all(decides(xs.at(&d), call.clone()))?,
+        ok_name(d),
+        xs.all(decides(xs.at(d), call.clone()))?,
         xs.fun(ok)?,
     )];
-    proved.extend(lemmas(&d, &call, xs)?);
+    proved.extend(lemmas(d, &call, xs)?);
     Some(Decides::Plain {
-        decider: Box::new((d, xs.all(bool_ty())?, xs.fun(bool)?)),
+        decider: Box::new((d.to_string(), ty, value)),
         proved,
     })
 }
@@ -496,9 +496,14 @@ pub(super) fn stated(
         ],
     );
     let equation = apps(c("Eq.refl", &[1]), [Tm::Sort { u: 0 }, prop.clone()]);
-    let d = deciding::decider_name(f);
+    // the fns that `p` relates may call themselves, and this does not
+    let opened = Opened {
+        name: &deciding::decider_name(f),
+        closed,
+        whole: None,
+    };
     let call = prop.clone();
-    plain(call, d, closed, &xs, bool.clone(), prop, equation, decision)
+    plain(call, &opened, &xs, bool.clone(), prop, equation, decision)
 }
 
 /// The decider of `a === b` that the trait `path` declares, from its
