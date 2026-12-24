@@ -38,6 +38,19 @@ pub fn equation_name(name: &str) -> String {
     format!("$unfold equation {name}")
 }
 
+fn package_name(name: &str) -> String {
+    format!("$unfold package {name}")
+}
+
+/// The body of the logic fn `name`, from the values of definitions: that
+/// of a sealed one is in its package ([`definition`]).
+pub fn body(name: &str, value: &mut dyn FnMut(&str) -> Option<Term>) -> Option<Term> {
+    match value(&package_name(name)) {
+        Some(Term::LetE { value, .. }) => Some(*value),
+        _ => value(name),
+    }
+}
+
 pub fn result_level(
     env: &mut CheckedLogicEnv,
     d: &Definition,
@@ -124,7 +137,7 @@ pub fn definition(
     // environment ever receives the raw transparent field.
     transparent.opaque_body = false;
     Ok(seal::definitions(
-        format!("$unfold package {}", d.name),
+        package_name(&d.name),
         &[
             (transparent, definition_level),
             (
