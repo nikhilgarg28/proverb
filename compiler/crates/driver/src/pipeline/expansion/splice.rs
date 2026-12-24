@@ -247,13 +247,29 @@ impl<'a> Differ<'a> {
             | Kind::ConstItem
             | Kind::StaticItem => self.name(file, item),
             Kind::UseItem => {
-                let names = item.subtree().filter(|n| n.kind() == Kind::Ident);
-                self.names.extend(names.map(|n| file.text(n)));
+                self.names.extend(imported(file, item));
                 Some(())
             }
             _ => None,
         }
     }
+}
+
+/// The names that an import gives to something.
+pub(super) fn imported<'a>(file: File<'a>, item: Node<'a>) -> impl Iterator<Item = &'a str> {
+    let named = |n: &Node<'a>| n.kind() == Kind::Ident;
+    let trees = item.subtree().filter(|n| n.kind() == Kind::UseTree);
+    let given = trees.flat_map(move |tree| {
+        // `self` in a list is called what the path before the list ends in.
+        let list = tree.child(Kind::ImportList);
+        let lists_itself = list.is_some_and(|list| {
+            let mut trees = list.children().filter(|n| n.kind() == Kind::UseTree);
+            trees.any(|n| n.child(Kind::SelfLower).is_some())
+        });
+        let named = (list.is_none() || lists_itself).then(|| tree.children().filter(named).last());
+        named.flatten()
+    });
+    given.map(move |name| file.text(name))
 }
 
 /// A declaration of the new source, and what was copied for it.

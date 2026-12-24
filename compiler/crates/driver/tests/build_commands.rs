@@ -8494,6 +8494,13 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
         ),
         ("plain", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
         ("user", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
+        // expanded together with a function of the library
+        (
+            "lent",
+            "fn lent(limit: u32) -> Option<u32> {
+                 if (0u32..9u32).any([& limit] |x| x > limit) { Some(limit) } else { None }
+             }",
+        ),
         (
             "test",
             "#[test] fn total() -> Result<(), u32> {
@@ -8580,6 +8587,18 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             own,
         ),
         (&[], base, own),
+        // two that call the same function of the library
+        (
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x == 4u32) }")],
+            base,
+            own,
+        ),
+        (
+            &[("tail", "fn late() -> bool { (0u32..9u32).any(|x| x != 4u32) }")],
+            base,
+            own,
+        ),
+        (&[], base, kept),
         // a signature, with the caller that has to follow it
         (
             &[

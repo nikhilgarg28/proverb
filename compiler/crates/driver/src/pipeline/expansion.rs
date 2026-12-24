@@ -260,15 +260,16 @@ impl Expansion {
 
     /// Whether no function that expansion reads names anything that changed.
     fn unread(&self, inputs: &Inputs, changed: &[Edited<'_>]) -> Option<bool> {
-        let names: HashSet<&str> = (changed.iter())
+        let mut names: HashSet<&str> = (changed.iter())
             .flat_map(|file| file.changes.names.iter().copied())
             .collect();
+        let mut left: Vec<&str> = names.iter().copied().collect();
         let part = |c: char| c.is_alphanumeric() || c == '_';
-        for (slot, file) in inputs.files.iter().enumerate() {
-            let (source, tree) = (&file.text, &file.parsed.tree);
-            let text: &str = source;
-            let written = changed.iter().find(|file| file.slot == slot);
-            for name in &names {
+        while let Some(name) = left.pop() {
+            for (slot, file) in inputs.files.iter().enumerate() {
+                let (source, tree) = (&file.text, &file.parsed.tree);
+                let text: &str = source;
+                let written = changed.iter().find(|file| file.slot == slot);
                 for (at, _) in text.match_indices(name) {
                     let (before, after) = (&text[..at], &text[at + name.len()..]);
                     if before.ends_with(part) || after.starts_with(part) {
@@ -285,6 +286,12 @@ impl Expansion {
                             None => continue,
                         },
                     };
+                    // An import can give it another name.
+                    if item.kind() == Kind::UseItem {
+                        let given = splice::imported(file.into(), item);
+                        left.extend(given.filter(|name| names.insert(name)));
+                        continue;
+                    }
                     let start = item.span().start;
                     if !written.is_some_and(|file| file.changes.written.contains(&start))
                         && !self.trace.ignores_item(item, source)?

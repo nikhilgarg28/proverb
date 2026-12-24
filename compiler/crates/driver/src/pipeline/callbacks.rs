@@ -972,12 +972,16 @@ pub(super) fn lower(
         }
     }
     busy.extend(held);
-    // Expansion treats these together with other functions.
+    // Expansion treats these together with other functions. No edit reaches
+    // those of a library.
     let shared = (immediate.iter())
         .flat_map(|e| e.copied.iter().chain(&e.extended))
         .chain(scoped.declaring());
     for &id in shared {
-        trace.name(&checked.sigs.fns[id.0 as usize].name);
+        let f = &checked.sigs.fns[id.0 as usize];
+        if f.file.0 as usize >= start {
+            trace.name(&f.name);
+        }
     }
     // A helper copies the bodies it passes the places through, and a
     // dispatch family is extended as whole methods.
