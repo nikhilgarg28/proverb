@@ -1394,6 +1394,28 @@ fn inspect(x: u8) {
                 "let mut z = x; if z > 3 || y > 3 { prove!(z > 3 || y > 3); z = 0; }",
                 "let mut z = x; if z > 3 || y > 3 { z = 0; prove!(z > 3 || y > 3); }",
             ),
+            // so also of a value computed from places
+            (
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { prove!(z + 1 > 3 || y > 3); z = 0; }",
+                "let mut z = x / 2; if z + 1 > 3 || y > 3 { z = 0; prove!(z + 1 > 3 || y > 3); }",
+            ),
+            (
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 1)); }",
+                "if y > 3 && x % 4 == 1 { } else { prove!(!(y > 3 && x % 4 == 2)); }",
+            ),
+            (
+                "if h: x / 2 < 4 { let k: @(x / 2 < 4) = h; }",
+                "if h: x / 2 < 4 { let k: @(x / 2 < 3) = h; }",
+            ),
+            // a name proves in the other branch that the condition is false
+            (
+                "if h: x < 4 { } else { let g = h; let k: @(!(x < 4)) = g; }",
+                "if h: x < 4 { } else { let g = h; let k: @(x < 4) = g; }",
+            ),
+            (
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(x < 4 && a)) = h; }",
+                "let mut z = x; if h: z < 4 && a { } else { z = 0; let k: @(!(z < 4 && a)) = h; }",
+            ),
             // a proof a branch or a test assigns goes on with the paths that
             // ran it, and one that writes what it reads assigns it again
             (

@@ -5343,15 +5343,8 @@ impl<'a> Emit<'a> {
             kind: t::ExprKind::LogicOp { op, args },
         };
         if let t::ExprKind::Prim { op, args, .. } = &e.kind {
-            let cmp = match op {
-                P::Eq => Some(L::Eq),
-                P::Ne => Some(L::Ne),
-                P::Lt => Some(L::Lt),
-                P::Le => Some(L::Le),
-                P::Gt => Some(L::Gt),
-                P::Ge => Some(L::Ge),
-                _ => None,
-            };
+            let cmp = matches!(op, P::Eq | P::Ne | P::Lt | P::Le | P::Gt | P::Ge);
+            let cmp = op.in_logic().filter(|_| cmp);
             if let (Some(cmp), [a, b]) = (cmp, &args[..])
                 && !matches!(self.tys[a.ty.0 as usize], t::Ty::Bool)
             {
@@ -5413,13 +5406,20 @@ impl<'a> Emit<'a> {
     }
 
     /// The model of a run-time operand of a condition: a literal as the
-    /// number it is, a place read as its `Model` (`logic.capture`).
+    /// number it is, a place read as its `Model` (`logic.capture`), a length,
+    /// and what an operator makes of such values, as logic writes it.
     fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
         // a logical value, as logic reads it, is its own model
         if e.role == t::Role::Term {
             return Ok(e.clone());
         }
-        let ty = self.model_tid(e.node, e.ty)?;
+        let not_read = || {
+            Err(Unsupported::new(
+                e.node.0,
+                "a named branch whose condition reads a value that is not a place",
+            ))
+        };
+        let mut ty = self.model_tid(e.node, e.ty)?;
         let kind = match &e.kind {
             t::ExprKind::Lit(t::Lit::Char(c)) => t::ExprKind::Lit(t::Lit::Int(c.to_string())),
             t::ExprKind::Lit(l) => t::ExprKind::Lit(l.clone()),
@@ -5429,12 +5429,33 @@ impl<'a> Emit<'a> {
             t::ExprKind::Local(_) | t::ExprKind::Field { .. } => {
                 t::ExprKind::Model(Box::new(e.clone()))
             }
-            _ => {
-                return Err(Unsupported::new(
-                    e.node.0,
-                    "a named branch whose condition reads a value that is not a place",
-                ));
+            t::ExprKind::Len { base } => t::ExprKind::Len { base: base.clone() },
+            t::ExprKind::Prim { op, args, .. } if self.number(ty) => {
+                let Some(op) = op.in_logic() else {
+                    return not_read();
+                };
+                let args = args
+                    .iter()
+                    .map(|a| self.model_of(a))
+                    .collect::<R<Vec<_>>>()?;
+                // `a - b` is an `Int` in logic, also of two `Nat`s, and so is
+                // what an operator makes of it
+                let shift = matches!(op, t::LogicOp::Shl | t::LogicOp::Shr);
+                let of = if shift { &args[..1] } else { &args[..] };
+                let int = |a: &t::Expr| self.tys[a.ty.0 as usize] == t::Ty::IntLogic;
+                if op == t::LogicOp::Sub || of.iter().any(int) {
+                    ty = self.intern(t::Ty::IntLogic);
+                }
+                t::ExprKind::LogicOp { op, args }
             }
+            // A cast keeps the number. Logic has no term for a `Nat` as an
+            // `Int`, or for the other way round.
+            t::ExprKind::Cast { value, .. }
+                if self.number(ty) && self.model_tid(value.node, value.ty)? == ty =>
+            {
+                return self.model_of(value);
+            }
+            _ => return not_read(),
         };
         Ok(t::Expr {
             node: e.node,
@@ -5442,6 +5463,11 @@ impl<'a> Emit<'a> {
             role: t::Role::Term,
             kind,
         })
+    }
+
+    /// Whether `ty` is a number of logic.
+    fn number(&self, ty: t::TyId) -> bool {
+        matches!(self.tys[ty.0 as usize], t::Ty::Nat | t::Ty::IntLogic)
     }
 
     /// The model of a run-time type (`types.logical.model.structural`):
