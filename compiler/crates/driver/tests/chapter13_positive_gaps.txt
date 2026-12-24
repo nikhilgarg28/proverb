@@ -59,9 +59,14 @@ machine/claim-invariant.accept.prvb P0103
 machine/claim-own-wrapper.accept.prvb P0103
 machine/grant-read-write.accept.prvb P0103
 machine/halves-read.accept.prvb P0103
+machine/heap-cell-always-claimed.accept.prvb P0103
+machine/heap-claim-exchanged.accept.prvb P0103
 machine/heap-cycle.accept.prvb P0103
 machine/nested-grant-halves.accept.prvb P0103
 machine/offset-in-run.accept.prvb P0103
+machine/size-computed.accept.prvb P0103
+machine/size-pointer-or-nothing.accept.prvb P0103
+machine/size-rounded.accept.prvb P0103
 machine/struct-roundtrip.accept.prvb P0103
 mem-cell/nested-ownership.accept.prvb P0100
 mod-prelude/prelude-names-need-no-import.accept.prvb P0300
