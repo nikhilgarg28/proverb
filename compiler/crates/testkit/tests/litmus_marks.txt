@@ -440,6 +440,10 @@ logic-fn/value-arguments-binders-variant-2.reject.prvb:14 P0200: stopped: P0907 
 logic-fn/value-arguments-binders-variant-3.reject.prvb:14 P0200: stopped: P0312 on line 11
 logic-fn-model/bare-runtime-parameter.reject.prvb:5 P0225: reported
 logic-hole/another-name.reject.prvb:7 P0312: reported
+logic-hole/denied-and.reject.prvb:6 P0312: reported
+logic-hole/denied-comparison.reject.prvb:6 P0312: reported
+logic-hole/denied-negation.reject.prvb:7 P0312: reported
+logic-hole/denied-premise.reject.prvb:6 P0312: reported
 logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
 logic-hole/equal-snapshots-no-rewrite.reject.prvb:14 P0312: reported
