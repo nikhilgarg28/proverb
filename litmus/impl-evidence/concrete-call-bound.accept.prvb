@@ -1,0 +1,15 @@
+//~ question: Does a call at a concrete type meet its callee's bound by the implementation for that type?
+//~ spec: core.check.evidence, core.check.call, elab.evidence
+//~ rfc: 0089
+
+use std::marker::{Copy, Logical};
+pub trait Measure: Logical {
+    logic fn measure(a: Self) -> Nat;
+}
+#[derive(Logical, Copy)]
+pub struct Box2 { n: Nat }
+impl Measure for Box2 {
+    logic fn measure(a: Self) -> Nat { a.n }
+}
+logic fn twice<T: Measure + Copy>(x: T) -> Nat { T::measure(x) + T::measure(x) }
+logic fn at_box(b: Box2) -> Nat { twice(b) }

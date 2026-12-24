@@ -1,0 +1,30 @@
+//~ exit 42
+// An implementation's logical parameter is the one the type it is selected
+// for has: behind a bound, at a type argument of that type, and in a tuple
+// component (`core.check.evidence`).
+trait Weight { fn weight(&self) -> u32; }
+
+struct Sized<n: Nat> { v: u32 }
+struct Boxed<T> { item: T }
+
+impl<n: Nat> Weight for Sized<n> { fn weight(&self) -> u32 { self.v } }
+impl<T: Weight> Weight for Boxed<T> { fn weight(&self) -> u32 { self.item.weight() } }
+
+trait Size { fn size(&self) -> u32; }
+impl<n: Nat> Size for Boxed<Sized<n>> { fn size(&self) -> u32 { self.item.v } }
+impl<n: Nat> Size for (u8, Sized<n>) { fn size(&self) -> u32 { self.1.v } }
+
+fn weigh<T: Weight>(t: &T) -> u32 { t.weight() }
+fn size<T: Size>(t: &T) -> u32 { t.size() }
+
+// The caller's own indices.
+fn both<m: Nat, k: Nat>(a: &Sized<m>, b: &Boxed<Sized<k>>) -> u32 {
+    weigh(&a).wrapping_add(weigh(&b)).wrapping_add(size(&b))
+}
+
+fn main() -> u32 {
+    let a: Sized<4> = Sized { v: 10u32 };
+    let b: Boxed<Sized<5>> = Boxed { item: Sized { v: 7u32 } };
+    let p: (u8, Sized<9>) = (0u8, Sized { v: 8u32 });
+    both<4, 5>(&a, &b).wrapping_add(size(&p)).wrapping_add(a.weight())
+}

@@ -43,12 +43,12 @@ error[P0323]: `x as u32` needs no proof
    = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
 help: remove `by` and its proof
 
-error[P0200]: expected `@(..)`, found `{integer}`
+error[P0200]: expected a proof or a strategy after `by`
   --> app/main.prvb:13:47
    |
 13 | fn notproof(a: u32, b: u32) -> u32 { a + b by 3 }
    |                                               ^ this is `{integer}`
-   |                                               - `by` gives a proof
+help: write a proof, or a function from `Goal` to `Option<Proof>`
 
 error[P0323]: `p.a` needs no proof
   --> app/main.prvb:17:40

@@ -1,0 +1,30 @@
+// what follows `by` (RFC 0101): a proof or a strategy, and where `names!` and
+// `prove!(_)` may stand
+use std::logical::List;
+use std::proof::{Goal, Name, Proof};
+logic fn double(n: Nat) -> Nat { n + n }
+logic fn opened(g: Goal, names: List<Name>) -> Option<Proof> { g.open(names).linear() }
+logic fn due(n: Nat) -> @(n <= double(n)) { prove!(_) by |g: Goal| opened(g, names!(double)) }
+logic fn stated(n: Nat) -> @(n <= n + 1) { prove!(n <= n + 1) by linear }
+fn operation(a: u32, b: u32) -> u32 needs(@(a < 10 && b < 10)) { a + b by (|g: Goal| g.linear()) }
+fn goes_on(n: u32) needs(@(n < 10)) { let h: @(n < 11) = prove!(_) by linear; }
+logic fn returns_a_goal(n: Nat) -> @(n === n) { prove!(n === n) by |g: Goal| g.open(names!(double)) }
+logic fn a_number(n: Nat) -> @(n === n) { prove!(n === n) by n }
+logic fn nothing_more(n: Nat) -> @(n === n) { prove!(_) }
+logic fn as_a_hole(n: Nat) -> @(n === n) { prove!(_) by _ }
+fn nothing_due(n: u32) { let h = prove!(_) by linear; }
+logic fn no_names(g: Goal) -> Option<Proof> { g.open(names!(double)).check() }
+fn run_time(n: u32) -> u32 { n }
+logic fn a_run_time_fn(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(run_time)) }
+logic fn a_literal(n: Nat) -> @(n === n) { prove!(n === n) by 3 }
+logic fn a_local(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(n)) }
+trait Limit { logic fn low(n: Nat) -> Prop; logic fn at_zero() -> @(Self::low(0)); logic fn same(n: Nat) -> @(n === n) { prove!(n === n) } }
+impl Limit for u32 { logic fn low(n: Nat) -> Prop { n < 10 } logic fn at_zero() -> @(Self::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Self::low)) } }
+logic fn of_a_type() -> @(u32::low(1)) { prove!(_) by |g: Goal| opened(g, names!(u32::at_zero, u32::add_ok_eq)) }
+logic fn of_a_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(T::at_zero)) }
+logic fn of_a_trait() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(Limit::low)) }
+logic fn missing(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::lowest)) }
+logic fn of_a_default(n: Nat) -> @(n === n) { prove!(_) by |g: Goal| opened(g, names!(u32::same)) }
+logic fn of_an_implementation() -> @(u32::low(1)) { prove!(_) by |g: Goal| opened(g, names!(<u32 as Limit>::at_zero)) }
+logic fn of_no_implementation() -> @(u32::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<u64 as Limit>::at_zero)) }
+logic fn of_its_bound<T: Limit>() -> @(T::low(0)) { prove!(_) by |g: Goal| opened(g, names!(<T as Limit>::at_zero)) }

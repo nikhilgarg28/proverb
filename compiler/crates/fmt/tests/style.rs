@@ -79,6 +79,24 @@ fn f() {
 ");
 }
 
+/// A strategy after `by` is a closure like any other, and `names!` a call
+/// (`logic.prove.strategy`).
+#[test]
+fn strategies() {
+    golden(
+        "logic fn f(a:Nat,b:Nat)->@(a<=max(a,b)){prove!(_)by|g:Goal|g.open(names!(max,m::min)).linear()}
+logic fn g(a:Nat,b:Nat)->@(a<=max(a,b)){prove!(_)by|g:Goal|g.open(names!(max)).split(|yes|yes.linear(),|no|no.linear())}",
+        "logic fn f(a: Nat, b: Nat) -> @(a <= max(a, b)) {
+    prove!(_) by |g: Goal| g.open(names!(max, m::min)).linear()
+}
+
+logic fn g(a: Nat, b: Nat) -> @(a <= max(a, b)) {
+    prove!(_) by |g: Goal| g.open(names!(max)).split(|yes| yes.linear(), |no| no.linear())
+}
+",
+    );
+}
+
 /// `try` breaks as any block, and an empty one closes on its line.
 #[test]
 fn try_blocks() {

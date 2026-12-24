@@ -141,6 +141,7 @@ fn granting(
             callee: c::Callee::Fn { g: g.into() },
             types: vec![],
             indices: vec![],
+            evidence: vec![],
         },
         args,
         largs: vec![],

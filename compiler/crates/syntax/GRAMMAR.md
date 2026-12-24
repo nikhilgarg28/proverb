@@ -530,6 +530,7 @@ fn reasoning() {
     let h = x !== y;
     let t = Now() @ proof;
     prove!(true) by compute;
+    prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
     rewrite a => b by p;
     rewrite a => b by (prove!(a === b) by p);
     rewrite a => b by linear;

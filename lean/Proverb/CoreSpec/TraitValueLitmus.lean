@@ -37,9 +37,21 @@ def constFn (n : Int) : Sg × S := ({ params := [], ret := .owned u32 }, .ret (i
 /-- `impl Named for u8 { fn id() -> u32 { 10 } }`, `impl Named for u64
 { .. 20 }`, `impl Other for u8 { .. 30 }`. -/
 def impls : List Impl :=
-  [{ ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
-   { ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
-   { ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+  [{ name := "named_u8", ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
+   { name := "named_u64", ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
+   { name := "other_u8", ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+
+/-- The evidence for `t: Named` (`core.check.evidence`): the first bound at
+a type parameter, opened ones included, else the implementation for `u8`
+or for `u64`. -/
+def namedEv : Ty → Ev
+  | .param a => .bound (.param a) 0 []
+  | .int 8 false false => .impl "named_u8" [] [] []
+  | _ => .impl "named_u64" [] [] []
+
+/-- `f::<t>()` for a function bounded `T: Named`, with its evidence. -/
+def callNamed (f : String) (t : Ty) : RVal KTm KTy :=
+  .call { callee := .fn f, types := [t], evidence := [namedEv t] } [] [] [] []
 
 /-- `#[derive(Phantom)] struct Token { _seal: () }`, declared `!Discard`,
 and the plain Phantom `Coin`: values with no run-time representation, as
@@ -48,8 +60,8 @@ def tokenDecl : StructDecl :=
   { name := "Token", fields := [("_seal", .tuple [])], linear := true, phantom := true }
 def coinDecl : StructDecl :=
   { name := "Coin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
-def token : Ty := .named "Token" [] []
-def coin : Ty := .named "Coin" [] []
+def token : Ty := .named "Token" [] [] []
+def coin : Ty := .named "Coin" [] [] []
 
 def withTraitValues (P : Program) : Program :=
   let P := withGenerics P
@@ -69,13 +81,31 @@ def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, []), 
 /-- `Any<|S: Named| u32>` -/
 def named : Ty := any1 ["Named"] u32
 
+/-- The evidence elaboration writes for a witness `C` of a bound on `I`:
+the bound at an opened name, else the implementation for `C`. -/
+def witnessEv (I : String) (C : Ty) : Ev :=
+  match I, C with
+  | "Named", C => namedEv C
+  | _, .param a => .bound (.param a) 0 []
+  | _, _ => .impl "other_u8" [] [] []
+
+/-- The evidence for the one witness `C` of a trait value type with one
+binder: one piece for each bound of the binder. -/
+def anyEv (T : Ty) (C : Ty) : List Ev :=
+  match T with
+  | .any [(bs, _)] _ _ => bs.map fun b => witnessEv b.1 C
+  | _ => []
+
+/-- `T[C](o)`, with the witness's evidence. -/
+def mk (T : Ty) (C : Ty) (o : Operand KTm KTy) : RVal KTm KTy := .anyMk T [C] [] (anyEv T C) o
+
 /-- `var x: T; x := T[C](n);` -/
 def build (x : String) (T : Ty) (C : Ty) (n : Int) (rest : S) : S :=
-  .var x T (.assign (loc x) (.anyMk T [C] [] (int n 32 false)) rest)
+  .var x T (.assign (loc x) (mk T C (int n 32 false)) rest)
 
 /-- `var a: u32; a := I::m<S>();` -/
 def member (a I m : String) (recv : Ty) (rest : S) : S :=
-  .var a u32 (.assign (loc a) (.call { callee := .member I [recv] m } [] [] [] []) rest)
+  .var a u32 (.assign (loc a) (.call { callee := .member I [recv] m, evidence := [.bound recv 0 []] } [] [] [] []) rest)
 
 /-- `var r: u32; r := add(a, b);` -/
 def add (r a b : String) (rest : S) : S :=
@@ -112,7 +142,7 @@ def wrapBody : S := build "v" named (.param "T") 1 <| ret "v"
 
 /-- `fn outer<T: Named>() -> Any<|S: Named| u32> { wrap::<T>() }` -/
 def outerBody : S :=
-  .var "v" named <| .assign (loc "v") (call "wrap" [.param "T"] []) <| ret "v"
+  .var "v" named <| .assign (loc "v") (callNamed "wrap" (.param "T")) <| ret "v"
 
 /-- The kernel's type of `Any<|S: Named| u32>` (`core.any.kernel`): the
 constant of its skeleton at `u32`'s snapshot type. -/
@@ -137,7 +167,7 @@ def hideSig (T : Ty := token) (keep := true) : Sg :=
   { params := [("k", .val, T)], ret := .owned (if keep then heldTok else .tuple []) }
 /-- `x := Any<|S: Named| Token>[u8](move k)` -/
 def hideIn (rest : S) : S :=
-  .var "x" heldTok (.assign (loc "x") (.anyMk heldTok [u8] [] (.move (loc "k"))) rest)
+  .var "x" heldTok (.assign (loc "x") (mk heldTok (u8) (.move (loc "k"))) rest)
 /-- `fn reveal(w: Any<|S: Named| Token>) -> Token`, or with the result `()`. -/
 def revealSig (keep := true) : Sg :=
   { params := [("w", .val, heldTok)], ret := .owned (if keep then token else .tuple []) }
@@ -227,7 +257,7 @@ def cases : List Case := [
   { name := "a Closed type parameter hidden as a witness, the function called at a closed type"
     fns := [("wrap", wrapSig true, wrapBody)]
     body :=
-      .var "v" named <| .assign (loc "v") (call "wrap" [u64] []) <|
+      .var "v" named <| .assign (loc "v") (callNamed "wrap" (u64)) <|
       .openAny (loc "v") named ["S"] [] <|
         member "a" "Named" "id" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
@@ -241,7 +271,7 @@ def cases : List Case := [
     body :=
       build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <|
-        .var "w" named <| .assign (loc "w") (call "wrap" [.param "S"] []) <|
+        .var "w" named <| .assign (loc "w") (callNamed "wrap" (.param "S")) <|
         .pack (loc "v") [] <| .ret (int 0 32 false) []
     expect := "core.any.witness" },
   { name := "a type parameter that is not Closed given for a Closed parameter"
@@ -251,7 +281,7 @@ def cases : List Case := [
   { name := "a Closed type parameter given for a Closed parameter"
     fns := [("wrap", wrapSig true, wrapBody), ("outer", wrapSig true, outerBody)]
     body :=
-      .var "v" named <| .assign (loc "v") (call "outer" [u8] []) <|
+      .var "v" named <| .assign (loc "v") (callNamed "outer" (u8)) <|
       .openAny (loc "v") named ["S"] [] <|
         member "a" "Named" "id" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
@@ -282,7 +312,7 @@ def cases : List Case := [
     body :=
       build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <|
-        .var "w" named <| .assign (loc "w") (.anyMk named [.param "S"] [] (int 5 32 false)) <|
+        .var "w" named <| .assign (loc "w") (mk named (.param "S") (int 5 32 false)) <|
         .pack (loc "v") [] <|
       .openAny (loc "w") named ["R"] [] <|
         member "a" "Named" "id" (.param "R") <|
@@ -292,7 +322,7 @@ def cases : List Case := [
   { name := "a trait value whose body has cleanup, dropped"
     body :=
       .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
-      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .var "v" guarded <| .assign (loc "v") (mk guarded (u64) (.move (loc "g"))) <|
       .openAny (loc "v") guarded ["S"] [] <|
         member "a" "Named" "id" (.param "S") <|
         .pack (loc "v") [] <|
@@ -301,13 +331,13 @@ def cases : List Case := [
   { name := "a trait value whose body has cleanup, left at a return"
     body :=
       .var "g" guard <| .assign (loc "g") (.struct guard [("n", int 3 32 false)] []) <|
-      .var "v" guarded <| .assign (loc "v") (.anyMk guarded [u64] [] (.move (loc "g"))) <|
+      .var "v" guarded <| .assign (loc "v") (mk guarded (u64) (.move (loc "g"))) <|
       .ret (int 0 32 false) []
     expect := "core.check.return" },
   { name := "a trait value inside another, both opened"
     body :=
       build "i" named u64 7 <|
-      .var "v" nested <| .assign (loc "v") (.anyMk nested [u8] [] (.copy (loc "i"))) <|
+      .var "v" nested <| .assign (loc "v") (mk nested (u8) (.copy (loc "i"))) <|
       .openAny (loc "v") nested ["S"] [] <|
         .openAny (.anyPayload (loc "v")) named ["R"] [] <|
           member "a" "Named" "id" (.param "S") <|
@@ -320,7 +350,7 @@ def cases : List Case := [
   { name := "a pack of the outer trait value while the inner one is open"
     body :=
       build "i" named u64 7 <|
-      .var "v" nested <| .assign (loc "v") (.anyMk nested [u8] [] (.copy (loc "i"))) <|
+      .var "v" nested <| .assign (loc "v") (mk nested (u8) (.copy (loc "i"))) <|
       .openAny (loc "v") nested ["S"] [] <|
         .openAny (.anyPayload (loc "v")) named ["R"] [] <|
           .pack (loc "v") [] <| .ret (int 0 32 false) []
@@ -330,14 +360,22 @@ def cases : List Case := [
       build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <|
         .var "w" (any1 ["Other"] u32) <|
-        .assign (loc "w") (.anyMk (any1 ["Other"] u32) [.param "S"] [] (int 5 32 false)) <|
+        .assign (loc "w") (mk (any1 ["Other"] u32) (.param "S") (int 5 32 false)) <|
         .pack (loc "v") [] <| ret "w"
-    expect := "core.any.construct" },
+    expect := "core.check.evidence" },
   { name := "a witness that does not implement the bound"
     body := build "v" named .bool 1 <| .ret (int 0 32 false) []
-    expect := "core.any.construct" },
+    expect := "core.check.evidence" },
+  { name := "a trait value with no evidence for its witness"
+    body := .var "v" named <| .assign (loc "v") (.anyMk named [u8] [] [] (int 1 32 false)) <|
+      .ret (int 0 32 false) []
+    expect := "core.check.evidence" },
+  { name := "a trait value whose evidence proves another trait"
+    body := .var "v" named <| .assign (loc "v") (.anyMk named [u8] [] [.impl "other_u8" [] [] []] (int 1 32 false)) <|
+      .ret (int 0 32 false) []
+    expect := "core.check.evidence" },
   { name := "a payload of the wrong type"
-    body := .var "v" named <| .assign (loc "v") (.anyMk named [u8] [] (.const (.bool true))) <|
+    body := .var "v" named <| .assign (loc "v") (mk named (u8) (.const (.bool true))) <|
       .ret (int 0 32 false) []
     expect := "core.any.construct" },
   { name := "a binder that names a trait twice"
@@ -348,7 +386,7 @@ def cases : List Case := [
     expect := "core.any.type" },
   { name := "a body that holds the hidden type inline"
     body := .var "v" (any1 ["Named"] (B 0)) <|
-      .assign (loc "v") (.anyMk (any1 ["Named"] (B 0)) [u8] [] (int 1 8 false)) <|
+      .assign (loc "v") (mk (any1 ["Named"] (B 0)) (u8) (int 1 8 false)) <|
       .ret (int 0 32 false) []
     expect := "core.any.type" },
   { name := "a return while a trait value is open"
@@ -359,7 +397,7 @@ def cases : List Case := [
     body := build "v" named u8 1 <|
       .openAny (loc "v") named ["S"] [] <| member "a" "Other" "other" (.param "S") <|
         .pack (loc "v") [] <| ret "a"
-    expect := "core.check.trait" }]
+    expect := "core.check.evidence" }]
 
 /-- Each case as a program whose `main` returns `u32`. -/
 def program (P : Program) (t : Case) : Program :=

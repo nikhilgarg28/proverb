@@ -1,0 +1,10 @@
+//~ question: Can a generic logical enum derive its equivalence relation and laws?
+//~ spec: core.check.evidence, core.check.trait
+//~ rfc: 0089
+
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Logical, PartialEquiv, Equiv)]
+pub enum LG<T> {
+    A(T),
+    B,
+}

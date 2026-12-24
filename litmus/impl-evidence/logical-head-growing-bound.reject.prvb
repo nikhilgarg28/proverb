@@ -1,0 +1,16 @@
+//~ question: Is an implementation on a generic logical type rejected when its bound needs a larger type?
+//~ spec: core.check.impl.founded
+//~ rfc: 0089
+
+use std::marker::{Logical};
+#[derive(Logical)]
+pub enum LG<T: Logical> {
+    A(T),
+    B,
+}
+pub trait Sz: Logical {
+    logic fn sz(a: Self) -> Nat;
+}
+impl<T: Logical> Sz for LG<T> where LG<LG<T>>: Sz { //~ error[P0236]: not smaller
+    logic fn sz(a: Self) -> Nat { 0 }
+}
