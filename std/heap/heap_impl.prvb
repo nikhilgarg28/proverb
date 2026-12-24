@@ -12433,6 +12433,174 @@ logic fn full_missed(
     }
 }
 
+// Is it a claim to a side of a cell, or to both?
+logic fn part_some(p: CellPart) -> bool {
+    match p {
+        CellPart::Nothing => false,
+        _ => true,
+    }
+}
+
+logic fn cell_some(p: CellSides) -> bool {
+    either(part_some(p.left), part_some(p.right))
+}
+
+logic fn either_pairs(a: bool, b: bool, c: bool, d: bool) -> @(
+    either(either(a, b), either(c, d)) === true
+        <==> (either(a, c) === true || either(b, d) === true)
+) {
+    if a {
+        rewrite either(true, b) => true by either_first(b);
+        rewrite either(true, c) => true by either_first(c);
+        rewrite either(true, either(c, d)) => true by either_first(either(c, d));
+        _
+    } else {
+        rewrite either(false, b) => b by either_other(b);
+        rewrite either(false, c) => c by either_other(c);
+        if b {
+            rewrite either(true, either(c, d)) => true by either_first(either(c, d));
+            rewrite either(true, d) => true by either_first(d);
+            _
+        } else {
+            rewrite either(false, either(c, d)) => either(c, d) by either_other(either(c, d));
+            rewrite either(false, d) => d by either_other(d);
+            if c {
+                rewrite either(true, d) => true by either_first(d);
+                _
+            } else {
+                rewrite either(false, d) => d by either_other(d);
+                _
+            }
+        }
+    }
+}
+
+impl CellPart {
+    logic fn some_join(a: CellPart, b: CellPart) -> @(
+        part_some(Self::join(a, b)) === either(part_some(a), part_some(b))
+    ) {
+        rewrite Self::join(a, b) => unfold!(Self::join(a, b));
+        rewrite part_some(a) => unfold!(part_some(a));
+        rewrite part_some(b) => unfold!(part_some(b));
+        match a {
+            CellPart::Nothing => _,
+            CellPart::Whole(_, _, _) => match b {
+                CellPart::Nothing => _,
+                CellPart::Whole(_, _, _) => _,
+                CellPart::Bad => _,
+            },
+            CellPart::Bad => _,
+        }
+    }
+}
+
+logic fn none_some() -> @(cell_some(CellSides::nothing()) === false) {
+    prove!(cell_some(CellSides::nothing()) === unfold!(cell_some(CellSides::nothing())))
+}
+
+impl CellSides {
+    logic fn some_join(p: CellSides, q: CellSides) -> @(
+        cell_some(Self::join(p, q)) === true <==> (cell_some(p) === true || cell_some(q) === true)
+    ) {
+        rewrite Self::join(p, q) => unfold!(Self::join(p, q));
+        rewrite cell_some(
+            CellSides {
+                left: CellPart::join(p.left, q.left),
+                right: CellPart::join(p.right, q.right),
+            },
+        )
+            => either(
+                part_some(CellPart::join(p.left, q.left)),
+                part_some(CellPart::join(p.right, q.right)),
+            );
+        rewrite cell_some(p) => unfold!(cell_some(p));
+        rewrite cell_some(q) => unfold!(cell_some(q));
+        rewrite part_some(CellPart::join(p.left, q.left))
+            => either(part_some(p.left), part_some(q.left))
+            by CellPart::some_join(p.left, q.left);
+        rewrite part_some(CellPart::join(p.right, q.right))
+            => either(part_some(p.right), part_some(q.right))
+            by CellPart::some_join(p.right, q.right);
+        either_pairs(part_some(p.left), part_some(q.left), part_some(p.right), part_some(q.right))
+    }
+
+    // Beside both sides of a cell there is room for nothing.
+    logic fn whole_free(
+        sz: Nat,
+        al: Nat,
+        r: Option<Rec>,
+        q: CellSides,
+        h: @(Self::valid(Self::join(Self::whole(sz, al, r), q))),
+    ) -> @(q === Self::nothing()) {
+        rewrite Self::whole(sz, al, r)
+            => CellSides { left: CellPart::Whole(sz, al, r), right: CellPart::Whole(sz, al, r) }
+            by Self::whole_is(sz, al, r);
+        let both: @(
+            CellPart::valid(CellPart::join(CellPart::Whole(sz, al, r), q.left))
+                && CellPart::valid(CellPart::join(CellPart::Whole(sz, al, r), q.right))
+        ) =
+            Self::valid_join(
+                CellSides { left: CellPart::Whole(sz, al, r), right: CellPart::Whole(sz, al, r) },
+                q,
+                h,
+            );
+        let l: @(CellPart::valid(CellPart::join(CellPart::Whole(sz, al, r), q.left))) = _;
+        let k: @(CellPart::valid(CellPart::join(CellPart::Whole(sz, al, r), q.right))) = _;
+        rewrite Self::nothing()
+            => CellSides { left: CellPart::Nothing, right: CellPart::Nothing }
+            by Self::nothing_is();
+        Self::ext(
+            q,
+            CellSides { left: CellPart::Nothing, right: CellPart::Nothing },
+            CellPart::whole_alone(sz, al, r, q.left)(l),
+            CellPart::whole_alone(sz, al, r, q.right)(k),
+        )
+    }
+
+    logic fn valid_join(p: CellSides, q: CellSides, h: @(Self::valid(Self::join(p, q)))) -> @(
+        CellPart::valid(CellPart::join(p.left, q.left))
+            && CellPart::valid(CellPart::join(p.right, q.right))
+    ) {
+        rewrite Self::valid(Self::join(p, q)) => unfold!(Self::valid(Self::join(p, q)));
+        rewrite Self::join(p, q).left => CellPart::join(p.left, q.left) by Self::join_left(p, q);
+        rewrite Self::join(p, q).right
+            => CellPart::join(p.right, q.right)
+            by Self::join_right(p, q);
+        _
+    }
+}
+
+logic fn part_held_some(p: CellPart) -> @(part_held(p) === true ==> part_some(p) === true) {
+    match p {
+        CellPart::Nothing => |h: @(part_held(CellPart::Nothing) === true)| {
+            let no: @(unfold!(part_held(CellPart::Nothing)) === true) = h;
+            unreachable(_)
+        },
+        CellPart::Whole(n, al, r) => |_h| {
+            prove!(
+                part_some(CellPart::Whole(n, al, r))
+                    === unfold!(part_some(CellPart::Whole(n, al, r)))
+            )
+        },
+        CellPart::Bad => |_h| {
+            prove!(part_some(CellPart::Bad) === unfold!(part_some(CellPart::Bad)))
+        },
+    }
+}
+
+// A claim to both sides is one to some side.
+logic fn held_some(p: CellSides, h: @(cell_held(p) === true)) -> @(cell_some(p) === true) {
+    let both: @(unfold!(cell_held(p)) === true) = h;
+    if part_held(p.left) {
+        let left: @(part_some(p.left) === true) = part_held_some(p.left)(_);
+        rewrite cell_some(p) => unfold!(cell_some(p));
+        rewrite part_some(p.left) => true by left;
+        either_first(part_some(p.right))
+    } else {
+        unreachable(_)
+    }
+}
+
 impl Corp for Heap {
     logic fn books(v: View, x: HeapStake) -> Prop {
         hbooks(v, x)
@@ -12563,6 +12731,55 @@ impl Corp for Heap {
                     === unfold!(Self::books(v, hjoin(x, hborn(i, n, al))))
             );
         hborn_live(v, x, i, n, al, agrees_of(v, hjoin(x, hborn(i, n, al)), h))
+    }
+
+    // It owns the cells it has a side of.
+    logic fn owns(x: HeapStake, l: Loc) -> Prop {
+        cell_some((x.cell)(l)) === true
+    }
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
+        rewrite <HeapStake as Charter>::empty() => hempty() by HeapStake::empty_is();
+        rewrite Self::owns(hempty(), l) => unfold!(Self::owns(hempty(), l));
+        rewrite (hempty().cell)(l) => CellSides::empty() by hempty_cell(l);
+        rewrite CellSides::empty() => CellSides::nothing() by CellSides::empty_is();
+        rewrite cell_some(CellSides::nothing()) => false by none_some();
+        |h: @(false === true)| unreachable(_)
+    }
+
+    logic fn owns_join(
+        x: HeapStake,
+        y: HeapStake,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    ) {
+        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
+        rewrite Self::owns(hjoin(x, y), l) => unfold!(Self::owns(hjoin(x, y), l));
+        rewrite Self::owns(x, l) => unfold!(Self::owns(x, l));
+        rewrite Self::owns(y, l) => unfold!(Self::owns(y, l));
+        rewrite (hjoin(x, y).cell)(l)
+            => CellSides::join((x.cell)(l), (y.cell)(l))
+            by hcell(x, y, l);
+        CellSides::some_join((x.cell)(l), (y.cell)(l))
+    }
+
+    logic fn owns_stored(
+        v: View,
+        x: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l)) {
+        rewrite Self::books(v, x)
+            => hbooks(v, x)
+            by prove!(Self::books(v, x) === unfold!(Self::books(v, x)));
+        rewrite Self::owns(x, l) => unfold!(Self::owns(x, l));
+        held_some((x.cell)(l), rec_claimed(v, x, h, l, r, at))
     }
 }
 
@@ -13749,6 +13966,85 @@ impl Heap {
         }
     }
 
+    // Nobody else owns a side of a cell that is claimed whole.
+    logic fn cell_alone(a: Loc, sz: Nat, al: Nat, r: Option<Rec>) -> @(
+        alone<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a)
+    ) {
+        alone_of<Heap>(
+            one_cell(a, CellSides::whole(sz, al, r)),
+            a,
+            |rest: HeapStake| |
+                h: @(
+                    <HeapStake as Charter>::valid(
+                        <HeapStake as Charter>::join(
+                            one_cell(a, CellSides::whole(sz, al, r)),
+                            rest,
+                        ),
+                    )
+                ),
+            | Heap::owns_none(
+                rest,
+                a,
+                CellSides::whole_free(
+                    sz,
+                    al,
+                    r,
+                    (rest.cell)(a),
+                    Heap::beside(a, CellSides::whole(sz, al, r), rest, h),
+                ),
+            ),
+        )
+    }
+
+    // Valid claims are valid at each cell.
+    logic fn valid_at(
+        x: HeapStake,
+        y: HeapStake,
+        l: Loc,
+        h: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(x, y))),
+    ) -> @(CellSides::valid(CellSides::join((x.cell)(l), (y.cell)(l)))) {
+        rewrite <HeapStake as Charter>::join(x, y) => hjoin(x, y) by HeapStake::join_is(x, y);
+        rewrite <HeapStake as Charter>::valid(hjoin(x, y))
+            => hvalid(hjoin(x, y))
+            by HeapStake::valid_is(hjoin(x, y));
+        rewrite hvalid(hjoin(x, y)) => unfold!(hvalid(hjoin(x, y)));
+        let cells: @(forall |l: Loc| CellSides::valid((hjoin(x, y).cell)(l))) = _;
+        let here: @(CellSides::valid((hjoin(x, y).cell)(l))) = cells(l);
+        rewrite (hjoin(x, y).cell)(l)
+            => CellSides::join((x.cell)(l), (y.cell)(l))
+            by hcell(x, y, l);
+        here
+    }
+
+    // What stands beside a claim to one cell is valid with it there.
+    logic fn beside(
+        a: Loc,
+        p: CellSides,
+        rest: HeapStake,
+        h: @(<HeapStake as Charter>::valid(<HeapStake as Charter>::join(one_cell(a, p), rest))),
+    ) -> @(CellSides::valid(CellSides::join(p, (rest.cell)(a)))) {
+        let both: @(CellSides::valid(CellSides::join((one_cell(a, p).cell)(a), (rest.cell)(a)))) =
+            Heap::valid_at(one_cell(a, p), rest, a, h);
+        rewrite (one_cell(a, p).cell)(a) => p by one_cell_at(a, p);
+        both
+    }
+
+    logic fn owns_none(x: HeapStake, l: Loc, h: @((x.cell)(l) === CellSides::nothing())) -> @(
+        !<Heap as Corp>::owns(x, l)
+    ) {
+        rewrite <Heap as Corp>::owns(x, l) => unfold!(<Heap as Corp>::owns(x, l));
+        rewrite (x.cell)(l) => CellSides::nothing() by h;
+        rewrite cell_some(CellSides::nothing()) => false by none_some();
+        |h: @(false === true)| unreachable(_)
+    }
+
+    logic fn cell_keeps(a: Loc, sz: Nat, al: Nat, r: Option<Rec>, cp: bool) -> @(
+        keeps<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, cp)
+    ) {
+        let only = Heap::cell_alone(a, sz, al, r);
+        keeps_of<Heap>(one_cell(a, CellSides::whole(sz, al, r)), a, cp, |_linear| only)
+    }
+
     // The Heap lets a store into an empty cell fill it.
     logic fn cell_stores<T: ?Discard>(
         a: Loc,
@@ -13773,6 +14069,7 @@ impl Heap {
             v,
             cp,
             one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, cp)))),
+            Heap::cell_keeps(a, sz, al, Option::Some(rec_of(v, cp)), cp),
             |m: Mem| |rest: HeapStake| |
                 h: @(
                     <Heap as Corp>::books(
