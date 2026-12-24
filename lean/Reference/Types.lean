@@ -857,7 +857,7 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
     let closed := parameter.any fun p => ((f.child p "Bounds").map fun bs =>
       (f.nodes bs).any fun b => (f.nodes b).any fun p =>
         ((segments f p).1.back?.bind (fun t => tf.names[t]?)) == some (.builtin "marker" "Closed")).getD false
-    let isUsize := ((f.constParam generic.decl).bind (f.child · "PathType")).any fun t =>
+    let isUsize := (parameter.bind (f.child · "PathType")).any fun t =>
       match (segments f t).1.back?.bind (tf.names[·]?) with
       | some (.builtin "prim" "usize") => true
       | _ => false

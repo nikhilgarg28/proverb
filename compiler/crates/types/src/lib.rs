@@ -2434,6 +2434,8 @@ pub(crate) fn show_in(
         Kind::Param(p) => generics
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
+        Kind::Numeral(n) => n.to_string(),
+        Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {
             let parts = list(l);

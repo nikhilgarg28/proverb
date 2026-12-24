@@ -2831,7 +2831,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if n.kind() == K::Block {
             // a logical argument written as a term: logical code, of the
             // type the argument's declaration gives it, which lowering checks
-            self.logical(|s| s.check(n, None));
+            if !self.is_const_argument(n) {
+                self.logical(|s| s.check(n, None));
+            }
             return;
         }
         let (reader, file) = (&self.cx.reader, self.file);
@@ -2884,6 +2886,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logical(|s| {
             s.check(p, Some(&exp));
         });
+    }
+
+    /// Whether `n`, a type's argument in braces, is for a const parameter
+    /// (`types.param.const`). Lowering reads its number, so it is no code.
+    fn is_const_argument(&self, n: Node<'r>) -> bool {
+        let Some(args) = n.parent() else {
+            return false;
+        };
+        let at = args
+            .children()
+            .filter(|c| !c.is_token())
+            .position(|c| c.index() == n.index());
+        let name = args.parent().and_then(|segment| segment.child(K::Ident));
+        let (Some(at), Some(name)) = (at, name) else {
+            return false;
+        };
+        let Some(Def::Item(id)) = self.cx.reader.def(self.file, name.index()) else {
+            return false;
+        };
+        let declared = self.cx.sigs.adts.get(&id).map(|a| &a.generics);
+        declared
+            .and_then(|generics| generics.get(at))
+            .is_some_and(|g| g.kind == GenericKind::Const)
     }
 
     fn bind_indices(&mut self, indices: &[crate::items::LogicalIndex]) {
