@@ -28,6 +28,11 @@ fn a_shared_accessor_yields_the_chosen_move_only_field() {
 }
 
 #[test]
+fn a_copied_argument_is_read_before_the_call_takes_its_place() {
+    assert_source_returns_42(include_str!("source-runs/argument-read-first.prvb"));
+}
+
+#[test]
 fn an_if_with_a_large_condition_is_read_by_its_condition() {
     assert_source_returns_42(include_str!("source-runs/large-conditions.prvb"));
 }

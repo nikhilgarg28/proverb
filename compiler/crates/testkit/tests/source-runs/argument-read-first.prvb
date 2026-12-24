@@ -1,0 +1,47 @@
+//~ exit 42
+// A read of a `Copy` value ends with its expression (`values.exclusive.extent`):
+// an argument copied out of a place that the same call lends by `&mut` is the
+// value from before the call, wherever it stands in the argument list.
+#[derive(Copy)]
+struct Pair { a: u32, b: u32 }
+trait Raise { fn raise(&mut self, by: u32); }
+impl Raise for u32 { fn raise(&mut self, by: u32) { self = by.wrapping_add(1); } }
+
+fn add(to: &mut u32, by: u32) needs(@(to < 1000), @(by < 1000)) gives(@(final!(to) === to + by)) {
+    to = to + by;
+}
+fn add_after(by: u32, to: &mut u32, times: u32) { to = by.wrapping_mul(times); }
+fn first_of(to: &mut u32, pair: Pair) gives(@(final!(to) === pair.b)) { to = pair.b; }
+fn second(pair: &mut Pair, b: u32) gives(@(final!(pair).b === b)) { pair.b = b; }
+fn fill(to: &mut [u32], with: u32) { if 0 < to.len() { to[0] = with; } }
+fn through(f: fn(&mut u32, u32, u32)) -> u32 { let mut n = 3u32; f(&mut n, n, n); n }
+fn product(to: &mut u32, a: u32, b: u32) { to = a.wrapping_mul(b); }
+
+fn local() -> (n: u32) gives(@(n === 6)) { let mut n = 3u32; add(&mut n, n); n }
+fn field(pair: &mut Pair) -> (a: u32) needs(@(pair.a === 5)) gives(@(a === 10)) {
+    add(&mut pair.a, pair.a);
+    pair.a
+}
+fn element(v: &mut [u32], i: usize, j: usize) needs(@(i < v.len()), @(j < v.len())) {
+    add_after(v[j], &mut v[i], v[i]);
+}
+fn payload(o: &mut Option<u32>) {
+    match &mut o { Some(n) => { add_after(n, &mut n, n); } None => {} }
+}
+
+fn main() -> u32 {
+    let mut pair = Pair { a: 5, b: 9 };
+    let ten = field(&mut pair);
+    first_of(&mut pair.a, pair);
+    second(&mut pair, pair.a);
+    let mut v: [u32; 2] = [3, 4];
+    element(&mut v[0..2], 0, 1);
+    fill(&mut v[0..2], v[1]);
+    let mut o = Some(5u32);
+    payload(&mut o);
+    let mut n = 1u32;
+    n.raise(n);
+    let squared = match o { Some(x) => x, None => 0 };
+    if local() == 6 && ten == 10 && pair.a == 9 && pair.b == 9 && v[0] == 4 && v[1] == 4
+        && squared == 25 && n == 2 && through(product) == 9 { 42 } else { 1 }
+}
