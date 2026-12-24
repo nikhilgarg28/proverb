@@ -557,41 +557,67 @@ pub fn stale(root: &Path) -> Vec<String> {
     }
 }
 
+/// Names of the prelude, each with its module of `std`.
+type Names = std::collections::BTreeSet<(String, String)>;
+
+/// The names of a row "names | module", which a third cell may follow, and
+/// whether one does.
+fn prelude_row(row: &str) -> Option<(Names, bool)> {
+    let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+    let (names, module, rfc) = match cells.as_slice() {
+        [names, module] => (names, module, false),
+        [names, module, _rfc] => (names, module, true),
+        _ => return None,
+    };
+    let module = module.strip_prefix("`std::")?.strip_suffix('`')?;
+    let names = names.split(',').map(|n| n.trim().trim_matches('`'));
+    let names = names.map(|n| (n.to_string(), module.to_string()));
+    Some((names.collect(), rfc))
+}
+
+/// The rows that `chapter`, which states the rules of an RFC until they are
+/// built, says the table of `mod.prelude` gains, each in quotes.
+fn prelude_gains(chapter: &str) -> Names {
+    chapter
+        .split("\n\n")
+        .filter(|p| p.starts_with("`mod.prelude`"))
+        .flat_map(|p| p.split('"').skip(1).step_by(2))
+        .filter_map(prelude_row)
+        .flat_map(|(names, _)| names)
+        .collect()
+}
+
 /// Where the compiler's table of the prelude and the specification's
 /// (`mod.prelude`) differ: a name each has that the other has not, or has
-/// in another module. The rule's second table, whose rows also name an
-/// RFC, lists the names that join the prelude when that RFC's build lands:
-/// the compiler may have them or not.
+/// in another module. The compiler may have the names that an accepted RFC
+/// adds when its build lands, or not have them yet: those of the rule's
+/// second table, whose rows also name an RFC, and those that the RFC's own
+/// chapter says the table gains.
 pub fn prelude_differs(root: &Path) -> Vec<String> {
     let spec = fs::read_to_string(root.join("spec/16-modules.md")).unwrap_or_default();
-    let mut lines = spec.lines().skip_while(|l| l.trim() != "r[mod.prelude]");
-    let mut written = std::collections::BTreeSet::new();
-    let mut being_built = std::collections::BTreeSet::new();
-    for line in lines.by_ref().skip(1) {
-        let line = line.trim();
-        if line.starts_with("r[") {
-            break;
-        }
-        if !line.starts_with('|') {
-            continue;
-        }
-        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-        let (names, module, table) = match cells.as_slice() {
-            [names, module] => (names, module, &mut written),
-            [names, module, _rfc] => (names, module, &mut being_built),
-            _ => continue,
-        };
-        let Some(module) = module
-            .strip_prefix("`std::")
-            .and_then(|m| m.strip_suffix('`'))
-        else {
-            continue;
-        };
-        for name in names.split(',').map(|n| n.trim().trim_matches('`')) {
-            table.insert((name.to_string(), module.to_string()));
+    let mut written = Names::new();
+    let mut being_built = Names::new();
+    let rule = spec.lines().map(str::trim);
+    let rule = rule.skip_while(|l| *l != "r[mod.prelude]").skip(1);
+    for line in rule.take_while(|l| !l.starts_with("r[")) {
+        match line.starts_with('|').then(|| prelude_row(line)).flatten() {
+            Some((names, false)) => written.extend(names),
+            Some((names, true)) => being_built.extend(names),
+            None => {}
         }
     }
-    let compiler: std::collections::BTreeSet<(String, String)> = proverb_resolve::names::PRELUDE
+    let rfcs = crate::rfc::read(root, &mut crate::Report::default());
+    for path in crate::repo::files(&root.join("spec"), "md") {
+        let chapter = fs::read_to_string(path).unwrap_or_default();
+        let title = chapter.lines().next().unwrap_or_default();
+        let accepted = |r: &crate::rfc::Rfc| {
+            r.status == "accepted" && title.ends_with(&format!("(RFC {})", r.number))
+        };
+        if rfcs.iter().any(accepted) {
+            being_built.extend(prelude_gains(&chapter));
+        }
+    }
+    let compiler: Names = proverb_resolve::names::PRELUDE
         .iter()
         .map(|(n, m)| (n.to_string(), m.to_string()))
         .collect();
@@ -613,6 +639,17 @@ pub fn prelude_differs(root: &Path) -> Vec<String> {
         ));
     }
     out
+}
+
+#[test]
+fn a_chapter_says_what_the_prelude_gains() {
+    let chapter = "# 9. Proposed: x (RFC 0009)\n\n`mod.prelude`: the table gains the row \
+        \"`check`, `compute` | `std::proof`\".\n\n`mod.check` gains \"`other` | `std::x`\".\n";
+    let name = |n: &str| (n.to_string(), "proof".to_string());
+    assert_eq!(
+        prelude_gains(chapter),
+        Names::from([name("check"), name("compute")])
+    );
 }
 
 #[test]

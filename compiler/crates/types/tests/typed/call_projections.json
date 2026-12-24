@@ -3,7 +3,7 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 56,
   "tys": [
@@ -41,7 +41,7 @@
     "std::perm::Fungible",
     "call_projections::Step::step"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 9,
   "tys": [],
@@ -84,7 +84,7 @@
     "call_projections::Counter",
     "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 71,
   "tys": [
@@ -129,7 +129,7 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 26,
   "tys": [
@@ -215,7 +215,7 @@
     "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
     "call_projections::Counter"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 90,
   "tys": [
@@ -302,7 +302,7 @@
     "call_projections::Step::step",
     "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd"
   ],
-  "file": 38,
+  "file": 39,
   "module": "call_projections",
   "node": 122,
   "tys": [
