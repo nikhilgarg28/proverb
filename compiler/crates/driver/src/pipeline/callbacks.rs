@@ -623,7 +623,7 @@ fn callback(
                         let ty = *nested.contract.get(index)?;
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
-                            Kind::Adt(id, _) if Some(id) == world.lang_item("abort") => {
+                            Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
                                 abort = true;
                                 continue;
                             }
@@ -650,7 +650,7 @@ fn callback(
                 i += 1;
             }
             if abort {
-                needs.push(path(world.lang_item("abort")?)?);
+                needs.push(path(world.lang_item("root.abort")?)?);
             }
             if needs.len() == 1 {
                 needs.pop()?
