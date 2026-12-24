@@ -12,7 +12,8 @@ use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
 
 use super::holes::{instantiate, shift};
-use super::search::{prop_of, spine};
+use super::search::prop_of;
+use super::trees::spine;
 
 const PARTIAL: &str = "std::logical::PartialEquiv.interface";
 const EQUIV: &str = "std::logical::Equiv.interface";

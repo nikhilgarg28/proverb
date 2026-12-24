@@ -1962,7 +1962,7 @@ fn share_order(
         let i = (0..shared.len())
             .find(|&i| {
                 !(0..shared.len())
-                    .any(|j| j != i && super::search::occurs(&shared[i].0, &shared[j].0))
+                    .any(|j| j != i && super::trees::occurs(&shared[i].0, &shared[j].0))
             })
             .unwrap_or(0);
         let def = shared.swap_remove(i);
@@ -2329,7 +2329,8 @@ mod tests {
 
     #[test]
     fn both_encodings_check_and_the_compact_one_needs_its_actual_premises() {
-        use super::super::search::{has_type, occurs, prop};
+        use super::super::search::{has_type, prop};
+        use super::super::trees::occurs;
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         // 2*x + y <= 5 and 3 <= x. The second fact must be scaled by two.
@@ -2362,7 +2363,8 @@ mod tests {
 
     #[test]
     fn parity_contradiction_keeps_the_checked_rounding_steps() {
-        use super::super::search::{has_type, occurs, prop};
+        use super::super::search::{has_type, prop};
+        use super::super::trees::occurs;
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
         let twice = apps(konst("Nat.mul"), [num(2), var("x")]);

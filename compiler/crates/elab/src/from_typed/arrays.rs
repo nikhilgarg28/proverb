@@ -16,7 +16,7 @@ use proverb_core::chapter13::tree as t_;
 use proverb_store::terms::Store;
 
 use super::holes::{has_loose, shift};
-use super::search::{abstract_term, transport};
+use super::trees::{abstract_term, transport};
 
 fn spine(t: &c::TmTree) -> (&c::TmTree, Vec<&c::TmTree>) {
     let mut args = vec![];

@@ -23,7 +23,7 @@
 
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
-use super::search::{abstract_var, beta_head};
+use super::trees::{abstract_var, beta_head};
 use super::{R, Types, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree as t_;

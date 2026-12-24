@@ -6,7 +6,7 @@
 //! `needs`, the conditions of the `if`s around it) are a context the
 //! search reads, and writes the proof found in place of the `let`.
 
-use super::search;
+use super::{search, trees};
 use proverb_core::chapter13 as c;
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
 use proverb_store::terms::Store;
@@ -538,7 +538,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         // of `x`: true by conversion, so it needs none of the facts below
         if !is_written(id)
             && procedure(id).is_none()
-            && let Some(("Eq", _, args)) = search::spine(&goal)
+            && let Some(("Eq", _, args)) = trees::spine(&goal)
             && let [c::TmTree::Sort { u: 0 }, _, _] = args.as_slice()
             && let Some(proof) = search::reflexivity(self.k, self.st, &self.l, &goal)
         {

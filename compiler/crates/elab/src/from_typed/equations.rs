@@ -9,7 +9,8 @@
 //!
 //! [`through_not`] reads a fact `!b === v` as `b === !v`.
 
-use super::search::{Facts, derive_t, forward, has_type, known_fact, konst, prop, same, spine};
+use super::search::{Facts, derive_t, has_type, known_fact, konst, prop, same};
+use super::trees::{forward, spine};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
