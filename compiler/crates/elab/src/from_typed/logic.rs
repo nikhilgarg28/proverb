@@ -2546,6 +2546,8 @@ impl Types<'_> {
                 self.env.declares_own(self.d.path_of(*path))
                     || args.iter().any(|&a| self.needs_conversion(a))
             }
+            t::Ty::Tuple(ts) => ts.iter().any(|&u| self.needs_conversion(u)),
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => self.needs_conversion(*elem),
             _ => false,
         }
     }
@@ -2648,12 +2650,29 @@ impl Types<'_> {
         {
             return self.model_of(node, actual[i / 2], at);
         }
-        // An explicit Snap<U> field already contains its logical value.
-        // Its product representation is not a model constructor.
-        if matches!(formal, T::ShapeTy { .. }) {
-            return Ok(at);
-        }
         let model = formal.subst(replacements);
+        if let T::ShapeTy { s } = &model {
+            // An explicit Snap<U> field already contains its logical value.
+            // Its product representation is not a model constructor.
+            if s == shape {
+                return Ok(at);
+            }
+            // a tuple's is the tuple of its components' (`Self::model_of`)
+            if let S::Record { name, fields } = shape
+                && name == "()"
+                && let Some(formals) = components(formal)
+                && formals.len() == fields.len()
+            {
+                let part = |(i, ((_, s), formal)): (usize, (&(String, S), c::TmTree))| {
+                    self.aggregate_model(node, s, &formal, component(&at, i), bindings, None)
+                };
+                let values = fields.iter().zip(formals).enumerate();
+                return Ok(T::Record {
+                    s: s.clone(),
+                    values: values.map(part).collect::<R<_>>()?,
+                });
+            }
+        }
         let structural = || T::Model {
             t: Box::new(at.clone()),
             r: Box::new(model.clone()),
@@ -5404,8 +5423,9 @@ impl Types<'_> {
 
     /// How the model of a field of the type `u` is read, declared where the
     /// type parameters stand for `of`, where the field's shape does not say
-    /// it: a type parameter's and a struct's own model, by a function of the
-    /// field; any other type that holds such a value, by its fields.
+    /// it: a type parameter's, a struct's own model and a tuple's, by a
+    /// function of the field; any other type that holds such a value, by its
+    /// fields.
     fn own_part(&self, node: t::NodeId, u: &c::Ty, of: &ParamsAt) -> Option<OwnPart> {
         let sub: Vec<_> = of.shapes.iter().map(|(x, s)| (x.as_str(), s)).collect();
         match u {
@@ -5418,7 +5438,15 @@ impl Types<'_> {
                 let f = self.own_reader(node, &of.name, u, &sub, &of.terms, &mut vec![])?;
                 Some(OwnPart::Reader(f))
             }
-            c::Ty::Named { name, args, .. } if self.core_holds_own(u) => {
+            c::Ty::Tuple { .. } if self.core_needs_conversion(u) => {
+                let (owner, active) = (&of.name, &mut vec![]);
+                let model = self.core_model(node, owner, u, &sub, &of.terms, active);
+                let model = model.ok()??;
+                let read = self.core_model_of(node, owner, u, &model, &sub, &of.terms, active)?;
+                let shape = self.core_shape(node, owner, u, &sub, &of.terms, active);
+                Some(OwnPart::Reader(c::tree::lam(shape_type(shape.ok()?), read)))
+            }
+            c::Ty::Named { name, args, .. } if self.core_needs_conversion(u) => {
                 let shapes = args
                     .iter()
                     .map(|a| self.core_shape(node, &of.name, a, &sub, &of.terms, &mut vec![]))
@@ -5446,6 +5474,7 @@ impl Types<'_> {
             c::Ty::Named { name, args, .. } => {
                 self.env.declares_own(name) || args.iter().any(|a| self.core_holds_own(a))
             }
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|a| self.core_holds_own(a)),
             _ => false,
         }
     }
@@ -6037,7 +6066,8 @@ impl Types<'_> {
 
     /// The model, of the type `model`, of a snapshot of a field's Core type
     /// `u` that is the innermost bound variable (`Self::model_of`), where it
-    /// takes no conversion at a type parameter inside.
+    /// is known: a struct or enum with a type parameter's value inside takes
+    /// a conversion that is not written yet.
     #[expect(clippy::too_many_arguments)]
     fn core_model_of(
         &self,
@@ -6049,35 +6079,73 @@ impl Types<'_> {
         terms: &[(String, c::TmTree)],
         active: &mut Vec<String>,
     ) -> Option<c::TmTree> {
+        let value = t_::var("$value");
+        let read = self.core_model_at(node, owner, (u, model), value, sub, terms, active)?;
+        let read = super::holes::shift(&read, 1);
         let at = c::TmTree::Bound { i: 0 };
-        if let c::Ty::Named { name, args, .. } = u
-            && self.core_holds_own(u)
-        {
-            if self.env.own_models.contains_key(name) {
-                let f = self.own_reader(node, owner, u, sub, terms, active)?;
-                return Some(t_::app(super::holes::shift(&f, 1), at));
-            }
-            let shapes = args
-                .iter()
-                .map(|a| self.core_shape(node, owner, a, sub, terms, active))
-                .collect::<R<Vec<_>>>()
-                .ok()?;
-            let given = self.field_arguments(node, owner, args, &shapes, sub, terms, active);
-            let shape = self
-                .named_shape_at(node, name, &shapes, &given, None, active)
-                .ok()?;
-            let fields = self.params_at(name, shapes, &given);
-            let value = t_::var("$value");
-            let read = self
-                .aggregate_model(node, &shape, model, value, (&[], &[]), fields.as_ref())
-                .ok()?;
-            let read = super::holes::shift(&read, 1);
-            return Some(super::holes::subst_under(&read, &[("$value".into(), at)]));
+        Some(super::holes::subst_under(&read, &[("$value".into(), at)]))
+    }
+
+    /// [`Self::core_model_of`] the snapshot `at` of a value of the type `u`,
+    /// whose model has the type `model`.
+    #[expect(clippy::too_many_arguments)]
+    fn core_model_at(
+        &self,
+        node: t::NodeId,
+        owner: &str,
+        (u, model): (&c::Ty, &c::TmTree),
+        at: c::TmTree,
+        sub: &[(&str, &c::ShapeTree)],
+        terms: &[(String, c::TmTree)],
+        active: &mut Vec<String>,
+    ) -> Option<c::TmTree> {
+        if !self.core_needs_conversion(u) {
+            return Some(c::TmTree::Model {
+                t: Box::new(at),
+                r: Box::new(model.clone()),
+            });
         }
-        (!self.core_needs_conversion(u)).then(|| c::TmTree::Model {
-            t: Box::new(at),
-            r: Box::new(super::holes::shift(model, 1)),
-        })
+        match u {
+            c::Ty::Param { name } => {
+                let reader = k::model_fn_name(name);
+                let (_, f) = terms.iter().find(|(x, _)| *x == reader)?;
+                Some(super::trees::beta_head(t_::app(f.clone(), at)))
+            }
+            c::Ty::Tuple { elems, .. } => {
+                let models = components(model).filter(|ms| ms.len() == elems.len())?;
+                let c::TmTree::ShapeTy { s } = model else {
+                    return None;
+                };
+                let part = |(i, of)| {
+                    let at = component(&at, i);
+                    self.core_model_at(node, owner, of, at, sub, terms, active)
+                };
+                let values = elems.iter().zip(&models).enumerate().map(part);
+                Some(c::TmTree::Record {
+                    values: values.collect::<Option<_>>()?,
+                    s: s.clone(),
+                })
+            }
+            c::Ty::Named { name, .. } if self.env.own_models.contains_key(name) => {
+                let f = self.own_reader(node, owner, u, sub, terms, active)?;
+                Some(t_::app(f, at))
+            }
+            c::Ty::Named { name, args, .. } if self.core_holds_own(u) => {
+                let shapes = args
+                    .iter()
+                    .map(|a| self.core_shape(node, owner, a, sub, terms, active))
+                    .collect::<R<Vec<_>>>()
+                    .ok()?;
+                let given = self.field_arguments(node, owner, args, &shapes, sub, terms, active);
+                let shape = self
+                    .named_shape_at(node, name, &shapes, &given, None, active)
+                    .ok()?;
+                let fields = self.params_at(name, shapes, &given);
+                self.aggregate_model(node, &shape, model, at, (&[], &[]), fields.as_ref())
+                    .ok()
+            }
+            _ => None,
+        }
     }
 
     /// `Self::needs_conversion` of a field's Core type.
@@ -6087,6 +6155,8 @@ impl Types<'_> {
             c::Ty::Named { name, args, .. } => {
                 self.env.declares_own(name) || args.iter().any(|a| self.core_needs_conversion(a))
             }
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|a| self.core_needs_conversion(a)),
+            c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => self.core_needs_conversion(elem),
             _ => false,
         }
     }
@@ -6211,7 +6281,17 @@ impl Types<'_> {
             // so is a tuple of them, such as the key of a tuple of scopes
             // (`gen.scope.tuple`)
             t::Ty::Tuple(_) if self.is_its_model(ty) => at,
-            // a tuple's model is its components' (`Kernel::model_of_ty`)
+            // a tuple's model is its components' (`Kernel::model_of_ty`),
+            // written out where one of them is not read from the snapshot
+            // alone (`Kernel::composed_model`)
+            t::Ty::Tuple(ts) if self.needs_conversion(ty) => {
+                let c::TmTree::ShapeTy { s } = self.model_type(node, ty)? else {
+                    return unsupported(node, "the model of a tuple that is not a tuple");
+                };
+                let part = |(i, u): (usize, &t::TyId)| self.model_of(node, *u, component(&at, i));
+                let values = ts.iter().enumerate().map(part).collect::<R<_>>()?;
+                c::TmTree::Record { s, values }
+            }
             t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
@@ -10578,6 +10658,29 @@ fn same_index(a: &t::Expr, b: &t::Expr) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// Component `i` of the tuple `at`.
+fn component(at: &c::TmTree, i: usize) -> c::TmTree {
+    c::TmTree::Field {
+        t: Box::new(at.clone()),
+        f: i.to_string(),
+    }
+}
+
+/// The types of a tuple's components, from the tuple's own `ty`, where none
+/// names a component before it.
+fn components(ty: &c::TmTree) -> Option<Vec<c::TmTree>> {
+    let c::TmTree::ShapeTy {
+        s: c::ShapeTree::Record { name, fields },
+    } = ty
+    else {
+        return None;
+    };
+    let part = |(i, (_, s)): (usize, &(String, c::ShapeTree))| {
+        super::holes::unshift(&shape_type(s.clone()), i as u32)
+    };
+    (name == "()").then(|| fields.iter().enumerate().map(part).collect())?
 }
 
 /// The model of a scalar snapshot `at` of type `ty`, written as the read it

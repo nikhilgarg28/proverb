@@ -906,6 +906,56 @@ def heldOwnCases : List TraitCase :=
    at_ "Far" (apps (c "FarM.mk") [kept (.field (v "p") "k"), .field (v "p") "d"])
     "the model of a struct around one whose field has its own model"]
 
+/-- `struct Flip { a: Nat, b: Nat }`, whose own model has its fields the
+other way around: the pairs `(Flip, bool)` and `((Flip, bool), bool)`, a
+struct around such a pair, and one around a value of an associated type that
+is `Flip`. Each reads that model, not the fields of `Flip` in their order
+(`types.logical.model.structural`, `types.logical.model.replace`). -/
+def flipCases : List TraitCase :=
+  let shape := Shape.record "Flip" (.ofList [("a", .scalar (c "Nat")), ("b", .scalar (c "Nat"))])
+  let swap := KTm.lam (.shapeTy shape) (apps (c "PairM.mk") [.field (.bound 0) "b", .field (.bound 0) "a"])
+  let flipModel : ProofKernel.Definition :=
+    match lower [] [] [] [] swap, lower [] [] [] [] (.pi (.shapeTy shape) (c "PairM")) with
+    | .ok v, .ok t => { name := "flip_model", type := t, value := v }
+    | _, _ => { name := "flip_model", type := .sort 0, value := .sort 0 }
+  let flip : StructDecl :=
+    { name := "Flip", plain := true, own := some { ty := c "PairM", fn := "flip_model" }
+      fields := [("a", .logical (.ty (c "Nat"))), ("b", .logical (.ty (c "Nat")))] }
+  let flipTy : Ty := .named "Flip" [] []
+  let two : Ty := .tuple [flipTy, .bool]
+  let holds : StructDecl :=
+    { name := "Holds2", plain := true, model := some "Holds2M", fields := [("p", two), ("d", .bool)] }
+  let through : StructDecl :=
+    { name := "Through", plain := true, model := some "ThroughM"
+      fields := [("w", .assoc "Flag" "Out" [pair] []), ("d", .bool)] }
+  let pairOf (A B : KTm) := positional "()" [.scalar A, .scalar B]
+  let twoM := KTm.shapeTy (pairOf (c "PairM") boolTy)
+  let twoK := (lower [] [] [] [] twoM).toOption.getD (.sort 0)
+  let inductives := [modelInductive "PairM" [.constant "Nat" [], .constant "Nat" []],
+    modelInductive "Holds2M" [twoK, .constant "Bool" []],
+    modelInductive "ThroughM" [.constant "PairM" [], .constant "Bool" []]]
+  let swapped (x : KTm) := apps (c "PairM.mk") [.field x "b", .field x "a"]
+  let inOrder (x : KTm) := apps (c "PairM.mk") [.field x "a", .field x "b"]
+  let ofTwo (read : KTm → KTm) (x : KTm) :=
+    KTm.record (pairOf (c "PairM") boolTy) (.ofList [read (.field x "0"), .field x "1"])
+  let p := v "p"
+  let both (T : Ty) (M : KTm) (value : (KTm → KTm) → KTm) (name : String) : List TraitCase :=
+    let seen := seenAt T [flip, holds, through] M
+    [{ seen (value swapped) name with
+        inductives, definitions := [flipModel], impls := [flagImpl flipTy] },
+     { seen (value inOrder) (name ++ ", not its fields in order") with
+        inductives, definitions := [flipModel], impls := [flagImpl flipTy], expect := "core.check.join" }]
+  both two twoM (ofTwo · p) "the model of a pair of a value with its own model" ++
+  both (.tuple [two, .bool]) (.shapeTy (pairOf twoM boolTy))
+    (fun read => .record (pairOf twoM boolTy) (.ofList [ofTwo read (.field p "0"), .field p "1"]))
+    "the model of a pair of such a pair" ++
+  both (.named "Holds2" [] []) (c "Holds2M")
+    (fun read => apps (c "Holds2M.mk") [ofTwo read (.field p "p"), .field p "d"])
+    "the model of a struct around such a pair" ++
+  both (.named "Through" [] []) (c "ThroughM")
+    (fun read => apps (c "ThroughM.mk") [read (.field p "w"), .field p "d"])
+    "the model of a struct around an associated type with its own model"
+
 /-- `trait Size { logic fn size(m: ModelOf<Self>) -> Nat; }`, implemented for
 `Wrap<T>` through `T: Size` by a witness that names `T::model`, and `struct
 Uses<T: Size> { t: T, is: @(size(t) = size(t)) }`: at `Wrap<u8>` the witness
@@ -1193,7 +1243,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
