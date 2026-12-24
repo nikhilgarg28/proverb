@@ -126,7 +126,7 @@ def withWitnesses (P : Program) : Program :=
 builds one; the program's entry gets it. -/
 def abortDecl : StructDecl :=
   { name := "Abort", fields := [("_seal", .tuple [])], plain := true, phantom := true, sealed := some "std" }
-def abortTy : CTy KTm KTy := .named "Abort" [] []
+def abortTy : CTy KTm KTy := .named "Abort" [] [] []
 /-- `std`'s trusted `abort(_: &Abort) -> !`, the primitive `abort`. -/
 def abortSig : FnSig KTm KTy :=
   { params := [("_", .shr, abortTy)], ret := .owned .never, intrinsic := some .abort, module := some "std" }

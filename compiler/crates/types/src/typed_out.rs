@@ -258,16 +258,22 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.owner = f.owner;
     e.equalities = &f.equalities;
+    e.assumed = &f.bounds;
     e.projected_copy = &f.projected_copy;
     e.value_params = f.params.iter().map(|p| p.decl).collect();
     let path = e.path(fn_path(resolved, sigs, id));
     if !f.logic {
         e.returning = Some(decl);
     }
-    let (kind, end) = e.fn_decl(decl, f)?;
+    let (mut kind, end) = e.fn_decl(decl, f)?;
+    // the types evidence names may be indexed by the declaration's locals
+    e.locals = std::mem::take(&mut kind.locals);
+    e.type_impls(decl, &extra)?;
+    kind.locals = std::mem::take(&mut e.locals);
     let kind = if f.logic {
         t::DeclKind::LogicFn(kind)
     } else {
@@ -405,13 +411,34 @@ pub fn emit_impl(
     let mut store = crate::ty::Types::new(&sigs.interner);
     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
+    let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
+    let mut member_met = Vec::new();
+    if let Some((Def::Item(interface), _)) = &imp.interface
+        && let Some(tr) = sigs.traits.get(interface)
+    {
+        for m in &tr.methods {
+            let member = &sigs.fns[m.0 as usize];
+            if imp
+                .methods
+                .iter()
+                .any(|g| sigs.fns[g.0 as usize].name == member.name)
+            {
+                let met = crate::founded::member_evidence(sigs, &mut store, id, member);
+                if !met.is_empty() {
+                    member_met.push((member.name.clone(), met));
+                }
+            }
+        }
+    }
     let empty = Body {
         local: store.into_local(),
         ..Body::default()
     };
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.owner = Some(id);
     e.equalities = &imp.equalities;
+    e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
@@ -492,15 +519,22 @@ pub fn emit_impl(
                 }
             }
         }
-        let value = emitted.and_then(|()| e.written_ty(written, value));
+        let found = assoc_met.iter().position(|(name, _)| *name == a.name);
+        let found = found.map(|i| assoc_met.remove(i).1).unwrap_or_default();
+        let value = emitted.and_then(|()| {
+            let value = e.written_ty(written, value)?;
+            Ok((value, e.trait_mets(member, &found)?))
+        });
         e.body = outer;
         let locals = std::mem::replace(&mut e.locals, outer_locals);
         e.local_index = outer_index;
+        let (value, met) = value?;
         assoc_values.push(t::AssocValue {
             name: a.name.clone(),
             indices,
             locals,
-            value: value?,
+            value,
+            met,
         });
     }
     let mut members = Vec::new();
@@ -538,6 +572,19 @@ pub fn emit_impl(
         let at = e.path(item_path(resolved, sigs, *interface));
         super_impls.push((at, e.impl_ref(decl, found)?));
     }
+    let mut assoc_impls = Vec::new();
+    for (name, met) in &assoc_met {
+        assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
+    }
+    let mut member_impls = Vec::new();
+    for (name, met) in &member_met {
+        let refs = met
+            .iter()
+            .map(|(n, found)| Ok((*n, e.impl_ref(decl, found)?)))
+            .collect::<R<Vec<_>>>()?;
+        member_impls.push((name.clone(), refs));
+    }
+    e.type_impls(decl, &extra)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
         type_params,
@@ -546,6 +593,8 @@ pub fn emit_impl(
         wheres,
         where_impls,
         super_impls,
+        assoc_impls,
+        member_impls,
         r#trait,
         self_ty,
         assoc_tys,
@@ -637,7 +686,23 @@ struct Emit<'a> {
     return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    /// the declaration's bounds, under which what meets a bounded type
+    /// instance's bounds is found
+    assumed: &'a [crate::items::TraitApplication],
+    /// The instances of bounded structs and enums emitted, each with its
+    /// declaration and its arguments: [`Self::type_impls`] finds what
+    /// meets their bounds once the declaration is emitted.
+    bounded: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    /// The projections emitted whose receiver is not a type parameter, each
+    /// with its trait and its receiver and arguments: [`Self::type_impls`]
+    /// finds what meets the trait, by which Core normalizes them.
+    projected: Vec<(t::TyId, ItemId, Vec<Ty>)>,
+    type_impls: Vec<(t::TyId, Vec<t::ImplRef>)>,
     projected_copy: &'a [Ty],
+    /// The projections a function's hidden type parameters `$whereN` stand
+    /// for, each with its parameter's name: [`Self::finish`] writes the
+    /// parameter in the projection's place.
+    hidden: Vec<(t::TyId, String)>,
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -758,11 +823,27 @@ impl<'a> Emit<'a> {
             returning: None,
             return_value: None,
             equalities: &[],
+            assumed: &[],
+            bounded: Vec::new(),
+            projected: Vec::new(),
+            type_impls: Vec::new(),
             projected_copy: &[],
+            hidden: Vec::new(),
         }
     }
 
-    fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+    fn finish(
+        mut self,
+        path: t::PathId,
+        file: FileId,
+        node: u32,
+        kind: t::DeclKind,
+    ) -> t::TypedDecl {
+        // Every type is interned by now, those evidence names among them,
+        // so the signature, the body and the evidence use the same TyId.
+        for (id, name) in std::mem::take(&mut self.hidden) {
+            self.tys[id.0 as usize] = t::Ty::Param(name);
+        }
         let decl = self.resolved.world.file(file).parsed.tree.node(node);
         let lang = self.lang_item(decl);
         t::TypedDecl {
@@ -781,7 +862,74 @@ impl<'a> Emit<'a> {
             tys: self.tys,
             terms: self.terms,
             kind,
+            type_impls: self.type_impls,
         }
+    }
+
+    /// What meets the bounds of each bounded struct or enum instance the
+    /// declaration wrote (`TypedDecl.type_impls`, `core.check.evidence`):
+    /// found under its bounds, in its types and the more the search makes,
+    /// which `extra` holds and the view then reads. An instance first
+    /// written by that evidence itself has none recorded.
+    fn type_impls(
+        &mut self,
+        at: Node<'_>,
+        extra: &'a std::cell::OnceCell<crate::ty::Interner>,
+    ) -> R<()> {
+        if self.bounded.is_empty() && self.projected.is_empty() {
+            return Ok(());
+        }
+        let bounded = std::mem::take(&mut self.bounded);
+        let projected = std::mem::take(&mut self.projected);
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let projections: Vec<_> = projected
+            .iter()
+            .map(|(_, item, parts)| {
+                crate::founded::projection_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    parts,
+                )
+            })
+            .collect();
+        let found: Vec<_> = bounded
+            .iter()
+            .map(|(_, item, args)| {
+                crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    *item,
+                    args,
+                )
+            })
+            .collect();
+        let _ = extra.set(store.into_local());
+        self.view.local = extra.get().expect("set above");
+        for ((id, _, _), met) in bounded.iter().zip(found) {
+            let id = *id;
+            let mut refs = vec![];
+            for m in &met {
+                let Some(m) = m else {
+                    return unsupported(at, "a bounded type whose bounds are not met");
+                };
+                refs.push(self.impl_ref(at, m)?);
+            }
+            self.type_impls.push((id, refs));
+        }
+        // a projection none meets keeps no evidence: Core leaves it abstract
+        for ((id, _, _), met) in projected.iter().zip(projections) {
+            if let Some(m) = met {
+                let r = self.impl_ref(at, &m)?;
+                self.type_impls.push((*id, vec![r]));
+            }
+        }
+        self.bounded.clear();
+        Ok(())
     }
 
     // ---- tables ------------------------------------------------------
@@ -1042,6 +1190,10 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
+        // a bounded struct or enum instance, with its declaration and
+        // arguments (`Self::type_impls`)
+        let mut bounded = None;
+        let mut projected = None;
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -1113,6 +1265,17 @@ impl<'a> Emit<'a> {
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
+                // a bounded instance carries what meets its bounds, found
+                // once the declaration is emitted (`core.check.instance`)
+                if args.is_none()
+                    && self
+                        .sigs
+                        .adts
+                        .get(&item)
+                        .is_some_and(|a| !a.bounds.is_empty())
+                {
+                    bounded = Some((item, parts.clone()));
+                }
                 // a logical parameter's argument is an index term,
                 // outside type identity (`types.logical.opaque`,
                 // `types.param.index`)
@@ -1203,6 +1366,16 @@ impl<'a> Emit<'a> {
                 let trait_file = self.resolved.world.item(item).file;
                 let file = self.resolved.world.file(trait_file);
                 let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                // one on a type that is not a parameter carries what meets
+                // its trait, found once the declaration is emitted
+                // (`core.check.evidence`)
+                if args.is_none()
+                    && parts
+                        .first()
+                        .is_some_and(|&r| !matches!(self.view.kind(r), Kind::Param(_)))
+                {
+                    projected = Some((item, parts.clone()));
+                }
                 let full = self.ty_list_in(at, &parts, args)?;
                 // its own index arguments (`gen.assoc`); one this stage
                 // does not know leaves them all to elaboration, which reads
@@ -1248,7 +1421,18 @@ impl<'a> Emit<'a> {
             Kind::Unknown => return unsupported(at, "this type"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
-        Ok(self.intern(out))
+        let id = self.intern(out);
+        if let Some((item, parts)) = bounded
+            && !self.bounded.iter().any(|(t, ..)| *t == id)
+        {
+            self.bounded.push((id, item, parts));
+        }
+        if let Some((item, parts)) = projected
+            && !self.projected.iter().any(|(t, ..)| *t == id)
+        {
+            self.projected.push((id, item, parts));
+        }
+        Ok(id)
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -1735,11 +1919,7 @@ impl<'a> Emit<'a> {
             }
             None => None,
         };
-        // Finish interning before replacing the shared projection node:
-        // the signature and all body occurrences use the same TyId.
-        for (id, name) in aliases {
-            self.tys[id.0 as usize] = t::Ty::Param(name);
-        }
+        self.hidden = aliases;
         let function = t::FnDecl {
             type_params,
             wheres,
@@ -2297,6 +2477,54 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// What meets each of a declaration's `bounds`, given in their order,
+    /// as its typed tree lists them: by type parameter, the `projected`
+    /// types a function's bounds are on after those it declares, and each
+    /// parameter's in the order written (`Self::type_params`). A `where`
+    /// clause can bound an earlier parameter after a later one.
+    fn impl_refs<'c>(
+        &mut self,
+        at: Node<'_>,
+        bounds: &[crate::items::TraitApplication],
+        projected: &[Ty],
+        met: impl ExactSizeIterator<Item = &'c CallImpl>,
+    ) -> R<Vec<t::ImplRef>> {
+        if met.len() != bounds.len() {
+            return unsupported(at, "a requirement met by none of the bounds declared");
+        }
+        let mut order: Vec<_> = bounds.iter().zip(met).collect();
+        order.sort_by_key(|(b, _)| match self.view.kind(b.receiver) {
+            Kind::Param(i) => (0, i as usize),
+            _ => (
+                1,
+                projected
+                    .iter()
+                    .position(|p| *p == b.receiver)
+                    .unwrap_or(projected.len()),
+            ),
+        });
+        order
+            .into_iter()
+            .map(|(_, c)| self.impl_ref(at, c))
+            .collect()
+    }
+
+    /// What meets each bound of an associated type, as
+    /// [`crate::founded::assoc_evidence`] found it.
+    fn trait_mets(
+        &mut self,
+        at: Node<'_>,
+        met: &[crate::founded::AssocMet],
+    ) -> R<Vec<t::TraitMet>> {
+        met.iter()
+            .map(|(interface, found)| {
+                let bound = self.path(item_path(self.resolved, self.sigs, *interface));
+                let found = found.as_ref().map(|f| self.impl_ref(at, f)).transpose()?;
+                Ok((bound, found))
+            })
+            .collect()
+    }
+
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
             CallImpl::Bound(b) => {
@@ -2304,13 +2532,25 @@ impl<'a> Emit<'a> {
                 let receiver = self.ty(at, b.receiver)?;
                 t::ImplRef::Bound(r, receiver)
             }
-            CallImpl::Builtin { goal, .. } => t::ImplRef::Builtin {
-                r#trait: self.path(item_path(self.resolved, self.sigs, goal.interface)),
-                ty: self.ty(at, goal.receiver)?,
-            },
+            CallImpl::Builtin { goal, nested } => {
+                let Kind::Tuple(elems) = self.view.kind(goal.receiver) else {
+                    return unsupported(at, "a built-in implementation for no tuple");
+                };
+                t::ImplRef::Builtin {
+                    r#trait: self.path(item_path(self.resolved, self.sigs, goal.interface)),
+                    elems: (self.view.list(elems).to_vec().into_iter())
+                        .map(|t| self.ty(at, t))
+                        .collect::<R<_>>()?,
+                    impls: (nested.iter())
+                        .map(|c| self.impl_ref(at, c))
+                        .collect::<R<_>>()?,
+                }
+            }
             CallImpl::Impl { id, args, nested } => {
                 // an opaque index parameter's argument is a term
-                let generics = &self.sigs.impls[id.0 as usize].generics;
+                let crate::items::ImplSig {
+                    generics, bounds, ..
+                } = &self.sigs.impls[id.0 as usize];
                 let (mut types, mut indices) = (Vec::new(), Vec::new());
                 for (i, &a) in args.iter().enumerate() {
                     match generics.get(i) {
@@ -2329,10 +2569,7 @@ impl<'a> Emit<'a> {
                     path: self.path(impl_path(self.resolved, self.sigs, *id)),
                     args: types,
                     indices,
-                    impls: nested
-                        .iter()
-                        .map(|c| self.impl_ref(at, c))
-                        .collect::<R<Vec<_>>>()?,
+                    impls: self.impl_refs(at, bounds, &[], nested.iter())?,
                 }
             }
         })
@@ -2458,10 +2695,8 @@ impl<'a> Emit<'a> {
                 kind: t::ExprKind::Hole,
             });
         }
-        let impls = found
-            .iter()
-            .map(|c| self.impl_ref(n, c))
-            .collect::<R<Vec<_>>>()?;
+        let projected = crate::items::projected(self.sigs, sig);
+        let impls = self.impl_refs(n, &sig.bounds, &projected, found.iter())?;
         let mut agree = Vec::new();
         for &(param, generic, term) in &call.agreements {
             let Some(at) = logical_at_generic
@@ -6977,6 +7212,7 @@ pub fn emit_adt(
     let decl = file.parsed.tree.node(it.node);
     require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
+    let extra = std::cell::OnceCell::new();
     let mut e = Emit::new(
         resolved,
         sigs,
@@ -6984,6 +7220,7 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
@@ -7060,6 +7297,7 @@ pub fn emit_adt(
                 }
             }
             let fields = out;
+            e.type_impls(decl, &extra)?;
             let locals = std::mem::take(&mut e.locals);
             t::DeclKind::Struct(t::StructDecl {
                 c_abi: decl.child(K::Extern).is_some(),
@@ -7093,6 +7331,7 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
+            e.type_impls(decl, &extra)?;
             t::DeclKind::Enum(t::EnumDecl {
                 type_params,
                 variants,
