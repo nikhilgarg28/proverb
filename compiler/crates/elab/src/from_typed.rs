@@ -584,9 +584,15 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// A logic fn's type parameter: its name and each bound's trait with the
-/// associated types that bound fixes.
-pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
+/// A logic fn's type or const parameter.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogicGeneric {
+    pub name: String,
+    /// `const name: usize`
+    pub r#const: bool,
+    /// Each bound's trait with the associated types that bound fixes.
+    pub bounds: Vec<(String, Vec<String>)>,
+}
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -715,6 +721,9 @@ pub struct LogicalAdt {
     /// (`logic.model`).
     pub name: String,
     pub params: Vec<String>,
+    /// Those of `params` that are const parameters, each a `Nat`; any other
+    /// is a type.
+    pub numbers: BTreeSet<String>,
     pub ctors: Vec<LogicalCtor>,
 }
 
@@ -924,13 +933,20 @@ pub(crate) fn unsnap(d: &t::TypedDecl, ty: t::TyId) -> t::TyId {
 /// Logic functions, permission steps and implementation witnesses all
 /// pass the same named bounds and fixed associated types.
 /// The type parameters a logic fn takes as a run-time function takes
-/// them (`Env::runtime_params`): those not logical, bounded or not.
+/// them (`Env::runtime_params`): those not logical, bounded or not. A const
+/// parameter is no type.
 fn runtime_type_params(params: &[t::TyParam]) -> Vec<String> {
     params
         .iter()
-        .filter(|q| !q.logical)
+        .filter(|q| !q.logical && !q.r#const)
         .map(|q| q.name.clone())
         .collect()
+}
+
+/// The names of the const parameters among `params`.
+fn numbers(params: &[t::TyParam]) -> BTreeSet<String> {
+    let consts = params.iter().filter(|q| q.r#const);
+    consts.map(|q| q.name.clone()).collect()
 }
 
 fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
@@ -946,7 +962,11 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
                 }
                 (d.path_of(b.r#trait).to_string(), fixed)
             });
-            (q.name.clone(), bounds.collect())
+            LogicGeneric {
+                name: q.name.clone(),
+                r#const: q.r#const,
+                bounds: bounds.collect(),
+            }
         })
         .collect()
 }
@@ -2654,7 +2674,7 @@ fn elaborate_with_reads(
             else {
                 return unsupported(d.node, "a bound type that is not Core's");
             };
-            let d = tys.inductive_from(&core, &adt.params, ctors?)?;
+            let d = tys.inductive_with(&core, &adt.typed_params(), ctors?)?;
             Ok(Elaborated::Bound(vec![(
                 core,
                 c::BoundDecl::Inductive { d },
@@ -5862,7 +5882,10 @@ impl Types<'_> {
         if args.len() != params.len()
             || args.len() != model.type_params.len()
             || !args.iter().zip(*params).zip(&model.type_params).all(|((&arg, p), q)| {
-                matches!(self.d.ty(arg), t::Ty::Param(n) if *n == p.name && *n == q.name)
+                let (t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n))) = self.d.ty(arg) else {
+                    return false;
+                };
+                *n == p.name && *n == q.name
             })
         {
             return None;
@@ -6230,10 +6253,10 @@ impl Types<'_> {
             },
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty_in(st, node, *elem, s)?),
-                len: match len {
-                    t::LenKey::Lit(n) => c::Len::Lit { n: *n },
-                    t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
-                },
+                len: logic::core_len(len),
+            },
+            t::Ty::Const(n) => c::Ty::Const {
+                arg: logic::core_len(n),
             },
             t::Ty::Slice(e) => c::Ty::Slice {
                 elem: Box::new(self.ty_in(st, node, *e, s)?),
@@ -6538,7 +6561,7 @@ impl Types<'_> {
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),
-                    r#const: false,
+                    r#const: p.r#const,
                     bounds,
                     maybe_linear: p.maybe_linear,
                     copy: p.copy,
@@ -6940,13 +6963,7 @@ fn intrinsic_body(
         prim.intrinsic = Some(i);
         prim.gives = vec![];
         prim.results = 0;
-        let types = sig
-            .type_params
-            .iter()
-            .map(|q| c::Ty::Param {
-                name: q.name.clone(),
-            })
-            .collect();
+        let types = sig.type_params.iter().map(c::TyParam::arg).collect();
         // at the declaration's own logical parameters, moving each argument
         // and the result that is not `Copy`
         let indices = sig
@@ -13652,6 +13669,7 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
+            K::ConstParam(n) => Ok(c::Operand::Param { n: n.clone() }),
             // A read of never coerces by elimination, including a
             // function's tail operand. Core checks the place and empty
             // arm list. As for a diverging call, no one reads the unit.
@@ -14122,6 +14140,13 @@ impl<'a> Body<'a> {
                             ..
                         },
                     ) => constant(*n),
+                    (
+                        None,
+                        t::Ty::Array {
+                            len: t::LenKey::Param(n),
+                            ..
+                        },
+                    ) => c::Operand::Param { n: n.clone() },
                     (None, t::Ty::Slice(_)) => {
                         let x = self.temp(c::Ty::Int {
                             width,
@@ -14465,6 +14490,12 @@ impl<'a> Body<'a> {
                         ..
                     },
             } => Some(tr::int_const(*value, *width, *signed)),
+            c::Operand::Param { n } => {
+                let width = self.tys.env.pointer_width;
+                let n = c::Len::Param { name: n.clone() };
+                let [number, fits] = logic::const_terms(width, &n);
+                Some(tr::usize_snap(width, number, fits))
+            }
             _ => None,
         }
     }
@@ -15053,7 +15084,12 @@ impl<'a> Body<'a> {
             let named = self.given_with_results.contains(&local);
             let declared = named || self.tys.has_open_index(lty);
             // an index that is a term (`{1 << 20}`) can be written twice
-            let term = |k: &t::ExprKind| !matches!(k, t::ExprKind::Local(_) | t::ExprKind::Lit(_));
+            let term = |k: &t::ExprKind| {
+                !matches!(
+                    k,
+                    t::ExprKind::Local(_) | t::ExprKind::ConstParam(_) | t::ExprKind::Lit(_)
+                )
+            };
             let same = !named && self.tys.same_ty(lty, ty)
                 || (named
                     || has_index(self.tys.d, lty, &term)
@@ -15818,8 +15854,15 @@ impl<'a> Body<'a> {
         // too: its snapshot type, model type, model function and layout,
         // and, for
         // a trait member's `Self`, its witness of the trait
-        // (`Kernel.typeTerms`)
+        // (`Kernel.typeTerms`). A const parameter stands for its argument.
         for (a, t) in &types {
+            if let c::Ty::Const { arg } = t {
+                let terms = logic::const_terms(self.tys.env.pointer_width, arg);
+                for (x, v) in logic::const_vars(a).into_iter().zip(terms) {
+                    values.push((x, self.id(&v)));
+                }
+                continue;
+            }
             let c::Ty::Param { name: q } = t else {
                 continue;
             };
@@ -15900,7 +15943,11 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            K::Lit(_) | K::Use { .. } | K::FreshField { .. } | K::FnItem(_) => c::RVal::Use {
+            K::Lit(_)
+            | K::ConstParam(_)
+            | K::Use { .. }
+            | K::FreshField { .. }
+            | K::FnItem(_) => c::RVal::Use {
                 o: self.operand(e)?,
             },
             K::Tuple(es) => c::RVal::Tuple {
@@ -15919,7 +15966,7 @@ impl<'a> Body<'a> {
             }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,
-                n: c::Len::Lit { n: *len },
+                n: logic::core_len(len),
             },
             K::Struct { fields, base } => {
                 if base.is_some() {
@@ -18893,7 +18940,7 @@ fn plain_block(b: &t::Block) -> bool {
 /// A simple operand or an immediate return of one. No duplicated calls.
 fn plain_expr(e: &t::Expr) -> bool {
     match &e.kind {
-        t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
+        t::ExprKind::Lit(_) | t::ExprKind::ConstParam(_) | t::ExprKind::Local(_) => true,
         t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
         t::ExprKind::Block(b) => plain_block(b),
         t::ExprKind::Return(value) => value.as_deref().is_none_or(plain_expr),

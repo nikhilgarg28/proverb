@@ -149,8 +149,9 @@
   "path": 0,
   "paths": [
     "runtime_models::step",
-    "runtime_models::R",
     "foundation::logical::Model",
+    "runtime_models::R",
+    "std::logical::Model",
     "runtime_models::Opt"
   ],
   "file": 48,
@@ -362,8 +363,8 @@
   "path": 0,
   "paths": [
     "runtime_models::get",
-    "runtime_models::Opt",
-    "foundation::logical::Model"
+    "foundation::logical::Model",
+    "runtime_models::Opt"
   ],
   "file": 48,
   "module": "runtime_models",
@@ -525,8 +526,8 @@
   "path": 0,
   "paths": [
     "runtime_models::make",
-    "runtime_models::R",
-    "foundation::logical::Model"
+    "foundation::logical::Model",
+    "runtime_models::R"
   ],
   "file": 48,
   "module": "runtime_models",
@@ -907,8 +908,8 @@ no tree: node 408: a call the compiler could not resolve to a function
   "path": 0,
   "paths": [
     "runtime_models::first",
-    "runtime_models::Pair",
-    "foundation::logical::Model"
+    "foundation::logical::Model",
+    "runtime_models::Pair"
   ],
   "file": 48,
   "module": "runtime_models",
@@ -919,7 +920,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     },
     {
       "adt": {
-        "path": 1,
+        "path": 2,
         "args": [
           0
         ],
@@ -928,7 +929,7 @@ no tree: node 408: a call the compiler could not resolve to a function
     },
     {
       "assoc": {
-        "trait": 2,
+        "trait": 1,
         "name": "M",
         "args": [
           1
@@ -1040,7 +1041,7 @@ no tree: node 408: a call the compiler could not resolve to a function
           "role": "runtime",
           "kind": {
             "use": {
-              "mode": "copy",
+              "mode": "move",
               "place": {
                 "node": 472,
                 "ty": 3,
