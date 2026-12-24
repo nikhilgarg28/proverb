@@ -1469,6 +1469,9 @@ dependencies = [
 [[package]]
 name = "proverb-unify"
 version = "0.0.0"
+dependencies = [
+ "proverb-work",
+]
 
 [[package]]
 name = "proverb-work"

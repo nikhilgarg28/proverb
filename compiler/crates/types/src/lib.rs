@@ -17,6 +17,7 @@ mod finite;
 mod foreign;
 mod founded;
 mod function_table;
+mod growth;
 pub mod identity;
 mod image;
 pub use image::LibrarySignatures;
@@ -1976,6 +1977,7 @@ fn reports(
 ) -> Vec<(FileId, Diagnostic)> {
     classes(reader, sigs)
         .into_iter()
+        .chain(growth::check(reader, sigs))
         .chain(own_clashes(reader, sigs))
         .chain(coherence::check(reader, sigs))
         .chain(drop_heads(reader, sigs))
