@@ -205,26 +205,26 @@ fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm>
         Some((equal, never)) if term::is_const(st, never, "False") => (equal, true),
         _ => (states, false),
     };
-    let Some((decider, x, y)) = search::decider(st, compared) else {
+    let Some(decider) = deciders::of(st, compared) else {
         let [_, b, _] = term::eq_parts(st, states)?;
         return Some(match value {
             true => h,
             false => lemma(st, "Bool.eq_false.ne", &[b, h]),
         });
     };
-    let of =
-        |st: &mut Store, name: &str, h: c::Tm| lemma(st, &format!("{decider}.{name}"), &[x, y, h]);
     if !negated {
-        return Some(of(st, if value { "sound" } else { "refute" }, h));
+        return Some(match value {
+            true => decider.sound(st, h),
+            false => decider.refute(st, h),
+        });
     }
-    let equal = lemma(st, decider, &[x, y]);
-    let h = lemma(st, &format!("Bool.not.{value}"), &[equal, h]);
+    let h = lemma(st, &format!("Bool.not.{value}"), &[decider.term(), h]);
     Some(match value {
-        true => of(st, "refute", h),
+        true => decider.refute(st, h),
         // `!(x != y)` is `!!(x === y)`
         false => {
             let whole = mk::bound(st, 0);
-            let equal = of(st, "sound", h);
+            let equal = decider.sound(st, h);
             let never = mk::app(st, whole, equal);
             mk::lam(st, states, never)
         }

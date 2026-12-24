@@ -6054,7 +6054,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0239", "P0293", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0239", "P0293", "P0235", "P0236", "P0237", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0259", "P0266", "P0269", "P0270", "P0287", "P0290", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6608,6 +6608,183 @@ def check (w : World) : Array (Nat × String × Nat) := Id.run do
 
 end Finite
 
+/-! ## Types that grow (`gen.recursion`)
+
+A struct, enum or union never leads back to itself at ever larger types.
+Every parameter of a declaration, and of an implementation that defines an
+associated type, is a node. A use of a type in a field, or in such a
+definition, gives an edge from each parameter that an argument mentions to
+the parameter it is given for; the edge grows when the argument is more
+than the parameter or a part of it. A declared type is wrong when one of
+its parameters is on a cycle with an edge that grows. -/
+namespace Growth
+open Proverb.GenericHead (Pattern rename solveObserved)
+
+/-- What a type is asked of: a declaration, or an associated type. -/
+structure Use where
+  operation : String
+  arguments : List Ty
+  deriving Inhabited
+
+structure Node where
+  operation : String
+  /-- the declaration, unless an implementation's definition -/
+  adt : Option Adt
+  generics : Array Generic
+  /-- what the node answers for, in its own parameters -/
+  head : List Ty
+  uses : List Use
+  deriving Inhabited
+
+/-- The declared and associated types that values of a type are made of or
+point to. A logical type has no values at run time. -/
+partial def usesOf (w : World) : Ty → List Use
+  | .adt k ts =>
+    match w.adts[k]? with
+    | some a =>
+      if hasClass w a.file a.node "Logical" then []
+      else ts.flatMap (usesOf w) ++ [⟨"adt " ++ k, ts⟩]
+    | none => []
+  | .assoc key m ts => ts.flatMap (usesOf w) ++ [⟨"assoc " ++ key ++ "|" ++ m, ts⟩]
+  | .tuple ts => ts.flatMap (usesOf w)
+  | .array e _ | .slice e | .ptr e | .lent e _ => usesOf w e
+  | .fnPtr ps r _ => (ps ++ [r]).flatMap (usesOf w)
+  | .any binders body => (binders ++ [body]).flatMap (usesOf w)
+  | .hidden entries _ => entries.flatMap (usesOf w)
+  | .equal _ value => usesOf w value
+  | _ => []
+
+/-- The next variable that stands for no parameter, and whether an
+associated type was met: its value is not known here. -/
+abbrev PatternM := StateM (Nat × Bool)
+
+def unconstrained : PatternM Pattern :=
+  modifyGet fun (n, unknown) => (.variable n, (n + 1, unknown))
+
+mutual
+partial def pattern (w : World) : Ty → PatternM Pattern
+  | .param i => return .variable i
+  | .assoc .. => do modify fun (n, _) => (n, true); unconstrained
+  | .adt k ts => return .node ("adt " ++ k) (← arguments w k ts)
+  | .tuple ts => return .node "tuple" (← ts.mapM (pattern w))
+  | .array e n => return .node s!"array:{n}" [← pattern w e]
+  | .slice e => return .node "slice" [← pattern w e]
+  | .ptr e => return .node "Ptr" [← pattern w e]
+  | .snap e => return .node "Snap" [← pattern w e]
+  | .lent e m => return .node s!"lent:{m}" [← pattern w e]
+  | .fnPtr ps r ext => return .node s!"fn:{ext}" (← (ps ++ [r]).mapM (pattern w))
+  | .any binders body => return .node "any" (← (binders ++ [body]).mapM (pattern w))
+  | .hidden entries flags => return .node s!"hidden:{flags}" (← entries.mapM (pattern w))
+  | .hiddenValue t => return .node "hidden value" [← pattern w t]
+  | .trait key ts => return .node ("trait " ++ key) (← ts.mapM (pattern w))
+  | .equal _ value => return .node "equal" [← pattern w value]
+  | .bound d i => return .node s!"bound:{d}:{i}" []
+  | .int n => return .node n []
+  | .float n => return .node s!"f{n}" []
+  | .bool => return .node "bool" []
+  | .char => return .node "char" []
+  | .str => return .node "str" []
+  | .never => return .node "!" []
+  | _ => return .node "logical" []
+
+/-- A declared type's arguments. A logical one is no part of its layout. -/
+partial def arguments (w : World) (key : String) (ts : List Ty) : PatternM (List Pattern) :=
+  let generics := (w.adts[key]?.map (·.generics)).getD #[]
+  ts.zipIdx.mapM fun (t, i) =>
+    if (generics[i]?).any (·.kind == .logical) then return .node "index" [] else pattern w t
+end
+
+def nodesOf (w : World) : List Node :=
+  let declared := (Finite.adtsOf w).map fun a => {
+    operation := "adt " ++ a.key, adt := some a, generics := a.generics
+    head := (List.range a.generics.size).map .param
+    uses := (Finite.partsOf a).flatMap (usesOf w) }
+  let defined := w.instances.toList.flatMap fun i => Id.run do
+    let key := i.application.key
+    let some (fi, decl, sc) := Founded.traitScope w key | return []
+    let f := w.files[fi]!.src
+    let head := i.application.receiver :: i.application.arguments.toList
+    let mut out := []
+    for d in ((f.child decl "ItemList").map f.nodes).getD #[] do
+      if f.kind d != "TypeItem" then continue
+      let some name := (f.child d "Ident").map f.text | continue
+      let default := (f.nodes d).find? fun c => isType (f.kind c)
+      let value := (implAssociatedValue w i name).orElse fun _ =>
+        default.map fun v => (readTy w sc v).subst head.toArray
+      if let some v := value then
+        out := out ++ [{ operation := "assoc " ++ key ++ "|" ++ name, adt := none
+                         generics := i.generics, head, uses := usesOf w v }]
+    return out
+  declared ++ defined
+
+/-- A flow from a parameter of one node to one of another, both by node and
+position, and whether it grows. -/
+structure Flow where
+  source : Nat × Nat
+  target : Nat × Nat
+  grows : Bool
+
+partial def variables : Pattern → List Nat
+  | .variable n => [n]
+  | .node _ ps => ps.flatMap variables
+
+partial def contains (part whole : Pattern) : Bool :=
+  part == whole || match whole with
+  | .variable _ => false
+  | .node _ ps => ps.any (contains part)
+
+def flows (w : World) (from_ to : Nat × Node) (u : Use) : List Flow := Id.run do
+  let (i, a) := from_
+  let (j, b) := to
+  if u.arguments.length != b.head.length then return []
+  let given := match b.adt with
+    | some d => arguments w d.key u.arguments
+    | none => u.arguments.mapM (pattern w)
+  let (actual, _, unknownActual) := given.run (a.generics.size, false)
+  let (formal, _, unknownFormal) := (b.head.mapM (pattern w)).run (b.generics.size, false)
+  let caller := (List.range a.generics.size).map fun n => rename 0 (.variable n)
+  let callee := (List.range b.generics.size).map fun n => rename 1 (.variable n)
+  let some observed := solveObserved ((actual.map (rename 0)).zip (formal.map (rename 1))) (caller ++ callee)
+    | return []
+  let caller := (observed.take a.generics.size).zipIdx
+  let callee := (observed.drop a.generics.size).zipIdx
+  return caller.flatMap fun (x, m) => callee.filterMap fun (y, n) =>
+    let edge (grows : Bool) : Option Flow := some ⟨(i, m), (j, n), grows⟩
+    if unknownActual || unknownFormal then edge true
+    else if contains y x then edge false
+    else if (variables x).any (variables y).contains then edge true
+    else none
+
+/-- `P0237`, as (file, code, node), for each struct, enum or union with a
+parameter on a cycle that grows. -/
+def check (w : World) : Array (Nat × String × Nat) := Id.run do
+  let nodes := (nodesOf w).zipIdx.map fun (n, i) => (i, n)
+  let answers : Std.HashMap String (List (Nat × Node)) :=
+    nodes.foldl (fun m (i, n) => m.insert n.operation (m.getD n.operation [] ++ [(i, n)])) {}
+  let all := nodes.flatMap fun a => a.2.uses.flatMap fun u =>
+    (answers.getD u.operation []).flatMap fun b => flows w a b u
+  let growing := all.filter (·.grows)
+  let next : Std.HashMap (Nat × Nat) (List (Nat × Nat)) :=
+    all.foldl (fun m e => m.insert e.source (e.target :: m.getD e.source [])) {}
+  let reach (start : Nat × Nat) : Std.HashSet (Nat × Nat) := Id.run do
+    let mut seen : Std.HashSet (Nat × Nat) := ({} : Std.HashSet (Nat × Nat)).insert start
+    let mut todo := [start]
+    while !todo.isEmpty do
+      let fresh := ((todo.flatMap (next.getD · [])).filter (!seen.contains ·)).eraseDups
+      seen := fresh.foldl (·.insert ·) seen
+      todo := fresh
+    return seen
+  let after := growing.map fun e => (e, reach e.target)
+  let mut found := #[]
+  for (i, n) in nodes do
+    let some a := n.adt | continue
+    let bad := (List.range a.generics.size).any fun m =>
+      after.any fun (e, seen) => seen.contains (i, m) && (reach (i, m)).contains e.source
+    if bad then found := found.push (a.file, "P0237", (w.files[a.file]!.src.child a.node "Ident").getD a.node)
+  return found
+
+end Growth
+
 /-- Whether a type holds something not understood here. -/
 partial def unclearTy : Ty → Bool
   | .unknown | .error | .var _ => true
@@ -6993,7 +7170,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let tb := Founded.tables w
   let (prepared, founded) := Founded.prepare w tb
   w := prepared
-  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++
+  for (fi, code, pos) in founded ++ Founded.acyclic w tb ++ Founded.requirements w tb ++ Finite.check w ++ Growth.check w ++
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}

@@ -4,16 +4,17 @@
 //! So a proof on a branch of `if decide!(p || q)` uses the condition as it
 //! is written, and takes no case of it.
 //!
-//! [`facts`] and [`goal`] read one `bool`. Both start from [`read`], which
-//! gives, for a `bool` term `d` made of connectives, the proposition `P` it
-//! decides and a proof of `(P && d === true) || (!P && d === false)`, by the
-//! values of its operands. The four directions come from that one proof. A
-//! comparison alone keeps the prelude's lemmas (`Nat.ble.sound` and the
-//! others).
+//! [`facts`] and [`to_prove`] read one `bool`. Both start from [`read`],
+//! which gives, for a `bool` term `d` made of connectives, the proposition
+//! `P` it decides and a proof of
+//! `(P && d === true) || (!P && d === false)`, by the values of its
+//! operands. The four directions come from that one proof. A decider alone
+//! keeps its own lemmas ([`deciders`]).
 
-use super::equations;
-use super::search::{comparison, decided_as};
+use super::search::decided_as;
 use super::term::{Along, Tm, bind_var, bool_const, bool_eq, konst, spine, tm};
+use super::{deciders, equations};
+use proverb_core::chapter13::kernel::Kernel;
 use proverb_core::chapter13::terms::{mk, shift};
 use proverb_store::terms::Store;
 
@@ -26,7 +27,7 @@ struct Claim {
 
 /// A claim and the proof of it, [`Claim::either`].
 #[derive(Clone, Copy)]
-struct Decision {
+pub(super) struct Decision {
     of: Claim,
     proof: Tm,
 }
@@ -133,27 +134,17 @@ fn form(st: &Store, d: Tm, role: Role) -> Option<Form> {
     })
 }
 
-/// Whether [`facts`] and [`goal`] read `d`.
+/// Whether [`facts`] and [`to_prove`] read `d`.
 pub(super) fn is_connective(st: &Store, d: Tm) -> bool {
     form(st, d, Role::Fact).is_some()
 }
 
-/// The comparison that `d` decides, by the name of its decider: the
-/// operands and the proposition.
-fn compared(st: &mut Store, d: Tm) -> Option<(String, [Tm; 2], Tm)> {
-    let (name, _, args) = spine(st, d)?;
-    let [x, y] = args[..] else { return None };
-    let name = name.to_owned();
-    let prop = comparison(st, &name, x, y)?;
-    Some((name, [x, y], prop))
-}
-
-/// Whether `d` is written with a comparison, which only a proposition has:
+/// Whether `d` is written with a decider, which only a proposition has:
 /// `a === b` between two such is written `<==>`.
-fn has_comparison(st: &mut Store, d: Tm) -> bool {
+fn has_decider(k: &Kernel<'_>, st: &mut Store, d: Tm) -> bool {
     match form(st, d, Role::Fact) {
-        Some(form) => form.operands().any(|a| has_comparison(st, a)),
-        None => compared(st, d).is_some(),
+        Some(form) => form.operands().any(|a| has_decider(k, st, a)),
+        None => deciders::read(k, st, d).is_some(),
     }
 }
 
@@ -265,7 +256,12 @@ impl Decision {
         Some(tm!(st, ["Or.elim" yes no goal proof at_true at_false]))
     }
 
-    /// The proof of [`Claim::said`] from `h : d === value`, and that
+    /// What `d === value` says ([`Claim::said`]).
+    pub fn said(&self, st: &mut Store, value: bool) -> Tm {
+        self.of.said(st, value)
+    }
+
+    /// The proof of [`Self::said`] from `h : d === value`, and that
     /// proposition.
     fn fact(&self, st: &mut Store, value: bool, h: Tm) -> Option<(Tm, Tm)> {
         let goal = self.of.said(st, value);
@@ -285,7 +281,7 @@ impl Decision {
     }
 
     /// `d === value` from `p`, a proof of `P`, or of `!P`.
-    fn goal(&self, st: &mut Store, value: bool, p: Tm) -> Option<Tm> {
+    pub fn goal(&self, st: &mut Store, value: bool, p: Tm) -> Option<Tm> {
         let goal = bool_eq(st, self.of.bool, value);
         self.cases(st, self.proof, "$decided", goal, &mut |st, case| {
             if case.value == value {
@@ -304,7 +300,7 @@ impl Decision {
 /// What a fact `h : d === value` says of a connective `d`, with its proof:
 /// one proposition, or two where a part of `d` reads as `a ==> b` and as
 /// `!a || b`.
-pub(super) fn facts(st: &mut Store, d: Tm, value: bool, h: Tm) -> Vec<(Tm, Tm)> {
+pub(super) fn facts(k: &Kernel<'_>, st: &mut Store, d: Tm, value: bool, h: Tm) -> Vec<(Tm, Tm)> {
     let Some(form) = form(st, d, Role::Fact) else {
         return vec![];
     };
@@ -321,39 +317,32 @@ pub(super) fn facts(st: &mut Store, d: Tm, value: bool, h: Tm) -> Vec<(Tm, Tm)> 
             let not = |st: &mut Store, t: Tm| tm!(st, ["Bool.not" t]);
             let h = at_operand(st, d, false, h, &not, true, refl);
             let same = not(st, d);
-            read(st, same, Role::Fact).and_then(|d| d.fact(st, true, h))
+            read(k, st, same, Role::Fact).and_then(|d| d.fact(st, true, h))
         }
-        _ => read(st, d, Role::Fact.at(value)).and_then(|d| d.fact(st, value, h)),
+        _ => read(k, st, d, Role::Fact.at(value)).and_then(|d| d.fact(st, value, h)),
     };
     let second = has_implication(st, d)
-        .then(|| read(st, d, Role::Goal.at(value))?.fact(st, value, h))
+        .then(|| read(k, st, d, Role::Goal.at(value))?.fact(st, value, h))
         .flatten();
     first.into_iter().chain(second).collect()
 }
 
-/// The goal `d === value` for a connective or a comparison `d`, from the
-/// proof of what that says, which `prove` is asked for.
-pub(super) fn goal(
-    st: &mut Store,
-    d: Tm,
-    value: bool,
-    prove: impl FnOnce(&mut Store, Tm) -> Option<Tm>,
-) -> Option<Tm> {
-    if !is_connective(st, d) && !has_comparison(st, d) {
+/// What a connective or a decider `d` decides, for the goal `d === value`:
+/// a proof of what that says ([`Decision::said`]) proves the goal
+/// ([`Decision::goal`]).
+pub(super) fn to_prove(k: &Kernel<'_>, st: &mut Store, d: Tm, value: bool) -> Option<Decision> {
+    if !is_connective(st, d) && !has_decider(k, st, d) {
         return None;
     }
-    let decision = operand(st, d, Role::Goal.at(value))?;
-    let said = decision.of.said(st, value);
-    let p = prove(st, said)?;
-    decision.goal(st, value, p)
+    operand(k, st, d, Role::Goal.at(value))
 }
 
 /// What `d` decides, where it is a connective of `bool`s.
-fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
+fn read(k: &Kernel<'_>, st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
     let form = form(st, d, role)?;
     match form {
         Form::Not(a) => {
-            let a = operand(st, a, role.at(false))?;
+            let a = operand(k, st, a, role.at(false))?;
             let prop = not(st, a.of.prop);
             // `!P` from its proof, and `!!P` from a proof of `P`
             unary(st, d, prop, &a, &|st, case| {
@@ -367,7 +356,7 @@ fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
             })
         }
         Form::And(a, b) => {
-            let (a, b) = (operand(st, a, role)?, operand(st, b, role)?);
+            let (a, b) = (operand(k, st, a, role)?, operand(k, st, b, role)?);
             let (p, q) = (a.of.prop, b.of.prop);
             let prop = tm!(st, ["And" p q]);
             binary(st, form, d, prop, &a, &b, &|st, x, y| {
@@ -386,7 +375,7 @@ fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
             })
         }
         Form::Or(a, b) => {
-            let (a, b) = (operand(st, a, role)?, operand(st, b, role)?);
+            let (a, b) = (operand(k, st, a, role)?, operand(k, st, b, role)?);
             let (p, q) = (a.of.prop, b.of.prop);
             let prop = tm!(st, ["Or" p q]);
             binary(st, form, d, prop, &a, &b, &|st, x, y| {
@@ -403,7 +392,7 @@ fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
             })
         }
         Form::Implies(a, b) => {
-            let (a, b) = (operand(st, a, role.at(false))?, operand(st, b, role)?);
+            let (a, b) = (operand(k, st, a, role.at(false))?, operand(k, st, b, role)?);
             let prop = implies(st, a.of.prop, b.of.prop);
             binary(st, form, d, prop, &a, &b, &|st, x, y| {
                 if x.value && !y.value {
@@ -417,15 +406,21 @@ fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
         }
         // an equation of propositions both uses and proves each of them
         Form::Same(a, b) | Form::NotDiffer(a, b) => {
-            let (a, b) = (operand(st, a, Role::Fact)?, operand(st, b, Role::Fact)?);
-            let same = Same::of(st, a, b);
+            let (a, b) = (
+                operand(k, st, a, Role::Fact)?,
+                operand(k, st, b, Role::Fact)?,
+            );
+            let same = Same::of(k, st, a, b);
             binary(st, form, d, same.prop, &a, &b, &|st, x, y| {
                 same.at(st, x, y)
             })
         }
         Form::Differ(a, b) => {
-            let (a, b) = (operand(st, a, Role::Fact)?, operand(st, b, Role::Fact)?);
-            let same = Same::of(st, a, b);
+            let (a, b) = (
+                operand(k, st, a, Role::Fact)?,
+                operand(k, st, b, Role::Fact)?,
+            );
+            let same = Same::of(k, st, a, b);
             let prop = not(st, same.prop);
             binary(st, form, d, prop, &a, &b, &|st, x, y| {
                 let p = same.at(st, x, y)?;
@@ -440,21 +435,15 @@ fn read(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
     }
 }
 
-/// What an operand of a connective decides: a connective or a comparison
-/// its proposition, any other `bool` term `b` that `b === true`.
-fn operand(st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
+/// What an operand of a connective decides: a connective or a decider its
+/// proposition, any other `bool` term `b` that `b === true`.
+fn operand(k: &Kernel<'_>, st: &mut Store, d: Tm, role: Role) -> Option<Decision> {
     if is_connective(st, d) {
-        return read(st, d, role);
+        return read(k, st, d, role);
     }
     let is = mk::var(st, "$is");
-    let (prop, sound, refute) = match compared(st, d) {
-        Some((head, [x, y], prop)) => {
-            let [sound, refute] = ["sound", "refute"].map(|lemma| {
-                let lemma = konst(st, &format!("{head}.{lemma}"));
-                tm!(st, [lemma x y is])
-            });
-            (prop, sound, refute)
-        }
+    let (prop, sound, refute) = match deciders::read(k, st, d) {
+        Some((by, prop)) => (prop, by.sound(st, is), by.refute(st, is)),
         // `!(d === true)` from `d === false`
         None => (bool_eq(st, d, true), is, tm!(st, ["Bool.eq_false.ne" d is])),
     };
@@ -569,14 +558,14 @@ struct Same {
     b: Decision,
     prop: Tm,
     /// `p ==> q` and `q ==> p` for the propositions they decide, where a
-    /// comparison is among them: `prop` is then `<==>`, else the equation.
+    /// decider is among them: `prop` is then `<==>`, else the equation.
     both_ways: Option<(Tm, Tm)>,
 }
 
 impl Same {
-    fn of(st: &mut Store, a: Decision, b: Decision) -> Same {
+    fn of(k: &Kernel<'_>, st: &mut Store, a: Decision, b: Decision) -> Same {
         let (x, y) = (a.of.bool, b.of.bool);
-        let both_ways = (has_comparison(st, x) || has_comparison(st, y)).then(|| {
+        let both_ways = (has_decider(k, st, x) || has_decider(k, st, y)).then(|| {
             (
                 implies(st, a.of.prop, b.of.prop),
                 implies(st, b.of.prop, a.of.prop),
@@ -688,7 +677,7 @@ mod tests {
         for d in terms {
             for value in [true, false] {
                 let is = bool_eq(st, d, value);
-                let facts = facts(st, d, value, h);
+                let facts = facts(&k, st, d, value, h);
                 assert!(!facts.is_empty(), "{d:?} is {value}");
                 for (proof, says) in facts {
                     assert!(
@@ -696,28 +685,23 @@ mod tests {
                         "{d:?} is {value}"
                     );
                 }
-                let mut asked = None;
-                let proof = goal(st, d, value, |_, p| {
-                    asked = Some(p);
-                    Some(h)
-                });
-                let l = with(asked.expect("a connective"));
-                let proof = proof.expect("a proof");
+                let decision = to_prove(&k, st, d, value).expect("a connective");
+                let l = with(decision.said(st, value));
+                let proof = decision.goal(st, value, h).expect("a proof");
                 assert!(has_type(&k, st, &l, proof, &prop(is)), "{d:?} from {value}");
             }
         }
-        // a comparison alone, whose facts are the prelude's lemmas
+        // a decider alone, whose facts are its own lemmas
         let le = tm!(st, ["Nat.le" x y]);
         for value in [true, false] {
             let says = if value { le } else { not(st, le) };
-            let proof = goal(st, xy, value, |_, p| {
-                assert_eq!(p, says);
-                Some(h)
-            });
+            let decision = to_prove(&k, st, xy, value).expect("a decider");
+            assert_eq!(decision.said(st, value), says);
+            let proof = decision.goal(st, value, h).expect("a proof");
             let ty = prop(bool_eq(st, xy, value));
-            assert!(has_type(&k, st, &with(says), proof.expect("a proof"), &ty));
+            assert!(has_type(&k, st, &with(says), proof, &ty));
         }
-        assert!(goal(st, a, false, |_, _| Some(h)).is_none());
+        assert!(to_prove(&k, st, a, false).is_none());
         assert!(!is_connective(st, a));
         assert!(!is_connective(st, xy));
     }
