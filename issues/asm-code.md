@@ -126,3 +126,5 @@ replaced three rules.
 
 The seventh, by one more, found one serious problem in that rule: two slices that an accessor
 lends as a tuple have no fixed distance. Each part of a tuple that is lent now has an address of its own.
+
+The eighth, by one more, looked only at that fix and found nothing serious. Its two clarifications are in.

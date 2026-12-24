@@ -244,8 +244,8 @@ or a parameter. `e` is one of
 - a constant expression. An integer literal whose type nothing else gives is a `u64`;
 - `p.ptr()`, a `Ptr` to a place `p` whose indices are constant (`asm.mem.address`), of the
   element type for a slice or an array. One thing is known of it: read as a `usize`, it is
-  `addr!(p)`. `p` is a slice or has bytes. Where that depends on a parameter of the function, it takes a
-  proof;
+  `addr!(p)`. `p` is a slice or has bytes, counted as in `asm.mem.address`. Where that depends on a
+  parameter of the function, it takes a proof;
 - `s.len()` for a slice `s`.
 
 In an `asm fn`, `p` and `s` are its stack data or a static, since a right to memory has no form at run
@@ -494,9 +494,9 @@ A part is reached by fields, and by elements and ranges of arrays and slices. An
 its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so `addr!` of
 it is an error: a result, a logical variable, a parameter of a logic fn, a register.
 
-An alias of such a name or a part of one has the address of that place. So does a parameter, or a
-component of one, that such a place is lent for, if the signature speaks of its address or a part's: the
-call then passes a pointer to the place, never a copy. Any other alias or parameter has an address of
+An alias of such a name or a part of one has the address of that place. So does a parameter that such
+a place is lent for, if the signature speaks of its address or a part's: the call then passes a
+pointer to the place, never a copy. To alias or to lend a tuple is to do so with each component. Any other alias or parameter has an address of
 its own, a new number for each binding and each call, and may be a copy (`values.modes.meaning`). So
 it is for what an accessor lends, a constant, a temporary, a tuple of places lent for a type
 parameter, what a pattern finds in an enum, and what a closure captures.
@@ -510,15 +510,17 @@ parameter taken by `&` or `&mut`, a static, or a part of one.
 - the offset of a field of a struct or a tuple: what `offset_of!` evaluates to where that is defined
   (`layout.offset`), and otherwise a number that depends on nothing but the type and the field.
 
-`linear` has these facts, and no others, about each address and offset that the goal or a reached
-fact then has:
+`linear` has these facts, and no others, about each address and offset that then stands anywhere in
+the goal or a reached fact:
 
 - for the address `x` of a name of `n` bytes, or of what is lent or aliased without a name, `0 < x` and
   `x + n + 4096 <= 2^64`. Where `linear` proves the goal `0 < n` there without any fact of this
-  sentence, also `4096 <= x` and `x % a === 0`, with `a` the alignment of its type. A slice or an
-  array of `T` has its length times `size_of<T>()` bytes;
+  sentence, also `4096 <= x` and `x % a === 0`, with `a` the alignment of its type;
 - for an offset `k` that is no numeral, of a field of `m` bytes in a type of `n` bytes, `k + m <= n` and
   `k % a === 0`, with `a` the alignment of the field's type.
+
+In these facts a slice or an array of `T` has its length times `size_of<T>()` bytes and, where `linear`
+proves that number above 0, the alignment of `T`. A `str` has its length in bytes.
 
 The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
