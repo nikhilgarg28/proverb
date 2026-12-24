@@ -6837,7 +6837,11 @@ partial def pattern (w : World) : Ty → PatternM Pattern
   | .assoc .. => do modify fun (n, _) => (n, true); unconstrained
   | .adt k ts => return .node ("adt " ++ k) (← arguments w k ts)
   | .tuple ts => return .node "tuple" (← ts.mapM (pattern w))
-  | .array e n => return .node s!"array:{n}" [← pattern w e]
+  | .array e n => return .node "array" [← pattern w e, ← match n with
+      | some (.lit n) => pure (.node (toString n) [])
+      -- any length the declaration is used at
+      | some (.param i) => pure (.variable i)
+      | none => unconstrained]
   | .slice e => return .node "slice" [← pattern w e]
   | .ptr e => return .node "Ptr" [← pattern w e]
   | .snap e => return .node "Snap" [← pattern w e]
