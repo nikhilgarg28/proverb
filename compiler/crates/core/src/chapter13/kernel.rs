@@ -4815,6 +4815,10 @@ impl<'p> Kernel<'p> {
                 more.push((t, value));
             }
         }
+        // the entries just lowered are terms of the store as it is now
+        if !more.is_empty() {
+            tele.lineage = st.lineage();
+        }
         let mut bad = false;
         let result = self.with_env(st, |env| {
             if let Err(why) = env.set_stored_telescope(keep, &more) {
@@ -6453,6 +6457,32 @@ mod graph_tests {
             mk::c(st, "Unknown", &[]),
         ] {
             compare(&mut env, st, &[], bad);
+        }
+    }
+
+    /// A body's context whose terms are all the library's is still lowered to
+    /// terms of the body's own store.
+    #[test]
+    fn a_lowered_context_goes_with_the_store_it_was_lowered_in() {
+        let mut lib = crate::chapter13::new_store();
+        let k = Kernel::new(&mut lib, crate::chapter13::prelude());
+        let name = k.program.definitions.iter().next().unwrap().name.clone();
+        let nat = mk::c(&mut lib, "Nat", &[]);
+        let n = mk::var(&mut lib, "n");
+        let many = mk::nat(&mut lib, "123456789");
+        let prop = nat_lt(&mut lib, n, many);
+        let h = mk::var(&mut lib, "h");
+        let lib = std::sync::Arc::new(lib);
+        let holds = LogicalTy::Ty { r#type: prop };
+        let l = [
+            ("n".to_string(), LogicalTy::Ty { r#type: nat }),
+            ("h".to_string(), holds.clone()),
+        ];
+        for _ in 0..2 {
+            let st = &mut Store::over_sealed(lib.clone());
+            // another question comes first in the second body
+            k.statement(st, &name);
+            assert!(k.has_type(st, &l, &h, &holds));
         }
     }
 
