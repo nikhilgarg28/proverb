@@ -165,3 +165,10 @@ The owner then agreed to both changes of `cfg!` (A12): an `if cfg!(..)` leaves o
 is not selected, in all code, and no signature or contract contains `cfg!`. On the question when a
 CPU feature is tested, the chapter now says that a program tests it where it is written, that the
 answer is kept, and that asm code cannot make the test.
+
+The eleventh, by one more, attacked the fixes and the two changes of `cfg!`. It proved `False` from
+a register read as a `char` that is none, found that a jump ended the borrows of the code around the
+block, that an early return under `cfg!` would have made the code after it an error, and that two
+accepted examples lacked the fact that a `bool` counts as at most 1. An unrelated kept binding
+refused jumps, and the end of a part was unclear in a block without a value. All are fixed, with the
+examples that failed for another reason than the one given.

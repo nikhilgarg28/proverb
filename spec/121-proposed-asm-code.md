@@ -65,7 +65,7 @@ r[asm.arch]
 `std::arch` has one module for each architecture that asm code can be written for: `x86_64`, and
 `aarch64` for little-endian targets. It declares the registers and their types, the instructions,
 and the logic fns that their contracts use. Its general registers are 8 bytes wide, as `usize` is.
-The module exists only in a build for that architecture.
+The module exists only in a build for that architecture whose `usize` has 8 bytes.
 
 The name after `asm` is that of one of these modules, and says which architecture the code is for.
 It selects nothing. In a build for another architecture the code is an error, reported at the name,
@@ -113,7 +113,7 @@ itself, and picks no version.
 ```
 fn sum(xs: &[u32]) -> (r: u32) {
     if cfg!(target_arch = "x86_64") && std::arch::x86_64::has_avx2() {
-        asm x86_64 { sum_avx2(..); rax.u32() }                     // `sum_avx2` needs(@Has(Avx2))
+        sum_avx2(&xs)                           // `sum_avx2` needs(@Has(Avx2)) for its asm code
     } else {
         sum_plain(&xs)
     }
@@ -139,7 +139,8 @@ pub type Carry = Flag<names::Carry>;
 The members of `names` are empty structs, one for each register, so each register has a type of its
 own. `General`, `Wide`, `Opmask` and `Status` are the traits of those structs. The four unions and
 `Flags` are the *register types*. `std` declares them and their methods, `set` (`asm.move`) and the
-reads (`asm.reg.read`), as it declares any type. The language adds only what this section says.
+reads (`asm.reg.read`), as it declares any type. Calls of `set` have the forms that `asm.move`
+gives. Else the language adds only what this section says.
 
 `Set(x)` says that the register holds the bits `x`, and `Unset` that the program may not count on
 what it holds. Neither exists at run time (`types.union`). In asm code and in the signature of an
@@ -155,9 +156,9 @@ it ends they are gone. A register has one name, whatever part of it an instructi
 In an `asm fn` a register is named only as the signature names it. The name of a register that the
 signature lacks is an error that says so.
 
-In asm code the name of a register stands for nothing else. Where a variable, a parameter or an item
-in scope has the name too, a use of it is an error that asks to rename the other. Asm code declares
-such a name only for a parameter or an alias that is this register.
+In asm code the name of a register stands for nothing else, except after a dot. Where a variable, a
+parameter or an item in scope has the name too, a use of it is an error that asks to rename the
+other. Asm code declares such a name only for a parameter or an alias that is this register.
 
 A register that asm code may not use has no name: the stack pointer, the program counter, segment
 and control registers, and any register that the platform reserves, such as `x18` on aarch64.
@@ -166,8 +167,9 @@ r[asm.reg.only]
 The compiler has to know at each point which register is meant. So a place of a register type that
 exists at run time is a register of an `asm` block, a part of `flags`, a parameter of an `asm fn`,
 or an alias of one of these. Nothing else that exists at run time has a type that holds a register
-type outside a logical part of it, and no type argument of a function that runs holds one, written
-or inferred, with associated types put in. In logical code a register type is a type like any other.
+type outside a logical part of it, and no type argument of a function that runs holds one so,
+written or inferred, with associated types put in. In logical code a register type is a type like
+any other.
 
 ```
 let saved = rax;              // reject: this would need an instruction that nobody wrote
@@ -232,10 +234,12 @@ proving `matches!(r, Set(_))` and `r.get() === e`.
 
 `linear` has these facts about reads:
 
-- `r.get()`, and `e` in a fact `r === Set(e)`, is in the range of its type.
+- `r.get()`, and `e` in a fact `r === Set(e)`, is in the range of the type that `Set` holds there;
+- `num(b) <= 1`, for each `num(b)` in a fact or a goal.
 
 Asm code often has one value that stands for the bytes of another: in a read of a register, a memory
-operand for a place of another type, or a `transmute` in a move. Then these are known:
+operand for a place of another type, or a `transmute` in a move. Then, where the bytes are those of
+a value of both types, these are known:
 
 - between unsigned integers of one width, such as `usize` and `u64`, the number is the same;
 - between a signed `s` and an unsigned `x` of `b` bits, `s` is in the range of its type and
@@ -286,10 +290,10 @@ that the architecture stores without another register.
 
 Stack data is read only where it has been written, as any local. The fields of a struct, and the
 elements of an array at constant indices, count one by one, and a range with constant ends counts as
-its elements. An element at another index, and a range with other ends, may be written at any time.
-That does not count as writing the array. What counted as written still does, but nothing is known
-of its values any more, unless the whole array counts as written: then it is a value like any other,
-and may be read at any index.
+its elements. An element at another index, a part of one, and a range with other ends may be written
+at any time. That does not count as writing the array. What counted as written still does, but
+nothing is known of its values any more, unless the whole array counts as written: then it is a
+value like any other, and may be read at any index.
 
 ## Blocks
 
@@ -704,16 +708,18 @@ is a signature for `unfold!` (`logic.unfold.scope`). Neither emits anything. A p
 part under the name that it has outside the part (`asm.label.check`). The labels of a block are
 distinct from each other and from those of its loops and blocks. They are in scope in the whole
 block and nowhere else. A part that no path from the start of the block reaches, by jumps and
-tables, is an error.
+tables, is an error (`ops.reachable`).
 
 `jump 'l(e, ..);` goes to the part `'l`. It proves the `needs` of `'l` for these arguments, as a
 call does, with `_` or a list after `#`. No path goes on after it. It may stand in an `if`, a loop
-or a labelled block, and leaves it. Every alias and loan that the opening (`asm.label.check`) did
-not make ends first, and what is known of an alias is known of its register.
+or a labelled block, and leaves it. Every alias and loan that the block made after its opening
+(`asm.label.check`) ends first, and what is known of an alias is known of its register.
 
 In a block with parts, each path through the statements ends in a jump or in the block's value, and
-so does each path through a part. All values have one type. Where the block has no value, the end of
-a part is the block's end. In an `asm fn`, `return;` or the end of the body stands for the value.
+so does each path through a part. All values have one type. A block without a value has `()` there,
+and an `asm fn` has `return;`. Only at the end of the last part neither is needed. So the end of any
+other part, or of the statements, is an error, and is never taken for a way into the part that
+follows. A block that no path ends has the type `!`.
 
 r[asm.label.check]
 The *opening* of a block with parts is its statements before the first that contains a `jump`. A
@@ -731,10 +737,11 @@ So a register that the opening sets and nothing changes later keeps its facts in
 through a table changes its scratch register.
 
 A kept binding in scope at the parts, a proof or a permission, is treated as at the top of a loop
-(`logic.kept.loop`, `logic.kept.deed`). Where something after the opening assigns it, or changes a
-thing that its type names, each jump to a part proves its template for the things as they are then,
-and it is known so at each part's start. A jump is an error where it does not hold. So what all
-parts have in common can be said once:
+(`logic.kept.loop`, `logic.kept.deed`). Where something after the opening assigns it, each jump to a
+part proves its template for the things as they are then, and it is known so at each part's start. A
+jump is an error where it does not hold. One that nothing after the opening assigns is known at a
+part only as above, where nothing changes what its type names. So what all parts have in common can
+be said once, and what only some have in common stands in their `needs`:
 
 ```
 let mut regs: @(matches!(rcx, Set(_)) && matches!(rax, Set(_))) = _;
@@ -743,15 +750,15 @@ jump 'next;
 'next {                                         // knows `regs`
     add(&mut rax, rdi);
     dec(&mut rcx);
-    regs = _;                                   // without this the jump is refused
+    regs = _;                                   // without this the parts do not know `regs`
     if not_equal() { jump 'next; }
     rax.get()
 }
 ```
 
 The state of each place at the start of a part is the join of its states at all jumps there, those
-through tables included (`values.open.join`). A place that is open for a dependent field
-(`values.open.dependent`) is whole at a jump.
+through tables included (`values.open.join`). A place that the block opens for a dependent field
+(`values.open.dependent`) has to be whole at a jump.
 
 That a program ends is not proved, as for a loop.
 
@@ -771,9 +778,9 @@ A part may be a *table* of parts that have code:
 `jump 'op[r](e, ..) using t;` goes to the part at the place in the table that the general register
 `r` holds. `t` is a general register other than `r`, which the jump takes by `&mut`. Nothing is
 known of what it holds afterwards. The jump proves that `r` is `Set` and that its number is less
-than the length of the table. After the change of `t` it proves the rest: that each argument has its
-parameter's type, the `needs` of the table for this number and these arguments, and the kept
-bindings.
+than the length of the table. After the change of `t` it proves the rest: that each argument, read
+before the change, has its parameter's type, the `needs` of the table for this number and these
+arguments, and the kept bindings.
 
 The table is checked once: for each place `k`, the `needs` of the part there, for the arguments
 written, are proved from what is known at the start of the table (`asm.label.check`) with `k` for
@@ -877,15 +884,17 @@ Accepting the RFC changes these rules in their own chapters:
   `needs` is a word after a part's label and parameters too. `syntax.fn`: the productions of
   `syntax.asm`. `syntax.stmt`: `block-like` gains `asm-block`, and in asm code a statement may be a
   `jump`.
-- `cfg.helpers`, in all code: "An `if` whose test is `cfg!(p)`, or is `cfg!(p) && c`, is selected as
-  by `#[cfg]`. Where `p` is false the test and the first branch are left out, and what is left is
-  the `else`, or nothing. Where `p` is true the `else` of `if cfg!(p)` is left out and its first
-  branch stands as a block, and `if cfg!(p) && c` is `if c`. In any other place `cfg!` is a Boolean,
-  and leaves out nothing." The sentence that both branches of an `if` using `cfg!` are checked goes.
-- `cfg.placement`, in all code: "Inside a declaration `cfg!` stands only in the contents of a body
-  and in the value of a `const` or a `static`. In a type, a parameter, a bound, a `needs` or a
-  `gives` it is an error." So the text of a signature says the same in every configuration, as far
-  as the declarations that it names do.
+- `cfg.helpers`, in all code: "An `if` whose test is `cfg!(p)`, or a chain of `&&` that begins with
+  it, is selected as by `#[cfg]`. Where `p` is false, the test and the first branch are left out,
+  and what is left is the `else`, or `()`. Where `p` is true, `cfg!(p)` is left out of the test. If
+  no other condition is left, the first branch stands as a block and the `else` is left out. A test
+  with a name (`if h: cfg!(p)`) is not selected so. In any other place `cfg!` is a Boolean, and
+  leaves out nothing. What left-out code uses counts as used for the compiler's warnings." The
+  sentences that `cfg!` removes no source, and that both branches of an `if` are checked, go.
+- `cfg.placement`, in all code: "`cfg!` is an error in a declaration's own types, parameters,
+  bounds, `needs` and `gives`, and in the conditions of a `prop`. In the contents of a body it
+  stands wherever an expression does." So the text of a signature says the same in every
+  configuration, as far as the declarations that it names do.
 - `syntax.loop.label` and the `ops.loop.label` rules of chapter 97: in asm code a label may
   stand before a block too (`asm.flow`), and an `asm` block does not see the labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
@@ -934,6 +943,9 @@ Accepting the RFC changes these rules in their own chapters:
 - `mem.no-local-ptr`: "`p.ptr()` is a pointer without a permission (`asm.mem.address`)."
 - `mod.std.trusted` and `trust.base`: the instructions of `std::arch`, its `has_f()` functions,
   and the facts that `asm.mem.address` states about every address join what is trusted.
-- `ops.reachable`: a `jump` joins the statements that cannot finish.
+- `ops.reachable`: a `jump` joins the statements that cannot finish. "An `if` that `cfg!` selects
+  counts as one whose test may go either way, and a `break` or a `jump` in the code that it leaves
+  out counts too. Code that is reached only so is no error. Its names are looked up, and then it is
+  left out." So `if cfg!(p) { return a; }` may stand before the code for all other builds.
 - `fn.erase`: the body of an erased function has no `asm` block, and an `asm fn` is never erased.
 - the optimization hints RFC: no hint stands in asm code or before an `asm fn`.

@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "struct Row {\n    cells: [u8; if cfg!(debug_assertions) { 4 } else { 8 }],\n}\n"
+    "app/src/lib.prvb": "struct Row {\n    cells: u32,\n    few: @(cfg!(debug_assertions) ==> cells === 4),\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
