@@ -3,6 +3,7 @@
 //~ rfc: 0090
 
 use foundation::logical::Nat;
+use std::proof::Goal;
 
 trait Issues {
     logic fn id() -> Nat;
@@ -16,8 +17,7 @@ impl<k: Nat> Issues for Pool<k> {
 
 impl<k: Nat> Pool<k> {
     logic fn id_is() -> @(<Self as Issues>::id() === k) {
-        rewrite <Self as Issues>::id() => unfold!(<Self as Issues>::id());
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as Issues>::id)).check()
     }
 }
 
