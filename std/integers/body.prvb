@@ -16,6 +16,7 @@ use std::logical::{
     one_at,
     one_at_other,
     one_at_same,
+    pow,
     project_length,
     project_read,
     read_at,
@@ -71,9 +72,13 @@ logic fn less_or_absurd(a: Nat, b: Nat, no: @(!(a < b) ==> False)) -> @(a < b) {
     }
 }
 
-// Whether `x` is at most `y`.
+// Whether `x` is at most `y`. Each answer has a fact of its own, which is
+// found several times faster than one side of a `<==>`.
 fn at_most<T: Copy + Model + Ord>(x: T, y: T) -> (r: bool)
-    gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
+    gives(
+        @(r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
+        @(!r ==> !<ModelOf<T> as TotalOrder>::le(x, y)),
+    )
 {
     match x.cmp(&y) {
         Ordering::Less => true,
@@ -88,6 +93,15 @@ logic fn turn<M: TotalOrder + Copy>(x: M, y: M, no: @(!M::le(x, y))) -> @(M::le(
         Or::Left @ a => unreachable(no(a)),
         Or::Right @ b => b,
     }
+}
+
+// A number that is a sum up to wrapping stays one when both grow by `part`.
+logic fn wraps_on<s: Nat, next: Nat, part: Nat, before: Nat, after: Nat>(
+    was: @(s === before % pow2(64)),
+    more: @(after === before + part),
+    added: @(next === (s + part) % pow(2, 64)),
+) -> @(next === after % pow2(64)) {
+    _
 }
 
 // The greatest of `best` and the elements from `from` up to `end`.
@@ -609,21 +623,28 @@ fn count_part_u8<E: Copy + Model + PartialEq>(
 
 fn wrapping_sum_u8(xs: &[u8]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
     let _ # size = slice_model_len(&xs);
-    let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u64;
     let mut start = 0usize;
     let mut within: @(start <= xs.len()) = _;
-    let _none = total_none<Nat, xs>(|v: Nat| v);
-    let mut so_far: @(s === total(take_list<Nat>(start, xs), |v: Nat| v) % pow2(64)) = _;
+    let mut so_far: @(s === total(take_list<Nat>(start, xs), |v: Nat| v) % pow2(64)) =
+        congr(sym(total_none<Nat, xs>(|v: Nat| v)), |t: Nat| t % pow2(64));
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = sum_part_u8(&xs, start, end);
-        s = s.wrapping_add(part as u64);
+        let part # more = sum_part_u8(&xs, start, end);
+        let next # sum = s.wrapping_add(part as u64);
+        let added: @(next === (s + part) % pow(2, 64)) = sum;
+        let on: @(next === total(take_list<Nat>(end, xs), |v: Nat| v) % pow2(64)) =
+            wraps_on(so_far, more, added);
+        s = next;
         start = end;
         within = _;
-        so_far = _;
+        so_far = on;
     }
-    let _all = total_all<Nat, xs>(|v: Nat| v, model!(start), _);
+    let _size: @(length<Nat>(xs) === xs.len()) = size;
+    let all: @(total(take_list<Nat>(start, xs), |v: Nat| v) === total<Nat>(xs, |v: Nat| v)) =
+        total_all<Nat, xs>(|v: Nat| v, model!(start), _);
+    let _done: @(s === total<Nat>(xs, |v: Nat| v) % pow2(64)) =
+        subst(all, |t: Nat| s === t % pow2(64), so_far);
     s
 }
 
@@ -818,21 +839,28 @@ fn count_part_u16<E: Copy + Model + PartialEq>(
 
 fn wrapping_sum_u16(xs: &[u16]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
     let _ # size = slice_model_len(&xs);
-    let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u64;
     let mut start = 0usize;
     let mut within: @(start <= xs.len()) = _;
-    let _none = total_none<Nat, xs>(|v: Nat| v);
-    let mut so_far: @(s === total(take_list<Nat>(start, xs), |v: Nat| v) % pow2(64)) = _;
+    let mut so_far: @(s === total(take_list<Nat>(start, xs), |v: Nat| v) % pow2(64)) =
+        congr(sym(total_none<Nat, xs>(|v: Nat| v)), |t: Nat| t % pow2(64));
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = sum_part_u16(&xs, start, end);
-        s = s.wrapping_add(part as u64);
+        let part # more = sum_part_u16(&xs, start, end);
+        let next # sum = s.wrapping_add(part as u64);
+        let added: @(next === (s + part) % pow(2, 64)) = sum;
+        let on: @(next === total(take_list<Nat>(end, xs), |v: Nat| v) % pow2(64)) =
+            wraps_on(so_far, more, added);
+        s = next;
         start = end;
         within = _;
-        so_far = _;
+        so_far = on;
     }
-    let _all = total_all<Nat, xs>(|v: Nat| v, model!(start), _);
+    let _size: @(length<Nat>(xs) === xs.len()) = size;
+    let all: @(total(take_list<Nat>(start, xs), |v: Nat| v) === total<Nat>(xs, |v: Nat| v)) =
+        total_all<Nat, xs>(|v: Nat| v, model!(start), _);
+    let _done: @(s === total<Nat>(xs, |v: Nat| v) % pow2(64)) =
+        subst(all, |t: Nat| s === t % pow2(64), so_far);
     s
 }
 
