@@ -91,8 +91,38 @@ pub(super) fn under(t: Tm, names: &[String]) -> Option<Tm> {
     })
 }
 
-/// Wrap a proof in its local definitions without rewalking the body.
+/// The definitions `(name, type, value)` of `defs` that `body` uses, itself
+/// or through a later one, in their order. A search adds many facts to its
+/// scope and its proof uses few of them. A proof that is part of a value is
+/// part of every later fact on that value, so one that carried them all would
+/// make the next proof a multiple of it.
+pub(super) fn used(body: &Tm, defs: Vec<(String, Tm, Tm)>) -> Vec<(String, Tm, Tm)> {
+    let needed = std::cell::RefCell::new(vec![false; defs.len()]);
+    let read = |t: &Tm| {
+        t.any_var(&|x| {
+            if let Some(i) = defs.iter().rposition(|(y, ..)| y == x) {
+                needed.borrow_mut()[i] = true;
+            }
+            false
+        });
+    };
+    read(body);
+    for (i, (_, ty, value)) in defs.iter().enumerate().rev() {
+        if needed.borrow()[i] {
+            read(ty);
+            read(value);
+        }
+    }
+    let mut needed = needed.into_inner().into_iter();
+    defs.into_iter()
+        .filter(|_| needed.next() == Some(true))
+        .collect()
+}
+
+/// Wrap a proof in the local definitions it uses, without rewalking the
+/// body.
 pub(super) fn lets(body: Tm, defs: Vec<(String, Tm, Tm)>) -> Option<Tm> {
+    let defs = used(&body, defs);
     if defs.is_empty() {
         return Some(body);
     }
@@ -208,6 +238,24 @@ mod tests {
             ),
         );
         assert_eq!(lets(body, defs), Some(expected));
+    }
+
+    /// `b` is used only by `c`, and `a` and `d` by nothing in the result.
+    #[test]
+    fn a_definition_that_the_body_does_not_need_is_left_out() {
+        let defs = vec![
+            ("a".into(), var("A"), nat(1)),
+            ("b".into(), var("B"), nat(2)),
+            ("c".into(), app(var("C"), var("b")), nat(3)),
+            ("d".into(), app(var("D"), var("a")), nat(4)),
+        ];
+        let expected = let_e(
+            var("B"),
+            nat(2),
+            let_e(app(var("C"), bound(0)), nat(3), app(var("f"), bound(0))),
+        );
+        assert_eq!(lets(app(var("f"), var("c")), defs.clone()), Some(expected));
+        assert_eq!(lets(var("f"), defs), Some(var("f")));
     }
 
     #[test]
