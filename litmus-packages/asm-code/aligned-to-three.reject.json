@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f() {\n    asm {\n        #[align(3)]\n        loop { break; }\n    }\n}\n"
+    "app/src/lib.prvb": "fn f() {\n    asm x86_64 {\n        #[align(3)]\n        loop { break; }\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

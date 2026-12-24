@@ -13,7 +13,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn next(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === x + 1))\n{\n    if cfg!(target_arch = \"x86_64\") {\n        asm {\n            rax.set(x);\n            add(&mut rax, 1);\n            rax.get()\n        }\n    } else if cfg!(target_arch = \"aarch64\") {\n        asm {\n            x0.set(x);\n            add(&mut x0, x0, 1);\n            x0.get()\n        }\n    } else {\n        x + 1\n    }\n}\n"
+    "app/src/lib.prvb": "fn next(x: u64) -> (r: u64)\n    needs(@(x < 1000))\n    gives(@(r === x + 1))\n{\n    if cfg!(target_arch = \"x86_64\") {\n        asm x86_64 {\n            rax.set(x);\n            add(&mut rax, 1);\n            rax.get()\n        }\n    } else if cfg!(target_arch = \"aarch64\") {\n        asm aarch64 {\n            x0.set(x);\n            add(&mut x0, x0, 1);\n            x0.get()\n        }\n    } else {\n        x + 1\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

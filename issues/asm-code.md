@@ -19,7 +19,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - each register has a type of its own, an ordinary union of `Unset` and `Set`, with methods that
   set it and that read it as a signed number, a pointer and so on;
 - in asm code a register is a place with its bare name, `rax`;
-- `cfg` says which architecture code is for, and `asm` has no form of its own for it;
+- `cfg` selects the code for an architecture. `asm x86_64` names it for the reader, and is an error
+  in a build for another;
 - the registers and flags that an instruction fixes are not written at a call;
 - a register that has not been written cannot be read;
 - where an instruction uses only a part of a number, the code says so, unless a proof shows that
@@ -60,7 +61,8 @@ and needs the same rules.
 
 ### A12. Does `if cfg!(..)` leave out the branch that is not selected?
 
-- **(a) Yes, in all code.** `if cfg!(target_arch = "x86_64") { asm { rax.set(x); .. } } else { .. }`
+- **(a) Yes, in all code.** `if cfg!(target_arch = "x86_64") { asm x86_64 { rax.set(x); .. } } else
+  { .. }`
 - (b) No. `#[cfg(..)]` stands on each block, and the block for all other architectures lists those
   that it is not for.
 - (c) No, and a new form selects one of several blocks, like Rust's `cfg_select!`.
@@ -150,17 +152,19 @@ The eighth, by one more, looked only at that fix and found nothing serious. Its 
 are in.
 
 The owner decided A1 as (a), and asked why registers are not Proverb's own unions. They fit better
-than a type that follows the last write, and four rules went away. He agreed to that form, to reads
-as methods, and to labels and jump tables in this RFC. A12 and A13 are new, and A8 is shorter.
+than a type that follows the last write, and four rules went away. The owner agreed to that form, to
+reads as methods, and to labels and jump tables in this RFC. A12 and A13 are new, and A8 is shorter.
 
 The ninth, by two more, looked at the rules in that form. One wrote nine routines in it. The other
 attacked them, and proved `False` from a place in memory that counted as aligned. That, eight more
-gaps that he and the routines showed, among them pointers that may be absent and memory without a
-value, and what a part may use from the start of its block, are fixed.
+gaps that the attack and the routines showed, among them pointers that may be absent and memory
+without a value, and what a part may use from the start of its block, are fixed.
 
 The owner agreed to registers by their bare names, asked for `rax.set(x)` in place of `rax =
 Set(x)`, and preferred `cfg` to a chain of `asm` blocks that name their architectures. A12 is now
-what that needs.
+what that needs. The name of the architecture came back afterwards, `asm x86_64 { .. }`, on blocks
+and functions: "That makes it easier to see inline what ASM is targeting", with an error where it
+does not fit the build.
 
 The tenth, by two more, attacked the rules and went through every example. It found that a kept
 binding had no meaning at a part, that an argument of a jump through a table was checked too early,

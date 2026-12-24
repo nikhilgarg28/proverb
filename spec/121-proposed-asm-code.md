@@ -13,15 +13,15 @@ instruction.
 ## Syntax
 
 r[syntax.asm]
-`asm` is a keyword. After it stands a block or `fn`:
+`asm` is a keyword. After it stand the name of an architecture (`asm.arch`) and a block or `fn`:
 
 ```
-asm-block   = `asm` `{` statement* expr? part* `}`
+asm-block   = `asm` name `{` statement* expr? part* `}`
 part        = lifetime parameters? needs? block
             | lifetime `[` name `]` parameters? needs? `=` `[` target,* `]` `;`
 jump        = `jump` lifetime (`[` expr `]`)? args? hints? (`using` expr)? `;`
 target      = lifetime args? hints?
-function    = (`trusted` string)? (`logic` | `extern` | `asm`)? `fn` ..
+function    = (`trusted` string)? (`logic` | `extern` | `asm` name)? `fn` ..
 ```
 
 Here `parameters` and `args` are lists in parentheses, and `hints` is a list after `#`
@@ -67,23 +67,24 @@ r[asm.arch]
 and the logic fns that their contracts use. Its general registers are 8 bytes wide, as `usize` is.
 The module exists only in a build for that architecture.
 
-Asm code is for the architecture of the build. So code that is meant for one is selected by `cfg`,
-as any other: `#[cfg(target_arch = "x86_64")]` on an `asm fn`, a module or a block, or an `if` whose
-test is `cfg!(..)`, which leaves out the branch that is not selected (`cfg.helpers`). In a build for
-an architecture that `std::arch` lacks, asm code that is not left out is an error.
+The name after `asm` is that of one of these modules, and says which architecture the code is for.
+It selects nothing. In a build for another architecture the code is an error, reported at the name,
+unless `cfg` leaves it out as it does any other code: `#[cfg(target_arch = "x86_64")]` on an
+`asm fn`, a module or a block, or an `if` whose test is `cfg!(..)`, which leaves out the branch that
+is not selected (`cfg.helpers`).
 
 ```
 if cfg!(target_arch = "x86_64") {
-    asm { rax.set(x); add(&mut rax, 1); rax.get() }
+    asm x86_64 { rax.set(x); add(&mut rax, 1); rax.get() }
 } else if cfg!(target_arch = "aarch64") {
-    asm { x0.set(x); add(&mut x0, x0, 1); x0.get() }
+    asm aarch64 { x0.set(x); add(&mut x0, x0, 1); x0.get() }
 } else {
     next_plain(x)
 }
 ```
 
 In asm code and in the signature of an `asm fn`, a name that is not found otherwise
-(`mod.names.lookup`) is looked up in the module of the build's architecture, and after it in
+(`mod.names.lookup`) is looked up in the module of the named architecture, and after it in
 `std::arch`. So they need no `use` for instructions and register types. The error for a name that
 only another architecture's module has says so. A declaration of the program comes first, as always,
 so a new instruction in `std` never changes a program. A path names an instruction that such a
@@ -107,7 +108,7 @@ With `Has(F)`, `Has(G)` is known too for each feature `G` that `F` includes.
 ```
 fn sum(xs: &[u32]) -> (r: u32) {
     if cfg!(target_arch = "x86_64") && std::arch::x86_64::has_avx2() {
-        asm { sum_avx2(..); rax.u32() }                     // `sum_avx2` needs(@Has(Avx2))
+        asm x86_64 { sum_avx2(..); rax.u32() }                     // `sum_avx2` needs(@Has(Avx2))
     } else {
         sum_plain(&xs)
     }
@@ -313,7 +314,7 @@ may name variables that the block has set by its end:
 ```
 let low: u64;
 let high: u64;
-let h: @(low + high * 18446744073709551616 === a * b) = asm {
+let h: @(low + high * 18446744073709551616 === a * b) = asm x86_64 {
     ..
     low = rax.get();
     high = rdx.get();
@@ -356,7 +357,7 @@ as that of any function (`mod.spec.items`). In the body, two registers taken by 
 different if one of the two is taken by `&mut`, and otherwise may be the same.
 
 ```
-asm fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)
+asm x86_64 fn mul_add(acc: &mut Gpr, hi: &mut Gpr, t: &mut Gpr, b: &Gpr)
     needs(a: &Rdx, f: &mut Flags, @Has(Bmi2), @(matches!(acc, Set(_))))
     gives(@(matches!(final!(acc), Set(_))), @(matches!(final!(hi), Set(_))))
 {
@@ -555,7 +556,7 @@ The 4096 bytes at each end of memory let a pointer step past an end without wrap
 fn fold(xs: &[u8]) -> u64
     needs(@(addr!(xs) % 32 === 0), @(xs.len() === 32));     // the caller has an aligned buffer
 
-let at = asm { rax.set(xs.ptr().addr()); rax.get() };
+let at = asm x86_64 { rax.set(xs.ptr().addr()); rax.get() };
 if at % 32 == 0 && xs.len() == 32 { return fold(&xs); }     // one way; `align` on a type is another
 ```
 
@@ -671,7 +672,7 @@ After its statements an `asm` block, and the body of an `asm fn`, may have *part
 label and a contract of its own:
 
 ```
-asm {
+asm x86_64 {
     rax.set(0);
     rcx.set(n);
     jump 'test(0, n);
@@ -820,7 +821,7 @@ attribute, which gives its text for the assembler:
 
 ```
 #[instruction("adc {d}, {s}")]
-trusted "Intel SDM, ADC" asm fn adc(d: &mut Gpr, s: u64)
+trusted "Intel SDM, ADC" asm x86_64 fn adc(d: &mut Gpr, s: u64)
     needs(c: &mut Carry, z: &mut Zero, g: &mut Sign, o: &mut Overflow,
           p: &mut Parity,
           @(matches!(d, Set(_))), @(matches!(c, Set(_))), @imm32(operand!(s)))
