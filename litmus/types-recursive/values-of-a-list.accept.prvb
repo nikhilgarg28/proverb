@@ -2,10 +2,11 @@
 //~ spec: types.snapshot.size, types.snapshot.recursive
 //~ rfc: 0108
 
-use foundation::logical::{List, Snap};
 use std::alloc::Global;
 use std::boxed::Box;
+use std::logical::{List, Snap};
 use std::perm::{Abort, Heap};
+use std::proof::Goal;
 
 #[derive(!Discard)]
 struct Node {
@@ -36,10 +37,7 @@ logic fn values_of(
     e: @(n.value === v),
     next: @(n.next === Some(b)),
 ) -> @(values(n) === List::Cons(v, values(Box::value(b)))) {
-    rewrite values(n) => unfold!(values(n));
-    rewrite n.next => Some(b) by next;
-    rewrite n.value => v by e;
-    _
+    prove!(_) by |g: Goal| g.open(names!(values)).substitute().check()
 }
 
 fn push_front(list: Box<Node>, value: u32) -> (r: Box<Node>)

@@ -2,7 +2,7 @@
 //~ spec: types.snapshot.recursive.held
 //~ rfc: 0108
 
-use foundation::logical::List;
+use std::logical::List;
 use std::vec::Vec;
 
 #[derive(!Discard)]

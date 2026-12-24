@@ -2,8 +2,9 @@
 //~ spec: types.snapshot.recursive.proof, types.snapshot.recursive
 //~ rfc: 0108
 
-use foundation::logical::Snap;
 use std::boxed::Box;
+use std::logical::Snap;
+use std::proof::Goal;
 
 #[derive(!Discard)]
 struct Node {
@@ -24,11 +25,7 @@ struct Known {
 
 fn one(first: u32) -> Known {
     let list = Node { value: first, next: None };
-    let def = prove!(
-        starts_with(snap!(list), snap!(first)) === unfold!(starts_with(snap!(list), snap!(first)))
-    );
-    rewrite starts_with(snap!(list), snap!(first)) => (snap!(list).value === snap!(first)) by def;
-    Known { first, list, ok: _ }
+    Known { first, list, ok: prove!(_) by |g: Goal| g.open(names!(starts_with)).check() }
 }
 
 fn main() {}

@@ -2,7 +2,7 @@
 //~ spec: types.snapshot.size, logic.fn.total
 //~ rfc: 0108
 
-use foundation::logical::{List, Snap};
+use std::logical::{List, Snap};
 use std::boxed::Box;
 
 #[derive(!Discard)]

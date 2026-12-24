@@ -81,10 +81,7 @@ logic fn values(n: Snap<Node>) -> List<Snap<u32>> {
 logic fn values_of(v: Snap<u32>, b: Snap<Box<Node>>, n: Snap<Node>, e: @(n.value === v), next: @(n.next === Some(b)))
     -> @(values(n) === List::Cons(v, values(Box::value(b))))
 {
-    rewrite values(n) => unfold!(values(n));
-    rewrite n.next => Some(b) by next;
-    rewrite n.value => v by e;
-    _
+    prove!(_) by |g: Goal| g.open(names!(values)).substitute().check()
 }
 
 fn push_front(list: Box<Node>, value: u32) -> (r: Box<Node>)
@@ -306,14 +303,15 @@ the options for each.
 
 Order of work, once accepted:
 
-1. Layouts computed from the fields (RFC 0112, proposed), then `Ptr` without
+1. Layouts computed from the fields (RFC 0112, accepted), then `Ptr` without
    a parameter.
 2. The Lean model writes snapshots as named types, with corpus programs.
 3. The Rust checker and the search do the same, compared with Lean on every
    stored program. std's time and memory are measured before and after. If
    std gets slower than its budget, Q2 comes back to the owner.
 4. Type checking finds the types left out, and names the field.
-5. `size` and `size_by`, then the lemmas in `Box` and `Vec`.
+5. `size` and `size_by`, then the lemmas in `Box` and `Vec`. RFC 0031 gives
+   them to logical types, and that part of it is not built yet either.
 
 What was run: [spikes/recursive-snapshots](../../spikes/recursive-snapshots/README.md),
 Lean 4.36 on copies of `Box` and `Vec` written by hand, with all their fields.
