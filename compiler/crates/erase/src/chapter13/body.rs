@@ -820,7 +820,7 @@ impl Fx<'_, '_> {
     /// A value of the closed type `t` has something to do at its end: it
     /// has run-time content and is not plain (`core.ctx.drop`).
     fn cleanup(&self, t: &Ty) -> Result<bool> {
-        Ok(self.rty(t)?.is_runtime() && !self.cx.classes().plain(t))
+        Ok(self.rty(t)?.is_runtime() && !self.cx.plain(t))
     }
 
     /// The instance of the drop glue of the closed type `t`.

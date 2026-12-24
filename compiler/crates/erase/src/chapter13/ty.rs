@@ -333,15 +333,18 @@ impl Cx<'_> {
         .impl_at_types(recv, i, args)
     }
 
-    /// Core's classes over the program's declarations, at closed types.
-    pub(crate) fn classes(&self) -> c::kernel::Classes<'_> {
+    /// Whether `t`, a closed type, is plain: it has no cleanup and holds no
+    /// permission (`Kernel.isPlain`). A field can name an associated type,
+    /// so the types inside are normalized as Core does.
+    pub(crate) fn plain(&self, t: &Ty) -> bool {
         c::kernel::Classes {
             structs: &self.p.structs,
             enums: &self.p.enums,
             traits: &self.p.traits,
             scope: &[],
-            norm: &|t: &Ty| t.clone(),
+            norm: &|t| self.norm(t, &[], &[]),
         }
+        .plain(t)
     }
 
     /// In the order of the shared ABI, including supertraits. Table
