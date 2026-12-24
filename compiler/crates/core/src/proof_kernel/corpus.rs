@@ -603,6 +603,89 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             true,
         );
     }
+    // `t * j` and `u * k` are the same value exactly when `t` is `u` and `j`
+    // is `k`, unless both are numerals (or `j` and `k` are zero).
+    let factors = [
+        ("x", b(0)),
+        ("y", b(1)),
+        ("x + 1", a(c("Nat.succ"), b(0))),
+        ("y + 1", a(c("Nat.succ"), b(1))),
+        ("x + 2", apps(c("Nat.add"), [b(0), n(2)])),
+        ("x * 2", apps(c("Nat.mul"), [b(0), n(2)])),
+        ("3", n(3)),
+        ("6", n(6)),
+    ];
+    for (i, (left, t)) in factors.iter().enumerate() {
+        for (j, (right, u)) in factors.iter().enumerate() {
+            for (m, l) in [(0u32, 0u32), (2, 2), (1, 2), (3, 2), (0, 2)] {
+                let same = match (*left, *right) {
+                    ("3", "6") => 3 * m == 6 * l,
+                    ("6", "3") => 6 * m == 3 * l,
+                    _ => i == j && m == l || m == 0 && l == 0,
+                };
+                let lhs = apps(c("Nat.mul"), [t.clone(), n(m)]);
+                let rhs = apps(c("Nat.mul"), [u.clone(), n(l)]);
+                add(
+                    &format!("{left} times {m} against {right} times {l}"),
+                    r(
+                        lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                        pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), lhs, rhs))),
+                    ),
+                    same,
+                );
+            }
+        }
+    }
+    // A second operand with units over an open value gives them up at once.
+    // `t * (v + m)` and `u * (w + l)` are the same value only when their
+    // operands are; a numeral `t` also takes the units out as `t * v + t * m`.
+    let sum = |t: Term, u: Term| apps(c("Nat.add"), [t, u]);
+    let open = [
+        ("x + 1", sum(b(0), n(1))),
+        ("x + 3", sum(b(0), n(3))),
+        ("y + 3", sum(b(1), n(3))),
+    ];
+    let mut wide = vec![];
+    for (left, t) in &factors {
+        for (right, k) in &open {
+            let product = apps(c("Nat.mul"), [t.clone(), k.clone()]);
+            wide.push((format!("{left} times {right}"), product));
+        }
+        for (what, units, same) in [("its", 0, true), ("too many", 1, false)] {
+            let split = |f: &str, m| sum(apps(c(f), [t.clone(), b(1)]), m);
+            let whole = |f: &str| apps(c(f), [t.clone(), sum(b(1), n(3))]);
+            let count: Option<u32> = left.parse().ok();
+            let product = split("Nat.mul", n(3 * count.unwrap_or(1) + units));
+            for (f, rhs, same) in [
+                ("Nat.add", split("Nat.add", n(3 + units)), same),
+                ("Nat.mul", product, same && count.is_some()),
+            ] {
+                add(
+                    &format!("{left} {f} y + 3 against {what} units"),
+                    r(
+                        lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                        pi(c("Nat"), pi(c("Nat"), eq(c("Nat"), whole(f), rhs))),
+                    ),
+                    same,
+                );
+            }
+        }
+    }
+    for (i, (left, lhs)) in wide.iter().enumerate() {
+        for (j, (right, rhs)) in wide.iter().enumerate() {
+            add(
+                &format!("{left} against {right}"),
+                r(
+                    lam(c("Nat"), lam(c("Nat"), refl(c("Nat"), rhs.clone()))),
+                    pi(
+                        c("Nat"),
+                        pi(c("Nat"), eq(c("Nat"), lhs.clone(), rhs.clone())),
+                    ),
+                ),
+                i == j,
+            );
+        }
+    }
     let recurse = |value| {
         apps(
             cu("Nat.rec", vec![1]),
