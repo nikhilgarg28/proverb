@@ -266,12 +266,14 @@ def supplies (w : World) (inst : TraitInstance) (name : String) : Bool :=
 
 /-- What a path of `names!` names: a function, with the implementation where
 the function is a trait's declaration; a member of a trait whose
-implementation is not known; no function; or nothing, the error reported. -/
+implementation is not known; no function; nothing, the error reported; or
+what an implementation that is not represented here may supply. -/
 inductive NamedFn where
   | fn (i : Nat) (selected : Option Nat)
   | member
   | other
   | reported
+  | unknown
 
 /-- What `<T as Tr>::f` names. -/
 structure QualifiedMember where
@@ -2932,7 +2934,7 @@ partial def strategyName (n : Nat) : B Unit := do
   let (i, selected) ← match named with
     | .fn i selected => pure (i, selected)
     | .member | .other => report "P0249" n; return
-    | .reported => return
+    | .reported | .unknown => return
   let s := w.fns[i]!
   if !s.logic then
     report "P0249" n
@@ -2997,6 +2999,7 @@ partial def namedMember (toks : Array Nat) : B NamedFn := do
     return .fn i selected
   | #[] =>
     if (modelTraitMember w name).isSome then return .other
+    if unknownTraitMaySupply w receiver then return .unknown
     report "P0203" last
     return .reported
   | _ =>
