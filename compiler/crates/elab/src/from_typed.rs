@@ -1255,6 +1255,62 @@ impl Env {
             }
         }
         env.trait_bounds.extend(with_args);
+        for &d in &aggregates {
+            let path = d.path_of(d.path).to_string();
+            match &d.kind {
+                t::DeclKind::Struct(s) => {
+                    let fields = s
+                        .fields
+                        .iter()
+                        .map(|f| (f.name.clone(), env.logical(d, f.ty)))
+                        .collect();
+                    env.structs.insert(
+                        path,
+                        StructFields {
+                            value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
+                            fields,
+                        },
+                    );
+                    if let Some(f) = s.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
+                }
+                t::DeclKind::Enum(e) => {
+                    let variants = e
+                        .variants
+                        .iter()
+                        .map(|(v, fs)| {
+                            let runtime = fs.iter().filter(|f| !env.logical(d, f.ty)).count();
+                            (v.clone(), runtime)
+                        })
+                        .collect();
+                    env.enums.insert(path, variants);
+                    if let Some(f) = e.drop {
+                        env.drop_fns.insert(d.path_of(f).to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Drop checking needs the fields of runtime aggregates, and the
+        // snapshot type of one its layout. Going through every declaration
+        // here also lowers and discards bodies before dispatch, even when a
+        // worker can reuse the whole result.
+        let unplaced: Vec<&t::TypedDecl> = (aggregates.iter().copied())
+            .filter(|d| match &d.kind {
+                t::DeclKind::Struct(s) => !s.logical,
+                t::DeclKind::Enum(e) => !e.logical,
+                _ => false,
+            })
+            .collect();
+        // A trait's logical member can take the snapshot of an aggregate, so
+        // the layouts come before the interfaces, except where a field's
+        // proof itself names a trait's member.
+        let (first, last): (Vec<_>, Vec<_>) = unplaced
+            .into_iter()
+            .partition(|d| !d.paths.iter().any(|p| env.members.contains_key(p)));
+        let mut unplaced = place(st, &mut env, first);
+        unplaced.extend(last);
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
@@ -1407,76 +1463,7 @@ impl Env {
             }
         }
         env.fn_proofs.extend(fn_proofs);
-        for &d in &aggregates {
-            let path = d.path_of(d.path).to_string();
-            match &d.kind {
-                t::DeclKind::Struct(s) => {
-                    let fields = s
-                        .fields
-                        .iter()
-                        .map(|f| (f.name.clone(), env.logical(d, f.ty)))
-                        .collect();
-                    env.structs.insert(
-                        path,
-                        StructFields {
-                            value_indices: s.indices.iter().filter(|i| !i.opaque).count(),
-                            fields,
-                        },
-                    );
-                    if let Some(f) = s.drop {
-                        env.drop_fns.insert(d.path_of(f).to_string());
-                    }
-                }
-                t::DeclKind::Enum(e) => {
-                    let variants = e
-                        .variants
-                        .iter()
-                        .map(|(v, fs)| {
-                            let runtime = fs.iter().filter(|f| !env.logical(d, f.ty)).count();
-                            (v.clone(), runtime)
-                        })
-                        .collect();
-                    env.enums.insert(path, variants);
-                    if let Some(f) = e.drop {
-                        env.drop_fns.insert(d.path_of(f).to_string());
-                    }
-                }
-                _ => {}
-            }
-        }
-        // Drop checking needs the fields of runtime aggregates. Going
-        // through every declaration here also lowers and discards bodies
-        // before dispatch, even when a worker can reuse the whole result.
-        let mut adts = (vec![], vec![]);
-        for &d in &aggregates {
-            match &d.kind {
-                t::DeclKind::Struct(s) if !s.logical => {}
-                t::DeclKind::Enum(e) if !e.logical => {}
-                _ => continue,
-            }
-            match elaborate(st, &env, d) {
-                Ok(Elaborated::Struct(s)) => {
-                    let logical: Vec<(String, c::TmTree)> = s
-                        .fields
-                        .iter()
-                        .filter_map(|(f, u)| match u {
-                            c::Ty::Logical {
-                                ty: c::LogicalTy::Ty { r#type },
-                            } => Some((f.clone(), c::tree::tree(st, *r#type))),
-                            _ => None,
-                        })
-                        .collect();
-                    if !logical.is_empty() {
-                        env.logical_fields.insert(s.name.clone(), logical);
-                    }
-                    adts.0.push(s)
-                }
-                Ok(Elaborated::Enum(e)) => adts.1.push(e),
-                _ => {}
-            }
-        }
-        env.adts.0.extend(adts.0);
-        env.adts.1.extend(adts.1);
+        place(st, &mut env, unplaced);
         // Only unresolved witnesses can depend on the receiver's field
         // shapes. Retry them with the newly available aggregate layouts.
         collect_witnesses(&mut env);
@@ -2691,6 +2678,42 @@ fn elaborate_with_reads(
 }
 
 const RECEIVER_SNAPSHOT: &str = "$receiver_snapshot";
+
+/// Elaborates the run-time structs and enums `aggregates` for their layouts
+/// ([`Env::adts`]). Gives back those that do not elaborate yet.
+fn place<'t>(
+    st: &mut Store,
+    env: &mut Env,
+    aggregates: Vec<&'t t::TypedDecl>,
+) -> Vec<&'t t::TypedDecl> {
+    let mut adts = (vec![], vec![]);
+    let mut left = vec![];
+    for d in aggregates {
+        match elaborate(st, env, d) {
+            Ok(Elaborated::Struct(s)) => {
+                let logical: Vec<(String, c::TmTree)> = s
+                    .fields
+                    .iter()
+                    .filter_map(|(f, u)| match u {
+                        c::Ty::Logical {
+                            ty: c::LogicalTy::Ty { r#type },
+                        } => Some((f.clone(), c::tree::tree(st, *r#type))),
+                        _ => None,
+                    })
+                    .collect();
+                if !logical.is_empty() {
+                    env.logical_fields.insert(s.name.clone(), logical);
+                }
+                adts.0.push(s);
+            }
+            Ok(Elaborated::Enum(e)) => adts.1.push(e),
+            _ => left.push(d),
+        }
+    }
+    env.adts.0.extend(adts.0);
+    env.adts.1.extend(adts.1);
+    left
+}
 
 /// A trait's interface (`core.check.trait`): a field per `where` bound
 /// whose trait has one (`gen.trait.where`), then one per logical member,
