@@ -573,6 +573,7 @@ machine/corp-empty-books.reject.prvb:14 P0312: stopped: P0100 on line 5
 machine/corp-invalid-born.reject.prvb:15 P0312: stopped: P0100 on line 5
 machine/free-while-init.reject.prvb:14 P0312: wrong: reports P0100
 machine/grant-write-half.reject.prvb:14 P0200: stopped: P0103 on line 5
+machine/heap-claim-for-nothing.reject.prvb:27 P0203: reported
 machine/offset-past-run.reject.prvb:24 P0312: wrong: reports P0100
 machine/read-after-take.reject.prvb:14 P0312: stopped: P0103 on line 5
 machine/star-on-ptr.reject.prvb:11 P0225: stopped: P0103 on line 5
