@@ -34,15 +34,9 @@ use proverb_store::terms::Store;
 use super::embedded::SetAside;
 use super::term::{
     Along, Tm, abstract_term, any, app, args_of, beta_head, bind_var, bool_const, bool_eq,
-<<<<<<< local/560-queue
-    bool_value, closed, each, eq_at, eq_parts, has_loose, head, head_const, is_const, is_nat,
-    konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine, subst_var, tm,
-    under, used, value_parts, visit,
-=======
     bool_value, by_place, closed, each, eq_at, eq_parts, has_loose, head, head_const, is_const,
     is_nat, konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term, spine,
-    subst_var, tm, under, value_parts, visit,
->>>>>>> local/569-on-534
+    subst_var, tm, under, used, value_parts, visit,
 };
 use super::{deciders, decisions, equations as steps};
 
