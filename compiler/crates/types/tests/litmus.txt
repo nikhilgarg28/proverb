@@ -307,7 +307,7 @@ transmute/target-from-context.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203
 transmute/target-not-fixed.reject.prvb: P0203
 transmute/try-bool.accept.prvb: P0203 P0203
 transmute/try-sizes-differ.reject.prvb: P0203
-transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203 P0203
+transmute/two-bools-by-hand.accept.prvb: P0203 P0203 P0203 P0203 P0203 P0203 P0203
 transmute/view-holds-the-place.reject.prvb: P0203
 transmute/view-mut-bool.reject.prvb: P0203
 transmute/view-mut-row.accept.prvb: P0203
