@@ -93,8 +93,8 @@ impl AdmissionOrder {
 
 /// What is admitted at once: the names it admits and those it uses.
 pub(super) struct Item<'a> {
-    names: Vec<&'a str>,
-    uses: BTreeSet<&'a str>,
+    pub(super) names: Vec<&'a str>,
+    pub(super) uses: BTreeSet<&'a str>,
 }
 
 impl<'a> Item<'a> {
