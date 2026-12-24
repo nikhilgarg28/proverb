@@ -1,6 +1,7 @@
 //~ question: Does an implementation's model keep its parameters distinct?
 //~ spec: types.logical.model, gen.impl
 
+use std::proof::Goal;
 use std::logical::ModelOf;
 
 struct Pair<A, B> { first: A, second: B }
@@ -24,8 +25,7 @@ impl Mark for u32 {
 impl<A, B: Mark> Relation for Pair<A, B> {
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a.first === b.second } //~ error[P0200]: this logical expression does not have the required type
     logic fn reflexive(a: ModelOf<Self>) -> @(Self::same(a, a)) {
-        rewrite Self::same(a, a) => a.second === a.second by prove!(Self::same(a, a) === unfold!(Self::same(a, a)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::same)).check()
     }
 }
 
