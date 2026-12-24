@@ -1,9 +1,0 @@
-//~ question: Is a const argument that is computed anew at each call growth?
-//~ spec: gen.recursion
-//~ rfc: 0124
-
-fn up<const N: usize>(more: u32) {
-    if more > 0 {
-        up<{ N + 1 }>(more.wrapping_sub(1)); //~ error[P0237]: up<0> needs up<0 + 1>, then up<0 + 1 + 1>, without end
-    }
-}

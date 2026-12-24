@@ -79,22 +79,38 @@ preserves visibility, coherence, bounds and logical-index obligations.
 ## Recursive dependencies
 
 r[gen.recursion]
-A program whose functions need instances without end is rejected. A function
-needs an instance of each generic function that it calls or whose address it
-takes, of each `drop` that ends one of its values, and of each method that a
-trait value it makes holds. An instance needs others in the same way. Each
-function of the program is followed from its own type and const parameters,
-whether it is used or not. A trait method called on a type parameter needs an
-instance only inside an instance that fixes the parameter. Erased calls need
-none.
+A program whose generic functions need ever larger types without end is
+rejected. An *instance* is a function with its type arguments. It needs an
+instance of each function that it calls, also by an operator, `for` or `?`;
+of each function whose address it takes; and of each `drop` that the end of
+one of its values runs.
 
-An instance may not take a type argument that is nested more than 128 deep or
-has more than 65,536 parts. A type without type arguments is 1 deep and has 1
-part. Any other type is one deeper than its deepest argument, and has one part
-more than its arguments have together. An operator in a const argument counts
-as a type with its operands as arguments. Logical arguments don't count. The
-limits are part of the language: checking, development builds and release
-builds reject the same programs.
+A call *grows* a type when it passes, for a type parameter, a type built from
+a type parameter of the caller and different from it. The call *repeats* when
+type parameters passed on from function to function can lead from there back
+to that parameter of the caller. For this, a method called on a type
+parameter may be that of any implementation that fits, and the end of a value
+whose type is a type parameter may run any `drop`. A program without such a
+call is accepted.
+
+In any other program the instances are followed. Following starts at every
+function, with its own type parameters as arguments, and at every default
+method for each implementation that inherits it. What a call needs is
+followed only where its type arguments and the implementation it reaches are
+known, apart from type parameters that are passed on. A function without a
+body needs nothing. A trait value needs, where it is made, the methods and the
+`drop` of each type it hides, and a method with type parameters that is called
+on a hidden type needs that method of every implementation of the trait. The
+program is rejected if
+
+- an instance can't be reached by 128 or fewer calls that grow a type and
+  repeat, or
+- such a call passes a type of size over 65,536, as chapter 44 measures it.
+
+The limits are part of the language: checking, development builds and release
+builds reject the same programs. The check reads the bodies of the functions
+called, also in other modules and packages, although a call is otherwise
+checked against the signature alone (`mod.check`).
 
 Recursion at unchanged types is allowed. A runtime counter that decreases does
 not justify types that grow. A declared type may not lead back to itself at

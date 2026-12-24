@@ -1,0 +1,27 @@
+//~ question: May a growing call pass a type of size 65,535?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Bottom {}
+
+struct Two<L> { below: L }
+
+trait Level { fn go<T>(&self) -> u32; }
+
+impl Level for Bottom { fn go<T>(&self) -> u32 { 0 } }
+
+// The type doubles at each level.
+impl<L: Level> Level for Two<L> {
+    fn go<T>(&self) -> u32 { self.below.go<(T, T)>().wrapping_add(1) }
+}
+
+fn five<L>(below: L) -> Two<Two<Two<Two<Two<L>>>>> {
+    Two { below: Two { below: Two { below: Two { below: Two { below } } } } }
+}
+
+fn main() -> u32 {
+    let levels = five(five(five(Bottom {})));
+    levels.go<u32>()
+}
+
+//~ run: main() => 15
