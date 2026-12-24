@@ -537,6 +537,11 @@ fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
 }
 
 #[test]
+fn a_law_denies_a_member_or_goes_on_from_it() {
+    assert_source_returns_42(include_str!("source-runs/laws-over-members.prvb"));
+}
+
+#[test]
 fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
     assert_source_returns_42(include_str!("source-runs/named-matches.prvb"));
 }
