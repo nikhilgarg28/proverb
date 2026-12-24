@@ -28,6 +28,16 @@ pub trait Declarations<'d> {
     fn normal(&mut self, t: Ty) -> Ty;
     /// *Phantom* (`types.class.phantom`).
     fn phantom(&mut self, t: &Ty) -> bool;
+    /// The type `t` that a declaration writes over its parameters `params`,
+    /// at the instance `types` with the evidence `es`
+    /// (`Kernel.Program.partTyAt`).
+    fn part(
+        &mut self,
+        params: &[super::TyParam],
+        types: &[(String, Ty)],
+        es: &[super::Ev],
+        t: &Ty,
+    ) -> Ty;
     /// The layout of a type parameter or of an associated type of one;
     /// none where it is not known.
     fn open(&mut self, t: &Ty) -> Option<Tm>;
@@ -315,20 +325,25 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
     let rule = Rule(d.width());
     let align = d.scalar_align();
-    // the run-time fields in order, of the type arguments `types` where they
-    // are a declaration's; a logical one takes no bytes
+    // a declaration's parameters, and the types and evidence it is at
+    type At<'t> = (&'t [super::TyParam], &'t [(String, Ty)], &'t [super::Ev]);
+    // the run-time fields in order, at `at` where they are a declaration's;
+    // a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
         d: &mut D,
         depth: u32,
         ts: impl IntoIterator<Item = &'a Ty>,
-        types: Option<&[(String, Ty)]>,
+        at: Option<At<'_>>,
     ) -> Option<Layout> {
         let ls = ts
             .into_iter()
             .filter(|t| !matches!(t, Ty::Logical { .. }))
-            .map(|t| match types {
-                None => of(d, depth, t.clone()),
-                Some(types) => of(d, depth, t.subst_types(types)),
+            .map(|t| {
+                let t = match at {
+                    None => t.clone(),
+                    Some((params, types, es)) => d.part(params, types, es, t),
+                };
+                of(d, depth, t)
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Rule(d.width()).r#struct(ls))
@@ -354,7 +369,13 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
         Ty::Tuple { elems, .. } => fields(d, depth, &elems, None)?,
         t @ Ty::Named { .. } => {
             let phantom = d.phantom(&t);
-            let Ty::Named { name, args, .. } = t else {
+            let Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } = t
+            else {
                 unreachable!("matched above")
             };
             let types = |ps: &[super::TyParam]| -> Vec<(String, Ty)> {
@@ -362,7 +383,8 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
             };
             if let Some(s) = d.r#struct(&name) {
                 let types = types(&s.type_params);
-                let l = fields(d, depth, s.fields.iter().map(|f| &f.1), Some(&types))?;
+                let at = (&s.type_params[..], &types[..], &evidence.0[..]);
+                let l = fields(d, depth, s.fields.iter().map(|f| &f.1), Some(at))?;
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
                     None => l,
@@ -374,10 +396,11 @@ fn of<'d, D: Declarations<'d>>(d: &mut D, depth: u32, t: Ty) -> Option<Layout> {
                 return Some(Layout::ZERO);
             }
             let types = types(&e.type_params);
+            let at = (&e.type_params[..], &types[..], &evidence.0[..]);
             let mut variants = e
                 .variants
                 .iter()
-                .map(|(_, ts)| fields(d, depth, ts, Some(&types)))
+                .map(|(_, ts)| fields(d, depth, ts, Some(at)))
                 .collect::<Option<Vec<_>>>()?;
             if !e.union && variants.len() == 2 {
                 let b = variants.pop().expect("two variants");

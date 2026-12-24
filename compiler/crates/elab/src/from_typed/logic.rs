@@ -2946,7 +2946,7 @@ impl Types<'_> {
 
     // Fields are checked in the scope of their enclosing declaration.
     // Dictionary selection and associated type substitution must agree.
-    fn scope_params(&self) -> &[t::TyParam] {
+    pub(super) fn scope_params(&self) -> &[t::TyParam] {
         match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
@@ -5891,6 +5891,7 @@ impl Types<'_> {
                         name: inner,
                         args,
                         indices: is,
+                        ..
                     } = u
                         && !is.is_empty()
                         && let Some(written) = self.env.logical_args.get(name)
@@ -10863,6 +10864,8 @@ impl Types<'_> {
                 name: self.runtime_name(node, *path, args)?,
                 args: all(args)?,
                 indices: vec![],
+                // no layout depends on what meets a bound
+                evidence: Default::default(),
             },
             t::Ty::Closure(_) => return unsupported(node, "the layout of a closure"),
             t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),

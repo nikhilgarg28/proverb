@@ -86,7 +86,7 @@ fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
         RVal::Term { .. } => Ok(()),
         RVal::Use { o } | RVal::Transport { o, .. } => no_static(operand_ok(o)),
         RVal::Call { f, args, .. } => {
-            let Some(fs) = k.sig(st, &f.callee) else {
+            let Some(fs) = k.sig(st, &f.callee, &f.evidence) else {
                 return Err(super::check::no_sig(&f.callee));
             };
             need!(

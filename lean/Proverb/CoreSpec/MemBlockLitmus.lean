@@ -23,13 +23,13 @@ open Proverb.CoreSpec.Kernel.GenericRunLitmus (int call T)
 open Proverb.CoreSpec.Kernel.StaticBlockLitmus (held)
 open Proverb.CoreSpec.Kernel.ConstParamLitmus (constParam lit N A bytes lenN)
 
-def block (n a : Ty) : Ty := .named "MemBlock" [n, a] []
+def block (n a : Ty) : Ty := .named "MemBlock" [n, a] [] []
 def blockDecl : StructDecl :=
   { name := "MemBlock", typeParams := [constParam "N", constParam "A"], fields := [("bytes", slot (bytes lenN))], plain := true
     align := some (.param "A") }
 
 /-- `struct Beside<T> { first: T, block: MemBlock<64, 64> }` -/
-def beside (t : Ty) : Ty := .named "Beside" [t] []
+def beside (t : Ty) : Ty := .named "Beside" [t] [] []
 def besideDecl : StructDecl :=
   { name := "Beside", typeParams := [{ name := "T" }], fields := [("first", T), ("block", block (lit 64) (lit 64))]
     plain := true }
@@ -66,7 +66,7 @@ def load (r x : String) (rest : S) : S :=
   let_ r u8 (.call { callee := .fn "load", types := [u8] } [p_ s!"p{x}"] [] [] []) rest
 
 /-- `struct Line { n: u32 }`, aligned to 64, is stored at `p{x}` and read. -/
-def line : Ty := .named "Line" [] []
+def line : Ty := .named "Line" [] [] []
 def lineThrough (x : String) (rest : S) : S :=
   let_ "q" (.ptr line) (call "ptr_cast" [u8, line] [p_ s!"p{x}"]) <|
   let_ "l" line (.struct line [("n", int 7 32 false)] []) <|
@@ -105,7 +105,7 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "a value at the block's alignment"
     (new "b" 64 64 <| enter "a" (loc "b") 64 64 <| lineThrough "a" <| leave "a" (loc "b") 64 64 <| ret 7), some 7),
   (case_ "a block beside a type parameter's value"
-    (let_ "r" u8 (call "within" [u8] [.val (int 1 8 false)]) <| .ret (.copy (loc "r")) []), some 7),
+    (let_ "r" u8 (.call { callee := .fn "within", types := [u8] } [.val (int 1 8 false)] [] [] []) <| .ret (.copy (loc "r")) []), some 7),
   (case_ "a block never left" (new "b" 64 16 <| enter "a" (loc "b") 64 16 <| ret 0) "core.check.return", none),
   (case_ "a block left with another's claim"
     (new "b" 64 16 <| new "d" 32 16 <| enter "a" (loc "b") 64 16 <| enter "c" (loc "d") 32 16 <|

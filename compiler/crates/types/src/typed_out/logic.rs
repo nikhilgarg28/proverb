@@ -153,6 +153,12 @@ impl<'a> Emit<'a> {
     /// The type written at `syntax`, which checking found to be `ty`: a
     /// proof type takes its proposition from what is written.
     pub(super) fn written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
+        let id = self.read_written_ty(syntax, ty)?;
+        self.note_bounds(id, ty);
+        Ok(id)
+    }
+
+    fn read_written_ty(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<t::TyId> {
         let syntax = syntax.unparenthesized_type();
         if syntax.kind() == K::ProofType {
             return self.proof_ty(syntax);

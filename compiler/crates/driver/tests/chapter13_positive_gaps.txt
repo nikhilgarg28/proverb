@@ -16,7 +16,6 @@ fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
 fn-contract/sparse-unit-arguments.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 fn-contract/unit-inputs-before-erasure.accept.prvb P0300
-gen-assoc/associated-outputs-use-selected-impl.accept.prvb P0300
 gen-exact-equiv/option-model.accept.prvb P0312
 gen-exact-equiv/runtime-branch.accept.prvb P0312
 gen-instance/two-keys-one-instance.accept.prvb P0300

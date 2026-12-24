@@ -306,6 +306,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => {
             format!(
                 "{name}{}",
@@ -376,6 +377,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             name,
             args,
             indices,
+            ..
         } => format!(
             "{}::{name}{}",
             r#trait,
@@ -438,7 +440,9 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
         Operand::Param { n } => n.clone(),
-        Operand::FnAddr { g, types, indices } => format!(
+        Operand::FnAddr {
+            g, types, indices, ..
+        } => format!(
             "fn {g}{}",
             generics(
                 types.iter().map(|x| ty(st, x)).collect(),
@@ -607,6 +611,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             witnesses,
             logical,
             o,
+            ..
         } => format!(
             "{}({})",
             any_built(st, t, witnesses, logical),

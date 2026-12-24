@@ -30,7 +30,7 @@ def un (n : Int) : Operand KTm KTy := .const (.int n 64 false true)
 
 /-- What an offset or a borrow takes to show that it may use the memory:
 nothing at run time. -/
-def permission : Ty := .named "Permission" [] []
+def permission : Ty := .named "Permission" [] [] []
 
 /-- A memory operation at `T`: the runtime shape `memOpOk` checks. -/
 def memSig (op : MemOp) : Sg :=

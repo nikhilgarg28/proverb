@@ -561,6 +561,12 @@ impl<'g> Types<'g> {
         }
     }
 
+    /// The declarations' types with a body's own on top, to make more of
+    /// the body's own.
+    pub fn resume(global: &'g Interner, local: Interner) -> Types<'g> {
+        Types { global, local }
+    }
+
     /// The body's own types, to be read later with `View`.
     /// Types over `global`, adding to the local types of a body.
     pub fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {

@@ -6,55 +6,78 @@
 use std::collections::HashMap;
 
 use super::error::{CoreError, Rule};
-use super::kernel::{const_params_of, ty_params_of};
+use super::kernel::{const_params_of, ty_params_in};
 use crate::chapter13::{Program, Ty};
+use proverb_store::terms::Store;
 
 type Chk<T> = Result<T, CoreError>;
 
-/// Each name and type parameter written in a type, each occurrence
-/// counted; logical types and const arguments count nothing.
-fn size(t: &Ty) -> usize {
-    match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => 1 + size(t),
-        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
-            1 + ts.iter().map(size).sum::<usize>()
-        }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
-            1 + size(ret) + params.iter().map(size).sum::<usize>()
-        }
-        Ty::Logical { .. } | Ty::Const { .. } => 0,
-        _ => 1,
-    }
+/// What sizes read: the store a logical type's term is in, and the
+/// implementation's type parameters, which a logical type names through
+/// their snapshot, model and model function variables.
+struct Sizes<'a> {
+    st: &'a Store,
+    vars: &'a [String],
 }
 
-fn params(ts: &[Ty]) -> Vec<String> {
-    let mut out = vec![];
-    ts.iter().for_each(|t| ty_params_of(t, &mut out));
-    out
-}
-
+/// The const parameters that types name.
 fn const_params(ts: &[Ty]) -> Vec<String> {
     let mut out = vec![];
     ts.iter().for_each(|t| const_params_of(t, &mut out));
     out
 }
 
-/// `goal` is smaller (`strict`) or not larger than `head`.
-fn sized_below(strict: bool, goal: &[Ty], head: &[Ty]) -> bool {
-    let (g, h): (usize, usize) = (goal.iter().map(size).sum(), head.iter().map(size).sum());
-    let (gp, hp) = (params(goal), params(head));
-    let occ = |ps: &[String], a: &str| ps.iter().filter(|p| *p == a).count();
-    (if strict { g < h } else { g <= h }) && gp.iter().all(|a| occ(&gp, a) <= occ(&hp, a))
-}
+impl Sizes<'_> {
+    /// Each name and type parameter written in a type, each occurrence
+    /// counted. A logical type counts the constants and the type parameters
+    /// its term names, each occurrence counted; its logical variables count
+    /// nothing.
+    fn size(&self, t: &Ty) -> usize {
+        match t {
+            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
+                1 + self.size(t)
+            }
+            Ty::Tuple { elems: ts, .. }
+            | Ty::Named { args: ts, .. }
+            | Ty::Assoc { args: ts, .. } => 1 + ts.iter().map(|t| self.size(t)).sum::<usize>(),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                1 + self.size(ret) + params.iter().map(|t| self.size(t)).sum::<usize>()
+            }
+            Ty::Logical { .. } => {
+                let mut ps = vec![];
+                super::kernel::logical_names_in(self.st, self.vars, t, &mut ps) + ps.len()
+            }
+            Ty::Const { .. } => 0,
+            _ => 1,
+        }
+    }
 
-/// `X, B..` is below `H, A..`: `X` smaller than `H`, or not larger and the
-/// whole goal smaller.
-fn below(goal: &[Ty], head: &[Ty]) -> bool {
-    let (Some(x), Some(h)) = (goal.first(), head.first()) else {
-        return false;
-    };
-    let (x, h) = (std::slice::from_ref(x), std::slice::from_ref(h));
-    sized_below(true, x, h) || (sized_below(false, x, h) && sized_below(true, goal, head))
+    fn params(&self, ts: &[Ty]) -> Vec<String> {
+        let mut out = vec![];
+        ts.iter()
+            .for_each(|t| ty_params_in(self.st, self.vars, t, &mut out));
+        out
+    }
+
+    /// `goal` is smaller (`strict`) or not larger than `head`.
+    fn sized_below(&self, strict: bool, goal: &[Ty], head: &[Ty]) -> bool {
+        let size = |ts: &[Ty]| ts.iter().map(|t| self.size(t)).sum::<usize>();
+        let (g, h) = (size(goal), size(head));
+        let (gp, hp) = (self.params(goal), self.params(head));
+        let occ = |ps: &[String], a: &str| ps.iter().filter(|p| *p == a).count();
+        (if strict { g < h } else { g <= h }) && gp.iter().all(|a| occ(&gp, a) <= occ(&hp, a))
+    }
+
+    /// `X, B..` is below `H, A..`: `X` smaller than `H`, or not larger and
+    /// the whole goal smaller.
+    fn below(&self, goal: &[Ty], head: &[Ty]) -> bool {
+        let (Some(x), Some(h)) = (goal.first(), head.first()) else {
+            return false;
+        };
+        let (x, h) = (std::slice::from_ref(x), std::slice::from_ref(h));
+        self.sized_below(true, x, h)
+            || (self.sized_below(false, x, h) && self.sized_below(true, goal, head))
+    }
 }
 
 pub(super) fn names_assoc(t: &Ty) -> bool {
@@ -89,8 +112,15 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
 
 /// `core.check.impl.founded` and `core.check.impl.founded.assoc`, per
 /// implementation.
-pub fn founded_ok(p: &Program) -> Chk<()> {
+pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
     for i in &p.impls {
+        let vars: Vec<String> = i
+            .type_params
+            .iter()
+            .filter(|q| !q.r#const)
+            .map(|q| q.name.clone())
+            .collect();
+        let sz = Sizes { st, vars: &vars };
         // the error is the implementation's first member's, as the trait
         // checks name it (`CoreError.orDecl`)
         let owner = i
@@ -113,9 +143,9 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                 "its type or arguments name an associated type".into(),
             );
         }
-        let (in_head, const_in_head) = (params(&head), const_params(&head));
+        let (in_head, const_in_head) = (sz.params(&head), const_params(&head));
         let among_head = |ts: &[Ty]| {
-            params(ts).iter().all(|a| in_head.contains(a))
+            sz.params(ts).iter().all(|a| in_head.contains(a))
                 && const_params(ts).iter().all(|a| const_in_head.contains(a))
         };
         for q in &i.type_params {
@@ -138,7 +168,7 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                         format!("the bound {shown} names a parameter not in its type or arguments"),
                     );
                 }
-                if !below(&goal, &head) {
+                if !sz.below(&goal, &head) {
                     return bad(
                         Rule::CheckImplFounded,
                         format!("the bound {shown} is not below the implemented type"),
@@ -174,7 +204,7 @@ pub fn founded_ok(p: &Program) -> Chk<()> {
                         format!("{n} names an associated type of an associated type"),
                     );
                 }
-                if !below(g, &head) {
+                if !sz.below(g, &head) {
                     return bad(
                         Rule::CheckImplFoundedAssoc,
                         format!(
@@ -456,17 +486,17 @@ mod tests {
     use serde_json::json;
 
     fn program(v: serde_json::Value) -> Program {
+        program_in(&mut crate::chapter13::new_store(), v)
+    }
+
+    fn program_in(st: &mut Store, v: serde_json::Value) -> Program {
         let mut base = json!({"definitions": [], "structs": [], "enums": [], "traits": [],
             "impls": [], "fns": [],
             "erasedFns": [], "bodies": []});
         for (k, x) in v.as_object().unwrap() {
             base[k] = x.clone();
         }
-        // The founding checks read no terms: the store the ids are in can go.
-        crate::chapter13::terms::with_store(&mut crate::chapter13::new_store(), || {
-            serde_json::from_value(base)
-        })
-        .unwrap()
+        crate::chapter13::terms::with_store(st, || serde_json::from_value(base)).unwrap()
     }
 
     fn rule(r: Chk<()>) -> &'static str {
@@ -561,7 +591,65 @@ mod tests {
         ];
         for (name, i, want) in cases {
             let p = program(json!({"impls": [i]}));
-            assert_eq!(rule(founded_ok(&p)), want, "{name}");
+            assert_eq!(
+                rule(founded_ok(&crate::chapter13::new_store(), &p)),
+                want,
+                "{name}"
+            );
+        }
+    }
+
+    /// A generic logical type names its parameters through their model
+    /// variables: `LG T::model` has size 2 and mentions `T`, and
+    /// `LG (LG T::model)` has size 3.
+    #[test]
+    fn logical_heads_name_their_parameters() {
+        let lgt = |t: serde_json::Value| json!({"app": {"f": {"const": {"levels": [], "name": "LG"}}, "a": t}});
+        let lg = |t: serde_json::Value| json!({"logical": {"ty": {"ty": {"type": lgt(t)}}}});
+        let model = |x: &str| json!({"var": {"x": format!("{x}::model")}});
+        let bound = |tr: &str, args: serde_json::Value| json!([{"name": "T", "bounds": [{"trait": tr, "args": args}]}]);
+        let none = json!([{"name": "T", "bounds": []}]);
+        let cases = [
+            (
+                "bound on the parameter",
+                lg(model("T")),
+                bound("Tr", json!([])),
+                json!([]),
+                "ok",
+            ),
+            (
+                "associated type of the parameter",
+                lg(model("T")),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", param("T"))]]),
+                "ok",
+            ),
+            (
+                "associated type of a smaller logical type",
+                lg(lgt(model("T"))),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", lg(model("T")))]]),
+                "ok",
+            ),
+            (
+                "associated type of the head itself",
+                lg(model("T")),
+                none.clone(),
+                json!([["N", assoc("Tr", "N", lg(model("T")))]]),
+                "core.check.impl.founded.assoc",
+            ),
+            (
+                "parameter only as a logical variable",
+                lg(json!({"var": {"x": "n"}})),
+                bound("Tr", json!([])),
+                json!([]),
+                "core.check.impl.founded",
+            ),
+        ];
+        for (name, head, params, assocs, want) in cases {
+            let mut st = crate::chapter13::new_store();
+            let p = program_in(&mut st, json!({"impls": [imp(head, "Tr", params, assocs)]}));
+            assert_eq!(rule(founded_ok(&st, &p)), want, "{name}");
         }
     }
 

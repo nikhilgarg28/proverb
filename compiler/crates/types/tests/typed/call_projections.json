@@ -82,7 +82,9 @@
     "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd",
     "call_projections::Step",
     "call_projections::Counter",
-    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step"
+    "call_projections::impl#d06a1f9641b147f5bb4ee4d8fec119535f45691aabbeaedf59413716aa06b5fd::step",
+    "std::perm::Fungible",
+    "std::perm::impl#09897fefe4a7494a100e8b603617101e760673bb2b51c2841dc16058e73c3493"
   ],
   "file": 51,
   "module": "call_projections",
@@ -103,6 +105,23 @@
   "kind": {
     "impl": {
       "type_params": [],
+      "assoc_impls": [
+        [
+          "Needs",
+          [
+            [
+              4,
+              {
+                "impl": {
+                  "path": 5,
+                  "args": [],
+                  "impls": []
+                }
+              }
+            ]
+          ]
+        ]
+      ],
       "trait": {
         "trait": 1,
         "args": []
