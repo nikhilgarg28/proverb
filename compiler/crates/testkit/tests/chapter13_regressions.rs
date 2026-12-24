@@ -2946,6 +2946,22 @@ fn nested_proof_location_does_not_depend_on_admission_order() {
     }
 }
 
+/// `gen.std.pointer`: `==` of two pointers is about their addresses, so no
+/// proof may take it for `===`, which also says that they belong to the same
+/// allocation. `===` itself is about the whole pointer.
+#[test]
+fn equal_addresses_are_not_the_same_pointer() {
+    let of = |needs: &str, gives: &str| {
+        format!(
+            "fn f<T>(a: Ptr<T>, b: Ptr<T>) -> bool needs(@({needs})) gives(@({gives})) {{ true }}"
+        )
+    };
+    expect_source_error(&of("a == b", "a === b"), "P0300");
+    expect_source_error(&of("a !== b", "a != b"), "P0300");
+    expect_accepted(&of("a === b", "a.loc() === b.loc()"));
+    expect_source_error(&of("a.loc() === b.loc()", "a !== b"), "P0312");
+}
+
 /// A call that borrows one field of a struct can take a proof field of the
 /// same struct: its proposition is about what the struct holds now. A proof
 /// read before the struct was replaced is not about the new one.
