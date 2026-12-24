@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may the `gives` of an `asm fn` say that an operand of 8 bytes holds 4?",
+  "spec": [
+    "asm.fn.gives"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn low(d: &mut Place<u64>)\n    needs(f: &mut Flags)\n    gives(d: Place<u32>)\n{\n    add(&mut d, 1);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`d` is a `Place<u64>`, and a `u32` has another size"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may an instruction on 32 bits read a `u64` that nothing proves to fit?",
+  "spec": [
+    "asm.reg.read"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn low(x: u64) -> u32 {\n    asm {\n        cpu.rcx = x;\n        mov32(&mut cpu.rax, cpu.rcx);\n        cpu.rax\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`mov32` reads a `u32`, and nothing here proves that the `u64` in `rcx` fits: write `.read<u32>()` to take its low 4 bytes"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

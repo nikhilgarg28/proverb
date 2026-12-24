@@ -19,8 +19,9 @@ let (sum, high) = asm {
 
 This is in a function that has a proof that the CPU has `mulx`. An `asm` block names the machine
 instructions to run and the registers they use. Each instruction is a function with a contract,
-an `asm fn`, so the checker proves asm code as it proves any other code. The compiler emits
-exactly the instructions written.
+an `asm fn`, so asm code is proved with the contracts, borrows and proofs that other code has.
+The compiler emits exactly the instructions written, and chooses only those for a move such as
+`cpu.rdx = x`.
 
 One rule is new in kind: what a register holds follows the last write to it. The rest
 reuses places, borrows, `needs`, `gives` and kept bindings.
@@ -37,14 +38,14 @@ nothing else has run.
 
 ## Motivation
 
-A compiler loses to a person in a few places again and again: carry chains, wide
-multiplication, vector code with shuffles, branch-free code that has to stay so,
-and loops whose registers are chosen by hand. Shipped libraries write these in
-assembly. We expect AI agents to write such code well, for a given CPU. In C and
-Rust it is a string that the compiler does not understand, inside `unsafe`.
+Shipped libraries write some code in assembly: sums of long numbers that pass a carry from word to
+word, wide multiplication, vector code that rearranges its elements, branch-free code that has to
+stay so, and loops whose registers are chosen by hand. The premise of this RFC is that AI agents
+will write such code well, for a given CPU. In C and Rust it is a string that the compiler does
+not understand, inside `unsafe`.
 
-This is libgcrypt's addition of two big numbers. Its loop keeps the carry in the
-flag from round to round, which no C compiler does reliably:
+This is libgcrypt's addition of two big numbers. Its loop keeps the carry in the CPU's carry flag
+from round to round. `rcx` counts from `-n` up to 0:
 
 ```
 fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)
@@ -79,8 +80,9 @@ fn add_n(r: &mut [u64], a: &[u64], b: &[u64], n: u64) -> (k: u64)
 
 The machine code is the 13 instructions that libgcrypt ships. Every load and store is proved to
 be inside its slice, once today's search limits are raised ("What was tried"). If someone puts an
-instruction between `adc` and the next round that changes the carry, reading the carry
-is an error, or its value is another one in the proof.
+instruction between `adc` and the next round that changes the carry, the carry holds nothing, and
+reading it is an error, or it holds another value. This version does not state that the
+result is the sum. A contract that does would catch the second case.
 
 ## Design
 
@@ -117,7 +119,9 @@ has one answer.
 is what `transmute` of RFC 0111 gives. For a type like `bool`, not every byte is a
 value, so it takes a proof. No number is ever read as a pointer. This is implicit where a
 parameter asks for a type, because it happens at every ninth instruction in shipped x86-64
-code. `cpu.rax.read<u32>()` writes it out.
+code. A read that drops a part of the value is not implicit. As with `as`, either a
+proof says that the value fits, or the program writes `cpu.rcx.read<u32>()`. About one in
+five of the x86-64 functions that fit, and one in nine for aarch64, has such a read, half of them one or two.
 
 **An instruction writes a part.** `Gpr<u32, 8>` is a register with a `u32` in its lowest
 bytes and zeros up to the 8th. That is what a 32-bit instruction leaves on x86-64 and
@@ -142,8 +146,9 @@ asm fn mulx(hi: &mut Gpr, lo: &mut Gpr, b: Place<u64>)
   function cannot read it before it writes it.
 - **`needs`** lists the registers that the instruction fixes, here `rdx`, and flags. A call
   does not repeat them. There is only one `rdx`, so the call cannot find a wrong one.
-- **`gives`** says what each register holds afterwards. A register taken without a type that
-  `gives` leaves out is scratch, and nobody can read it.
+- **`gives`** says what each register holds afterwards. If a register is taken without a type and
+  `gives` does not mention it, the function only used it for its own work, and the caller cannot
+  read it.
 
 A program's own `asm fn` looks the same and has a body:
 
@@ -157,7 +162,7 @@ asm fn mul_add(acc: &mut Gpr<u64>, hi: &mut Gpr, t: &mut Gpr, b: Gpr<u64>)
 }
 ```
 
-It is proved once, for every choice of registers. It sees only the registers in its
+It is checked once, for every choice of registers. It sees only the registers in its
 signature. A call puts the body in place: there is one form of call, no
 call instruction and nothing to choose. The cost is code size, and that an `asm fn`
 cannot call itself.
@@ -191,10 +196,13 @@ needs(@imm32(operand!(s)), @one_memory(operand!(d), operand!(s)))
 over it are ordinary logic fns, so a new restriction of the hardware needs no new rule. Alignment
 and lists of consecutive registers are said in the same way.
 
-`addr!(xs)` is the address of a place, in proofs only. Any function's contracts and proofs may
-speak of it, so a function with vector code asks its caller for an aligned buffer in its
-contract: `needs(@(addr!(xs) % 32 === 0))`. In the shipped code 30% of the x86-64 functions use
-an aligned instruction on a pointer whose alignment they never test.
+`addr!(xs)` is the address of a place, in proofs only. It is a number that goes with the name `xs`, as
+if each variable and each borrow had a second, logical variable for it, and a call passes it along.
+So it is no function of the value: two equal values have addresses of their own. Any function's
+contracts and proofs may speak of it, so a function with vector code asks its caller for an aligned
+buffer in its contract: `needs(@(addr!(xs) % 32 === 0))`. The caller has one by the `align` of a type,
+or by a test at run time. In the shipped code 30% of the x86-64 functions use an aligned instruction on a
+pointer whose alignment they never test.
 
 A variable of the surrounding function, or stack data declared with `let` in asm code, can be
 an operand too: `add(&mut cpu.rax, s[0])`. The compiler places it and writes the address. Asm
@@ -206,8 +214,9 @@ code never touches the stack pointer.
 kept bindings, so loops are proved in the way the reader knows. Each becomes fixed jumps
 (`asm.flow`). A test is a *condition*, an instruction such as `equal()` or
 `below()` that is one conditional jump. `&&` would be two jumps, so it is written as
-two `if`s. A label may also stand before a plain block, which gives the forward jumps to one point
-that hand-written code is full of.
+two `if`s. A `while` runs two jumps in each round, and a `loop` with its test at the end runs one. A
+label may also stand before a plain block, which gives the forward jumps to one point that
+hand-written code is full of. `#[out_of_line]` puts a rare branch behind the function's code.
 
 ### What asm code cannot do
 
@@ -239,9 +248,9 @@ fn sum(xs: &[u32]) -> (r: u32) gives(@(r === total(xs))) {
 }
 ```
 
-`has_avx2()` proves `@Has(Avx2)`, which the AVX2 instructions need. A build for a CPU that
-always has it proves it without the test. So an unsupported instruction is a
-compile error and never a crash.
+`has_avx2()` proves `@Has(Avx2)`, which the AVX2 instructions need. Using one without the test is a
+compile error. A build made for CPUs that all have AVX2 needs no test, and does not run on others,
+as in C.
 
 ### Exactly these instructions
 
@@ -261,7 +270,7 @@ flags that the instruction leaves defined.
 | Instruction | `needs` | `gives` |
 |---|---|---|
 | `mov<T: Data<8>>(d: &mut Place, s: Value<T>)` | `one_memory`, `imm32` | `d: Place<T>`, `final!(d) === s` |
-| `mov32`, `mov8`: the same for 4 and 1 bytes | `one_memory` | as `mov`, but `d: Place<T, 8>` for `mov32`, which clears the upper half of a register |
+| `mov32`, `mov8`: the same for 4 and 1 bytes | `one_memory` | as `mov`, but `d: Place<T, 8>` for `mov32`, which clears the upper half of a register. So do `add32` and most others on 4 bytes |
 | `zero(d: &mut Gpr)` | `f: &mut Flags` | `d: Gpr<u64>`, `flags`, `final!(d) === 0`; carry and overflow are false, the zero flag true |
 | `lea(d: &mut Gpr, a: Address)` | | `d: Gpr<usize>`, `final!(d) === a` |
 | `add(d: &mut Place<u64>, s: Value<u64>)` | `f: &mut Flags`, `one_memory`, `imm32` | `flags`, `final!(d) + num(final!(f.carry)) * W === d + s` |
@@ -287,7 +296,8 @@ numbers.
 ### Trust
 
 The contract of each instruction in `std::arch` is assumed. So are the CPU's features, what is
-said of addresses, and that the backend places the code as `asm.exact` says. Accepting the RFC
+said of addresses, and that the backend places the code as `asm.exact` says and passes a pointer
+where a contract speaks of an address. Accepting the RFC
 adds these rows to [the trust model](../TRUST.md):
 
 | ID | What it asserts | What would detect a violation |
@@ -308,6 +318,8 @@ OpenSSL, libgcrypt, GMP, x264, libvpx, glibc and LuaJIT. It asks whether the
 register rules and control flow above can express the function. It
 proves nothing about memory.
 
+Each row adds to the one above it.
+
 | Share of functions that fit | x86-64 | aarch64 |
 |---|---|---|
 | Each register read at exactly the type last written | 5% | 28% |
@@ -318,11 +330,15 @@ proves nothing about memory.
 | Also rare code out of line | 54% | 55% |
 | Also other asm functions expanded in place, and C calls between blocks | 77% | 85% |
 
+The reads at another type alone make this difference: without them, and with all the rest, 24% and 50%
+would fit.
+
 The rest needs MMX or x87 (12% of x86-64), computed jumps (5% and 11%, mostly LuaJIT), jumps
 into the middle of a loop (3% and 4%), or a different stack, system calls and CPU modes
 (under 3% and 1%). The RFC leaves these out. The script does not test every form of operand. Two that it
 missed are in the rules now: about half of the aarch64 functions add a register to an address after
-the access, or use a list of consecutive registers. Scalable vectors (SVE) are left out too.
+the access, or use a list of consecutive registers. Scalable vectors (SVE) are left out too. By their
+names, 148 of 247 x86-64 string functions of glibc may read past the end of what they are given.
 
 **Whole routines.** Eight routines were rewritten in a first version of this syntax and run through a
 prototype that applies the rules, writes the machine code, and turns the program into
@@ -340,7 +356,9 @@ ordinary Proverb with stand-ins for the instructions, which the compiler then ch
 | libgcrypt add for aarch64 | same 24 | not checked: needs loop labels |
 
 The x86-64 routines agree with C on 200,000 random inputs each, the SAD on 10,000. What they compute is
-not proved. Twenty-four wrong programs were all refused.
+not proved. Twenty-four wrong programs were all refused. The prototype was simpler than the rules in two
+ways that matter: pointers were plain numbers, and of an array that a loop changes it kept only the
+length.
 
 Two reviewers then wrote 22 more by hand, ten under the first version of the rules and twelve
 under the second. A throwaway checker followed the registers, flags and jumps of the twelve and
@@ -362,6 +380,13 @@ accesses were proved without a line of proof. glibc's `memchr` and `strlen` do n
 they read past the end of what they are given. Keccak fits only if its two buffers are one
 array.
 
+**Random programs on a CPU.** A reviewer wrote a model of the rules for registers, flags, joins and
+jumps from chapter 121 alone, with about 120 instruction contracts, and made random programs. The 75,609 that the
+model accepts were assembled and run on an x86-64 CPU, each on three inputs. No register, flag or byte of
+memory that the rules call known had another value: 42 million values of registers and flags were
+compared. Ten mistakes put into the model on purpose were all found. It covers neither aarch64 nor
+proofs, and it ran before the last changes to `asm.reg.read` and `asm.reg.join`.
+
 **What it showed about proof search.**
 
 - Each instruction adds the facts of its contract, flags included. Today's search stops at 32
@@ -374,10 +399,10 @@ array.
   numbers later takes a line of its own, such as `let on` above. 20 of the 47 proof steps that
   the twelve routines name are signed comparisons, for which the contract of `cmp` has to give
   the order directly.
-- `mov` gives an equation, and a hole does not put one side for the other. So a product of two
-  registers is not known to be the product of what `mov` copied into them. A routine that
-  multiplies copied numbers cannot be proved to compute the right one before that is settled
-  ([choice A10](../../issues/asm-code.md)).
+- `mov` gives an equation, and a hole does not put one side for the other inside a product. So where
+  `rax` and `rcx` were copied from `x` and `y`, a routine that multiplies them says so in a line of
+  its own: `let m: @(cpu.rax * cpu.rcx === x * y) = _;`. With stand-ins for the instructions,
+  today's compiler proves that line, and the contract with it, and refuses the contract without it.
 - Bit operations have no laws that a hole uses, so the contracts of `and` and of the
   instructions that gather bits have to state bounds.
 
@@ -391,45 +416,48 @@ is part of the build.
 | `syntax.asm` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/asm-in-logic.reject.json`, `litmus-packages/asm-code/cpu-declared.reject.json`, `litmus-packages/asm-code/trait-member.reject.json` |
 | `asm.code` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/instruction-names-its-fact.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/while-with-else.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/ordinary-arithmetic.reject.json`, `litmus-packages/asm-code/ordinary-call.reject.json` |
 | `asm.proof` | `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/proof-inside.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/proof-names-unreadable.reject.json` |
-| `asm.arch` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/arch-other-register.reject.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
+| `asm.arch` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/ordinary-name-hides-nothing.accept.json`, `litmus-packages/asm-code/arch-other-register.reject.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
 | `asm.arch.has` | `litmus-packages/asm-code/feature-of-the-build.accept.json`, `litmus-packages/asm-code/feature-tested.accept.json`, `litmus-packages/asm-code/feature-of-a-register.reject.json`, `litmus-packages/asm-code/feature-unproved.reject.json` |
 | `asm.cpu` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/alias-of-an-empty-register.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/arch-other-register.reject.json`, `litmus-packages/asm-code/cpu-as-a-value.reject.json`, `litmus-packages/asm-code/stack-pointer.reject.json` |
 | `asm.reg.type` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/register-type-of-a-local.reject.json` |
 | `asm.reg.contents` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/proof-names-unreadable.reject.json`, `litmus-packages/asm-code/read-empty.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
-| `asm.reg.read` | `litmus-packages/asm-code/bool-of-a-number.accept.json`, `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/pointer-from-memory.accept.json`, `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json`, `litmus-packages/asm-code/bool-of-a-number.reject.json`, `litmus-packages/asm-code/number-as-pointer.reject.json`, `litmus-packages/asm-code/pointer-to-another-type.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json`, `litmus-packages/asm-code/read-wider-than-the-type.reject.json` |
-| `asm.reg.join` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/join-keeps-the-fewest-bytes.reject.json`, `litmus-packages/asm-code/kept-fact-of-another-type.reject.json`, `litmus-packages/asm-code/loop-without-a-kept-fact.reject.json`, `litmus-packages/asm-code/scratch-across-rounds.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json`, `litmus-packages/asm-code/written-on-one-path.reject.json` |
-| `asm.move` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/move-out-to-a-variable.accept.json`, `litmus-packages/asm-code/move-an-array.reject.json`, `litmus-packages/asm-code/move-between-registers.reject.json` |
+| `asm.reg.read` | `litmus-packages/asm-code/bool-of-a-number.accept.json`, `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/loop-changes-the-type.accept.json`, `litmus-packages/asm-code/pointer-from-memory.accept.json`, `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-what-fits.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/register-keeps-its-low-part.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json`, `litmus-packages/asm-code/bool-of-a-number.reject.json`, `litmus-packages/asm-code/number-as-pointer.reject.json`, `litmus-packages/asm-code/pointer-to-another-type.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json`, `litmus-packages/asm-code/read-drops-by-itself.reject.json`, `litmus-packages/asm-code/read-wider-than-the-type.reject.json` |
+| `asm.reg.join` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/join-of-two-types.accept.json`, `litmus-packages/asm-code/loop-changes-the-type.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/join-keeps-the-fewest-bytes.reject.json`, `litmus-packages/asm-code/kept-fact-of-another-type.reject.json`, `litmus-packages/asm-code/loop-without-a-kept-fact.reject.json`, `litmus-packages/asm-code/scratch-across-rounds.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json`, `litmus-packages/asm-code/written-on-one-path.reject.json` |
+| `asm.move` | `litmus-packages/asm-code/aligned-by-a-test.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/move-out-to-a-variable.accept.json`, `litmus-packages/asm-code/equal-values-wrong-place.reject.json`, `litmus-packages/asm-code/move-an-array.reject.json`, `litmus-packages/asm-code/move-between-registers.reject.json`, `litmus-packages/asm-code/pointer-to-no-bytes.reject.json` |
 | `asm.stack` | `litmus-packages/asm-code/stack-data-any-index.accept.json`, `litmus-packages/asm-code/stack-data-by-ranges.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/stack-data-unwritten.reject.json` |
 | `asm.block` | `litmus-packages/asm-code/block-gives-a-proof.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/break-out-of-a-block.reject.json`, `litmus-packages/asm-code/return-from-a-block.reject.json` |
-| `asm.block.facts` | `litmus-packages/asm-code/block-gives-a-proof.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/block-keeps-its-facts.reject.json` |
+| `asm.block.facts` | `litmus-packages/asm-code/aligned-by-a-test.accept.json`, `litmus-packages/asm-code/block-gives-a-proof.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/block-keeps-its-facts.reject.json` |
 | `asm.fn` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/right-and-logical-parameters.accept.json`, `litmus-packages/asm-code/asm-fn-as-a-value.reject.json`, `litmus-packages/asm-code/asm-fn-called-outside.reject.json`, `litmus-packages/asm-code/outside-the-signature.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
-| `asm.fn.needs` | `litmus-packages/asm-code/alias-of-a-fixed-register.accept.json`, `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/flags-one-by-one.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/carry-lost.reject.json`, `litmus-packages/asm-code/fixed-register-missing.reject.json`, `litmus-packages/asm-code/register-in-a-proof-list.reject.json` |
-| `asm.fn.gives` | `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/broken-promise.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json`, `litmus-packages/asm-code/read-wider-than-the-type.reject.json`, `litmus-packages/asm-code/scratch-after-the-call.reject.json` |
+| `asm.fn.needs` | `litmus-packages/asm-code/alias-of-a-fixed-register.accept.json`, `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/flags-one-by-one.accept.json`, `litmus-packages/asm-code/register-keeps-its-low-part.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/carry-lost.reject.json`, `litmus-packages/asm-code/fixed-register-missing.reject.json`, `litmus-packages/asm-code/register-in-a-proof-list.reject.json` |
+| `asm.fn.gives` | `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/read-wider.accept.json`, `litmus-packages/asm-code/broken-promise.reject.json`, `litmus-packages/asm-code/entry-of-another-size.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json`, `litmus-packages/asm-code/read-above-an-asm-fn.reject.json`, `litmus-packages/asm-code/read-above-what-is-known.reject.json`, `litmus-packages/asm-code/read-wider-than-the-type.reject.json`, `litmus-packages/asm-code/scratch-after-the-call.reject.json` |
 | `asm.fn.expand` | `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/asm-fn-with-a-hint.reject.json`, `litmus-packages/asm-code/expands-to-itself.reject.json`, `litmus-packages/asm-code/register-without-an-encoding.reject.json` |
-| `asm.operand` | `litmus-packages/asm-code/negative-constant.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json` |
+| `asm.operand` | `litmus-packages/asm-code/local-without-a-value.accept.json`, `litmus-packages/asm-code/negative-constant.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json` |
 | `asm.operand.form` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/negative-constant.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json`, `litmus-packages/asm-code/register-without-an-encoding.reject.json`, `litmus-packages/asm-code/two-memory-operands.reject.json`, `litmus-packages/asm-code/unaligned.reject.json` |
 | `asm.operand.order` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/address-register-changed-inside.reject.json`, `litmus-packages/asm-code/input-changed-inside.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
-| `asm.mem.address` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/step-below-a-buffer.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json`, `litmus-packages/asm-code/address-in-a-logic-fn.reject.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/address-out-of-range.reject.json`, `litmus-packages/asm-code/address-past-the-end.reject.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
-| `asm.mem.right` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/bytes-as-a-number.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/pointer-from-memory.accept.json`, `litmus-packages/asm-code/right-and-logical-parameters.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/marked-memory-operand.reject.json`, `litmus-packages/asm-code/no-right-to-memory.reject.json`, `litmus-packages/asm-code/number-into-a-bool.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
+| `asm.mem.address` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/address-of-the-place-lent.accept.json`, `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/aligned-by-a-test.accept.json`, `litmus-packages/asm-code/aligned-by-its-type.accept.json`, `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/step-below-a-buffer.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-as-pointer.reject.json`, `litmus-packages/asm-code/address-in-a-logic-fn.reject.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/address-out-of-range.reject.json`, `litmus-packages/asm-code/address-past-the-end.reject.json`, `litmus-packages/asm-code/address-through-an-accessor.reject.json`, `litmus-packages/asm-code/equal-values-two-addresses.reject.json`, `litmus-packages/asm-code/equal-values-wrong-place.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
+| `asm.mem.right` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/bool-stored.accept.json`, `litmus-packages/asm-code/bytes-as-a-number.accept.json`, `litmus-packages/asm-code/contents-change.accept.json`, `litmus-packages/asm-code/field-through-a-grant.accept.json`, `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/pointer-from-memory.accept.json`, `litmus-packages/asm-code/right-and-logical-parameters.accept.json`, `litmus-packages/asm-code/static-table.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/equal-values-wrong-place.reject.json`, `litmus-packages/asm-code/marked-memory-operand.reject.json`, `litmus-packages/asm-code/no-right-to-memory.reject.json`, `litmus-packages/asm-code/number-into-a-bool.reject.json`, `litmus-packages/asm-code/out-of-bounds.reject.json`, `litmus-packages/asm-code/store-through-shared.reject.json`, `litmus-packages/asm-code/wrong-address.reject.json` |
 | `asm.cond` | `litmus-packages/asm-code/condition-gives-a-fact.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/condition-alone.reject.json`, `litmus-packages/asm-code/condition-joined.reject.json` |
-| `asm.flow` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/while-with-else.accept.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/continue-a-block.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json` |
+| `asm.flow` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/labeled-block.accept.json`, `litmus-packages/asm-code/leave-an-outer-loop.accept.json`, `litmus-packages/asm-code/loops-and-tests.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/while-with-else.accept.json`, `litmus-packages/asm-code/condition-joined.reject.json`, `litmus-packages/asm-code/continue-a-block.reject.json`, `litmus-packages/asm-code/never-reached.reject.json`, `litmus-packages/asm-code/written-after-a-jump.reject.json` |
 | `asm.flow.align` | `litmus-packages/asm-code/aligned-loop.accept.json`, `litmus-packages/asm-code/aligned-to-three.reject.json` |
-| `asm.flow.unlikely` | `litmus-packages/asm-code/unlikely-out-of-line.accept.json`, `litmus-packages/asm-code/other-hint.reject.json` |
+| `asm.flow.out-of-line` | `litmus-packages/asm-code/branch-out-of-line.accept.json`, `litmus-packages/asm-code/hint-in-asm-code.reject.json` |
 | `asm.exact` | `litmus-packages/asm-code/big-number-add.accept.json`, `litmus-packages/asm-code/carry-chain.accept.json`, `litmus-packages/asm-code/carry-lost.reject.json` |
 | `asm.instr` | `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/own-instruction.reject.json`, `litmus-packages/asm-code/unaligned.reject.json`, `litmus-packages/asm-code/undefined-flag.reject.json` |
 | `syntax.lex.names` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/cpu-declared.reject.json` |
 | `syntax.fn` | `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/trait-member.reject.json` |
 | `syntax.stmt` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/cpu-declared.reject.json` |
-| `syntax.attr` | `litmus-packages/asm-code/aligned-loop.accept.json`, `litmus-packages/asm-code/aligned-to-three.reject.json`, `litmus-packages/asm-code/own-instruction.reject.json` |
+| `syntax.attr` | `litmus-packages/asm-code/aligned-loop.accept.json`, `litmus-packages/asm-code/branch-out-of-line.accept.json`, `litmus-packages/asm-code/aligned-to-three.reject.json`, `litmus-packages/asm-code/own-instruction.reject.json` |
 | `builtin.syntax` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json` |
 | `syntax.expr.builtin` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/sum-of-a-slice.accept.json`, `litmus-packages/asm-code/address-of-a-value.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json` |
 | `types.primitive` | `litmus-packages/asm-code/block-in-expression.accept.json` |
-| `mod.names.lookup` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
+| `mod.names.lookup` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/ordinary-name-hides-nothing.accept.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
 | `mod.prelude` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
 | `mod.use.glob` | `litmus-packages/asm-code/arch-selected.accept.json`, `litmus-packages/asm-code/name-hides-an-instruction.reject.json` |
 | `values.modes.call-site` | `litmus-packages/asm-code/load-through-a-grant.accept.json`, `litmus-packages/asm-code/marked-memory-operand.reject.json` |
-| `values.local` | `litmus-packages/asm-code/stack-data-by-ranges.accept.json`, `litmus-packages/asm-code/stack-data-unwritten.reject.json` |
-| `values.open.borrowed` | `litmus-packages/asm-code/alias-of-an-empty-register.accept.json` |
+| `values.modes.meaning` | `litmus-packages/asm-code/address-of-the-place-lent.accept.json`, `litmus-packages/asm-code/address-through-an-accessor.reject.json` |
+| `values.alias.exclusive` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json` |
+| `values.local` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json`, `litmus-packages/asm-code/stack-data-by-ranges.accept.json`, `litmus-packages/asm-code/stack-data-unwritten.reject.json` |
+| `logic.capture` | `litmus-packages/asm-code/address-of-a-lent-place.accept.json` |
+| `values.open.borrowed` | `litmus-packages/asm-code/alias-of-an-empty-register.accept.json`, `litmus-packages/asm-code/local-without-a-value.accept.json` |
 | `values.alias.whole` | `litmus-packages/asm-code/alias-names-a-register.accept.json`, `litmus-packages/asm-code/alias-of-an-empty-register.accept.json` |
 | `core.check.element` | `litmus-packages/asm-code/stack-data-by-ranges.accept.json`, `litmus-packages/asm-code/stack-data-unwritten.reject.json` |
 | `values.exclusive` | `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/input-changed-inside.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json` |
@@ -452,8 +480,9 @@ is part of the build.
 | `trust.base` | `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/own-instruction.reject.json` |
 
 A rule from another chapter lists the cases for its revision here, and keeps its own. Some
-revisions go one way and need one side. Asm code only allows more than `types.primitive`, `values.open.borrowed` and
-`values.alias.whole`, the new limit of `logic.hole.linear.method` only proves more, and asm code only refuses what `fn.pointer.from` and
+revisions go one way and need one side. Asm code only allows more than `types.primitive`,
+`values.open.borrowed`, `values.alias.whole` and `values.alias.exclusive`, and the new limit of
+`logic.hole.linear.method` only proves more. Asm code only refuses what `fn.pointer.from` and
 `values.exclusive.extent` would allow. Every case is for an x86-64 build with the features every
 such CPU has, unless its source selects another. A package case cannot choose a target, so the
 forms that only aarch64 has, `.post` and `.pre`, have none. `asm.exact` is about machine code,
@@ -465,8 +494,8 @@ file with the source.
 | Area | Effect |
 |---|---|
 | Types and interfaces | Register types exist only in signatures of `asm fn`s. An `asm fn` is an item with visibility and generics, not a value, and not a trait member. A block has an ordinary type. |
-| Contracts, logic and proofs | Asm code is proved by ordinary means. `needs` finds a register by its type. `addr!(p)` is about a place, so a logic function of a value cannot ask for it. Any function's proofs and contracts can. `operand!(p)` stands only in asm code and in signatures of `asm fn`s. |
-| Ownership and permissions | Registers borrow as struct fields do. Memory is reached only through a borrow or a permission. Values that are not plain cannot enter a register. |
+| Contracts, logic and proofs | Asm code is proved by ordinary means. `needs` finds a register by its type. `addr!(p)` is a number that goes with the name of a place: a logic function, whose parameters are values, cannot ask for it, and any other function's proofs and contracts can. `operand!(p)` stands only in asm code and in signatures of `asm fn`s. |
+| Ownership and permissions | Registers borrow as struct fields do. Memory is reached only through a borrow or a permission. Values that are not plain cannot enter a register. Where a contract speaks of a parameter's address, a borrow is passed as a pointer and never as a copy. |
 | Erasure and runtime behavior | Logical code and rights erase. The rest is emitted as written. |
 | Modules, compilation and caching | A body is checked once, at its declaration. As with a generic function, code that calls an `asm fn` is compiled again when its body changes, and not checked again. Checking depends on the target's architecture and features. `std` is prebuilt for one target today and needs a prebuilt copy for each target first. |
 | Constants | None. A constant's initializer calls no function (`const.expr`). An RFC that allows calls there has to refuse those that reach asm code. |
@@ -474,7 +503,7 @@ file with the source.
 | Diagnostics | An unreadable register names the write, call or path that left it so. A read of too many bytes names both counts. A proof that names a flag after a later instruction changed it reads the new flag, which is an easy mistake, so a failed proof about a flag names the instruction that wrote it last. |
 | Loop labels (RFC 0097, draft) | Asm code uses its labels, and also allows one before a plain block, which RFC 0097 leaves out. Without labels, about 6% of the scanned functions do not fit. An `asm` block is not left by a label outside it. Whether ordinary code gets labels on blocks too is [choice A9](../../issues/asm-code.md). |
 | Fixed layouts and transmute (RFC 0111, proposed) | `asm.reg.read` and `asm.mem.right` use its classes and `transmute.value`. |
-| The hints RFC (PR 366, to be numbered 0096) | It changes two of its rules. An asm block's layout is fixed, so its `hint.condition` does not apply in asm code, except that `unlikely` moves a branch out of line, and there it is exact and not a preference (`asm.flow.unlikely`). Its `hint.function` does not apply to an `asm fn`, which is always expanded in place. `asm.flow.unlikely` waits for that RFC. Hints stay useful for ordinary code. |
+| The hints RFC (PR 366, to be numbered 0096) | No hint stands in asm code or before an `asm fn`: a hint is a preference, and here every instruction and its place is fixed. Moving a rare branch out of line has an attribute of its own, `#[out_of_line]`, that has to be obeyed. Hints stay useful for ordinary code. |
 | Machine model (RFC 0082) | It is sequential, so instructions that order memory between threads, atomic ones and non-temporal stores wait for a model with threads. |
 | Trust model and Lean model | Three new trusted rows and a wider `trusted.backend`, above. The core gains asm blocks with register places, whose contents change type, and the checks of `asm.reg.*`, `asm.operand.order` and `asm.fn.gives`. The elaborator stays untrusted: the core checker itself decides what each register holds. The Lean model comes first. A spike (PR 439) proved, for a small machine and an earlier form of this design, that asm code changes nothing it was not lent and that registers may be chosen late. |
 
@@ -506,6 +535,12 @@ file with the source.
   x86-64 functions would need another register.
 - **Letting an author say "any free register".** An `asm fn` can, with `Gpr`. In a block it would
   help when a program is changed. It can be added without changing these rules.
+- **Reads that drop bytes without a word**, as the CPU does. `cmp32(cpu.rdi, 16)` would then compare
+  the low half of a length, which is a well-known kind of bug in C.
+- **Alignment as the only thing that ordinary contracts say of an address.** It needs the same rules
+  as `addr!`: where a place has an address, and that a call passes a pointer to it. So it would only
+  add a second form.
+- **`#[hint(unlikely)]` for `#[out_of_line]`.** The compiler may ignore a hint.
 
 ## Prior art
 
@@ -529,9 +564,8 @@ file with the source.
 ## Unresolved questions
 
 The owner's choices are on [asm-code](../../issues/asm-code.md), each with a recommendation. The
-RFC is written for the recommended ones, except that A9 has labels on blocks in asm code only,
-and that A10 changes the rules for holes, which would be an RFC of its own. They block the
-build.
+RFC is written for the recommended ones, except that A9 has labels on blocks in asm code only.
+They block the build.
 
 Implementation, each step a PR of its own after acceptance:
 

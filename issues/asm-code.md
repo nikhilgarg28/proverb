@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0121; code that names machine instructions and registers
-- **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg.contents`, `asm.reg.read`, `asm.reg.join`, `asm.fn`, `asm.fn.needs`, `asm.mem.right`, `asm.cond`, `asm.flow`, `asm.exact`, `asm.instr`
+- **Rules:** `syntax.asm`, `asm.code`, `asm.arch`, `asm.reg.contents`, `asm.reg.read`, `asm.reg.join`, `asm.fn`, `asm.fn.needs`, `asm.mem.address`, `asm.mem.right`, `asm.cond`, `asm.flow`, `asm.exact`, `asm.instr`
 
 ## Question
 
@@ -21,20 +21,76 @@ How does a program say exactly which instructions run, and still prove what it d
 
 Registers as fields of `cpu`, borrowed as places, is the form that the owner called the strongest so far.
 
-These choices are open.
+Five choices are open. They are in order of how hard they are to change later. Six more follow from what
+the owner has said, or are easy to change later, and hold unless he objects.
 
-| # | Question | Options | Recommended |
+## To decide
+
+A register is one of the CPU's few named slots, such as `rdi`. It holds 64 bits.
+
+### A7. May proofs and contracts speak of a buffer's address?
+
+Some fast instructions crash unless the address is a multiple of 16, 32 or 64. The caller has to know.
+
+- **(a) Yes, as a number that only proofs see.**
+  `fn fold(xs: &[u8]) needs(@(addr!(xs) % 32 === 0))`
+- (b) No. Such a function tests the address at run time, or a type with a fixed alignment is the only
+  way to pass such a buffer.
+
+Recommended: (a). 30% of the scanned x86-64 functions need an aligned buffer and never test for it. It
+narrows the decision "no pointer-integer casts": asm code can read a pointer's address as a number.
+No number ever becomes a pointer, so an address still gives no right to memory. It adds one
+assumption: nothing lies within 4096 bytes of either end of memory, so that a loop may step past the
+end of a buffer. A form for alignment alone was looked at, and needs the same rules.
+
+### A1. When an instruction uses only a part of a number, must the code say so?
+
+`cmp32` compares 32 bits, and `rdi` may hold 4294967297, whose low 32 bits are 1.
+
+- **(a) Yes, unless a proof says that nothing is lost.** `cmp32(cpu.rdi.read<u32>(), 16)`
+- (b) No, as in assembly. `cmp32(cpu.rdi, 16)` compares 1 with 16.
+
+Recommended: (a), which is what `as` already does. About one in five of the scanned x86-64 functions
+needs it, half of them once or twice. Every other change of number type stays implicit. With no such
+changes at all, 24% of the x86-64 functions fit and not 77%. The type of a register is that of the last
+write. An enum of what it may hold was looked at: it adds a proof to each read and says nothing new.
+
+### A11. How is a memory address written?
+
+- **(a) With methods.** `cpu.rdi.index(cpu.rcx, 8).at(16).mem(&xs[i])`
+- (b) With operators. `mem(cpu.rdi + cpu.rcx * 8 + 16, &xs[i])`
+
+Recommended: (a). The CPU's sum wraps round at 2^64, and `+` in Proverb must not. Every load and store has
+this form, so a later change would touch all asm code.
+
+### A2. May asm code use instructions and registers without importing them?
+
+- **(a) Yes.** `adc(..)` works, as `cpu` does.
+- (b) No. Each file lists them: `use std::arch::x86_64::{adc, add, mov, ..};`
+
+Recommended: (a). A routine uses 10 to 30 of them. It is an exception to "no glob imports", whose
+reason was compile time, and this is one fixed table.
+
+### A9. May ordinary code have a label on a plain block too?
+
+`'done: { if bad { break 'done; } .. }` jumps forward to the end of the block. About 6% of the scanned
+functions need it in asm code.
+
+- **(a) Yes, one rule for all code.** RFC 0097 (loop labels, PR 443) then changes: it leaves this out today.
+- (b) Only in asm code.
+
+Recommended: (a). The RFC is written for (b), so that it does not wait for RFC 0097's choice.
+
+## Defaults
+
+| # | Default | Why | Later |
 |---|---|---|---|
-| A1 | What is the type of a register whose contents change? | (a) the type of the last write, and an instruction may read the same bits as another number type; (b) an enum of what it may hold, with a proof at each read; (c) plain bits, with their meaning only in proofs | (a). With exact types only, 5% of the scanned x86-64 functions fit |
-| A2 | How does asm code name instructions? | (a) those of the build's architecture are found without a `use`; (b) a `use` that lists each; there are no glob imports, so a block may need twenty names | (a) |
-| A3 | What is the test of an `if` in asm code? | (a) a condition such as `below()`, which is one conditional jump; (b) an expression over flags, `cpu.carry`, from which the compiler picks a jump | (a), since most jumps read two or three flags |
-| A4 | Does the language fix the jumps that `if` and `loop` become? | (a) yes, by a table; (b) no, only their number and order is promised | (a). Rewritten routines then match the shipped ones |
-| A5 | Who may declare an instruction? | (a) `std::arch` only; (b) any package, with `trusted`, as for C functions | (a) at first, because an instruction's text could also hold a jump or a change of the stack pointer. The cost is waiting for `std`: with the 300 most used mnemonics, 29% of the scanned x86-64 functions still lack one |
-| A6 | May an instruction read past the end of what it was lent, inside one aligned block? | (a) no; (b) yes, in an operand of its own form, with a proof that the bytes are in one aligned block with a byte that was lent, and the extra bytes unknown | (a) at first, and (b) as the first thing to add. 148 of 247 x86-64 string functions in the C library may do this. Those that know the length do it too, to handle a short or unaligned end without a loop over bytes, so with (a) such a routine needs one more branch or a masked load |
-| A7 | What may proofs and asm code know of an address? | (a) asm code reads a pointer's address as a number, never the reverse, so arithmetic on a pointer gives a number; any contract may speak of the address of a borrow (`addr!`), and no place lies within 4096 bytes of either end of memory; (b) asm code has instructions of their own for pointers, and only it speaks of addresses | (a). It narrows the decision "no pointer-integer casts". Shipped code adds to and compares pointers all the time, 30% of the x86-64 functions need an aligned buffer from their caller, and loops step past the end of a buffer. A block that wants to give back a pointer into a slice gives the index |
-| A8 | What is left out at first? | MMX and x87, scalable vectors (SVE), computed jumps, jumps into a loop, stack switches, system calls, CPU modes, atomics | as listed. Fiber switches and atomics are the ones to add next |
-| A9 | How is a forward jump to a shared point written? | (a) a label on a plain block, `'done: { .. break 'done; .. }`, in asm code only; (b) the same in ordinary code too, as a change to RFC 0097, which leaves it out and says it can be added; (c) a labeled loop that runs once | (b), and the RFC is written for (a), which it needs. About 6% of the scanned functions need such a jump. With (c), facts reach the shared point only when a line in the loop repeats them |
-| A10 | May a hole put `e` for `final!(d)` where the contract of a call says `final!(d) === e`? | (a) yes, for any function, as if the call had assigned `e`; (b) no, and the author writes a proof step after each `mov` that matters | (a), as a change to the rules of RFC 0104, in an RFC of its own. The contract gives the direction, so there is nothing to tell the hole, and it removes a fact and an unknown for every `mov`. Without it a product of two registers is not known to be the product of what was moved into them |
+| A3 | A test is one conditional jump, `if below() { .. }`, and not an expression over flags | It names one instruction, as everything in asm code does | Can be added |
+| A4 | The language fixes which jumps `if` and `loop` become | Follows from "emitted exactly as written". `while` is two jumps a round, and a `loop` with its test at the end is one | Hard to change |
+| A5 | Only `std::arch` declares instructions | An instruction's text could hide a jump or a change of the stack. The cost is waiting for `std`: with the 300 most used, 29% of the scanned x86-64 functions still lack one | Any package could, once the compiler checks that the text is one harmless instruction |
+| A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. 148 of 247 x86-64 string functions of glibc read past the end, and need another form | The first thing to add, as a load of its own form |
+| A8 | Left out: MMX and x87, scalable vectors, computed jumps, jumps into a loop, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions, and computed jumps 5% (11% on aarch64), mostly in LuaJIT | Fiber switches and atomics next, by need |
+| A10 | `_` keeps working as today where a register was copied from a variable | A routine that multiplies copies needs one more line of proof for each product. The first version of this page said that it could not be proved, which was wrong | Can be added for all functions at once |
 
 ## Log
 
@@ -44,3 +100,8 @@ Raised with the draft of RFC 0121. The first review, by three independent review
 for A6, added A9 and A10, and made arithmetic on a pointer give a number (A7). The second, by three others, led to labels on
 blocks (A9), to facts about addresses in ordinary contracts and at the ends of memory (A7), and to
 higher search limits. The third, by one more, looked at those changes and kept addresses out of logic fns.
+
+The fourth, by three more, tried random programs on a CPU, attacked the rules for addresses and
+argued against each recommendation. It led to addresses as numbers that go with a name (A7), to `.read` where a
+read drops bytes (A1, whose recommendation changed), to A11, and to A10 as it is now. The numbers for
+A1 and the reason for A3 are corrected.

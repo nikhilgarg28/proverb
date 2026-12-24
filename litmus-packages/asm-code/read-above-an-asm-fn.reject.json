@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "asm fn same(d: &mut Gpr<u32>)\n    gives(d: Gpr<u32>)\n{\n}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        same(&mut cpu.rax);\n        cpu.rax.read<u64>()\n    }\n}\n"
+    "app/src/lib.prvb": "asm fn same(d: &mut Gpr<u32>)\n    gives(d: Gpr<u32>)\n{\n}\nfn f(x: u32) -> u64 {\n    asm {\n        cpu.rax = x;\n        same(&mut cpu.rax);\n        cpu.rax.read<u64>()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

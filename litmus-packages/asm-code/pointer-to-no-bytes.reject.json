@@ -1,18 +1,18 @@
 {
-  "question": "On x86-64, may asm code carry the hint `likely`?",
+  "question": "On x86-64, may a pointer to a value without bytes go into a register?",
   "spec": [
-    "asm.flow.unlikely"
+    "asm.move"
   ],
   "rfc": "0121",
   "issue": "issues/asm-code.md",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        cmp(cpu.rax, 0);\n        #[hint(likely)]\n        if equal() { mov(&mut cpu.rax, 1); }\n        cpu.rax\n    }\n}\n"
+    "app/src/lib.prvb": "fn f() -> usize {\n    let u = ();\n    asm {\n        cpu.rax = u.ptr();\n        cpu.rax.read<usize>()\n    }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "asm code takes no hint but `unlikely`"
+    "contains": "`u` has no bytes, so nothing points to it"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

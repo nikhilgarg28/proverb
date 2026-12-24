@@ -1,0 +1,20 @@
+{
+  "question": "On x86-64, may an instruction stand where no path leads?",
+  "spec": [
+    "asm.flow"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "asm fn f(d: &mut Gpr<u64>)\n    needs(g: &mut Flags)\n{\n    return;\n    add(&mut d, 1);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no path reaches this `add`"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

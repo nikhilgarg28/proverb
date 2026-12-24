@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, may 8 bytes be read after a join where one path knows only 1?",
+  "question": "On x86-64, may a register be read after a join where one path knows 8 bytes of it and the other 1?",
   "spec": [
     "asm.reg.join"
   ],
@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`cpu.rax.read<u64>()` reads 8 bytes of `rax`, and the path through `mov8` leaves 1 known"
+    "contains": "`rax` holds nothing after this `if`: one path leaves a `u64`, and `mov8` leaves 1 byte known"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

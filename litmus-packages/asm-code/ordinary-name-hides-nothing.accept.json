@@ -1,0 +1,17 @@
+{
+  "question": "On x86-64, may a module with an ordinary function `add` use the instruction `add`?",
+  "spec": [
+    "asm.arch",
+    "mod.names.lookup"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(x: u64, y: u64) {}\nfn f(x: u64) -> u64 {\n    asm {\n        cpu.rax = x;\n        add(&mut cpu.rax, 1);\n        cpu.rax\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

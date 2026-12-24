@@ -13,7 +13,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "bytes 4 to 8 of `d` are not known to be 0"
+    "contains": "nothing here proves that the `u64` in `d` fits in a `u32`"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

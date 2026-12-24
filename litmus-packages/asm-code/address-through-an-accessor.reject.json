@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, do two calls of an accessor lend places with one address?",
+  "spec": [
+    "asm.mem.address",
+    "values.modes.meaning"
+  ],
+  "rfc": "0121",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn at(x: &u64) -> (r: usize)\n    gives(@(r === addr!(x)))\n{\n    asm {\n        cpu.rax = x.ptr();\n        cpu.rax.read<usize>()\n    }\n}\nfn pick(p: &(u64, u64), c: bool) -> &u64 {\n    if c { p.0 } else { p.1 }\n}\nfn f(p: &(u64, u64), c: bool) {\n    let a = at(&pick(&p, c));\n    let b = at(&pick(&p, c));\n    prove!(a === b);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}
