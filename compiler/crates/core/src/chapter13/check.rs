@@ -17,6 +17,7 @@ use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
 use super::erase;
+use super::fill::{found_index, found_param};
 use super::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::borrow::Cow;
@@ -385,9 +386,15 @@ impl BodyFills {
 /// A join point whose common facts elaboration finds (`elab.join.common`):
 /// the names in scope after it, and what each arrival at it knew.
 pub struct CommonJoin<'a> {
+    /// The placeholder's name: what is found becomes the parameters
+    /// [`super::fill::found_name`] of it, in order.
+    pub name: &'a str,
     /// Whether a name is in scope in the join's body: declared before the
     /// join statement, one of its listed variables, or another parameter.
     pub visible: &'a dyn Fn(&str) -> bool,
+    /// For a loop's exit, the names of what the loop's listed places hold at
+    /// the top of an iteration.
+    pub iteration: &'a [&'a str],
     /// Each listed variable, with the snapshot type of its place.
     pub listed: Vec<(String, LogicalTy)>,
     pub edges: Vec<CommonEdge<'a>>,
@@ -468,9 +475,12 @@ pub trait Search: Sync {
 /// What every arrival at a join point knows (`elab.join.common`): the
 /// propositions, each with its proof at each arrival in the order of the
 /// join's edges, and the listed variables every arrival leaves one value,
-/// each with that value. The checker checks each proof at its jump, that
-/// each proposition and value names only what is in scope at the join, and
-/// that each arrival's content converts to the value.
+/// each with that value. Where a proposition names a value made on the way
+/// to the join, the value is found too, before it: its type, with the
+/// value at each arrival. The checker checks each proof at its jump, that
+/// each proposition and value names only what is in scope at the join or
+/// was found before it, and that each arrival's content converts to the
+/// value.
 #[derive(Debug, Clone, Default)]
 pub struct Common {
     pub facts: Vec<(Tm, Vec<Tm>)>,
@@ -2292,13 +2302,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// (`elab.join.common`): elaboration finds the common facts and the
     /// listed variables every arrival leaves one value. Check scope and
     /// the proposed values here. Record the proposed proofs for checking
-    /// at the corresponding jumps in the materialized body.
+    /// at the corresponding jumps in the materialized body. `iteration` is
+    /// [`CommonJoin::iteration`].
     fn common_params(
         &mut self,
         base: &State,
         listed: &[Listed],
         params: &[(String, LogicalTy)],
         jumps: &[Jump],
+        iteration: &[&str],
     ) -> Chk<JoinShape> {
         let unchanged = || Ok((listed.to_vec(), params.to_vec()));
         let Some((i, hole)) = self.placeholder(params) else {
@@ -2347,7 +2359,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 })
                 .collect();
             let join = CommonJoin {
+                name,
                 visible: &visible,
+                iteration,
                 listed: typed,
                 edges: edges
                     .iter()
@@ -2411,9 +2425,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         self.define(hole, defined);
         let mut facts = vec![];
         let mut proofs: Vec<Vec<Tm>> = vec![vec![]; edges.len()];
-        for (p, ps) in found.facts {
+        for (n, (p, ps)) in found.facts.into_iter().enumerate() {
+            let known = |x: &str| visible(x) || found_index(name, x).is_some_and(|m| m < n);
             need!(
-                ps.len() == edges.len() && !p.any_var(self.st, &|x| !visible(x)),
+                ps.len() == edges.len() && !p.any_var(self.st, &|x| !known(x)),
                 Rule::ElabHole,
                 "a common fact names what is not in scope after the join"
             );
@@ -2434,7 +2449,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             facts
                 .iter()
                 .enumerate()
-                .map(|(n, p)| (format!("{name}.{n}"), LogicalTy::Ty { r#type: *p })),
+                .map(|(n, p)| found_param(self.st, name, n, *p)),
         );
         self.splice(hole, facts);
         Ok((listed, out))
@@ -4216,7 +4231,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let jumps = self.take_jumps(name);
                 let (u, moved, shaped) = Self::diffs_of(&jumps);
                 self.put_jumps(name, outer);
-                let (listed, params) = &self.common_params(&s, listed, params, &jumps)?;
+                let (listed, params) = &self.common_params(&s, listed, params, &jumps, &[])?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
                     .map_err(|e| e.here().child(0))
@@ -4292,8 +4307,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ue.extend(shaped_e.into_iter().map(|e| e.0));
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
+                let iteration: Vec<&str> = listed.iter().map(|l| l.var.as_str()).collect();
                 let (exit_listed, exit_params) =
-                    &self.common_params(&s, exit_listed, exit_params, &exits)?;
+                    &self.common_params(&s, exit_listed, exit_params, &exits, &iteration)?;
                 let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
