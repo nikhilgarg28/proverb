@@ -754,6 +754,20 @@ pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
     ))
 }
 
+/// The hole that `t` is, alone or applied to its request (`Tm::hole`).
+pub fn hole(st: &Store, mut t: TmId) -> Option<u32> {
+    if !st.info(t.0).has_hole() {
+        return None;
+    }
+    loop {
+        t = match st.tm_view(t) {
+            View::Hole { id } => return Some(id),
+            View::App { f, .. } => f,
+            _ => return None,
+        };
+    }
+}
+
 /// `t` with each component `x.f` of a variable that `s` gives a record read
 /// as that record's component. The elaborator writes types with it, which
 /// are compared as written; a judgment never uses it.
@@ -791,7 +805,8 @@ pub fn read_parts(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
 }
 
 /// `t` with each `hole i` and `now i x` whose `i` has an entry in `fs`
-/// replaced by its term (`Tm::fill`, `elab.hole`).
+/// replaced by its term, a hole with its request (`Tm::fill`,
+/// `elab.hole`).
 pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
     if fs.is_empty() {
         return t;
@@ -818,27 +833,39 @@ pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
                     .find(|((name, _), _)| *name == Sym(n.ops[1]))
                     .map(|(_, t)| t.0);
             }
-            (n.tag == tag::HOLE || n.tag == tag::NOW)
-                .then(|| fs.iter().find(|(i, _)| *i == n.ops[0]).map(|(_, v)| v.0))
-                .flatten()
+            let id = match n.tag {
+                tag::HOLE | tag::NOW => n.ops[0],
+                tag::APP => hole(st, TmId(Id(n.ops[0])))?,
+                _ => return None,
+            };
+            fs.iter().find(|(i, _)| *i == id).map(|(_, v)| v.0)
         },
         &mut memo,
     ))
 }
 
 /// The holes (`None`) and captures (`Some(x)`) of `t`, by id, in order,
-/// as often as each occurs in the term unfolded to a tree (`Tm::holes`).
+/// as often as each occurs in the term unfolded to a tree, without the
+/// holes of a request (`Tm::holes`).
 pub fn holes(st: &Store, t: TmId) -> Vec<(u32, Option<Sym>)> {
-    let mut out = vec![];
-    st.visit(
-        t.0,
-        &|i| !i.has_hole() && !i.has_now(),
-        &mut |_, n| match n.tag {
+    fn walk(st: &Store, t: Id, request: bool, out: &mut Vec<(u32, Option<Sym>)>) {
+        let info = st.info(t);
+        if !info.has_now() && (request || !info.has_hole()) {
+            return;
+        }
+        let n = st.node(t);
+        match n.tag {
             tag::HOLE => out.push((n.ops[0], None)),
             tag::NOW => out.push((n.ops[0], Some(Sym(n.ops[1])))),
-            _ => {}
-        },
-    );
+            tag::APP if !request && hole(st, TmId(t)).is_some() => {
+                walk(st, Id(n.ops[0]), false, out);
+                walk(st, Id(n.ops[1]), true, out);
+            }
+            _ => st.children(t, &mut |c| walk(st, c, request, out)),
+        }
+    }
+    let mut out = vec![];
+    walk(st, t.0, false, &mut out);
     out
 }
 

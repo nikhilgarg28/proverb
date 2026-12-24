@@ -8,43 +8,28 @@
 
 use super::{laws, quotient, search, term};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::shared::SharedTm;
 use proverb_store::terms::Store;
 use std::sync::Arc;
 
-// The IDs belong to elaboration. Keep procedure choice in the identity
-// of a pending proof so a change to `by` also invalidates retained fills.
-// The checker treats IDs solely as keys and checks every returned term.
-// Current values and ordinary holes use the first range.
+// The IDs belong to elaboration. The checker treats them solely as keys
+// and checks every returned term. Current values and ordinary holes use
+// the first range. A hole that a strategy fills is applied to its request
+// (`super::strategy::request`).
 pub(super) const LIMIT: u32 = 1 << 30;
-pub(super) fn request(id: u32, procedure: Option<proverb_typed::Procedure>) -> u32 {
-    use proverb_typed::Procedure::*;
-    id | match procedure {
-        None => 0,
-        Some(Compute) => LIMIT,
-        Some(Linear) => 2 * LIMIT,
-    }
-}
 
 /// A written proof met along the rewrites in force (`logic.rewrite.compare`):
 /// its hole is filled from that proof alone, which a marker fact names
 /// ([`super::search::WRITTEN_FACT`]).
 pub(super) fn written_proof(id: u32) -> u32 {
-    id | (3 * LIMIT)
+    id | LIMIT
 }
 
 pub(super) fn is_written(id: u32) -> bool {
-    id / LIMIT == 3
-}
-
-pub(super) fn procedure(id: u32) -> Option<proverb_typed::Procedure> {
-    use proverb_typed::Procedure::*;
-    match id / LIMIT {
-        1 => Some(Compute),
-        2 => Some(Linear),
-        _ => None,
-    }
+    id >= LIMIT
 }
 
 /// A hole of a logic fn's body: its id and the node that leaves it.
@@ -56,12 +41,204 @@ pub struct Hole {
     pub callee: String,
 }
 
-/// `let h : goal := ?id in h`, the form of a hole whose type is `goal`.
-pub(super) fn written(goal: c::TmTree, id: u32) -> c::TmTree {
+/// `let h : goal := hole in h`, the form of a hole whose type is `goal`.
+pub(super) fn written(goal: c::TmTree, hole: c::TmTree) -> c::TmTree {
     c::TmTree::LetE {
         ty: Box::new(goal),
-        value: Box::new(c::TmTree::Hole { id }),
+        value: Box::new(hole),
         body: Box::new(c::TmTree::Bound { i: 0 }),
+    }
+}
+
+/// `t` as [`written`] writes it: the hole's id, its goal, and the hole with
+/// its request.
+pub(super) fn as_written(t: &c::TmTree) -> Option<(u32, &c::TmTree, &c::TmTree)> {
+    match t {
+        c::TmTree::LetE { ty, value, body } if **body == (c::TmTree::Bound { i: 0 }) => {
+            Some((value.hole()?, ty, value))
+        }
+        _ => None,
+    }
+}
+
+/// [`as_written`] of a term of the store.
+pub(super) fn hole_at(st: &Store, t: c::Tm) -> Option<(u32, c::Tm, c::Tm)> {
+    match st.tm_view(t) {
+        View::LetE { ty, value, body } if st.tm_view(body) == (View::Bound { i: 0 }) => {
+            Some((c::terms::hole(st, value)?, ty, value))
+        }
+        _ => None,
+    }
+}
+
+/// The proofs that the signature of a logic fn leaves to find
+/// (`logic.prove.strategy`). Each becomes a definition of its own over
+/// what is in scope where it stands, and the signature names that. So a
+/// caller reads a signature with its proofs, and they are found once.
+pub(super) struct SignatureProofs<'a> {
+    pub path: &'a str,
+    /// The generic binders, which are variables in a signature.
+    pub generic: &'a [(String, c::TmTree)],
+    pub found: Vec<SignatureProof>,
+}
+
+/// `name : ty := value`, the generic binders still variables in both.
+pub(super) struct SignatureProof {
+    pub name: String,
+    pub ty: c::TmTree,
+    pub value: c::TmTree,
+    pub hole: Hole,
+    /// How many binders it is over besides the generic ones.
+    pub arity: usize,
+}
+
+const SIGNATURE_PROOF: &str = ".proof";
+
+/// The logic fn whose signature the definition `name` is a proof of, or
+/// itself.
+pub(super) fn signature_of(name: &str) -> &str {
+    match name.rsplit_once(SIGNATURE_PROOF) {
+        Some((path, n)) if n.bytes().all(|b| b.is_ascii_digit()) => path,
+        _ => name,
+    }
+}
+
+impl SignatureProofs<'_> {
+    /// `t`, a type in the signature under binders of the types `scope`,
+    /// with each of its `holes` named, there and in `openings`.
+    pub fn name(
+        &mut self,
+        t: c::TmTree,
+        scope: &[c::TmTree],
+        holes: &[Hole],
+        openings: &mut [super::opening::Opening],
+    ) -> c::TmTree {
+        if holes.is_empty() {
+            return t;
+        }
+        let mut named = std::collections::BTreeMap::new();
+        let mut scope = scope.to_vec();
+        let t = self.named(&t, &mut scope, holes, &mut named);
+        for o in openings {
+            let terms = [&mut o.call, &mut o.body, &mut o.proof].into_iter();
+            for t in terms.chain(&mut o.ty) {
+                *t = map_written(t, &mut vec![], &mut |id, _, _, _| named.get(&id).cloned());
+            }
+        }
+        t
+    }
+
+    fn named(
+        &mut self,
+        t: &c::TmTree,
+        scope: &mut Vec<c::TmTree>,
+        holes: &[Hole],
+        named: &mut std::collections::BTreeMap<u32, c::TmTree>,
+    ) -> c::TmTree {
+        map_written(t, scope, &mut |id, goal, hole, scope| {
+            if let Some(t) = named.get(&id) {
+                return Some(t.clone());
+            }
+            let of = holes.iter().find(|h| h.id == id)?.clone();
+            let goal = self.named(goal, scope, holes, named);
+            let name = format!("{}{SIGNATURE_PROOF}{}", self.path, self.found.len());
+            let binders = || scope.iter().rev().cloned();
+            self.found.push(SignatureProof {
+                ty: binders().fold(goal.clone(), |t, d| c::tree::pi(d, t)),
+                value: binders().fold(written(goal, hole.clone()), |t, d| c::tree::lam(d, t)),
+                name: name.clone(),
+                hole: of,
+                arity: scope.len(),
+            });
+            let generic = self.generic.iter().map(|(x, _)| c::tree::var(x));
+            let scope = (0..scope.len() as u32).rev();
+            let args = generic.chain(scope.map(|i| c::TmTree::Bound { i }));
+            let t = c::tree::apps(c::tree::c(&name, &[]), args);
+            named.insert(id, t.clone());
+            Some(t)
+        })
+    }
+}
+
+/// What [`map_written`] puts for a hole: its id, its goal and the hole with
+/// its request, under binders of these types.
+type PutFor<'f> =
+    dyn FnMut(u32, &c::TmTree, &c::TmTree, &mut Vec<c::TmTree>) -> Option<c::TmTree> + 'f;
+
+/// `t`, under binders of the types `scope`, with what `f` puts for each
+/// hole [`written`] there.
+fn map_written(t: &c::TmTree, scope: &mut Vec<c::TmTree>, f: &mut PutFor<'_>) -> c::TmTree {
+    if let Some((id, goal, hole)) = as_written(t)
+        && let Some(t) = f(id, goal, hole, scope)
+    {
+        return t;
+    }
+    let mut under = |ty: &c::TmTree, body: &c::TmTree, scope: &mut Vec<c::TmTree>| {
+        let ty = map_written(ty, scope, f);
+        scope.push(ty.clone());
+        let body = map_written(body, scope, f);
+        scope.pop();
+        (Box::new(ty), Box::new(body))
+    };
+    match t {
+        c::TmTree::App { f: g, a } => c::TmTree::App {
+            f: Box::new(map_written(g, scope, f)),
+            a: Box::new(map_written(a, scope, f)),
+        },
+        c::TmTree::Lam { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Lam { domain, body }
+        }
+        c::TmTree::Pi { domain, body } => {
+            let (domain, body) = under(domain, body, scope);
+            c::TmTree::Pi { domain, body }
+        }
+        c::TmTree::LetE { ty, value, body } => {
+            let (ty, body) = under(ty, body, scope);
+            let value = Box::new(map_written(value, scope, f));
+            c::TmTree::LetE { ty, value, body }
+        }
+        c::TmTree::IsBool { t, value } => c::TmTree::IsBool {
+            t: Box::new(map_written(t, scope, f)),
+            value: *value,
+        },
+        _ => t.clone(),
+    }
+}
+
+/// Whether the request of a hole of `t` names the constant `name`: the
+/// hole's strategy names it or runs it.
+pub(super) fn requests(t: &SharedTm, name: &str) -> bool {
+    t.read(|st, t| {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![c::terms::TmId(t)];
+        while let Some(t) = todo.pop() {
+            if !st.info(t.0).has_hole() || !seen.insert(t) {
+                continue;
+            }
+            match hole_at(st, t) {
+                Some((_, goal, hole)) => {
+                    if c::terms::constants(st, hole.0).contains(name) {
+                        return true;
+                    }
+                    todo.push(goal);
+                }
+                None => st.children(t.0, &mut |part| todo.push(c::terms::TmId(part))),
+            }
+        }
+        false
+    })
+    .unwrap_or(false)
+}
+
+/// `hole` under the id `id`, with the same request.
+pub(super) fn renumbered(hole: &c::TmTree, id: u32) -> c::TmTree {
+    match hole {
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: Box::new(renumbered(f, id)),
+            a: a.clone(),
+        },
+        _ => c::TmTree::Hole { id },
     }
 }
 
@@ -236,14 +413,14 @@ pub(super) fn instantiate(t: &c::TmTree, v: &c::TmTree) -> c::TmTree {
 
 /// Why a hole of a definition is not filled.
 pub(super) enum Unfilled {
-    /// No fact proves it.
+    /// No proof of it is found.
     Unproved {
         /// The hole's.
         id: u32,
         /// The context it stands in.
         l: Vec<(String, c::LogicalTy)>,
-        /// Why, where the program can do something about it.
-        why: Option<String>,
+        /// Why, where there is more to say than that.
+        why: Option<Why>,
     },
     /// The walk meets a form it does not look under.
     Form,
@@ -388,18 +565,21 @@ impl<'a, 'p> Walk<'a, 'p> {
         if !st.info(t.0).has_hole() {
             return Ok(t);
         }
+        if let Some((id, goal, hole)) = hole_at(st, t) {
+            let goal = self.term(st, goal)?;
+            let (hole, goal) = (self.opened(st, hole), self.opened(st, goal));
+            let proof = self
+                .solve(st, id, hole, goal)
+                .map_err(|why| Unfilled::Unproved {
+                    id,
+                    l: std::mem::take(&mut self.l),
+                    why,
+                })?;
+            return term::under(st, proof, &self.names).ok_or(Unfilled::Form);
+        }
         match st.tm_view(t) {
             View::LetE { ty, value, body } => {
-                let hole = match (st.tm_view(value), st.tm_view(body)) {
-                    (View::Hole { id }, View::Bound { i: 0 }) => Some(id),
-                    _ => None,
-                };
                 let ty = self.term(st, ty)?;
-                if let Some(id) = hole {
-                    let goal = self.opened(st, ty);
-                    let proof = self.solve(st, id, goal)?;
-                    return term::under(st, proof, &self.names).ok_or(Unfilled::Form);
-                }
                 let value = self.term(st, value)?;
                 let body = self.under(st, ty, Some(value), body)?;
                 Ok(mk::let_e(st, ty, value, body))
@@ -431,11 +611,17 @@ impl<'a, 'p> Walk<'a, 'p> {
     /// `m`, and `a = q * m + r`) as it does in a body: they join the
     /// context the search reads, each bound by a `let` around the proof
     /// found.
-    fn solve(&mut self, st: &mut Store, id: u32, goal: c::Tm) -> Result<c::Tm, Unfilled> {
+    fn solve(
+        &mut self,
+        st: &mut Store,
+        id: u32,
+        hole: c::Tm,
+        goal: c::Tm,
+    ) -> Result<c::Tm, Option<Why>> {
         // `rewrite x => unfold!(f(y));` asks for `x === u` with `u` the body
         // of `x`: true by conversion, so it needs none of the facts below
         if !is_written(id)
-            && procedure(id).is_none()
+            && matches!(st.tm_view(hole), View::Hole { .. })
             && let Some((_, [ty, ..])) = term::eq_at(st, goal)
             && matches!(st.tm_view(ty), View::Sort { u: 0 })
             && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
@@ -466,16 +652,15 @@ impl<'a, 'p> Walk<'a, 'p> {
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
         let goal = search::prop(goal);
-        self.search
-            .solution(id, self.k, st, &l, &goal)
-            .and_then(|proof| term::lets(st, proof, &facts))
-            .ok_or_else(|| {
-                let split = self.search.split_needed(id, self.k, st, &l, &goal);
-                Unfilled::Unproved {
-                    id,
-                    l: std::mem::take(&mut self.l),
-                    why: split.map(|h| search::split_advice(st, h, &self.written)),
-                }
+        let found = self.search.solution(id, hole, self.k, st, &l, &goal);
+        found
+            .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
+            .map_err(|why| {
+                why.or_else(|| {
+                    let split = self.search.split_needed(id, self.k, st, &l, &goal)?;
+                    let advice = search::split_advice(st, split, &self.written);
+                    Some(Why::Note(advice.into()))
+                })
             })
     }
 

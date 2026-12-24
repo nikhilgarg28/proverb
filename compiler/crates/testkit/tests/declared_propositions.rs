@@ -3,10 +3,6 @@
 use proverb_testkit::litmus;
 use std::path::PathBuf;
 
-/// Accepted by the language and stopped by the compiler, which cannot yet
-/// find a proof left out of a logic function's signature.
-const GAPS: [&str; 1] = ["or-right-knows-left-failed.accept.json"];
-
 #[test]
 fn the_rfc_examples_check_as_it_says() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -28,7 +24,7 @@ fn the_rfc_examples_check_as_it_says() {
         let found: Vec<String> = report.all().map(|e| e.message.clone()).collect();
         let as_said = match case["error"]["contains"].as_str() {
             Some(error) => found.iter().any(|m| m.contains(error)),
-            None => found.is_empty() != GAPS.contains(&name),
+            None => found.is_empty(),
         };
         (!as_said).then(|| format!("{name}: {found:?}"))
     });

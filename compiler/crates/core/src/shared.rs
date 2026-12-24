@@ -123,6 +123,17 @@ impl<T: Tree> Shared<T> {
         under.then_some(*id)
     }
 
+    /// What `read` finds of the term, given its id and the store that has it.
+    /// `None` for a term that no store takes ([`Self::packed`]).
+    pub fn read<R>(&self, read: impl FnOnce(&Store, Id) -> R) -> Option<R> {
+        if let Some((st, id)) = &self.0.stored {
+            return Some(read(st, *id));
+        }
+        let mut st = Store::new();
+        let id = (**self).intern(&mut st).ok()?;
+        Some(read(&st, id))
+    }
+
     /// The names of the constants the term uses.
     pub fn constants(&self) -> BTreeSet<&str> {
         let Some((st, id)) = &self.0.stored else {

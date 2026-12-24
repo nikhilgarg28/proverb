@@ -122,7 +122,11 @@ mod tests {
             ("y".into(), prop(st, &nat_ty())),
         ];
         l.extend((0..FACTS).map(|i| (format!("h{i}"), prop(st, &goal))));
+        let one_more = prop(st, &goal);
         let goal = id(st, &goal);
+        // The limit counts the facts in scope, not the goal's negation.
+        assert!(prove_id(&k, st, &l, goal, None).is_ok());
+        l.push(("one_more".into(), one_more));
         assert_eq!(
             prove_id(&k, st, &l, goal, None),
             Err(GaveUp::Cap("facts", FACTS))

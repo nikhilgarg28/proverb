@@ -352,17 +352,14 @@ impl P<'_> {
         done
     }
 
-    /// The proof after a `by` (`ops.by`): a postfix expression, `_`,
-    /// `compute` or `linear`. A `by` after it is not its own: a `prove!`
-    /// that is the proof takes none (`ops.by.where`).
+    /// The proof or strategy after a `by` (`ops.by`): `_` or a postfix
+    /// expression. A `by` after it is not its own: a `prove!` that is the
+    /// proof takes none (`ops.by.where`).
     fn proof_after_by(&mut self) {
         if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
             self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
         } else {
-            let start = self.pos;
-            let procedure = self.at_procedure();
-            let proof = self.with_outer_by(P::postfix_expr);
-            self.procedure(procedure, start, proof);
+            self.with_outer_by(P::postfix_expr);
         }
     }
 
@@ -425,24 +422,6 @@ impl P<'_> {
                 )
             }
         });
-    }
-
-    /// Whether the proof after `by` starts with the name of a procedure,
-    /// `compute` or `linear` (`logic.prove`).
-    fn at_procedure(&self) -> bool {
-        self.at_word(0, "compute") || self.at_word(0, "linear")
-    }
-
-    /// A proof that is a procedure's name alone, one word with nothing
-    /// after it, is a `ComputeProof`.
-    fn procedure(&mut self, procedure: bool, start: usize, proof: Option<Closed>) {
-        if procedure
-            && self.pos == start + 1
-            && let Some(proof) = proof
-        {
-            let p = self.open_before(proof);
-            self.close(p, ComputeProof);
-        }
     }
 
     /// The span of the operator of `tokens` tokens at the current token.
@@ -962,10 +941,7 @@ impl P<'_> {
                 // construct (`logic.rewrite.by`, `ops.by.where`)
                 if !self.outer_by && self.at_word(0, "by") {
                     self.bump();
-                    let start = self.pos;
-                    let procedure = self.at_procedure();
-                    let witness = self.expr_bp(0);
-                    self.procedure(procedure, start, witness);
+                    self.expr_bp(0);
                 }
                 ProveExpr
             }
