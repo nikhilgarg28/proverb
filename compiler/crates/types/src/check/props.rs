@@ -4,7 +4,7 @@
 use super::{Cx, Exp, Fcx, FnResult, Reason, Why, exprs, first_expr, is_pattern, proposition_of};
 use super::{and_list, item_scope, unparen};
 use crate::codes;
-use crate::items::{Mode, PropSig, condition_parts, last_segment, written_arms};
+use crate::items::{ArmSig, Mode, PropSig, condition_parts, last_segment, written_arms};
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, ItemId, ItemKind};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
@@ -234,15 +234,6 @@ impl<'r> Fcx<'_, 'r> {
         let Some(arm) = sig.arms.as_ref().and_then(|a| a.get(i)) else {
             return proof;
         };
-        let types = self.fresh_args(sig.generics.len());
-        let witnesses: Vec<Ty> = arm
-            .witnesses
-            .iter()
-            .map(|w| self.tys.subst(w.ty, &types))
-            .collect();
-        let item = self.cx.reader.item(prop);
-        let what = format!("the arm `{}::{}`", item.name, arm.name);
-        let decl = Some((item.file, arm.span));
         // `@ h` names a proof
         if let Some(h) = n
             .children()
@@ -261,8 +252,8 @@ impl<'r> Fcx<'_, 'r> {
             Some(list) => list.children().filter(|c| !c.is_token()).collect(),
             None => Vec::new(),
         };
+        self.arm_witnesses(built, prop, arm, &args);
         self.logical(|s| {
-            s.payload_args(built, &args, &witnesses, &what, decl);
             for &h in &given {
                 let exp = Exp {
                     ty: proof,
@@ -276,6 +267,53 @@ impl<'r> Fcx<'_, 'r> {
             self.wrong_parts(&arm.name, arm.parts, given.len(), "proof", at);
         }
         proof
+    }
+
+    /// The witnesses `args` of the arm `arm` of `prop`, built at `built`.
+    fn arm_witnesses(&mut self, built: Node<'r>, prop: ItemId, arm: &ArmSig, args: &[Node<'r>]) {
+        let types = self.fresh_args(self.cx.sigs.props[&prop].generics.len());
+        let witnesses: Vec<Ty> = arm
+            .witnesses
+            .iter()
+            .map(|w| self.tys.subst(w.ty, &types))
+            .collect();
+        let item = self.cx.reader.item(prop);
+        let what = format!("the arm `{}::{}`", item.name, arm.name);
+        let decl = Some((item.file, arm.span));
+        self.logical(|s| s.payload_args(built, args, &witnesses, &what, decl));
+    }
+
+    /// `P::Arm` or `P::Arm(e, ..)` at `built`, with no `@` after it: the
+    /// proof of the arm's condition is always written (`logic.prop.build`).
+    /// `None` where `def` is no arm of a proposition.
+    pub(super) fn arm_without_proof(
+        &mut self,
+        built: Node<'r>,
+        def: Option<Def>,
+        args: &[Node<'r>],
+    ) -> Option<Ty> {
+        let (prop, i) = self.arm_of(def)?;
+        let arm = self.cx.sigs.props.get(&prop)?.arms.as_ref()?.get(i)?;
+        self.arm_witnesses(built, prop, arm, args);
+        let name = format!("{}::{}", self.cx.reader.item(prop).name, arm.name);
+        let shown = if arm.witnesses.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}(..)")
+        };
+        self.report(
+            Diagnostic::new(
+                codes::PROOF_PARTS,
+                format!("`{name}` needs a proof of its condition"),
+                built.span(),
+                "no proof is given after this",
+            )
+            .note("an arm of a proposition is written with `@` and a proof of its condition")
+            .help(format!(
+                "write `{shown} @ h`, where `h` proves the condition, or `{shown} @ _` to have the proof found"
+            )),
+        );
+        Some(self.mk(Kind::Proof))
     }
 
     /// Two or more proofs, or names, for an arm with another number of

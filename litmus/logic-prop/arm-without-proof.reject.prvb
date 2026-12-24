@@ -1,0 +1,40 @@
+//~ question: Is an arm written without the proof of its condition rejected with an error that says so?
+//~ spec: logic.prop.build
+
+prop Small(n: Nat) {
+    By(x: Nat) => { x < n }
+}
+
+prop Bit(n: Nat) {
+    Zero => { n === 0 }
+    One => { n === 1 }
+}
+
+logic fn in_let() -> @Small(5) {
+    let small: @Small(5) = Small::By(1); //~ error[P0293]: `Small::By` needs a proof of its condition
+    small
+}
+
+logic fn as_result() -> @Small(5) {
+    Small::By(1) //~ error[P0293]: `Small::By` needs a proof of its condition
+}
+
+logic fn no_witness() -> @Bit(0) {
+    Bit::Zero //~ error[P0293]: `Bit::Zero` needs a proof of its condition
+}
+
+logic fn use_small(small: @Small(5)) -> @(0 === 0) { _ }
+
+logic fn as_argument() -> @(0 === 0) {
+    use_small(Small::By(1)) //~ error[P0293]: `Small::By` needs a proof of its condition
+}
+
+logic fn some_three() -> @(exists |x: Nat| x === 3) {
+    Exists::Witness(3) //~ error[P0293]: `Exists::Witness` needs a proof of its condition
+}
+
+fn runtime() {
+    let small = Small::By(1); //~ error[P0293]: `Small::By` needs a proof of its condition
+}
+
+fn main() {}
