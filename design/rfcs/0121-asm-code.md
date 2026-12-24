@@ -212,16 +212,16 @@ inline mul_add(&mut rax, &mut r9, &mut r8, &rcx);    // the body stands here
 add(&mut rax, rcx);                                  // one instruction
 ```
 
-Both forms prove the same, so one may be changed to the other at any time. Of the scanned functions
-14% on x86-64 and 8% on aarch64 call another assembly function. OpenSSL's `ecp_nistz256_point_add`
-makes 22 calls to 4 helpers. With them it has 666 instructions, and with every call expanded 2,889.
-For a helper of 64 instructions we saw no difference in speed: 6.0 ns called, 6.1 ns expanded. For
-one of two or three, such as `mul_add`, the call is most of the cost.
+Both forms prove the same, so one may be changed to the other, with two exceptions: a real call
+cannot take the caller's stack data as an operand, and on aarch64 it overwrites `x30`. Of the
+scanned functions 14% on x86-64 and 8% on aarch64 call another assembly function. OpenSSL's
+`ecp_nistz256_point_add` makes 22 calls to 4 helpers. With them it has 666 instructions, and with
+every call expanded 2,889. For a helper of 64 instructions we saw no difference in speed: 6.0 ns
+called, 6.1 ns expanded. For one of two or three, such as `mul_add`, the call is most of the cost.
 
 A call uses a copy of the body that is compiled for its registers, as a generic function is for its
 types. The copy has its own frame, so stack data goes to it by an address in a register. On aarch64
-a call writes the return address to `x30`, so an `asm fn` that makes calls has `x30` in its
-signature.
+the return address goes to `x30`, so an `asm fn` that makes calls has `x30` in its signature.
 
 Instructions read their inputs before they write, so one register may be both: `add(&mut rax, rax)`.
 That is one in five x86-64 instructions in shipped code, and one in four on aarch64. It follows from
@@ -387,7 +387,8 @@ for the proof: `fn sum_avx2(xs: &[u32]) -> u32 needs(@Has(Avx2))`.
 Between a block's first and last instruction the machine code is what is written, in that order
 (`asm.exact`). The one thing that the compiler makes in between is the move of a value into or
 out of a register, where the program writes `rax.set(x)`. Saving registers and the like stays
-outside. A block that runs is never removed, repeated or moved past another block. What the
+outside. The copy of an `asm fn` that is called has a frame around its instructions, if it has stack
+data, and a `ret`. A block that runs is never removed, repeated or moved past another block. What the
 machine cannot encode is an error, not other code. `#[align(32)]` before a loop is the one way
 to ask for padding.
 
@@ -446,9 +447,10 @@ signature speaks of an address. Accepting the RFC adds these rows to [the trust 
 | `trusted.addresses` | Every place, also one without bytes, has an address that is not 0, stays the same for as long as the variable or the loan lasts, and ends at least 4096 bytes before the end of the address space. One with bytes is aligned for its type and starts at address 4096 or later | Run-time checks in a test build; the target's memory map |
 | `trusted.cpu-features` | `has_f()` answers for every CPU that the program may run on, and a target's features are there | Comparison with the operating system's own report |
 
-`trusted.backend` gains: placing a block's instructions and jumps unchanged with the registers
-they name, keeping the code around them correct for what the block's signature
-changes, and treating a pointer whose address asm code reads as one that may come back from it.
+`trusted.backend` gains: placing a block's instructions, jumps and calls unchanged with the
+registers they name, keeping the code around them correct for what they change, the frame of a copy,
+with the return address that it saves on aarch64, and treating a pointer whose address asm code
+reads as one that may come back from it.
 
 ### Known limits
 
@@ -579,8 +581,8 @@ part of the build.
 | `asm.block.facts` | `litmus-packages/asm-code/aligned-by-a-test.accept.json`, `litmus-packages/asm-code/block-gives-a-proof.accept.json`, `litmus-packages/asm-code/block-in-expression.accept.json`, `litmus-packages/asm-code/block-keeps-its-facts.reject.json` |
 | `asm.fn` | `litmus-packages/asm-code/alias-of-an-unset-register.accept.json`, `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/fixed-register-as-a-result.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/right-and-logical-parameters.accept.json`, `litmus-packages/asm-code/arch-of-another-build-fn.reject.json`, `litmus-packages/asm-code/asm-fn-as-a-value.reject.json`, `litmus-packages/asm-code/asm-fn-called-outside.reject.json`, `litmus-packages/asm-code/broken-promise.reject.json`, `litmus-packages/asm-code/input-changed-inside.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json`, `litmus-packages/asm-code/outside-the-signature.reject.json`, `litmus-packages/asm-code/right-has-no-length.reject.json`, `litmus-packages/asm-code/same-register-twice.reject.json`, `litmus-packages/asm-code/scratch-across-rounds.reject.json`, `litmus-packages/asm-code/scratch-after-the-call.reject.json` |
 | `asm.fn.needs` | `litmus-packages/asm-code/alias-of-a-fixed-register.accept.json`, `litmus-packages/asm-code/fixed-registers-found.accept.json`, `litmus-packages/asm-code/flags-one-by-one.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/shift-by-the-lowest-byte.accept.json`, `litmus-packages/asm-code/alias-holds-the-register.reject.json`, `litmus-packages/asm-code/carry-lost.reject.json`, `litmus-packages/asm-code/fixed-register-missing.reject.json`, `litmus-packages/asm-code/register-in-a-proof-list.reject.json` |
-| `asm.fn.call` | `litmus-packages/asm-code/call-and-inline-prove-the-same.accept.json`, `litmus-packages/asm-code/call-with-the-address-of-stack-data.accept.json`, `litmus-packages/asm-code/calls-itself.accept.json`, `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/inline-call-with-stack-data.accept.json`, `litmus-packages/asm-code/call-with-stack-data.reject.json` |
-| `asm.fn.expand` | `litmus-packages/asm-code/call-and-inline-prove-the-same.accept.json`, `litmus-packages/asm-code/inline-call-with-stack-data.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/asm-fn-with-a-hint.reject.json`, `litmus-packages/asm-code/expands-to-itself.reject.json`, `litmus-packages/asm-code/inline-in-ordinary-code.reject.json`, `litmus-packages/asm-code/inline-of-an-instruction.reject.json`, `litmus-packages/asm-code/register-without-an-encoding.reject.json` |
+| `asm.fn.call` | `litmus-packages/asm-code/call-and-inline-prove-the-same.accept.json`, `litmus-packages/asm-code/call-with-the-address-of-stack-data.accept.json`, `litmus-packages/asm-code/call-with-x30.accept.json`, `litmus-packages/asm-code/calls-itself.accept.json`, `litmus-packages/asm-code/class-parameter.accept.json`, `litmus-packages/asm-code/early-return.accept.json`, `litmus-packages/asm-code/inline-call-with-stack-data.accept.json`, `litmus-packages/asm-code/call-with-stack-data.reject.json`, `litmus-packages/asm-code/call-with-x30-as-an-argument.reject.json`, `litmus-packages/asm-code/call-without-x30.reject.json`, `litmus-packages/asm-code/stack-data-handed-to-a-call.reject.json` |
+| `asm.fn.expand` | `litmus-packages/asm-code/call-and-inline-prove-the-same.accept.json`, `litmus-packages/asm-code/inline-call-with-stack-data.accept.json`, `litmus-packages/asm-code/mul-add.accept.json`, `litmus-packages/asm-code/asm-fn-with-a-hint.reject.json`, `litmus-packages/asm-code/expands-to-itself.reject.json`, `litmus-packages/asm-code/inline-in-ordinary-code.reject.json`, `litmus-packages/asm-code/inline-of-an-instruction.reject.json`, `litmus-packages/asm-code/register-without-an-encoding.reject.json`, `litmus-packages/asm-code/stack-data-handed-to-a-call.reject.json` |
 | `asm.operand` | `litmus-packages/asm-code/constant-of-four-bytes.accept.json`, `litmus-packages/asm-code/negative-constant.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/read-narrower.accept.json`, `litmus-packages/asm-code/read-what-fits.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/read-drops-by-itself.reject.json` |
 | `asm.operand.memory` | `litmus-packages/asm-code/bool-stored.accept.json`, `litmus-packages/asm-code/fill-a-new-cell.accept.json`, `litmus-packages/asm-code/local-without-a-value.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/stack-data.accept.json`, `litmus-packages/asm-code/address-register-changed-inside.reject.json`, `litmus-packages/asm-code/memory-left-without-a-value.reject.json`, `litmus-packages/asm-code/memory-of-another-size.reject.json`, `litmus-packages/asm-code/operand-left-unwritten.reject.json`, `litmus-packages/asm-code/place-that-is-no-such-value.reject.json` |
 | `asm.operand.form` | `litmus-packages/asm-code/aligned-buffer.accept.json`, `litmus-packages/asm-code/constant-of-four-bytes.accept.json`, `litmus-packages/asm-code/negative-constant.accept.json`, `litmus-packages/asm-code/operand-passed-on.accept.json`, `litmus-packages/asm-code/large-constant.reject.json`, `litmus-packages/asm-code/operand-outside-asm.reject.json`, `litmus-packages/asm-code/register-without-an-encoding.reject.json`, `litmus-packages/asm-code/two-memory-operands.reject.json`, `litmus-packages/asm-code/unaligned.reject.json` |
@@ -793,8 +795,10 @@ Implementation, each step a PR of its own after acceptance:
    `{vex3}` before them stops that. All three backends give an empty slice the address 0 today, and
    the slots of locals too small an alignment, which `trusted.addresses` rules out. Then the C
    backend in the same way. The development backend has no assembler and may use LLVM for functions
-   with asm code. A function whose asm code has a call is built without the red zone: with it, clang
-   kept a local below the stack pointer, and the call overwrote it.
+   with asm code. A function whose asm code has a call is built without the red zone, and so is every
+   function that it is inlined into: LLVM's inliner forgets the attribute. With a red zone clang kept
+   a local below the stack pointer, and the call overwrote it. The function also has to keep the
+   stack pointer aligned at the call, which clang did not do in one without calls of its own.
 6. Instructions in order of use. On x86-64 the first 300 mnemonics cover 71% of the scanned
    functions, on aarch64 the first 200 cover 83%.
 

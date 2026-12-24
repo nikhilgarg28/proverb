@@ -29,14 +29,14 @@ How does a program say exactly which instructions run, and still prove what it d
 - where an instruction uses only a part of a number, the code says so, unless a proof shows that
   nothing is lost (choice A1);
 - a pointer in a register gives no right to memory;
-- whether an `asm fn` is called or copied in place is chosen at each call, with `inline`;
+- in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
 - ordinary code has labels on loops and on plain blocks, for `break` and `continue` without
   arguments (choice A9). A guaranteed tail call is for a later RFC, with
   [call-qualifiers](call-qualifiers.md).
 
-Two choices are open. They are in order of how hard they are to change later. Seven more follow from
+Two choices are open. They are in order of how hard they are to change later. Six more follow from
 what the owner has said, or are easy to change later, and hold unless the owner objects.
 
 ## To decide
@@ -87,7 +87,6 @@ code.
 | A6 | A load stays inside what it was lent, even where reading past the end cannot crash | A pointer gives no right to memory. By their names, 148 of 247 x86-64 string functions of glibc may read past the end, and those need another form | The first thing to add, as a load of its own form |
 | A8 | Left out: MMX and x87, scalable vectors, stack switches, system calls, CPU modes, atomics | MMX and x87 are old and block 12% of the x86-64 functions. The rest is rare in the scanned code | Fiber switches and atomics next, by need |
 | A13 | A branch that writes a register needs a line, `set = _;`, to carry on that it is `Set` | It is the rule for every other fact, and one for registers alone would be an exception | Can be added for all facts at once, or for `Set` alone |
-| A14 | In asm code `f(..)` is a real call, and `inline f(..)` puts the body in place | Each call then says what the CPU runs, and code never grows without a word in the source. The cost is writing `inline` before each short helper | Hard to change, so say so if you disagree |
 
 A10 of earlier versions, about proofs of products, is gone: a register copied with `mov` is now
 known to hold the same value.
@@ -176,4 +175,10 @@ their names in the architecture's module is gone.
 The owner asked why an `asm fn` is always expanded in place: "Shouldn't that be configurable
 behavior of sort? Maybe we bring up inline as a keyword in ASM already and figure out if we want to
 bring it out to other functions later or not." So `inline` before a call is part of this RFC, for
-asm code. A14 is new: what a call without the word is.
+asm code. The owner agreed that a call without the word is a call instruction.
+
+The fourteenth review, by one more, looked at the imports and at the rules for calls. It found that
+the place of `ret` had no consistent reading, and that the frame of a called function could step
+over the end of the stack unnoticed. Both are fixed, with a trap of LLVM for the build, two examples
+that lacked an import, and texts that still said that no call exists. These repairs were checked by
+their author only.

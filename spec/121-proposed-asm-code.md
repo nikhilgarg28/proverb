@@ -51,7 +51,7 @@ The parts of asm code that run are these and no others:
 Any other code that would run is an error that names the construct: an
 operator, a call of another function, a `match`, a `for`, a `using`, a `?`, an
 assignment to a register or from one ordinary place to another, a closure, an `asm` block in asm
-code. So nothing is ever dropped, allocated or called by asm code.
+code. So asm code drops and allocates nothing, and calls no ordinary function.
 
 r[asm.proof]
 Logical code may stand in asm code wherever it may stand in a function's body:
@@ -420,10 +420,14 @@ The compiler makes one copy for each choice of type and const arguments, of regi
 addresses of `Mem` arguments, as it makes one of a generic function for each choice of types. The
 copy uses the registers that the call names. The call moves nothing and saves nothing.
 
-Where a path ends the body, by `return` or at its end, the copy has `ret`. An `if c { return; }`
-jumps to the last of these. The stack data of a copy lies in a frame of its own. The compiler makes
-room for it before the first instruction and gives it back before each `ret`, with instructions that
-change no flag and no register that asm code can name.
+The stack data of a copy lies in a frame of its own. The compiler makes room for it before the first
+instruction, and touches each page of it in order, so that a stack that is full stops the program as
+it does elsewhere. The copy returns by giving the room back, and `ret`. None of this changes a flag
+or a register that asm code can name. The stack pointer is aligned at each call for what the copies
+behind it need.
+
+Where `asm.flow` makes a jump of a `return`, it goes to the end of the copy. The copy returns there,
+if such a jump or a path through the body arrives. Any other `return` returns in its place.
 
 A frame place of the caller lies elsewhere for the copy. So a `Mem` argument whose address has one
 as its base, or is one, is an error that names both ways out: `inline`, or its address in a
@@ -452,9 +456,10 @@ where the call is, with the call's registers and places in place of the paramete
 instruction and no frame, and the stack data of `f` is in the frame around the call. `inline` is
 about this one call. The calls in the body of `f` are what they are there.
 
-`inline` is a word of asm code only, and stands only before a call. An instruction is itself in any
-case, so `inline` before one is an error. An `asm fn` takes no hint on inlining, since each call
-says it.
+`inline` is a word of asm code only, and stands only before a call. Something else that is called
+`inline` or `jump` cannot be named in asm code, and the error asks to rename it. An instruction is
+itself in any case, so `inline` before one is an error. An `asm fn` takes no hint on inlining, since
+each call says it.
 
 An `asm fn` whose body has an `inline` call of itself is an error. One that would expand to itself
 through others has no code, so a program that calls it is refused when its code is made.
@@ -462,8 +467,8 @@ through others has no code, so a program that calls it is refused when its code 
 A call that satisfies the signature fails when the copy or the expansion is made only where it could
 not be known at the declaration: a place or a static too far off, or a jump too long, for the
 instruction (`asm.exact`), an address with a const parameter in it (`asm.mem.address`), and a `Mem`
-parameter that the body hands to a call and that is a frame place there. The error names the call
-and the instruction.
+parameter that the body hands to a call, where it is a frame place or its address starts at one. The
+error names the call and the instruction.
 
 ## Operands
 
@@ -931,8 +936,8 @@ No instruction is declared that
   rounding mode;
 - reads something that other instructions change and no register stands for, such as the adjust
   flag;
-- jumps other than as a condition, calls, returns, or enters the operating system. A call stands
-  between two blocks;
+- jumps other than as a condition, calls, returns, or enters the operating system. A call of an
+  ordinary function stands between two blocks;
 - uses thread or segment registers, or needs a privilege;
 - orders memory between threads, or stores outside that order, as non-temporal stores do.
 

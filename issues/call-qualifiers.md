@@ -1,4 +1,4 @@
-# `jump f(..)` and `inline f(..)`: how one call is made
+# `inline f(..)` and `jump f(..)` in ordinary code: how one call is made
 
 - **Kind:** design
 - **Status:** later
@@ -71,4 +71,4 @@ those to asm code, and to look at tail calls in an RFC of their own.
 
 The owner asked whether `inline` should be offered before a call, and agreed to plan it with `jump`
 in one later RFC. The owner then moved `inline` in asm code into RFC 0121, "and figure out if we
-want to bring it out to other functions later or not".
+want to bring it out to other functions later or not", and asked for this issue about the others.

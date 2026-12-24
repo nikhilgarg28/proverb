@@ -12,7 +12,7 @@ when it is out of date.
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
-| [Whether an `asm fn` is called or its body put in place is chosen by the program, with `inline`](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
+| [In asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place](asm-calls-are-inline-by-choice.md) | 2026-12-24 20:54Z | `asm.fn.call`, `asm.fn.expand` (proposed) | — |
 | [Assembly code calls only `asm fn`s, never ordinary functions; logical code is allowed in it](asm-code-calls-only-asm-fns.md) | 2026-12-22 20:30Z | `asm.code` (proposed) | — |
 | [The registers and flags that an instruction fixes are found through its `needs` and not written at a call](asm-fixed-registers-are-implied.md) | 2026-12-24 00:28Z | `asm.fn.needs` (proposed) | — |
 | [A named instruction is emitted exactly as written, and as many instructions as possible are offered](asm-instructions-are-emitted-as-written.md) | 2026-12-22 17:03Z | `asm.exact`, `asm.instr` (proposed) | — |

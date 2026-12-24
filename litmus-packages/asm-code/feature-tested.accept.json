@@ -10,7 +10,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::arch::x86_64::{has_popcnt, popcnt};\nfn ones(x: u64) -> u64 {\n    if cfg!(target_arch = \"x86_64\") && has_popcnt() {\n        asm x86_64 { rcx.set(x); popcnt(&mut rax, rcx); rax.get() }\n    } else {\n        0\n    }\n}\n"
+    "app/src/lib.prvb": "#[cfg(target_arch = \"x86_64\")]\nuse std::arch::x86_64::{has_popcnt, popcnt};\nfn ones(x: u64) -> u64 {\n    if cfg!(target_arch = \"x86_64\") && has_popcnt() {\n        asm x86_64 { rcx.set(x); popcnt(&mut rax, rcx); rax.get() }\n    } else {\n        0\n    }\n}\n"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
