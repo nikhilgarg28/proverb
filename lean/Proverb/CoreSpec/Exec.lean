@@ -1033,24 +1033,22 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     if (D.sig f.callee).isNone then throw (noSig f.callee)
     let S ← if D.scopeExit f.callee then do
       -- `RValOk.exitCall`
-      let (x, q) ← match as with
-        | [.shr (.loc x), .val (.move q)] | [.mut (.loc x), .val (.move q)]
-        | [.shr (.loc x), .val (.copy q)] | [.mut (.loc x), .val (.copy q)] => pure (x, q)
-        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place")
+      let x ← match as with
+        | [.shr (.loc x), .val _] | [.mut (.loc x), .val _] => pure x
+        | _ => throw (err "core.check.enter.pinned" "exit is called with &x for the hold and a permission by value")
       let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter.pinned" s!"{x} is not a hold")
-      let (rq, _, _) ← place K D O S q
-      need (h.entered && h.pinned == some rq && h.exitFn == some f)
-        (err "core.check.enter.pinned" "the place is not the one pinned to this hold, or the function is not its exit")
+      need (h.entered && !h.exited && h.exitFn == some f)
+        (err "core.check.enter.pinned" "no scope is entered through this hold, or the function is not its exit")
       -- What an exclusive scope lent may have been written meanwhile.
       let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
       let S ← if h.own.isSome then do
           let w ← fresh S
           pure (S.rewritten K.snap K.var x l.ty w)
         else pure S
-      -- Only this call may move the pinned place: unpin for it, then apply
-      -- all ordinary call checks.
+      -- The entry ends with this call, to which all ordinary call checks
+      -- apply: they give the permission its type.
       pure { S with holds := S.holds.map fun h' =>
-        if h'.name == x then { h' with pinned := none, own := none, exited := true } else h' }
+        if h'.name == x then { h' with own := none, exited := true } else h' }
     else pure S
     let (fs, σ, S2, ws, _) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
@@ -1231,7 +1229,7 @@ def yieldedWhole : Content Tm LT → Chk (List Tm)
 /-- `Releases`. The names `zs` are given for the hold of an accessor call. -/
 def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm LT) := do
   let some h := S.holds.find? (·.name == x) | throw (err "core.check.release" s!"{x} is not a hold in force")
-  need (!h.entered || h.exited) (err "core.check.enter.pinned" "the pinned permission has not been passed to exit")
+  need (!h.entered || h.exited) (err "core.check.enter.pinned" "the scope entered through the hold has not been exited")
   need (S.held.all fun e => e.1.root != .loc x) (err "core.check.release" "a hold derived from this one is in force")
   let some l := S.lookup x | throw (err "core.ctx" s!"no local {x}")
   match h.kind, h.held with
@@ -1796,7 +1794,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .release x zs s => do
     let S1 ← releases K D O S x zs
     inRest <| checkStmt sig J S1 s
-  | .enter v f x key pin facts s => do
+  | .enter v f x key facts s => do
     let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
     need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
     need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")
@@ -1829,26 +1827,13 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         locals := S0.locals ++ [(v, { ty := T, content := .whole (K.var v) })]
         logic := S0.logic ++ [(v, K.snap T)] }
       (σ.bind fs.result (K.var v)) facts (fs.gives.drop 1)
-    let (rq, _, _) ← place K D O S1 pin
-    need (rq.root == .loc v) (err "core.check.enter" "the pinned place is not a part of the result")
-    -- A pinned field leaves the result open one level, so the exit call
-    -- can move it out without opening a held place.
-    let S1 ← match rq.path with
-      | [] => pure S1
-      | [.field _] => do
-        let some fsT := D.fieldsOf T | throw (err "core.check.enter" "the result has no fields")
-        need (!O.sealedFrom T S1.module)
-          (err "perm.struct" "the struct is sealed: its fields are opened only in its own module")
-        pure (S1.setContent v (.opened (fsT.map fun e =>
-          (e.1, K.substTy (K.siblings (K.var v) fsT) e.2, .whole (K.part (K.var v) (.field e.1)))) (O.linear T)))
-      | _ => throw (err "core.check.enter" "the pinned place is the result or one of its fields")
     let some target := D.exitOf f (K.var key)
       | throw (err "core.check.enter.pinned" "the implementation names no exit")
     inRest <| checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
           if h'.name = x then
-            { h' with entered := true, pinned := some rq, exitFn := some target
+            { h' with entered := true, exitFn := some target
                       own := if exclusive then some { root := .loc x } else none }
           else h' } s
 termination_by s => sizeOf s
