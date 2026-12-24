@@ -1947,6 +1947,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
     let k = Kernel::new(st, &program).scoped(vec![TyParam {
         phantom: false,
         name: "T".into(),
+        r#const: false,
         maybe_linear: false,
         copy: false,
         bounds: vec![at("Sub", vec![("key".into(), key("T"))])],
