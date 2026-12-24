@@ -19,13 +19,15 @@ use proverb_core::chapter13::terms::{Terms, View, any_var, instantiate, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
+use super::super::deciders::{self, Decider};
+use super::super::decision::Decision;
+use super::super::decisions;
 use super::super::linear::prove_id as linear;
 use super::super::search::{constructors_differ, injections_of, prop, prop_of};
 use super::super::term::{
     Along, Tm, abstract_term, app, args_of, beta_head, bind_var, bool_eq, bool_value, each, eq_at,
     eq_parts, head, head_const, is_const, konst, negation, occurs, pi, plain_parts, spine, tm,
 };
-use super::super::{deciders, decisions};
 use super::run::{Machine, R};
 use super::term::{
     Binder, Context, Logic, apps, arguments, arity, closed, conditional, replaced, within,
@@ -180,6 +182,10 @@ struct Broad<'h, 'a, 'p> {
     /// [`Self::calls`] of each term asked for.
     calls: FxMap<Tm, Rc<[Tm]>>,
     ifs: FxMap<Tm, Rc<[Tm]>>,
+    /// [`Self::decides`] of each term asked for.
+    deciders: FxMap<Tm, Option<(Decider, Tm)>>,
+    /// [`Self::decision`] of each term and value asked for.
+    decisions: FxMap<(Tm, bool), Option<Decision>>,
     matched: FxMap<Tm, Rc<[Tm]>>,
     /// What each call compared by [`Self::congruences`] is.
     sorts: FxMap<Tm, Sort>,
@@ -216,6 +222,8 @@ impl Host<'_, '_> {
             spells: FxMap::default(),
             calls: FxMap::default(),
             ifs: FxMap::default(),
+            deciders: FxMap::default(),
+            decisions: FxMap::default(),
             matched: FxMap::default(),
             sorts: FxMap::default(),
             steps: 0,
@@ -909,9 +917,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             }
         }
         [true, false].into_iter().find_map(|value| {
-            let logic = &mut self.host.logic;
-            let decision = decisions::to_prove(logic.k, logic.st, d, value)?;
-            let says = decision.said(logic.st, value);
+            let decision = self.decision(d, value)?;
+            let says = decision.said(self.st(), value);
             let p = self.quick(b, says)?;
             Some((value, decision.goal(self.st(), value, p)))
         })
@@ -919,9 +926,25 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
 
     /// The proposition that `d` decides, where it is a decider at its
     /// arguments (`logic.decide.facts`).
-    fn decides(&mut self, d: Tm) -> Option<(deciders::Decider, Tm)> {
+    fn decides(&mut self, d: Tm) -> Option<(Decider, Tm)> {
+        if let Some(known) = self.deciders.get(&d) {
+            return *known;
+        }
         let logic = &mut self.host.logic;
-        deciders::read(logic.k, logic.st, d)
+        let found = deciders::read(logic.k, logic.st, d);
+        self.deciders.insert(d, found);
+        found
+    }
+
+    /// What proves `d = value`, where `d` decides a proposition.
+    fn decision(&mut self, d: Tm, value: bool) -> Option<Decision> {
+        if let Some(known) = self.decisions.get(&(d, value)) {
+            return *known;
+        }
+        let logic = &mut self.host.logic;
+        let found = decisions::to_prove(logic.k, logic.st, d, value);
+        self.decisions.insert((d, value), found);
+        found
     }
 
     /// What `h : d = value` says, with its proof, where `d` decides a
@@ -1322,8 +1345,7 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
         // that `d` decides `p` with `true` is `p`
         if let Some((d, value)) = decided(self.st(), goal)
             && self.known(&b, goal).is_none()
-            && let logic = &mut self.host.logic
-            && let Some(decision) = decisions::to_prove(logic.k, logic.st, d, value)
+            && let Some(decision) = self.decision(d, value)
         {
             let says = decision.said(self.st(), value);
             let p = self.prove(b, says, depth)?;
@@ -1720,8 +1742,8 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
 
     /// The decider that the call in the fact `p` opens to.
     fn opens_to(&mut self, p: Tm) -> Option<Tm> {
-        let [_, _, d] = data_equation(self.st(), p)?;
-        self.decides(d).is_some().then_some(d)
+        let [ty, _, d] = data_equation(self.st(), p)?;
+        (is_const(self.st(), ty, "Bool") && self.decides(d).is_some()).then_some(d)
     }
 
     /// `goal` where `p` holds as well, as a function of the proof of `p`.
