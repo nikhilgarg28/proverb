@@ -1,0 +1,81 @@
+error[P0237]: `Direct` leads back to itself at ever larger types
+ --> app/main.prvb:5:8
+  |
+5 | struct Direct<T> { value: T, next: Option<Ptr<Direct<(T, T)>>> }
+  |        ^^^^^^ a value of this type would need types without end
+  |
+  = `Direct<T>` uses `Direct<(T, T)>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Listed` leads back to itself at ever larger types
+ --> app/main.prvb:7:6
+  |
+7 | enum Listed<T> { End, More(T, Ptr<[Listed<Option<T>>; 2]>) }
+  |      ^^^^^^ a value of this type would need types without end
+  |
+  = `Listed<T>` uses `Listed<Option<T>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Called` leads back to itself at ever larger types
+ --> app/main.prvb:9:8
+  |
+9 | struct Called<T> { value: T, call: fn(&Called<Ptr<T>>) -> bool }
+  |        ^^^^^^ a value of this type would need types without end
+  |
+  = `Called<T>` uses `Called<Ptr<T>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Left` leads back to itself at ever larger types
+  --> app/main.prvb:12:8
+   |
+12 | struct Left<A, B> { a: A, b: B, right: Ptr<Right<B, A>> }
+   |        ^^^^ a value of this type would need types without end
+   |
+   = `Right<C, D>` uses `Left<D, Option<C>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Right` leads back to itself at ever larger types
+  --> app/main.prvb:13:8
+   |
+13 | struct Right<C, D> { left: Ptr<Left<D, Option<C>>> }
+   |        ^^^^^ a value of this type would need types without end
+   |
+   = `Right<C, D>` uses `Left<D, Option<C>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Held` leads back to itself at ever larger types
+  --> app/main.prvb:17:8
+   |
+17 | struct Held<T> { value: T, holder: Holder<Held<Holder<T>>> }
+   |        ^^^^ a value of this type would need types without end
+   |
+   = `Held<T>` uses `Held<Holder<T>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Defined` leads back to itself at ever larger types
+  --> app/main.prvb:23:8
+   |
+23 | struct Defined<T: Shape> { value: Ptr<T::Out> }
+   |        ^^^^^^^ a value of this type would need types without end
+   |
+   = `<Wrap<T> as Shape>::Out` uses `Defined<Wrap<Wrap<T>>>`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Doubled` leads back to itself at ever larger types
+  --> app/main.prvb:30:8
+   |
+30 | struct Doubled<T: Paired> { value: Ptr<T::Pair> }
+   |        ^^^^^^^ a value of this type would need types without end
+   |
+   = `<(A, B) as Paired>::Pair` uses a type built from `Self`
+help: use the type at the same arguments where it leads back to itself
+
+error[P0237]: `Projected` leads back to itself at ever larger types
+  --> app/main.prvb:34:8
+   |
+34 | struct Projected<T: Shape> { value: T, next: Ptr<Projected<T::Out>> }
+   |        ^^^^^^^^^ a value of this type would need types without end
+   |
+   = `Projected<T>` uses `Projected<<T as Shape>::Out>`
+help: use the type at the same arguments where it leads back to itself
+

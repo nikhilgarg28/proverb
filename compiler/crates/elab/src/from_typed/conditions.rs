@@ -103,9 +103,9 @@ struct Condition<'e> {
 }
 
 enum Form<'e> {
-    /// A single test and the proposition it states, written out; its value,
-    /// where that is made already ([`Body::first_test`]).
-    Test(&'e t::Expr, Option<TmTree>, Option<c::Operand>),
+    /// A single test and the proposition it states; its value, where that
+    /// is made already ([`Body::first_test`]).
+    Test(&'e t::Expr, Option<c::Tm>, Option<c::Operand>),
     Not(Box<Condition<'e>>),
     Pair {
         and: bool,
@@ -192,39 +192,42 @@ impl Condition<'_> {
         let Form::Test(_, Some(states), _) = &self.form else {
             return None;
         };
-        let proof = tested(states, value, tr::var(h))?;
-        Some(tr::id(st, &proof))
+        let h = mk::var(st, h);
+        tested(st, *states, value, h)
     }
 }
 
 /// That the single test which states `states` came to `value`, by `h`, that
 /// its `bool` did.
-fn tested(states: &TmTree, value: bool, h: TmTree) -> Option<TmTree> {
+fn tested(st: &mut Store, states: c::Tm, value: bool, h: c::Tm) -> Option<c::Tm> {
     // `x != y` states `!(x === y)`, and its `bool` is `!` of the one of `x == y`
-    let (compared, negated) = match search::negation(states) {
-        Some(equal) => (equal, true),
-        None => (states, false),
+    let (compared, negated) = match term::pi(st, states) {
+        Some((equal, never)) if term::is_const(st, never, "False") => (equal, true),
+        _ => (states, false),
     };
-    let Some((decider, x, y)) = search::decider(compared) else {
-        let [_, b, _] = search::equation_of(states)?;
+    let Some(decider) = deciders::of(st, compared) else {
+        let [_, b, _] = term::eq_parts(st, states)?;
         return Some(match value {
             true => h,
-            false => tr::apps(tr::c("Bool.eq_false.ne", &[]), [b.clone(), h]),
+            false => lemma(st, "Bool.eq_false.ne", &[b, h]),
         });
     };
-    let of = |lemma: &str, h: TmTree| {
-        let lemma = tr::c(&format!("{decider}.{lemma}"), &[]);
-        tr::apps(lemma, [x.clone(), y.clone(), h])
-    };
     if !negated {
-        return Some(of(if value { "sound" } else { "refute" }, h));
+        return Some(match value {
+            true => decider.sound(st, h),
+            false => decider.refute(st, h),
+        });
     }
-    let equal = tr::apps(tr::c(decider, &[]), [x.clone(), y.clone()]);
-    let h = tr::apps(tr::c(&format!("Bool.not.{value}"), &[]), [equal, h]);
+    let h = lemma(st, &format!("Bool.not.{value}"), &[decider.term(), h]);
     Some(match value {
-        true => of("refute", h),
+        true => decider.refute(st, h),
         // `!(x != y)` is `!!(x === y)`
-        false => tr::lam(states.clone(), tr::app(tr::bound(0), of("sound", h))),
+        false => {
+            let whole = mk::bound(st, 0);
+            let equal = decider.sound(st, h);
+            let never = mk::app(st, whole, equal);
+            mk::lam(st, states, never)
+        }
     })
 }
 
@@ -342,8 +345,9 @@ impl Body<'_> {
     fn condition<'e>(&mut self, e: &'e t::Expr, wanted: bool) -> Condition<'e> {
         let Some(parts) = parts(e) else {
             let states = if wanted { self.states(e) } else { None };
+            let states = states.map(|p| self.id(&p));
             return Condition {
-                states: states.as_ref().map(|p| self.id(p)),
+                states,
                 form: Form::Test(e, states, None),
             };
         };
@@ -730,13 +734,11 @@ impl Body<'_> {
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
-            let proved = fx.join_kept(&j, &mut params)?;
+            let kept = fx.join_kept(&j, &mut params)?;
             if common {
                 fx.keep_common(&mut params);
             }
-            for h in proved {
-                fx.save_reads(h)?;
-            }
+            fx.after_kept(kept)?;
             let saved = mem::take(&mut fx.seg.frames);
             let start = fx.standing(known);
             Ok((saved, start, other(fx, came)?))

@@ -311,6 +311,40 @@ fn warm_lending_rebases_keys_when_an_earlier_body_grows() {
     }
 }
 
+/// A type in a kept body may name a local, an argument or a field of a
+/// value there as its index. An edit above the function moves all three.
+#[test]
+fn warm_indices_rebase_when_an_earlier_body_grows() {
+    let w = Workspace::new();
+    for seed in ["41u32", "40u32.wrapping_add(2u32)"] {
+        let source = r#"
+use std::logical::Nat;
+
+fn seed() -> u32 { SEED }
+
+#[derive(Phantom, !Discard)]
+struct Token<n: Nat> { _seal: () }
+#[derive(!Discard)]
+struct Held { k: Nat, t: Token<k> }
+
+logic fn two() -> Nat { 2 }
+fn mint<n: Nat>() -> Token<n> { Token { _seal: () } }
+fn spend<n: Nat>(t: Token<n>) { let Token { _seal } = t; }
+fn some() -> (k: Nat, t: Token<k>) { (4, mint()) }
+fn exact(n: Nat, t: Token<n>) { spend(t) }
+fn look<n: Nat>(_t: &Token<n>) {}
+
+fn local() { let (_k, t) = some(); spend(t) }
+fn argument() { exact(two(), mint()) }
+fn field(h: &Held) { look(&h.t) }
+
+fn main() -> u32 { local(); argument(); seed() }
+"#;
+        w.write("main.prvb", source.replace("SEED", seed));
+        success(w.run(&["check", "main.prvb"]));
+    }
+}
+
 #[test]
 fn build_run_statuses_profiles_and_stage_timings() {
     let w = Workspace::new();
@@ -1166,13 +1200,49 @@ fn main() -> u32 { if total(3) == 3000 { 42 } else { 1 } }",
     }
 }
 
+/// A build for some processors selects the code written for them, and a
+/// check with the same option checks that code.
+#[test]
+fn target_cpu_decides_the_features_cfg_sees() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "#[cfg(target_feature = \"avx2\")] fn wide() -> u32 { true }
+#[cfg(not(target_feature = \"avx2\"))] fn wide() -> u32 { 1 }
+fn main() -> u32 { wide() }",
+    );
+    let check = |target: &str, cpu: &str| {
+        w.run(&[
+            "check",
+            "main.prvb",
+            "--target",
+            target,
+            "--target-cpu",
+            cpu,
+        ])
+    };
+    let (linux, arm) = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu");
+    for (cpu, accepted) in [("x86-64", true), ("x86-64-v2", true), ("x86-64-v3", false)] {
+        let out = check(linux, cpu);
+        assert_eq!(out.status.success(), accepted, "{cpu}: {}", text(&out));
+    }
+    let out = check(arm, "x86-64-v3");
+    let message = "`x86-64-v3` is a processor for x86_64, not for `aarch64-unknown-linux-gnu`";
+    assert!(text(&out).contains(message), "{}", text(&out));
+    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        let build = ["build", "main.prvb", "--profile=release"];
+        success(w.run(&build));
+        let out = w.run(&[&build[..], &["--target-cpu=x86-64-v3"]].concat());
+        assert!(!out.status.success() && text(&out).contains("P0200"));
+    }
+}
+
 #[test]
 fn target_cpu_is_refused_where_llvm_generates_no_code() {
     let w = Workspace::new();
     w.write("main.prvb", "fn main() {}");
     for args in [
-        &["check", "main.prvb", "--backend=llvm"][..],
-        &["build", "main.prvb", "--backend=llvm", "--emit=header"],
+        &["build", "main.prvb", "--backend=llvm", "--emit=header"][..],
         &["build", "main.prvb", "--backend=cranelift"],
         &["build", "main.prvb", "--backend=c"],
     ] {
@@ -2203,6 +2273,111 @@ fn known_values() {}
     );
     let args = ["check", "--pointer-width", "32", "--endian", "big"];
     success(w.run(&args));
+}
+
+/// `cfg.predicate`: facts are the selected target's, never the host's. One
+/// workspace checks for one target after another, so no kept result of one
+/// may answer for the next.
+#[test]
+fn cfg_facts_are_those_of_the_target_named() {
+    let w = Workspace::new();
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("arm/src")).unwrap();
+    w.write("arm/Proverb.toml", "[package]\nname = \"arm\"\n");
+    w.write("arm/src/lib.prvb", "pub fn word() -> u32 { 4u32 }");
+    w.write(
+        "app/Proverb.toml",
+        "[package]\nname = \"app\"\n\
+         [target.'cfg(target_arch = \"aarch64\")'.dependencies]\n\
+         arm = { path = \"../arm\" }\n",
+    );
+    let facts = |triple: &str| match triple {
+        "x86_64-unknown-linux-gnu" => {
+            r#"target_arch = "x86_64", target_os = "linux", target_vendor = "unknown",
+               target_env = "gnu", target_feature = "sse2", not(target_feature = "neon"), unix"#
+        }
+        "aarch64-apple-darwin" => {
+            r#"target_arch = "aarch64", target_os = "macos", target_vendor = "apple",
+               target_env = "", target_feature = "neon", not(target_feature = "sse2"), unix"#
+        }
+        _ => {
+            r#"target_arch = "x86", target_os = "windows", target_vendor = "pc",
+               target_env = "msvc", target_has_atomic = "64", not(unix), windows,
+               target_has_atomic = "ptr", target_pointer_width = "32""#
+        }
+    };
+    let triples = [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "i686-pc-windows-msvc",
+    ];
+    for expected in triples {
+        // the body holds for one target and is a type error for the others
+        w.write(
+            "app/src/lib.prvb",
+            format!(
+                "#[cfg(all({facts}))] pub fn word() -> u32 {{ 8u32 }}\n\
+                 #[cfg(not(all({facts})))] pub fn word() -> u32 {{ true }}\n\
+                 #[cfg(target_arch = \"aarch64\")] pub fn other() -> u32 {{ arm::word() }}\n",
+                facts = facts(expected)
+            ),
+        );
+        for triple in triples.iter().chain(&triples) {
+            let output = w.run(&["check", "--target", triple, "app"]);
+            if *triple == expected {
+                success(output);
+            } else {
+                assert!(!output.status.success(), "{expected} under {triple}");
+                assert!(text(&output).contains("P0200"), "{}", text(&output));
+            }
+        }
+    }
+    let unknown = w.run(&["check", "--target", "x86_64-unknown-plan9", "app"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(text(&unknown).contains("does not know the target `x86_64-unknown-plan9`"));
+}
+
+/// Facts of another target must never select the code of a program that is
+/// made for this machine.
+#[test]
+fn only_a_c_compiler_builds_for_another_target() {
+    let w = Workspace::new();
+    w.write("main.prvb", "fn main() -> u32 { 0u32 }");
+    // the same pointers, byte order and C types as x86-64 Linux
+    let other = if cfg!(target_vendor = "apple") {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "aarch64-apple-darwin"
+    };
+    let run = |args: &[&str], cc: Option<&str>| {
+        let mut command = w.command(args);
+        command.args(["--target", other, "main.prvb"]);
+        match cc {
+            Some(cc) => command.env("CC", cc),
+            None => command.env_remove("CC"),
+        };
+        command.output().unwrap()
+    };
+    for (args, reason) in [
+        (&["run"][..], "cannot run here"),
+        (
+            &["build", "--backend", "cranelift"],
+            "only for this machine",
+        ),
+        (&["build", "--backend", "llvm"], "only for this machine"),
+        (&["build", "--backend", "c"], "set CC to one"),
+        (
+            &["build", "--backend", "c", "--emit", "obj"],
+            "set CC to one",
+        ),
+    ] {
+        let output = run(args, None);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(text(&output).contains(reason), "{}", text(&output));
+    }
+    success(run(&["check"], None));
+    success(run(&["build", "--emit", "c", "-o", "out.c"], None));
+    success(run(&["build", "--backend", "c"], Some("cc")));
 }
 
 #[test]
@@ -5614,11 +5789,15 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
          #[derive(Model, PartialEq)] struct Pair { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<Pair> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x && a.y == b.y }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); let e1 = <Nat as PartialEquiv>::symm(a.y, b.y, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); let e1 = <Nat as PartialEquiv>::trans(a.y, b.y, c.y, _, _); _ }
          }",
         "use std::logical::{ModelOf, PartialEquiv};
          #[derive(Model, PartialEq)] struct R { x: u32, y: u32 }
          impl PartialEquiv for ModelOf<R> {
              logic fn equiv(a: Self, b: Self) -> Prop { a.x == b.x }
+             logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == a) => unfold!(<Self as PartialEquiv>::equiv(b, a)); let e0 = <Nat as PartialEquiv>::symm(a.x, b.x, _); _ }
+             logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) { rewrite (a == b) => unfold!(<Self as PartialEquiv>::equiv(a, b)); rewrite (b == c) => unfold!(<Self as PartialEquiv>::equiv(b, c)); rewrite (a == c) => unfold!(<Self as PartialEquiv>::equiv(a, c)); let e0 = <Nat as PartialEquiv>::trans(a.x, b.x, c.x, _, _); _ }
          }",
         "logic fn equiv(a: Nat, b: Nat) -> Prop { a === a && b === b }
          fn bad() { prove!(equiv(1,2)); }",

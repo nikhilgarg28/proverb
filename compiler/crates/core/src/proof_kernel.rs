@@ -9,12 +9,14 @@
 pub mod corpus;
 mod inductive;
 pub use inductive::{Ctor, Inductive};
+mod memo;
 mod prelude;
 pub mod seal;
 pub mod stored;
 pub mod unfold;
 
 use crate::intern::FxMap as HashMap;
+use memo::{Memo, Reach};
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,17 @@ pub const WRONG_VALUE: &str = "inferred and claimed types differ";
 /// The rejection of a defined variable of a context whose value is not of
 /// its type.
 pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
+
+/// A value whose inferred type is not its claimed one, whose sort is
+/// `sort`: for a proof, one of another proposition ([`WRONG_PROOF`]),
+/// which the diagnostic tells apart.
+fn mismatch(sort: u32) -> String {
+    if sort == 0 {
+        WRONG_PROOF.into()
+    } else {
+        WRONG_VALUE.into()
+    }
+}
 
 /// Diagnostic evidence from a failed annotation: the `let`, and its index
 /// in the leading chain where it has one. Export it only when admission
@@ -81,7 +94,8 @@ pub enum Term {
 pub struct Definition {
     pub name: String,
     pub r#type: Term,
-    pub value: Term,
+    /// Shared: a program, its checker and its library hold one copy.
+    pub value: Arc<Term>,
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
@@ -240,39 +254,64 @@ struct Admitted {
     native: bool,
 }
 
+impl Reach for Admitted {
+    fn reach(&self) -> u32 {
+        self.ty.reach().max(self.value.reach())
+    }
+}
+
 /// The values of nested binders, outermost first, by number: the same
 /// values have the same number, so a table keyed by them hashes one number.
 /// Each list is a shorter one and the value after it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Values(u32);
+#[derive(Clone, Copy)]
+struct Values {
+    number: u32,
+    /// The furthest its values reach.
+    reach: u32,
+}
 
 impl Values {
-    const NONE: Values = Values(0);
+    const NONE: Values = Values {
+        number: 0,
+        reach: 0,
+    };
+}
+impl PartialEq for Values {
+    fn eq(&self, other: &Values) -> bool {
+        self.number == other.number
+    }
+}
+impl Eq for Values {}
+impl std::hash::Hash for Values {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.number.hash(h);
+    }
+}
+impl Reach for Values {
+    fn reach(&self) -> u32 {
+        self.reach
+    }
 }
 
 #[derive(Clone, Default)]
 struct ValueLists {
-    /// List `i + 1`. A number is never reused.
-    lists: Vec<(Values, Id)>,
-    index: HashMap<(Values, Id), Values>,
+    /// The number of the last list made. A number is never reused.
+    last: u32,
+    index: Memo<(Values, Id), Values>,
 }
 
 impl ValueLists {
     fn push(&mut self, list: Values, value: Id) -> Values {
-        *self.index.entry((list, value)).or_insert_with(|| {
-            self.lists.push((list, value));
-            Values(u32::try_from(self.lists.len()).expect("fewer lists than numbers"))
-        })
-    }
-    /// Forget the lists with a value that is not `ok`: whether each list,
-    /// by number, is kept.
-    fn retain(&mut self, ok: impl Fn(&Id) -> bool) -> Vec<bool> {
-        let mut kept = vec![true];
-        for (list, value) in &self.lists {
-            kept.push(kept[list.0 as usize] && ok(value));
+        if let Some(&longer) = self.index.get(&(list, value)) {
+            return longer;
         }
-        self.index.retain(|_, list| kept[list.0 as usize]);
-        kept
+        self.last = (self.last.checked_add(1)).expect("fewer lists than numbers");
+        let longer = Values {
+            number: self.last,
+            reach: list.reach.max(value.reach()),
+        };
+        self.index.insert((list, value), longer);
+        longer
     }
 }
 
@@ -296,7 +335,7 @@ struct Kernel {
     // The number of outer binders needed by each term. An index of u32::MAX
     // still needs one more binder than can be represented by an index.
     required_binders: Vec<u64>,
-    definitions: HashMap<String, Admitted>,
+    definitions: Memo<String, Admitted>,
     /// The definitions of a library checked when it was built
     /// ([`Kernel::admit_checked`]): admitted by name, and read in (their
     /// terms taken into `definitions`) only when first used, since a
@@ -306,36 +345,36 @@ struct Kernel {
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: HashMap<String, inductive::Admitted>,
-    inductive_types: HashMap<String, Id>,
+    inductive_types: Memo<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
     /// Reserved inductive types: their constructors and recursor may not
     /// be named ([`CheckedLogicEnv::reserve`]).
     reserved: HashSet<String>,
-    primitive_types: HashMap<(String, Vec<u32>), Id>,
+    primitive_types: Memo<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
-    contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
-    inferred: HashMap<(ContextId, Id, bool), Id>,
-    normalized: HashMap<(ContextId, Id), Id>,
+    contexts: Memo<(ContextId, Id, Option<Id>), ContextId>,
+    inferred: Memo<(ContextId, Id, bool), Id>,
+    normalized: Memo<(ContextId, Id), Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
     /// and along the spine), so without this the work doubles or worse with
     /// each level of nesting.
-    compared: HashMap<(ContextId, Id, Id, bool), bool>,
+    compared: Memo<(ContextId, Id, Id, bool), bool>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
-    comparison_normalized: HashMap<(ContextId, Id), Id>,
+    comparison_normalized: Memo<(ContextId, Id), Id>,
     preserve_definitions: bool,
     /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
-    shifted: HashMap<(Id, u32, u32), Id>,
+    shifted: Memo<(Id, u32, u32), Id>,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
-    instantiated: HashMap<(Id, Values, u32), Id>,
+    instantiated: Memo<(Id, Values, u32), Id>,
     values: ValueLists,
     /// The lineage of the store the tables and caches were last filled
     /// under ([`CheckedLogicEnv::with_store`]).
@@ -352,41 +391,33 @@ impl Kernel {
         if self.contextual.len() <= n && self.names.len() <= syms as usize {
             return;
         }
-        let ok = |i: &Id| i.0 < nodes;
-        let ok_opt = |i: &Option<Id>| i.is_none_or(|i| i.0 < nodes);
         // a checked definition read in past what is kept is read in again
         // when next used
-        let checked_defs = &self.checked_defs;
-        self.definitions
-            .retain(|name, d| ok(&d.ty) && ok(&d.value) || !checked_defs.contains_key(name));
-        for (name, d) in &self.definitions {
+        for name in self.definitions.past(nodes) {
             assert!(
-                ok(&d.ty) && ok(&d.value),
+                self.checked_defs.contains_key(name),
                 "the admitted definition {name} is not in the store the kernel works in"
             );
         }
-        for (name, t) in &self.inductive_types {
-            assert!(
-                ok(t),
-                "the admitted inductive type {name} is not in the store the kernel works in"
-            );
+        self.definitions.forget_past(nodes);
+        if let Some(name) = self.inductive_types.past(nodes).next() {
+            panic!("the admitted inductive type {name} is not in the store the kernel works in");
         }
+        self.inductive_types.forget_past(nodes);
         self.contextual.truncate(n);
         self.read_back.truncate(n);
         self.required_binders.truncate(n);
         self.names.truncate(syms as usize);
         self.numerals.truncate(syms as usize);
-        self.primitive_types.retain(|_, t| ok(t));
-        self.contexts.retain(|(_, t, v), _| ok(t) && ok_opt(v));
-        self.inferred.retain(|(_, t, _), u| ok(t) && ok(u));
-        self.normalized.retain(|(_, t), u| ok(t) && ok(u));
-        self.comparison_normalized
-            .retain(|(_, t), u| ok(t) && ok(u));
-        self.compared.retain(|(_, a, b, _), _| ok(a) && ok(b));
-        self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
-        let kept = self.values.retain(ok);
-        self.instantiated
-            .retain(|(t, v, _), u| ok(t) && kept[v.0 as usize] && ok(u));
+        self.primitive_types.forget_past(nodes);
+        self.contexts.forget_past(nodes);
+        self.inferred.forget_past(nodes);
+        self.normalized.forget_past(nodes);
+        self.comparison_normalized.forget_past(nodes);
+        self.compared.forget_past(nodes);
+        self.shifted.forget_past(nodes);
+        self.values.index.forget_past(nodes);
+        self.instantiated.forget_past(nodes);
     }
 
     fn bind(&mut self, context: &mut Context, domain: Id) {
@@ -397,14 +428,16 @@ impl Kernel {
         self.bind_entry(context, ty, Some(value));
     }
     fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
-        let next = ContextId(self.next_context + 1);
-        let id = *self
-            .contexts
-            .entry((context.id(), ty, value))
-            .or_insert(next);
-        if id == next {
-            self.next_context += 1;
-        }
+        let key = (context.id(), ty, value);
+        let id = match self.contexts.get(&key) {
+            Some(&id) => id,
+            None => {
+                self.next_context += 1;
+                let id = ContextId(self.next_context);
+                self.contexts.insert(key, id);
+                id
+            }
+        };
         context.entries.push((ty, value, id));
         if value.is_some() {
             context.lets += 1;
@@ -871,6 +904,12 @@ impl Kernel {
         args.reverse();
         (e, args)
     }
+    fn head(&self, mut e: Id) -> Id {
+        while let Node::App(f, _) = self.node(e) {
+            e = f;
+        }
+        e
+    }
     fn whnf(&mut self, context: &mut Context, e: Id) -> Result<Id> {
         // Under a `let`, a term that mentions a binder may reduce by
         // unfolding it.
@@ -1109,14 +1148,39 @@ impl Kernel {
         let n = self.mk_nat(n);
         self.apps(add, &[t, n])
     }
-    /// `e` is `Nat.add a n` where `a` does not reduce to a numeral.
-    fn sum_over_non_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
+    /// `e` is a sum or a product that does not reduce to a numeral, read off
+    /// its operands. A sum is a numeral only when both operands are; a
+    /// product is one only when both are, or when the second is `0`.
+    fn sum_or_product_never_numeral(&mut self, context: &mut Context, e: Id) -> Result<bool> {
         let (head, args) = self.spine(e);
-        if args.len() != 2 || !matches!(self.node(head), Node::Constant(n, _) if n == "Nat.add") {
+        let (Node::Constant(name, _), [a, b]) = (self.node(head), args.as_slice()) else {
+            return Ok(false);
+        };
+        if !matches!(name.as_str(), "Nat.add" | "Nat.mul") {
             return Ok(false);
         }
-        let a = self.whnf(context, args[0])?;
-        Ok(!matches!(self.node(a), Node::Nat(_)))
+        let b = self.whnf(context, *b)?;
+        match self.node(b) {
+            Node::Nat(n) if n.is_zero() && name == "Nat.mul" => Ok(false),
+            Node::Nat(_) => {
+                let a = self.whnf(context, *a)?;
+                Ok(!matches!(self.node(a), Node::Nat(_)))
+            }
+            _ => Ok(true),
+        }
+    }
+    /// The operands of `x * k` are such that `x` does not reduce to a numeral
+    /// and `k` has a unit to take off, as written: a numeral other than `0`,
+    /// or `t + n`.
+    fn open_multiple(&mut self, context: &mut Context, operands: &[Id]) -> Result<bool> {
+        let &[x, k] = operands else {
+            return Ok(false);
+        };
+        if self.units(k).1.is_zero() {
+            return Ok(false);
+        }
+        let x = self.whnf(context, x)?;
+        Ok(!matches!(self.node(x), Node::Nat(_)))
     }
     /// `e` is `Nat.sub a n` where `a` reduces to neither a numeral nor a
     /// successor.
@@ -1136,10 +1200,13 @@ impl Kernel {
             return Ok(Some(reduced));
         }
         // Constructor numerals share one canonical representation.
-        // `x + n` with `x` not a numeral is never one (it is `n` units of
-        // `Nat.succ` over `x`), so it is not reduced to find out: that
-        // would take a frame per unit.
-        if name == "Nat.succ" && args.len() == 1 && !self.sum_over_non_numeral(context, args[0])? {
+        // Whether a sum or a product is one is read off its operands. It is
+        // not reduced to find out: that would take a frame per unit of `n`
+        // in `x + n` and in `(x + 1) * n`.
+        if name == "Nat.succ"
+            && args.len() == 1
+            && !self.sum_or_product_never_numeral(context, args[0])?
+        {
             let a = self.whnf(context, args[0])?;
             if let Node::Nat(n) = self.node(a) {
                 return Ok(Some(self.mk_nat(&*n + BigUint::one())));
@@ -1190,15 +1257,26 @@ impl Kernel {
                 };
                 return Ok(Some(self.mk_nat(v)));
             }
-            // Subtraction recurses on its second argument. For an open
-            // suffix t + n, expose the n predecessors as one subtraction
-            // by a numeral. This is the defining reduction on both sides:
-            // a - (t + n) and (a - t) - n both reduce to pred^n (a - t).
-            if name == "Nat.sub" && !matches!(self.node(b), Node::Nat(_)) {
+            // All three recurse on their second argument. For an open suffix
+            // t + n, take its n units in one step. This is the defining
+            // reduction on both sides: a + (t + n) and (a + t) + n both
+            // reduce to succ^n (a + t), a - (t + n) and (a - t) - n to
+            // pred^n (a - t), and c * (t + n) and c * t + c * n for a
+            // numeral c to succ^(c * n) (c * t).
+            if !matches!(self.node(b), Node::Nat(_)) {
                 let (base, offset) = self.offset(b);
                 if offset > BigUint::one() {
                     let inner = self.apps(head, &[args[0], base]);
-                    return Ok(Some(self.sub_numeral(inner, offset)));
+                    if name == "Nat.add" {
+                        return Ok(Some(self.add_numeral(inner, offset)));
+                    }
+                    if name == "Nat.sub" {
+                        return Ok(Some(self.sub_numeral(inner, offset)));
+                    }
+                    let a = self.whnf(context, args[0])?;
+                    if let Node::Nat(c) = self.node(a) {
+                        return Ok(Some(self.add_numeral(inner, &*c * offset)));
+                    }
                 }
             }
             // Nat.sub (succ a) (succ b) reduces to Nat.sub a b.
@@ -1523,6 +1601,9 @@ impl Kernel {
             _ => Err("expected a logical type".into()),
         }
     }
+    fn is_recursor(&self, head: Id) -> bool {
+        matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
+    }
     /// Two transparent definitions can present the same operation under
     /// different names. Compare the functions on abstract inputs before
     /// forcing applications to large operands.
@@ -1636,6 +1717,17 @@ impl Kernel {
         // unfolding it (Lean's lazy delta reduction tries this first).
         let (fa, xs) = self.spine(a);
         let (fb, ys) = self.spine(b);
+        // `x * j` and `y * k` with units to take off `j` and `k`. The
+        // equation `x * (t + 1) = x * t + x` leaves `x` against `y` for each
+        // unit, and `x` is no numeral that would make the sum compute: the
+        // products are equal only when their operands are.
+        if fa == fb
+            && matches!(self.node(fa), Node::Constant(name, _) if name == "Nat.mul")
+            && self.open_multiple(context, &xs)?
+            && self.open_multiple(context, &ys)?
+        {
+            return Ok(self.equal(context, xs[0], ys[0])? && self.equal(context, xs[1], ys[1])?);
+        }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fa, a, b), (fb, b, a)] {
                 if matches!(self.node(head), Node::Constant(name, _) if name == "PSigma.fst") {
@@ -1652,7 +1744,10 @@ impl Kernel {
             && self.same_operation(context, fa, fb)?
         {
             let mut same = true;
-            for (x, y) in xs.iter().zip(&ys) {
+            let pairs = xs.iter().zip(&ys);
+            // what a recursor is stuck on first, as below
+            let stuck_on = pairs.clone().next_back().filter(|_| self.is_recursor(fa));
+            for (x, y) in stuck_on.into_iter().chain(pairs) {
                 if !self.equal(context, *x, *y)? {
                     same = false;
                     break;
@@ -1664,9 +1759,7 @@ impl Kernel {
         }
         if !self.preserve_definitions && fa != fb {
             for (head, term, other) in [(fb, b, a), (fa, a, b)] {
-                if matches!(self.node(head), Node::Constant(name, _) if name.as_str().ends_with(".rec"))
-                    && self.projected_body(context, term)? == Some(other)
-                {
+                if self.is_recursor(head) && self.projected_body(context, term)? == Some(other) {
                     return Ok(true);
                 }
             }
@@ -1685,8 +1778,16 @@ impl Kernel {
             (Node::Constant(n, us), Node::Constant(m, vs)) if n == m && us == vs => {
                 return Ok(true);
             }
+            // Two recursors that are stuck differ where what they are stuck
+            // on does. Their cases can hold a computation that only a
+            // numeral bounds (`n / x` takes `n` steps for an unknown `x`),
+            // so they come last.
             (Node::App(f, x), Node::App(g, y)) => {
-                if self.equal(context, *f, *g)? && self.equal(context, *x, *y)? {
+                let (mut first, mut last) = ((*f, *g), (*x, *y));
+                if self.is_recursor(self.head(a)) {
+                    std::mem::swap(&mut first, &mut last);
+                }
+                if self.equal(context, first.0, first.1)? && self.equal(context, last.0, last.1)? {
                     return Ok(true);
                 }
             }
@@ -1769,10 +1870,10 @@ impl Kernel {
         self.check_in(&mut Context::default(), term, ty)
     }
     fn check_in(&mut self, context: &mut Context, term: Id, ty: Id) -> Result<()> {
-        self.sort_of(context, ty)?;
+        let sort = self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err(WRONG_VALUE.into());
+            return Err(mismatch(sort));
         }
         Ok(())
     }
@@ -2652,10 +2753,10 @@ impl CheckedLogicEnv {
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
         self.in_telescope(&[], |k, c| {
-            k.sort_of(c, ty)?;
+            let sort = k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
-                return Err(WRONG_VALUE.into());
+                return Err(mismatch(sort));
             }
             Ok(())
         })
@@ -2749,6 +2850,14 @@ impl CheckedLogicEnv {
         matches!(self.kernel.node(ty), Node::Sort(0))
     }
 
+    /// The type of the definition `name`, in the store worked in; `None`
+    /// when no such definition is admitted.
+    pub(crate) fn statement(&mut self, name: &str) -> Option<Id> {
+        self.own();
+        self.kernel.read_in(name).ok()?;
+        Some(self.kernel.definitions.get(name)?.ty)
+    }
+
     /// `term`, an application of the definition `name`, with `name`
     /// unfolded once and the head then reduced as
     /// [`Self::whnf_opaque_here`] does.
@@ -2773,6 +2882,16 @@ impl CheckedLogicEnv {
             }
             let body = k.apps(value, &args);
             whnf_opaque_id(k, c, body)
+        })
+    }
+
+    /// The weak head normal form of a term under the kept telescope, which
+    /// types it.
+    pub(crate) fn whnf_id_here(&mut self, term: Id) -> Result<Id> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.infer(c, term)?;
+            k.whnf(c, term)
         })
     }
 
@@ -3128,6 +3247,151 @@ mod quotient_tests {
         }
     }
 
+    /// `x * n` and `(x + 1) * n` for a wide `n`: the kernel neither reduces
+    /// nor compares them one unit of `n` at a time.
+    #[test]
+    fn a_product_with_a_wide_numeral_stays_shallow() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let mul = k.constant("Nat.mul");
+        let wide = BigUint::one() << 64usize;
+        let n = k.mk_nat(wide.clone());
+        let three = k.mk_nat(3u32.into());
+        let next = k.add_numeral(x, BigUint::one());
+        let far = k.add_numeral(x, wide.clone());
+        let mut times = |a: Id, b: Id| k.apps(mul, &[a, b]);
+        let (xn, yn, next_n, far_n) = (times(x, n), times(y, n), times(next, n), times(far, n));
+        let (x_far, y_far, three_far) = (times(x, far), times(y, far), times(three, far));
+        let three_x = times(three, x);
+        let split = k.add_numeral(three_x, wide * 3u32);
+        assert!(k.equal(&mut context, three_far, split).unwrap());
+        for (a, b) in [
+            (xn, yn),
+            (next_n, xn),
+            (next_n, yn),
+            (far_n, next_n),
+            (x_far, y_far),
+            (three_far, x_far),
+        ] {
+            assert!(!k.equal(&mut context, a, b).unwrap());
+        }
+    }
+
+    /// The steps that take many units at once answer as the defining
+    /// equations do. Those are unfolded here into a normal form: units over
+    /// `0` or over a value stuck on `x` or `y`.
+    #[test]
+    fn open_sums_and_products_compare_as_their_defining_equations() {
+        #[derive(Clone, PartialEq, Debug)]
+        enum Stuck {
+            Var(u32),
+            Add(Box<Value>, Box<Stuck>),
+            Mul(Box<Value>, Box<Stuck>),
+        }
+        type Value = (u32, Option<Stuck>);
+        fn add(a: &Value, b: &Value) -> Value {
+            match &b.1 {
+                None => (a.0 + b.0, a.1.clone()),
+                Some(s) => (
+                    b.0,
+                    Some(Stuck::Add(Box::new(a.clone()), Box::new(s.clone()))),
+                ),
+            }
+        }
+        fn mul(a: &Value, b: &Value) -> Value {
+            let base = match &b.1 {
+                None => (0, None),
+                Some(s) => (
+                    0,
+                    Some(Stuck::Mul(Box::new(a.clone()), Box::new(s.clone()))),
+                ),
+            };
+            (0..b.0).fold(base, |sum, _| add(&sum, a))
+        }
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        // each term with its normal form and its value at one point
+        let mut leaves: Vec<(Id, Value, u64)> = vec![];
+        for (i, at) in [(0, 1009), (1, 2003)] {
+            let x = k.input(&Term::Bound { index: i }).unwrap();
+            leaves.push((x, (0, Some(Stuck::Var(i))), at));
+        }
+        for n in 0..4u32 {
+            leaves.push((k.mk_nat(n.into()), (n, None), n.into()));
+        }
+        let mut join = |a: &[(Id, Value, u64)], b: &[(Id, Value, u64)]| {
+            let mut out = vec![];
+            for (s, u, i) in a {
+                for (t, v, j) in b {
+                    let sum = k.constant("Nat.add");
+                    out.push((k.apps(sum, &[*s, *t]), add(u, v), i + j));
+                    let product = k.constant("Nat.mul");
+                    out.push((k.apps(product, &[*s, *t]), mul(u, v), i * j));
+                }
+            }
+            out
+        };
+        let mut terms = join(&leaves, &leaves);
+        terms.extend(leaves.clone());
+        let mut all = join(&terms, &leaves);
+        all.extend(join(&leaves, &terms));
+        // Terms with the same value are the ones that are hard to tell apart.
+        all.sort_by_key(|t| t.2);
+        let (mut same, mut different) = (0, 0);
+        for (i, (s, u, at)) in all.iter().enumerate() {
+            for (t, v, other) in all[i + 1..].iter().take(60) {
+                let got = k.equal(&mut context, *s, *t).unwrap();
+                assert_eq!(got, u == v, "{u:?} and {v:?}");
+                same += u32::from(got);
+                different += u32::from(!got && at == other);
+            }
+        }
+        assert!(same > 1000 && different > 1000, "{same} {different}");
+    }
+
+    /// A product or a quotient of an unknown value and a bound of a machine
+    /// integer is told from another without a step for each unit.
+    #[test]
+    fn open_products_and_quotients_with_a_large_bound_compare_shallowly() {
+        let mut k = Kernel::default();
+        for d in prelude::quotient_definitions() {
+            k.admit(&d).unwrap();
+        }
+        let nat = k.constant("Nat");
+        let mut context = Context::default();
+        k.bind(&mut context, nat);
+        k.bind(&mut context, nat);
+        let x = k.input(&Term::Bound { index: 0 }).unwrap();
+        let y = k.input(&Term::Bound { index: 1 }).unwrap();
+        let bound = k.mk_nat(BigUint::one() << 64usize);
+        let below = k.mk_nat((BigUint::one() << 64usize) - BigUint::one());
+        let [x1, y1] = [x, y].map(|t| k.add_numeral(t, 1u32.into()));
+        for name in ["Nat.mul", "Nat.div", "Nat.mod"] {
+            let f = k.constant(name);
+            for (a, b) in [
+                ([x, bound], [y, bound]),
+                ([x, bound], [x, below]),
+                ([x1, bound], [y1, bound]),
+                ([bound, x], [bound, y]),
+                ([bound, x], [below, x]),
+                ([bound, x1], [bound, y1]),
+            ] {
+                let a = k.apps(f, &a);
+                let b = k.apps(f, &b);
+                assert!(!k.equal(&mut context, a, b).unwrap(), "{name}");
+                assert!(k.equal(&mut context, a, a).unwrap(), "{name}");
+            }
+        }
+    }
+
     #[test]
     fn subtracting_a_wide_offset_from_an_open_sum_stays_shallow() {
         let mut k = Kernel::default();
@@ -3221,7 +3485,8 @@ mod quotient_tests {
                 }),
                 body: Box::new(Term::Nat { value: "0".into() }),
             }),
-        };
+        }
+        .into();
         for d in &ds {
             k.admit(d).unwrap();
         }
@@ -3321,7 +3586,8 @@ mod context_tests {
         let kept = lists.push(Values::NONE, Id(1));
         let gone = lists.push(kept, Id(9));
         let after = lists.push(gone, Id(1));
-        assert_eq!(lists.retain(|v| v.0 < 5), [true, true, false, false]);
+        lists.index.forget_past(5);
+        assert_eq!(lists.index.len(), 1);
         assert!(lists.push(Values::NONE, Id(1)) == kept);
         let again = lists.push(kept, Id(9));
         assert!(again != gone && again != after);
@@ -3388,7 +3654,8 @@ mod let_tests {
                 value: Term::Lam {
                     domain: Box::new(c("Nat")),
                     body: Box::new(body),
-                },
+                }
+                .into(),
                 opaque_body,
             })
             .unwrap();
@@ -3438,7 +3705,7 @@ mod let_tests {
         k.admit(&Definition {
             name: "five".into(),
             r#type: c("Nat"),
-            value: Term::Nat { value: "5".into() },
+            value: Term::Nat { value: "5".into() }.into(),
             opaque_body: false,
         })
         .unwrap();
@@ -3665,7 +3932,7 @@ mod take_tests {
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
             r#type: Term::Sort { level: 0 },
-            value,
+            value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));

@@ -1,8 +1,8 @@
 //! Map failed source obligations back to the syntax that introduced them.
 //! The driver and corpus tools supply their own source files and rendering.
-use crate::from_typed::{FnOrigins, SourceError};
+use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
 use proverb_core::chapter13::error::{Cause, CoreError, Rule};
-use proverb_syntax::{Code, Diagnostic, Kind, Node, Tree};
+use proverb_syntax::{Code, Diagnostic, Kind, Node, Span, Tree};
 
 /// An error that may have no source site, e.g. a missing declaration.
 pub struct Failure {
@@ -49,9 +49,22 @@ impl Failure {
     }
 }
 
-fn source_error(error: &SourceError, at: Node<'_>, text: &str) -> Diagnostic {
+fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &str) -> Diagnostic {
     let message = error.message.render(at.text(text));
-    Diagnostic::new(Code(error.code), message, at.span(), "here").help(error.help.clone())
+    let mut span = at.span();
+    let mut used = None;
+    if let SourceMessage::NoHeldAtExit(by) = error.message {
+        used = by;
+        // a block that just ends is left at its closing brace
+        if at.kind() == Kind::Block {
+            span = Span::new(span.end - 1, span.end);
+        }
+    }
+    let mut d = Diagnostic::new(Code(error.code), message, span, "here");
+    if let Some(by) = used {
+        d = d.also(tree.node(by.0).span(), "this used the permission up");
+    }
+    d.help(error.help.clone())
 }
 
 pub fn elaboration(
@@ -63,7 +76,7 @@ pub fn elaboration(
     {
         return Ok((
             error.file,
-            source_error(error, f.parsed.tree.node(node.0), &f.text),
+            source_error(error, f.parsed.tree.node(node.0), &f.parsed.tree, &f.text),
         ));
     }
     let failure = if stop.internal {
@@ -135,7 +148,10 @@ pub fn rejection<'a>(
         && let Some((error, node)) = f.failed_annotation(term)
         && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     if let Some(Cause::LogicalBinding(index)) = &e.cause
         && let Some(at) = f.logical_bindings.get(*index)
@@ -143,7 +159,7 @@ pub fn rejection<'a>(
     {
         let node = tree.node(at.0);
         let d = match f.stated_proof(*at) {
-            Some(error) => source_error(&error, node, text),
+            Some(error) => source_error(&error, node, tree, text),
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
@@ -152,7 +168,10 @@ pub fn rejection<'a>(
         && let Some((error, node)) = f.rejected_proof()
         && let Some((tree, text)) = file(error.file)
     {
-        return Ok((error.file, source_error(&error, tree.node(node.0), text)));
+        return Ok((
+            error.file,
+            source_error(&error, tree.node(node.0), tree, text),
+        ));
     }
     let Some((tree, text)) = file(f.file) else {
         return Err(failure);
@@ -233,6 +252,17 @@ const GUARANTEE_HELP: &str =
 
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
+        // Elements are not given values one at a time (`values.element.move`).
+        Some(Cause::UnavailableCopy) if e.rule == Rule::CheckElement => Failure::new(
+            303,
+            "this array is used before it is assigned on every path",
+            "Give the whole array a value first, such as `[0; 4]`. Its elements cannot be assigned one by one before that.",
+        ),
+        Some(Cause::UnavailableMove) if e.rule == Rule::CheckElement => Failure::new(
+            310,
+            "this array has no value on some path that reaches this use",
+            "It was moved, or was never assigned. Give the whole array a value before using an element of it.",
+        ),
         Some(Cause::UnavailableCopy) => Failure::new(
             303,
             "this value is read before it is assigned on every path",
