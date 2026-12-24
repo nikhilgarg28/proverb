@@ -846,6 +846,24 @@ def superAssocCases : List TraitCase :=
     { base with name := "an interface over a supertrait's associated type, where the implementation has another type"
                 impls := [flagImpl, rankImpl (.int 8 false false) (c "Nat")], expect := "core.check.evidence" } ]
 
+/-- `trait Above: Rank<Of = <Self as Flag>::Out>`: a trait's bound on
+`Self` fixes a type to one that `Self` has by a trait further up
+(`core.check.trait`). At an implementation that type is found by the
+implementation's own evidence. -/
+def superProjectionCases : List TraitCase :=
+  let above : TraitDecl :=
+    { name := "Above", interface := .lam (.sort 1) boolTy
+      supers := [{ trait := "Rank", bindings := [("Of", outOf (.param "Self"))] }] }
+  let aboveImpl : Impl :=
+    { name := "above_pair", ty := pair, trait := "Above", witness := star, supers := [.impl "rank_pair" [] [] []] }
+  let base : TraitCase :=
+    { name := "", traits := [rankTrait, above], impls := [flagImpl, rankImpl, aboveImpl]
+      sig := callerSig, body := retBool true, expect := "ok" }
+  [ { base with name := "an implementation whose supertrait's bound names a type from further up" },
+    { base with name := "an implementation whose supertrait's bound names a type from further up, unmet"
+                impls := [flagImpl, rankImpl (.int 8 false false) (c "Nat"), aboveImpl]
+                expect := "core.check.evidence" } ]
+
 /-- `trait Step { type Item; type Image; }`, where `Image` stands for the
 snapshot type of `Item`. -/
 def stepTrait : TraitDecl :=
@@ -1550,7 +1568,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ defaultCases ++ indexCases ++ recursiveCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

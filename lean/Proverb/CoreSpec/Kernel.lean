@@ -4701,10 +4701,16 @@ def Program.implsOk (P : Program) : Chk Unit := do
         -- type's: a binding may name its snapshot type (`core.ty.assoc`)
         let types := ("Self", i.ty) :: t.params.zip i.args
         let under := { P with scope := i.typeParams }
-        let S := S.substAt types (typeModelTerms under (image under) types [])
+        let σ := typeModelTerms under (image under) types []
         let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
-        let S : Bound := { S with indices := S.indices.map (KTm.subst ι) }
-        unless checkEvidence { P with scope := i.typeParams } e i.ty S do
+        -- `Self` meets the trait by this implementation, so an associated
+        -- type of a trait above it is the one this evidence leads to
+        let at' := under.substTyEv types σ [("Self", [i.selfEv])] t.lead
+        let S : Bound := { S with
+          args := S.args.map at'
+          indices := S.indices.map (KTm.subst ι ∘ KTm.subst σ)
+          bindings := S.bindings.map fun (n, T) => (n, at' T) }
+        unless checkEvidence under e i.ty S do
           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")

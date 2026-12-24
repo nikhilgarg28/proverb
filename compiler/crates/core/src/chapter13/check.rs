@@ -5331,9 +5331,25 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, impls: &Impls<'_>, i: &super::Impl) -
             // the receiver's logical variables become the implementation's
             // type's: a binding may name its snapshot type (`core.ty.assoc`)
             let terms = under.type_model_terms(st, &sigma, &[]);
+            // `Self` meets the trait by this implementation, so an
+            // associated type of a trait above it is the one this evidence
+            // leads to
+            let lead = super::kernel::lead(st, t);
+            let evs = [("Self".to_string(), vec![super::kernel::self_ev(st, i)])];
+            let at = |st: &mut Store, u: &Ty| {
+                under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
+            };
             for (s, e) in t.supers.iter().zip(&i.supers) {
-                let mut s = s.subst_all(st, &sigma, &terms);
-                s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
+                let s = super::Bound {
+                    r#trait: s.r#trait.clone(),
+                    args: s.args.iter().map(|u| at(st, u)).collect(),
+                    indices: (s.indices.iter())
+                        .map(|x| x.subst(st, &terms).subst(st, &iota))
+                        .collect(),
+                    bindings: (s.bindings.iter())
+                        .map(|(n, u)| (n.clone(), at(st, u)))
+                        .collect(),
+                };
                 if !under.impls().check_evidence(st, e, &i.ty, &s) {
                     fail!(
                         Rule::CheckEvidence,
