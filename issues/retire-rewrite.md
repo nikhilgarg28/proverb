@@ -127,3 +127,40 @@ This answers step 2 of the plan. Proofs come out shorter everywhere, and take fr
 5% to 23% more work to check. Four lemmas still need `rewrite`. By the test that the
 plan set, as short and as fast, W1 (b) is recommended: `rewrite` stays, and
 strategies are used where they are shorter.
+
+### 2026-12-24, project thread "Build proof strategies"
+
+The owner picked W1 (b), then asked: "Wait - why did we reverse our position on
+rewrite? Why did you recommend to keep it instead of removing it". The figures above
+come from the search as it was before pull request 592, and most of the extra work
+was the search's own. So W1 is open again, and the proofs were converted and counted
+once more on top of 592.
+
+**Everything converts.** The four heap lemmas that had no strategy now have one:
+`search` passes a known value from one equation to the next, and reads what the
+propositions in a fact open to. In a copy of std, all 274 `rewrite`s that pull request
+576 left were converted, and std checks. That needed one addition, `names!` taking
+`<Self as PartialEquiv>::equiv`, since a tuple has no `Self::equiv`.
+
+Work is counted as before, less the 1.16 billion instructions of an empty package,
+and for std it is all of a check from nothing.
+
+| Proofs | Lines, with `rewrite` | Lines, without | Work, with | Work, without |
+|---|---|---|---|---|
+| Heap, 136 lemmas | 4,353 | 2,181 | 5.95 billion | 6.17 billion, 3.6% more |
+| Lifetimes | 738 | 511 | 0.285 billion | 0.275 billion, 3.7% less |
+| Ten run-time shapes, 12 times each | 2,238 | 1,806 | 0.37 billion | 0.42 billion, 15% more |
+| std, the five files that have a `rewrite` | 7,032 | 6,631 | 38.7 billion | 41.9 billion, 8.4% more |
+
+The extra work in std is mostly in the 88 proofs about `==` on tuples of up to
+twelve parts, which carry two dozen type parameters each, and no one step stands out. A
+program that uses std does not pay it, since std is checked when the compiler is
+built. Looking for its cause found two walks that read shared terms again and again.
+With both fixed, std without `rewrite` takes less work (41.9 billion) than std with it
+took before (44.0 billion).
+
+Not converted: the litmus examples, where 516 files have about 1,790 `rewrite`s, some
+of them there to test `rewrite` itself, and the rest of the heap branch.
+
+W1 (a), `rewrite` goes, is now the recommendation. No proof was found that needs it,
+proofs are shorter without it, and the extra work is small where programs pay it.
