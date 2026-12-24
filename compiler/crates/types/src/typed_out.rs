@@ -679,6 +679,9 @@ struct Emit<'a> {
     ty_index: FastMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
     locals: Vec<t::LocalDecl>,
+    /// The bindings of each run-time `matches!` whose guard is being stated,
+    /// with the logical ones that its proposition has in their place.
+    stated_bindings: Vec<(t::LocalId, t::LocalId)>,
     /// by the token that declares the local
     local_index: FastMap<u32, t::LocalId>,
     /// The key local of each `using` scope, by the node the typer names
@@ -843,6 +846,7 @@ impl<'a> Emit<'a> {
             ty_index: FastMap::default(),
             terms: Vec::new(),
             locals: Vec::new(),
+            stated_bindings: Vec::new(),
             local_index: FastMap::default(),
             scope_keys: FastMap::default(),
             moves: false,
@@ -5697,21 +5701,33 @@ impl<'a> Emit<'a> {
                 return Ok(logic(op, vec![a, b]));
             }
         }
-        // `matches!(s, p if g)` states itself over models (`logic.matches`)
+        // `matches!(s, p if g)` states itself over models (`logic.matches`),
+        // with what `g` states inside it, where `p`'s bindings are in scope
         if let t::ExprKind::Matches {
             scrutinee,
             pat,
             guard,
         } = &e.kind
         {
-            let m = self.model_of(scrutinee)?;
-            let shape = self.shape_matches(node, m, pat)?;
-            return Ok(match guard {
-                None => shape,
-                Some(g) => {
-                    let g = self.condition_prop(g)?;
-                    logic(L::And, vec![shape, g])
-                }
+            let scrutinee = Box::new(self.model_of(scrutinee)?);
+            let mut ties = vec![];
+            let pat = self.model_pattern(pat, &mut ties)?;
+            let outer = self.stated_bindings.len();
+            let bindings = ties
+                .iter()
+                .map(|&(logical, runtime, ..)| (runtime, logical));
+            self.stated_bindings.extend(bindings);
+            let guard = guard.as_ref().map(|g| self.condition_prop(g)).transpose();
+            self.stated_bindings.truncate(outer);
+            return Ok(t::Expr {
+                node,
+                ty: prop,
+                role: t::Role::Prop,
+                kind: t::ExprKind::Matches {
+                    scrutinee,
+                    pat,
+                    guard: guard?.map(Box::new),
+                },
             });
         }
         let truth = t::Expr {
@@ -5728,6 +5744,9 @@ impl<'a> Emit<'a> {
     /// number it is, a place read as its `Model` (`logic.capture`), a length,
     /// and what an operator makes of such values, as logic writes it.
     fn model_of(&mut self, e: &t::Expr) -> R<t::Expr> {
+        if let Some(binding) = self.stated_binding(e)? {
+            return Ok(binding);
+        }
         // a logical value, as logic reads it, is its own model
         if self.logic || e.role == t::Role::Term {
             return Ok(e.clone());
@@ -5830,6 +5849,39 @@ impl<'a> Emit<'a> {
             }
         };
         Ok(self.intern(model))
+    }
+
+    /// The place `e` in the guard of a run-time `matches!`, where it is one of
+    /// the pattern's bindings or a part of one, as the proposition of that
+    /// `matches!` names it.
+    fn stated_binding(&mut self, e: &t::Expr) -> R<Option<t::Expr>> {
+        let kind = match &e.kind {
+            t::ExprKind::Use { place, .. } | t::ExprKind::Borrow { place, .. } => {
+                return self.stated_binding(place);
+            }
+            t::ExprKind::Deref { base, via: None } => return self.stated_binding(base),
+            t::ExprKind::Local(x) => {
+                let mut bindings = self.stated_bindings.iter();
+                let Some(&(_, logical)) = bindings.rfind(|(runtime, _)| runtime == x) else {
+                    return Ok(None);
+                };
+                t::ExprKind::Local(logical)
+            }
+            t::ExprKind::Field { base, field } => match self.stated_binding(base)? {
+                Some(base) => t::ExprKind::Field {
+                    base: Box::new(base),
+                    field: field.clone(),
+                },
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(t::Expr {
+            node: e.node,
+            ty: self.model_tid(e.node, e.ty)?,
+            role: t::Role::Term,
+            kind,
+        }))
     }
 
     /// A place read as its model, for a named arm's proposition.
