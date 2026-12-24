@@ -305,6 +305,30 @@ pub(super) fn under(st: &mut Store, t: Tm, names: &[String]) -> Option<Tm> {
     })
 }
 
+/// `t`, written under the binders of `names`, outermost first, with each of
+/// their variables named: [`under`] undone.
+pub(super) fn open(st: &mut Store, t: Tm, names: &[String]) -> Tm {
+    let ids: Vec<Tm> = names.iter().rev().map(|x| mk::var(st, x)).collect();
+    if ids.is_empty() || !has_loose(st, t) {
+        return t;
+    }
+    replace(
+        st,
+        t,
+        &|st, id| st.info(id).closed(),
+        &mut |st, u, depth| {
+            let View::Bound { i } = st.tm_view(u) else {
+                return None;
+            };
+            let i = i.checked_sub(depth)?;
+            Some(match ids.get(i as usize) {
+                Some(x) => *x,
+                None => mk::bound(st, i - ids.len() as u32 + depth),
+            })
+        },
+    )
+}
+
 /// `body` in the scope of the definitions `defs`, outermost first, each a
 /// fresh name, its type and its value, which name those before it.
 pub(super) fn lets(st: &mut Store, body: Tm, defs: &[(String, Tm, Tm)]) -> Option<Tm> {
@@ -501,6 +525,20 @@ mod tests {
         let inner = mk::let_e(st, of_a, same, body_at);
         let expected = mk::let_e(st, outer, one, inner);
         assert_eq!(lets(st, body, &defs), Some(expected));
+    }
+
+    #[test]
+    fn opening_the_binders_undoes_closing_them() {
+        let st = &mut c::new_store();
+        let [a, b, f] = ["a", "b", "f"].map(|x| mk::var(st, x));
+        let names = ["a".to_string(), "b".to_string()];
+        let named = tm!(st, [fun a [f a b {0}]]);
+        let closed = under(st, named, &names).unwrap();
+        assert_eq!(closed, tm!(st, [fun {1} [f {2} {1} {0}]]));
+        assert_eq!(open(st, closed, &names), named);
+        // a binder outside those of `names` is counted without them
+        let t = tm!(st, [fun a [{3} {1}]]);
+        assert_eq!(open(st, t, &names), tm!(st, [fun a [{1} b]]));
     }
 
     #[test]

@@ -65,6 +65,10 @@ pub(super) fn occurs(t: &c::TmTree, u: &c::TmTree) -> bool {
         && found
 }
 
+/// A proof of `body` at `t` from `p`, a proof of it at `v`, and `h`, a
+/// proof of `t = v` at `ty`, a type of the universe `level`: `Eq.rec` along
+/// `v = t`, which is `h` turned around by `Eq.rec`. `body` is the motive's
+/// body, under the binders of the value (index 1) and of its equation.
 pub(super) fn transport_at(
     level: u32,
     ty: &c::TmTree,

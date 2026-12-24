@@ -6,7 +6,7 @@
 //! `needs`, the conditions of the `if`s around it) are a context the
 //! search reads, and writes the proof found in place of the `let`.
 
-use super::{quotient, search, term};
+use super::{laws, quotient, search, term};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
@@ -282,24 +282,32 @@ pub(super) fn fill_with(
     Walk::new(search, k, st, l, t).term(st, t)
 }
 
+/// The walk of a definition's value. It leaves the variables of the binders
+/// it is under as indices, so that a binder costs nothing to pass: only what
+/// is read at a hole or joins the context is opened ([`Walk::opened`]), and
+/// only the proof found is closed.
 struct Walk<'a, 'p> {
     search: &'a search::ProofSearch,
     k: &'a c::kernel::Kernel<'p>,
     l: Vec<(String, c::LogicalTy)>,
     fresh: u32,
-    /// The law entries of the first entries of `l` ([`super::laws::entries`]),
+    /// The law entries of the first entries of `l` ([`laws::entries`]),
     /// read when a hole first needs them.
-    laws: Vec<Vec<super::laws::Entry>>,
+    laws: Vec<Vec<laws::Entry>>,
+    /// The names in `l` of the binders the walk is under, outermost first.
+    names: Vec<String>,
+    /// Whether the term the walk began at names a `Nat` quotient at all.
+    divides: bool,
     /// The `Nat` quotients written in the term the walk began at and in
     /// each binder's body it has opened on the way to where it stands, its
     /// variables named locals: they give their facts to a hole
     /// ([`Walk::solve`]).
-    written: Vec<Vec<(c::Tm, c::Tm)>>,
+    open: Vec<Vec<(c::Tm, c::Tm)>>,
     /// The program's names of the binders the walk opens next, while it
     /// is among the parameters of a definition.
     parameters: &'a [String],
     /// Each opened parameter's local and the program's name of it.
-    names: Vec<(String, String)>,
+    written: Vec<(String, String)>,
 }
 
 impl<'a, 'p> Walk<'a, 'p> {
@@ -310,16 +318,37 @@ impl<'a, 'p> Walk<'a, 'p> {
         l: &[(String, c::LogicalTy)],
         t: c::Tm,
     ) -> Self {
-        Self {
+        let mut walk = Self {
             search,
             k,
             l: l.to_vec(),
             fresh: 0,
             laws: vec![],
-            written: vec![quotient::quotients(st, t)],
-            parameters: &[],
             names: vec![],
-        }
+            divides: st.info(t.0).has_hole() && quotient::divides(st, t),
+            open: vec![],
+            parameters: &[],
+            written: vec![],
+        };
+        walk.read_quotients(st, t);
+        walk
+    }
+
+    /// `t`, written under the binders the walk is under, its variables of
+    /// them named.
+    fn opened(&self, st: &mut Store, t: c::Tm) -> c::Tm {
+        term::open(st, t, &self.names)
+    }
+
+    /// Reads the quotients of `t`, where the walk stands, for the holes in it.
+    fn read_quotients(&mut self, st: &mut Store, t: c::Tm) {
+        let found = if self.divides {
+            let t = self.opened(st, t);
+            quotient::quotients(st, t)
+        } else {
+            vec![]
+        };
+        self.open.push(found);
     }
 
     fn term(&mut self, st: &mut Store, t: c::Tm) -> Result<c::Tm, Unfilled> {
@@ -334,16 +363,12 @@ impl<'a, 'p> Walk<'a, 'p> {
                 };
                 let ty = self.term(st, ty)?;
                 if let Some(id) = hole {
-                    return self.solve(st, id, ty);
+                    let goal = self.opened(st, ty);
+                    let proof = self.solve(st, id, goal)?;
+                    return term::under(st, proof, &self.names).ok_or(Unfilled::Form);
                 }
                 let value = self.term(st, value)?;
-                // the variable keeps its value (`core.ctx`), as where Core
-                // checks the body
-                let defined = c::LogicalTy::Defined {
-                    r#type: std::sync::Arc::new(search::prop(ty)),
-                    value,
-                };
-                let body = self.under(st, defined, body)?;
+                let body = self.under(st, ty, Some(value), body)?;
                 Ok(mk::let_e(st, ty, value, body))
             }
             View::Lam { domain, body } => {
@@ -351,17 +376,18 @@ impl<'a, 'p> Walk<'a, 'p> {
                 let parameters = std::mem::take(&mut self.parameters);
                 let domain = self.term(st, domain)?;
                 if let Some((name, rest)) = parameters.split_first() {
-                    self.names.push((self.local(), name.clone()));
+                    self.written.push((self.local(), name.clone()));
                     self.parameters = rest;
                 }
-                let body = self.under(st, search::prop(domain), body)?;
+                let body = self.under(st, domain, None, body)?;
                 Ok(mk::lam(st, domain, body))
             }
             View::Pi { domain, body } => {
                 let domain = self.term(st, domain)?;
-                let body = self.under(st, search::prop(domain), body)?;
+                let body = self.under(st, domain, None, body)?;
                 Ok(mk::pi(st, domain, body))
             }
+            View::Now { .. } if !self.names.is_empty() => Err(Unfilled::Form),
             _ => c::terms::map_children(st, t, &mut |st, t, _| self.term(st, t)),
         }
     }
@@ -377,15 +403,14 @@ impl<'a, 'p> Walk<'a, 'p> {
         // of `x`: true by conversion, so it needs none of the facts below
         if !is_written(id)
             && procedure(id).is_none()
-            && let Some(("Eq", _, args)) = term::spine(st, goal)
-            && let [ty, _, _] = args[..]
+            && let Some((_, [ty, ..])) = term::eq_at(st, goal)
             && matches!(st.tm_view(ty), View::Sort { u: 0 })
             && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
         {
             return Ok(proof);
         }
         let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
-        for q in self.written.iter().flatten() {
+        for q in self.open.iter().flatten() {
             if !pairs.contains(q) {
                 pairs.push(*q);
             }
@@ -393,16 +418,18 @@ impl<'a, 'p> Walk<'a, 'p> {
         let mut facts = vec![];
         for (a, m) in pairs {
             for (prop, proof) in quotient::gives(st, a, m) {
-                facts.push((self.name("$q"), prop, proof));
+                let x = format!("$q{}", self.fresh);
+                self.fresh += 1;
+                facts.push((x, prop, proof));
             }
         }
         // each law of each relation's dictionary in scope, named
         // (`logic.hole.laws`)
         for (x, a) in &self.l[self.laws.len()..] {
-            self.laws.push(super::laws::entries(self.k, st, x, a));
+            self.laws.push(laws::entries(self.k, st, x, a));
         }
         facts.extend(self.laws.iter().flatten().cloned());
-        facts.extend(super::laws::concrete_entries(self.k, st, &self.l, goal));
+        facts.extend(laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
         let goal = search::prop(goal);
@@ -414,44 +441,47 @@ impl<'a, 'p> Walk<'a, 'p> {
                 Unfilled::Unproved {
                     id,
                     l: std::mem::take(&mut self.l),
-                    why: split.map(|h| search::split_advice(st, h, &self.names)),
+                    why: split.map(|h| search::split_advice(st, h, &self.written)),
                 }
             })
     }
 
-    /// The body of a binder of type `domain`, its variable a named local
-    /// while the walk is under it. Only the binders above a hole are
-    /// opened.
+    /// The body of a binder of type `ty`, its variable a named local while
+    /// the walk is under it, which keeps the `value` a `let` gives it
+    /// (`core.ctx`), as where Core checks the body.
     fn under(
         &mut self,
         st: &mut Store,
-        domain: c::LogicalTy,
+        ty: c::Tm,
+        value: Option<c::Tm>,
         body: c::Tm,
     ) -> Result<c::Tm, Unfilled> {
         if !st.info(body.0).has_hole() {
             return Ok(body);
         }
+        let mut domain = search::prop(self.opened(st, ty));
+        if let Some(value) = value {
+            domain = c::LogicalTy::Defined {
+                r#type: std::sync::Arc::new(domain),
+                value: self.opened(st, value),
+            };
+        }
         let x = self.local();
         self.fresh += 1;
-        let at = mk::var(st, &x);
-        let open = c::terms::instantiate(st, body, at);
         self.l.push((x.clone(), domain));
-        self.written.push(quotient::quotients(st, open));
-        let filled = self.term(st, open);
-        self.written.pop();
+        self.names.push(x);
+        self.read_quotients(st, body);
+        let filled = self.term(st, body);
+        self.open.pop();
+        self.names.pop();
         self.l.pop();
         self.laws.truncate(self.l.len());
-        term::bind_var(st, filled?, &x).ok_or(Unfilled::Form)
+        filled
     }
 
     /// The name the next binder's variable gets.
     fn local(&self) -> String {
         format!("$b{}", self.fresh)
-    }
-
-    fn name(&mut self, kind: &str) -> String {
-        self.fresh += 1;
-        format!("{kind}{}", self.fresh - 1)
     }
 }
 

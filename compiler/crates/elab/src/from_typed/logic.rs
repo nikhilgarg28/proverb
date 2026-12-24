@@ -10751,8 +10751,9 @@ mod decided_under_tests {
             let open = t_::id(st, &decided_under(op, var("a"), var("b")));
             assert!(has_type(&k, st, &l, open, &bool_), "{op:?}");
             for (a, b) in [(true, true), (true, false), (false, true), (false, false)] {
-                let d = t_::id(st, &decided_under(op, known(a), known(b)));
-                let [is, other] = [value(a, b), !value(a, b)].map(|v| t_::id(st, &known(v)));
+                let d = decided_under(op, known(a), known(b));
+                let [d, is, other] =
+                    [d, known(value(a, b)), known(!value(a, b))].map(|t| t_::id(st, &t));
                 assert!(same(&k, st, &[], d, is), "{op:?} at {a} and {b}");
                 assert!(!same(&k, st, &[], d, other), "{op:?} at {a} and {b}");
             }
