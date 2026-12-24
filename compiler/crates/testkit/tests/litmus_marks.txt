@@ -452,6 +452,7 @@ logic-hole/hole-no-value-or-proposition.reject.prvb:4 P0200: reported
 logic-hole/irrelevant-implications.reject.prvb:4 P0312: reported
 logic-hole/known-constructor.reject.prvb:5 P0312: reported
 logic-hole/late-unused-proof-checked.reject.prvb:4 P0312: reported
+logic-hole/linear-65-atoms.reject.prvb:36 P0312: reported
 logic-hole/linear-implies-fact.reject.prvb:5 P0312: reported
 logic-hole/linear-no-unfold.reject.prvb:7 P0312: reported
 logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
