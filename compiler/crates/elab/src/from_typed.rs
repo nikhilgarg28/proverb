@@ -11518,6 +11518,10 @@ impl<'a> Body<'a> {
                 agree: vec![],
             };
             let mut spine = self.tys.generic_args(node, pred, &callee, None)?;
+            // a member takes its implementation's indices before its own
+            let implementation = self.tys.d.path_of(*path);
+            let indices = (self.tys).impl_index_terms(node, implementation, &[head.place.ty])?;
+            spine.extend(indices.into_iter().map(|(_, i)| i));
             for input in inputs {
                 spine.push(match input {
                     Input::LogicalResult(0) => c::TmTree::Var {

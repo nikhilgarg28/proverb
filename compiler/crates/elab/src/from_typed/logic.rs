@@ -3543,7 +3543,7 @@ impl Types<'_> {
     /// name, with the terms they take at the types `at`: the receiver's,
     /// then the trait's arguments' where they are known
     /// (`core.check.trait`).
-    fn impl_index_terms(
+    pub(super) fn impl_index_terms(
         &self,
         node: t::NodeId,
         path: &str,
@@ -5827,6 +5827,18 @@ impl Types<'_> {
         }
     }
 
+    /// The snapshot of a value of `ty` is its model too, so `model_of`
+    /// gives it unchanged.
+    fn is_its_model(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Bool | t::Ty::Float { .. } | t::Ty::Ptr(_) | t::Ty::Snap(_) => true,
+            t::Ty::Adt { path, .. } => self.env.logical_adts.contains_key(self.d.path_of(*path)),
+            t::Ty::Param(a) if self.logic_generic(a) => true,
+            t::Ty::Tuple(ts) => ts.iter().all(|&u| self.is_its_model(u)),
+            _ => self.logical_value(ty),
+        }
+    }
+
     /// `e` is a field path from a run-time local, whose value logic reads
     /// through its snapshot. A field of a logical struct the place holds is
     /// not: it is projected from that logical value.
@@ -5896,6 +5908,9 @@ impl Types<'_> {
             ),
             // `()` is its own model, as `bool` is (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => at,
+            // so is a tuple of them, such as the key of a tuple of scopes
+            // (`gen.scope.tuple`)
+            t::Ty::Tuple(_) if self.is_its_model(ty) => at,
             // a tuple's model is its components' (`Kernel::model_of_ty`)
             t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
