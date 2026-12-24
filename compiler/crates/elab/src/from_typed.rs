@@ -5046,7 +5046,7 @@ fn fill_definitions(
         let value = c::tree::id(st, &def.value);
         let value = holes::fill(k.view(), st, value, &def.parameters).map_err(|e| {
             if let holes::Unfilled::Unproved { l, .. } = &e
-                && let Some(failed) = holes::misstated(k.view(), st, l)
+                && let Some(failed) = holes::misstated(k.view(), st, env.type_decls(), l)
                 && let Some(error) = sources.failed_annotation(&name, &failed)
             {
                 return error;
