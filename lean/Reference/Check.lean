@@ -702,15 +702,35 @@ def scalarModel (t : Ty) : B Ty := do
   | .assoc key .. => if key == model then return t else project
   | _ => return t
 
-/-- A call of the one member of the operator trait that is the language
-item `item`, on operands of these types, each its model
-(`ops.trait.logic`); none when the standard library does not declare the
-trait. -/
+/-- The member of a logical operator trait that its operator calls. -/
+def logicOperatorMember : String → Option String
+  | "logic.partial_equiv" => some "equiv"
+  | "logic.sum" => some "sum"
+  | "logic.difference" => some "difference"
+  | "logic.product" => some "product"
+  | "logic.quotient" => some "quotient"
+  | "logic.remainder" => some "remainder"
+  | "logic.intersection" => some "intersection"
+  | "logic.union" => some "unite"
+  | "logic.symmetric_difference" => some "symmetric_difference"
+  | "logic.shift_left" => some "shift_left"
+  | "logic.shift_right" => some "shift_right"
+  | "logic.complement" => some "complement"
+  | "logic.negation" => some "negation"
+  | _ => none
+
+/-- A call of the member that the operator calls, of the operator trait
+that is the language item `item`, on operands of these types, each its
+model (`ops.trait.logic`); none when the standard library does not
+declare the trait. The member is found by its declared name:
+`PartialEquiv` also declares its laws (`gen.std.logical.laws`), which no
+operator calls. -/
 def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) := do
   let w := (← read).w
   let some key := w.lang.get? item | return none
   let some members := w.traitMembers[key]? | return none
-  let #[fid] := members | return none
+  let some member := logicOperatorMember item | return none
+  let some fid := members.find? (fun fid => w.fns[fid]!.name == member) | return none
   let f := w.fns[fid]!
   if f.params.size != operands.length then return none
   let vs ← f.generics.mapM fun _ => fresh
@@ -2013,6 +2033,14 @@ def functionAddress (n : Nat) : B Unit := do
     if ← mentionsOpened (← get).openedAt t then
       report "P0254" a
       return
+
+/-- Whether `t` has no parameter, projection or unknown in it, so that the
+implementations of a trait for it are all known. -/
+partial def knownExactly : Ty → Bool
+  | .int _ | .float _ | .bool | .char | .str | .nat | .logicInt | .never => true
+  | .tuple l | .adt _ l => l.all knownExactly
+  | .array e _ | .slice e => knownExactly e
+  | _ => false
 
 /-- The forms that are no operation, so a `let` with `#` has nothing to name
 there, whatever a call inside them gives (`fn.contract.explicit`,
@@ -4332,6 +4360,13 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let inherited := !explicit && candidates.size != 1 &&
       (candidates.size > 1 || !(← bounds).isEmpty) &&
       Queries.qualifiedEvidence w sc (← bounds) app (candidates.size > 1)
+    -- a member of a trait the receiver, known exactly, does not implement:
+    -- the missing implementation is the error (as `check.rs` does)
+    if members.size == 1 && !explicit && !inherited && candidates.isEmpty &&
+        knownExactly receiver then
+      report "P0225" ts[0]!
+      unknownArgs n
+      return .error
     if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n
@@ -5476,8 +5511,15 @@ private def hasTypedDeedPort (s : FnSig) : Bool :=
     | ty => isToken ty
 
 /-- A type's outermost constructor, as `logic.unfold.context` compares
-them: none for a parameter or a projection. -/
-def unfoldHead : Ty → Option String
+them: none for a parameter or a projection. `ModelOf<S<..>>` for a runtime
+struct or enum with its structural model is that model's own constructor
+(`types.logical.model`, RFC 0044 T6); a replaced model is a projection. -/
+def unfoldHead (w : World) (t : Ty) : Option String :=
+  match structuralSource w t with
+  | some (.adt k _) => some ("model " ++ k)
+  | _ => unfoldHeadOf t
+where
+  unfoldHeadOf : Ty → Option String
   | .adt k _ => some ("adt " ++ k)
   | .tuple ts => some s!"tuple {ts.length}"
   | .array .. => some "array"
@@ -5514,21 +5556,21 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig)
         | some inst, _ => pure (some inst.application.receiver)
         | none, some b => some <$> zonk (b.receiver.subst args)
         | none, none => pure none
-      match receiver.bind unfoldHead with
+      match receiver.bind (unfoldHead w) with
       | none => report "P0250" c; pure none
       | some head =>
         let found := match selected with
           | some j => some w.instances[j]!
           | none => w.instances.find? fun i => i.application.key == tr &&
-              unfoldHead i.application.receiver == some head
+              unfoldHead w i.application.receiver == some head
         match found with
         | none => pure none
         | some inst =>
           if !supplies w inst callee.name then report "P0250" c; pure none
           else pure (some (some head, inst.file))
-    | none, some t => pure (some (unfoldHead t, callee.file))
+    | none, some t => pure (some (unfoldHead w t, callee.file))
   let some (head, file) := impl? | return
-  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
+  let mine := if s.traitOwner.isNone then s.owner.bind (unfoldHead w) else none
   if !(head.isSome && mine == head) then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
@@ -6371,7 +6413,7 @@ def check (w : World) (tb : Tables) : Array (Nat × String × Nat) × List Strin
     let head := i.application.receiver :: i.application.arguments.toList
     -- A structural comparison is implemented on the nominal model.
     -- The carrier and every trait argument still have to be projection-free.
-    let relation := ["logic.partial_equiv", "logic.equiv"].any fun key =>
+    let relation := ["logic.partial_equiv", "logic.equiv", "logic.exact_equiv"].any fun key =>
       w.lang.get? key == some i.application.key
     let receiver := i.application.receiver
     let carrier := if relation then (structuralSource w receiver).getD receiver else receiver
@@ -6432,182 +6474,6 @@ def acyclic (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.run d
     out := out.push (fi, "P0247", (w.files[fi]!.src.child decl "Ident").getD decl)
   return out
 
-/-! ### The laws of a model relation, by its form
-
-One check for every relation, written or derived. Equality pulled back
-along the same projection on each operand is reflexive; intersections keep
-every law; a component compared with its own `==` keeps symmetry and
-transitivity, and is reflexive when the component's relation is an
-equivalence. The derived `match` on both operands, `match a { V(x..) =>
-match b { V(y..) => body, _ => false }, .. }`, compares payloads. -/
-
-/-- A component compared with its own `==`: a field by name, or a
-variant's payload by position. -/
-inductive LawPart where
-  | field (name : String)
-  | payload (variant : String) (index : Nat)
-  deriving BEq, Inhabited
-
-/-- `true` for reflexive (with the parts that must be), `false` for only
-symmetric and transitive. -/
-structure LawShape where
-  reflexive : Bool
-  parts : List LawPart
-
-def LawShape.and (a b : LawShape) : LawShape :=
-  {reflexive := a.reflexive && b.reflexive,
-   parts := b.parts.foldl (fun ps p => if ps.contains p then ps else ps ++ [p]) a.parts}
-
-structure LawSides where
-  a : String
-  b : String
-  /-- inside an arm of the match on both: the variant and the names bound
-  to its payloads on each side -/
-  payload : Option (String × Array String × Array String) := none
-
-/-- A variant pattern binding every payload to a distinct plain name: its
-path as written, its variant's name and the names. -/
-def variantPattern (f : SFile) (pat : Nat) : Option (String × String × Array String) := do
-  guard (f.kind pat == "TupleStructPat" || f.kind pat == "PathPat")
-  let cs := f.children pat
-  let path := cs.toList.takeWhile (f.kind · != "LParen")
-  let last ← path.getLast?
-  guard (f.kind last == "Ident")
-  let mut names : Array String := #[]
-  for c in cs.toList.drop path.length do
-    match f.kind c with
-    | "IdentPat" =>
-      guard ((f.children c).size == 1)
-      let n := f.text c
-      guard (!names.contains n)
-      names := names.push n
-    | "LParen" | "RParen" | "Comma" => pure ()
-    | _ => none
-  let written := String.intercalate "" (path.map f.text)
-  return (written, f.text last, names)
-
-partial def lawShape (f : SFile) (sides : LawSides) (e : Nat) : Option LawShape := do
-  let just (r : Bool) : LawShape := {reflexive := r, parts := []}
-  match f.kind e with
-  | "Lit" =>
-    if f.text e == "true" then return just true
-    if f.text e == "false" then return just false
-    none
-  | "MatchExpr" => lawMatch f sides e
-  | "BinExpr" =>
-    let #[l, r] := f.nodes e | none
-    let amps := (f.children e).filter (f.kind · == "Amp")
-    if amps.size == 2 then return (← lawShape f sides l).and (← lawShape f sides r)
-    let same := f.has e "EqEqEq"
-    guard (same || f.has e "EqEq")
-    if f.kind l == "Lit" && f.kind r == "Lit" then
-      return just (same && f.text l == f.text r)
-    let pair (x y a b : String) := (x == a && y == b) || (x == b && y == a)
-    let compared (p : LawPart) : LawShape := {reflexive := true, parts := if same then [] else [p]}
-    if same && pair (f.text l) (f.text r) sides.a sides.b then return just true
-    if f.kind l == "FieldExpr" && f.kind r == "FieldExpr" then
-      let key (n : Nat) : Option String :=
-        ((f.children n).filter fun c => f.kind c == "Ident" || f.kind c == "Int").back?.map f.text
-      let lb ← f.child l "PathExpr"
-      let rb ← f.child r "PathExpr"
-      let field ← key l
-      guard (pair (f.text lb) (f.text rb) sides.a sides.b && some field == key r)
-      return compared (.field field)
-    let some (variant, xs, ys) := sides.payload | none
-    guard (f.kind l == "PathExpr" && f.kind r == "PathExpr")
-    let (x, y) := (f.text l, f.text r)
-    let i ← xs.findIdx? (fun n => n == x || n == y)
-    guard (pair x y xs[i]! (← ys[i]?))
-    return compared (.payload variant i)
-  | _ => none
-where
-  lawMatch (f : SFile) (sides : LawSides) (e : Nat) : Option LawShape := do
-    let scrutinee (m : Nat) : Option Nat := (f.nodes m).find? (f.kind · != "MatchArm")
-    let arms (m : Nat) : Option (Array (Nat × Nat)) :=
-      ((f.nodes m).filter (f.kind · == "MatchArm")).mapM fun arm =>
-        match f.nodes arm with
-        | #[pat, body] => some (pat, body)
-        | _ => none
-    guard (sides.payload.isNone && (scrutinee e).map f.text == some sides.a)
-    let mut shape : LawShape := {reflexive := true, parts := []}
-    for (pat, body) in ← arms e do
-      let (path, variant, xs) ← variantPattern f pat
-      guard (f.kind body == "MatchExpr" && (scrutinee body).map f.text == some sides.b)
-      let inner ← arms body
-      let (samePat, sameBody) ← inner[0]?
-      let (innerPath, _, ys) ← variantPattern f samePat
-      guard (innerPath == path && ys.size == xs.size)
-      guard (!(xs ++ ys).any (fun n => n == sides.a || n == sides.b))
-      guard (!ys.any xs.contains)
-      match inner.toList.drop 1 with
-      | [] => pure ()
-      | [(wild, other)] => guard (f.kind wild == "WildPat" && f.text other == "false")
-      | _ => none
-      shape := shape.and (← lawShape f {sides with payload := some (variant, xs, ys)} sameBody)
-    return shape
-
-/-- The shape of an implementation's relation: its first method's body,
-one expression over its two parameters. -/
-def relationShape (w : World) (i : TraitInstance) : Option LawShape := do
-  let f := w.files[i.file]!.src
-  let items ← f.child i.node "ItemList"
-  let m ← (f.nodes items).find? (f.kind · == "FnItem")
-  let ps ← f.child m "Params"
-  let names := ((f.nodes ps).filter (f.kind · == "Param")).filterMap fun p => (f.child p "Ident").map f.text
-  let #[a, b] := names | none
-  let block ← f.child m "Block"
-  let #[stmt] := f.nodes block | none
-  guard (f.kind stmt == "ExprStmt")
-  let e ← (f.nodes stmt)[0]?
-  lawShape f {a, b} e
-
-/-- Whether an implementation has a method. -/
-def hasMethod (w : World) (i : TraitInstance) : Bool :=
-  let f := w.files[i.file]!.src
-  match f.child i.node "ItemList" with
-  | some items => (f.nodes items).any (f.kind · == "FnItem")
-  | none => false
-
-/-- The laws of a `PartialEquiv` implementation, and the reflexivity an
-`Equiv` implementation adds (`P0225`), outside the standard library. -/
-def relationLaws (w : World) (tb : Tables) (ix : Nat) (s : FnSig)
-    (assumed : Array TraitApplication) : Bool := Id.run do
-  let i := w.instances[ix]!
-  if w.files[i.file]!.standard then return true
-  let some partialKey := w.lang.get? "logic.partial_equiv" | return true
-  if i.application.key == partialKey then
-    return !hasMethod w i || (relationShape w i).isSome
-  if w.lang.get? "logic.equiv" != some i.application.key then return true
-  let goal : TraitApplication := {key := partialKey, receiver := i.application.receiver}
-  -- the implementation that gives the relation; a bound gives no form
-  let found := (tb.byTrait.getD partialKey #[]).find? fun jx =>
-    let j := w.instances[jx]!
-    j.application.arguments.isEmpty &&
-    (matchTy j.application.receiver i.application.receiver
-      (Array.replicate j.generics.size none)).isSome
-  let some jx := found | return !holds w tb s assumed goal 257
-  let some shape := relationShape w w.instances[jx]! | return false
-  if !shape.reflexive then return false
-  if shape.parts.isEmpty then return true
-  let (carrier, projected) := match i.application.receiver with
-    | .assoc key _ [x] => if w.lang.get? "model" == some key then (x, true) else (i.application.receiver, false)
-    | r => (r, false)
-  let .adt k args := carrier | return false
-  let some adt := w.adts[k]? | return true
-  let some equivKey := w.lang.get? "logic.equiv" | return true
-  let modelKey := w.lang.get? "model"
-  for p in shape.parts do
-    let ty? : Option Ty := match p with
-      | .field name => (adt.fields.find? (fun (fd : Field) => fd.name == name)).map (fun (fd : Field) => fd.ty)
-      | .payload v n => (adt.variants.find? (fun (vr : String × List Ty) => vr.1 == v)).bind fun vr => vr.2[n]?
-    let some ty := ty? | return false
-    let mut r := ty.subst args.toArray
-    if projected then
-      if let some mk := modelKey then
-        if let some member := modelMember w mk then r := .assoc mk member [r]
-    if !holds w tb s assumed {key := equivKey, receiver := r} 257 then return false
-  return true
-
 /-- Each requirement of an implementation's trait met where the
 implementation is declared, by its own bounds or by implementations
 (`P0225`), as (file, code, node). -/
@@ -6616,10 +6482,6 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
   for ix in [:w.instances.size] do
     let i := w.instances[ix]!
     let required := tb.traits.getD i.application.key #[]
-    if !relationLaws w tb ix {(default : FnSig) with file := i.file, node := i.node + 1}
-        (assume w tb {(default : FnSig) with file := i.file, node := i.node + 1}
-          tb.bounds[ix]!.toList.reverse #[]) then
-      out := out.push (i.file, "P0225", i.node)
     let some (_, tdecl, tsc) := traitScope w i.application.key | continue
     let fixes := traitDeclEqualities w tsc tdecl
     if required.isEmpty && fixes.isEmpty then continue

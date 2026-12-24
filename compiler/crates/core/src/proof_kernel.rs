@@ -32,9 +32,23 @@ pub const WRONG_ARGUMENT: &str = "logical argument has the wrong type";
 pub const WRONG_PROOF: &str = "proof argument proves another proposition";
 /// The rejection of a definition whose value is not of its type.
 pub const WRONG_VALUE: &str = "inferred and claimed types differ";
+/// The same, where the claimed type is a proposition: the value is a proof
+/// of another one.
+pub const WRONG_RESULT: &str = "the value proves another proposition than the claimed one";
 /// The rejection of a defined variable of a context whose value is not of
 /// its type.
 pub const WRONG_ENTRY: &str = "a defined variable's value has another type";
+
+/// A value whose inferred type is not its claimed one, whose sort is
+/// `sort`: for a proof, one of another proposition, which the diagnostic
+/// tells apart.
+fn mismatch(sort: u32) -> String {
+    if sort == 0 {
+        WRONG_RESULT.into()
+    } else {
+        WRONG_VALUE.into()
+    }
+}
 
 /// Diagnostic evidence from a failed annotation: the `let`, and its index
 /// in the leading chain where it has one. Export it only when admission
@@ -83,7 +97,8 @@ pub enum Term {
 pub struct Definition {
     pub name: String,
     pub r#type: Term,
-    pub value: Term,
+    /// Shared: a program, its checker and its library hold one copy.
+    pub value: Arc<Term>,
     #[serde(default, rename = "opaqueBody")]
     pub opaque_body: bool,
 }
@@ -1792,10 +1807,10 @@ impl Kernel {
         self.check_in(&mut Context::default(), term, ty)
     }
     fn check_in(&mut self, context: &mut Context, term: Id, ty: Id) -> Result<()> {
-        self.sort_of(context, ty)?;
+        let sort = self.sort_of(context, ty)?;
         let inferred = self.infer(context, term)?;
         if !self.equal(context, inferred, ty)? {
-            return Err(WRONG_VALUE.into());
+            return Err(mismatch(sort));
         }
         Ok(())
     }
@@ -2691,10 +2706,10 @@ impl CheckedLogicEnv {
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
         self.in_telescope(&[], |k, c| {
-            k.sort_of(c, ty)?;
+            let sort = k.sort_of(c, ty)?;
             let inferred = k.infer(c, term)?;
             if !k.equal(c, inferred, ty)? {
-                return Err(WRONG_VALUE.into());
+                return Err(mismatch(sort));
             }
             Ok(())
         })
@@ -3278,7 +3293,8 @@ mod quotient_tests {
                 }),
                 body: Box::new(Term::Nat { value: "0".into() }),
             }),
-        };
+        }
+        .into();
         for d in &ds {
             k.admit(d).unwrap();
         }
@@ -3446,7 +3462,8 @@ mod let_tests {
                 value: Term::Lam {
                     domain: Box::new(c("Nat")),
                     body: Box::new(body),
-                },
+                }
+                .into(),
                 opaque_body,
             })
             .unwrap();
@@ -3496,7 +3513,7 @@ mod let_tests {
         k.admit(&Definition {
             name: "five".into(),
             r#type: c("Nat"),
-            value: Term::Nat { value: "5".into() },
+            value: Term::Nat { value: "5".into() }.into(),
             opaque_body: false,
         })
         .unwrap();
@@ -3723,7 +3740,7 @@ mod take_tests {
         let definition = |name: &str, value: Term| Definition {
             name: name.into(),
             r#type: Term::Sort { level: 0 },
-            value,
+            value: value.into(),
             opaque_body: false,
         };
         let claim = |to: &str| definition("claim", constant(to));
