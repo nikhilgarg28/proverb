@@ -1,5 +1,5 @@
 {
-  "question": "May a contract ask that a parameter that is passed by value is aligned?",
+  "question": "May a contract speak of the address of a parameter that is passed by value?",
   "spec": [
     "asm.mem.address",
     "builtin.syntax",
@@ -10,13 +10,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(x: u64)\n    needs(@aligned!(x, 64))\n{}\n"
+    "app/src/lib.prvb": "fn f(x: u64)\n    needs(@(x.ptr().addr() % 64 === 0))\n{}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "the caller has no place whose address this is: `x` is passed by value"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

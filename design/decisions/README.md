@@ -9,6 +9,7 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
+| [A contract asks for an aligned buffer with an ordinary logic fn of `std`](alignment-is-a-std-function.md) | 2026-12-24 21:32Z | `asm.mem.address` (proposed) | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |
 | [Array/slice model = std `List` via RFC 0031, no prelude List](array-model-is-std-list.md) (superseded by [D57](logical-twins-in-core-prelude.md)) | 2026-12-09 | Core | D18 |
@@ -45,7 +46,6 @@ when it is out of date.
 | [The compiler allocates with mimalloc](compiler-allocates-with-mimalloc.md) | 2026-12-23 05:56Z | compiler speed | — |
 | [Compound `while a && b` migrates to explicit `loop gives` + breaks (no lowering change)](compound-while-migrates-to-loop-gives.md) | 2026-12-15 20:47Z | ch40 | D97 |
 | [Decision 3: constructed receivers and termination; reject cycles; explain the call chain](constructed-receivers-reject-cycles.md) | 2026-12-15 | ch44 | D89 |
-| [A contract asks for an aligned buffer with a form of its own, without the address as a number](contracts-ask-for-alignment-without-addresses.md) | 2026-12-24 21:18Z | `asm.mem.address` (proposed) | — |
 | [PROVISIONAL (agent): new Core form `bind x := p` (core.check.bind) names a place's logical value as a defined variable, so a pattern can bind a proof field of an opened struct](core-bind-names-place-value.md) | 2026-12-17 23:59Z | Core `core.check.bind`; RFC 0080 slice 5 | D129 |
 | [PROVISIONAL (agent): Core functions with bodies may give logical results (core.check.logical-results no longer limited to bodiless fns), for RFC 0081 result tuples in std and user fns; RFC 0081 is a draft (PR #259)](core-bodies-may-give-logical-results.md) | 2026-12-18 00:09Z | Core `core.check.logical-results`; RFC 0081 | D130 |
 | [Core's chapter says that a value whose type implements `Drop` does not end opened, and that a `return` accepts what `end` accepts](core-chapter-says-an-opened-drop-type-does-not-end.md) | 2026-12-23 11:19Z | `core.check.end`, `core.check.return`, `core.check.drop-def` | — |

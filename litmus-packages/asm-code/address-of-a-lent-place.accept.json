@@ -11,9 +11,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(xs: &mut [u64])\n    needs(@(4 <= xs.len()))\n{\n    let y: u64;\n    let head = &mut xs[0..4];\n    asm x86_64 {\n        prove!(0 < addr!(y));\n        prove!(addr!(head) === addr!(xs));\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+    "app/src/lib.prvb": "fn f(xs: &mut [u64])\n    needs(@(4 <= xs.len()))\n{\n    let y: u64;\n    prove!(0 < y.ptr().addr());\n    let head = &mut xs[0..4];\n    prove!(head.ptr().addr() === xs.ptr().addr());\n}\n"
   }
 }

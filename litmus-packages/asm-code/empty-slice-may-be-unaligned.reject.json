@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "#[repr(C)]\nstruct Odd { tag: u8, none: [u64; 0] }\nfn check(xs: &[u64]) {\n    prove!(aligned!(xs, 8));\n}\nfn f(s: &[Odd; 2]) {\n    check(&s[0].none[0..0]);\n    check(&s[1].none[0..0]);\n}\n"
+    "app/src/lib.prvb": "#[repr(C)]\nstruct Odd { tag: u8, none: [u64; 0] }\nfn aligned(xs: &[u64]) {\n    prove!(xs.ptr().addr() % 8 === 0);\n}\nfn f(s: &[Odd; 2]) {\n    aligned(&s[0].none[0..0]);\n    aligned(&s[1].none[0..0]);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

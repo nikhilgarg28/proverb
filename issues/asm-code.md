@@ -32,8 +32,8 @@ How does a program say exactly which instructions run, and still prove what it d
 - a memory address is written with methods, `rdi.index(rcx, 8).at(16).mem(&xs[i])` (choice A11).
   With operators, `mem(rdi + rcx * 8 + 16, &xs[i])`, `+` would have a second meaning, since the
   CPU's sum wraps round;
-- a contract of any function may ask for an aligned buffer, `aligned!(xs, 32)` (choice A7). The
-  address as a number, `addr!`, is for asm code and the signatures of `asm fn`s;
+- a contract of any function may speak of an address (choice A7). It asks for an aligned buffer with
+  a logic fn of `std`, `aligned(xs.ptr(), 32)`;
 - in asm code `f(..)` is a real call of an `asm fn`, and `inline f(..)` puts its body in place;
 - labels with contracts, and jump tables, are part of this RFC. `if` and loops stay, since they save
   writing and cost no speed;
@@ -152,13 +152,17 @@ their author only.
 
 The owner decided A11 as (a), and A7 as yes with a better form: "maybe a helper like aligned or
 something of that sort, which does not require people to do modular, arithmetic, etc. Maybe we can
-hide ADDR behind that as well somehow." That is `aligned!(xs, 32)`, with `xs.is_aligned(32)` as the
-test at run time, and `addr!` is gone from ordinary code. Contracts there cannot say how far two
-buffers are apart, which can be added.
+hide ADDR behind that as well somehow." The first answer was a form, `aligned!(xs, 32)`. The owner
+then asked: "could we make aligned a regular stdlib function that depends on ADDR internally and
+does modular arithmetic, and we can make proof passing reasonably ergonomic for that". A logic fn
+takes a value, and a pointer is a value that has the address. So it is `aligned(xs.ptr(), 32)`, with
+`xs.is_aligned(32)` as the test at run time. `addr!(xs)` was the same number as `xs.ptr().addr()`
+and is gone.
 
-What A7 costs has not changed. The compiler passes a pointer for a parameter with `aligned!`, also
-where a copy would be faster. And proofs rely on what every backend does with places: aligned, never
-at address 0 (today an empty slice is), and not within 4096 bytes of either end of memory, so that a
-loop may step past the end of a buffer. It narrows the decision "no pointer-integer casts": asm code
-can read a pointer's address as a number, and a number becomes a pointer again only by
-`rax.ptr(snap!(p))`, which names a pointer that the program already has in its proofs.
+What A7 costs has not changed. The compiler passes a pointer for a parameter `x` where a signature
+has `x.ptr()`, also where a copy would be faster. And proofs rely on what every backend does with
+places: aligned, never at address 0 (today an empty slice is), and not within 4096 bytes of either
+end of memory, so that a loop may step past the end of a buffer. It narrows the decision "no
+pointer-integer casts": asm code can read a pointer's address as a number, and a number becomes a
+pointer again only by `rax.ptr(snap!(p))`, which names a pointer that the program already has in its
+proofs.

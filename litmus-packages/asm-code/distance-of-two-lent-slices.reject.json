@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, are two slices that are lent as a tuple known to lie side by side?",
+  "question": "On x86-64, are two slices that an accessor lends as a tuple always the same distance apart?",
   "spec": [
     "asm.mem.address"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(t: &([u64], [u64])) {\n    asm x86_64 { prove!(addr!(t.1) === addr!(t.0) + 8 * t.0.len()); }\n}\n"
+    "app/src/lib.prvb": "fn split(p: &[u64], k: usize) -> (a: &[u64], b: &[u64])\n    needs(@(k <= p.len()))\n{\n    (p[0..k], p[k..])\n}\nfn second(t: &([u64], [u64])) -> (r: usize)\n    gives(@(r === t.1.ptr().addr()))\n{\n    asm x86_64 {\n        rax.set(t.1.ptr().addr());\n        rax.usize()\n    }\n}\nfn f(v: &[u64])\n    needs(@(4 <= v.len()))\n{\n    let a = second(&split(&v, 1));\n    let b = second(&split(&v, 2));\n    prove!(a === b);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

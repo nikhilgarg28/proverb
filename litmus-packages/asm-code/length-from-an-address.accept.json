@@ -1,5 +1,5 @@
 {
-  "question": "On x86-64, does a written address say how long a slice can be?",
+  "question": "Does a written address say how long a slice can be?",
   "spec": [
     "asm.mem.address",
     "logic.hole.linear.facts"
@@ -9,9 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn f(xs: &[u64]) {\n    asm x86_64 {\n        let end: @(addr!(xs) + 8 * xs.len() < 18446744073709551616) = _;\n        prove!(xs.len() < 2305843009213693952);\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+    "app/src/lib.prvb": "fn f(xs: &[u64]) {\n    let end: @(xs.ptr().addr() + 8 * xs.len() < 18446744073709551616) = _;\n    prove!(xs.len() < 2305843009213693952);\n}\n"
   }
 }

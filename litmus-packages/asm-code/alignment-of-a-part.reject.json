@@ -8,11 +8,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn low(xs: &[f32])\n    needs(@aligned!(xs, 32))\n{}\nfn f(xs: &[f32])\n    needs(@aligned!(xs, 32), @(1 <= xs.len()))\n{\n    low(&xs[1..]);\n}\n"
+    "app/src/lib.prvb": "use std::mem::aligned;\nfn low(xs: &[f32])\n    needs(@aligned(xs.ptr(), 32))\n{}\nfn f(xs: &[f32])\n    needs(h: @aligned(xs.ptr(), 32), @(1 <= xs.len()))\n{\n    let at: @unfold!(aligned(xs.ptr(), 32)) = h;\n    let part: @unfold!(aligned(xs[1..].ptr(), 32)) = _;\n    low(&xs[1..]) # (part);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "nothing here proves `aligned!(xs, 32)`"
+    "contains": "no fact in scope proves"
   },
   "unparsed": {
     "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."

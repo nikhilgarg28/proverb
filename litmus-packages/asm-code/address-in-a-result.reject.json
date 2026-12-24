@@ -1,5 +1,5 @@
 {
-  "question": "May the type of a result speak of the alignment of a parameter that is passed by value?",
+  "question": "May the type of a result speak of the address of a parameter that is passed by value?",
   "spec": [
     "asm.mem.address"
   ],
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn same(x: u64) -> (r: u64, h: @aligned!(x, 8)) { (x, _) }\n"
+    "app/src/lib.prvb": "fn at(x: u64) -> (r: usize, h: @(r === x.ptr().addr())) {\n    let r = asm x86_64 {\n        rax.set(x.ptr().addr());\n        rax.usize()\n    };\n    (r, _)\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

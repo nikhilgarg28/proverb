@@ -273,7 +273,7 @@ fn` has only its own stack data.
 - `x`, `x as u64` or `x.transmute()` for a frame place `x` of at most 8 bytes, where the conversion
   is one that proves its own value or whose proof is given as elsewhere, and any chain of these;
 - `x.addr()` for a frame place `x` of a pointer type, and `p.ptr().addr()`, the address of a place
-  `p` (`asm.mem.address`), whose indices are constant. It is `addr!(p)`;
+  `p` (`asm.mem.address`), whose indices are constant;
 - `s.len() as u64` for a slice `s`.
 
 In an `asm fn`, `p` and `s` are its stack data or a static, since a right to memory has no form at
@@ -537,15 +537,15 @@ Where an instruction cannot encode every operand that its types allow, or faults
   instructions on 8 bytes ask for it;
 - `no_constant(operand!(s))` and `no_memory(operand!(s))`;
 - `low16(operand!(d))`: a register `d` is one of the first 16, as the older vector encodings need;
+- `mem_aligned(operand!(s), 16)`: in memory, the address of `s` is a multiple of 16;
 - `consecutive(operand!(a), operand!(b))`: `b` is the register after `a`;
 - `adjacent(operand!(a), operand!(b), 4)`: both are in memory, and `b` is 4 bytes after `a`. An
   instruction that loads or stores two neighbours, such as `ldp`, takes them as two operands, and
   its text has the address of the first.
 
-That an operand in memory has to be aligned is `aligned!(s, 16)` (`asm.mem.address`). They are
-proved as any proposition, mostly by evaluating them. `operand!(s)` goes with the name `s`, as an
-address does (`asm.mem.address`), and is no function of the value: two operands with one value have
-forms of their own. For a parameter that is a `Mem` it is `Memory(a)` for some `a`.
+They are proved as any proposition, mostly by evaluating them. `operand!(s)` goes with the name `s`,
+as an address does (`asm.mem.address`), and is no function of the value: two operands with one value
+have forms of their own. For a parameter that is a `Mem` it is `Memory(a)` for some `a`.
 
 ```
 add(&mut rax, 0x1_0000_0000);       // reject: `imm32` is false
@@ -569,15 +569,15 @@ different (`values.exclusive`).
 
 r[asm.mem.address]
 A place in memory has an address, which is fixed for as long as the variable or the loan lasts.
-`addr!(p)`, in the logical code of asm code and in the signature of an `asm fn`, is this address, a
-`Nat`. It is a number that goes with a name and is no function of the value there, so `a === b` says
-nothing about `addr!(a)` and `addr!(b)`. It does not use `p`, which may be lent, moved out, or
-without a value.
+`p.ptr()`, for a place `p` with an address that is a slice or an array or has bytes, is a `Ptr` to
+it, of the element type for a slice or an array, with no permission. Its address is
+`p.ptr().addr()`. It goes with a name and is no function of the value there, so `a === b` says
+nothing about `a.ptr()` and `b.ptr()`. It does not use `p`, which may be lent, moved out, or without
+a value. A method `ptr` of its type comes first, as one named `addr` does below.
 
-`aligned!(p, n)`, in all logical code, is the proposition `addr!(p) % n === 0` for a `Nat` `n`, and
-every proof step reads it as that. In other logical code `addr!` is an error that names `aligned!`.
-For an operand `s` of an instruction, `aligned!(s, n)` says it of an operand in memory, and is true
-of a register and of a constant.
+The *pointer types* are `Ptr<T>` and `Option<Ptr<T>>`. `q.addr()`, for a value `q` of one, is its
+bits as a `u64`: the address, and 0 for `None`. Both `p.ptr()` and `q.addr()` stand in all logical
+code. At run time they stand in asm code only (`asm.move`).
 
 `p` is one of these names, if it exists at run time, or a part of one:
 
@@ -587,11 +587,11 @@ of a register and of a constant.
   name. Its components are, each for itself, and so on inwards.
 
 A part is reached by fields, and by elements and ranges of arrays and slices. An index or a range
-owes its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so `addr!`
-or `aligned!` of it is an error: a result, a logical variable, a parameter of a logic fn, a register.
+owes its bounds, as in `asm.mem.right`. Every other name is a value and has no address, so
+`.ptr()` of it is an error: a result, a logical variable, a parameter of a logic fn, a register.
 
 An alias of such a name or a part of one has the address of that place. So does a parameter that
-such a place is lent for, if the signature has `addr!` or `aligned!` of the parameter or of a part:
+such a place is lent for, if the signature has `.ptr()` of the parameter or of a part:
 the call then passes a pointer to the place, never a copy. To alias or to lend a tuple is to do so
 with each component. Any other alias or parameter has an address of its own, a new number for each
 binding and each call, and may be a copy (`values.modes.meaning`). So it is for what an accessor
@@ -601,7 +601,7 @@ an enum, and what a closure captures.
 In the signature of a function or of a closure type, results and proof parameters included, `p` is a
 parameter taken by `&` or `&mut`, a static, or a part of one.
 
-`addr!(p)` evaluates to the address of its name plus the way to the part:
+`p.ptr().addr()` evaluates to the address of its name plus the way to the part:
 
 - `i * size_of<T>()` for the element `i`, or a range from `i`, of a slice or an array of `T`;
 - the offset of a field of a struct or a tuple: what `offset_of!` evaluates to where that is defined
@@ -619,21 +619,28 @@ the goal or a reached fact:
 In these facts a slice or an array of `T` has its length times `size_of<T>()` bytes and, where
 `linear` proves that number above 0, the alignment of `T`. A `str` has its length in bytes. A
 `Mem<T>` has the bytes of a `T` and no alignment: a function that needs one asks for
-`aligned!(m, a)`.
+`mem_aligned(operand!(m), a)`. Whether `p` has bytes is counted in the same way, and takes a proof
+where it depends on a parameter of the function.
 
 The 4096 bytes at each end of memory let a pointer step past an end without wrapping round.
 
-At run time a method of slices in `std` tests whether one is aligned, on every target:
+A logic fn takes a value, so it can ask for a pointer but not for the address of a parameter.
+`std::mem` has one for alignment, and slices have a method that tests it at run time, on every
+target:
 
 ```
+logic fn aligned<T>(p: Ptr<T>, n: Nat) -> Prop { p.addr() % n === 0 }
+
 fn is_aligned(&self, n: usize) -> (r: bool)
     needs(@(0 < n))
-    gives(@(r ==> aligned!(self, n)), @(aligned!(self, n) ==> r))
+    gives(@(r ==> aligned(self.ptr(), n)), @(aligned(self.ptr(), n) ==> r))
 ```
+
+`aligned` is opened as any logic fn is, by a written `unfold!` (`logic.unfold.open`).
 
 ```
 fn fold(xs: &[u8]) -> u64
-    needs(@aligned!(xs, 32), @(xs.len() === 32));               // the caller has an aligned buffer
+    needs(h: @aligned(xs.ptr(), 32), @(xs.len() === 32));       // the caller has an aligned buffer
 
 if xs.len() == 32 && xs.is_aligned(32) { return fold(&xs); }    // or by `align` on a type
 ```
@@ -659,14 +666,6 @@ An instruction that uses an address without a right to the memory there, such as
 a parameter of type `Address`, which is this sum in its contract. An address in a register is a
 number like any other. It becomes a pointer again only by `r.ptr(p)` (`asm.reg.read`).
 
-`p.ptr()`, for a place `p` with an address that is a slice or has bytes, is a `Ptr` to it, of the
-element type for a slice or an array, with no permission. A method `ptr` of its type comes first, as
-one named `addr` does below. The *pointer types* are `Ptr<T>` and
-`Option<Ptr<T>>`. `q.addr()`, for a value `q` of one, is its bits as a `u64`: the address, and 0 for
-`None`. At run time both stand in asm code only (`asm.move`), and `p.ptr().addr()` is `addr!(p)`.
-Whether `p` has bytes is counted as in the facts above, and takes a proof where it depends on a
-parameter of the function.
-
 r[asm.mem.right]
 `a.mem(&p)` and `a.mem(&mut p)` are the memory at the address `a`, which is the place `p`: behind a
 borrow, in a frame place or in a static. The address alone gives no right to it. `&p` or `&mut p` is
@@ -676,7 +675,7 @@ bounds are proved as in logical code, and `p` contains no call but `g.get` below
 
 A memory operand for a `T` needs two proofs, which `_` finds or `#` gives:
 
-- `a === addr!(p)`;
+- `a === p.ptr().addr()`;
 - `p` has the size of `T`. For a range that is its length times the element's size, and the range
   then counts as an array.
 
@@ -988,17 +987,16 @@ Accepting the RFC changes these rules in their own chapters:
   labels around it.
 - `syntax.attr`: `#[instruction(..)]`, `#[align(N)]` before a loop, and `#[out_of_line]` join the
   table.
-- `builtin.syntax` and `syntax.expr.builtin`: `aligned!`, of a place and a number, `addr!`, of one
-  place, and `operand!`, of one register or operand, join the forms. `addr!` and `operand!` stand
-  only in asm code and in the signature of an `asm fn`.
+- `builtin.syntax` and `syntax.expr.builtin`: `operand!`, of one register or operand, joins the
+  forms. It stands only in asm code and in the signature of an `asm fn`.
 - `mod.names.lookup`: in asm code the names of the registers, and there and in the signature of an
   `asm fn` `Set` and `Unset`, mean what `asm.reg` says.
 - `values.modes.call-site`: a memory operand takes no mark (`asm.mem.right`).
 - `values.modes.meaning`: "Whether a pointer or a copy is passed is not observable, except where the
-  signature has `aligned!` of the parameter or of a part of it: a place with a name is then passed by
+  signature has `.ptr()` of the parameter or of a part of it: a place with a name is then passed by
   a pointer (`asm.mem.address`)."
-- `values.alias.exclusive`, `values.local` and `logic.capture`: `aligned!(p, n)`, `addr!(p)` and
-  `p.ptr()` do not use `p`, which may be lent, moved out or without a value.
+- `values.alias.exclusive`, `values.local` and `logic.capture`: `p.ptr()` does not use `p`, which may
+  be lent, moved out or without a value.
 - `values.local`, `values.open.borrowed` and `core.check.element`: a frame place without a value may
   be lent to a `&mut Mem<T>` (`asm.operand.memory`). `heap.grant`: so may the cell of an `Uninit`
   slot, which is then `Init`.
