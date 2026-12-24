@@ -222,7 +222,6 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
     let names = Names(Cell::new(0));
     let n = shape.domains.len();
     let ys = names.many("y", n);
-    let hy = names.fresh("hy");
     let at_args = map_free(&shape.measure, 0, &|j, d| {
         let j = j as usize;
         if j < n {
@@ -233,16 +232,25 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
             }
         }
     });
-    // under the binders `ys`
+    // `args` may read run-time places, which are never abstracted, so they
+    // are put in where the binders `ys` are indices already
     let at_args = super::holes::shift(&at_args, n as u32);
-    lams(
-        &shape.tele(&ys),
-        lam(
-            &hy,
-            le(succ(shape.m(&ys)), at_args),
-            apps(k(f, &[]), vars(&ys)),
-        ),
-    )
+    let closed = |t: c::TmTree, names: &[String]| {
+        binding::under(t, names).expect("a term over named variables abstracts")
+    };
+    let smaller = c::TmTree::Lam {
+        domain: Box::new(le(closed(succ(shape.m(&ys)), &ys), at_args)),
+        body: Box::new(apps(
+            k(f, &[]),
+            (1..=n as u32).rev().map(|i| c::TmTree::Bound { i }),
+        )),
+    };
+    let tele = shape.tele(&ys).into_iter().enumerate();
+    tele.rev()
+        .fold(smaller, |body, (j, (_, domain))| c::TmTree::Lam {
+            domain: Box::new(closed(domain, &ys[..j])),
+            body: Box::new(body),
+        })
 }
 
 /// A definition this module builds, before lowering.

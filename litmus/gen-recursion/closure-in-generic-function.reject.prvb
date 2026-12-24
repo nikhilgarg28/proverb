@@ -1,0 +1,13 @@
+//~ question: Is a closure a new type for each type of the function it is written in, though it uses none of them?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+fn f(n: u32, k: |u32| -> u32) -> u32 {
+    if n == 0 {
+        k(1)
+    } else {
+        g(n.wrapping_sub(1), |x| x) //~ error[P0237]: the closure's type contains the type of `k`, which is the last closure's type, without end
+    }
+}
+
+fn g(n: u32, k: |u32| -> u32) -> u32 { f(n, k) }

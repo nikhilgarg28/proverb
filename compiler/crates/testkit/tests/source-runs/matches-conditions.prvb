@@ -1,0 +1,107 @@
+// A `matches!` anywhere in a condition tells each side what it came to
+// (`ops.matches`, `logic.facts.flow`): below `&&`, `||` and `!`, in a `while`,
+// and in the code after an `if` that returns.
+//~ exit 42
+
+use std::option::Option;
+
+enum Shape { Dot, Line(u32, u32), Text(u8, Option<u32>) }
+struct Part { size: u32, name: Option<u32>, shape: Shape }
+
+fn some(o: Option<u32>) -> u32 needs(@(matches!(o, Option::Some(_)))) {
+    match o {
+        Option::Some(k) => k,
+        Option::None => unreachable(_),
+    }
+}
+
+fn both(o: Option<u32>, n: u32) -> u32 {
+    if n > 1 && matches!(o, Option::Some(_)) { some(o) } else { 99 }
+}
+
+fn either(o: Option<u32>, n: u32) -> u32 {
+    if n > 1 || !matches!(o, Option::Some(_)) { 99 } else { some(o) }
+}
+
+fn after(o: Option<u32>) -> u32 {
+    if !matches!(o, Option::Some(_)) { return 99; }
+    some(o)
+}
+
+fn guarded(o: Option<u32>, bound: u32) -> u32 {
+    if matches!(o, Option::Some(k) if k < bound && k != 3) {
+        prove!(matches!(o, Option::Some(k) if k < bound && k != 3));
+        return 1;
+    }
+    prove!(!matches!(o, Option::Some(k) if k < bound && k != 3));
+    0
+}
+
+fn counted(mut o: Option<u32>) -> u32 {
+    let mut n = 0u32;
+    while matches!(o, Option::Some(1..=5)) {
+        prove!(matches!(o, Option::Some(1..=5)));
+        let k = some(o);
+        o = if k > 1 { Option::Some(k - 1) } else { Option::None };
+        if n < 100 { n += 1; }
+    }
+    prove!(!matches!(o, Option::Some(1..=5)));
+    n
+}
+
+// Each alternative is told apart by a part that the other does not read. The
+// test of `shape` alone decides against both for a `Dot`, whatever `name` is.
+fn apart(p: &Part) -> u32 {
+    if matches!(p, Part { size: 2, name: _, shape: Shape::Line(1..=7, _) }
+        | Part { size: ..=9, name: Option::None, shape: Shape::Text(_, Option::None | Option::Some(4)) })
+    {
+        prove!(matches!(p, Part { size: 2, name: _, shape: Shape::Line(1..=7, _) }
+            | Part { size: ..=9, name: Option::None, shape: Shape::Text(_, Option::None | Option::Some(4)) }));
+        1
+    } else {
+        prove!(!matches!(p, Part { size: 2, name: _, shape: Shape::Line(1..=7, _) }
+            | Part { size: ..=9, name: Option::None, shape: Shape::Text(_, Option::None | Option::Some(4)) }));
+        0
+    }
+}
+
+// The guard is asked once for each way in which the value matches.
+fn twice(s: Shape, n: u32) -> u32 {
+    if h: matches!(s, Shape::Line(5, _) | Shape::Line(_, 5) if n > 3) {
+        let _same: @(matches!(s, Shape::Line(5, _) | Shape::Line(_, 5) if n > 3)) = h;
+        1
+    } else {
+        let _not: @(!matches!(s, Shape::Line(5, _) | Shape::Line(_, 5) if n > 3)) = h;
+        0
+    }
+}
+
+// The value is known by definition too, which decides the proposition.
+fn known() -> u32 {
+    let o = Option::Some(4u32);
+    if h: matches!(o, Option::Some(4)) { some(o) } else { 99 }
+}
+
+fn part(size: u32, name: Option<u32>, shape: Shape) -> u32 {
+    let p = Part { size: size, name: name, shape: shape };
+    apart(&p)
+}
+
+fn three() -> Option<u32> { Option::Some(3) }
+
+fn main() -> u32 {
+    if both(three(), 2) != 3 || both(three(), 1) != 99 || both(Option::None, 2) != 99 { return 1; }
+    if either(three(), 1) != 3 || either(three(), 2) != 99 || either(Option::None, 1) != 99 { return 2; }
+    if after(three()) != 3 || after(Option::None) != 99 { return 3; }
+    if guarded(Option::Some(4), 5) != 1 || guarded(three(), 5) != 0 || guarded(Option::Some(5), 5) != 0 { return 4; }
+    if guarded(Option::None, 5) != 0 { return 5; }
+    if counted(Option::Some(5)) != 5 || counted(Option::Some(6)) != 0 || counted(Option::None) != 0 { return 6; }
+    if part(2, three(), Shape::Line(7, 0)) != 1 || part(2, three(), Shape::Line(8, 0)) != 0 { return 7; }
+    if part(2, Option::None, Shape::Text(0, Option::Some(4))) != 1 { return 8; }
+    if part(2, three(), Shape::Text(0, Option::Some(4))) != 0 { return 9; }
+    if part(2, Option::None, Shape::Text(0, three())) != 0 || part(2, three(), Shape::Dot) != 0 { return 10; }
+    if twice(Shape::Line(5, 5), 4) != 1 || twice(Shape::Line(5, 5), 3) != 0 { return 11; }
+    if twice(Shape::Line(1, 5), 4) != 1 || twice(Shape::Line(1, 1), 4) != 0 || twice(Shape::Dot, 4) != 0 { return 12; }
+    if known() != 4 { return 13; }
+    42
+}
