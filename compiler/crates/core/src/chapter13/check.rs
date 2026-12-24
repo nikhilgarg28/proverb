@@ -2746,9 +2746,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     return Err(no_sig(&f.callee));
                 }
                 let s = if k.scope_exit(self.st, &f.callee) {
-                    // `RValOk.exitCall`: `f(&x, move q)`, or `copy q` where
-                    // its type is `Copy`, for the hold `x` whose pinned
-                    // place is `q`.
+                    // `RValOk.exitCall`: `f(&x, o)` for the hold `x` a scope
+                    // was entered through, whichever permission `o` is.
                     let [
                         Arg::Shr {
                             p: Place::Loc { x },
@@ -2756,48 +2755,42 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         | Arg::Mut {
                             p: Place::Loc { x },
                         },
-                        Arg::Val {
-                            o: Operand::Move { p: q } | Operand::Copy { p: q },
-                        },
+                        Arg::Val { .. },
                     ] = args.as_slice()
                     else {
                         fail!(
                             Rule::CheckEnterPinned,
-                            "exit is called with &x for the hold and the pinned place"
+                            "exit is called with &x for the hold and a permission by value"
                         )
                     };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
-                    let (rq, _, _) = self.place(&s, q)?;
                     need!(
-                        h.entered
-                            && h.pinned.as_ref() == Some(&rq)
-                            && h.exit_fn.as_ref() == Some(f),
+                        h.entered && !h.exited && h.exit_fn.as_ref() == Some(f),
                         Rule::CheckEnterPinned,
-                        "the place is not the one pinned to this hold, or the function is not its exit"
+                        "no scope is entered through this hold, or the function is not its exit"
                     );
                     let exclusive = h.own.is_some();
                     let Some(l) = s.lookup(x) else {
                         fail!(Rule::Ctx, "no local {x}")
                     };
                     let ty = l.ty.clone();
-                    let mut unpinned = s;
+                    let mut exiting = s;
                     // What an exclusive scope lent may have been written
                     // meanwhile.
                     if exclusive {
-                        unpinned = self.rewritten(unpinned, x, &ty)?.0;
+                        exiting = self.rewritten(exiting, x, &ty)?.0;
                     }
-                    // Only this call may move the pinned place. Its signature
-                    // and logical obligations still check like any other call.
-                    for h in unpinned.holds.iter_mut() {
+                    // The entry ends with this call, which is checked like
+                    // any other: that gives the permission its type.
+                    for h in exiting.holds.iter_mut() {
                         if h.name == *x {
-                            h.pinned = None;
                             h.own = None;
                             h.exited = true;
                         }
                     }
-                    unpinned
+                    exiting
                 } else {
                     s
                 };
@@ -3225,7 +3218,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             !h.entered || h.exited,
             Rule::CheckEnterPinned,
-            "the pinned permission has not been passed to exit"
+            "the scope entered through the hold has not been exited"
         );
         need!(
             !s.holds_on(x),
@@ -4624,7 +4617,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 f,
                 x,
                 key,
-                pin,
                 facts,
                 rest,
             } => {
@@ -4717,30 +4709,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
                 let (mut s1, _) = self.gives(s0, inst, facts, &fs.gives[n..])?;
-                let (pinned, _, _) = self.place(&s1, pin)?;
-                need!(
-                    pinned.root == Root::Loc(v.clone()),
-                    Rule::CheckEnter,
-                    "the pinned place is not a part of the result"
-                );
-                // A pinned field leaves the result open, so the exit call
-                // can move it out without opening a held place.
-                match pinned.path.as_slice() {
-                    [] => {}
-                    [RProj::Field(_)] => {
-                        let Some(fs) = k.fields_of(self.st, &r) else {
-                            fail!(Rule::CheckEnter, "the result has no fields")
-                        };
-                        self.unsealed(&r, OPENED_SEALED)?;
-                        let w = var(self.st, v);
-                        let opened = self.opened_whole(&w, &r, &fs);
-                        s1 = s1.set_content(v, opened);
-                    }
-                    _ => fail!(
-                        Rule::CheckEnter,
-                        "the pinned place is the result or one of its fields"
-                    ),
-                }
                 let key_tm = var(self.st, key);
                 let Some(target) = k.exit_of(f, key_tm) else {
                     fail!(Rule::CheckEnterPinned, "the implementation names no exit")
@@ -4748,7 +4716,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 for h in s1.holds.iter_mut() {
                     if h.name == *x {
                         h.entered = true;
-                        h.pinned = Some(pinned.clone());
                         h.exit_fn = Some(target.clone());
                         h.own = exclusive.then(|| own.clone());
                     }

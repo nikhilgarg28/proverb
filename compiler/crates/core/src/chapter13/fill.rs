@@ -276,9 +276,8 @@ impl Stmt {
                     p.map(m);
                     rest
                 }
-                Stmt::Enter { f, pin, rest, .. } => {
+                Stmt::Enter { f, rest, .. } => {
                     f.map(m);
-                    pin.map(m);
                     rest
                 }
                 Stmt::OpenAny { p, ty, body, .. } => {

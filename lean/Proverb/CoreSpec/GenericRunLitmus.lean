@@ -367,7 +367,7 @@ def pairSumBody : S :=
     (.ret (.copy (loc "r")) []))
 
 /-! A scope entered through a bound (`core.check.enter`): `enter` gives a
-logical key, a value of an associated type and a pin held until `exit`. The
+logical key, a value of an associated type and a permission that `exit` takes. The
 trait and its implementation for `u8`, whose inside is a `u32`:
 
     trait Scope {
@@ -403,7 +403,7 @@ def withinSig : Sg :=
     ret := .owned u32 }
 def withinBody : S :=
   .hold "held" false (loc "x") [] <|
-  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" (.field (loc "in") "1") [] <|
+  .enter "in" { callee := .member "Scope" [T] "enter", evidence := [.bound T 0 []] } "held" "key" [] <| .unpack (loc "in") <|
   .var "out" (.tuple []) <|
   .assign (loc "out") (.call { callee := .member "Scope" [T] "exit", indices := [.var "key"], evidence := [.bound T 0 []] }
     [.shr (loc "held"), .val (.move (.field (loc "in") "1"))] [] [] []) <|

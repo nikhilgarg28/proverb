@@ -480,10 +480,11 @@ fn c_type_names_follow_the_target_triple() {
         error.contains("error[P0909]: the target's C compiler does not agree with the target"),
         "{error}"
     );
-    let (ok, error) = check(char_u8, "mips-unknown-linux-gnu");
+    // rustc knows it, but its pointers have 16 bits
+    let (ok, error) = check(char_u8, "msp430-none-elf");
     assert!(!ok);
     assert!(
-        error.contains("the target architecture `mips` is not supported"),
+        error.contains("Proverb does not know the target `msp430-none-elf`"),
         "{error}"
     );
 }
