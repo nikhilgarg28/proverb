@@ -746,6 +746,13 @@ pub(super) fn need(id: u32) -> String {
     format!("$need{id}")
 }
 
+/// `t` with each current value written as the place it is the value of.
+pub(super) fn by_place(t: &c::TmTree) -> c::TmTree {
+    let now = t.holes().into_iter();
+    let places = now.filter_map(|(id, x)| Some((id, t_::var(&x?))));
+    t.fill(&places.collect::<Vec<_>>())
+}
+
 /// The `Nat` quotients `a / m` and `a % m` written in `t` that mention
 /// no variable bound inside `t`, as `(a, m)`, each pair once, in the order
 /// met. Each gives its facts where it is written (owner decision of

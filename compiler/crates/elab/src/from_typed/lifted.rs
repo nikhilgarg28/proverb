@@ -9,7 +9,7 @@
 //!
 //! In the signature of a logic fn the fact is a definition ([`Signature`]). In
 //! a run-time body it is a `let` before the statement that has the proposition
-//! (`Body::logic_with_openings`).
+//! (`Body::read_term`).
 
 use super::holes::{self, Hole};
 use super::{LogicDef, R, search, unsupported};
