@@ -1347,7 +1347,7 @@ pub struct Kernel<'p> {
     /// Which parameters each struct and enum holds inline, found when a
     /// trait value type first asks (`core.any.type`).
     held: Rc<std::cell::OnceCell<super::founded::Held>>,
-    /// Each implementation's head as the kernel spells its image, its
+    /// Each implementation's head as the kernel spells its model, its
     /// parameters free, by the implementation's index, found when the
     /// search first reads a logical type by them ([`Kernel::logical_witness`]).
     head_images: Rc<RefCell<std::collections::HashMap<usize, Option<Rc<super::TmTree>>>>>,
@@ -1657,7 +1657,7 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Opt
     }
 }
 
-/// Matches the image `p` of an implementation's head, its parameters free
+/// Matches the model `p` of an implementation's head, its parameters free
 /// variables named by `vars`, against the logical type `t`, under `depth`
 /// binders: a parameter takes the subterm at its place, which names none of
 /// the binders, the same one at each place.
@@ -2800,6 +2800,11 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Whether `name` is one of the type parameters this kernel is under.
+    fn has_type_param(&self, name: &str) -> bool {
+        self.scope.iter().any(|q| q.name == name)
+    }
+
     /// Why the program's logical declarations are not admitted, and the
     /// declaration that is not (`core.syntax.decls`).
     pub fn admission_error(&self) -> Option<Unadmitted> {
@@ -3072,37 +3077,40 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    /// The dictionary of the logical type `x` for the trait `i`, which has
-    /// no parameters: the witness of the implementation that applies
-    /// (`logic.hole.laws`); `None` when none does.
     /// The program being checked.
     pub fn program(&self) -> &'p Program {
         self.program
     }
 
+    /// The dictionary of the logical type `x` for the trait `i`, which has
+    /// no parameters: the witness of the implementation that applies
+    /// (`logic.hole.laws`); or the variable of a
+    /// bound in scope; `None` when there is neither.
     pub fn logical_witness(&self, st: &mut Store, x: Tm, i: &str) -> Option<Tm> {
-        let t = self.ty_of_image(st, x, i, FUEL);
+        let t = self.ty_of_model(st, x, i, FUEL);
         let image = |st: &mut Store, u: &Ty| self.image(st, u);
         self.witness_of(st, &image, true, &t, i, &[])
     }
 
     /// The logical type `x`, as the kernel spells it, as programs write it:
-    /// the image of the type [`Kernel::logical_witness`] finds it to be.
+    /// the model of the type [`Kernel::logical_witness`] finds it to be.
     pub fn written_type(&self, st: &mut Store, x: Tm, i: &str) -> Tm {
-        match self.ty_of_image(st, x, i, FUEL) {
+        match self.ty_of_model(st, x, i, FUEL) {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => r#type,
-            t => self.image(st, &t),
+            t => self.model_image(st, &t),
         }
     }
 
-    /// The type whose image is the logical type `x`, as far as the heads of
+    /// The type whose model is the logical type `x`, as far as the heads of
     /// `i`'s implementations without trait arguments spell it: the head of
-    /// the one implementation whose image matches `x`, at the types its
-    /// parameters' images match, found the same way; `x` itself as a
-    /// logical type where none or more than one matches.
-    fn ty_of_image(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
+    /// the one implementation whose model matches `x`, at the types its
+    /// parameters' models match, found the same way; a type parameter in
+    /// scope by its name; `x` itself as a logical type where none matches.
+    /// A relation is over its type's model, not its snapshot: `[T]`'s model
+    /// is the plain list.
+    fn ty_of_model(&self, st: &mut Store, x: Tm, i: &str, fuel: u32) -> Ty {
         let logical = Ty::Logical {
             ty: LogicalTy::Ty { r#type: x },
         };
@@ -3110,12 +3118,15 @@ impl<'p> Kernel<'p> {
             return logical;
         }
         let xt = super::tree::tree(st, x);
-        // a variable, or a type no implementation's head spells
-        if !matches!(
-            xt,
-            super::TmTree::App { .. } | super::TmTree::Const { .. } | super::TmTree::ShapeTy { .. }
-        ) {
-            return logical;
+        match &xt {
+            super::TmTree::Var { x: v } if self.has_type_param(v) => {
+                return Ty::Param { name: v.clone() };
+            }
+            super::TmTree::App { .. }
+            | super::TmTree::Const { .. }
+            | super::TmTree::ShapeTy { .. } => {}
+            // any other variable, or a type no implementation's head spells
+            _ => return logical,
         }
         let mut found = None;
         // `i`'s implementations first; then any other's, the type being
@@ -3128,17 +3139,20 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+            let models: Vec<String> = vars.iter().map(|v| model_name(v)).collect();
             let cached = self.head_images.borrow().get(&at).cloned();
             let head = match cached {
                 Some(h) => h,
                 None => {
-                    // the head's image as the kernel spells types, its
+                    // the head's model as the kernel spells types, its
                     // parameters types in its context
-                    let head = self.image(st, &m.ty);
+                    let head = self.model_image(st, &m.ty);
                     let sort = mk::sort(st, 1);
                     let ctx: Vec<(String, LogicalTy)> = vars
                         .iter()
-                        .map(|v| (v.to_string(), LogicalTy::Ty { r#type: sort }))
+                        .map(|v| v.to_string())
+                        .chain(models.iter().cloned())
+                        .map(|v| (v, LogicalTy::Ty { r#type: sort }))
                         .collect();
                     let h = self
                         .lowered(st, &ctx, head)
@@ -3151,9 +3165,18 @@ impl<'p> Kernel<'p> {
                 continue;
             };
             let mut s = vec![];
-            if !match_image(&vars, &mut s, &head, &xt, 0) || s.len() != vars.len() {
+            let pattern: Vec<&str> = models.iter().map(String::as_str).collect();
+            if !match_image(&pattern, &mut s, &head, &xt, 0) {
                 continue;
             }
+            // each parameter at what its model matched
+            let at = |(v, a): (&&str, &String)| {
+                let (_, u) = s.iter().find(|(b, _)| b == a)?;
+                Some((v.to_string(), u.clone()))
+            };
+            let Some(s) = vars.iter().zip(&models).map(at).collect::<Option<Vec<_>>>() else {
+                continue;
+            };
             found = Some((m, s));
             break;
         }
@@ -3163,7 +3186,7 @@ impl<'p> Kernel<'p> {
         let mut sigma = vec![];
         for (a, u) in s {
             let u = super::tree::id(st, &u);
-            sigma.push((a, self.ty_of_image(st, u, i, fuel - 1)));
+            sigma.push((a, self.ty_of_model(st, u, i, fuel - 1)));
         }
         m.ty.subst_types(&sigma)
     }
