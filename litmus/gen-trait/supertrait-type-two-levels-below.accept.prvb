@@ -2,6 +2,7 @@
 //~ spec: gen.trait.super, gen.trait.laws, gen.member.qualified
 
 use std::logical::{ModelOf, Nat};
+use std::proof::Goal;
 
 trait Store { type Key; }
 
@@ -21,8 +22,7 @@ impl Owned for Table { logic fn owns(k: Nat) -> Prop { k === 9 } }
 impl Best for Table {
     logic fn best() -> Nat { 9 }
     logic fn is_best(k: Nat, e: @(Self::best() === k), h: @(Self::owns(k))) -> @(Self::owns(Self::best())) {
-        rewrite Self::best() => k by e;
-        h
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 }
 

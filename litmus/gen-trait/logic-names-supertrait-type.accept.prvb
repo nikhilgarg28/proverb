@@ -2,6 +2,7 @@
 //~ spec: gen.trait.super, gen.trait.laws, gen.member.qualified
 
 use std::logical::{ModelOf, Nat};
+use std::proof::Goal;
 
 trait Store { type Key; }
 
@@ -15,8 +16,7 @@ impl Store for Table { type Key = u32; }
 impl Owned for Table {
     logic fn owns(k: Nat) -> Prop { k === k }
     logic fn all(k: Nat) -> @(Self::owns(k)) {
-        rewrite Self::owns(k) => (k === k) by prove!(Self::owns(k) === unfold!(Self::owns(k)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
     }
 }
 
