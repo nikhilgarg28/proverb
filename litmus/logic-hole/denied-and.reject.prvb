@@ -1,0 +1,7 @@
+//~ question: Does a denied `&&` deny one part when nothing says that the other holds?
+//~ spec: logic.hole.fact
+//~ rfc: 0119
+
+logic fn one_of_them(p: Prop, x: Nat, h: @(!(p && x < 7))) -> @(x >= 7) {
+    _ //~ error[P0312]: no fact in scope proves
+}

@@ -1,5 +1,7 @@
 //~ question: Do runtime certificates follow both paths and their common continuation?
 //~ spec: elab.join, logic.facts.flow
 
+use std::proof::Goal;
+
 logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32, choose: bool) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) by prove!(model(n) === unfold!(model(n))); let answer = if choose { n } else { n }; answer }
+fn keep(n: u32, choose: bool) -> (r: u32) gives(@(r === model(n))) { let known: @(model(n) === n) = prove!(_) by |g: Goal| g.open(names!(model)).check(); let answer = if choose { n } else { n }; answer }

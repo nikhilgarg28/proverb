@@ -3,6 +3,8 @@
 // to infer: from the proof arguments, or, in a `needs` entry, from the
 // proposition that entry wants (`elab.hole`). A generic logic fn's body
 // may leave a proof to find.
+use std::proof::Goal;
+
 pub trait Assure {
     logic fn bound(p: Prop) -> Prop;
     logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q));
@@ -12,12 +14,12 @@ pub struct Proved {}
 impl Assure for Proved {
     logic fn bound(p: Prop) -> Prop { p }
     logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
-        rewrite Self::bound(p) => p by prove!(Self::bound(p) === unfold!(Self::bound(p)));
-        rewrite Self::bound(q) => q by prove!(Self::bound(q) === unfold!(Self::bound(q)));
-        h(b)
+        let assumed: @p = prove!(_) by |g: Goal| g.learn(names!(Self::bound)).check();
+        let found = h(assumed);
+        prove!(_) by |g: Goal| g.open(names!(Self::bound)).check()
     }
     fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! {
-        rewrite Self::bound(p) => p by prove!(Self::bound(p) === unfold!(Self::bound(p)));
+        let known: @(Self::bound(p) <==> p) = prove!(_) by |g: Goal| g.open(names!(Self::bound)).check();
         match h(prove!(p)) {}
     }
 }
@@ -30,9 +32,9 @@ logic fn tiny(a: Nat) -> Prop { a < 10 }
 fn inner<A: Assure>(x: u32) -> u32 needs(b: @(A::bound(tiny(x)))) { x }
 fn outer<A: Assure>(x: u32) -> u32 needs(b: @(A::bound(small(x)))) {
     let e1 = prove!(small(x) === unfold!(small(x)));
-    rewrite small(x) => (x < 10) by e1;
+    let known: @(small(x) <==> (x < 10)) = prove!(_) by |g: Goal| g.substitute().check();
     let e2 = prove!(tiny(x) === unfold!(tiny(x)));
-    rewrite tiny(x) => (x < 10) by e2;
+    let known2: @(tiny(x) <==> (x < 10)) = prove!(_) by |g: Goal| g.substitute().check();
     inner<A>(x) # {b: A::weaken(b, _)}
 }
 // Checked, not called: a caller outside `Proved` cannot open its `bound`.
