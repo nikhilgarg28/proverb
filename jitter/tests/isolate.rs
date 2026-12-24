@@ -508,6 +508,26 @@ fn an_early_worker_serves_the_first_image() -> Result<()> {
 }
 
 #[test]
+fn a_run_writes_its_errors_where_its_host_does_and_the_worker_keeps_no_stream() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let source = "unsigned long jitter_body_inode(unsigned long fd) {
+        unsigned long stat[18], result;
+        __asm__ volatile(\"syscall\" : \"=a\"(result)
+            : \"0\"(5ul), \"D\"(fd), \"S\"(stat) : \"rcx\", \"r11\", \"memory\");
+        return result ? 0 : stat[1];
+    }";
+    let program = Fixture::new(&[("inode", source)])?;
+    let (image, _) = factory().prepare(&c_client()?, program, &[])?;
+    let host = std::fs::metadata("/proc/self/fd/2")?.ino();
+    assert_eq!(image.run("inode", 2, BUDGET)?.value, host);
+    for stream in 0..3 {
+        let to = std::fs::read_link(format!("/proc/{}/fd/{stream}", image.pid()))?;
+        assert_eq!(to, Path::new("/dev/null"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_worker_that_died_is_replaced() -> Result<()> {
     let client = client()?;
     let factory = factory();

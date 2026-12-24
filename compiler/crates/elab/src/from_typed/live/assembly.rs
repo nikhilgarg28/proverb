@@ -525,6 +525,10 @@ impl ElaborationCache {
     ) {
         let old = self.previous.as_ref().expect("a revision was replaced");
         assert!(old.env.agrees(env), "an edit left another environment");
+        if old.assembly.is_none() {
+            // The host refused an entry, so the caller rejects the program.
+            return;
+        }
         let (edited, edited_origins) = edited;
         self.place_named(library, &mut program, &mut origins);
         fn same_rows<T: Clone + PartialEq + std::fmt::Debug>(

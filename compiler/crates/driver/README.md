@@ -61,6 +61,14 @@ says so. Ctrl-C ends the tests of a command at once, and what it compiles by
 then is still finished and kept for the next one. If the daemon crashes, the
 command starts another and tries once more.
 
+`check`, `build`, `run` and `test` go on from each other. For each target that
+they checked, the daemon keeps what every stage made of it, and the next command
+does again only what an edit reaches. A target is one root file with one
+selection of features, flags and platform; commands with others keep their own,
+and take over the functions that are the same. Eight targets stay beside those
+of the last command. A release build uses none of this: it does everything
+again, except for the standard library, which is compiled with the compiler.
+
 ```sh
 proverb daemon status        # its process, age, memory and current command
 proverb daemon stop          # also ends the command that it works for
@@ -75,7 +83,8 @@ want it. Its socket, and a log with its last words, are in
 
 ## Artifacts and profiles
 
-`build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
+`build` defaults to `--emit exe`. An executable has only the functions that
+`main` reaches, and the C exports. Other artifacts (`obj`, `c`, `header`,
 `clif`, `llvm-ir`) are libraries and do not include a host launcher. Library artifacts
 need no `main`. Object files are PIC; use the system linker to make shared
 libraries. Headers use the same extern admission/publication policy for all

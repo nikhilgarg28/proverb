@@ -9,7 +9,7 @@ use rustix::process::{self, Resource, Rlimit, Signal};
 use std::{
     cell::OnceCell,
     io,
-    os::fd::{AsFd, AsRawFd, OwnedFd},
+    os::fd::{AsFd, OwnedFd},
 };
 
 // The Linux x86-64 compiler runtime supplies the same 128-bit division
@@ -122,12 +122,18 @@ extern "C" fn abort_guest(payload: u64) -> ! {
 }
 
 /// Run one function in a process of its own.
-fn guest(parent: process::Pid, host: Socket, slots: &OwnedFd, call: [u64; 2]) -> Result<()> {
+fn guest(
+    parent: process::Pid,
+    host: Socket,
+    [slots, errors]: &[OwnedFd; 2],
+    call: [u64; 2],
+) -> Result<()> {
     process::set_parent_process_death_signal(Some(Signal::KILL))?;
     ensure!(process::getppid() == Some(parent), "the worker stopped");
     let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
     // Whoever may have to end this process can do so from now on.
     host.send(&[0], &[pid.as_fd()])?;
+    rustix::stdio::dup2_stderr(errors)?;
     // SAFETY: The worker leaves these addresses free.
     unsafe { map_slots(slots)? };
     HOST.with(|cell| cell.set(host).is_ok());
@@ -169,11 +175,11 @@ fn mapped() -> Result<u64> {
 /// host connected to stdin. Never invoke from an async runtime.
 pub unsafe fn worker_main() -> Result<()> {
     let host = Socket::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let null = std::fs::File::open("/dev/null")?;
-    if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    drop(null);
+    let null = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/null")?;
+    rustix::stdio::dup2_stdin(&null)?;
     let ([memory_bytes], [text]) = host.recv()?;
     // SAFETY: Nothing in this process has asked for these addresses.
     unsafe { map_space(&text)? };
@@ -190,10 +196,12 @@ pub unsafe fn worker_main() -> Result<()> {
     );
     let Addresses { missing, runtime } = addresses();
     host.send(&[&[missing][..], &runtime].concat(), &[])?;
+    // This process can outlive what the stream belongs to.
+    rustix::stdio::dup2_stderr(&null)?;
 
     let parent = process::getpid();
     loop {
-        let (call, [peer, slots]) = match host.recv() {
+        let (call, [peer, slots, errors]) = match host.recv() {
             Ok(request) => request,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e).context("receiving a request"),
@@ -204,7 +212,7 @@ pub unsafe fn worker_main() -> Result<()> {
             // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = guest(parent, peer.into(), &slots, call);
+                let result = guest(parent, peer.into(), &[slots, errors], call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => {}

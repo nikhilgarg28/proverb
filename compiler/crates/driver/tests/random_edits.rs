@@ -10,6 +10,9 @@
 //! keeps every stage's result in memory and patches it, down to the program
 //! that runs the tests. After each edit it must report what a session that
 //! has seen no other revision reports.
+//!
+//! The third test gives one daemon other commands between such edits, and
+//! compares each with a daemon that knows nothing.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -53,7 +56,7 @@ struct Function {
 
 /// Parts of a body that lean on more than signatures.
 #[derive(Clone, Copy, PartialEq)]
-#[cfg_attr(not(feature = "kv"), expect(dead_code, reason = "for live sessions"))]
+#[cfg_attr(not(unix), expect(dead_code, reason = "for live sessions"))]
 enum Extra {
     /// the length of a text
     Text(usize),
@@ -218,7 +221,7 @@ impl Package {
 
     /// One edit of a package that runs. An error is mended soon, so most
     /// revisions run their tests.
-    #[cfg(feature = "kv")]
+    #[cfg(unix)]
     fn live_edit(&mut self, random: &mut Random) -> String {
         let wrong = |e: &Extra| matches!(e, Extra::Error(_));
         let broken = (self.modules.iter_mut())
@@ -519,7 +522,10 @@ impl Package {
                 let args = vec!["1u32"; f.params.len()].join(", ");
                 add(sum, &format!("{}({args})", f.name))
             });
-            body += &format!("#[test] fn report{m}() -> Result<(), u32> {{ Err({sum}) }}\n");
+            body += &format!(
+                "pub fn total{m}() -> u32 {{ {sum} }}\n\
+                 #[test] fn report{m}() -> Result<(), u32> {{ Err(total{m}()) }}\n"
+            );
         }
         imports.sort();
         let mut text = String::new();
@@ -551,6 +557,13 @@ impl Package {
             .map(|m| format!("pub mod m{m};\n"))
             .collect();
         fs::write(src.join("lib.prvb"), lib).unwrap();
+        if self.runs {
+            let total = (0..self.modules.len()).fold("0u32".into(), |sum: String, m| {
+                format!("{sum}.wrapping_add(edits::m{m}::total{m}())")
+            });
+            let main = format!("fn main() -> u32 {{ {total} }}\n");
+            fs::write(src.join("main.prvb"), main).unwrap();
+        }
         for m in 0..self.modules.len() {
             let path = src.join(format!("m{m}.prvb"));
             let text = self.render(m);
@@ -703,7 +716,7 @@ impl Live {
             .current_dir(root)
             .env("PROVERB_CACHE_DIR", root.join("cache"))
             .env("PROVERB_KV_DIR", root.join("db"))
-            .args(["test", "--session"])
+            .args(["test", "--session", "--lib"])
             .args(cfg!(feature = "jitter").then_some("--jitter"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -803,4 +816,94 @@ fn random_edits_run_the_same_in_a_live_session() {
     }
     eprintln!("{ran} revisions ran their tests, {failed} had an error");
     assert!(ran > failed, "{ran} ran, {failed} had an error");
+}
+
+/// A package and the daemon that all commands on it share.
+#[cfg(unix)]
+struct Served(PathBuf);
+
+#[cfg(unix)]
+impl Served {
+    /// The exit code of a command, and what it says.
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(&self.0)
+            .env("PROVERB_CACHE_DIR", self.0.join("cache"))
+            .env("PROVERB_DAEMON_IDLE", "600")
+            .args(args)
+            .output()
+            .unwrap();
+        let said = |text: &[u8]| {
+            let text = String::from_utf8_lossy(text).replace(self.0.to_str().unwrap(), "<root>");
+            let mut lines: Vec<_> = text.lines().collect();
+            // Tests end in any order.
+            if args[0] == "test" {
+                lines.sort_unstable();
+            }
+            lines.join("\n")
+        };
+        (out.status.code(), said(&out.stdout), said(&out.stderr))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.run(&["daemon", "stop"]);
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn random_edits_give_the_same_through_one_daemon() {
+    const COMMANDS: &[&[&str]] = &[
+        &["check", "--lib"],
+        &["check", "--bin", "edits"],
+        &["run"],
+        &["run"],
+        &["build", "--lib"],
+        &["test"],
+        &["test", "--lib", "report1"],
+        #[cfg(feature = "jitter")]
+        &["test", "--jitter"],
+        #[cfg(feature = "jitter")]
+        &["test", "--jitter", "--skip", "report0"],
+    ];
+    let first = setting("PROVERB_EDIT_FIRST", 1);
+    let seeds = setting("PROVERB_EDIT_SEEDS", 2);
+    let steps = setting("PROVERB_EDIT_STEPS", 14);
+    let (mut worked, mut failed) = (0, 0);
+    for seed in first..first + seeds {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let mut package = Package::new(&mut random, true);
+        let mut log = Vec::new();
+        // Both directories have the same name, as an executable does too.
+        let warm = Served(directory(&format!("{seed}-served")).join("p"));
+        for step in 0..=steps {
+            if step > 0 {
+                log.push(package.live_edit(&mut random));
+            }
+            package.write(&warm.0);
+            let command = COMMANDS[random.below(COMMANDS.len())];
+            log.push(command.join(" "));
+            let actual = warm.run(command);
+            let cold = Served(directory(&format!("{seed}-served-once")).join("p"));
+            package.write(&cold.0);
+            let expected = cold.run(command);
+            if expected.2.contains("error") {
+                failed += 1;
+            } else {
+                worked += 1;
+            }
+            assert_eq!(
+                actual,
+                expected,
+                "seed {seed}, step {step}, {log:?}\n{}",
+                package.text()
+            );
+        }
+    }
+    eprintln!("{worked} commands found no error, {failed} did");
+    assert!(worked > failed, "{worked} found no error, {failed} did");
 }

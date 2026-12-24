@@ -45,7 +45,7 @@ fn invalid() -> io::Error {
 }
 
 const MOST_WORDS: usize = 16;
-const MOST_FDS: usize = 2;
+const MOST_FDS: usize = 3;
 
 /// One end of a connection. Packets of several threads do not mix.
 pub(super) struct Socket(OwnedFd);

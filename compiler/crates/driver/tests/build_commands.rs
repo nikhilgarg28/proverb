@@ -2449,7 +2449,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
         "{}",
         text(&cold)
     );
-    // One for each file of the package, and those of the library's functions.
+    // One for each file with a function that `main` reaches.
     let objects = match backend {
         "cranelift" => reuse_counts(&cold, "native-object").1,
         _ => 0,
@@ -2460,7 +2460,7 @@ fn warm_builds_distinguish_bodies_checked_contexts_and_configuration() {
     assert_reuse(&warm, "module-signatures", 2, 0);
     assert_reuse(&warm, "typed-body", 3, 0);
     if backend == "cranelift" {
-        assert!(objects > 2, "{}", text(&cold));
+        assert_eq!(objects, 2, "{}", text(&cold));
         assert_reuse(&warm, "native-object", objects, 0);
     }
 
@@ -9621,6 +9621,7 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"growth\"\n");
     for (extra, expected) in [
+        // what the library was checked for is enough
         ("", (1, 0)),
         ("#[cfg(test)] fn deep<T>(x: T) -> u32 { 0 }", (0, 1)),
         (
@@ -9638,12 +9639,12 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             .unwrap();
         let log = text(&out);
         let counts: Vec<_> = stage_counts(&log, "finite-instantiation").collect();
-        assert_eq!(counts, [(0, 1), expected], "{log}");
+        assert_eq!(counts, [(1, 0), expected], "{log}");
         if extra.contains("Wrap") {
             assert!(!out.status.success() && log.contains("P0237"), "{log}");
         } else {
             assert!(out.status.success(), "{log}");
-            assert_eq!(log.contains("verify-growth"), expected.0 == 1, "{log}");
+            assert!(log.contains("verify-growth"), "{log}");
         }
     }
 }
@@ -10016,30 +10017,29 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .iter()
             .filter(|s| s["stage"] == "resident-bodies")
             .collect();
-        if persistent {
-            assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
-            for (index, (entry, (hits, misses))) in
-                memory.iter().zip(counts("typed-body")).enumerate()
-            {
-                assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
-                if i == 0 {
-                    if index == 0 {
-                        assert_eq!(entry["hits"], 0);
-                    } else {
-                        assert!(hits > 0);
-                        assert_eq!(entry["hits"], hits);
-                    }
-                } else if i == 1 {
+        assert_eq!(memory.len(), if i == 3 { 1 } else { 2 });
+        for (index, (entry, (hits, misses))) in memory.iter().zip(counts("typed-body")).enumerate()
+        {
+            assert!(entry["retained_bytes"].as_u64().unwrap() > 0);
+            if i == 0 {
+                if index == 0 {
+                    assert_eq!(entry["hits"], 0);
+                } else {
                     assert!(hits > 0);
                     assert_eq!(entry["hits"], hits);
-                } else if i == 2 {
-                    // Both targets lose the edited leaf in memory. The test
-                    // target can still find the new result on disk.
+                }
+            } else if i == 1 {
+                assert!(hits > 0);
+                assert_eq!(entry["hits"], hits);
+            } else if i == 2 {
+                // Both targets lose the edited leaf in memory. The test
+                // target can still find the new result with production's.
+                assert_eq!(hits + misses, [4, 6][index]);
+                assert_eq!(misses, 1 - index as u64);
+                if verify {
                     assert_eq!(entry["hits"], hits + misses - 1);
                 }
             }
-        } else {
-            assert!(memory.is_empty());
         }
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
@@ -10083,10 +10083,11 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         assert_eq!(environments, expected, "request {i}");
         // The leaf has no other paths. Both live targets can elaborate it
         // on the typing worker on edit and revert, before global admission.
+        // Only a run that compares the kept results has work for workers.
         for stage in stages.iter().filter(|e| e["stage"] == "elaboration-ready") {
             assert_eq!(
                 stage["fresh"],
-                usize::from(matches!(i, 2 | 5)),
+                usize::from(verify && matches!(i, 2 | 5)),
                 "request {i}"
             );
         }
@@ -10095,11 +10096,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .filter(|e| e["stage"] == "elaboration-ready")
             .map(|e| e["jobs"].as_u64().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(
-            prepared,
-            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
-            "request {i}"
-        );
+        let hits = raw.iter().map(|&(hits, _)| hits);
+        let visited = hits.map(|hits| if verify { hits } else { 0 });
+        assert_eq!(prepared, visited.collect::<Vec<_>>(), "request {i}");
         match i {
             0 => assert_eq!(raw, [(0, 4), (0, 6)]),
             1 => assert_eq!(raw, [(4, 0), (6, 0)]),
@@ -10116,7 +10115,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(
                 !stages
                     .iter()
-                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "test-erase")
+                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "erase")
             );
             continue;
         }
@@ -10331,13 +10330,16 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         if i == 0 {
             continue;
         }
+        // A session that follows an edit elaborates what names the predicate
+        // in its header too, and finds that it is as before.
         let recomputed = match i {
             1 => 2,
             2 => 3,
             _ => 0,
         };
+        let named = u64::from(!verify && i != 3);
         for (stage, work) in [
-            ("elaborated-decl", recomputed),
+            ("elaborated-decl", recomputed + named),
             ("linked-instance", 0),
             ("verified-interface", u64::from(i == 2)),
         ] {

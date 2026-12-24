@@ -177,6 +177,24 @@ fn a_command_has_its_own_environment_streams_and_exit_code() {
     assert_eq!(w.daemon(), daemon);
 }
 
+/// What a command started for those after it does not hold its streams, so
+/// that whoever reads them to their end does not wait for the daemon.
+#[cfg(feature = "jitter")]
+#[test]
+fn a_command_ends_its_streams_and_leaves_its_test_worker() {
+    let w = Workspace::new("#[test] fn passes() {}");
+    let test = || {
+        let start = Instant::now();
+        success(&w.run(&["test", "--jitter"]));
+        assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
+        let id = w.daemon().unwrap().as_raw_pid();
+        fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap()
+    };
+    let workers = test();
+    assert_eq!(workers.split_whitespace().count(), 1, "{workers}");
+    assert_eq!(test(), workers);
+}
+
 #[test]
 fn a_program_runs_as_the_command_and_not_in_the_daemon() {
     let w = Workspace::new("fn main() { while true {} }");
@@ -272,4 +290,126 @@ fn an_idle_daemon_leaves() {
     eventually(|| w.daemon().is_none().then_some(()));
     idle("1");
     eventually(|| w.daemon().is_none().then_some(()));
+}
+
+/// How much work a command did in a stage: what it took from before, and
+/// what it did again.
+fn work(w: &Workspace, args: &[&str], stages: &[&str]) -> (Output, Vec<[u64; 2]>) {
+    let mut command = w.command(args);
+    let out = command.args(["--timings-json", "times"]).output().unwrap();
+    let times = fs::read(w.0.0.join("times")).unwrap();
+    let times: serde_json::Value = serde_json::from_slice(&times).unwrap();
+    let work = |stage: &&str| {
+        let mut rows = times["stages"].as_array().unwrap().iter();
+        let row = rows.find(|row| row["stage"] == *stage);
+        let row = row.unwrap_or_else(|| panic!("no {stage} in {times}"));
+        ["reused", "recomputed"].map(|kind| row[kind].as_u64().unwrap())
+    };
+    (out, stages.iter().map(work).collect())
+}
+
+#[test]
+fn a_command_goes_on_from_what_the_others_did() {
+    const STAGES: &[&str] = &["typed-body", "checked-body", "erased-instance"];
+    let program = |one: &str| {
+        format!(
+            "use std::perm::Abort;\n\
+             fn one() -> u32 {{ {one} }}\n\
+             fn two() -> u32 {{ one().wrapping_add(1u32) }}\n\
+             fn main() -> u32 {{ two() }}\n\
+             #[test] fn counts() needs(Abort) {{ assert!(two() == 2u32); }}\n\
+             #[test(ignore)] fn waits() needs(Abort) {{ assert!(one() == 1u32); }}\n"
+        )
+    };
+    let nothing = |work: &[[u64; 2]]| {
+        let again = work.iter().map(|[_, again]| again);
+        assert_eq!(again.sum::<u64>(), 0, "{work:?}");
+    };
+    let w = Workspace::new(&program("1u32"));
+    success(&w.run(&["check"]));
+    let (out, again) = work(&w, &["run"], STAGES);
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    nothing(&again);
+    success(&w.run(&["test"]));
+
+    w.0.write("src/main.prvb", program("3u32"));
+    let (out, again) = work(&w, &["check"], STAGES);
+    success(&out);
+    let once: Vec<_> = again.iter().map(|[_, again]| *again).collect();
+    assert_eq!(once, [1, 1, 1], "{again:?}");
+    let failed = w.run(&["test"]);
+    assert_eq!(failed.status.code(), Some(1), "{}", said(&failed));
+    let (out, again) = work(&w, &["run"], STAGES);
+    assert_eq!(out.status.code(), Some(4), "{}", said(&out));
+    nothing(&again);
+
+    // An error keeps what was known before it.
+    w.0.write("src/main.prvb", program("true"));
+    for command in ["check", "run", "test"] {
+        let out = w.run(&[command]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(said(&out).contains("P02"), "{}", said(&out));
+    }
+    w.0.write("src/main.prvb", program("3u32"));
+    let (out, again) = work(&w, &["check"], STAGES);
+    success(&out);
+    nothing(&again);
+}
+
+#[test]
+fn a_command_has_its_own_options() {
+    let w = Workspace::new(
+        "use std::perm::Abort;\n\
+         #[cfg(loud)] fn value() -> u32 { 7u32 }\n\
+         #[cfg(not(loud))] fn value() -> u32 { 5u32 }\n\
+         fn main() -> u32 { value() }\n\
+         #[test] fn first() needs(Abort) { assert!(value() == 5u32); }\n\
+         #[test] fn second() needs(Abort) { assert!(value() == 7u32); }\n\
+         #[test(ignore)] fn third() {}\n",
+    );
+    let flags = "[package]\nname = \"app\"\n[cfg]\nflags = [\"loud\"]\n";
+    w.0.write("Proverb.toml", flags);
+    let code = |args: &[&str]| w.run(args).status.code();
+    let ran = |args: &[&str]| {
+        let out = String::from_utf8(w.run(args).stdout).unwrap();
+        let lines = out.lines().filter_map(|line| line.strip_prefix("test "));
+        let mut ran: Vec<_> = lines.map(str::to_owned).collect();
+        ran.sort();
+        ran
+    };
+    for _ in 0..2 {
+        assert_eq!(code(&["run"]), Some(5));
+        assert_eq!(code(&["run", "--cfg", "loud"]), Some(7));
+        assert_eq!(code(&["run", "--profile", "release"]), Some(5));
+        assert_eq!(ran(&["test", "first"]), ["first ... ok"]);
+        assert_eq!(ran(&["test", "second", "--cfg", "loud"]), ["second ... ok"]);
+        assert_eq!(
+            ran(&["test", "--", "--skip", "second"]),
+            ["first ... ok", "third ... ignored"]
+        );
+        assert_eq!(ran(&["test", "--", "--ignored"]), ["third ... ok"]);
+        assert_eq!(ran(&["test", "none"]), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_command_sees_a_changed_manifest() {
+    let w = Workspace::new("fn main() -> u32 { helper::value() }\n");
+    fs::create_dir_all(w.0.0.join("helper/src")).unwrap();
+    w.0.write("helper/Proverb.toml", "[package]\nname = \"helper\"\n");
+    let helper = |value: u32| {
+        let text = format!("pub fn value() -> u32 {{ {value}u32 }}\n");
+        w.0.write("helper/src/lib.prvb", text);
+    };
+    helper(3);
+    let without = w.run(&["run"]);
+    assert_eq!(without.status.code(), Some(1), "{}", said(&without));
+    let manifest = "[package]\nname = \"app\"\n";
+    let with = format!("{manifest}[dependencies]\nhelper = {{ path = \"helper\" }}\n");
+    w.0.write("Proverb.toml", with);
+    assert_eq!(w.run(&["run"]).status.code(), Some(3));
+    helper(4);
+    assert_eq!(w.run(&["run"]).status.code(), Some(4));
+    w.0.write("Proverb.toml", manifest);
+    assert_eq!(w.run(&["run"]).status.code(), Some(1));
 }

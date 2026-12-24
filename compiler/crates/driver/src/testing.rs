@@ -26,8 +26,9 @@ mod artifacts;
 #[path = "testing_projection.rs"]
 mod projection;
 #[path = "testing_session.rs"]
-mod session;
-use projection::verify_projection;
+mod requests;
+use crate::session::{Key, Session};
+pub(crate) use projection::verify_projection;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
@@ -304,7 +305,7 @@ fn marked<'a>(file: &'a proverb_resolve::File) -> impl Iterator<Item = Node<'a>>
 #[derive(Default)]
 pub(crate) struct TestList {
     tests: Vec<Test>,
-    matching: std::sync::OnceLock<Vec<usize>>,
+    matching: std::sync::Mutex<Option<(Selection, Arc<[usize]>)>>,
     roots: std::sync::Mutex<Option<Roots>>,
 }
 
@@ -325,18 +326,21 @@ impl std::ops::Deref for TestList {
 impl TestList {
     /// Whether these are the same tests. A session that verifies its work
     /// finds them again in every revision.
-    fn same(self: &std::sync::Arc<Self>, other: &std::sync::Arc<Self>) -> bool {
+    pub(crate) fn same(self: &std::sync::Arc<Self>, other: &std::sync::Arc<Self>) -> bool {
         std::sync::Arc::ptr_eq(self, other) || self.tests == other.tests
     }
 
-    /// The positions of the tests that the options select. They are the same
-    /// for all requests of a process.
-    fn matching(&self, flags: &HarnessOptions) -> &[usize] {
-        self.matching.get_or_init(|| {
-            let tests = self.iter().enumerate();
-            let selected = tests.filter_map(|(i, test)| flags.matches(test).then_some(i));
-            selected.collect()
-        })
+    /// The positions of the tests that a selection has.
+    fn matching(&self, selection: &Selection) -> Arc<[usize]> {
+        let mut last = self.matching.lock().unwrap();
+        if let Some((_, matching)) = last.as_ref().filter(|(known, _)| known == selection) {
+            return matching.clone();
+        }
+        let tests = self.iter().enumerate();
+        let matching = tests.filter_map(|(i, test)| selection.matches(test).then_some(i));
+        let matching: Arc<[usize]> = matching.collect();
+        *last = Some((selection.clone(), matching.clone()));
+        matching
     }
 
     /// Every function that `program` exports, but the report bridges of the
@@ -471,20 +475,24 @@ fn test_name(module: &[String], name: &str) -> String {
     }
 }
 
+/// Which tests to run, by their names and marks.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Selection {
+    filters: Vec<String>,
+    skips: Vec<String>,
+    exact: bool,
+    ignored: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct HarnessOptions {
     session: bool,
     #[cfg(feature = "jitter")]
     jitter: bool,
-    #[cfg(feature = "jitter")]
-    resources: crate::jit::Resources,
-    filters: Vec<String>,
-    skips: Vec<String>,
-    exact: bool,
+    selection: Selection,
     list: bool,
     no_run: bool,
     no_fail_fast: bool,
-    ignored: bool,
     include_ignored: bool,
     require_match: bool,
     jobs: Option<usize>,
@@ -494,13 +502,9 @@ pub(crate) struct HarnessOptions {
     show_output: bool,
 }
 
-impl HarnessOptions {
+impl Selection {
     fn matches(&self, test: &Test) -> bool {
         (!self.ignored || test.ignored) && self.matches_name(&test.name)
-    }
-
-    fn skip_ignored(&self, test: &Test) -> bool {
-        test.ignored && !self.ignored && !self.include_ignored && !self.no_run
     }
 
     fn matches_name(&self, name: &str) -> bool {
@@ -514,6 +518,19 @@ impl HarnessOptions {
         (self.filters.is_empty() || self.filters.iter().any(matches_name))
             && !self.skips.iter().any(matches_name)
     }
+}
+
+/// The declarations of each file that a selection launches.
+#[derive(Default)]
+pub(crate) struct Launched {
+    selection: Selection,
+    files: pipeline::PerFile<Vec<u32>>,
+}
+
+impl HarnessOptions {
+    fn skip_ignored(&self, test: &Test) -> bool {
+        test.ignored && !self.selection.ignored && !self.include_ignored && !self.no_run
+    }
 
     /// A filter can request bodies before discovery validates the test
     /// registrations. It cannot remove any declarations from admission.
@@ -521,13 +538,19 @@ impl HarnessOptions {
         &self,
         wrappers: &ReportWrappers,
         world: &proverb_resolve::World,
-        known: &mut pipeline::PerFile<Vec<u32>>,
+        known: &mut Launched,
     ) -> Vec<(proverb_resolve::FileId, u32)> {
-        if self.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
+        if self.selection.filters.is_empty() || wrappers.files.is_empty() || self.no_run {
             return vec![];
         }
         let wrappers = wrappers.by_file(world);
-        let updated = known.update(world, |i, file| {
+        if known.selection != self.selection {
+            *known = Launched {
+                selection: self.selection.clone(),
+                ..Launched::default()
+            };
+        }
+        let updated = known.files.update(world, |i, file| {
             let module = world.module(file.module);
             let file_id = proverb_resolve::FileId(i as u32);
             let mut roots = Vec::new();
@@ -539,7 +562,7 @@ impl HarnessOptions {
                     name.push_str("::");
                 }
                 name.push_str(&wrapper.test_name);
-                if !self.matches_name(&name) {
+                if !self.selection.matches_name(&name) {
                     continue;
                 }
                 roots.push(file.parsed.tree.address(wrapper.declaration));
@@ -557,7 +580,7 @@ impl HarnessOptions {
         });
         let Ok(_) = updated;
         let mut roots = Vec::new();
-        for (i, nodes) in known.values().enumerate() {
+        for (i, nodes) in known.files.values().enumerate() {
             let file = proverb_resolve::FileId(i as u32);
             roots.extend(nodes.iter().map(|&node| (file, node)));
         }
@@ -673,14 +696,15 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                         .clone(),
                 );
             }
-            name if !name.starts_with('-') => flags.filters.push(name.into()),
+            name if !name.starts_with('-') => flags.selection.filters.push(name.into()),
             _ => return Err(format!("unsupported test option {arg:?}")),
         }
     }
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--exact" => flags.exact = true,
+            "--exact" => flags.selection.exact = true,
             "--skip" => flags
+                .selection
                 .skips
                 .push(args.next().ok_or("--skip needs a filter")?.clone()),
             "--show-output" => flags.show_output = true,
@@ -691,7 +715,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 _ => return Err("--format needs pretty or json".into()),
             },
             "--list" => flags.list = true,
-            "--ignored" => flags.ignored = true,
+            "--ignored" => flags.selection.ignored = true,
             "--include-ignored" => flags.include_ignored = true,
             "--require-match" => flags.require_match = true,
             "--test-threads" | "--test-jobs" => {
@@ -714,7 +738,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 }
                 flags.timeout = Some(Duration::from_secs(seconds));
             }
-            name if !name.starts_with('-') => flags.filters.push(name.into()),
+            name if !name.starts_with('-') => flags.selection.filters.push(name.into()),
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
@@ -723,7 +747,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
         flags.json = true;
         options.json = true;
     }
-    if flags.ignored && flags.include_ignored {
+    if flags.selection.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
     }
     if flags.nocapture && (flags.json || flags.show_output) {
@@ -760,7 +784,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     Ok((options, flags))
 }
 
-pub fn command(args: &[String], main_ns: Option<u64>) -> ExitCode {
+pub fn command(args: &[String], main_ns: Option<u64>, session: &mut Session) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         #[cfg(feature = "jitter")]
@@ -777,10 +801,10 @@ pub fn command(args: &[String], main_ns: Option<u64>) -> ExitCode {
         }
     };
     if flags.session {
-        return session::serve(&options, &flags, main_ns);
+        return requests::serve(&options, &flags, main_ns, session);
     }
     let mut timings = Timings::new();
-    let result = run(&options, &flags, &mut timings, None);
+    let result = session.serve(&options, |live| run(&options, &flags, &mut timings, live));
     finish(&options, &timings, result)
 }
 
@@ -803,13 +827,13 @@ fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCod
 /// The test frontend needs production's portable type candidates and
 /// archive pages, but no result from verification. Split the job budget
 /// until both lanes finish. Only production can publish during this window.
-fn overlap(
+fn overlap<T: Send>(
     production: &Options,
     target: &Options,
     timings: &mut Timings,
     verify: impl FnOnce(&Options, &mut Timings) -> Result<()>,
-    load: impl FnOnce(&Options, &mut Timings) -> Result<pipeline::Loaded> + Send,
-) -> Result<Option<pipeline::Loaded>> {
+    load: impl FnOnce(&Options, &mut Timings) -> Result<T> + Send,
+) -> Result<Option<T>> {
     let workers = proverb_work::workers(production.threads);
     let mut test = target.clone();
     test.threads = workers / 2;
@@ -842,7 +866,7 @@ fn run(
     options: &Options,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    mut live: Option<&mut session::Session<'_>>,
+    mut live: Option<&mut Session>,
 ) -> Result<bool> {
     let mut inputs = Vec::new();
     if let Some(directory) = &options.standard {
@@ -854,11 +878,12 @@ fn run(
             pipeline::Consumer::Complete,
         )?;
         return run_loaded(
-            vec![(
+            vec![Pending {
                 loaded,
-                options.clone(),
-                directory.parent().unwrap().to_owned(),
-            )],
+                key: None,
+                options: options.clone(),
+                directory: directory.parent().unwrap().to_owned(),
+            }],
             flags,
             timings,
             None,
@@ -891,15 +916,15 @@ fn run(
     }
     // Production and test targets have separate feature unions. Validate both
     // before filtering or launching any target.
-    if let Some(session) = live.as_deref_mut() {
-        if session.modules.pinned() && (production.len() != 1 || targets.len() != 1) {
-            return Err(Failure::new(
-                903,
-                "saved edits require one production and test target",
-                "Select one library.",
-            ));
-        }
-        session.retain(production.iter().chain(&targets));
+    let pinned = live
+        .as_ref()
+        .is_some_and(|session| session.modules.pinned());
+    if pinned && (production.len() != 1 || targets.len() != 1) {
+        return Err(Failure::new(
+            903,
+            "saved edits require one production and test target",
+            "Select one library.",
+        ));
     }
     // Share only across adjacent loads. A live target keeps its own
     // successful graph inputs even if a sibling has different generics.
@@ -917,12 +942,14 @@ fn run(
                 graph: &graph,
                 root,
             };
+            let key = Key::new(config, &package);
             let mut loaded = load(
                 config,
+                flags,
                 timings,
                 &mut inputs,
                 package,
-                live.as_deref_mut(),
+                (live.as_deref_mut()).map(|session| (session, &key)),
                 growth.as_mut(),
             )?;
             timings.mark("production-load");
@@ -939,14 +966,14 @@ fn run(
                         && config.trust_report.is_none()
                         && std::env::var_os("PROVERB_WIDE_READS").is_none()
                 })
-                .map(|s| s.take_frontend(&targets[0]));
+                .map(|s| s.fork(&key));
             let mut verify = |options: &Options, timings: &mut Timings| {
                 check(
                     &mut loaded.core,
                     &loaded.metadata,
                     options,
                     timings,
-                    live.as_deref_mut(),
+                    (live.as_deref_mut()).map(|session| (session, &key)),
                     library.as_ref(),
                     flags,
                 )?;
@@ -958,26 +985,29 @@ fn run(
                 let result = overlap(config, target, timings, verify, |test, work| {
                     let graph = PackageGraph::load(std::slice::from_ref(test), &resolution)?;
                     work.mark("test-graph");
-                    pipeline::load_in(
+                    let package = PackageInput {
+                        resolution: &resolution,
+                        graph: &graph,
+                        root: 0,
+                    };
+                    let key = Key::new(test, &package);
+                    let loaded = pipeline::load_in(
                         test,
                         work,
                         &mut inputs,
-                        Some(PackageInput {
-                            resolution: &resolution,
-                            graph: &graph,
-                            root: 0,
-                        }),
-                        Some((flags, &mut frontend)),
+                        Some(package),
+                        Some((Some(flags), &mut frontend)),
                         growth.as_mut(),
                         pipeline::Consumer::TestRunner,
-                    )
+                    )?;
+                    Ok((loaded, key))
                 });
                 let session = live.as_deref_mut().unwrap();
-                if result.is_err() {
+                match &result {
+                    Ok(Some((_, key))) => session.target(key).frontend = frontend,
+                    Ok(None) => {}
                     // A rejected speculative request cannot seed a later edit.
-                    session.modules.finish(true);
-                } else {
-                    session.target(target).frontend = frontend;
+                    Err(_) => session.modules.finish(true),
                 }
                 sibling = result?;
             } else {
@@ -986,8 +1016,13 @@ fn run(
         }
     }
     let mut pending = Vec::new();
-    if let Some(loaded) = sibling {
-        pending.push((loaded, targets.pop().unwrap(), directories.pop().unwrap()));
+    if let Some((loaded, key)) = sibling {
+        pending.push(Pending {
+            loaded,
+            key: Some(key),
+            options: targets.pop().unwrap(),
+            directory: directories.pop().unwrap(),
+        });
     } else if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
         timings.mark("test-graph");
@@ -997,47 +1032,64 @@ fn run(
                 graph: &graph,
                 root,
             };
+            let key = Key::new(&config, &package);
             let loaded = load(
                 &config,
+                flags,
                 timings,
                 &mut inputs,
                 package,
-                live.as_deref_mut(),
+                (live.as_deref_mut()).map(|session| (session, &key)),
                 growth.as_mut(),
             )?;
             timings.mark("test-load");
-            pending.push((loaded, config, directory));
+            pending.push(Pending {
+                loaded,
+                key: Some(key),
+                options: config,
+                directory,
+            });
         }
     }
     drop(growth);
     run_loaded(pending, flags, timings, live, library)
 }
 
+/// A test target that is loaded.
+struct Pending {
+    loaded: pipeline::Loaded,
+    /// `None` outside a package.
+    key: Option<Key>,
+    options: Options,
+    /// where its tests run
+    directory: PathBuf,
+}
+
 fn run_loaded(
-    mut pending: Vec<(pipeline::Loaded, Options, PathBuf)>,
+    mut pending: Vec<Pending>,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    mut live: Option<&mut session::Session<'_>>,
+    mut live: Option<&mut Session>,
     library: Option<std::cell::OnceCell<LibraryInstances>>,
 ) -> Result<bool> {
-    let mut plans = Vec::with_capacity(pending.len());
-    for (loaded, config, directory) in &mut pending {
-        let checked = check(
-            &mut loaded.core,
-            &loaded.metadata,
-            config,
+    let mut programs = Vec::with_capacity(pending.len());
+    for target in &mut pending {
+        programs.push(check(
+            &mut target.loaded.core,
+            &target.loaded.metadata,
+            &target.options,
             timings,
-            live.as_deref_mut(),
+            live.as_deref_mut().zip(target.key.as_ref()),
             library.as_ref(),
             flags,
-        )?;
+        )?);
         timings.mark("test-check");
-        plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
     drop(library);
-    let count = plans
+    let count = pending
         .iter()
-        .map(|(loaded, _, _, _)| loaded.tests.matching(flags).len())
+        .map(|target| &target.loaded.metadata.tests)
+        .map(|tests| tests.matching(&flags.selection).len())
         .sum::<usize>();
     if count == 0 {
         if flags.require_match {
@@ -1060,8 +1112,14 @@ fn run_loaded(
         }
     }
     let mut results = true;
-    for (loaded, config, directory, checked) in plans {
-        let selected = loaded.tests.matching(flags);
+    #[cfg(feature = "jitter")]
+    let (jitter, keep) = match live {
+        Some(session) => (session.jitter.clone(), true),
+        None => Default::default(),
+    };
+    for (target, checked) in pending.iter().zip(&programs) {
+        let (loaded, config) = (&target.loaded.metadata, &target.options);
+        let selected = &loaded.tests.matching(&flags.selection)[..];
         if flags.list {
             for &test in selected {
                 let test = &loaded.tests[test];
@@ -1107,13 +1165,13 @@ fn run_loaded(
             continue;
         }
         results &= run_target(
-            loaded,
-            &checked,
+            target,
+            checked,
             (&tests, ignored),
-            directory,
-            config,
             flags,
             timings,
+            #[cfg(feature = "jitter")]
+            (&jitter, keep),
         )?;
         if !results && !flags.no_fail_fast {
             break;
@@ -1131,7 +1189,7 @@ pub(crate) struct Bridges {
 
 impl Bridges {
     /// Find them, and refuse one whose signature the launcher cannot call.
-    fn new(
+    pub(crate) fn new(
         tests: &std::sync::Arc<TestList>,
         fns: &proverb_core::chapter13::Signatures,
         at: impl Fn(&str) -> Option<usize>,
@@ -1150,7 +1208,7 @@ impl Bridges {
 
     /// Whether they are the ones of another revision too. A test gets a host
     /// entry, or loses it, only when its bridge has another signature.
-    fn follow(
+    pub(crate) fn follow(
         &mut self,
         tests: &std::sync::Arc<TestList>,
         fns: &proverb_core::chapter13::Signatures,
@@ -1164,7 +1222,7 @@ impl Bridges {
     }
 
     /// Filling in proofs must leave their signatures alone.
-    fn unchanged(&self, filled: &proverb_core::chapter13::Program) -> Result<()> {
+    pub(crate) fn unchanged(&self, filled: &proverb_core::chapter13::Program) -> Result<()> {
         let changed = filled.fns.changed_positions(&self.fns);
         if changed.iter().any(|i| self.slots.contains(i)) {
             return Err(backend_error(
@@ -1178,7 +1236,7 @@ impl Bridges {
 /// The function the launcher calls for each test: its host entry, or its
 /// report bridge where that takes no roots. A session says where it keeps the
 /// functions that it knows (`at`). Without that, look through all their names.
-fn bridge_slots<'a>(
+pub(crate) fn bridge_slots<'a>(
     tests: &[Test],
     at: impl Fn(&str) -> Option<usize>,
     names: impl Iterator<Item = &'a str>,
@@ -1229,7 +1287,7 @@ fn report_exports(ir: &proverb_erase::Program, tests: &[Test]) -> Result<proverb
     report_exports_at(ir, tests, &indices)
 }
 
-fn report_exports_at(
+pub(crate) fn report_exports_at(
     ir: &proverb_erase::Program,
     tests: &[Test],
     indices: &[usize],
@@ -1264,16 +1322,17 @@ fn report_exports_at(
     Ok(exports)
 }
 
-fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+pub(crate) fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
     report_exports(ir, tests)?.apply(ir).map_err(backend_error)
 }
 
 fn load(
     options: &Options,
+    flags: &HarnessOptions,
     timings: &mut Timings,
     inputs: &mut Vec<PathBuf>,
     package: PackageInput<'_>,
-    live: Option<&mut session::Session<'_>>,
+    live: Option<(&mut Session, &Key)>,
     growth: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
 ) -> Result<pipeline::Loaded> {
     pipeline::load_in(
@@ -1281,7 +1340,7 @@ fn load(
         timings,
         inputs,
         Some(package),
-        live.map(|session| (session.flags, &mut session.target(options).frontend)),
+        live.map(|(session, key)| (Some(flags), &mut session.target(key).frontend)),
         growth,
         pipeline::Consumer::TestRunner,
     )
@@ -1315,7 +1374,7 @@ fn check(
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
-    live: Option<&mut session::Session<'_>>,
+    live: Option<(&mut Session, &Key)>,
     batch: Option<&std::cell::OnceCell<LibraryInstances>>,
     flags: &HarnessOptions,
 ) -> Result<proverb_codegen::VerifiedProgram> {
@@ -1324,9 +1383,9 @@ fn check(
     // is still checked normally before we publish any entry.
     // Both consumers must finish checking, erasure and interface
     // validation before future requests can reuse disconnected components.
-    if let Some(session) = live {
-        let state = session.target(options);
-        let (verified, closed) = state.check(input, loaded, options, timings, flags)?;
+    if let Some((session, key)) = live {
+        let state = session.target(key);
+        let (verified, closed) = state.check(input, loaded, options, timings, Some(flags), None)?;
         let id = loaded
             .cache
             .as_ref()
@@ -1351,7 +1410,7 @@ fn check(
     });
     let fresh =
         |threads| proverb_erase::chapter13::erase_with(&checked, options.target, policy, threads);
-    let erased = timings.measure("test-erase", || match library {
+    let erased = timings.measure("erase", || match library {
         Some(cache) => cache.collect(&checked, options.target, policy, options.threads),
         None => fresh(options.threads).map(|ir| (ir, 0)),
     });
@@ -1361,14 +1420,15 @@ fn check(
             return Err(Failure::mismatch("runtime program"));
         }
     }
-    let (mut ir, hits) = erased.map_err(|e| backend_error(e.to_string()))?;
+    let (mut ir, hits) =
+        erased.map_err(|e| crate::build::unsupported(e, &input.source, loaded, options.json))?;
     timings.reuse("erased-instance", hits, ir.functions.len() - hits);
     publish_reports(&mut ir, &loaded.tests)?;
     if options.verify_incremental {
         verify_projection(&checked, &ir, &loaded.tests, flags, options, timings)?;
     }
     timings
-        .measure("test-verify-interface", || {
+        .measure("verify-interface", || {
             proverb_codegen::VerifiedProgram::new(ir, options.threads)
         })
         .map_err(backend_error)
@@ -1380,14 +1440,15 @@ fn check(
 }
 
 fn run_target(
-    loaded: &Metadata,
+    target: &Pending,
     checked: &proverb_codegen::VerifiedProgram,
     (tests, ignored): (&[usize], usize),
-    directory: &Path,
-    options: &Options,
     flags: &HarnessOptions,
     timings: &mut Timings,
+    #[cfg(feature = "jitter")] (jitter, keep): (&crate::jit::Resources, bool),
 ) -> Result<bool> {
+    let (loaded, options) = (&target.loaded.metadata, &target.options);
+    let directory = &*target.directory;
     let target = match &options.manifest {
         Some(manifest) => crate::manifest::target_root(manifest)?,
         None => directory.join("target"),
@@ -1401,7 +1462,16 @@ fn run_target(
     }
     let _cleanup = Cleanup(&scratch.path);
     timings.mark("selection");
-    let runner = build(loaded, checked, tests, options, flags, &scratch, timings)?;
+    let runner = build(
+        loaded,
+        checked,
+        tests,
+        options,
+        &scratch,
+        timings,
+        #[cfg(feature = "jitter")]
+        (flags.jitter && !flags.no_run).then_some(jitter),
+    )?;
     if flags.no_run {
         if flags.json {
             flags.event(
@@ -1494,7 +1564,7 @@ fn run_target(
         Runner::Aot(_) => !flags.nocapture,
         #[cfg(feature = "jitter")]
         Runner::Jitter(image) => {
-            image.finish(flags.session.then_some(&flags.resources), timings);
+            image.finish(keep.then_some(jitter), timings);
             false // isolated diagnostics arrive with the outcome
         }
     };
@@ -1586,9 +1656,9 @@ fn build(
     checked: &proverb_codegen::VerifiedProgram,
     tests: &[usize],
     options: &Options,
-    _flags: &HarnessOptions,
     scratch: &Scratch,
     timings: &mut Timings,
+    #[cfg(feature = "jitter")] jitter: Option<&crate::jit::Resources>,
 ) -> Result<Runner> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
     let native = proverb_backend_cranelift::NativeOptions {
@@ -1609,7 +1679,9 @@ fn build(
         Some(*hash.finalize().as_bytes())
     });
     #[cfg(feature = "jitter")]
-    let use_jitter = _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift;
+    let jitter = jitter.filter(|_| options.backend == Backend::Cranelift);
+    #[cfg(feature = "jitter")]
+    let use_jitter = jitter.is_some();
     #[cfg(not(feature = "jitter"))]
     let use_jitter = false;
     // A previously linked suite normally wins. In differential mode it
@@ -1637,20 +1709,14 @@ fn build(
     let reused = prepared.reused_selection();
     timings.reuse("runtime-closure", usize::from(reused), usize::from(!reused));
     #[cfg(feature = "jitter")]
-    if use_jitter {
+    if let Some(resources) = jitter {
         let wanted: std::collections::BTreeSet<_> = tests
             .iter()
             .map(|&i| loaded.tests[i].bridge.as_str())
             .collect();
         let started = std::time::Instant::now();
-        let result = crate::jit::Runner::prepare(
-            &_flags.resources,
-            checked,
-            &prepared,
-            &wanted,
-            &native,
-            timings,
-        );
+        let result =
+            crate::jit::Runner::prepare(resources, checked, &prepared, &wanted, &native, timings);
         timings.add("jitter-prepare", started.elapsed().as_secs_f64() * 1000.);
         if let Some(image) =
             result.map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?

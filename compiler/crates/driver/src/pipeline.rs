@@ -61,6 +61,12 @@ impl Failure {
         f.reported = true;
         f
     }
+    /// Shown now, about what `options` select.
+    pub(crate) fn rendered(mut self, options: &Options) -> Self {
+        render_failure(&self, options);
+        self.reported = true;
+        self
+    }
 }
 pub type Result<T> = std::result::Result<T, Failure>;
 /// Keep a live snapshot until diagnostics finish. A one-shot build can
@@ -417,7 +423,7 @@ fn source_entry(
                     && c.children()
                         .any(|n| n.kind() == K::ContractItem && n.child(K::ProofType).is_some())
                 {
-                    // EntrySource13 checks the resolved root identities, modes
+                    // CheckedMain checks the resolved root identities, modes
                     // and uniqueness. The legacy launcher supplies no roots.
                     Some((c.span(), "an entry may need only root permissions"))
                 } else {
@@ -873,8 +879,8 @@ pub struct FrontendSession {
     selected: Vec<selection::SelectedFile>,
     interface: Option<InterfaceRevision>,
     discovery: crate::testing::Tests,
-    /// The tests of each file that the filters select, and their bridges.
-    launched: PerFile<Vec<u32>>,
+    /// The tests that the filters select, and their bridges.
+    launched: crate::testing::Launched,
     /// Of name resolution and of type checking.
     reports: [Reports; 2],
     /// The files with a declaration that C can see or that is C's.
@@ -890,6 +896,14 @@ pub struct FrontendSession {
 }
 
 impl FrontendSession {
+    pub(crate) fn new(modules: ModuleParses, bodies: crate::cache::SessionBodies) -> Self {
+        Self {
+            modules,
+            bodies,
+            ..Self::default()
+        }
+    }
+
     /// The position of a function of the program that was loaded last.
     pub(super) fn position(
         &self,
@@ -953,7 +967,10 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    mut session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
+    mut session: Option<(
+        Option<&crate::testing::HarnessOptions>,
+        &mut FrontendSession,
+    )>,
     sibling: Option<&mut proverb_core::generics::chapter13::GrowthSession>,
     consumer: Consumer,
 ) -> Result<Loaded> {
@@ -1047,7 +1064,7 @@ pub fn load_in(
         let ready = match (session.as_mut(), prefix.as_deref()) {
             (Some((_, state)), Some(std)) => {
                 let cache = cache.as_ref();
-                let bodies = cache.and_then(|cache| cache.resident(&mut state.bodies));
+                let bodies = cache.map(|cache| cache.resident(&mut state.bodies));
                 let live = bodies.map(|bodies| Live {
                     resolution: &mut state.resolution,
                     bodies,
@@ -1162,7 +1179,9 @@ pub fn load_in(
         return Err(Failure::reported());
     }
     let roots = session.as_mut().map_or_else(Vec::new, |(flags, state)| {
-        flags.launch_roots(&report_wrappers, &resolved.world, &mut state.launched)
+        flags.map_or_else(Vec::new, |flags| {
+            flags.launch_roots(&report_wrappers, &resolved.world, &mut state.launched)
+        })
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {

@@ -4,6 +4,7 @@ use crate::{
     manifest::Resolution,
     package_graph::PackageGraph,
     pipeline::{self, Chapter13, Chapter13Source, Failure, Metadata, PackageInput, Result},
+    session::{Key, Session, Target},
     timings::Timings,
     toolchain::Toolchain,
 };
@@ -314,6 +315,77 @@ pub(crate) fn finish_chapter13_check(
     Ok(())
 }
 
+/// The failure to translate a checked program, shown at the source of the
+/// function that it stopped in.
+pub(crate) fn unsupported(
+    error: proverb_erase::Error,
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    json: bool,
+) -> Failure {
+    let failure = Failure::new(
+        proverb_elab::codes::NOT_YET.0,
+        error.message,
+        proverb_elab::codes::NOT_YET_HELP,
+    );
+    let function = error.function.as_deref();
+    loaded.report_chapter13(source, function, Some(&error.path), failure, json)
+}
+
+/// Each import block against its header, with the target's C compiler
+/// (`trust.import.check`).
+fn check_headers(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<()> {
+    if source.headers.is_empty() {
+        return Ok(());
+    }
+    let errors = timings
+        .measure("c-headers", || {
+            proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
+                None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
+                Some(pin) => {
+                    let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
+                    if dir.is_some() {
+                        command.args(["-iquote", crate::toolchain::INCLUDE]);
+                    }
+                    Ok(command)
+                }
+            })
+        })
+        .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let errors = errors.iter().map(|(file, d)| (*file, d));
+    pipeline::report(&loaded.files, errors, options.json);
+    Err(Failure::reported())
+}
+
+/// The checked `main` that an executable starts with.
+fn checked_main(
+    source: &Chapter13Source,
+    checked: &proverb_erase::chapter13::Checked13<'_>,
+    loaded: &Metadata,
+    options: &Options,
+) -> Result<proverb_codegen::CheckedMain> {
+    let main = source.main.as_deref().ok_or_else(|| {
+        Failure::new(
+            902,
+            "an executable needs a defined main function at the package root",
+            "Define `fn main()` at the package root.",
+        )
+    })?;
+    proverb_codegen::CheckedMain::new(checked, main).map_err(|e| {
+        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
+        loaded.report_chapter13(source, Some(main), None, failure, options.json)
+    })
+}
+
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// a backend.
 fn build(
@@ -322,8 +394,9 @@ fn build(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
+    mut live: Option<&mut Target>,
 ) -> Result<Option<PathBuf>> {
-    use proverb_erase::chapter13::Erasure;
+    use proverb_erase::chapter13::{Checked13, Erasure};
     let adjusted;
     let options = if options.target != input.target {
         adjusted = Options {
@@ -334,87 +407,57 @@ fn build(
     } else {
         options
     };
-    let Chapter13 {
-        target: _,
-        store: st,
-        program: joined,
-        source,
-    } = input;
-    let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
-    // each import block against its header, with the target's C compiler
-    // (`trust.import.check`)
-    if !source.headers.is_empty() {
-        let errors = timings
-            .measure("c-headers", || {
-                proverb_c_headers::check(&source.headers, |scratch, dir| match toolchain {
-                    None => Ok(proverb_c_headers::host_compiler(scratch, dir)),
-                    Some(pin) => {
-                        let mut command = pin.command(scratch, dir).map_err(|f| f.message)?;
-                        if dir.is_some() {
-                            command.args(["-iquote", crate::toolchain::INCLUDE]);
-                        }
-                        Ok(command)
-                    }
-                })
-            })
-            .map_err(|message| Failure::new(903, message, "Check the C compiler."))?;
-        if !errors.is_empty() {
-            let errors = errors.iter().map(|(file, d)| (*file, d));
-            pipeline::report(&loaded.files, errors, options.json);
-            return Err(Failure::reported());
+    let mut main = None;
+    // A target links what C can see of it anew.
+    let links = live.is_some();
+    let mut admit = |source: &Chapter13Source, checked: &Checked13<'_>, timings: &mut Timings| {
+        check_headers(source, loaded, options, timings, toolchain)?;
+        if options.needs_entry() {
+            let entry = timings.measure("entry-check", || {
+                checked_main(source, checked, loaded, options)
+            });
+            main = Some(entry?);
         }
-    }
-    let policy = options.erasure();
-    let unsupported = |e: proverb_erase::Error| {
-        let failure = Failure::new(
-            proverb_elab::codes::NOT_YET.0,
-            e.message,
-            proverb_elab::codes::NOT_YET_HELP,
-        );
-        loaded.report_chapter13(
-            source,
-            e.function.as_deref(),
-            Some(&e.path),
-            failure,
-            options.json,
-        )
-    };
-    let executable;
-    let ordinary;
-    let (ir, entry) = if options.needs_entry() {
-        let main = source.main.as_deref().ok_or_else(|| {
-            Failure::new(
-                902,
-                "an executable needs a defined main function at the package root",
-                "Define `fn main()` at the package root.",
-            )
-        })?;
-        let entry = timings
-            .measure("entry-check", || {
-                proverb_codegen::EntrySource13::new(&checked, main)
-            })
-            .map_err(|e| {
-                let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
-                loaded.report_chapter13(source, Some(main), None, failure, options.json)
-            })?;
-        executable = timings
+        if links && source.foreign.is_empty() {
+            return Ok(None);
+        }
+        let ir = timings
             .measure("erase", || {
-                entry.erase_foreign(options.target, policy, options.threads, &source.foreign)
-            })
-            .map_err(unsupported)?;
-        (executable.program(), Some(executable.entry()))
-    } else {
-        ordinary = timings
-            .measure("erase", || {
-                Erasure::new(&checked, options.target, policy)?
+                Erasure::new(checked, options.target, options.erasure())?
                     .collect_foreign(options.threads, &source.foreign)
             })
-            .map_err(unsupported)?;
-        (&ordinary, None)
+            .map_err(|e| unsupported(e, source, loaded, options.json))?;
+        timings
+            .measure("verify-interface", || {
+                proverb_codegen::VerifiedProgram::new(ir, options.threads)
+            })
+            .map(Some)
+            .map_err(backend_error)
     };
+    let verified = if let Some(target) = live.as_deref_mut() {
+        let (verified, closed) =
+            target.check(input, loaded, options, timings, None, Some(&mut admit))?;
+        if options.mode == Mode::Check
+            && let Some(cache) = &loaded.cache
+        {
+            cache.publish_components(closed);
+        }
+        verified
+    } else {
+        let (source, st) = (&input.source, &mut input.store);
+        let checked = check_chapter13(source, loaded, options, timings, st, &mut input.program)?;
+        let verified = admit(source, &checked, timings)?;
+        verified.expect("nothing else links it")
+    };
+    let source = &input.source;
+    let entry = main.as_ref().map(|main| {
+        let name = source.main.as_deref().expect("checked");
+        let at = live.and_then(|target| target.position(verified.interface().program(), name));
+        main.of(&verified, at).map_err(backend_error)
+    });
     let artifact = emit(
-        ir,
-        entry,
+        &verified,
+        entry.transpose()?,
         loaded,
         options,
         timings,
@@ -426,8 +469,8 @@ fn build(
         // The filled program and its store are the pair used by Checked13.
         timings.measure("write-trust-report", || {
             let entry = source.main.as_deref().filter(|_| options.needs_entry());
-            let report = proverb_core::chapter13::terms::with_store(st, || {
-                chapter13_report(joined, options, entry, source, loaded)
+            let report = proverb_core::chapter13::terms::with_store(&mut input.store, || {
+                chapter13_report(&input.program, options, entry, source, loaded)
             });
             save_report(&report, path)
         })?;
@@ -527,7 +570,7 @@ fn chapter13_report(
 /// The backend half of a build: an IR program, and its entry for an
 /// executable, to the requested artifact.
 fn emit(
-    ir: &proverb_erase::Program,
+    verified: &proverb_codegen::VerifiedProgram,
     entry: Option<proverb_codegen::Entry<'_>>,
     loaded: &Metadata,
     options: &Options,
@@ -536,11 +579,6 @@ fn emit(
     imports: &[(String, String)],
 ) -> Result<Option<PathBuf>> {
     if options.mode == Mode::Check {
-        timings
-            .measure("backend-prepare", || {
-                proverb_codegen::Interface::new(ir, options.threads)
-            })
-            .map_err(backend_error)?;
         return Ok(None);
     }
     let output = options.artifact();
@@ -548,14 +586,9 @@ fn emit(
     let scratch = Scratch::new(&output)?;
     let result = (|| -> Result<()> {
         let artifact = if options.emit == Emit::Header {
-            let interface = timings
-                .measure("backend-prepare", || {
-                    proverb_codegen::Interface::new(ir, options.threads)
-                })
-                .map_err(backend_error)?;
             let header = timings
                 .measure("emit-header", || {
-                    proverb_backend_c::header_prepared(interface)
+                    proverb_backend_c::header_prepared(verified.interface())
                 })
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
@@ -570,9 +603,20 @@ fn emit(
                     proverb_codegen::Binding::External(symbol.clone()),
                 );
             }
+            // An executable has what `main` reaches, and what C can call.
+            let roots = entry.map(|entry| {
+                let exported = verified.exported_slots().iter().copied();
+                exported.chain([entry.function()]).collect::<Vec<_>>()
+            });
             let prepared = timings
                 .measure("backend-prepare", || {
-                    proverb_codegen::Prepared::whole_program(ir, &bindings)
+                    let interface = verified.interface();
+                    match &roots {
+                        Some(roots) => {
+                            proverb_codegen::Prepared::for_roots(interface, &bindings, roots)
+                        }
+                        None => proverb_codegen::Prepared::for_all(interface, &bindings),
+                    }
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
             let gcc = |flags: &[&str], input: &Path, output: &Path, stage| {
@@ -973,7 +1017,7 @@ fn save_report(report: &serde_json::Value, path: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(())
 }
-pub fn command(mode: Mode, args: &[String]) -> Outcome {
+pub fn command(mode: Mode, args: &[String], session: &mut Session) -> Outcome {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
         return ExitCode::SUCCESS.into();
@@ -985,36 +1029,34 @@ pub fn command(mode: Mode, args: &[String]) -> Outcome {
             return ExitCode::from(2).into();
         }
     };
-    let mut timings = Timings::new();
-    let fail = |error: Failure| {
-        pipeline::render_failure(&error, &options);
+    let outcome = session.serve(&options, |live| compile(&options, live));
+    outcome.unwrap_or_else(|failure| {
+        pipeline::render_failure(&failure, &options);
         ExitCode::FAILURE.into()
+    })
+}
+
+fn compile(options: &Options, mut live: Option<&mut Session>) -> Result<Outcome> {
+    let mode = options.mode;
+    let mut timings = Timings::new();
+    let resolution = timings.measure("package-resolution", || Resolution::load(options))?;
+    let Some(resolution) = resolution else {
+        return execute(options, timings, None, None);
     };
-    let resolution = match timings.measure("package-resolution", || Resolution::load(&options)) {
-        Ok(Some(resolution)) => resolution,
-        Ok(None) => return execute(&options, timings, None),
-        Err(error) => return fail(error),
-    };
-    let mut roots = match resolution.select_packages(&options) {
-        Ok(roots) => roots,
-        Err(error) => return fail(error),
-    };
+    let mut roots = resolution.select_packages(options)?;
     if roots.len() > 1
         && (mode == Mode::Run
             || options.output.is_some()
             || options.timings_json.is_some()
             || options.trust_report.is_some())
     {
-        return fail(Failure::new(
+        return Err(Failure::new(
             903,
             "this command needs a single selected package",
             "Use --package NAME for run, --output, --timings-json, or --trust-report.",
         ));
     }
-    let graph = match timings.measure("package-graph", || PackageGraph::load(&roots, &resolution)) {
-        Ok(graph) => graph,
-        Err(error) => return fail(error),
-    };
+    let graph = timings.measure("package-graph", || PackageGraph::load(&roots, &resolution))?;
     let mut outputs = std::collections::BTreeSet::new();
     if mode == Mode::Build {
         for (root, config) in roots.iter_mut().enumerate() {
@@ -1022,7 +1064,7 @@ pub fn command(mode: Mode, args: &[String]) -> Outcome {
                 config.emit = Emit::Object;
             }
             if !outputs.insert(normalized(&config.artifact())) {
-                return fail(Failure::new(
+                return Err(Failure::new(
                     903,
                     "selected packages would generate the same artifact path",
                     "Build one package at a time with --package NAME and --output PATH.",
@@ -1036,19 +1078,22 @@ pub fn command(mode: Mode, args: &[String]) -> Outcome {
             graph: &graph,
             root,
         };
-        let status = execute(
-            config,
-            std::mem::replace(&mut timings, Timings::new()),
-            Some(package),
-        );
+        let timings = std::mem::replace(&mut timings, Timings::new());
+        let status = execute(config, timings, Some(package), live.as_deref_mut())
+            .map_err(|failure| failure.rendered(config))?;
         if status != Outcome::from(ExitCode::SUCCESS) {
-            return status;
+            return Ok(status);
         }
     }
-    ExitCode::SUCCESS.into()
+    Ok(ExitCode::SUCCESS.into())
 }
 
-fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput<'_>>) -> Outcome {
+fn execute(
+    options: &Options,
+    mut timings: Timings,
+    package: Option<PackageInput<'_>>,
+    live: Option<&mut Session>,
+) -> Result<Outcome> {
     let mode = options.mode;
     let reports = [&options.timings_json, &options.trust_report];
     let artifact = (mode != Mode::Check).then(|| normalized(&options.artifact()));
@@ -1059,15 +1104,11 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         .flatten()
         .any(|report| !outputs.insert(normalized(report)))
     {
-        pipeline::render_failure(
-            &Failure::new(
-                903,
-                "reports and build artifacts must have distinct paths",
-                "Choose distinct paths for --output, --timings-json, and --trust-report.",
-            ),
-            options,
-        );
-        return ExitCode::FAILURE.into();
+        return Err(Failure::new(
+            903,
+            "reports and build artifacts must have distinct paths",
+            "Choose distinct paths for --output, --timings-json, and --trust-report.",
+        ));
     }
     let mut inputs = options.paths.clone();
     let toolchain = package
@@ -1078,60 +1119,50 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     } else {
         pipeline::Consumer::Complete
     };
-    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package, consumer);
+    let key = package.as_ref().map(|package| Key::new(options, package));
+    let mut target = live.zip(key).map(|(session, key)| session.target(&key));
+    let state = target
+        .as_deref_mut()
+        .map(|target| (None, &mut target.frontend));
+    let loaded = pipeline::load_in(
+        options,
+        &mut timings,
+        &mut inputs,
+        package,
+        state,
+        None,
+        consumer,
+    );
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
-        if let Err(failure) = protect(path, &inputs) {
-            pipeline::render_failure(&failure, options);
-            return ExitCode::FAILURE.into();
-        }
+        protect(path, &inputs)?;
     }
-    let result = match &mut loaded {
-        Ok(loaded) => build(
+    let result = match loaded {
+        Ok(mut loaded) => build(
             &mut loaded.core,
             &loaded.metadata,
             options,
             &mut timings,
             toolchain,
-        ),
-        Err(_) => Err(Failure {
-            code: 0,
-            message: String::new(),
-            help: String::new(),
-            file: None,
-            reported: true,
-        }),
+            target,
+        )
+        .inspect_err(|failure| loaded.metadata.render(failure, options)),
+        Err(failure) => Err(failure.rendered(options)),
     };
-    if let Err(failure) = &loaded {
-        pipeline::render_failure(failure, options);
-    }
-    if let Err(failure) = &result
-        && let Ok(loaded) = &loaded
-    {
-        loaded.metadata.render(failure, options);
-    }
     let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
     let report = timings.report(options, result.is_ok(), artifact);
     if options.timings {
         Timings::print(&report);
     }
-    if let Some(path) = &options.timings_json
-        && let Err(failure) = save_report(&report, path)
-    {
-        pipeline::render_failure(&failure, options);
-        return ExitCode::FAILURE.into();
+    if let Some(path) = &options.timings_json {
+        save_report(&report, path)?;
     }
-    let artifact = match result {
-        Ok(path) => path,
-        Err(_) => return ExitCode::FAILURE.into(),
-    };
+    let artifact = result.map_err(|failure| Failure {
+        reported: true,
+        ..failure
+    })?;
     if mode == Mode::Check {
-        if let Ok(loaded) = &loaded
-            && let Some(cache) = &loaded.metadata.cache
-        {
-            cache.publish_components(false);
-        }
         eprintln!(
             "Checked {}",
             options
@@ -1140,7 +1171,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
                 .unwrap_or(&options.paths[0])
                 .display()
         );
-        return ExitCode::SUCCESS.into();
+        return Ok(ExitCode::SUCCESS.into());
     }
     let artifact = artifact.unwrap();
     eprintln!(
@@ -1150,14 +1181,8 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         options.profile()
     );
     if mode != Mode::Run {
-        return ExitCode::SUCCESS.into();
+        return Ok(ExitCode::SUCCESS.into());
     }
-    let path = match artifact.canonicalize() {
-        Ok(p) => p,
-        Err(e) => {
-            pipeline::render_failure(&Failure::io(&artifact, e), options);
-            return ExitCode::FAILURE.into();
-        }
-    };
-    Outcome::Run(path)
+    let path = (artifact.canonicalize()).map_err(|e| Failure::io(&artifact, e))?;
+    Ok(Outcome::Run(path))
 }

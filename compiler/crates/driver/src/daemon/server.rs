@@ -1,6 +1,7 @@
 //! The daemon: one command after another, each as if in its own process.
 use super::wire::{self, Environment, Identity, Reply, Request};
 use crate::exit::{ExitCode, Outcome};
+use crate::session::Session;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     io::Errno,
@@ -176,6 +177,7 @@ impl Daemon {
     }
 
     fn run(&self, queue: &Receiver<Job>) -> io::Result<()> {
+        let session = Session::forever();
         // The command that started it is on its way.
         let mut patience = self.idle.max(Duration::from_secs(10));
         while let Ok(job) = queue.recv_timeout(patience) {
@@ -191,7 +193,7 @@ impl Daemon {
                         continue;
                     }
                     self.served.fetch_add(1, Ordering::Relaxed);
-                    match self.work(&command, request, &streams)? {
+                    match self.work(&command, request, &streams, session)? {
                         Some(outcome) => {
                             let _ = Reply::Ended(outcome).send(&command);
                             continue;
@@ -212,8 +214,7 @@ impl Daemon {
     /// No command finds the daemon after this. One that did but got no
     /// answer sees its connection end and starts another daemon.
     fn leave(&self) -> io::Result<()> {
-        let _lock = self.place.lock()?;
-        std::fs::remove_file(&self.place.socket)
+        self.place.clear()
     }
 
     /// `None` if what the daemon has in memory is suspect: the compiler
@@ -223,6 +224,7 @@ impl Daemon {
         command: &UnixStream,
         request: Request,
         streams: &[OwnedFd; 3],
+        session: &mut Session,
     ) -> io::Result<Option<Outcome>> {
         ABANDONED.store(false, Ordering::Relaxed);
         install(streams)?;
@@ -239,7 +241,7 @@ impl Daemon {
             scope.spawn(|| self.watch(command, over));
             let outcome = catch_unwind(AssertUnwindSafe(|| {
                 match std::env::set_current_dir(&request.directory) {
-                    Ok(()) => crate::dispatch(&request.arguments, request.started_ns),
+                    Ok(()) => crate::dispatch(&request.arguments, request.started_ns, session),
                     Err(e) => {
                         eprintln!("error: cannot enter {}: {e}", request.directory.display());
                         ExitCode::FAILURE.into()

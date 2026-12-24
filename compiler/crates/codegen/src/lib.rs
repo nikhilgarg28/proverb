@@ -2,7 +2,7 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
+pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
 use proverb_erase::*;
@@ -563,6 +563,14 @@ impl<'p> Prepared<'p> {
     ) -> std::result::Result<Self, PreparationError> {
         let interface =
             Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
+        Self::for_all(interface, options)
+    }
+
+    /// Every function and all data of a verified program.
+    pub fn for_all(
+        interface: Interface<'p>,
+        options: &'p Options,
+    ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, None)
     }
 

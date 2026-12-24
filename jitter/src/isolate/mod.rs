@@ -17,6 +17,7 @@ use anyhow::{Context, Result};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
     collections::HashMap,
+    io,
     os::fd::{AsFd, OwnedFd},
     sync::{
         Arc, Mutex,
@@ -272,7 +273,7 @@ impl Image {
     }
 
     /// Call a function in a process of its own, on whose behalf this thread
-    /// compiles what it needs. The time for all that is limited. Runs of
+    /// compiles what it needs. It writes its errors where this process does. The time for all that is limited. Runs of
     /// other threads go on, also after one crashed.
     pub fn run(&self, entry: &str, arg: u64, budget: Duration) -> Result<TestRun> {
         let start = Instant::now();
@@ -312,7 +313,9 @@ impl Image {
         };
         let (socket, peer) = Socket::pair()?;
         let worker = &self.worker.socket;
-        let sent = worker.send(&[address, arg], &[peer.as_fd(), self.slots.fd().as_fd()]);
+        let errors = io::stderr();
+        let fds = [peer.as_fd(), self.slots.fd().as_fd(), errors.as_fd()];
+        let sent = worker.send(&[address, arg], &fds);
         sent.context("the worker stopped")?;
         drop(peer);
         // A process that this one could not end must not go on.

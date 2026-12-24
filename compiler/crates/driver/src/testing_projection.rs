@@ -54,7 +54,7 @@ fn selection(ir: Program, selected: &[Test]) -> Result<Selection> {
     Ok(Selection::Native { functions, data })
 }
 
-pub(super) fn verify_projection(
+pub(crate) fn verify_projection(
     checked: &Checked13<'_>,
     batch: &Program,
     tests: &[Test],
@@ -67,7 +67,7 @@ pub(super) fn verify_projection(
     }
     let selected: Vec<_> = tests
         .iter()
-        .filter(|t| flags.matches(t) && !flags.skip_ignored(t))
+        .filter(|t| flags.selection.matches(t) && !flags.skip_ignored(t))
         .cloned()
         .collect();
     if selected.is_empty() {

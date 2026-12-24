@@ -1,0 +1,539 @@
+//! What a process keeps from one command to the next. The daemon serves all
+//! commands of a workspace with one session.
+use crate::build_options::Options;
+use crate::manifest::Selected;
+use crate::pipeline::{self, Chapter13, Chapter13Source, Metadata, ModuleParses, PackageInput};
+use crate::pipeline::{FrontendSession, Result};
+use crate::testing::{Bridges, HarnessOptions, TestList};
+use crate::timings::Timings;
+use proverb_codegen::{DirectPublication, Exports, Publication, VerifiedProgram};
+use proverb_core::chapter13::check::FillingSession;
+use proverb_elab::from_typed::{FnOrigins, ProofSearch};
+use proverb_erase::chapter13::{Checked13, LibraryInstances, LiveSession, Policy, Revision};
+use proverb_syntax::configuration::Configuration;
+use proverb_sysroot::{Library, Startup};
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
+/// How many targets stay that the last command did not use.
+const IDLE_TARGETS: usize = 8;
+
+#[derive(Default)]
+pub(crate) struct Session {
+    pub(crate) modules: ModuleParses,
+    /// The one that was used last comes last.
+    targets: Vec<(Key, Target)>,
+    standards: Vec<Standard>,
+    #[cfg(feature = "jitter")]
+    pub(crate) jitter: Arc<crate::jit::Resources>,
+}
+
+/// The standard library for one target, which a process keeps to its end.
+struct Standard {
+    target: proverb_target::Target,
+    library: &'static Library,
+    instances: Vec<(Policy, Arc<LibraryInstances>)>,
+}
+
+/// What makes a crate target another one. A lookup selects a candidate only.
+/// The actual guards are store lineage, the validated library and declaration
+/// environment, and the body itself.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Key {
+    manifest: PathBuf,
+    root: PathBuf,
+    name: String,
+    library: bool,
+    test_build: bool,
+    configuration: Configuration,
+    target: proverb_target::Target,
+    policy: Policy,
+}
+
+impl Key {
+    pub(crate) fn new(options: &Options, package: &PackageInput<'_>) -> Self {
+        let unit: &Selected = &package.graph.units[package.root];
+        Self {
+            manifest: unit.manifest.clone(),
+            root: unit.root.clone(),
+            name: unit.name.clone(),
+            library: unit.library,
+            test_build: options.test_build,
+            configuration: unit.configuration.clone(),
+            target: options.target,
+            policy: options.erasure(),
+        }
+    }
+}
+
+impl Session {
+    /// One that is never taken apart: the process ends with it.
+    pub(crate) fn forever() -> &'static mut Self {
+        Box::leak(Box::default())
+    }
+
+    /// Do a command, with what is kept of its targets if its options allow
+    /// that. A release build starts afresh, so that the same source always
+    /// gives the same program.
+    pub(crate) fn serve<T>(
+        &mut self,
+        options: &Options,
+        work: impl FnOnce(Option<&mut Self>) -> Result<T>,
+    ) -> Result<T> {
+        let afresh = options.release
+            || options.core
+            || options.types
+            || options.standard.is_some()
+            || options.trust_report.is_some();
+        if afresh {
+            return work(None);
+        }
+        self.begin(options.target, &Startup::default())?;
+        let result = work(Some(self));
+        self.end(suspect(&result));
+        result
+    }
+
+    /// Get the standard library ready, before a command uses any target.
+    /// Read and hash the running executable once, in parallel with that.
+    /// Never trust path, size or timestamp as identity.
+    pub(crate) fn begin(
+        &mut self,
+        target: proverb_target::Target,
+        trace: &Startup<'_>,
+    ) -> Result<()> {
+        if self.standards.iter().any(|s| s.target == target) {
+            return Ok(());
+        }
+        if !proverb_sysroot::prepare_session(target, trace, || {
+            trace.measure("identity", 0, crate::cache::session_identity);
+        }) {
+            trace.measure("identity", 0, crate::cache::compiler);
+            trace.measure("prelude", 0, proverb_core::chapter13::prelude_store);
+            trace.measure("frontend-prefix", 0, || {
+                proverb_sysroot::prefix_observed(target, trace)
+            });
+        }
+        let library = crate::sysroot::load_observed(target, trace)?;
+        self.standards.push(Standard {
+            target,
+            library: Box::leak(Box::new(library)),
+            instances: vec![],
+        });
+        Ok(())
+    }
+
+    /// Forget what the last commands did not use, or everything if what is
+    /// kept is suspect.
+    pub(crate) fn end(&mut self, discard: bool) {
+        self.modules.finish(discard);
+        let limit = if discard { 0 } else { IDLE_TARGETS };
+        let idle = self.targets.iter().filter(|(_, t)| !t.used).count();
+        // Those that the command used are the last ones.
+        self.targets.drain(..idle.saturating_sub(limit));
+        if discard {
+            self.targets.clear();
+        }
+        for (_, target) in &mut self.targets {
+            target.used = false;
+        }
+    }
+
+    pub(crate) fn library(&self, target: proverb_target::Target) -> &'static Library {
+        let mut standards = self.standards.iter();
+        let found = standards.find(|s| s.target == target);
+        found.expect("the command has begun").library
+    }
+
+    fn instances(&mut self, key: &Key) -> Option<Arc<LibraryInstances>> {
+        let mut standards = self.standards.iter_mut();
+        let standard = standards.find(|s| s.target == key.target)?;
+        let mut known = standard.instances.iter();
+        if let Some((_, known)) = known.find(|(policy, _)| *policy == key.policy) {
+            return Some(known.clone());
+        }
+        let kernel = standard.library.kernel.clone()?;
+        let new = Arc::new(LibraryInstances::new(kernel, key.target, key.policy));
+        standard.instances.push((key.policy, new.clone()));
+        Some(new)
+    }
+
+    /// The front end of a target that is loaded while this one is checked.
+    pub(crate) fn fork(&self, key: &Key) -> FrontendSession {
+        FrontendSession::new(self.modules.clone(), self.candidates(key))
+    }
+
+    /// What another target of the same package knows of functions. They
+    /// may have different feature selections and numbering, so this shares
+    /// candidates only.
+    fn candidates(&self, key: &Key) -> crate::cache::SessionBodies {
+        let of_package = |known: &Key| known.manifest == key.manifest && known.target == key.target;
+        let known = self.targets.iter().filter(|(known, _)| of_package(known));
+        let nearest = known.max_by_key(|(known, _)| known.root == key.root);
+        nearest.map_or_else(Default::default, |(_, sibling)| {
+            sibling.frontend.bodies.portable_candidates()
+        })
+    }
+
+    pub(crate) fn target(&mut self, key: &Key) -> &mut Target {
+        let known = self.targets.iter().position(|(known, _)| known == key);
+        let mut state = match known {
+            Some(at) => self.targets.remove(at).1,
+            None => self.fresh(key, self.candidates(key)),
+        };
+        // Worker forks seal a store layer. Bound lookup depth and avoid
+        // retaining obsolete terms indefinitely in a long-running process.
+        let terms = state.frontend.terms.as_ref();
+        if terms.is_some_and(|s| s.lineage().len() >= 64) {
+            // Only the source cache is independent of the Core store.
+            // Admission, elaboration and publication all restart together.
+            state = self.fresh(key, state.frontend.bodies);
+        }
+        state.used = true;
+        self.targets.push((key.clone(), state));
+        &mut self.targets.last_mut().expect("just added").1
+    }
+
+    fn fresh(&mut self, key: &Key, bodies: crate::cache::SessionBodies) -> Target {
+        Target {
+            used: true,
+            frontend: FrontendSession::new(self.modules.clone(), bodies),
+            library: self.library(key.target),
+            instances: self.instances(key),
+            live: None,
+            bridges: None,
+            published: Published::default(),
+            #[cfg(feature = "jitter")]
+            jitter: self.jitter.clone(),
+        }
+    }
+}
+
+/// Whether what a command left is suspect: a comparison failed.
+pub(crate) fn suspect<T>(result: &Result<T>) -> bool {
+    result.as_ref().is_err_and(|failure| failure.code == 906)
+}
+
+/// One crate target under one configuration.
+pub(crate) struct Target {
+    /// By the current command.
+    used: bool,
+    pub(crate) frontend: pipeline::FrontendSession,
+    library: &'static Library,
+    instances: Option<Arc<LibraryInstances>>,
+    live: Option<Admission>,
+    bridges: Option<Bridges>,
+    published: Published,
+    #[cfg(feature = "jitter")]
+    jitter: Arc<crate::jit::Resources>,
+}
+
+/// What a caller has to say to a checked program before it is erased. It can
+/// also erase it itself.
+pub(crate) type Admit<'a> = dyn FnMut(&Chapter13Source, &Checked13<'_>, &mut Timings) -> Result<Option<VerifiedProgram>>
+    + 'a;
+
+struct Admission {
+    search: ProofSearch,
+    session: LiveSession<FillingSession<'static, ProofSearch>>,
+    /// The unused proofs and permissions, and what was printed of them.
+    unused: (proverb_elab::from_typed::Unused, pipeline::Reports),
+}
+
+#[derive(Default)]
+struct Published {
+    direct: DirectPublication,
+    reports: Option<Reports>,
+}
+
+struct Reports {
+    source: Weak<proverb_erase::Program>,
+    tests: Arc<TestList>,
+    exports: Arc<Exports>,
+    verified: VerifiedProgram,
+}
+
+impl Target {
+    /// The position in `program`, which this target compiled last, of the
+    /// function of this name.
+    pub(crate) fn position(&self, program: &proverb_erase::Program, name: &str) -> Option<usize> {
+        self.live.as_ref()?.session.position(program, name)
+    }
+
+    /// Its runtime program, and whether its library is closed.
+    pub(crate) fn check(
+        &mut self,
+        input: &mut Chapter13,
+        loaded: &Metadata,
+        options: &Options,
+        timings: &mut Timings,
+        flags: Option<&HarnessOptions>,
+        admit: Option<&mut Admit<'_>>,
+    ) -> Result<(VerifiedProgram, bool)> {
+        let (tests, fns) = (&loaded.tests, &input.program.fns);
+        let mut bridges = self.bridges.take();
+        let bridges = match bridges.take_if(|known| known.follow(tests, fns)) {
+            Some(known) => known,
+            None => Bridges::new(tests, fns, |name| {
+                self.frontend.position(&input.program, name)
+            })?,
+        };
+        let bridges = self.bridges.insert(bridges);
+        // Return the store even when admission rejects the revision.
+        self.frontend.terms = Some(std::mem::take(&mut input.store));
+        let st = self.frontend.terms.as_mut().unwrap();
+        let source = &input.source;
+        let program = &mut input.program;
+        let mut bodies = program.bodies.len() + program.erased_fns.len();
+        let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
+        let schedule = proverb_work::Schedule {
+            threads,
+            requests: source.requests.as_ref(),
+        };
+        let plan = proverb_core::chapter13::check::BodySchedule {
+            schedule,
+            identity: &|name| {
+                schedule.requests?;
+                FnOrigins::scheduled(&source.origins, name)
+            },
+        };
+        let reference = crate::build::proof_reference(source, options, timings, st, program);
+        // The first load supplies this target's cache context. A live
+        // target retains one search policy for the lifetime of its fills.
+        let live = self.live.get_or_insert_with(|| {
+            let search = crate::cache::proof_search(loaded.cache.as_ref());
+            Admission {
+                session: LiveSession::with_search(search.clone(), self.library.kernel.as_deref()),
+                search,
+                unused: Default::default(),
+            }
+        });
+        let result = timings.measure("chapter13-check", || {
+            live.session.check_and_fill(st, program, plan)
+        });
+        timings.proof_plans(&live.search);
+        crate::build::compare_proofs(
+            result.as_ref().map(|actual| actual.checked().program()),
+            reference,
+        )?;
+        let admitted =
+            result.map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
+        if self.library.kernel.is_some() {
+            bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
+        }
+        timings.stages.push(serde_json::json!({
+            "stage":"admission-work","ms":0.0,"sparse":admitted.sparse,
+            "body_jobs":if admitted.sparse {bodies-admitted.retained_checks}else{bodies}
+        }));
+        let (kept, checked) = admitted.primitive_reuse;
+        timings.reuse("primitive-bound", kept, checked);
+        let reused = usize::from(admitted.admission_reused);
+        timings.reuse("admitted-logic", reused, 1 - reused);
+        let (kept, checked) = admitted.definition_reuse;
+        timings.reuse("admitted-definition", kept, checked);
+        timings.reuse(
+            "checked-body",
+            admitted.retained_checks,
+            bodies - admitted.retained_checks,
+        );
+        crate::build::finish_chapter13_check(
+            source,
+            loaded,
+            options,
+            admitted.checked(),
+            &mut live.unused,
+        )?;
+        bridges.unchanged(admitted.checked().program())?;
+        if let Some(admit) = admit
+            && let Some(verified) = admit(source, admitted.checked(), timings)?
+        {
+            return Ok((verified, false));
+        }
+        // Compare the complete linked program before publication. The
+        // reference independently discovers, lowers and links every instance.
+        let reference = options.verify_incremental.then(|| {
+            timings.measure("verify-erasure", || {
+                proverb_erase::chapter13::erase_with(
+                    admitted.checked(),
+                    options.target,
+                    options.erasure(),
+                    1,
+                )
+            })
+        });
+        let before = source.requests.as_ref().map(|r| r.dispatched());
+        let result = timings.measure("erase", || {
+            let admitted = if loaded.cache.as_ref().is_some_and(|c| c.project_library) {
+                admitted.project_client()
+            } else {
+                admitted
+            };
+            admitted.erase_with_library(
+                options.target,
+                options.erasure(),
+                plan,
+                self.instances.as_deref(),
+            )
+        });
+        if let Some((requests, before)) = source.requests.as_ref().zip(before) {
+            let jobs = requests.dispatched();
+            timings.stages.push(serde_json::json!({
+                "stage": "priority-dispatch", "ms": 0.0, "jobs": jobs, "erasure": jobs - before,
+            }));
+        }
+        if let Some(expected) = &reference {
+            let same = match (&result, expected) {
+                (Ok(live), Ok(clean)) => live.ir().matches(clean).is_ok(),
+                (live, clean) => live.as_ref().err() == clean.as_ref().err(),
+            };
+            if !same {
+                return Err(pipeline::Failure::mismatch("runtime program"));
+            }
+        }
+        let revision =
+            result.map_err(|e| crate::build::unsupported(e, source, loaded, options.json))?;
+        timings.reuse(
+            "erased-instance",
+            revision.retained_instances,
+            revision.lowered_instances,
+        );
+        timings.reuse(
+            "linked-instance",
+            // The slot of a function that is gone is written but stays empty.
+            (revision.retained_instances + revision.lowered_instances)
+                .saturating_sub(revision.linked_instances),
+            revision.linked_instances,
+        );
+        let (publication, hit) = timings.measure("verify-interface", || {
+            publish(
+                &mut self.published,
+                #[cfg(feature = "jitter")]
+                &self.jitter,
+                &revision,
+                |name| live.session.position(revision.ir(), name),
+                &loaded.tests,
+                threads,
+            )
+        })?;
+        let Publication {
+            verified,
+            retained_checks: retained,
+            reused_types,
+            reused_foreign,
+            copied_functions,
+        } = publication;
+        timings.reuse(
+            "published-function",
+            revision.ir().functions.len() - copied_functions,
+            copied_functions,
+        );
+        timings.reuse(
+            "verified-ir-body",
+            retained,
+            revision.ir().functions.len() - retained,
+        );
+        timings.reuse(
+            "verified-type-table",
+            usize::from(reused_types),
+            usize::from(!reused_types),
+        );
+        timings.reuse(
+            "verified-foreign",
+            usize::from(reused_foreign),
+            usize::from(!reused_foreign),
+        );
+        timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
+        if let Some(Ok(mut fresh)) = reference {
+            timings.measure("verify-publication", || {
+                crate::testing::publish_reports(&mut fresh, &loaded.tests)?;
+                if verified.interface().program().matches(&fresh).is_err()
+                    || proverb_codegen::Interface::new(&fresh, 1).is_err()
+                {
+                    return Err(pipeline::Failure::mismatch("published test program"));
+                }
+                Ok(())
+            })?;
+            if let Some(flags) = flags {
+                crate::testing::verify_projection(
+                    revision.checked(),
+                    &fresh,
+                    &loaded.tests,
+                    flags,
+                    options,
+                    timings,
+                )?;
+            }
+        }
+        Ok((verified, revision.closed_library))
+    }
+}
+
+fn publish(
+    published: &mut Published,
+    #[cfg(feature = "jitter")] resources: &crate::jit::Resources,
+    revision: &Revision<'_>,
+    at: impl Fn(&str) -> Option<usize>,
+    tests: &Arc<TestList>,
+    threads: usize,
+) -> Result<(Publication, bool)> {
+    if tests.is_empty() {
+        published.reports = None;
+        return published
+            .direct
+            .publish(revision, threads)
+            .map_err(crate::build::backend_error);
+    }
+    let previous = &mut published.reports;
+    // Publication changes linkage. Reuse only if both the immutable
+    // linked input and the entire mapping of declared reports match.
+    let source = Arc::downgrade(revision.ir());
+    let matching = (previous.as_ref()).filter(|old| old.tests.same(tests));
+    if let Some(old) = matching.filter(|old| old.source.ptr_eq(&source)) {
+        return Ok((
+            Publication {
+                verified: old.verified.clone(),
+                retained_checks: revision.ir().functions.len(),
+                reused_types: true,
+                reused_foreign: true,
+                copied_functions: 0,
+            },
+            true,
+        ));
+    }
+    // The linker writes no type that was there, so a report bridge has the
+    // shape that it had unless it was linked again.
+    let kept = matching.filter(|old| {
+        let patch = revision.patch_since(&old.source);
+        let written = |i| old.exports.functions.contains_key(i);
+        patch.is_some_and(|patch| !patch.functions.iter().any(written))
+    });
+    let exports = match kept {
+        Some(old) => old.exports.clone(),
+        None => {
+            let ir = revision.ir();
+            let names = ir.functions.iter().map(|f| f.name.as_str());
+            let indices = crate::testing::bridge_slots(tests, at, names)?;
+            Arc::new(crate::testing::report_exports_at(ir, tests, &indices)?)
+        }
+    };
+    // A retained runner pins its published program. Release it before
+    // the publisher tries to patch that allocation in place.
+    #[cfg(feature = "jitter")]
+    if previous.is_some() {
+        resources.retire();
+    }
+    let publication = VerifiedProgram::publish_revision(
+        revision,
+        exports.clone(),
+        previous.take().map(|p| p.verified),
+        threads,
+    )
+    .map_err(crate::build::backend_error)?;
+    *previous = Some(Reports {
+        source,
+        tests: tests.clone(),
+        exports,
+        verified: publication.verified.clone(),
+    });
+    Ok((publication, false))
+}

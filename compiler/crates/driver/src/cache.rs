@@ -15,14 +15,12 @@ use proverb_types::identity::Identity;
 
 #[derive(Default)]
 pub(crate) struct SessionBodies {
-    #[cfg(feature = "kv")]
     context: Digest,
     bodies: proverb_types::replay::ResidentBodies,
 }
 
-#[cfg(feature = "kv")]
 impl SessionBodies {
-    pub(super) fn portable_candidates(&self) -> Self {
+    pub(crate) fn portable_candidates(&self) -> Self {
         Self {
             context: self.context,
             bodies: self.bodies.portable_candidates(),
@@ -37,7 +35,6 @@ pub struct TargetCache {
     prior: Option<proverb_types::replay::ResidentBodies>,
     #[cfg(feature = "kv")]
     db: Option<&'static crate::kv::Database>,
-    #[cfg(feature = "kv")]
     item_context: Digest,
     #[cfg(feature = "kv")]
     configuration_context: Digest,
@@ -203,24 +200,20 @@ impl TargetCache {
         None
     }
 
-    /// What a session keeps of type checking, if it can use any. Archive-backed
-    /// builds track every read for eviction. Only bypass storage in the KV
-    /// namespace, and never across a target change.
+    /// What a session keeps of type checking, but never across a change of
+    /// the compiler's target. What it serves is not read from the store, so
+    /// it does not count there as used.
     pub(crate) fn resident<'s>(
         &self,
-        _state: &'s mut SessionBodies,
-    ) -> Option<&'s mut proverb_types::replay::ResidentBodies> {
-        #[cfg(feature = "kv")]
-        if self.db.is_some() {
-            if _state.context != self.item_context {
-                *_state = SessionBodies {
-                    context: self.item_context,
-                    ..Default::default()
-                };
-            }
-            return Some(&mut _state.bodies);
+        state: &'s mut SessionBodies,
+    ) -> &'s mut proverb_types::replay::ResidentBodies {
+        if state.context != self.item_context {
+            *state = SessionBodies {
+                context: self.item_context,
+                ..Default::default()
+            };
         }
-        None
+        &mut state.bodies
     }
 
     pub(crate) fn begin_session(
@@ -228,10 +221,9 @@ impl TargetCache {
         state: &mut SessionBodies,
         resolved: &proverb_resolve::Resolved,
     ) {
-        if let Some(bodies) = self.resident(state) {
-            bodies.advance(resolved, crate::pipeline::is_generated);
-            self.prior = Some(std::mem::take(bodies));
-        }
+        let bodies = self.resident(state);
+        bodies.advance(resolved, crate::pipeline::is_generated);
+        self.prior = Some(std::mem::take(bodies));
     }
 
     pub(crate) fn end_session(
@@ -312,7 +304,6 @@ impl TargetCache {
             component_builder: None,
             #[cfg(feature = "kv")]
             db: crate::kv::database(),
-            #[cfg(feature = "kv")]
             item_context: items,
             #[cfg(feature = "kv")]
             configuration_context: context,

@@ -15,13 +15,16 @@ use std::sync::{Arc, Mutex};
 #[derive(Default, Clone)]
 pub(crate) struct ModuleParses(Arc<Mutex<ModuleInputs>>);
 
+/// How many requests a file stays that they do not read.
+const IDLE: u8 = 16;
+
 #[derive(Default)]
 struct ModuleInputs {
     archives: Vec<(Arc<Archive>, Vec<SourceText>)>,
     pinned: Option<Arc<SourceEdit>>,
     base: Option<String>,
     paths: Paths,
-    /// The files that the last request read, by their paths without links.
+    /// The files that the last requests read, by their paths without links.
     modules: HashMap<PathBuf, Module>,
     // Set only for the current request. The next plain run reloads disk.
     edit: Option<(PathBuf, SourceText)>,
@@ -51,8 +54,9 @@ struct Module {
     ahead: bool,
     /// Only the parts of the file that a restart needed.
     partial: bool,
-    /// The current request has read the file, and keeps what it found.
-    used: bool,
+    /// How many requests ago it was read. The current one keeps what it
+    /// found.
+    age: u8,
 }
 
 impl Module {
@@ -64,7 +68,7 @@ impl Module {
             clean: None,
             ahead: false,
             partial: false,
-            used: true,
+            age: 0,
         }
     }
 
@@ -73,7 +77,7 @@ impl Module {
             self.parsed = None;
             self.text = text;
         }
-        (self.seen, self.used) = (seen, true);
+        (self.seen, self.age) = (seen, 0);
     }
 
     fn read(file: &Path) -> io::Result<Self> {
@@ -198,7 +202,7 @@ impl ModuleParses {
         let edited = (state.edit.as_ref()).filter(|(path, _)| path == file);
         // An edit of a part is an edit of the whole file.
         let module = state.modules.get_mut(file);
-        let module = module.filter(|m| !m.partial || m.used && edited.is_none());
+        let module = module.filter(|m| !m.partial || m.age == 0 && edited.is_none());
         let Some(module) = module else {
             let module = match edited {
                 Some((_, text)) => Module::new(text.clone(), None),
@@ -210,10 +214,10 @@ impl ModuleParses {
         };
         if let Some((_, text)) = edited {
             module.take(text.clone(), None);
-        } else if !module.used {
+        } else if module.age > 0 {
             let now = Seen::now(file)?;
             if (module.seen.as_ref()).is_some_and(|seen| seen.same(&now)) {
-                module.used = true;
+                module.age = 0;
             } else {
                 let text = std::fs::read_to_string(file)?;
                 let text = match &module.clean {
@@ -270,7 +274,7 @@ impl ModuleParses {
         let read = state
             .modules
             .iter()
-            .filter(|(_, m)| m.used && m.seen.is_some());
+            .filter(|(_, m)| m.age == 0 && m.seen.is_some());
         let same = |(path, module): (&PathBuf, &Module)| {
             std::fs::read_to_string(path).is_ok_and(|text| *text == *module.text)
         };
@@ -283,7 +287,11 @@ impl ModuleParses {
         state.base = None;
         state.pinned = None;
         state.paths.finish();
-        (state.modules).retain(|_, module| !discard && std::mem::take(&mut module.used));
+        // Another target's next command may read a file that this one did not.
+        (state.modules).retain(|_, module| {
+            module.age += 1;
+            !discard && module.age <= IDLE
+        });
     }
 }
 

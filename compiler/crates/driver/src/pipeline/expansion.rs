@@ -279,10 +279,11 @@ impl Expansion {
         if !step.files.is_empty() && !wrappers.is_empty() {
             let to = Arc::make_mut(&mut self.to_wrappers).as_mut_slice();
             for (slot, file) in &step.files {
-                to[*slot] = match file {
-                    Some(file) => file.wrappers.clone(),
-                    None => wrappers[*slot].clone(),
-                };
+                // The files of other packages follow, and have none.
+                if let Some((to, source)) = to.get_mut(*slot).zip(wrappers.get(*slot)) {
+                    let rewritten = file.as_ref().map(|file| &file.wrappers);
+                    to.clone_from(rewritten.unwrap_or(source));
+                }
             }
         }
         for (slot, file) in step.files {

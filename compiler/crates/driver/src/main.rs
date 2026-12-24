@@ -16,6 +16,7 @@ mod manifest;
 mod package_graph;
 mod pipeline;
 mod restart;
+mod session;
 mod sysroot;
 mod testing;
 mod timings;
@@ -96,6 +97,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(unix)]
 fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
+    let session = session::Session::forever();
     match args.first().map(String::as_str) {
         Some(daemon::DETACH) if args.len() == 2 => daemon::detach(&args[1]).into(),
         Some(daemon::STAY) if args.len() == 2 => daemon::serve(&args[1]).into(),
@@ -103,9 +105,9 @@ fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
         Some(command) if compiles(command) => daemon::request(args, started_ns),
         Some("add" | "remove" | "rm" | "update" | "features" | "fmt") => {
             daemon::prepare(&args);
-            dispatch(&args, started_ns)
+            dispatch(&args, started_ns, session)
         }
-        _ => dispatch(&args, started_ns),
+        _ => dispatch(&args, started_ns, session),
     }
 }
 
@@ -120,7 +122,7 @@ fn abandoned() -> bool {
 /// A host without Unix sockets has no daemon.
 #[cfg(not(unix))]
 fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
-    dispatch(&args, started_ns)
+    dispatch(&args, started_ns, session::Session::forever())
 }
 
 #[cfg(unix)]
@@ -134,8 +136,8 @@ fn compiles(command: &str) -> bool {
 }
 
 /// Do what a command says, in the daemon if it compiles.
-fn dispatch(args: &[String], started_ns: Option<u64>) -> Outcome {
-    let build = |mode| build::command(mode, &args[1..]);
+fn dispatch(args: &[String], started_ns: Option<u64>, session: &mut session::Session) -> Outcome {
+    let mut build = |mode| build::command(mode, &args[1..], session);
     let code = match args.first().map(String::as_str) {
         Some("check" | "c") => return build(build_options::Mode::Check),
         Some("build" | "b") => return build(build_options::Mode::Build),
@@ -144,7 +146,7 @@ fn dispatch(args: &[String], started_ns: Option<u64>) -> Outcome {
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
-        Some("test") => testing::command(&args[1..], started_ns),
+        Some("test") => testing::command(&args[1..], started_ns, session),
         Some("std") => sysroot::command(&args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("parse") => parse_files(&args[1..]),

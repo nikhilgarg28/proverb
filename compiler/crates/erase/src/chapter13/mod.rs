@@ -792,5 +792,17 @@ pub struct Foreign {
     pub aliases: Vec<(String, c::Ty)>,
 }
 
+impl Foreign {
+    /// Whether C sees nothing of the program.
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            functions,
+            structs,
+            aliases,
+        } = self;
+        functions.is_empty() && structs.is_empty() && aliases.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests;

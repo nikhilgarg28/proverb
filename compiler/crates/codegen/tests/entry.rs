@@ -1,8 +1,8 @@
 //! `fn.entry.roots`: a chapter 13 executable's `main` takes nothing from
 //! the host. The roots are std's (RFC 0080 D7).
-use proverb_codegen::EntrySource13;
+use proverb_codegen::{CheckedMain, VerifiedProgram};
 use proverb_core::chapter13::{self as c, Program};
-use proverb_erase::chapter13::{Checked13, Specialization};
+use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
 
 /// A program whose `main` needs `needs` and returns `0u32`.
 fn program(needs: Vec<c::NeedsParam>) -> Program {
@@ -45,19 +45,18 @@ fn program(needs: Vec<c::NeedsParam>) -> Program {
     p
 }
 
+fn erase(checked: &Checked13<'_>, policy: Specialization) -> Result<VerifiedProgram, String> {
+    let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 2);
+    VerifiedProgram::new(ir.map_err(|e| e.message)?, 2)
+}
+
 fn entry(needs: Vec<c::NeedsParam>) -> Result<(), String> {
     let p = program(needs).after(c::prelude());
     let mut st = c::new_store();
     let checked = Checked13::new(&mut st, &p).map_err(|e| format!("checker: {}", e.message))?;
-    let source = EntrySource13::new(&checked, "main")?;
-    source
-        .erase(
-            proverb_target::Target::LITTLE_64,
-            Specialization::AlwaysShare,
-            1,
-        )
-        .map(|_| ())
-        .map_err(|e| e.message)
+    let main = CheckedMain::new(&checked, "main")?;
+    let verified = erase(&checked, Specialization::AlwaysShare)?;
+    main.of(&verified, None).map(|_| ())
 }
 
 #[test]
@@ -73,7 +72,7 @@ fn obligations_are_checked_before_they_disappear() {
     let mut rejects = |p: Program, message: &str| {
         let p = p.after(c::prelude());
         let checked = Checked13::new(&mut st, &p).unwrap();
-        let reason = EntrySource13::new(&checked, "main")
+        let reason = CheckedMain::new(&checked, "main")
             .err()
             .expect("invalid entry");
         assert!(reason.contains(message), "{reason}");
@@ -120,26 +119,20 @@ fn entry_token_is_tied_to_its_immutable_program() {
     let mut st = c::new_store();
     let p = program(vec![]).after(c::prelude());
     let checked = Checked13::new(&mut st, &p).unwrap();
-    let executable = EntrySource13::new(&checked, "main")
-        .unwrap()
-        .erase(
-            proverb_target::Target::LITTLE_64,
-            Specialization::AlwaysSpecialize,
-            2,
-        )
-        .unwrap();
-    executable
-        .entry()
-        .check_program(executable.program())
-        .unwrap();
-    let cloned = executable.program().clone();
+    let main = CheckedMain::new(&checked, "main").unwrap();
+    let verified = erase(&checked, Specialization::AlwaysSpecialize).unwrap();
+    let entry = main.of(&verified, None).unwrap();
+    let program = verified.interface().program();
+    entry.check_program(program).unwrap();
     assert!(
-        executable
-            .entry()
-            .check_program(&cloned)
+        entry
+            .check_program(&program.clone())
             .unwrap_err()
             .contains("different erased program")
     );
+    // A linker's word for its place is checked.
+    assert!(main.of(&verified, Some(entry.function())).is_ok());
+    assert!(main.of(&verified, Some(program.functions.len())).is_err());
 }
 
 #[test]

@@ -157,13 +157,33 @@ impl Place {
 
     /// Whoever starts or ends a daemon holds this.
     fn lock(&self) -> io::Result<File> {
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.socket.with_extension("lock"))?;
-        file.lock()?;
-        Ok(file)
+        loop {
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(self.lock_file())?;
+            file.lock()?;
+            // The daemon that held it may have taken it away.
+            if file.metadata()?.nlink() > 0 {
+                return Ok(file);
+            }
+        }
+    }
+
+    fn lock_file(&self) -> PathBuf {
+        self.socket.with_extension("lock")
+    }
+
+    /// Leave no file behind, unless the daemon had something to say.
+    fn clear(&self) -> io::Result<()> {
+        let _lock = self.lock()?;
+        std::fs::remove_file(&self.socket)?;
+        let log = self.log();
+        if std::fs::metadata(&log).is_ok_and(|log| log.len() == 0) {
+            std::fs::remove_file(log)?;
+        }
+        std::fs::remove_file(self.lock_file())
     }
 
     fn find(&self) -> io::Result<Option<UnixStream>> {
