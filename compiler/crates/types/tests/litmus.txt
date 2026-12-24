@@ -78,6 +78,8 @@ gen-trait/required-member-no-default.reject.prvb: P0225
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers-variant-3.reject.prvb: P0203
 gen-trait/supertrait-bounds-generic-callers.reject.prvb: P0225
+impl-evidence/logical-head-growing-bound.reject.prvb: P0236
+impl-evidence/missing-implementation.reject.prvb: P0225
 life-alive/lifetime-arguments-binders-variant-3.reject.prvb: P0200
 life-alive/lifetime-arguments-binders-variant-4.reject.prvb: P0200
 life-alive/lifetime-opaque-type-variant-2.reject.prvb: P0200
@@ -135,6 +137,7 @@ logic-match-refine/enum-matches-evidence-variant-2.reject.prvb: P0241
 logic-match-refine/enum-matches-evidence-variant-3.reject.prvb: P0201
 logic-match-refine/enum-matches-evidence-variant-4.reject.prvb: P0200
 logic-match-refine/enum-matches-evidence-variant-8.reject.prvb: P0200
+logic-prop/arm-without-proof.reject.prvb: P0293 P0293 P0293 P0293 P0293 P0293
 logic-prop/biconditional-both-directions-variant-4.reject.prvb: P0200 P0200
 logic-prop/declared-props-arm-evidence-variant-10.reject.prvb: P0232
 logic-prop/declared-props-arm-evidence-variant-3.reject.prvb: P0239

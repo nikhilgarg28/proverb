@@ -1,0 +1,211 @@
+// A condition states what the code computes in it: a length, arithmetic and
+// a cast, as logic writes them (`logic.facts.flow`). So each branch knows
+// what the whole condition came to, and a name of the condition proves it
+// (`ops.match.named`).
+//~ exit 42
+struct Span {
+    from: usize,
+    len: u32,
+}
+
+// The branch that two paths reach.
+fn lengths(xs: &[u32], i: usize, y: u32) -> u32 {
+    if y < 5u32 && i < xs.len() {
+        xs[i]
+    } else {
+        prove!(!(y < 5u32 && i < xs.len()));
+        0u32
+    }
+}
+
+fn field(xs: &[u32], s: &Span) -> u32 {
+    if s.from >= xs.len() || s.len == 0u32 {
+        prove!(s.from >= xs.len() || s.len == 0u32);
+        return 0u32;
+    }
+    xs[s.from]
+}
+
+fn unsigned(x: u32, y: u32, m: u32) -> u32 needs(@(x < 1000u32), @(0u32 < m)) {
+    if y < 5u32 && x + 1u32 < 7u32 {
+        return 1u32;
+    }
+    prove!(!(y < 5u32 && x + 1u32 < 7u32));
+    if y < 5u32 && x * 3u32 < 60u32 {
+        return 2u32;
+    }
+    prove!(!(y < 5u32 && x * 3u32 < 60u32));
+    if y < 5u32 && x / 2u32 < 20u32 {
+        return 3u32;
+    }
+    prove!(!(y < 5u32 && x / 2u32 < 20u32));
+    if y < 5u32 && x / m < 20u32 {
+        return 4u32;
+    }
+    prove!(!(y < 5u32 && x / m < 20u32));
+    if y < 5u32 && x % 16u32 == 3u32 {
+        return 5u32;
+    }
+    prove!(!(y < 5u32 && x % 16u32 == 3u32));
+    if y < 5u32 && x & 6u32 == 6u32 {
+        return 6u32;
+    }
+    prove!(!(y < 5u32 && x & 6u32 == 6u32));
+    if y < 5u32 && x | 1u32 == 129u32 {
+        return 7u32;
+    }
+    prove!(!(y < 5u32 && x | 1u32 == 129u32));
+    if y < 5u32 && x ^ 1u32 == 137u32 {
+        return 8u32;
+    }
+    prove!(!(y < 5u32 && x ^ 1u32 == 137u32));
+    if y < 5u32 && x << 2u32 == 640u32 {
+        return 9u32;
+    }
+    prove!(!(y < 5u32 && x << 2u32 == 640u32));
+    if y < 5u32 && x >> 2u32 == 41u32 {
+        return 10u32;
+    }
+    prove!(!(y < 5u32 && x >> 2u32 == 41u32));
+    0u32
+}
+
+fn signed(x: i32, y: i32) -> i32 needs(@(-1000i32 < x), @(x < 1000i32)) {
+    if y < 5i32 && x + 1i32 < -7i32 {
+        return 1i32;
+    }
+    prove!(!(y < 5i32 && x + 1i32 < -7i32));
+    if y < 5i32 && x - 1i32 < 3i32 {
+        return 2i32;
+    }
+    prove!(!(y < 5i32 && x - 1i32 < 3i32));
+    if y < 5i32 && -x < -90i32 {
+        return 3i32;
+    }
+    prove!(!(y < 5i32 && -x < -90i32));
+    if y < 5i32 && x / 2i32 == 6i32 {
+        return 4i32;
+    }
+    prove!(!(y < 5i32 && x / 2i32 == 6i32));
+    if y < 5i32 && x % 7i32 == 3i32 {
+        return 5i32;
+    }
+    prove!(!(y < 5i32 && x % 7i32 == 3i32));
+    if y < 5i32 && x & 1i32 == 1i32 {
+        return 6i32;
+    }
+    prove!(!(y < 5i32 && x & 1i32 == 1i32));
+    0i32
+}
+
+fn casts(x: u32, y: u64, z: i64) -> u32 {
+    if y > 5u64 && (x as u64) < y {
+        return 1u32;
+    }
+    prove!(!(y > 5u64 && x < y));
+    if y > 5u64 || (x as i64) < z {
+        prove!(y > 5u64 || x < z);
+        return 2u32;
+    }
+    0u32
+}
+
+fn at(xs: &[u32], i: usize) -> u32 needs(h: @(i < xs.len())) {
+    xs[i]
+}
+
+fn named(xs: &[u32], i: usize) -> u32 needs(@(i < 1000usize)) {
+    if h: i + 1usize < xs.len() {
+        let next: @(i + 1usize < xs.len()) = h;
+        at(&xs, i + 1usize) # (next)
+    } else if g: xs.len() / 2usize > i {
+        let k: @(xs.len() / 2usize > i) = g;
+        let last = h;
+        let j: @(!(i + 1usize < xs.len())) = last;
+        500u32
+    } else {
+        let j: @(!(xs.len() / 2usize > i)) = g;
+        600u32
+    }
+}
+
+// In the branch that a named condition does not hold in, its name proves
+// that, over the values tested, however the branch reads it.
+fn refuted(x0: u32, y: u32) -> u32 {
+    let mut x = x0;
+    if h: y < 5u32 && x < 7u32 {
+        return 1u32;
+    } else {
+        x = 3u32;
+        let was = h;
+        let k: @(!(y < 5u32 && x0 < 7u32)) = was;
+    }
+    if h: x0 < 9u32 {
+        x
+    } else {
+        let was = h;
+        prove!(!(x0 < 9u32)) by was;
+        x0
+    }
+}
+
+fn main() -> u32 {
+    let ys = [4u32, 5u32, 6u32];
+    let xs = &ys[0usize..3usize];
+    let (inside, past) = (Span { from: 2usize, len: 1u32 }, Span { from: 3usize, len: 1u32 });
+    if lengths(&xs, 1usize, 0u32) != 5u32 || lengths(&xs, 3usize, 0u32) != 0u32 {
+        return 1u32;
+    }
+    if field(&xs, &inside) != 6u32 || field(&xs, &past) != 0u32 {
+        return 2u32;
+    }
+    if unsigned(5u32, 0u32, 1u32) != 1u32 || unsigned(19u32, 0u32, 1u32) != 2u32 {
+        return 4u32;
+    }
+    if unsigned(39u32, 0u32, 1u32) != 3u32 || unsigned(99u32, 0u32, 9u32) != 4u32 {
+        return 5u32;
+    }
+    if unsigned(99u32, 0u32, 1u32) != 5u32 || unsigned(102u32, 0u32, 1u32) != 6u32 {
+        return 6u32;
+    }
+    if unsigned(128u32, 0u32, 1u32) != 7u32 || unsigned(136u32, 0u32, 1u32) != 8u32 {
+        return 7u32;
+    }
+    if unsigned(160u32, 0u32, 1u32) != 9u32 || unsigned(165u32, 0u32, 1u32) != 10u32 {
+        return 8u32;
+    }
+    if unsigned(5u32, 9u32, 1u32) != 0u32 {
+        return 9u32;
+    }
+    if signed(-9i32, 0i32) != 1i32 || signed(3i32, 0i32) != 2i32 {
+        return 10u32;
+    }
+    if signed(91i32, 0i32) != 3i32 || signed(13i32, 0i32) != 4i32 {
+        return 11u32;
+    }
+    if signed(17i32, 0i32) != 5i32 || signed(19i32, 0i32) != 6i32 {
+        return 12u32;
+    }
+    if signed(20i32, 0i32) != 0i32 {
+        return 13u32;
+    }
+    if casts(3u32, 9u64, 0i64) != 1u32 || casts(3u32, 1u64, 4i64) != 2u32 {
+        return 14u32;
+    }
+    if casts(3u32, 1u64, 3i64) != 0u32 {
+        return 15u32;
+    }
+    if named(&xs, 1usize) != 6u32 || named(&xs, 2usize) != 600u32 {
+        return 16u32;
+    }
+    if named(&ys[0usize..1usize], 0usize) != 600u32 {
+        return 17u32;
+    }
+    if refuted(6u32, 0u32) != 1u32 || refuted(8u32, 0u32) != 3u32 {
+        return 18u32;
+    }
+    if refuted(10u32, 0u32) != 10u32 {
+        return 19u32;
+    }
+    42u32
+}
