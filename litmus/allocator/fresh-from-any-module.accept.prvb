@@ -3,23 +3,28 @@
 //~ rfc: 0090
 
 use foundation::corp::{AllocId, Fresh};
+use foundation::logical::Nat;
 use foundation::mem::Loc;
+use std::ffi::c_void;
+use std::mem::Ptr;
 
-const MMAP: AllocId = AllocId::named(1);
+const LIBC: AllocId = AllocId::named(1);
 
-use "sys/mman.h" {
-    trusted "mmap: n fresh bytes, page aligned"
-    fn mmap_anon(size: usize)
-        -> Option<(a: Loc, n: Nat, p: Ptr<u8>, f: Fresh<a, n, 4096, MMAP>, at: @(p.loc() === a && n === size))>
-        needs(@(size > 0));
-    trusted "munmap: returns a block mmap gave"
-    fn munmap<a: Loc, n: Nat, al: Nat>(p: Ptr<u8>, f: Fresh<a, n, al, MMAP>)
+use "stdlib.h" {
+    trusted "aligned_alloc(3): size fresh bytes at the alignment, or null"
+    fn aligned_alloc(align: usize, size: usize)
+        -> Option<(a: Loc, n: Nat, p: Ptr<c_void>, f: Fresh<a, n, 4096, LIBC>, at: @(p.loc() === a && n === size))>
+        needs(@(align === 4096 && size > 0));
+    trusted "free(3): takes back a block aligned_alloc gave"
+    fn free<a: Loc, n: Nat, al: Nat>(p: Ptr<c_void>, f: Fresh<a, n, al, LIBC>)
         needs(@(p.loc() === a));
 }
 
 fn main() -> u32 {
-    match mmap_anon(4096) {
-        Some((a, n, p, f, at)) => { munmap(p, f); 0 }
+    match aligned_alloc(4096, 4096) {
+        Some((_a, _n, p, f, at)) => { free(p, f); 0 }
         None => 1,
     }
 }
+
+//~ run: main() => 0

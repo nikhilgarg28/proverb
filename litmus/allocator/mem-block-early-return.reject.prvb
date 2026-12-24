@@ -2,18 +2,32 @@
 //~ spec: mem.block
 //~ rfc: 0090
 
-use std::mem::MemBlock;
-use std::alloc::{Allocator, Arena, Global, Raw};
-use std::ops::assert;
+use foundation::logical;
+use foundation::logical::Nat;
+use std::alloc::{Arena, Global, Issuer, Raw};
+use std::heap::{Bytes, Receipt};
+use std::mem::{INLINE, MemBlock};
+use std::ops::abort;
 use std::perm::{Abort, Heap};
 
 fn try_it(stop: bool) -> u32 needs(&Heap, &Abort) {
     let mut page = MemBlock<64, 16>::new();
     using<a> &mut page as p {
-        let (k, mut arena) = Arena::new(Raw::adopt(p));
-        if stop { return 1; } //~ error[P0224]: `Fresh<a, 64, 16, INLINE>`
-        assert(arena.is_unused());
-        Raw::release(arena.finish());
+        let raw = Raw<a, 64>::adopt<16, INLINE>(p);
+        let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
+        let align: Nat = Bytes::block_align(snap!(raw.bytes));
+        let from: @(issuer === Issuer::Direct(INLINE)) = _;
+        let of: @(align === 16) = _;
+        let (k, arena) = Arena::start_in(raw, 64, 16, Global {});
+        let source: @(k.source === Issuer::Direct(INLINE)) = logical::trans(_, from);
+        let whole: @(k.align === 16) = logical::trans(_, of);
+        let mut arena = arena;
+        if stop { return 1; } //~ error[P0316]: `Fresh<a, 64, 16, INLINE>`
+        if !arena.is_unused() { abort() }
+        let (raw, _global) = arena.finish_in<a, 64>();
+        let issued: @(raw.ticket.issuer() === Issuer::Direct(INLINE)) = logical::trans(_, source);
+        let aligned: @(raw.bytes.block_align() === 16) = logical::trans(_, whole);
+        let (_q, back) = raw.release<16, INLINE>();
         0
     }
 }

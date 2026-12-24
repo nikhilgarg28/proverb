@@ -1,20 +1,17 @@
-//~ question: Is ending an arena rejected while a box is still in it?
+//~ question: Is ending an arena rejected while a box may still be in it?
 //~ spec: mem.alloc.arena
 //~ rfc: 0090
 
-use std::mem::MemBlock;
-use std::alloc::{Arena, Raw};
+use std::alloc::{Arena, ArenaKey, Global};
 use std::boxed::Box;
-use std::perm::Heap;
 
-fn main() -> u32 needs(Heap) {
-    let mut page = MemBlock<64, 16>::new();
-    using<a> &mut page as p {
-        let (k, mut arena) = Arena::new(Raw::adopt(p));
-        let b: Result<Box<u32, Arena<k, a, 64>>, u32> = Box::try_new_in(7);
-        Raw::release(arena.finish()); //~ error[P0312]: cannot prove
-        0
-    }
+fn end<k: ArenaKey>(arena: Arena<k>, held: Box<u32, Arena<k>>) -> (pages: Global, held: Box<u32, Arena<k>>)
+    needs(own: @(k.room === 0))
+{
+    let pages = arena.finish(); //~ error[P0312]: cannot prove
+    (pages, held)
 }
+
+fn main() -> u32 { 0 }
 
 //~ if-run: the box would point into a page its owner has taken back
