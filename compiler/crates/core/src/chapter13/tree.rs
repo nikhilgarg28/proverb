@@ -593,12 +593,37 @@ impl Tm {
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
     /// (`elab.hole`). A hole goes with its request ([`Self::hole`]).
     pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.fill(fs));
-        let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
+        self.put(&|_, id| fs.iter().find(|e| e.0 == id).map(|e| e.1.clone()))
+    }
+
+    /// Give each `hole i` and `now i x` whose `i` has an entry in `ids`
+    /// the number there. A hole keeps its request, whose own holes are
+    /// numbered again too.
+    pub fn renumber(&self, ids: &[(u32, u32)]) -> Tm {
+        fn at(t: &Tm, id: u32, ids: &[(u32, u32)]) -> Tm {
+            match t {
+                Tm::App { f, a } => Tm::App {
+                    f: Box::new(at(f, id, ids)),
+                    a: Box::new(a.renumber(ids)),
+                },
+                Tm::Now { x, .. } => Tm::Now { id, x: x.clone() },
+                _ => Tm::Hole { id },
+            }
+        }
+        self.put(&|t, id| {
+            let (_, new) = ids.iter().find(|e| e.0 == id)?;
+            Some(at(t, *new, ids))
+        })
+    }
+
+    /// What `f` gives for each hole, with its request, and each current
+    /// value, by id. `None` leaves it, and looks through its request.
+    fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Tm {
+        let b = |t: &Tm| Box::new(t.put(f));
         match self {
-            Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
-            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| find(&id)) => t,
-            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
+            Tm::Hole { id } | Tm::Now { id, .. } => f(self, *id).unwrap_or_else(|| self.clone()),
+            Tm::App { .. } if let Some(t) = self.hole().and_then(|id| f(self, id)) => t,
+            Tm::App { f: g, a } => Tm::App { f: b(g), a: b(a) },
             Tm::Lam { domain, body } => Tm::Lam {
                 domain: b(domain),
                 body: b(body),
@@ -612,35 +637,35 @@ impl Tm {
                 value: b(value),
                 body: b(body),
             },
-            Tm::Field { t, f } => Tm::Field {
+            Tm::Field { t, f: field } => Tm::Field {
                 t: b(t),
-                f: f.clone(),
+                f: field.clone(),
             },
-            Tm::SetField { t, f, v } => Tm::SetField {
+            Tm::SetField { t, f: field, v } => Tm::SetField {
                 t: b(t),
-                f: f.clone(),
+                f: field.clone(),
                 v: b(v),
             },
             Tm::Record { s, values } => Tm::Record {
-                s: s.fill(fs),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
+                s: s.put(f),
+                values: values.iter().map(|v| v.put(f)).collect(),
             },
             Tm::Variant { s, v, values } => Tm::Variant {
-                s: s.fill(fs),
+                s: s.put(f),
                 v: v.clone(),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
+                values: values.iter().map(|v| v.put(f)).collect(),
             },
             Tm::IsBool { t, value } => Tm::IsBool {
                 t: b(t),
                 value: *value,
             },
-            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
+            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.put(f) },
             Tm::Cases { s, t, r, u, arms } => Tm::Cases {
-                s: s.fill(fs),
+                s: s.put(f),
                 t: b(t),
                 r: b(r),
                 u: *u,
-                arms: arms.iter().map(|a| a.fill(fs)).collect(),
+                arms: arms.iter().map(|a| a.put(f)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
             _ => self.clone(),
@@ -717,26 +742,26 @@ impl Shape {
         }
     }
 
-    pub fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
+    fn put(&self, f: &dyn Fn(&Tm, u32) -> Option<Tm>) -> Shape {
         match self {
             Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.fill(fs)),
+                r#type: Box::new(r#type.put(f)),
             },
             Shape::Proof { prop } => Shape::Proof {
-                prop: Box::new(prop.fill(fs)),
+                prop: Box::new(prop.put(f)),
             },
             Shape::Record { name, fields } => Shape::Record {
                 name: name.clone(),
                 fields: fields
                     .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
             Shape::Enum { name, variants } => Shape::Enum {
                 name: name.clone(),
                 variants: variants
                     .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
+                    .map(|(name, x)| (name.clone(), x.put(f)))
                     .collect(),
             },
         }

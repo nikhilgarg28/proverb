@@ -9309,6 +9309,27 @@ fn search_reasons_about_values_and_functions() {
     );
 }
 
+/// An equation between two claims is in a higher universe than one between
+/// a program's data. `_` and each step of a strategy use it the same way.
+#[test]
+fn proofs_use_equations_between_claims() {
+    let source = include_str!("../../elab/tests/proof-of-claims.prvb");
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"claims\"\n");
+    w.write("src/lib.prvb", source);
+    let out = w.run(&["check"]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let wrong = source.replace("second: @(z === y)", "second: @(z === z)");
+    assert_ne!(wrong, source);
+    w.write("src/lib.prvb", wrong);
+    let out = w.run(&["check"]);
+    let errors = text(&out);
+    assert!(!out.status.success(), "{errors}");
+    assert!(errors.contains("P0312"), "{errors}");
+}
+
 /// Facts that go on giving equations to use in the goal end the search.
 #[test]
 fn search_ends_where_equations_go_on() {

@@ -5,6 +5,7 @@
 
 use foundation::cmp::{PartialEq, Eq};
 use foundation::logical;
+use foundation::proof::Goal;
 
 // `&&` taken apart and put together. The laws below name each part
 // with these: a `_` for each would read every fact before it.
@@ -26,30 +27,23 @@ impl logical::PartialEquiv for () {
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Self as logical::PartialEquiv>::equiv))
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Self as logical::PartialEquiv>::equiv))
     }
 }
 
 impl logical::Equiv for () {
     logic fn refl(a: Self) -> @(a == a) {
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Self as logical::PartialEquiv>::equiv))
     }
 }
 
 impl logical::ExactEquiv for () {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-        _
+        prove!(_) by |g: Goal| g.search(names!(<Self as logical::PartialEquiv>::equiv))
     }
 }
 
@@ -67,29 +61,22 @@ impl<A0: ?Discard + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let h1: @(a.0 == b.0) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h1: @(a.0 == b.0) = h_open;
         let r: @(b.0 == a.0) = {
             let h_0: @(a.0 == b.0) = h1;
             let e0: @(b.0 == a.0) = A0::symm(a.0, b.0, h_0);
             let r1: @(b.0 == a.0) = e0;
             r1
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let h11: @(a.0 == b.0) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
-        let h21: @(b.0 == c.0) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
+        let h11: @(a.0 == b.0) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
+        let h21: @(b.0 == c.0) = h2_open;
         let r: @(a.0 == c.0) = {
             let h1_0: @(a.0 == b.0) = h11;
             let h2_0: @(b.0 == c.0) = h21;
@@ -97,8 +84,7 @@ impl<A0: ?Discard + logical::PartialEquiv> logical::PartialEquiv for (A0,) {
             let r1: @(a.0 == c.0) = e0;
             r1
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -109,17 +95,14 @@ impl<A0: ?Discard + logical::Equiv> logical::Equiv for (A0,) {
             let r1: @(a.0 == a.0) = e0;
             r1
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
 impl<A0: ?Discard + logical::ExactEquiv> logical::ExactEquiv for (A0,) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        let h1: @(a.0 == b.0) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h1: @(a.0 == b.0) = h_open;
         let h_0: @(a.0 == b.0) = h1;
         let e0 = A0::exact(a.0, b.0, h_0);
         let g: @((a.0,) === (b.0,)) = _;
@@ -148,10 +131,8 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let h2: @(a.0 == b.0 && a.1 == b.1) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h2: @(a.0 == b.0 && a.1 == b.1) = h_open;
         let r: @(b.0 == a.0 && b.1 == a.1) = {
             let h_1: @(a.1 == b.1) = last(h2);
             let h1: @(a.0 == b.0) = init(h2);
@@ -162,19 +143,14 @@ impl<
             let r2: @(b.0 == a.0 && b.1 == a.1) = both(r1, e1);
             r2
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let h12: @(a.0 == b.0 && a.1 == b.1) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
-        let h22: @(b.0 == c.0 && b.1 == c.1) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
+        let h12: @(a.0 == b.0 && a.1 == b.1) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
+        let h22: @(b.0 == c.0 && b.1 == c.1) = h2_open;
         let r: @(a.0 == c.0 && a.1 == c.1) = {
             let h1_1: @(a.1 == b.1) = last(h12);
             let h11: @(a.0 == b.0) = init(h12);
@@ -188,8 +164,7 @@ impl<
             let r2: @(a.0 == c.0 && a.1 == c.1) = both(r1, e1);
             r2
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -202,8 +177,7 @@ impl<A0: ?Discard + logical::Equiv, A1: ?Discard + logical::Equiv> logical::Equi
             let r2: @(a.0 == a.0 && a.1 == a.1) = both(r1, e1);
             r2
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -212,10 +186,8 @@ impl<
     A1: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        let h2: @(a.0 == b.0 && a.1 == b.1) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h2: @(a.0 == b.0 && a.1 == b.1) = h_open;
         let h_1: @(a.1 == b.1) = last(h2);
         let h1: @(a.0 == b.0) = init(h2);
         let h_0: @(a.0 == b.0) = h1;
@@ -248,10 +220,8 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = h_open;
         let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = {
             let h_2: @(a.2 == b.2) = last(h3);
             let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
@@ -266,19 +236,14 @@ impl<
             let r3: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2) = both(r2, e2);
             r3
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
-        let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
+        let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
+        let h23: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2) = h2_open;
         let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = {
             let h1_2: @(a.2 == b.2) = last(h13);
             let h12: @(a.0 == b.0 && a.1 == b.1) = init(h13);
@@ -298,8 +263,7 @@ impl<
             let r3: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2) = both(r2, e2);
             r3
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -318,8 +282,7 @@ impl<
             let r3: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2) = both(r2, e2);
             r3
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -329,10 +292,8 @@ impl<
     A2: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = h_open;
         let h_2: @(a.2 == b.2) = last(h3);
         let h2: @(a.0 == b.0 && a.1 == b.1) = init(h3);
         let h_1: @(a.1 == b.1) = last(h2);
@@ -373,10 +334,8 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = h_open;
         let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = {
             let h_3: @(a.3 == b.3) = last(h4);
             let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
@@ -395,19 +354,14 @@ impl<
             let r4: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3) = both(r3, e3);
             r4
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
-        let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
+        let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
+        let h24: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3) = h2_open;
         let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = {
             let h1_3: @(a.3 == b.3) = last(h14);
             let h13: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h14);
@@ -433,8 +387,7 @@ impl<
             let r4: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3) = both(r3, e3);
             r4
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -456,8 +409,7 @@ impl<
             let r4: @(a.0 == a.0 && a.1 == a.1 && a.2 == a.2 && a.3 == a.3) = both(r3, e3);
             r4
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -468,10 +420,8 @@ impl<
     A3: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = h_open;
         let h_3: @(a.3 == b.3) = last(h4);
         let h3: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2) = init(h4);
         let h_2: @(a.2 == b.2) = last(h3);
@@ -522,10 +472,8 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
-        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = h_open;
         let r: @(b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4) = {
             let h_4: @(a.4 == b.4) = last(h5);
             let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
@@ -549,19 +497,14 @@ impl<
                 both(r4, e4);
             r5
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
-        let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
-        let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
+        let h15: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
+        let h25: @(b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4) = h2_open;
         let r: @(a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4) = {
             let h1_4: @(a.4 == b.4) = last(h15);
             let h14: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h15);
@@ -594,8 +537,7 @@ impl<
                 both(r4, e4);
             r5
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -621,8 +563,7 @@ impl<
                 both(r4, e4);
             r5
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -634,10 +575,8 @@ impl<
     A4: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
-        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
+        let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = h_open;
         let h_4: @(a.4 == b.4) = last(h5);
         let h4: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3) = init(h5);
         let h_3: @(a.3 == b.3) = last(h4);
@@ -694,12 +633,10 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h6: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
         ) = {
@@ -733,23 +670,18 @@ impl<
                 both(r5, e5);
             r6
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h16: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h26: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
         ) = {
@@ -795,8 +727,7 @@ impl<
                 both(r5, e5);
             r6
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -830,8 +761,7 @@ impl<
                 both(r5, e5);
             r6
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -844,12 +774,10 @@ impl<
     A5: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h6: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_5: @(a.5 == b.5) = last(h6);
         let h5: @(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4) = init(h6);
         let h_4: @(a.4 == b.4) = last(h5);
@@ -914,13 +842,11 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h7: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -966,25 +892,20 @@ impl<
                 both(r6, e6);
             r7
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h17: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h27: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -1047,8 +968,7 @@ impl<
                 both(r6, e6);
             r7
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -1090,8 +1010,7 @@ impl<
                 both(r6, e6);
             r7
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -1105,13 +1024,11 @@ impl<
     A6: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h7: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_6: @(a.6 == b.6) = last(h7);
         let h6: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1188,14 +1105,12 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h8: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -1255,27 +1170,22 @@ impl<
                 both(r7, e7);
             r8
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h18: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h28: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
                 && b.7 == c.7
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -1358,8 +1268,7 @@ impl<
                 both(r7, e7);
             r8
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -1410,8 +1319,7 @@ impl<
                 both(r7, e7);
             r8
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -1426,14 +1334,12 @@ impl<
     A7: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h8: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_7: @(a.7 == b.7) = last(h8);
         let h7: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1524,15 +1430,13 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h9: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -1608,29 +1512,24 @@ impl<
                 both(r8, e8);
             r9
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h19: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h29: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
                 && b.7 == c.7
                 && b.8 == c.8
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -1736,8 +1635,7 @@ impl<
                 both(r8, e8);
             r9
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -1798,8 +1696,7 @@ impl<
                 both(r8, e8);
             r9
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -1815,15 +1712,13 @@ impl<
     A8: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h9: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_8: @(a.8 == b.8) = last(h9);
         let h8: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -1928,16 +1823,14 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h10: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
                 && a.9 == b.9
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -2031,31 +1924,26 @@ impl<
                 both(r9, e9);
             r10
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h110: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
                 && a.9 == b.9
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h210: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
                 && b.7 == c.7
                 && b.8 == c.8
                 && b.9 == c.9
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -2187,8 +2075,7 @@ impl<
                 both(r9, e9);
             r10
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -2260,8 +2147,7 @@ impl<
                 both(r9, e9);
             r10
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -2278,16 +2164,14 @@ impl<
     A9: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h10: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
                 && a.7 == b.7
                 && a.8 == b.8
                 && a.9 == b.9
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_9: @(a.9 == b.9) = last(h10);
         let h9: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -2407,6 +2291,7 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -2414,10 +2299,7 @@ impl<
                 && a.8 == b.8
                 && a.9 == b.9
                 && a.10 == b.10
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -2531,11 +2413,11 @@ impl<
                 both(r10, e10);
             r11
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h111: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -2543,10 +2425,8 @@ impl<
                 && a.8 == b.8
                 && a.9 == b.9
                 && a.10 == b.10
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h211: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
@@ -2554,10 +2434,7 @@ impl<
                 && b.8 == c.8
                 && b.9 == c.9
                 && b.10 == c.10
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -2718,8 +2595,7 @@ impl<
                 both(r10, e10);
             r11
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -2803,8 +2679,7 @@ impl<
                 both(r10, e10);
             r11
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -2822,6 +2697,7 @@ impl<
     A10: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -2829,10 +2705,7 @@ impl<
                 && a.8 == b.8
                 && a.9 == b.9
                 && a.10 == b.10
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_10: @(a.10 == b.10) = last(h11);
         let h10: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
@@ -2967,6 +2840,7 @@ impl<
     }
 
     logic fn symm(a: Self, b: Self, h: @(a == b)) -> @(b == a) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h12: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -2975,10 +2849,7 @@ impl<
                 && a.9 == b.9
                 && a.10 == b.10
                 && a.11 == b.11
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let r: @(
             b.0 == a.0 && b.1 == a.1 && b.2 == a.2 && b.3 == a.3 && b.4 == a.4 && b.5 == a.5
                 && b.6 == a.6
@@ -3114,11 +2985,11 @@ impl<
                 both(r11, e11);
             r12
         };
-        rewrite (b == a) => unfold!(<Self as logical::PartialEquiv>::equiv(b, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(b, a))) by r
     }
 
     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c) {
+        let h1_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h1;
         let h112: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -3127,10 +2998,8 @@ impl<
                 && a.9 == b.9
                 && a.10 == b.10
                 && a.11 == b.11
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h1
-        };
+        ) = h1_open;
+        let h2_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(b, c))) = h2;
         let h212: @(
             b.0 == c.0 && b.1 == c.1 && b.2 == c.2 && b.3 == c.3 && b.4 == c.4 && b.5 == c.5
                 && b.6 == c.6
@@ -3139,10 +3008,7 @@ impl<
                 && b.9 == c.9
                 && b.10 == c.10
                 && b.11 == c.11
-        ) = {
-            rewrite (b == c) => unfold!(<Self as logical::PartialEquiv>::equiv(b, c));
-            h2
-        };
+        ) = h2_open;
         let r: @(
             a.0 == c.0 && a.1 == c.1 && a.2 == c.2 && a.3 == c.3 && a.4 == c.4 && a.5 == c.5
                 && a.6 == c.6
@@ -3335,8 +3201,7 @@ impl<
                 both(r11, e11);
             r12
         };
-        rewrite (a == c) => unfold!(<Self as logical::PartialEquiv>::equiv(a, c));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, c))) by r
     }
 }
 
@@ -3433,8 +3298,7 @@ impl<
                 both(r11, e11);
             r12
         };
-        rewrite (a == a) => unfold!(<Self as logical::PartialEquiv>::equiv(a, a));
-        r
+        prove!(unfold!(<Self as logical::PartialEquiv>::equiv(a, a))) by r
     }
 }
 
@@ -3453,6 +3317,7 @@ impl<
     A11: ?Discard + logical::ExactEquiv,
 > logical::ExactEquiv for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
+        let h_open: @(unfold!(<Self as logical::PartialEquiv>::equiv(a, b))) = h;
         let h12: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5
                 && a.6 == b.6
@@ -3461,10 +3326,7 @@ impl<
                 && a.9 == b.9
                 && a.10 == b.10
                 && a.11 == b.11
-        ) = {
-            rewrite (a == b) => unfold!(<Self as logical::PartialEquiv>::equiv(a, b));
-            h
-        };
+        ) = h_open;
         let h_11: @(a.11 == b.11) = last(h12);
         let h11: @(
             a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3 && a.4 == b.4 && a.5 == b.5

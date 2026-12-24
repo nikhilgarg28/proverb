@@ -1,3 +1,5 @@
+use std::proof::Goal;
+
 logic fn both(a: Book, b: Book) -> Book {
     match a {
         Book::Nothing => b,
@@ -10,8 +12,6 @@ logic fn both(a: Book, b: Book) -> Book {
 }
 
 logic fn both_comm(a: Book, b: Book) -> @(both(a, b) === both(b, a)) {
-    rewrite both(a, b) => unfold!(both(a, b));
-    rewrite both(b, a) => unfold!(both(b, a));
     match a {
         Book::Nothing => match b {
             Book::Nothing => _,
@@ -32,10 +32,6 @@ logic fn both_comm(a: Book, b: Book) -> @(both(a, b) === both(b, a)) {
 }
 
 logic fn both_assoc(a: Book, b: Book, c: Book) -> @(both(both(a, b), c) === both(a, both(b, c))) {
-    rewrite both(a, b) => unfold!(both(a, b));
-    rewrite both(b, c) => unfold!(both(b, c));
-    rewrite both(a, unfold!(both(b, c))) => unfold!(both(a, unfold!(both(b, c))));
-    rewrite both(unfold!(both(a, b)), c) => unfold!(both(unfold!(both(a, b)), c));
     match a {
         Book::Nothing => _,
         Book::Bad => _,
@@ -52,7 +48,6 @@ logic fn both_assoc(a: Book, b: Book, c: Book) -> @(both(both(a, b), c) === both
 }
 
 logic fn both_none(a: Book) -> @(both(a, Book::Nothing) === a) {
-    rewrite both(a, Book::Nothing) => unfold!(both(a, Book::Nothing));
     match a {
         Book::Nothing => _,
         Book::Whole(_x) => _,
@@ -72,8 +67,6 @@ logic fn beside(a: Entry, b: Entry) -> Entry {
 }
 
 logic fn beside_comm(a: Entry, b: Entry) -> @(beside(a, b) === beside(b, a)) {
-    rewrite beside(a, b) => unfold!(beside(a, b));
-    rewrite beside(b, a) => unfold!(beside(b, a));
     match a {
         Entry::Nothing => match b {
             Entry::Nothing => _,
@@ -96,10 +89,6 @@ logic fn beside_comm(a: Entry, b: Entry) -> @(beside(a, b) === beside(b, a)) {
 logic fn beside_assoc(a: Entry, b: Entry, c: Entry) -> @(
     beside(beside(a, b), c) === beside(a, beside(b, c))
 ) {
-    rewrite beside(a, b) => unfold!(beside(a, b));
-    rewrite beside(b, c) => unfold!(beside(b, c));
-    rewrite beside(a, unfold!(beside(b, c))) => unfold!(beside(a, unfold!(beside(b, c))));
-    rewrite beside(unfold!(beside(a, b)), c) => unfold!(beside(unfold!(beside(a, b)), c));
     match a {
         Entry::Nothing => _,
         Entry::Bad => _,
@@ -116,7 +105,6 @@ logic fn beside_assoc(a: Entry, b: Entry, c: Entry) -> @(
 }
 
 logic fn beside_none(a: Entry) -> @(beside(a, Entry::Nothing) === a) {
-    rewrite beside(a, Entry::Nothing) => unfold!(beside(a, Entry::Nothing));
     match a {
         Entry::Nothing => _,
         Entry::Is(_x) => _,
@@ -139,25 +127,20 @@ logic fn agrees(b: Book, i: Nat, e: Entry) -> Prop {
 logic fn agrees_part(b: Book, c: Book, i: Nat, e: Entry, f: Entry) -> @(
     both(b, c) !== Book::Bad ==> agrees(both(b, c), i, beside(e, f)) ==> agrees(b, i, e)
 ) {
-    rewrite both(b, c) => unfold!(both(b, c));
-    rewrite beside(e, f) => unfold!(beside(e, f));
-    rewrite agrees(b, i, e) => unfold!(agrees(b, i, e));
-    rewrite agrees(unfold!(both(b, c)), i, unfold!(beside(e, f)))
-        => unfold!(agrees(unfold!(both(b, c)), i, unfold!(beside(e, f))));
     match e {
-        Entry::Nothing => _,
-        Entry::Bad => |_h| |k| k,
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
         Entry::Is(_x) => match b {
-            Book::Nothing => _,
-            Book::Bad => _,
+            Book::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+            Book::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
             Book::Whole(_out) => match c {
                 Book::Nothing => match f {
-                    Entry::Nothing => |_h| |k| k,
-                    Entry::Is(_y) => |_h| |k: @(true === false)| unreachable(_),
-                    Entry::Bad => |_h| |k: @(true === false)| unreachable(_),
+                    Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                    Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                    Entry::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
                 },
-                Book::Whole(_o) => |_h| |_k| unreachable(_),
-                Book::Bad => |_h| |_k| unreachable(_),
+                Book::Whole(_o) => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
+                Book::Bad => prove!(_) by |g: Goal| g.search(names!(both, beside, agrees)),
             },
         },
     }
@@ -171,8 +154,6 @@ logic fn made(
     x: @(b === c),
     y: @(e === f),
 ) -> @(Loans { book: b, entry: e } === Loans { book: c, entry: f }) {
-    rewrite b => c by x;
-    rewrite e => f by y;
     _
 }
 
@@ -191,9 +172,7 @@ logic fn same_loans(
 ) -> @(x === y) {
     let m: @(Loans { book: x.book, entry: x.entry } === Loans { book: y.book, entry: y.entry }) =
         made(x.book, y.book, x.entry, y.entry, b, funext(x.entry, y.entry, e));
-    rewrite Loans { book: x.book, entry: x.entry } => x by whole_of(x);
-    rewrite Loans { book: y.book, entry: y.entry } => y by whole_of(y);
-    m
+    prove!(_) by |g: Goal| g.learn(names!(whole_of)).check()
 }
 
 logic fn merge(x: Loans, y: Loans) -> Loans {
@@ -201,34 +180,24 @@ logic fn merge(x: Loans, y: Loans) -> Loans {
 }
 
 logic fn merge_book(x: Loans, y: Loans) -> @(merge(x, y).book === both(x.book, y.book)) {
-    rewrite merge(x, y) => unfold!(merge(x, y)) by prove!(merge(x, y) === unfold!(merge(x, y)));
     _
 }
 
 logic fn merge_entry(x: Loans, y: Loans, i: Nat) -> @(
     (merge(x, y).entry)(i) === beside((x.entry)(i), (y.entry)(i))
 ) {
-    rewrite merge(x, y) => unfold!(merge(x, y)) by prove!(merge(x, y) === unfold!(merge(x, y)));
     _
 }
 
 logic fn book_left(x: Loans, y: Loans, z: Loans) -> @(
     merge(merge(x, y), z).book === both(both(x.book, y.book), z.book)
 ) {
-    rewrite merge(merge(x, y), z)
-        => unfold!(merge(merge(x, y), z))
-        by prove!(merge(merge(x, y), z) === unfold!(merge(merge(x, y), z)));
-    rewrite merge(x, y) => unfold!(merge(x, y)) by prove!(merge(x, y) === unfold!(merge(x, y)));
     _
 }
 
 logic fn book_right(x: Loans, y: Loans, z: Loans) -> @(
     merge(x, merge(y, z)).book === both(x.book, both(y.book, z.book))
 ) {
-    rewrite merge(x, merge(y, z))
-        => unfold!(merge(x, merge(y, z)))
-        by prove!(merge(x, merge(y, z)) === unfold!(merge(x, merge(y, z))));
-    rewrite merge(y, z) => unfold!(merge(y, z)) by prove!(merge(y, z) === unfold!(merge(y, z)));
     _
 }
 
@@ -237,12 +206,10 @@ logic fn nothing() -> Loans {
 }
 
 logic fn nothing_book() -> @(nothing().book === Book::Nothing) {
-    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
     _
 }
 
 logic fn nothing_entry(i: Nat) -> @((nothing().entry)(i) === Entry::Nothing) {
-    rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
     _
 }
 
@@ -251,17 +218,9 @@ logic fn merge_comm(x: Loans, y: Loans) -> @(merge(x, y) === merge(y, x)) {
         merge(x, y),
         merge(y, x),
         {
-            rewrite merge(x, y).book => both(x.book, y.book) by merge_book(x, y);
-            rewrite merge(y, x).book => both(y.book, x.book) by merge_book(y, x);
             both_comm(x.book, y.book)
         },
         |i: Nat| {
-            rewrite (merge(x, y).entry)(i)
-                => beside((x.entry)(i), (y.entry)(i))
-                by merge_entry(x, y, i);
-            rewrite (merge(y, x).entry)(i)
-                => beside((y.entry)(i), (x.entry)(i))
-                by merge_entry(y, x, i);
             beside_comm((x.entry)(i), (y.entry)(i))
         },
     )
@@ -274,27 +233,9 @@ logic fn merge_assoc(x: Loans, y: Loans, z: Loans) -> @(
         merge(merge(x, y), z),
         merge(x, merge(y, z)),
         {
-            rewrite merge(merge(x, y), z).book
-                => both(both(x.book, y.book), z.book)
-                by book_left(x, y, z);
-            rewrite merge(x, merge(y, z)).book
-                => both(x.book, both(y.book, z.book))
-                by book_right(x, y, z);
             both_assoc(x.book, y.book, z.book)
         },
         |i: Nat| {
-            rewrite (merge(merge(x, y), z).entry)(i)
-                => beside((merge(x, y).entry)(i), (z.entry)(i))
-                by merge_entry(merge(x, y), z, i);
-            rewrite (merge(x, merge(y, z)).entry)(i)
-                => beside((x.entry)(i), (merge(y, z).entry)(i))
-                by merge_entry(x, merge(y, z), i);
-            rewrite (merge(x, y).entry)(i)
-                => beside((x.entry)(i), (y.entry)(i))
-                by merge_entry(x, y, i);
-            rewrite (merge(y, z).entry)(i)
-                => beside((y.entry)(i), (z.entry)(i))
-                by merge_entry(y, z, i);
             beside_assoc((x.entry)(i), (y.entry)(i), (z.entry)(i))
         },
     )
@@ -305,17 +246,9 @@ logic fn merge_nothing(x: Loans) -> @(merge(x, nothing()) === x) {
         merge(x, nothing()),
         x,
         {
-            rewrite nothing() => unfold!(nothing()) by prove!(nothing() === unfold!(nothing()));
-            rewrite merge(x, unfold!(nothing())).book
-                => both(x.book, Book::Nothing)
-                by merge_book(x, unfold!(nothing()));
             both_none(x.book)
         },
         |i: Nat| {
-            rewrite (merge(x, nothing()).entry)(i)
-                => beside((x.entry)(i), (nothing().entry)(i))
-                by merge_entry(x, nothing(), i);
-            rewrite (nothing().entry)(i) => Entry::Nothing by nothing_entry(i);
             beside_none((x.entry)(i))
         },
     )
@@ -330,35 +263,23 @@ logic fn sound_of(
     b: @(x.book !== Book::Bad),
     e: @(forall |i: Nat| agrees(x.book, i, (x.entry)(i))),
 ) -> @(sound(x)) {
-    rewrite sound(x) => unfold!(sound(x)) by prove!(sound(x) === unfold!(sound(x)));
     _
 }
 
 logic fn sound_book(x: Loans) -> @(sound(x) ==> x.book !== Book::Bad) {
-    rewrite sound(x) => unfold!(sound(x)) by prove!(sound(x) === unfold!(sound(x)));
     _
 }
 
 logic fn sound_entry(x: Loans, i: Nat) -> @(sound(x) ==> agrees(x.book, i, (x.entry)(i))) {
-    rewrite sound(x) => unfold!(sound(x)) by prove!(sound(x) === unfold!(sound(x)));
-    |h: @(x.book !== Book::Bad && (forall |i: Nat| agrees(x.book, i, (x.entry)(i))))| {
-        let all: @(forall |i: Nat| agrees(x.book, i, (x.entry)(i))) = _;
-        all(i)
-    }
+    prove!(_) by |g: Goal| g.search(names!(sound))
 }
 
 logic fn both_bad(b: Book, c: Book) -> @(both(b, c) !== Book::Bad ==> b !== Book::Bad) {
-    rewrite both(b, c) => unfold!(both(b, c)) by prove!(both(b, c) === unfold!(both(b, c)));
-    match b {
-        Book::Nothing => |_h| |e: @(Book::Nothing === Book::Bad)| unreachable(_),
-        Book::Whole(o) => |_h| |e: @(Book::Whole(o) === Book::Bad)| unreachable(_),
-        Book::Bad => |h| h,
-    }
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn sound_part(x: Loans, y: Loans, v: @(sound(merge(x, y)))) -> @(sound(x)) {
     let b: @(both(x.book, y.book) !== Book::Bad) = {
-        rewrite both(x.book, y.book) => merge(x, y).book by sym(merge_book(x, y));
         sound_book(merge(x, y))(v)
     };
     sound_of(
@@ -366,10 +287,6 @@ logic fn sound_part(x: Loans, y: Loans, v: @(sound(merge(x, y)))) -> @(sound(x))
         both_bad(x.book, y.book)(b),
         |i: Nat| {
             let e: @(agrees(both(x.book, y.book), i, beside((x.entry)(i), (y.entry)(i)))) = {
-                rewrite both(x.book, y.book) => merge(x, y).book by sym(merge_book(x, y));
-                rewrite beside((x.entry)(i), (y.entry)(i))
-                    => (merge(x, y).entry)(i)
-                    by sym(merge_entry(x, y, i));
                 sound_entry(merge(x, y), i)(v)
             };
             agrees_part(x.book, y.book, i, (x.entry)(i), (y.entry)(i))(b)(e)
@@ -378,9 +295,6 @@ logic fn sound_part(x: Loans, y: Loans, v: @(sound(merge(x, y)))) -> @(sound(x))
 }
 
 logic fn agrees_nothing(b: Book, i: Nat) -> @(agrees(b, i, Entry::Nothing)) {
-    rewrite agrees(b, i, Entry::Nothing)
-        => unfold!(agrees(b, i, Entry::Nothing))
-        by prove!(agrees(b, i, Entry::Nothing) === unfold!(agrees(b, i, Entry::Nothing)));
     _
 }
 
@@ -388,12 +302,12 @@ logic fn sound_nothing() -> @(sound(nothing())) {
     sound_of(
         nothing(),
         {
-            rewrite nothing().book => Book::Nothing by nothing_book();
-            |e: @(Book::Nothing === Book::Bad)| unreachable(_)
+            let known = nothing_book();
+            |e: @(Book::Nothing === Book::Bad)| unreachable(
+                prove!(_) by |g: Goal| g.search(names!()),
+            )
         },
         |i: Nat| {
-            rewrite (nothing().entry)(i) => Entry::Nothing by nothing_entry(i);
-            rewrite nothing().book => Book::Nothing by nothing_book();
             agrees_nothing(Book::Nothing, i)
         },
     )
@@ -413,59 +327,26 @@ impl Charter for Loans {
     }
 
     logic fn comm(x: Loans, y: Loans) -> @(Self::join(x, y) === Self::join(y, x)) {
-        rewrite Self::join(x, y)
-            => merge(x, y)
-            by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
-        rewrite Self::join(y, x)
-            => merge(y, x)
-            by prove!(Self::join(y, x) === unfold!(Self::join(y, x)));
         merge_comm(x, y)
     }
 
     logic fn assoc(x: Loans, y: Loans, z: Loans) -> @(
         Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
     ) {
-        rewrite Self::join(x, y)
-            => merge(x, y)
-            by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
-        rewrite Self::join(y, z)
-            => merge(y, z)
-            by prove!(Self::join(y, z) === unfold!(Self::join(y, z)));
-        rewrite Self::join(merge(x, y), z)
-            => merge(merge(x, y), z)
-            by prove!(Self::join(merge(x, y), z) === unfold!(Self::join(merge(x, y), z)));
-        rewrite Self::join(x, merge(y, z))
-            => merge(x, merge(y, z))
-            by prove!(Self::join(x, merge(y, z)) === unfold!(Self::join(x, merge(y, z))));
         merge_assoc(x, y, z)
     }
 
     logic fn unit(x: Loans) -> @(Self::join(x, Self::empty()) === x) {
-        rewrite Self::empty() => nothing() by prove!(Self::empty() === unfold!(Self::empty()));
-        rewrite Self::join(x, nothing())
-            => merge(x, nothing())
-            by prove!(Self::join(x, nothing()) === unfold!(Self::join(x, nothing())));
         merge_nothing(x)
     }
 
     logic fn valid_part(x: Loans, y: Loans, v: @(Self::valid(Self::join(x, y)))) -> @(
         Self::valid(x)
     ) {
-        rewrite Self::join(x, y)
-            => merge(x, y)
-            by prove!(Self::join(x, y) === unfold!(Self::join(x, y)));
-        rewrite Self::valid(merge(x, y))
-            => sound(merge(x, y))
-            by prove!(Self::valid(merge(x, y)) === unfold!(Self::valid(merge(x, y))));
-        rewrite Self::valid(x) => sound(x) by prove!(Self::valid(x) === unfold!(Self::valid(x)));
         sound_part(x, y, v)
     }
 
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
-        rewrite Self::empty() => nothing() by prove!(Self::empty() === unfold!(Self::empty()));
-        rewrite Self::valid(nothing())
-            => sound(nothing())
-            by prove!(Self::valid(nothing()) === unfold!(Self::valid(nothing())));
         sound_nothing()
     }
 }
@@ -496,34 +377,17 @@ logic fn loan_entry(i: Nat, x: Span, j: Nat) -> @(
             Entry::Nothing
         }
 ) {
-    rewrite loan(i, x) => unfold!(loan(i, x));
     _
 }
 
 logic fn loan_same(i: Nat, x: Span) -> @((loan(i, x).entry)(i) === Entry::Is(x)) {
-    rewrite (loan(i, x).entry)(i)
-        => if decide!(i === i) {
-            Entry::Is(x)
-        } else {
-            Entry::Nothing
-        }
-        by loan_entry(i, x, i);
-    rewrite decide!(i === i) => true by eq_decide(i, i, _);
-    _
+    prove!(_) by |g: Goal| g.search(names!(loan_entry, eq_decide))
 }
 
 logic fn loan_other(i: Nat, x: Span, j: Nat, d: @(j !== i)) -> @(
     (loan(i, x).entry)(j) === Entry::Nothing
 ) {
-    rewrite (loan(i, x).entry)(j)
-        => if decide!(j === i) {
-            Entry::Is(x)
-        } else {
-            Entry::Nothing
-        }
-        by loan_entry(i, x, j);
-    rewrite decide!(j === i) => false by ne_decide(j, i, d);
-    _
+    prove!(_) by |g: Goal| g.open(names!(loan_entry, ne_decide)).check()
 }
 
 // An entry fits what the book says at its number.
@@ -538,13 +402,7 @@ logic fn fits(o: Option<Span>, e: Entry) -> Prop {
 logic fn agrees_whole(out: Nat -> Option<Span>, i: Nat, e: Entry) -> @(
     agrees(Book::Whole(out), i, e) === fits(out(i), e)
 ) {
-    rewrite agrees(Book::Whole(out), i, e) => unfold!(agrees(Book::Whole(out), i, e));
-    rewrite fits(out(i), e) => unfold!(fits(out(i), e));
-    match e {
-        Entry::Nothing => _,
-        Entry::Is(_x) => _,
-        Entry::Bad => _,
-    }
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // What the rest of the world can hold beside an open book.
@@ -555,24 +413,18 @@ logic fn beside_book(out: Nat -> Option<Span>, f: Loans) -> Prop {
 logic fn book_book(out: Nat -> Option<Span>, f: Loans) -> @(
     merge(book(out), f).book === both(Book::Whole(out), f.book)
 ) {
-    rewrite book(out) => unfold!(book(out)) by prove!(book(out) === unfold!(book(out)));
     merge_book(unfold!(book(out)), f)
 }
 
 logic fn book_entry(out: Nat -> Option<Span>, f: Loans, j: Nat) -> @(
     (merge(book(out), f).entry)(j) === (f.entry)(j)
 ) {
-    rewrite (merge(book(out), f).entry)(j)
-        => beside((book(out).entry)(j), (f.entry)(j))
-        by merge_entry(book(out), f, j);
-    rewrite book(out) => unfold!(book(out)) by prove!(book(out) === unfold!(book(out)));
-    prove!(beside(Entry::Nothing, (f.entry)(j)) === unfold!(beside(Entry::Nothing, (f.entry)(j))))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn both_whole(out: Nat -> Option<Span>, b: Book) -> @(
     both(Book::Whole(out), b) !== Book::Bad ==> b === Book::Nothing
 ) {
-    rewrite both(Book::Whole(out), b) => unfold!(both(Book::Whole(out), b));
     match b {
         Book::Nothing => _,
         Book::Whole(_o) => |_h| unreachable(_),
@@ -583,34 +435,23 @@ logic fn both_whole(out: Nat -> Option<Span>, b: Book) -> @(
 logic fn whole_alone(out: Nat -> Option<Span>, b: Book, h: @(b === Book::Nothing)) -> @(
     both(Book::Whole(out), b) === Book::Whole(out)
 ) {
-    rewrite b => Book::Nothing by h;
-    both_none(Book::Whole(out))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn beside_of(out: Nat -> Option<Span>, f: Loans, v: @(sound(merge(book(out), f)))) -> @(
     beside_book(out, f)
 ) {
     let one: @(both(Book::Whole(out), f.book) !== Book::Bad) = {
-        rewrite both(Book::Whole(out), f.book)
-            => merge(book(out), f).book
-            by sym(book_book(out, f));
         sound_book(merge(book(out), f))(v)
     };
     let b: @(f.book === Book::Nothing) = both_whole(out, f.book)(one);
     let e: @(forall |j: Nat| fits(out(j), (f.entry)(j))) =
         |j: Nat| {
-            rewrite fits(out(j), (f.entry)(j))
-                => agrees(Book::Whole(out), j, (f.entry)(j))
-                by sym(agrees_whole(out, j, (f.entry)(j)));
-            rewrite (f.entry)(j) => (merge(book(out), f).entry)(j) by sym(book_entry(out, f, j));
-            rewrite Book::Whole(out)
-                => merge(book(out), f).book
-                by sym(trans(book_book(out, f), whole_alone(out, f.book, b)));
-            sound_entry(merge(book(out), f), j)(v)
+            let found = sound_entry(merge(book(out), f), j)(v);
+            prove!(_)
+                by |g: Goal| g.learn(names!(agrees_whole, book_entry, book_book, whole_alone))
+                    .check()
         };
-    rewrite beside_book(out, f)
-        => unfold!(beside_book(out, f))
-        by prove!(beside_book(out, f) === unfold!(beside_book(out, f)));
     _
 }
 
@@ -622,21 +463,7 @@ logic fn beside_ok(
 ) -> @(sound(merge(book(out), f))) {
     let whole: @(merge(book(out), f).book === Book::Whole(out)) =
         trans(book_book(out, f), whole_alone(out, f.book, b));
-    sound_of(
-        merge(book(out), f),
-        {
-            rewrite merge(book(out), f).book => Book::Whole(out) by whole;
-            |h: @(Book::Whole(out) === Book::Bad)| unreachable(_)
-        },
-        |j: Nat| {
-            rewrite merge(book(out), f).book => Book::Whole(out) by whole;
-            rewrite (merge(book(out), f).entry)(j) => (f.entry)(j) by book_entry(out, f, j);
-            rewrite agrees(Book::Whole(out), j, (f.entry)(j))
-                => fits(out(j), (f.entry)(j))
-                by agrees_whole(out, j, (f.entry)(j));
-            e(j)
-        },
-    )
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // An entry that fits nothing out is no entry, so a new loan can take its
@@ -644,14 +471,10 @@ logic fn beside_ok(
 logic fn lend_point(x: Span, e: Entry) -> @(
     fits(Option::None, e) ==> fits(Option::Some(x), beside(Entry::Is(x), e))
 ) {
-    rewrite fits(Option::None, e) => unfold!(fits(Option::None, e));
-    rewrite beside(Entry::Is(x), e) => unfold!(beside(Entry::Is(x), e));
-    rewrite fits(Option::Some(x), unfold!(beside(Entry::Is(x), e)))
-        => unfold!(fits(Option::Some(x), unfold!(beside(Entry::Is(x), e))));
     match e {
-        Entry::Nothing => |_h| _,
-        Entry::Is(y) => |h: @(Option::None === Option::Some(y))| unreachable(_),
-        Entry::Bad => |h| h,
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
+        Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(fits, beside)),
     }
 }
 
@@ -659,74 +482,48 @@ logic fn lend_point(x: Span, e: Entry) -> @(
 logic fn settle_point(o: Option<Span>, p: Option<Span>, x: Span, e: Entry) -> @(
     fits(o, beside(Entry::Is(x), e)) ==> fits(p, e)
 ) {
-    rewrite beside(Entry::Is(x), e) => unfold!(beside(Entry::Is(x), e));
-    rewrite fits(o, unfold!(beside(Entry::Is(x), e)))
-        => unfold!(fits(o, unfold!(beside(Entry::Is(x), e))));
-    rewrite fits(p, e) => unfold!(fits(p, e));
     match e {
-        Entry::Nothing => |_h| _,
-        Entry::Is(_y) => |h: @(true === false)| unreachable(_),
-        Entry::Bad => |h| h,
+        Entry::Nothing => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
+        Entry::Is(_y) => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
+        Entry::Bad => prove!(_) by |g: Goal| g.search(names!(beside, fits)),
     }
 }
 
 logic fn fits_is(o: Option<Span>, x: Span) -> @(fits(o, Entry::Is(x)) ==> o === Option::Some(x)) {
-    rewrite fits(o, Entry::Is(x)) => unfold!(fits(o, Entry::Is(x)));
     |h| h
 }
 
 logic fn beside_book_book(out: Nat -> Option<Span>, f: Loans) -> @(
     beside_book(out, f) ==> f.book === Book::Nothing
 ) {
-    rewrite beside_book(out, f)
-        => unfold!(beside_book(out, f))
-        by prove!(beside_book(out, f) === unfold!(beside_book(out, f)));
     _
 }
 
 logic fn beside_book_fits(out: Nat -> Option<Span>, f: Loans, j: Nat) -> @(
     beside_book(out, f) ==> fits(out(j), (f.entry)(j))
 ) {
-    rewrite beside_book(out, f)
-        => unfold!(beside_book(out, f))
-        by prove!(beside_book(out, f) === unfold!(beside_book(out, f)));
-    |h: @(f.book === Book::Nothing && (forall |j: Nat| fits(out(j), (f.entry)(j))))| {
-        let all: @(forall |j: Nat| fits(out(j), (f.entry)(j))) = _;
-        all(j)
-    }
+    prove!(_) by |g: Goal| g.search(names!(beside_book))
 }
 
 logic fn loan_book(i: Nat, x: Span) -> @(loan(i, x).book === Book::Nothing) {
-    rewrite loan(i, x) => unfold!(loan(i, x)) by prove!(loan(i, x) === unfold!(loan(i, x)));
     _
 }
 
 // The rest's book beside a receipt is the rest's own.
 logic fn loan_rest_book(i: Nat, x: Span, f: Loans) -> @(merge(loan(i, x), f).book === f.book) {
-    rewrite loan(i, x) => unfold!(loan(i, x)) by prove!(loan(i, x) === unfold!(loan(i, x)));
-    let m: @(merge(unfold!(loan(i, x)), f).book === both(Book::Nothing, f.book)) =
-        merge_book(unfold!(loan(i, x)), f);
-    trans(m, prove!(both(Book::Nothing, f.book) === unfold!(both(Book::Nothing, f.book))))
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 logic fn loan_rest_same(i: Nat, x: Span, f: Loans) -> @(
     (merge(loan(i, x), f).entry)(i) === beside(Entry::Is(x), (f.entry)(i))
 ) {
-    rewrite (merge(loan(i, x), f).entry)(i)
-        => beside((loan(i, x).entry)(i), (f.entry)(i))
-        by merge_entry(loan(i, x), f, i);
-    rewrite (loan(i, x).entry)(i) => Entry::Is(x) by loan_same(i, x);
-    _
+    prove!(_) by |g: Goal| g.simplify(names!(merge_entry, loan, loan_same)).check()
 }
 
 logic fn loan_rest_other(i: Nat, x: Span, f: Loans, j: Nat, d: @(j !== i)) -> @(
     (merge(loan(i, x), f).entry)(j) === (f.entry)(j)
 ) {
-    rewrite (merge(loan(i, x), f).entry)(j)
-        => beside((loan(i, x).entry)(j), (f.entry)(j))
-        by merge_entry(loan(i, x), f, j);
-    rewrite (loan(i, x).entry)(j) => Entry::Nothing by loan_other(i, x, j, d);
-    prove!(beside(Entry::Nothing, (f.entry)(j)) === unfold!(beside(Entry::Nothing, (f.entry)(j))))
+    prove!(_) by |g: Goal| g.simplify(names!(merge_entry, loan, loan_other)).check()
 }
 
 // Lending keeps the ledger sound beside anything else.
@@ -742,30 +539,20 @@ logic fn lend_frame(
     v: @(sound(merge(book(out), f))),
 ) -> @(sound(merge(merge(book(next), loan(i, x)), f))) {
     let r: @(beside_book(out, f)) = beside_of(out, f, v);
-    rewrite merge(merge(book(next), loan(i, x)), f)
-        => merge(book(next), merge(loan(i, x), f))
-        by merge_assoc(book(next), loan(i, x), f);
     beside_ok(
         next,
         merge(loan(i, x), f),
         trans(loan_rest_book(i, x, f), beside_book_book(out, f)(r)),
         |j: Nat| if decide!(j === i) {
-            rewrite j => i by prove!(j === i);
-            rewrite (merge(loan(i, x), f).entry)(i)
-                => beside(Entry::Is(x), (f.entry)(i))
-                by loan_rest_same(i, x, f);
-            rewrite next(i) => Option::Some(x) by add;
             let h: @(fits(Option::None, (f.entry)(i))) = {
-                rewrite Option::None => out(i) by sym(free);
-                beside_book_fits(out, f, i)(r)
+                let found = beside_book_fits(out, f, i)(r);
+                prove!(_) by |g: Goal| g.search(names!())
             };
-            lend_point(x, (f.entry)(i))(h)
+            let found = lend_point(x, (f.entry)(i))(h);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_same))
         } else {
-            rewrite (merge(loan(i, x), f).entry)(j)
-                => (f.entry)(j)
-                by loan_rest_other(i, x, f, j, _);
-            rewrite next(j) => out(j) by keep(j)(_);
-            beside_book_fits(out, f, j)(r)
+            let found = beside_book_fits(out, f, j)(r);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_other))
         },
     )
 }
@@ -781,9 +568,6 @@ logic fn settle_frame(
     v: @(sound(merge(merge(book(out), loan(i, x)), f))),
 ) -> @(sound(merge(book(next), f))) {
     let w: @(sound(merge(book(out), merge(loan(i, x), f)))) = {
-        rewrite merge(book(out), merge(loan(i, x), f))
-            => merge(merge(book(out), loan(i, x)), f)
-            by sym(merge_assoc(book(out), loan(i, x), f));
         v
     };
     let r: @(beside_book(out, merge(loan(i, x), f))) = beside_of(out, merge(loan(i, x), f), w);
@@ -792,20 +576,15 @@ logic fn settle_frame(
         f,
         trans(sym(loan_rest_book(i, x, f)), beside_book_book(out, merge(loan(i, x), f))(r)),
         |j: Nat| if decide!(j === i) {
-            rewrite j => i by prove!(j === i);
             let h: @(fits(out(i), beside(Entry::Is(x), (f.entry)(i)))) = {
-                rewrite beside(Entry::Is(x), (f.entry)(i))
-                    => (merge(loan(i, x), f).entry)(i)
-                    by sym(loan_rest_same(i, x, f));
-                beside_book_fits(out, merge(loan(i, x), f), i)(r)
+                let found = beside_book_fits(out, merge(loan(i, x), f), i)(r);
+                prove!(_) by |g: Goal| g.learn(names!(loan_rest_same)).check()
             };
-            settle_point(out(i), next(i), x, (f.entry)(i))(h)
+            let found = settle_point(out(i), next(i), x, (f.entry)(i))(h);
+            prove!(_) by |g: Goal| g.search(names!())
         } else {
-            rewrite next(j) => out(j) by keep(j)(_);
-            rewrite (f.entry)(j)
-                => (merge(loan(i, x), f).entry)(j)
-                by sym(loan_rest_other(i, x, f, j, _));
-            beside_book_fits(out, merge(loan(i, x), f), j)(r)
+            let found = beside_book_fits(out, merge(loan(i, x), f), j)(r);
+            prove!(_) by |g: Goal| g.search(names!(loan_rest_other))
         },
     )
 }
@@ -819,34 +598,21 @@ logic fn known_point(
 ) -> @(out(i) === Option::Some(x)) {
     let r: @(beside_book(out, loan(i, x))) = beside_of(out, loan(i, x), v);
     let h: @(fits(out(i), Entry::Is(x))) = {
-        rewrite Entry::Is(x) => (loan(i, x).entry)(i) by sym(loan_same(i, x));
-        beside_book_fits(out, loan(i, x), i)(r)
+        let found = beside_book_fits(out, loan(i, x), i)(r);
+        prove!(_) by |g: Goal| g.search(names!(loan_same))
     };
     fits_is(out(i), x)(h)
 }
 
 logic fn sound_same(x: Loans, y: Loans, e: @(x === y), s: @(sound(x))) -> @(sound(y)) {
-    rewrite y => x by sym(e);
-    s
+    prove!(_) by |g: Goal| g.search(names!())
 }
 
 logic fn book_sound(out: Nat -> Option<Span>) -> @(<Loans as Charter>::valid(book(out))) {
-    let s: @(sound(merge(book(out), nothing()))) =
-        beside_ok(
-            out,
-            nothing(),
-            nothing_book(),
-            |j: Nat| {
-                rewrite (nothing().entry)(j) => Entry::Nothing by nothing_entry(j);
-                fits_nothing(out(j))
-            },
-        );
-    rewrite <Loans as Charter>::valid(book(out)) => sound(book(out)) by Loans::valid_is(book(out));
-    sound_same(merge(book(out), nothing()), book(out), merge_nothing(book(out)), s)
+    prove!(_) by |g: Goal| g.simplify(names!(nothing_entry, Loans::valid_is, book)).check()
 }
 
 logic fn fits_nothing(o: Option<Span>) -> @(fits(o, Entry::Nothing)) {
-    rewrite fits(o, Entry::Nothing) => unfold!(fits(o, Entry::Nothing));
     _
 }
 
@@ -875,22 +641,7 @@ impl Loans {
             <Loans as Charter>::join(<Loans as Charter>::join(book(next), loan(i, x)), f),
         )
     ) {
-        rewrite <Loans as Charter>::join(book(next), loan(i, x))
-            => merge(book(next), loan(i, x))
-            by Loans::join_is(book(next), loan(i, x));
-        rewrite <Loans as Charter>::join(merge(book(next), loan(i, x)), f)
-            => merge(merge(book(next), loan(i, x)), f)
-            by Loans::join_is(merge(book(next), loan(i, x)), f);
-        rewrite <Loans as Charter>::valid(merge(merge(book(next), loan(i, x)), f))
-            => sound(merge(merge(book(next), loan(i, x)), f))
-            by Loans::valid_is(merge(merge(book(next), loan(i, x)), f));
         let w: @(sound(merge(book(out), f))) = {
-            rewrite sound(merge(book(out), f))
-                => <Loans as Charter>::valid(merge(book(out), f))
-                by sym(Loans::valid_is(merge(book(out), f)));
-            rewrite merge(book(out), f)
-                => <Loans as Charter>::join(book(out), f)
-                by sym(Loans::join_is(book(out), f));
             v
         };
         lend_frame(out, next, i, x, free, add, keep, f, w)
@@ -909,22 +660,7 @@ impl Loans {
             )
         ),
     ) -> @(<Loans as Charter>::valid(<Loans as Charter>::join(book(next), f))) {
-        rewrite <Loans as Charter>::join(book(next), f)
-            => merge(book(next), f)
-            by Loans::join_is(book(next), f);
-        rewrite <Loans as Charter>::valid(merge(book(next), f))
-            => sound(merge(book(next), f))
-            by Loans::valid_is(merge(book(next), f));
         let w: @(sound(merge(merge(book(out), loan(i, x)), f))) = {
-            rewrite sound(merge(merge(book(out), loan(i, x)), f))
-                => <Loans as Charter>::valid(merge(merge(book(out), loan(i, x)), f))
-                by sym(Loans::valid_is(merge(merge(book(out), loan(i, x)), f)));
-            rewrite merge(merge(book(out), loan(i, x)), f)
-                => <Loans as Charter>::join(merge(book(out), loan(i, x)), f)
-                by sym(Loans::join_is(merge(book(out), loan(i, x)), f));
-            rewrite merge(book(out), loan(i, x))
-                => <Loans as Charter>::join(book(out), loan(i, x))
-                by sym(Loans::join_is(book(out), loan(i, x)));
             v
         };
         settle_frame(out, next, i, x, keep, f, w)
@@ -937,12 +673,6 @@ impl Loans {
         v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out), loan(i, x)))),
     ) -> @(out(i) === Option::Some(x)) {
         let w: @(sound(merge(book(out), loan(i, x)))) = {
-            rewrite sound(merge(book(out), loan(i, x)))
-                => <Loans as Charter>::valid(merge(book(out), loan(i, x)))
-                by sym(Loans::valid_is(merge(book(out), loan(i, x))));
-            rewrite merge(book(out), loan(i, x))
-                => <Loans as Charter>::join(book(out), loan(i, x))
-                by sym(Loans::join_is(book(out), loan(i, x)));
             v
         };
         known_point(out, i, x, w)
@@ -963,7 +693,6 @@ logic fn ledger_is(out: Out) -> @(ledger(out) === book(out.at)) {
 }
 
 logic fn ledger_sound(out: Out) -> @(<Loans as Charter>::valid(ledger(out))) {
-    rewrite ledger(out) => book(out.at) by ledger_is(out);
     book_sound(out.at)
 }
 
@@ -989,12 +718,22 @@ logic fn ledger_lends(
                 <Loans as Charter>::join(<Loans as Charter>::join(mine, yours), f),
             )
 ) {
-    rewrite old => book(out.at) by trans(old_is, ledger_is(out));
-    rewrite mine => book(next.at) by trans(mine_is, ledger_is(next));
-    rewrite yours => loan(i, x) by yours_is;
-    |f: Loans| |
-        v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), f))),
-    | Loans::lends(out.at, next.at, i, x, free, add, keep, f, v)
+    let known = trans(old_is, ledger_is(out));
+    let known2 = trans(mine_is, ledger_is(next));
+    let found: @(
+        forall |f: Loans|
+            <Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), f))
+                ==> <Loans as Charter>::valid(
+                    <Loans as Charter>::join(
+                        <Loans as Charter>::join(book(next.at), loan(i, x)),
+                        f,
+                    ),
+                )
+    ) =
+        |f: Loans| |
+            v: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), f))),
+        | Loans::lends(out.at, next.at, i, x, free, add, keep, f, v);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The step from the book and an entry back to the book alone.
@@ -1017,17 +756,23 @@ logic fn ledger_settles(
         <Loans as Charter>::valid(<Loans as Charter>::join(both, f))
             ==> <Loans as Charter>::valid(<Loans as Charter>::join(back, f))
 ) {
-    rewrite both => <Loans as Charter>::join(mine, yours) by both_is;
-    rewrite mine => book(out.at) by trans(mine_is, ledger_is(out));
-    rewrite yours => loan(i, x) by yours_is;
-    rewrite back => book(next.at) by trans(back_is, ledger_is(next));
-    |f: Loans| |
-        v: @(
+    let known = trans(mine_is, ledger_is(out));
+    let known2 = trans(back_is, ledger_is(next));
+    let found: @(
+        forall |f: Loans|
             <Loans as Charter>::valid(
-                <Loans as Charter>::join(<Loans as Charter>::join(book(out.at), loan(i, x)), f),
+                <Loans as Charter>::join((<Loans as Charter>::join(book(out.at), loan(i, x))), f),
             )
-        ),
-    | Loans::settles(out.at, next.at, i, x, keep, f, v)
+                ==> <Loans as Charter>::valid(<Loans as Charter>::join(book(next.at), f))
+    ) =
+        |f: Loans| |
+            v: @(
+                <Loans as Charter>::valid(
+                    <Loans as Charter>::join(<Loans as Charter>::join(book(out.at), loan(i, x)), f),
+                )
+            ),
+        | Loans::settles(out.at, next.at, i, x, keep, f, v);
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // The book and an entry are never the same claim.
@@ -1040,11 +785,7 @@ logic fn apart(
     mine_is: @(mine === ledger(out)),
     yours_is: @(yours === loan(i, x)),
 ) -> @(mine !== yours) {
-    rewrite mine => book(out.at) by trans(mine_is, ledger_is(out));
-    rewrite yours => loan(i, x) by yours_is;
-    rewrite book(out.at) => unfold!(book(out.at)) by prove!(book(out.at) === unfold!(book(out.at)));
-    rewrite loan(i, x) => unfold!(loan(i, x)) by prove!(loan(i, x) === unfold!(loan(i, x)));
-    |_e| unreachable(_)
+    prove!(_) by |g: Goal| g.learn(names!(ledger_is, book, loan)).check()
 }
 
 logic fn ledger_knows(
@@ -1057,11 +798,9 @@ logic fn ledger_knows(
     yours_is: @(yours === loan(i, x)),
     v: @(<Loans as Charter>::valid(<Loans as Charter>::join(mine, yours))),
 ) -> @((out.at)(i) === Option::Some(x)) {
-    let w: @(<Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), loan(i, x)))) = {
-        rewrite book(out.at) => mine by sym(trans(mine_is, ledger_is(out)));
-        rewrite loan(i, x) => yours by sym(yours_is);
-        v
-    };
+    let w: @(
+        <Loans as Charter>::valid(<Loans as Charter>::join(book(out.at), loan(i, x)))
+    ) = prove!(_) by |g: Goal| g.search(names!(ledger_is));
     Loans::knows(out.at, i, x, w)
 }
 
@@ -1115,7 +854,6 @@ logic fn says_whole(o: Option<Span>, at: Loc, len: Nat, align: Nat) -> @(
                 ==> o === Option::Some(Span { at: at, len: len, align: align })
         )
 ) {
-    rewrite whole_loan(at, len, align) => unfold!(whole_loan(at, len, align));
     _
 }
 
@@ -1262,8 +1000,6 @@ fn unclaimed<at: Loc, len: Nat, align: Nat>() -> (
 }
 
 logic fn none_at(out: Out, i: Nat, e: @(out === none())) -> @((out.at)(i) === Option::None) {
-    rewrite out => none() by e;
-    rewrite none() => unfold!(none()) by prove!(none() === unfold!(none()));
     _
 }
 
@@ -1275,36 +1011,17 @@ logic fn sole_at(x: Span, i: Nat) -> @(
             Option::None
         }
 ) {
-    rewrite sole(x) => unfold!(sole(x)) by prove!(sole(x) === unfold!(sole(x)));
     _
 }
 
 logic fn sole_same(x: Span) -> @((sole(x).at)(0) === Option::Some(x)) {
-    rewrite (sole(x).at)(0)
-        => if decide!(0 === 0) {
-            Option::Some(x)
-        } else {
-            Option::None
-        }
-        by sole_at(x, 0);
     _
 }
 
 logic fn sole_other(x: Span, out: Out, e: @(out === none())) -> @(
     forall |j: Nat| j !== 0 ==> (sole(x).at)(j) === (out.at)(j)
 ) {
-    |j: Nat| |d: @(j !== 0)| {
-        rewrite (out.at)(j) => Option::None by none_at(out, j, e);
-        rewrite (sole(x).at)(j)
-            => if decide!(j === 0) {
-                Option::Some(x)
-            } else {
-                Option::None
-            }
-            by sole_at(x, j);
-        rewrite decide!(j === 0) => false by ne_decide(j, 0, d);
-        _
-    }
+    prove!(_) by |g: Goal| g.search(names!(none_at, sole_at, ne_decide))
 }
 
 #[attr(Erase)]

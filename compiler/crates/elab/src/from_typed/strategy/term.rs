@@ -13,7 +13,7 @@ use proverb_store::terms::{Id, Store, Sym};
 
 use super::super::search::{has_type, prop, prop_of};
 use super::super::term::{
-    Along, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, lets,
+    At, Tm, any, app, beta_head, bind_var, bool_const, bool_eq, head, head_const, konst, lets,
     occurs, spine, tm, under,
 };
 use super::Equation;
@@ -223,6 +223,12 @@ impl<'a, 'p> Logic<'a, 'p> {
     /// The type of `t`, and the universe that is in.
     pub fn type_of(&mut self, l: &Context, t: Tm) -> Option<(Tm, u32)> {
         self.k.type_of(self.st, l, &t)
+    }
+
+    /// The type an equation of the value `t` is at.
+    pub fn at(&mut self, l: &Context, t: Tm) -> Option<At> {
+        let (ty, level) = self.type_of(l, t)?;
+        (level != 0).then_some(At { ty, level })
     }
 
     pub fn has_type(&mut self, l: &Context, t: Tm, ty: Tm) -> bool {
@@ -710,9 +716,9 @@ impl Rewrite {
 /// the right side.
 fn back(st: &mut Store, motive: Tm, e: &Equation, proof: Tm) -> Tm {
     // along `right = b`, from which `left = b`
-    let (ty, left) = (e.ty, e.left);
-    let states = tm!(st, ["Eq" @[1] ty left {1}]);
-    let along = Along::new(ty, e.right, mk::bound(st, 1), mk::bound(st, 0));
+    let (value, equal) = (mk::bound(st, 1), mk::bound(st, 0));
+    let states = e.at.eq(st, e.left, value);
+    let along = e.at.along(e.right, value, equal);
     let same = along.forward(st, states, e.proof);
     let motive = map_free(st, motive, 0, &mut |st, i, depth| match i {
         0 => shift(st, same, depth),
@@ -922,10 +928,9 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
         a: Tm,
         inside: bool,
     ) -> Result<Option<Tm>, Fixed> {
-        let e = self.e.along();
-        let (ty, left, value) = (e.ty, e.t, self.value);
-        let states = tm!(self.logic.st, ["Eq" @[1] ty left value]);
-        let known = [(VALUE, prop(ty)), (EQUAL, prop(states))];
+        let (at, left, value) = (self.e.at, self.e.left, self.value);
+        let states = at.eq(self.logic.st, left, value);
+        let known = [(VALUE, prop(at.ty)), (EQUAL, prop(states))];
         l.to_mut().extend(known.map(|(x, ty)| (x.to_string(), ty)));
         let of = self.logic.type_of(l, f);
         let of = of.map(|(ty, _)| beta_head(self.logic.st, ty));
@@ -942,8 +947,8 @@ impl<'s, 'a, 'p> Replacing<'s, 'a, 'p> {
                 return Ok(None);
             }
             let body = motive(self.logic.st, needed).ok_or(Fixed)?;
-            let at = Along::new(ty, left, value, self.equal);
-            return Ok(Some(at.forward(self.logic.st, body, a)));
+            let along = at.along(left, value, self.equal);
+            return Ok(Some(along.forward(self.logic.st, body, a)));
         }
         let new = match inside {
             true => self.term(l, a)?,

@@ -5,6 +5,7 @@
 // one of these. Sequential: one thread, no atomics. It mirrors the Lean
 // model's `Machine/Bytes.lean`, as definitions with their laws proved here.
 
+use foundation::proof::Goal;
 use foundation::logical::{Nat, List, len, get};
 use foundation::marker::{Logical, Copy};
 use foundation::option::Option;
@@ -48,45 +49,13 @@ pub logic fn upd<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> Nat -> T {
 }
 
 pub logic fn upd_same<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T) -> @(upd(f, i, v)(i) === v) {
-    rewrite upd(f, i, v) => unfold!(upd(f, i, v)) by prove!(upd(f, i, v) === unfold!(upd(f, i, v)));
-    rewrite (unfold!(upd(f, i, v)))(i)
-        => if decide!(i === i) {
-            v
-        } else {
-            f(i)
-        }
-        by prove!(
-            (unfold!(upd(f, i, v)))(i)
-                === if decide!(i === i) {
-                    v
-                } else {
-                    f(i)
-                }
-        );
-    rewrite decide!(i === i) => true by prove!(decide!(i === i) === true);
-    _
+    prove!(_) by |g: Goal| g.simplify(names!(upd)).check()
 }
 
 pub logic fn upd_other<T: Logical + Copy>(f: Nat -> T, i: Nat, v: T, j: Nat, d: @(i !== j)) -> @(
     upd(f, i, v)(j) === f(j)
 ) {
-    rewrite upd(f, i, v) => unfold!(upd(f, i, v)) by prove!(upd(f, i, v) === unfold!(upd(f, i, v)));
-    rewrite (unfold!(upd(f, i, v)))(j)
-        => if decide!(i === j) {
-            v
-        } else {
-            f(j)
-        }
-        by prove!(
-            (unfold!(upd(f, i, v)))(j)
-                === if decide!(i === j) {
-                    v
-                } else {
-                    f(j)
-                }
-        );
-    rewrite decide!(i === j) => false by ne_decide(i, j, d);
-    _
+    prove!(_) by |g: Goal| g.open(names!(upd, ne_decide)).check()
 }
 
 // A block: its size and alignment in bytes, whether it is live, and its
@@ -161,7 +130,6 @@ pub logic fn grow(m: Mem, b: Block) -> Mem {
 pub logic fn set_blocks(m: Mem, i: Nat, b: Block) -> @(
     set(m, i, b).blocks === upd(m.blocks, i, Option::Some(b))
 ) {
-    rewrite set(m, i, b) => unfold!(set(m, i, b)) by prove!(set(m, i, b) === unfold!(set(m, i, b)));
     _
 }
 
@@ -173,106 +141,21 @@ pub logic fn live_some(
     e: @((m.blocks)(i) === Option::Some(b)),
     l: @(b.live === true),
 ) -> @(live(m, i) === Option::Some(b)) {
-    rewrite live(m, i) => unfold!(live(m, i)) by prove!(live(m, i) === unfold!(live(m, i)));
-    rewrite (m.blocks)(i) => Option::Some(b) by e;
-    let r = prove!(
-        (
-            match Option::Some(b) {
-                Option::Some(c) => if c.live {
-                    Option::Some(c)
-                } else {
-                    Option::None
-                },
-                Option::None => Option::None,
-            }
-        )
-            === if b.live {
-                Option::Some(b)
-            } else {
-                Option::None
-            }
-    );
-    rewrite (
-        match Option::Some(b) {
-            Option::Some(c) => if c.live {
-                Option::Some(c)
-            } else {
-                Option::None
-            },
-            Option::None => Option::None,
-        }
-    )
-        => if b.live {
-            Option::Some(b)
-        } else {
-            Option::None
-        }
-        by r;
-    rewrite b.live => true by l;
-    _
+    prove!(_) by |g: Goal| g.search(names!(live))
 }
 
 // Replacing block `i` with a live block makes it that block.
 pub logic fn set_same(m: Mem, i: Nat, b: Block, l: @(b.live === true)) -> @(
     live(set(m, i, b), i) === Option::Some(b)
 ) {
-    rewrite live(set(m, i, b), i)
-        => unfold!(live(set(m, i, b), i))
-        by prove!(live(set(m, i, b), i) === unfold!(live(set(m, i, b), i)));
-    rewrite set(m, i, b).blocks => upd(m.blocks, i, Option::Some(b)) by set_blocks(m, i, b);
-    rewrite upd(m.blocks, i, Option::Some(b))(i)
-        => Option::Some(b)
-        by upd_same(m.blocks, i, Option::Some(b));
-    let r = prove!(
-        (
-            match Option::Some(b) {
-                Option::Some(c) => if c.live {
-                    Option::Some(c)
-                } else {
-                    Option::None
-                },
-                Option::None => Option::None,
-            }
-        )
-            === if b.live {
-                Option::Some(b)
-            } else {
-                Option::None
-            }
-    );
-    rewrite (
-        match Option::Some(b) {
-            Option::Some(c) => if c.live {
-                Option::Some(c)
-            } else {
-                Option::None
-            },
-            Option::None => Option::None,
-        }
-    )
-        => if b.live {
-            Option::Some(b)
-        } else {
-            Option::None
-        }
-        by r;
-    rewrite b.live => true by l;
-    _
+    prove!(_) by |g: Goal| g.search(names!(live, set_blocks, upd_same))
 }
 
 // Replacing block `i` changes no other block.
 pub logic fn set_other(m: Mem, i: Nat, j: Nat, b: Block, d: @(i !== j)) -> @(
     live(set(m, i, b), j) === live(m, j)
 ) {
-    rewrite live(set(m, i, b), j)
-        => unfold!(live(set(m, i, b), j))
-        by prove!(live(set(m, i, b), j) === unfold!(live(set(m, i, b), j)));
-    rewrite live(m, j) => unfold!(live(m, j)) by prove!(live(m, j) === unfold!(live(m, j)));
-    rewrite set(m, i, b).blocks => upd(m.blocks, i, Option::Some(b)) by set_blocks(m, i, b);
-    rewrite upd(m.blocks, i, Option::Some(b))(j)
-        => (m.blocks)(j)
-        by upd_other(m.blocks, i, Option::Some(b), j, d);
-    _
+    prove!(_) by |g: Goal| g.search(names!(live, set_blocks, upd_other))
 }
 
 // The bytes of a block just born: all uninitialized.

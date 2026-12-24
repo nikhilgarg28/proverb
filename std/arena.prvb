@@ -1,5 +1,4 @@
 // An arena (`mem.alloc.arena`): the spec. The bodies are in arena_impl.prvb.
-use foundation::bytes::ne_decide;
 use foundation::corp::{Holding, exchanges_equal};
 use foundation::logical;
 use foundation::logical::{List, Nat, Snap, append, append_cons, append_nil, len, len_cons};
@@ -7,7 +6,7 @@ use foundation::marker::{Copy, Logical};
 use foundation::mem::{is_pow2, layout_size, pow2_is_pow2, pow2_some, size_of};
 use foundation::option::Option;
 use foundation::perm::{Asset, Charter, Fungible, Share};
-use foundation::typed::{Loc, eq_decide, multiple, multiple_of, multiple_zero};
+use foundation::typed::{Loc, multiple, multiple_of, multiple_zero};
 use std::alloc::{Allocator, Global, Issuer, Raw};
 use std::heap::{
     Bytes,
