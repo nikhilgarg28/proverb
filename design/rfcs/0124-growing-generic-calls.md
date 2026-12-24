@@ -6,28 +6,24 @@
 
 ## Summary
 
-A generic function may lead back to itself with a larger type, as long as the calls
-end. Today every such program is rejected, among them iterator adapters written as
-Rust writes them.
+A generic function may lead back to itself with a larger type, as long as no type
+nests more than 128 deep. Today every program in which that might happen is rejected,
+among them iterator adapters written as Rust writes them.
 
-Today's rule stays as a first test, and what it accepts is accepted as before.
-Where it finds a recursive call that makes a type larger, the compiler no longer
-rejects the program at once. It follows these calls with the types that the program
-uses, and rejects the program if more than 128 of them build on each other.
-
-This amends `gen.recursion`. Every existing example keeps its outcome. A program that
-is accepted today can become an error in one case: the `drop` of a type needs ever
-larger types. Today a release build of such a program doesn't finish.
+This replaces the text of `gen.recursion`. Every existing example keeps its outcome.
+Two kinds of program that are accepted today become errors: those that need a type
+nested more than 128 deep without any recursion, and those where the `drop` of a type
+needs ever larger types.
 
 The RFC reverses one sentence of the rule, which the owner accepted on 2026-12-02 as
 G4 of [core-generics-choices](../../issues/core-generics-choices.md): that no limit
-on depth is part of the language. The owner agreed to the same change for the search
-for implementations on 2026-12-23
+on depth is part of the language. The owner agreed to a limit of the same kind for the
+search for implementations on 2026-12-23
 ([decision](../decisions/projected-bounds-in-implementations.md)).
 
 Accepting this RFC authorizes the build. Nothing of it is on `main`. A trial in the
-compiler gives the outcome of every example below. It doesn't cover trait values,
-which the compiler can't build from source yet.
+compiler gives the outcome of every example below, and the accepted ones run in
+development and release builds. The trial doesn't cover trait values.
 
 ## Motivation
 
@@ -61,46 +57,37 @@ This needs `each` at two closure types, and neither closure ever contains the ot
 
 ## Design
 
-### Which calls count
+### The rule
 
-A call *grows* a type when it passes, for a type parameter, a type that is built from
-a type parameter of the caller: `Wrap<T>`, `(T, T)`, a closure that uses `T`, or
-`T::Next`. Passing `T` itself doesn't grow it.
-
-A growing call *repeats* when the type it passes can come back to the parameter that
-it was built from. `Map`'s `fold` passes `MapStep<K>` as the `K` of another `fold`,
-which can be `Map`'s again, so this call repeats. To see where a type can go, the
-compiler follows type parameters from function to function. It assumes that a method
-called on a type parameter can be that of any implementation that fits, and that
-ending a value of type `T` can run any `drop` in the program.
-
-A program without a repeating growing call is accepted. This is today's rule, except
-that today's rule doesn't look at `drop`. Large types alone are no problem: functions
-that never lead back to each other may pass on larger types without any limit.
-
-### Following them
-
-In any other program, the compiler follows the calls that can lead to a repeating
-one, with their types. A function together with the types it is used at is an
-*instance*. For each instance the compiler counts the repeating growing calls on the
-way to it:
+A release build compiles a generic function once for each type it is used with. Each
+such copy is an *instance*, and it needs further instances for the calls in its body:
 
 ```proverb-loose
 let mut sixfold = Map { source: Map { source: Upto { at: 0, end: 4 }, by: 2 }, by: 3 };
 sixfold.fold(0, Add {})
-// 0  Map<Map<Upto>>::fold<Add>
-// 1  Map<Upto>::fold<MapStep<Add>>
-// 2  Upto::fold<MapStep<MapStep<Add>>>, which calls no other `fold`
+// needs  Map<Map<Upto>>::fold<Add>
+// needs  Map<Upto>::fold<MapStep<Add>>
+// needs  Upto::fold<MapStep<MapStep<Add>>>, which calls no other `fold`
 ```
 
-An instance that takes more than 128 of them, by the shortest way, is an error. This
-finds every program whose instances don't end: a program has finitely many functions,
-so 128 calls that grow a type lead to finitely many instances.
+`u32` nests 1 deep, `Wrap<u32>` 2 deep and `(Wrap<u32>, bool)` 3 deep. **A program is
+rejected if it needs an instance with a type that nests more than 128 deep.** In the
+example the deepest type nests 3 deep.
 
-- **Every function is followed**, whether the program uses it or not. It starts with
-  its type parameters left open, so a function that can never work is an error where
-  it is declared. A default method is followed for each implementation that inherits
-  it.
+This finds every program whose instances don't end. A program names finitely many
+types and lengths, so only finitely many types nest at most 128 deep. Endless
+instances therefore need a deeper one at some point.
+
+An instance needs all that its body can use, whether or not that code can run:
+functions it calls or takes the address of, operators, `for`, `?`, the `drop` of
+values that end, and the methods behind a trait value that it makes. Proofs and
+logical arguments are erased and take no part.
+
+### Functions on their own
+
+A function that can never work should be an error where it is declared, not where
+somebody first calls it. So every function is also checked by itself, used or not. Its
+type parameters then stand for types that nest 1 deep:
 
 ```proverb-loose
 fn deep<T>(again: bool, x: T) -> u32 {
@@ -108,10 +95,10 @@ fn deep<T>(again: bool, x: T) -> u32 {
 }
 ```
 
-- **Some calls wait for the caller's types.** While `S` is open, nothing is known of
-  a method called on `S`, or of a type such as `S::Next`. Such a call is followed only
-  where `S` is known. This program needs just `run<Ping>` and `run<Pong>`, and is
-  accepted:
+Some calls can't be judged there. `s.next()` below belongs to a type that only the
+caller knows, so what it needs counts where `S` is known. `S::Next` is some type, and
+nests 1 deep as well. This program needs `run` for `Ping` and for `Pong`, and is
+accepted:
 
 ```proverb-loose
 fn run<S: State>(more: u32, s: S) -> u32 {
@@ -120,51 +107,59 @@ fn run<S: State>(more: u32, s: S) -> u32 {
 // Ping::Next is Pong, and Pong::Next is Ping
 ```
 
-- **Calls that aren't written as calls count too**: operators, `for`, `?`, taking a
-  function's address, and the `drop` of a value that ends. A function without a body,
-  such as an `extern` one, needs nothing.
-- **Trait values.** Making a trait value needs the methods and the `drop` of the type
-  that it hides. A generic method called on a hidden type needs that method of every
-  implementation of the trait, because the type isn't known at compile time.
-- **Logical and const arguments take no part.** Proofs are erased. A const argument is
-  a literal, a constant or a const parameter
-  ([decision](../decisions/rfc-0058-const-generics.md)), so there are finitely many.
+A default method is checked for each implementation that inherits it.
 
-### The limits
+### Closures
 
-- **128 repeating growing calls.** An iterator chain needs one for each adapter.
-- **Size 65,536** for a type that such a call passes, measured as in
-  [chapter 44](../../spec/44-proposed-impl-termination.md). A type that doubles with
-  each call, like `(T, T)`, would fill the memory long before the 128th.
+A closure's type has as its arguments all type parameters of the function and the
+implementation around it, whether it uses them or not. It is so in Rust as well. This
+matters where two functions pass each other closures:
 
-The limits are part of the language, so a package is accepted everywhere or nowhere:
-by `check`, in development builds and in release builds.
+```proverb-loose
+fn f(n: u32, k: |u32| -> u32) -> u32 {
+    if n == 0 { k(1) } else { g(n.wrapping_sub(1), |x| x) }  // error[P0237]
+}
+fn g(n: u32, k: |u32| -> u32) -> u32 { f(n, k) }
+```
 
-The number of instances has no limit. Two repeating calls with different types at
-each of 100 levels need more instances than any compiler can follow. Today such a
-program is rejected at once. With this RFC its check doesn't finish, as in Rust.
+`k` has a type parameter of its own, so `|x| x` is a different type each time `f` runs
+for a different `k`.
+
+### The limit
+
+An iterator chain needs one level of nesting for each adapter, so 128 leaves room. The
+limit is part of the language: `check`, development builds and release builds reject
+the same programs, and a package that is accepted by itself isn't rejected because of
+code that never uses it.
+
+The limit is on how deep a type nests, not on how large it is. A type that doubles 17
+times, `(T, T)` in place of `T`, has over 130,000 parts and is accepted.
+
+A program can also need a huge number of instances that all stay under the limit. It
+can count in binary with its types, for example, and needs about 2^128 of them before
+one nests too deep. Such a program only exists to break a compiler. So that the check
+always ends in practice, the compiler may give up when one function is needed with
+more than a million different types. This is a limit of the compiler, as running out
+of memory is.
 
 ### The error
 
-P0237 stays the code, reported at the growing call. When the types never end, it
-shows the first instances that repeat:
+P0237 stays the code, reported at the call that needs the type that nests too deep:
 
 ```text
-error[P0237]: these calls need `deep` at ever larger types
+error[P0237]: this needs `deep` at a type that nests more than 128 deep
    | deep(again, Wrap { v: x })
    | ^^^^ needs `deep` for `Wrap<T>`, then for `Wrap<Wrap<T>>`, ..
 ```
 
-The compiler can't tell a long program from an endless one. When the types on the way
-don't show a pattern, the error therefore states the limit that was passed and the
-function where it started. If the call is in another package, the error is at the last
-call before it in this one.
+The types are shown where the last steps repeat a pattern, as here. If the call is in
+another package, the error is at the last call before it in this one.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `gen.recursion` | `litmus/gen-recursion/drop-grows.reject.prvb`, `litmus/gen-recursion/endless-as-used.reject.prvb`, `litmus/gen-recursion/ends-as-used.accept.prvb`, `litmus/gen-recursion/growing-calls-limit.accept.prvb`, `litmus/gen-recursion/growing-calls-limit.reject.prvb`, `litmus/gen-recursion/grows-without-recursion.accept.prvb`, `litmus/gen-recursion/inherited-default-grows.reject.prvb`, `litmus/gen-recursion/leaf-with-own-chain.accept.prvb`, `litmus/gen-recursion/nested-closures.accept.prvb`, `litmus/gen-recursion/next-type-by-trait.accept.prvb`, `litmus/gen-recursion/receiver-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-shrinks.accept.prvb`, `litmus/gen-recursion/small-types-without-end.reject.prvb`, `litmus/gen-recursion/type-size-limit.accept.prvb`, `litmus/gen-recursion/type-size-limit.reject.prvb` |
+| `gen.recursion` | `litmus/gen-recursion/address-grows.reject.prvb`, `litmus/gen-recursion/closure-in-generic-function.reject.prvb`, `litmus/gen-recursion/depth-limit.accept.prvb`, `litmus/gen-recursion/depth-limit.reject.prvb`, `litmus/gen-recursion/drop-grows-and-ends.accept.prvb`, `litmus/gen-recursion/drop-grows.reject.prvb`, `litmus/gen-recursion/endless-as-used.reject.prvb`, `litmus/gen-recursion/ends-as-used.accept.prvb`, `litmus/gen-recursion/grows-two-ways.reject.prvb`, `litmus/gen-recursion/grows-whatever-the-caller.reject.prvb`, `litmus/gen-recursion/grows-without-recursion.accept.prvb`, `litmus/gen-recursion/inherited-default-grows.reject.prvb`, `litmus/gen-recursion/leaf-with-own-chain.accept.prvb`, `litmus/gen-recursion/many-small-types.accept.prvb`, `litmus/gen-recursion/nested-closures.accept.prvb`, `litmus/gen-recursion/next-type-by-trait.accept.prvb`, `litmus/gen-recursion/part-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-comes-back.reject.prvb`, `litmus/gen-recursion/receiver-shrinks.accept.prvb`, `litmus/gen-recursion/small-types-without-end.reject.prvb`, `litmus/gen-recursion/type-that-doubles.accept.prvb` |
 
 The six examples of RFC 0007 keep their outcomes, and their errors keep their places.
 
@@ -177,48 +172,61 @@ The six examples of RFC 0007 keep their outcomes, and their errors keep their pl
 | Ownership and permissions | None. |
 | Erasure and runtime behavior | None. A development build shares one body among instances and rejects the same programs. |
 | Modules, compilation and caching | The check reads the bodies of called functions, in other packages too, as today's rule does. Editing a body can therefore change whether a use elsewhere is accepted, although a call is otherwise checked against the signature alone (`mod.check`). The rule now says so. |
-| C interoperability | None. |
+| C interoperability | None. An `extern` function has no body and needs nothing. |
 | Diagnostics | P0237 keeps its code. Its page gets the new messages. |
 | Trust model and Lean model | Nothing trusts this check. It only makes sure that compiling ends. The Lean model's check changes with the compiler's, and the two are compared on the examples. |
 
 ### Cost
 
+The compiler doesn't have to follow the instances of every program. It first estimates
+how deep the type for each type parameter can get, from the functions alone, taking a
+method called on a type parameter to be that of any implementation. Only functions for
+which the estimate passes 128 are followed with their real types. The outcome is the
+same.
+
 The trial ran on every program in `litmus/`, `examples/`, `perf/` and the standard
-library. 1,336 of them reach this check, and none has a repeating growing call apart
-from the examples that expect the error. They need the first test only.
+library. 1,336 programs are accepted by today's check. All of them stay accepted. The
+deepest type that any of them needs nests 4 deep, and the estimate accepts each one
+without following it.
 
-| Measured in the trial | Time |
+| Best time in the trial | Time |
 |---|---|
-| Today's check, small program | 9.8 ms |
-| First test, small program | 11.4 ms |
-| Following, chains of 3 to 50 adapters | 2 to 7 ms more |
-| Following, 400 chains of 5 adapters | 9.5 ms more |
-| Finding endless calls | 5 to 14 ms more, 230 ms where the type doubles |
+| Today's check, small program | 10.0 ms |
+| New check: reading all functions | 4.5 ms |
+| New check: the estimate | 1.7 ms |
+| New check: following every instance of a small program and the standard library (7,100), although the estimate makes it unnecessary | 1.6 ms |
+| Following 400 chains of 5 adapters (2,800 instances) | 0.5 ms |
+| Rejecting an endless program | 0.1 to 0.3 ms |
+| Giving up after a million instances | 1.5 to 3.5 s |
 
-Nearly all of the first test, and about 2 ms of following, is spent on the standard
-library's own functions. The build will store that part with the library. After an
-edit, only instances of changed functions, and new instances that they need, are
-followed.
+Reading and estimating the standard library's own functions, nearly all of the first
+two rows, can be stored with the library. When its adapters have a `fold` of their
+own, programs with iterator chains will be followed. The fourth row shows what that
+costs at most: about 0.2 µs for each instance that a release build compiles.
+
+### What stays as it is
+
+Later stages of the compiler write out a type in full. A type that doubles 17 times
+takes 3 s to build, and 22 times doesn't finish, with or without recursion. This RFC
+doesn't change that.
 
 ## Alternatives
 
+- **Keep today's rule.** Iterator chains then need another design, such as a step that
+  may give nothing. It stays 7 to 23 times slower than Rust for `chain` and `flat_map`.
 - **Allow growth where the receiver shrinks**, judged by form. This accepts `Map`
   above. It rejects an iterator whose own `fold` builds another chain
-  (`leaf-with-own-chain`) and a named type around a fixed chain of adapters, because
-  their form doesn't say that the receiver got smaller.
-- **Follow the instances of every program**, without the first test. The first draft
-  did. A program of 24 functions, each calling the next with two types, needs over 16
-  million instances. A development build of it takes 0.4 seconds today and would no
-  longer finish.
-- **Limit the depth of types.** The first draft did. A program can count in binary
-  with its types and go through 2^128 of them before one is 128 deep
-  (`small-types-without-end`).
-- **Limit the number of instances.** That would reject a very large program for its
-  size, unless the limit is too high to help.
+  (`leaf-with-own-chain`), because its form doesn't say that the receiver got smaller.
+- **Count the calls that grow a type** instead of measuring types. The second draft
+  did. It needs definitions of when a call grows a type and when it can come back.
+  Whether a program was accepted could then depend on code that it never uses.
+- **Limit how many instances a program may need**, as part of the language. A very
+  large ordinary program could pass the limit, or the limit is too high to stop an
+  endless one quickly.
 - **Pass the inner `fold` a trait value**, which hides the closure's type. In a trial
   in Rust it is as fast. In Proverb a trait value may not hide a type that mentions a
   type parameter (`gen.any.closed`), so this needs a larger change to the language.
-- **Let a package raise the limits**, as in Rust. The package would then compile only
+- **Let a package raise the limit**, as in Rust. The package would then compile only
   where its user copies the setting.
 
 ## Prior art
@@ -235,5 +243,12 @@ followed.
 
 ## Unresolved questions
 
-None beyond the owner's choices in
-[the issue](../../issues/growing-generic-calls.md), which recommends this text.
+The owner's choices are in [the issue](../../issues/growing-generic-calls.md), which
+recommends this text. They block acceptance.
+
+The build has three steps: the check in the Lean model with its comparison against the
+examples; the check in the compiler, which replaces today's and the limit of 64 that
+release builds have of their own; and storing the library's part. It is done when all
+examples have their outcome in both models, the programs above stay accepted, and the
+check is no slower than today's. Trait values get their examples when the compiler can
+build them from source.

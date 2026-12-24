@@ -54,7 +54,7 @@ delaying the current generic-core section.
 
 The owner chose iterator adapters that pass their inner iterator's `fold` a closure
 of their own, as in Rust, and today's rule rejects them.
-[RFC 0124](../design/rfcs/0124-growing-generic-calls.md) proposes to follow growing
-calls up to a limit, which it states as part of the language. Its choices are in
+[RFC 0124](../design/rfcs/0124-growing-generic-calls.md) proposes to
+limit how deep the types that a program needs may nest instead. Its choices are in
 [growing-generic-calls](growing-generic-calls.md). This issue closes if the owner
 accepts it.

@@ -1,0 +1,34 @@
+//~ question: Are calls that end rejected where one passes a type that nests 129 deep?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct W<T> { v: T }
+
+trait Level { fn go<T>(&self) -> u32; }
+
+struct Bottom {}
+
+struct Next<L> { below: L }
+
+impl Level for Bottom { fn go<T>(&self) -> u32 { 0 } }
+
+// Each level nests the type 31 deeper.
+impl<L: Level> Level for Next<L> {
+    fn go<T>(&self) -> u32 { a<L, W<W<W<T>>>>(&self.below) }
+}
+
+fn a<L: Level, T>(l: &L) -> u32 { b<L, W<W<W<W<T>>>>>(&l) }
+fn b<L: Level, T>(l: &L) -> u32 { c<L, W<W<W<W<T>>>>>(&l) }
+fn c<L: Level, T>(l: &L) -> u32 { d<L, W<W<W<W<T>>>>>(&l) }
+fn d<L: Level, T>(l: &L) -> u32 { e<L, W<W<W<W<T>>>>>(&l) }
+fn e<L: Level, T>(l: &L) -> u32 { f<L, W<W<W<W<T>>>>>(&l) }
+fn f<L: Level, T>(l: &L) -> u32 { g<L, W<W<W<W<T>>>>>(&l) }
+fn g<L: Level, T>(l: &L) -> u32 {
+    l.go<W<W<W<W<T>>>>>().wrapping_add(1) //~ error[P0237]: main needs go for 128 W around a u32, which nests 129 deep
+}
+
+fn main() -> u32 {
+    let levels = Next { below: Next { below: Next { below: Next { below: Bottom {} } } } };
+    // The last call passes 4 * 31 + 4 `W` around a `u32`.
+    levels.go<W<W<W<W<u32>>>>>()
+}

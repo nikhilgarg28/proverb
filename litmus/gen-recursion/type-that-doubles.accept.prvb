@@ -1,4 +1,4 @@
-//~ question: Is a growing call rejected that passes a type of size 131,071?
+//~ question: May calls that end double a type 17 times?
 //~ spec: gen.recursion
 //~ rfc: 0124
 
@@ -10,11 +10,9 @@ trait Level { fn go<T>(&self) -> u32; }
 
 impl Level for Bottom { fn go<T>(&self) -> u32 { 0 } }
 
-// The type doubles at each level.
+// The type doubles at each level, and nests one deeper.
 impl<L: Level> Level for Two<L> {
-    fn go<T>(&self) -> u32 {
-        self.below.go<(T, T)>().wrapping_add(1) //~ error[P0237]: a type of size 131,071 is over the limit of 65,536
-    }
+    fn go<T>(&self) -> u32 { self.below.go<(T, T)>().wrapping_add(1) }
 }
 
 fn five<L>(below: L) -> Two<Two<Two<Two<Two<L>>>>> {
@@ -22,6 +20,8 @@ fn five<L>(below: L) -> Two<Two<Two<Two<Two<L>>>>> {
 }
 
 fn main() -> u32 {
-    let levels = Two { below: five(five(five(Bottom {}))) };
+    let levels = Two { below: Two { below: five(five(five(Bottom {}))) } };
     levels.go<u32>()
 }
+
+//~ run: main() => 17

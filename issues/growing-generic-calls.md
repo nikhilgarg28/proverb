@@ -14,20 +14,25 @@ rejects them although their calls end.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| D1 | How to tell that growing calls end | follow them with the types the program uses; allow growth where the receiver shrinks, judged by form; keep today's rule and hide the closure's type in a trait value | **Follow them**, and only them: programs that today's rule accepts cost nothing more. A rule on form still rejects an iterator whose own `fold` builds another chain. |
-| D2 | The limits | 128 repeating growing calls and a type size of 65,536; others | **128 and 65,536.** Rust's limit is 128 instances of one function on a path. An iterator chain needs one call for each adapter. The size stops types that double before they fill the memory. |
-| D3 | May a package raise the limits | no; an attribute, as Rust's `recursion_limit` | **No.** The same package is then accepted everywhere. Add it when a real program needs it. |
-| D4 | Is a function followed that the program doesn't use | yes, with its type parameters left open; no, as Rust | **Yes.** Its author sees the error, as today. Only a call that depends on the caller's types waits for its use. |
-| D5 | Is the number of instances limited as well | no; yes | **No.** A limit would reject very large ordinary programs. The cost: a contrived program with two repeating calls at each of 100 levels is rejected at once today, and its check would no longer finish. |
+| D1 | How to tell that the calls end | limit how deep the types that the program needs may nest; allow growth where the receiver shrinks, judged by form; keep today's rule | **Limit the types.** It is one sentence, accepts every example program in the repository, and the check takes less time than today's. A rule on form still rejects an iterator whose own `fold` builds another chain. |
+| D2 | The limit | 128; another number | **128**, as for the search for implementations (RFC 0099). An iterator chain needs one level for each adapter. |
+| D3 | May a package raise the limit | no; an attribute, as Rust's `recursion_limit` | **No.** The same package is then accepted everywhere. Add it when a real program needs it. |
+| D4 | Is a function checked that the program doesn't use | yes, with its type parameters left open; no, as Rust | **Yes.** Its author sees the error, as today. Only a call that depends on the caller's types waits for its use. |
+| D5 | What happens with a program that needs more than a million instances of one function | the compiler may give up with an error; it runs on | **It may give up.** The number is a limit of the compiler and not of the language, so it can change. |
 
 ## Log
 
-### 2026-12-24, drafted and reviewed
+### 2026-12-24, drafted and reviewed twice
 
-The first draft followed the instances of every program and limited the depth of
-types. An independent review found an endless program that no limit stopped in time (a
-binary counter in types), a program with two instances that was rejected, and
-programs without recursion whose check became very slow. The rule was changed: today's
-rule stays as a first test, the limit counts growing calls, and a call that depends
-on an open type waits for its use. Each of the review's programs that the compiler
-supports now has the outcome that the RFC states.
+The first draft limited the depth of types too. It treated `S::Next` of an open type
+as larger than `S`, so it rejected a program with two instances, and it followed the
+instances of every program, which was slow for some.
+
+The second draft counted the calls that grow a type. An independent review found
+programs whose outcome depended on code that they never use, endless programs that the
+text accepted, and an 8-line endless program that filled the memory.
+
+The third draft goes back to the depth of types. An associated type of an open type
+nests 1 deep, only functions whose types might get too deep are followed, and equal
+parts of types are shared. Each program of both reviews that the compiler supports has
+the outcome that the RFC states.

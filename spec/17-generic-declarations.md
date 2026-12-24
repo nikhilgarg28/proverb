@@ -79,42 +79,51 @@ preserves visibility, coherence, bounds and logical-index obligations.
 ## Recursive dependencies
 
 r[gen.recursion]
-A program whose generic functions need ever larger types without end is
-rejected. An *instance* is a function with its type arguments. It needs an
-instance of each function that it calls, also by an operator, `for` or `?`;
-of each function whose address it takes; and of each `drop` that the end of
-one of its values runs.
+A program is rejected if it needs a generic function at a type that nests more
+than 128 deep.
 
-A call *grows* a type when it passes, for a type parameter, a type built from
-a type parameter of the caller and different from it. The call *repeats* when
-type parameters passed on from function to function can lead from there back
-to that parameter of the caller. For this, a method called on a type
-parameter may be that of any implementation that fits, and the end of a value
-whose type is a type parameter may run any `drop`. A program without such a
-call is accepted.
+An *instance* is a runtime function with a type for each type parameter of the
+function and of its implementation. It needs other instances:
 
-In any other program the instances are followed. Following starts at every
-function, with its own type parameters as arguments, and at every default
-method for each implementation that inherits it. What a call needs is
-followed only where its type arguments and the implementation it reaches are
-known, apart from type parameters that are passed on. A function without a
-body needs nothing. A trait value needs, where it is made, the methods and the
-`drop` of each type it hides, and a method with type parameters that is called
-on a hidden type needs that method of every implementation of the trait. The
-program is rejected if
+- of each function that its body calls, also by an operator, `for` or `?`, and
+  of each function whose address it takes;
+- of the `drop` of each type of which its body ends a value, and of the types
+  of that value's fields;
+- where it makes a trait value, of what the value's member tables and type
+  record hold (`gen.any.compile`).
 
-- an instance can't be reached by 128 or fewer calls that grow a type and
-  repeat, or
-- such a call passes a type of size over 65,536, as chapter 44 measures it.
+Whether that code can run makes no difference. The types are those that the
+body gives, with the instance's own types in place of the type parameters and
+with each associated type replaced by its definition. Logical arguments are
+erased and take no part.
 
-The limits are part of the language: checking, development builds and release
+A type without parts, such as `u32`, *nests* 1 deep. Any other type nests one
+deeper than the deepest of its type arguments, elements, target, parameters
+or result: `Wrap<u32>` and `(u32, bool)` nest 2 deep. A closure's type has as
+its type arguments all type parameters in scope where the closure is written,
+the types of closure parameters among them.
+
+The program needs an instance of every function, used or not, in which each
+type parameter stands for itself as a type that nests 1 deep. It also needs
+one of every default method for each implementation that inherits it. In these,
+an associated type of a type parameter is another unknown type that nests 1
+deep, and so is a type introduced by taking a trait value apart. A call of a
+method of an unknown type needs nothing there. What it needs counts where the
+type is known.
+
+So a function that leads back to itself at ever larger types is rejected. A
+runtime counter that would end the calls makes no difference. Recursion is
+allowed where the types stay the same, repeat, or stop growing.
+
+The limit is part of the language: checking, development builds and release
 builds reject the same programs. The check reads the bodies of the functions
 called, also in other modules and packages, although a call is otherwise
-checked against the signature alone (`mod.check`).
+checked against the signature alone (`mod.check`). An implementation may also
+give up, with an error, on a program that needs one function with more than a
+million different lists of types.
 
-Recursion at unchanged types is allowed. A runtime counter that decreases does
-not justify types that grow. A declared type may not lead back to itself at
-larger type arguments, whether it is used or not.
+A declared type may not lead back to itself at larger type arguments, whether
+it is used or not.
 
 r[core.check.impl.founded]
 Bound resolution and associated-type normalization must satisfy a static

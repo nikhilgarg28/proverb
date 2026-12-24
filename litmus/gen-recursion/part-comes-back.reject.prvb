@@ -1,0 +1,22 @@
+//~ question: Is a type seen to grow where a call passes on a part of it?
+//~ spec: gen.recursion
+//~ rfc: 0124
+
+struct Wrap<T> { v: T }
+
+trait Peel { fn peel(&self, more: u32) -> u32; }
+
+impl Peel for u32 { fn peel(&self, _more: u32) -> u32 { 0 } }
+
+// Takes one `Wrap` off and puts two on.
+impl<U: Peel> Peel for Wrap<U> {
+    fn peel(&self, more: u32) -> u32 {
+        if more == 0 { return 0; }
+        let none: Option<Wrap<Wrap<U>>> = None;
+        go(more.wrapping_sub(1), none) //~ error[P0237]: Wrap<U>::peel needs Wrap<Wrap<U>>::peel, without end
+    }
+}
+
+fn go<T: Peel>(more: u32, x: Option<T>) -> u32 {
+    match x { None => 0, Some(t) => t.peel(more) }
+}
