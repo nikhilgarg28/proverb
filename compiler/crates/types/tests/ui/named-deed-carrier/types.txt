@@ -269,6 +269,13 @@ std/logical.prvb:
   854:59 p: A -> Prop
   854:73 h: @(..)
   855:19 g: Goal
+  861:21 h: @(..)
+  868:5 e: @(..)
+  869:5 i: Int
+  870:5 j: Int
+  871:5 hi: @(..)
+  872:5 hj: @(..)
+  874:19 g: Goal
 std/prim.prvb:
   348:24 self: i128
   348:30 n: u32
