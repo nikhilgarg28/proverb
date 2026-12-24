@@ -547,6 +547,10 @@ def arrayEvidenceCases : List TraitCase :=
     base { generic, params := [("p", .val, T)], ret := .owned .bool } (getOf T "p" e)
   let project (T : Ty) (e : Ev) :=
     base { params := [("p", .val, T)], ret := .owned (.assoc "Flag" "Out" [T] [] [e]) } (.ret (.move (loc "p")) [])
+  -- Core reads a length only where the array is the whole receiver
+  let declare (T : Ty) (name expect : String) : TraitCase :=
+    { call pair (flagEv pair) (name := name) (expect := expect) with
+        impls := [flagImpl, { flagArray with ty := T }] }
   let two : Ty := .array pair (.lit 2)
   let grid : Ty := .array two (.lit 3)
   let open_ (x : String) : Ty := .array pair (.word x 64)
@@ -566,7 +570,9 @@ def arrayEvidenceCases : List TraitCase :=
       (name := "an array's evidence at an index that is no length") (expect := "core.check.evidence"),
     project two (ev pair (word 2)) (name := "an associated type at an array's length") (expect := "ok"),
     project grid (ev two (word 3) (ev pair (word 2))) (name := "an associated type at an array of arrays")
-      (expect := "ok") ]
+      (expect := "ok"),
+    declare (.tuple [own, .bool] []) "an implementation whose length stands inside a tuple" "core.check.trait",
+    declare (.array own (.lit 2)) "an implementation whose length stands inside another array" "core.check.trait" ]
 
 /-- Logical indices of traits and implementations (`core.check.trait`,
 `gen.impl.coherence`): an implementation is selected by types, its indices
@@ -3658,6 +3664,28 @@ def coverCases : List TraitCase :=
       (call "take2" [.muts [part (loc "a") 0 3, loc "b"], .shr (loc "s")] "h" [] (done (v "h")))
       "core.check.join" ]
 
+/-- What an accessor yields when its place is held as a descriptor, the
+address of its data and a length: a slice, text, or a struct around a slice.
+`caller` holds the place that `back` yields and reads its length. -/
+def descriptorCases : List TraitCase :=
+  let case (name : String) (t : Ty) (ex : Bool) (p : Place KTm KTy → Place KTm KTy) : TraitCase :=
+    let mode : Mode := if ex then .mut else .shr
+    let lend : Arg KTm KTy := if ex then .mut (loc "x") else .shr (loc "x")
+    { name, structs := [wrapDecl]
+      fns := [("pair_get", pairGetSig),
+        ("back", { params := [("x", mode, t)], ret := .places [(ex, t)] })]
+      bodies := [("pair_get", pairGetBody), ("back", .retPlaces [loc "x"] [])]
+      sig := { params := [("x", mode, t)], ret := .owned usz }
+      body := .var "r" usz (.holdCall "y" { callee := .fn "back" } [lend] [] [] []
+        (.assign (loc "r") (.len (p (loc "y"))) (.release "y" [] (.ret (.copy (loc "r")) []))))
+      expect := "ok" }
+  [ case "an accessor yields a slice" (.slice u32) false id,
+    case "an accessor yields a slice exclusively" (.slice u32) true id,
+    case "an accessor yields text" .str false id,
+    case "an accessor yields a struct around a slice" (wrapOf (.slice u32)) false (.field · "v"),
+    case "an accessor yields a struct around a slice exclusively" (wrapOf (.slice u32)) true
+      (.field · "v") ]
+
 /-- The contents of slices, ranges and array values (`core.check.len`,
 `core.check.element`): lists of the prelude, which the kernel computes
 where they are built of constants. -/
@@ -3704,7 +3732,8 @@ def seqCases : List TraitCase :=
    { name := "an element written through by a call", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 1 (v "h"))), expect := "ok" },
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
-     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }] ++ coverCases
+     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }] ++ coverCases ++
+  descriptorCases
 
 /-- `fn f(a: &mut [Opt; 2], i: u64, j: u64; hi: @(i < 2), hj: @(j < 2)) -> bool` -/
 def twoIndexSig : Sig :=

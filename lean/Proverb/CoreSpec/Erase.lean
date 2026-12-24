@@ -704,6 +704,29 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
 
+/-- Whether a place of this type is held as a descriptor, the address of its
+data and a length: a slice, text, or a struct around one of them (the
+compiler's `Cx::descriptor`).
+
+A descriptor lives in a slot of some function, and the slot may end before
+the data does. So a place leaves a function as its descriptor, by value, and
+never as the address of the slot. A copy is the same place only if the
+descriptor is all there is: a write to another field of the struct would be
+lost. -/
+partial def descriptor (t : Kernel.Ty) : Except String Bool :=
+  match t with
+  | .slice _ | .str => pure true
+  | .named n .. => match P.structs.find? (·.name == n) with
+    | some d => do
+      if d.phantom then return false
+      let fields := (← structFields P t).map (·.2)
+      let around ← fields.anyM descriptor
+      if around && (← fields.filterM fun t => return (← rty P t).isRuntime).length != 1 then
+        .error (unsupported "a place that holds a slice next to other fields")
+      pure around
+    | none => pure false
+  | _ => pure false
+
 /-- The variants of an enum type, each with its payload as closed types. -/
 def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty)) :=
   match t with
@@ -918,7 +941,7 @@ def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Ker
   | some g =>
     -- the function takes the implementation's indices first; those that are
     -- its lengths are arguments of the instance too
-    let some sig := P.sigs.lookup g | throw (unsupported s!"no function {g}")
+    let some sig := runtimeSig P g | throw (unsupported s!"no function {g}")
     let lengths ← lengthKeys sig ((sig.generic.map Prod.fst).zip (idx.take i.indices.length))
     pure (g, ps.map (normTy P) ++ types ++ lengths, reqs ++ (← traitDecl P I).ownEv m evs)
   | none =>
@@ -994,10 +1017,12 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
       !(u matches .param _) &&
         (boundRefs P p).any fun b => mentionsParam u || (boundAt P b params s evs).args.any mentionsParam)
 
--- A slice result carries its descriptor by value, including when it is
--- the only result. The shared byte-pointer ABI cannot represent it.
-def returnsSlice : Result KTm KTy → Bool
-  | .places cs => cs.any fun e => (e.2 matches .slice _)
+-- A place with a descriptor is returned as the descriptor, including when it
+-- is the only result. The shared byte-pointer ABI cannot represent it.
+def returnsDescriptor : Result KTm KTy → Bool
+  | .places cs => cs.any fun e => match descriptor P e.2 with
+    | .ok d => d
+    | .error _ => true
   | _ => false
 
 -- The shared table ABI has entries only for members with owned results.
@@ -1024,7 +1049,7 @@ partial def forcedSpecialize : List String :=
     if sig.erased || sig.intrinsic.isSome then none
     else if hasOpenLength sig then some n
     else if sig.typeParams.isEmpty then none
-    else if hasAccessorTable P sig || returnsSlice sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
+    else if hasAccessorTable P sig || returnsDescriptor P sig.ret || sig.typeParams.any (fun p => sig.closed.contains p.name) ||
         (P.bodies.lookup n).isNone then some n
     else none
   go required
@@ -1786,7 +1811,8 @@ def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
   else pure ((params.map TyParam.name).zip args)
 
 /-- The runtime result of a function: its value, or a pointer per yielded
-place (a tuple of them for more than one). -/
+place, or the place's descriptor if it has one (a tuple of them for more than
+one). -/
 def resultRty : Result KTm KTy → Except String RTy
   | .owned t => do
     match ← rty P t with
@@ -1797,7 +1823,7 @@ def resultRty : Result KTm KTy → Except String RTy
     for (_, t) in cs do
       let r ← rty P t
       if r.isRuntime then
-        ptrs := ptrs ++ [if r matches .slice _ then r else RTy.ptr r]
+        ptrs := ptrs ++ [if ← descriptor P t then r else RTy.ptr r]
     match ptrs with
     | [one] => pure one
     | _ => pure (.tuple ptrs)
@@ -2866,13 +2892,15 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       pure (.call g as)
   emit (.assign ⟨tmp, []⟩ v)
   match comps with
-  | [(_, t)] => setName x (.place ⟨tmp, if t matches .slice _ then [] else [.deref]⟩ t)
+  | [(_, t)] =>
+    setName x (.place ⟨tmp, if ← liftE (descriptor P t) then [] else [.deref]⟩ t)
   | _ => do
     let mut parts := []
     let mut i := 0
     for (_, t) in comps do
       if (← liftE (rty P t)).isRuntime then
-        let path : List Proj := if t matches .slice _ then [.field i] else [.field i, .deref]
+        let path : List Proj :=
+          if ← liftE (descriptor P t) then [.field i] else [.field i, .deref]
         parts := parts ++ [some (Path.mk tmp path)]
         i := i + 1
       else parts := parts ++ [none]
@@ -2885,7 +2913,7 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
     | .whole path t => do
       let rt ← liftE (rty P t)
       if !rt.isRuntime then continue
-      if rt matches .slice _ then
+      if ← liftE (descriptor P t) then
         let tmp ← liftM (temp rt)
         emit (.assign ⟨tmp, []⟩ (.use (.read path.ir)))
         addrs := addrs ++ [(tmp, rt)]

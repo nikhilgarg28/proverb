@@ -244,14 +244,7 @@ impl<'p> Cx<'p> {
     /// [`Cx::close`] under the type parameters `scope`, whose bounds may
     /// fix their associated types.
     pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
-        let closed = t.subst_types_lens(s, &|n| match n
-            .param()
-            .and_then(|x| c::kernel::lookup(s, x))
-        {
-            Some(Ty::Array { len, .. }) => len.clone(),
-            _ => n.clone(),
-        });
-        self.norm(&closed, scope, &[])
+        self.norm(&replace(t, s), scope, &[])
     }
 
     pub(crate) fn impls(&self) -> c::kernel::Impls<'_, '_> {
@@ -399,7 +392,8 @@ impl<'p> Cx<'p> {
     /// The types evidence gives the parameters of the implementation
     /// `name`, then a [`length_key`] for each of its [`impl_lengths`]:
     /// erasure makes no term, so a length replaced in evidence is replaced
-    /// in its key.
+    /// in its key. Only closed evidence inside erasure has the keys. Core's
+    /// check takes the parameters' types alone, and never sees it.
     fn ev_types<'t>(&self, name: &str, types: &'t [Ty], indices: &[c::Tm]) -> Cow<'t, [Ty]> {
         if indices.is_empty() {
             return Cow::Borrowed(types);
@@ -719,6 +713,50 @@ impl<'p> Cx<'p> {
         })
     }
 
+    /// Whether a place of this type is held as a descriptor, the address of
+    /// its data and a length: a slice, text, or a struct around one of them.
+    ///
+    /// A descriptor lives in a slot of some function, and the slot may end
+    /// before the data does. So a place leaves a function as its descriptor,
+    /// by value, and never as the address of the slot. A copy is the same
+    /// place only if the descriptor is all there is: a write to another
+    /// field of the struct would be lost.
+    pub(crate) fn descriptor(&self, t: &Ty) -> Result<bool> {
+        let (name, args, evidence) = match t {
+            Ty::Slice { .. } | Ty::Str => return Ok(true),
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => (name, args, evidence),
+            _ => return Ok(false),
+        };
+        let Some(d) = self.structs.get(name.as_str()).filter(|d| !d.phantom) else {
+            return Ok(false);
+        };
+        let s = bind(&d.type_params, args)?;
+        let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
+        let close = |(_, t): &(String, Ty)| self.close_ev(t, &s, &evs, &d.type_params, &[]);
+        let fields: Vec<Ty> = d.fields.iter().map(close).collect();
+        let mut around = false;
+        for t in &fields {
+            around |= self.descriptor(t)?;
+        }
+        if around {
+            let mut runtime = 0;
+            for t in &fields {
+                runtime += usize::from(self.rty(t)?.is_runtime());
+            }
+            if runtime != 1 {
+                return Err(unsupported(
+                    "a place that holds a slice next to other fields",
+                ));
+            }
+        }
+        Ok(around)
+    }
+
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
         let Ty::Named {
@@ -736,24 +774,23 @@ impl<'p> Cx<'p> {
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
-        Ok(d.fields
+        d.fields
             .iter()
             .map(|(f, ft)| {
                 let ty = self.close_ev(ft, &s, &evs, &d.type_params, &[]);
-                // Slice references carry their descriptor with them. The
-                // slot holding a range descriptor may end before the data.
+                // A reference carries the descriptor of its place.
                 if matches!(
                     name.as_str(),
                     "std::lifetime::Ref" | "std::lifetime::RefMut"
                 ) && f == "pointer"
                     && let Ty::Ptr { target } = &ty
-                    && matches!(**target, Ty::Slice { .. })
+                    && self.descriptor(target)?
                 {
-                    return (f.clone(), (**target).clone());
+                    return Ok((f.clone(), (**target).clone()));
                 }
-                (f.clone(), ty)
+                Ok((f.clone(), ty))
             })
-            .collect())
+            .collect()
     }
 
     /// The variants of an enum type, each with its payload as closed types.

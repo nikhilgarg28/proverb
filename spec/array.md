@@ -10,9 +10,9 @@ Use `for (i, x) in r.iter().enumerate()` for both position and element.
 The named views borrow the same elements as `a[..]`, including when
 `N` is zero. Both views prove their length equals the array length.
 The shared view permits reads. After a mutable loan ends,
-the array contains the elements written through that view. The
-[slice splice model](slice.md) describes the write back to the original
-array. Neither operation copies the elements or requires allocation.
+the array contains the elements written through that view, as the
+splice in the contract says (see [slice operations](slice.md)). Neither
+operation copies the elements or requires allocation.
 
 ```
 impl<T: ?Discard, const N: usize> [T; N] {
@@ -28,61 +28,13 @@ impl<T: ?Discard, const N: usize> [T; N] {
 }
 ```
 
-Direct borrowed steps take the remaining slice as their input.
-`next` and `next_back` split one element from that
-slice and return the rest. Pass the rest to the next step. The caller
-proves that a front step has an element and that a back step names the
-last position. The mutable forms restore the element and the rest when
-their loans end. Each step proves that exactly one element was removed.
-Both `advance` and `advance_mut` prove that exactly `n` elements were
-skipped. Skipping the entire input gives an empty rest. A mutable
-skip restores the resulting suffix while preserving the skipped prefix.
+To step by hand without an iterator, split the remaining slice:
+`split_first` and `split_last` lend one element and the rest, and
+`s[n..]` skips `n` elements. The mutable forms restore the parent when
+their loans end. See [slice operations](slice.md).
 
-```
-pub fn next<T: ?Discard>(a: &[T]) -> (x: &T, rest: &[T])
-    needs(@(0 < a.len()))
-    gives(@(x === a[0]), @(rest === a[1..]), @(rest.len() + 1 === a.len()))
-
-pub fn next_back<T: ?Discard>(a: &[T], i: usize) -> (x: &T, rest: &[T])
-    needs(@(i < a.len()), @(i + 1 === a.len()))
-    gives(@(x === a[i]), @(rest === a[..i]), @(rest.len() + 1 === a.len()))
-
-pub fn next_mut<T: ?Discard>(a: &mut [T]) -> (x: &mut T, rest: &mut [T])
-    needs(@(0 < a.len()))
-    gives(
-        @(x === a[0]),
-        @(rest === a[1..]),
-        @(final!(a) === a.update(0, final!(x)).splice(1, a.len(), final!(rest))),
-        @(rest.len() + 1 === a.len()),
-    )
-
-pub fn next_back_mut<T: ?Discard>(a: &mut [T], i: usize) -> (x: &mut T, rest: &mut [T])
-    needs(@(i < a.len()), @(i + 1 === a.len()))
-    gives(
-        @(x === a[i]),
-        @(rest === a[..i]),
-        @(final!(a) === a.update(i, final!(x)).splice(0, i, final!(rest))),
-        @(rest.len() + 1 === a.len()),
-    )
-
-pub fn remaining<T: ?Discard>(it: &[T]) -> (n: usize) gives(@(n === it.len()))
-
-pub fn advance<T: ?Discard>(it: &[T], n: usize) -> (rest: &[T])
-    needs(@(n <= it.len()))
-    gives(@(rest === it[n..]), @(rest.len() + n === it.len()))
-
-pub fn advance_mut<T: ?Discard>(it: &mut [T], n: usize) -> (rest: &mut [T])
-    needs(@(n <= it.len()))
-    gives(
-        @(rest === it[n..]),
-        @(final!(it) === it.splice(n, it.len(), final!(rest))),
-        @(rest.len() + n === it.len()),
-    )
-```
-
-The [implementation](../std/array/array.prvb) uses the disjoint return
-contracts of [slice](slice.md). The [test](../std/array/check.py) compares
-both ends, remaining length and the sum of elements with Rust.
+`std/array/check.py` compares both ends, the remaining length and the
+elements seen with Rust.
 
 ## Const lengths in implementation heads
 
