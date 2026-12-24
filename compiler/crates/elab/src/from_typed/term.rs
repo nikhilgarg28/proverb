@@ -399,16 +399,43 @@ pub(super) fn rewrite_term(st: &mut Store, t: Tm, from: Tm, to: Tm) -> Option<Tm
     Some(c::terms::instantiate(st, open, to))
 }
 
-/// `(fun x => b) a ..` with its head redexes reduced.
-pub(super) fn beta_head(st: &mut Store, mut t: Tm) -> Tm {
-    while let Some((f, a)) = app(st, t) {
-        let f = beta_head(st, f);
-        match st.tm_view(f) {
-            View::Lam { body, .. } => t = c::terms::instantiate(st, body, a),
-            _ => return mk::app(st, f, a),
+/// `body` with the variables of the binders just outside it replaced by
+/// `values`, the outermost binder's first, in one walk.
+fn instantiate_all(st: &mut Store, body: Tm, values: &[Tm]) -> Tm {
+    let n = values.len();
+    replace(st, body, &|_, _| false, &mut |st, u, depth| {
+        if st.info(u.0).loose() <= depth {
+            return Some(u);
         }
+        let View::Bound { i } = st.tm_view(u) else {
+            return None;
+        };
+        let out = (i - depth) as usize;
+        Some(match n.checked_sub(out + 1) {
+            Some(at) => c::terms::shift(st, values[at], depth),
+            None => mk::bound(st, i - n as u32),
+        })
+    })
+}
+
+/// `(fun x => b) a ..` with its head redexes reduced.
+pub(super) fn beta_head(st: &mut Store, t: Tm) -> Tm {
+    let mut t = t;
+    loop {
+        let (f, args) = mk::spine(st, t);
+        let (mut body, mut taken) = (f, 0);
+        while taken < args.len()
+            && let View::Lam { body: inner, .. } = st.tm_view(body)
+        {
+            (body, taken) = (inner, taken + 1);
+        }
+        if taken == 0 {
+            return t;
+        }
+        let (values, rest) = args.split_at(taken);
+        let reduced = instantiate_all(st, body, values);
+        t = mk::apps(st, reduced, rest.iter().copied());
     }
-    t
 }
 
 /// An equation `h : t = v` at the type `ty`, of universe `level`.

@@ -776,7 +776,7 @@ impl Host<'_, '_> {
     /// The value of the definition `name`.
     fn value_of(&mut self, name: &str) -> Option<Tm> {
         let body = self.logic.k.body_of(self.logic.st, name)?;
-        Some(c::tree::id(self.logic.st, &c::tree::embed(&body)))
+        Some(c::kernel::embed(self.logic.st, &body))
     }
 
     /// How `proof`, of the proposition `states`, opens a call of the
