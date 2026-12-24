@@ -2,13 +2,13 @@
 // An arena whose first page is a local of the running function. Its later
 // pages come from the heap on demand, and one `Vec` after another takes its
 // memory from either. The `using` block has the whole page again before the
-// frame ends (`mem.inline-block`, `ops.using.deed`).
+// frame ends (`mem.block`, `ops.using.deed`).
 use foundation::logical;
 use foundation::logical::Nat;
 
 use std::alloc::{Allocator, Arena, Issuer, Raw};
 use std::heap::{Bytes, Receipt};
-use std::mem::{INLINE, InlineBlock};
+use std::mem::{INLINE, MemBlock};
 use std::ops::{abort, assert};
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
@@ -32,7 +32,7 @@ fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: 
 
 // The page is in this frame, so every call pays for a megabyte of stack.
 fn work() -> bool needs(&Heap, &Abort) {
-    let mut page = InlineBlock<1048576, 4096>::new();
+    let mut page = MemBlock<1048576, 4096>::new();
     using <a> &mut page as p {
         let raw = Raw<a, 1048576>::adopt<4096, INLINE>(p);
         let issuer: Issuer = Receipt::issuer(snap!(raw.ticket));
