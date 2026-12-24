@@ -371,6 +371,27 @@ fn listed_map(ls: &mut [Listed], m: &mut dyn Map) {
     }
 }
 
+/// The name of the `n`th parameter found for the placeholder `x`
+/// (`elab.join.common`).
+pub fn found_name(x: &str, n: usize) -> String {
+    format!("{x}.{n}")
+}
+
+/// Which of the parameters found for the placeholder `x` is named `y`.
+pub fn found_index(x: &str, y: &str) -> Option<usize> {
+    y.strip_prefix(x)?.strip_prefix('.')?.parse().ok()
+}
+
+/// The `n`th parameter found for the placeholder `x`, of type `t`: a value
+/// where `t` is a shape's type, and otherwise a fact.
+pub fn found_param(st: &Store, x: &str, n: usize, t: Tm) -> (String, LogicalTy) {
+    let a = match st.tm_view(t) {
+        View::ShapeTy { s } => LogicalTy::Snap { s },
+        _ => LogicalTy::Ty { r#type: t },
+    };
+    (found_name(x, n), a)
+}
+
 impl Stmt {
     /// The statements written directly in this one: its continuation, a
     /// join point's or loop's body, and the arms of a `case`.
@@ -437,7 +458,7 @@ impl Stmt {
                     LogicalTy::Ty { r#type } if let Some(facts) = spliced(*r#type) => facts
                         .iter()
                         .enumerate()
-                        .map(|(n, p)| (format!("{x}.{n}"), LogicalTy::Ty { r#type: *p }))
+                        .map(|(n, p)| found_param(st, &x, n, *p))
                         .collect(),
                     _ => vec![(x, a)],
                 })

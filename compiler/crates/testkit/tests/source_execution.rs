@@ -572,3 +572,31 @@ fn an_assert_form_proves_only_its_condition() {
         assert_eq!(error.code, code, "{source}: {}", error.rendered);
     }
 }
+
+#[test]
+fn a_loop_s_exit_knows_what_its_condition_came_to() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
+}
+
+/// What a loop's exit knows of its condition is about the values the
+/// condition read, and is known only where every exit knows it
+/// (`logic.facts.loop-exit`, `logic.version`).
+#[test]
+fn a_loop_s_exit_knows_only_its_condition() {
+    const SMALL: &str = "fn small(x: u32) -> (r: bool) gives(@(r <==> x < 7)) { x < 7 }\n";
+    const AT: &str = "fn f(xs: &[u32]) needs(@(0 < xs.len())) { let mut at = 0usize; \
+        let mut h: @(at < xs.len()) = _; while xs[at] != 7 { at = 0; h = _; } ";
+    for source in [
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ if v == 9 {{ break; }} v = 0; }} prove!(v < 7); }}"
+        ),
+        format!(
+            "{SMALL}fn f(n: u32) {{ let mut v = n; while !small(v) {{ v = 0; }} v = 9; prove!(v < 7); }}"
+        ),
+        format!("{AT}at = 0; h = _; prove!(xs[at] === 7); }}"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
+    }
+}
