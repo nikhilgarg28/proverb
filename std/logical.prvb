@@ -5,6 +5,8 @@
 // `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
+use std::proof::Goal;
+
 #[attr(Lang { item: "model" })]
 pub trait Model {
     type M;
@@ -151,8 +153,7 @@ impl DecidableEq for Nat {
     }
 
     logic fn decides(a: Nat, b: Nat) -> @(<Nat as DecidableEq>::same(a, b) === true <==> a === b) {
-        rewrite <Nat as DecidableEq>::same(a, b) => unfold!(<Nat as DecidableEq>::same(a, b));
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -162,8 +163,7 @@ impl DecidableEq for Int {
     }
 
     logic fn decides(a: Int, b: Int) -> @(<Int as DecidableEq>::same(a, b) === true <==> a === b) {
-        rewrite <Int as DecidableEq>::same(a, b) => unfold!(<Int as DecidableEq>::same(a, b));
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -175,8 +175,7 @@ impl DecidableEq for bool {
     logic fn decides(a: bool, b: bool) -> @(
         <bool as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <bool as DecidableEq>::same(a, b) => unfold!(<bool as DecidableEq>::same(a, b));
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 

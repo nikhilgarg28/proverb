@@ -1,19 +1,18 @@
 //~ question: Does opening a decidable fn in a proof open what decides it too?
 //~ spec: logic.decide.fn, logic.decide.known
 
+use std::proof::Goal;
+
 #[decidable]
 logic fn even(n: Nat) -> Prop { n % 2 === 0 }
 
 logic fn half(n: Nat) -> Nat { if decide!(even(n)) { n / 2 } else { 0 } }
 
 logic fn four() -> @(half(4) === 2) {
-    rewrite half(4) => unfold!(half(4));
-    rewrite even(4) => unfold!(even(4));
-    _
+    prove!(_) by |g: Goal| g.open(names!(half, even)).check()
 }
 logic fn odd(n: Nat, h: @(decide!(even(n)) === false)) -> @(n % 2 === 1) {
-    rewrite even(n) => unfold!(even(n));
-    _
+    prove!(_) by |g: Goal| g.open(names!(even)).check()
 }
 
 fn main() {}

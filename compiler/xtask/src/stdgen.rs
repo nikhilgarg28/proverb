@@ -86,6 +86,7 @@ fn tuples() -> String {
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
          use std::logical::{DecidableEq, PartialEquiv, Equiv, ExactEquiv};\n\
          use std::option::Option;\n\
+         use std::proof::Goal;\n\
          \n\
          // `&&` taken apart and put together. The laws below name each part\n\
          // with these: a `_` for each would read every fact before it.\n\
@@ -199,8 +200,10 @@ fn tuple_impls(n: usize) -> String {
         let terms: Vec<_> = (0..n).map(of).collect();
         format!("decide!({})", terms.join(" && "))
     };
+    let open_same =
+        "        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()\n";
     let (decided, decides) = if n == 0 {
-        ("true".to_string(), "        _\n".to_string())
+        ("true".to_string(), open_same.to_string())
     } else {
         let list = |of: &dyn Fn(usize) -> String| (0..n).map(of).collect::<Vec<_>>().join(", ");
         let tuple = |x: &str| {
@@ -211,7 +214,9 @@ fn tuple_impls(n: usize) -> String {
             "        let law: @(\n\
              \x20           forall|{binders}| {same} === true <==> {a} === {b}\n\
              \x20       ) = _;\n\
-             \x20       law({components})\n",
+             \x20       let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =\n\
+             \x20           law({components});\n\
+             {open_same}",
             binders = list(&|i| format!("a{i}: A{i}, b{i}: A{i}")),
             same = conjunction(&|i| format!("a{i} === b{i}")),
             a = tuple("a"),
@@ -333,10 +338,7 @@ fn tuple_impls(n: usize) -> String {
          \x20   {{\n        {decided}\n    }}\n\
          \x20   logic fn decides(a: Self, b: Self)\n\
          \x20       -> @(<Self as DecidableEq>::same(a, b) === true <==> a === b)\n\
-         \x20   {{\n\
-         \x20       rewrite <Self as DecidableEq>::same(a, b)\n\
-         \x20           => unfold!(<Self as DecidableEq>::same(a, b));\n\
-         {decides}    }}\n\
+         \x20   {{\n{decides}    }}\n\
          }}\n\
          \n\
          {po_head}\n\

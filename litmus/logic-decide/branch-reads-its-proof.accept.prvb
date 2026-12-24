@@ -1,27 +1,26 @@
 //~ question: Does a proof see through a fn whose branches read their proofs of the condition?
 //~ spec: logic.decide.facts
 
+use std::proof::Goal;
+
 logic fn pred(n: Nat, h: @(n > 0)) -> Nat { n }
 logic fn pred_is(n: Nat, h: @(n > 0)) -> @(pred(n, h) === n) {
-    rewrite pred(n, h) => unfold!(pred(n, h));
-    _
+    prove!(_) by |g: Goal| g.open(names!(pred)).check()
 }
 
 logic fn down(n: Nat) -> Nat { if h: decide!(n > 0) { pred(n, h) } else { 0 } }
 
 logic fn positive(n: Nat, h: @(n > 0), c: @(decide!(n > 0) === true)) -> @(down(n) === n) {
-    rewrite down(n) => unfold!(down(n));
     let e = pred_is(n, h);
-    _
+    prove!(_) by |g: Goal| g.open(names!(down)).check()
 }
 logic fn both(n: Nat) -> @(down(n) === n) {
-    rewrite down(n) => unfold!(down(n));
     if h: decide!(n > 0) {
         let e = pred_is(n, h);
-        _
+        prove!(_) by |g: Goal| g.open(names!(down)).check()
     } else {
         let zero: @(n === 0) = _;
-        _
+        prove!(_) by |g: Goal| g.open(names!(down)).check()
     }
 }
 

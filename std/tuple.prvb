@@ -8,6 +8,7 @@
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 use std::logical::{DecidableEq, PartialEquiv, Equiv, ExactEquiv};
 use std::option::Option;
+use std::proof::Goal;
 
 // `&&` taken apart and put together. The laws below name each part
 // with these: a `_` for each would read every fact before it.
@@ -72,8 +73,7 @@ impl DecidableEq for () {
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
-        _
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -184,9 +184,10 @@ impl<A0: ?Discard + DecidableEq> DecidableEq for (A0,) {
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(forall |a0: A0, b0: A0| decide!(a0 === b0) === true <==> (a0,) === (b0,)) = _;
-        law(a.0, b.0)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -320,12 +321,13 @@ impl<A0: ?Discard + DecidableEq, A1: ?Discard + DecidableEq> DecidableEq for (A0
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |a0: A0, b0: A0, a1: A1, b1: A1|
                 decide!(a0 === b0 && a1 === b1) === true <==> (a0, a1) === (b0, b1)
         ) = _;
-        law(a.0, b.0, a.1, b.1)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -496,13 +498,14 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2|
                 decide!(a0 === b0 && a1 === b1 && a2 === b2) === true
                     <==> (a0, a1, a2) === (b0, b1, b2)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -712,13 +715,14 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2, a3: A3, b3: A3|
                 decide!(a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3) === true
                     <==> (a0, a1, a2, a3) === (b0, b1, b2, b3)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -964,13 +968,14 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |a0: A0, b0: A0, a1: A1, b1: A1, a2: A2, b2: A2, a3: A3, b3: A3, a4: A4, b4: A4|
                 decide!(a0 === b0 && a1 === b1 && a2 === b2 && a3 === b3 && a4 === b4) === true
                     <==> (a0, a1, a2, a3, a4) === (b0, b1, b2, b3, b4)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -1274,7 +1279,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -1294,7 +1298,9 @@ impl<
                     === true
                     <==> (a0, a1, a2, a3, a4, a5) === (b0, b1, b2, b3, b4, b5)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -1662,7 +1668,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -1687,7 +1692,9 @@ impl<
                     === true
                     <==> (a0, a1, a2, a3, a4, a5, a6) === (b0, b1, b2, b3, b4, b5, b6)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -2127,7 +2134,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -2155,7 +2161,9 @@ impl<
                     === true
                     <==> (a0, a1, a2, a3, a4, a5, a6, a7) === (b0, b1, b2, b3, b4, b5, b6, b7)
         ) = _;
-        law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6, a.7, b.7)
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(a.0, b.0, a.1, b.1, a.2, b.2, a.3, b.3, a.4, b.4, a.5, b.5, a.6, b.6, a.7, b.7);
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -2673,7 +2681,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -2705,26 +2712,28 @@ impl<
                     <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8)
                         === (b0, b1, b2, b3, b4, b5, b6, b7, b8)
         ) = _;
-        law(
-            a.0,
-            b.0,
-            a.1,
-            b.1,
-            a.2,
-            b.2,
-            a.3,
-            b.3,
-            a.4,
-            b.4,
-            a.5,
-            b.5,
-            a.6,
-            b.6,
-            a.7,
-            b.7,
-            a.8,
-            b.8,
-        )
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(
+                a.0,
+                b.0,
+                a.1,
+                b.1,
+                a.2,
+                b.2,
+                a.3,
+                b.3,
+                a.4,
+                b.4,
+                a.5,
+                b.5,
+                a.6,
+                b.6,
+                a.7,
+                b.7,
+                a.8,
+                b.8,
+            );
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -3327,7 +3336,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -3362,28 +3370,30 @@ impl<
                     <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
                         === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9)
         ) = _;
-        law(
-            a.0,
-            b.0,
-            a.1,
-            b.1,
-            a.2,
-            b.2,
-            a.3,
-            b.3,
-            a.4,
-            b.4,
-            a.5,
-            b.5,
-            a.6,
-            b.6,
-            a.7,
-            b.7,
-            a.8,
-            b.8,
-            a.9,
-            b.9,
-        )
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(
+                a.0,
+                b.0,
+                a.1,
+                b.1,
+                a.2,
+                b.2,
+                a.3,
+                b.3,
+                a.4,
+                b.4,
+                a.5,
+                b.5,
+                a.6,
+                b.6,
+                a.7,
+                b.7,
+                a.8,
+                b.8,
+                a.9,
+                b.9,
+            );
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -4077,7 +4087,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -4115,30 +4124,32 @@ impl<
                     <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
                         === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10)
         ) = _;
-        law(
-            a.0,
-            b.0,
-            a.1,
-            b.1,
-            a.2,
-            b.2,
-            a.3,
-            b.3,
-            a.4,
-            b.4,
-            a.5,
-            b.5,
-            a.6,
-            b.6,
-            a.7,
-            b.7,
-            a.8,
-            b.8,
-            a.9,
-            b.9,
-            a.10,
-            b.10,
-        )
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(
+                a.0,
+                b.0,
+                a.1,
+                b.1,
+                a.2,
+                b.2,
+                a.3,
+                b.3,
+                a.4,
+                b.4,
+                a.5,
+                b.5,
+                a.6,
+                b.6,
+                a.7,
+                b.7,
+                a.8,
+                b.8,
+                a.9,
+                b.9,
+                a.10,
+                b.10,
+            );
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
@@ -4933,7 +4944,6 @@ impl<
     logic fn decides(a: Self, b: Self) -> @(
         <Self as DecidableEq>::same(a, b) === true <==> a === b
     ) {
-        rewrite <Self as DecidableEq>::same(a, b) => unfold!(<Self as DecidableEq>::same(a, b));
         let law: @(
             forall |
                 a0: A0,
@@ -4974,32 +4984,34 @@ impl<
                     <==> (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)
                         === (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11)
         ) = _;
-        law(
-            a.0,
-            b.0,
-            a.1,
-            b.1,
-            a.2,
-            b.2,
-            a.3,
-            b.3,
-            a.4,
-            b.4,
-            a.5,
-            b.5,
-            a.6,
-            b.6,
-            a.7,
-            b.7,
-            a.8,
-            b.8,
-            a.9,
-            b.9,
-            a.10,
-            b.10,
-            a.11,
-            b.11,
-        )
+        let opened: @(unfold!(<Self as DecidableEq>::same(a, b)) === true <==> a === b) =
+            law(
+                a.0,
+                b.0,
+                a.1,
+                b.1,
+                a.2,
+                b.2,
+                a.3,
+                b.3,
+                a.4,
+                b.4,
+                a.5,
+                b.5,
+                a.6,
+                b.6,
+                a.7,
+                b.7,
+                a.8,
+                b.8,
+                a.9,
+                b.9,
+                a.10,
+                b.10,
+                a.11,
+                b.11,
+            );
+        prove!(_) by |g: Goal| g.open(names!(<Self as DecidableEq>::same)).check()
     }
 }
 
