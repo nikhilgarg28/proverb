@@ -41,6 +41,7 @@ mod decision;
 mod decisions;
 mod declared;
 mod derived;
+mod embedded;
 mod equations;
 mod quotient;
 mod term;
