@@ -1,6 +1,6 @@
 //! Finite instantiation over parameter flow graphs, independent of
-//! the syntax used to collect calls.
-use proverb_unify::{Pattern, solve_observed};
+//! the syntax used to collect calls and type applications.
+use crate::{Pattern, solve_observed};
 use std::collections::BTreeSet;
 
 fn contains(part: &Pattern, whole: &Pattern) -> bool {
@@ -25,7 +25,7 @@ fn variables(p: &Pattern, out: &mut BTreeSet<usize>) {
 /// Only local parameter positions participate in unification. Never
 /// cache a program index, a call location or a cycle verdict.
 #[derive(Hash, PartialEq, Eq)]
-pub(super) struct Query {
+pub struct Query {
     pub actual: Vec<Pattern>,
     pub formal: Vec<Pattern>,
     pub callers: usize,
@@ -33,14 +33,14 @@ pub(super) struct Query {
     pub unknown: bool,
 }
 
-pub(super) fn variable(i: usize, side: usize) -> Pattern {
+pub fn variable(i: usize, side: usize) -> Pattern {
     Pattern::Variable(2 * i + side)
 }
 
 impl Query {
     /// Unify a call and candidate together. A strict subterm decreases,
     /// disjoint variables have no dependency, and projections can grow.
-    pub(super) fn solve(&self) -> Vec<(usize, usize, bool)> {
+    pub fn solve(&self) -> Vec<(usize, usize, bool)> {
         let observed: Vec<_> = (0..self.callers)
             .map(|i| variable(i, 0))
             .chain((0..self.callees).map(|i| variable(i, 1)))
@@ -80,9 +80,15 @@ impl Query {
 
 /// Return the first growing edge on a cycle, retaining its source location
 /// through the caller's parallel list of origins.
-pub(crate) fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Option<usize> {
+pub fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Option<usize> {
+    growing_edges(count, flows).1.first().copied()
+}
+
+/// Every growing edge on a cycle, in the order of `flows`, after the
+/// component of each parameter, which is empty when no edge grows.
+pub fn growing_edges(count: usize, flows: &[(usize, usize, bool)]) -> (Vec<usize>, Vec<usize>) {
     if !flows.iter().any(|&(_, _, grows)| grows) {
-        return None;
+        return (vec![], vec![]);
     }
     let mut adjacency = vec![vec![]; count];
     for &(a, b, _) in flows {
@@ -96,9 +102,13 @@ pub(crate) fn growing_edge(count: usize, flows: &[(usize, usize, bool)]) -> Opti
             root[m] = members[0];
         }
     });
-    flows
-        .iter()
-        .position(|&(a, b, grows)| grows && root[a] == root[b])
+    let edges = (0..flows.len())
+        .filter(|&i| {
+            let (a, b, grows) = flows[i];
+            grows && root[a] == root[b]
+        })
+        .collect();
+    (root, edges)
 }
 
 #[cfg(test)]
@@ -125,7 +135,7 @@ mod tests {
 
     #[test]
     fn equal_equations_can_observe_different_parameters_or_projections() {
-        let mut memo = crate::intern::FxMap::default();
+        let mut memo = std::collections::HashMap::new();
         let mut solve = |callees, unknown| {
             let q = Query {
                 actual: vec![variable(0, 0)],

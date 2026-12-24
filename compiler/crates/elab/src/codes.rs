@@ -3,7 +3,7 @@
 use proverb_syntax::Code;
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
-pub const GROWING_RECURSION: Code = Code(237);
+pub use proverb_types::codes::GROWING_RECURSION;
 pub const NOT_YET: Code = Code(300);
 /// What P0300 asks of the programmer: it marks a limit of the compiler,
 /// never an error in the program.
