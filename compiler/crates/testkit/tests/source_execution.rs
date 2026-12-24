@@ -390,6 +390,29 @@ fn a_loop_to_a_computed_end_indexes_a_slice() {
 }
 
 #[test]
+fn a_flag_known_by_another_name_decides_what_it_means() {
+    assert_source_returns_42(include_str!("source-runs/flag-through-a-result.prvb"));
+}
+
+/// The flag's other value says nothing, and neither does another flag.
+#[test]
+fn a_flag_known_by_another_name_decides_nothing_else() {
+    const FNS: &str = "fn dec(x: u32) -> (r: u32, q: bool) needs(@(0 < x)) \
+        gives(@(r + 1 === x), @(!q ==> r !== 0)) { (x - 1, x == 1) }\n\
+        fn same(b: bool) -> (r: bool) gives(@(r === b)) { b }\n";
+    for body in [
+        "let (r, q) = dec(n); if same(q) { prove!(0 < r); }",
+        "let (r, q) = dec(n); if same(q) { return; } prove!(q === true);",
+        "let (r, q) = dec(n); if same(c) { return; } prove!(0 < r);",
+    ] {
+        let source = format!("{FNS}fn f(n: u32, c: bool) needs(@(0 < n)) {{ {body} }}");
+        let report = proverb_testkit::litmus::report(&source);
+        let error = report.all().next().expect(&source);
+        assert_eq!(error.code, "P0312", "{body}: {}", error.rendered);
+    }
+}
+
+#[test]
 fn a_tuple_type_names_a_local() {
     assert_source_returns_42(include_str!("source-runs/tuple-type-names-local.prvb"));
 }
