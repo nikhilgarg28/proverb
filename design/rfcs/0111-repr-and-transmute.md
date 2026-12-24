@@ -18,9 +18,10 @@ the text of `trust.layout`, `mem.layout` and `types.struct`. It depends on
 proofs computing the size and alignment of every concrete type, which the
 owner chose on 2026-12-23 and which RFC 0112 specifies.
 
-Nothing in this RFC has been built or run. Its choices are T1 to T9 in the
-issue. The text below takes the owner's answer to T1 to T8, and the recommended
-one to T9, which is open. The rules are in
+Its `align(..)` is being built with `const` parameters, for a stack block with a
+size and an alignment. Nothing else in it has been built or run. Its choices are
+T1 to T11 in the issue. The text below takes the owner's answers, and the
+recommended ones to T9 and T11, which are open. The rules are in
 [chapter 111](../../spec/111-proposed-fixed-layouts.md).
 
 ## Motivation
@@ -92,7 +93,7 @@ fn asked(n: u8) -> Option<bool> {
 | `repr(transparent)` | a struct | the layout and the calling convention of its one field with bytes |
 | `repr(u8)` and the other integer types of at most 64 bits | an enum whose variants have no bytes besides the tag | the size, alignment and values of that integer |
 | `repr(C, u8)` and the others | an enum | the tag, then a C union of the variants, each a C struct |
-| `repr(align(N))`, alone or with `C` | a struct | an alignment of at least `N` |
+| `repr(align(N))`, alone or with `C` | a struct | an alignment of at least `N`, a number, a constant or a const parameter |
 
 Logical fields take no space, so they count for none of this:
 
@@ -389,7 +390,25 @@ step for it belongs with `Grant`, after the Heap lands.
 ### Alignment, and no `packed` (`layout.repr.align`)
 
 `repr(align(N))` raises a struct's alignment to `N`, a power of two up to
-2^29, and rounds its size up to it. It never lowers one.
+2^28, and rounds its size up to it. It never lowers one. Rust allows 2^29, which
+GCC refuses, so a program would build with some backends and not with C.
+
+`N` is a number, a constant or a const parameter of the struct, so one
+struct serves for every alignment:
+
+```proverb
+#[repr(align(ALIGN))]
+struct Block<const N: usize, const ALIGN: usize> { bytes: [u8; N] }     // Block<4096, 16>
+```
+
+A const parameter can be given a number that is no alignment, as in
+`Block<4096, 100>`. A layout has to be defined there too, since a proof may name the
+type. A proof sees the struct as if it had no `align`, and a program that has
+such a type at run time is not built, as with a type over the size limit.
+(Choice T11, open.) So generic code cannot claim that a `Block<N, A>` is
+aligned to `A` without a proof that `A` is a power of two. The derive of
+`IntoBytes` refuses a struct with a const parameter in `align`, since the bytes
+after the last field depend on it.
 
 `packed` is not provided. A borrow of a packed field would be unaligned, so
 every rule about borrowing a field would need an exception. A format with
@@ -429,14 +448,14 @@ by byte unless it asks to.
 
 | Rule | Examples |
 |---|---|
-| `layout.repr` | `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-parameter-without-c.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-without-variants.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json` |
+| `layout.repr` | `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb`, `litmus/layout-repr/enum-c-alone.reject.prvb`, `litmus/layout-repr/enum-parameter-without-c.reject.prvb`, `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-without-variants.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb`, `litmus/layout-repr/on-extern-struct.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json` |
 | `layout.repr.c` | `litmus/layout-repr/c-offset-is-padded.reject.prvb`, `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/c-union.accept.prvb` |
 | `layout.repr.transparent` | `litmus/layout-repr/transparent-generic.accept.prvb`, `litmus/layout-repr/transparent-two-fields.reject.prvb`, `litmus/layout-repr/transparent-two-parameters.reject.prvb` |
 | `layout.repr.tag` | `litmus/layout-repr/enum-payload-without-c.reject.prvb`, `litmus/layout-repr/enum-tag-is-stored.accept.prvb`, `litmus-packages/layout-repr/enum-tag-out-of-range.reject.json`, `litmus-packages/layout-repr/enum-tag-repeated.reject.json`, `litmus-packages/layout-repr/enum-tag-sizes.accept.json`, `litmus-packages/layout-repr/enum-tag-without-repr.reject.json`, `litmus-packages/layout-repr/union-tag.reject.json`, `litmus-packages/transmute/enum-signed-tag.accept.json`, `litmus-packages/transmute/enum-tag.accept.json`, `litmus-packages/transmute/enum-tags-to-the-end.accept.json` |
-| `layout.repr.align` | `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
+| `layout.repr.align` | `litmus/layout-repr/align-by-own-size.reject.prvb`, `litmus/layout-repr/align-by-parameter.accept.prvb`, `litmus/layout-repr/align-inside-option.accept.prvb`, `litmus/layout-repr/align-no-bytes.reject.prvb`, `litmus/layout-repr/align-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-not-a-power.reject.prvb`, `litmus/layout-repr/align-parameter-unknown.reject.prvb`, `litmus/layout-repr/align-raises.accept.prvb`, `litmus/layout-repr/align-too-large.reject.prvb`, `litmus/layout-repr/packed.reject.prvb`, `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/transmute/view-page.accept.prvb` |
 | `layout.offset` | `litmus/layout-repr/c-struct.accept.prvb`, `litmus/layout-repr/offset-of-a-proof.reject.prvb`, `litmus/layout-repr/offset-without-repr.reject.prvb` |
 | `bytes.class` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/generic-some-bytes.reject.prvb` |
-| `bytes.class.derive` | `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
+| `bytes.class.derive` | `litmus/bytes-class/align-parameter-padding.reject.prvb`, `litmus/bytes-class/bool-field-any-bytes.reject.prvb`, `litmus/bytes-class/bool-field.accept.prvb`, `litmus/bytes-class/drop.reject.prvb`, `litmus/bytes-class/enum-payload-into.reject.prvb`, `litmus/bytes-class/extern-struct.accept.prvb`, `litmus/bytes-class/generic-aligned.reject.prvb`, `litmus/bytes-class/generic-one-type.accept.prvb`, `litmus/bytes-class/generic-padding.reject.prvb`, `litmus/bytes-class/generic-without-bound.reject.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/padding-into.reject.prvb`, `litmus/bytes-class/payload-proof.reject.prvb`, `litmus/bytes-class/plain-struct.accept.prvb`, `litmus/bytes-class/pointer-field.reject.prvb`, `litmus/bytes-class/proof-field.reject.prvb`, `litmus/bytes-class/without-repr.reject.prvb`, `litmus-packages/bytes-class/token-field.reject.json` |
 | `bytes.value` | `litmus/bytes-class/byte-order.accept.prvb`, `litmus/bytes-class/padding-from.accept.prvb`, `litmus/bytes-class/round-trip-over-limit.reject.prvb`, `litmus/bytes-class/round-trip.accept.prvb`, `litmus/bytes-class/same-model-same-bytes.reject.prvb`, `litmus/transmute/two-bools-by-hand.accept.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
 | `bytes.order` | `litmus/bytes-class/byte-order-other.reject.prvb`, `litmus/bytes-class/byte-order.accept.prvb` |
 | `transmute.value` | `litmus/bytes-class/without-derive.reject.prvb`, `litmus/transmute/bool-unknown.reject.prvb`, `litmus/transmute/generic-size-unknown.reject.prvb`, `litmus/transmute/int-to-float.accept.prvb`, `litmus/transmute/packet.accept.prvb`, `litmus/transmute/sizes-differ.reject.prvb`, `litmus/transmute/types-not-written.reject.prvb`, `litmus-packages/transmute/enum-value.accept.json` |
@@ -515,15 +534,17 @@ a proof where the caller has one, and states which value results.
 
 ## Unresolved questions
 
-T9, whether a call writes both types, is open in
-[the issue](../../issues/repr-and-transmute.md). T1 to T8 are settled.
+T9, whether a call writes both types, and T11, what an `align` does for a const
+parameter that is not a power of two, are open in
+[the issue](../../issues/repr-and-transmute.md). The others are settled.
 The build, in order:
 
 1. Done: scalar alignments from the target (PR 546, merged into the branch
    of PR 463). `u64` is aligned to 4 on i686 and `u128` to 8 on s390x, for
    proofs and for every backend. It needed none of the choices above.
 2. `repr`, tag values and `offset_of!`, in Lean first and then in the
-   backends and the proof rule, with the front end.
+   backends and the proof rule, with the front end. `align(..)` comes first, with
+   `const` parameters.
 3. The C backend's portable `u128` in the target's byte order, then the
    three classes, their derives and their logical members, with the
    round-trip laws proved in Lean.

@@ -8,5 +8,5 @@ struct Row {
 }
 
 fn main() -> usize {
-    offset_of!(Row, count) //~ error[P0296]: `Row` has no fixed layout
+    offset_of!(Row, count) //~ error[P0329]: `Row` has no fixed layout
 }

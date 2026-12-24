@@ -23,6 +23,8 @@ these choices.
 | T7 | Whether proofs know the target's byte order | Yes, as they know its pointer width | the owner agreed, 2026-12-23 16:43Z |
 | T8 | How the compiler finds the proof of T3 | Two steps of a hole, from the type's traits: any bytes for `FromBytes`, and the condition on the number for `bool`, `char` and tag-only enums | the owner agreed, 2026-12-23 16:45Z |
 | T9 | Whether a call of `transmute` writes both types | Yes: `transmute<u32, f32>(n)` | open |
+| T10 | Whether `align(..)` takes a const parameter | Yes, on any struct, as well as a number | the owner agreed, 2026-12-24 03:43Z |
+| T11 | What `align(ALIGN)` does where `ALIGN` is not a power of two | A proof sees no `align`, and a program with such a type is not built | open |
 
 ## What earlier decisions settle
 
@@ -130,3 +132,20 @@ closed list of steps in RFC 0104, accepted the same day.
 Today's compiler refuses a proof as an enum's payload (P0300), so
 `litmus/bytes-class/payload-proof.reject.prvb` stops there until that is built. A
 struct with a proof as the payload checks.
+
+### 2026-12-24 03:43Z, the owner on T10
+`align(..)` takes a const parameter on any struct, so that a stack block with a
+size and an alignment is an ordinary struct. The other two answers were a
+type of the library with no bytes that raises the alignment of a struct holding
+it, and a special case for the stack block. The thread "Add static and stack
+memory blocks" asked, and builds it.
+
+What followed in the text:
+- The largest alignment is 2^28 and not 2^29. GCC refuses 2^29 ("exceeds maximum
+  268435456").
+- `IntoBytes` is refused where only the `align` mentions a parameter. The rule had
+  spoken of parameters in the fields' types.
+- T11. The build first gives such a type its layout without the `align` and says
+  nothing.
+- P0296 is the one code for a `repr` that does not fit its declaration, for `align`
+  too. Tags have P0298, `offset_of!` has P0329, and the derives keep P0297.

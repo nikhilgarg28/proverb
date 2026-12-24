@@ -2,7 +2,7 @@
 //~ spec: layout.repr.align, layout.repr
 //~ rfc: 0111
 
-#[repr(align(12))] //~ error[P0294]: 12 is not a power of two
+#[repr(align(12))] //~ error[P0296]: 12 is not a power of two
 struct Odd {
     n: u32,
 }

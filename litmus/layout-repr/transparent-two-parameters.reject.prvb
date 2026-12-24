@@ -2,7 +2,7 @@
 //~ spec: layout.repr.transparent, layout.repr
 //~ rfc: 0111
 
-#[repr(transparent)] //~ error[P0294]: `a` and `b` may both have bytes
+#[repr(transparent)] //~ error[P0296]: `a` and `b` may both have bytes
 struct Pair<T, U> {
     a: T,
     b: U,

@@ -10,6 +10,7 @@ when it is out of date.
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [`&A` can be viewed as `&B` and `&mut A` as `&mut B` without a copy, when the alignment of the types allows it](a-borrow-can-be-viewed-at-another-type.md) | 2026-12-23 16:42Z | `transmute.view`, `transmute.view.mut`, `transmute.view.try` | — |
 | [Agents proceed on their own recommendation for reversible questions and log them](agents-proceed-on-reversible-questions.md) | 2026-12-09 | process | D15 |
+| [`repr(align(N))` takes a `const` parameter as well as a number](align-takes-a-const-parameter.md) | 2026-12-24 03:43Z | `layout.repr.align` | — |
 | [`repr(align(N))` is in the language and `repr(packed)` is not](align-yes-packed-no.md) | 2026-12-23 16:42Z | `layout.repr.align` | — |
 | [A program names its allocator two ways: Heap's allocation takes an `Allocator` (chapter 9's trait), and a language item, like Rust's `#[global_allocator]`, names the default, the system allocator](allocator-trait-and-global-allocator-item.md) | 2026-12-18 21:25Z | `env.birth`, `heap.grant` | D168 |
 | [Argument types pick the impl within one generic trait (RFC 0073)](argument-types-pick-impl.md) | 2026-12-13 06:28Z | ch07 | D75 |

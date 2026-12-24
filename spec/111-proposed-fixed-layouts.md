@@ -21,7 +21,7 @@ its layout:
 | `C`, then an integer type | an enum | `layout.repr.tag` |
 | `align(N)`, alone or after `C` | a struct | `layout.repr.align` |
 
-Any other form, and one that does not fit the declaration, is an error (P0294).
+Any other form, and one that does not fit the declaration, is an error (P0296).
 So is an integer type on an enum with no variant. So are `#[repr(C)]` on an enum
 with no integer type, whose size C leaves to its compiler, and an integer type
 alone on an enum with a payload, which Rust lays out in another way than `C`
@@ -73,7 +73,7 @@ bits, or `usize` or `isize`. In such an enum a variant may be followed by `= n`,
 for an integer literal `n` with or without a `-`, which is its tag. A variant
 without one has the tag of the variant before it plus 1, and the first has 0.
 Two variants with one tag, and a tag that is not a value of the integer type,
-are errors (P0295), as is `= n` in a union, or in an enum whose `repr` names no
+are errors (P0298), as is `= n` in a union, or in an enum whose `repr` names no
 integer type.
 
 With an integer type alone, the enum has the size, the alignment and the bytes
@@ -90,21 +90,44 @@ enum Kind { Data = 1, Ack = 4, Reset }         // tags 1, 4 and 5
 enum Shape { Dot, Line(u32), Box(u16, u16) }   // tag at 0, payloads at 4, 8 bytes
 
 #[repr(u8)]
-enum Bad { Dot, Line(u32) }                    // reject: P0294, write `repr(C, u8)`
+enum Bad { Dot, Line(u32) }                    // reject: P0296, write `repr(C, u8)`
 ```
 
 r[layout.repr.align]
-`align(N)`, for a literal power of two `N` of at most 2^29, makes a struct's
-alignment `N` where it would be less, and rounds the size up to a multiple of
-the alignment. It never lowers one. It is an error on a struct none of whose
-fields has bytes (P0294), and where the arguments of a generic struct leave it
-with size 0, the alignment is 1, as for every such type (`types.zero-size`).
-There is no `packed`: every field of every
+`align(N)` makes a struct's alignment `N` where it would be less, and rounds the
+size up to a multiple of the alignment. It never lowers one. `N` is written as
+an argument for a const parameter of type `usize` is (`types.param.const`): a
+literal, a constant, or a const parameter of the struct. It is a power of two
+of at most 2^28, the largest alignment that GCC accepts. A literal or a constant
+that is not one is an error (P0296), and so is an `N` that depends on the size,
+the alignment or an offset of the struct itself.
+
+A const parameter may be given any number. Where the number is no such power of
+two, a proof sees the layout that the struct would have without the `align`, and
+a program is not built when a run-time type in it has such a number, also where
+it has only a borrow of the type or a pointer to it. While the number is not known,
+the size and the alignment of the struct are not known, nor whether an enum of
+nothing and a pointer in the struct has a tag.
+
+`align` is an error on a struct none of whose fields has bytes (P0296). Where the
+arguments of a generic struct leave it with size 0, the alignment is 1, as for
+every such type (`types.zero-size`). There is no `packed`: every field of every
 struct can be borrowed, since each is aligned.
+
+```
+#[repr(align(64))]
+struct Slot { head: u64 }                                   // 64 bytes, aligned to 64
+
+#[repr(align(ALIGN))]
+struct Block<const N: usize, const ALIGN: usize> { bytes: [u8; N] }
+
+fn small(b: &Block<4096, 16>) {}                            // aligned to 16
+fn odd(b: &Block<4096, 100>) {}                             // reject: not built
+```
 
 r[layout.offset]
 `offset_of!(S, f)` is the offset in bytes of the field `f` of the struct `S`, a
-`usize`, which evaluates to its number in a proof. It is an error (P0296) unless
+`usize`, which evaluates to its number in a proof. It is an error (P0329) unless
 `S` has a fixed layout and `f` is a visible field with bytes. Where it depends
 on the layout of a type parameter, it is computed from that layout, as the size
 is. For an `S` whose size is over the limit of `mach.value.size` it is 0 in a
@@ -141,10 +164,10 @@ no implementation is written, and the derive is an error (P0297) unless
   type is not `!Discard`, and it does not implement `Drop`;
 - for `FromBytes`, it is a struct;
 - for `IntoBytes`, it is not an enum with a payload, and there is no byte
-  between or after the fields that belongs to none of them. Where a field's
-  type mentions a type parameter or a const parameter, this must hold for every
-  argument: the struct has no `align(N)`, and all its fields with bytes have
-  one and the same type.
+  between or after the fields that belongs to none of them. Where the type of a
+  field, or an `align`, mentions a type parameter or a const parameter, this must
+  hold for every argument: the struct has no `align`, and all its fields with
+  bytes have one and the same type.
 
 `FromBytes` gives `TryFromBytes` too, and a declaration may name both.
 

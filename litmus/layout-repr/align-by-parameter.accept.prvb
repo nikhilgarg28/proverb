@@ -1,0 +1,32 @@
+//~ question: May a constant or a const parameter give a struct its alignment?
+//~ spec: layout.repr.align, mach.value.size
+//~ rfc: 0111
+
+use foundation::mem::{layout_align, layout_size};
+
+const LINE: usize = 64;
+
+#[repr(align(LINE))]
+struct Slot {
+    head: u64,
+}
+
+#[repr(align(ALIGN))]
+struct Block<const N: usize, const ALIGN: usize> {
+    bytes: [u8; N],
+}
+
+logic fn slot() -> @(layout_size<Slot>() === 64) {
+    _
+}
+
+logic fn block() -> @(layout_size<Block<100, 16>>() === 112 && layout_align<Block<100, 16>>() === 16) {
+    _
+}
+
+// no bytes, so nothing to align
+logic fn empty() -> @(layout_size<Block<0, 16>>() === 0 && layout_align<Block<0, 16>>() === 1) {
+    _
+}
+
+fn main() {}

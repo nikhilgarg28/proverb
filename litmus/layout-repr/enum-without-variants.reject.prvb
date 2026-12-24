@@ -2,7 +2,7 @@
 //~ spec: layout.repr
 //~ rfc: 0111
 
-#[repr(u8)] //~ error[P0294]: `Never` has no variant
+#[repr(u8)] //~ error[P0296]: `Never` has no variant
 enum Never {}
 
 fn main() {}

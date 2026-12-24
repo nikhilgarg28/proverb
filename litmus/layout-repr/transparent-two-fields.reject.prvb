@@ -2,7 +2,7 @@
 //~ spec: layout.repr.transparent, layout.repr
 //~ rfc: 0111
 
-#[repr(transparent)] //~ error[P0294]: `Pair` has two fields with bytes
+#[repr(transparent)] //~ error[P0296]: `Pair` has two fields with bytes
 struct Pair {
     a: u32,
     b: u32,

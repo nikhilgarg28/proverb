@@ -1,0 +1,10 @@
+//~ question: May a struct be aligned to more than 2^28, which the C compilers do not all accept?
+//~ spec: layout.repr.align, layout.repr
+//~ rfc: 0111
+
+#[repr(align(0x2000_0000))] //~ error[P0296]: at most 2^28
+struct Huge {
+    n: u32,
+}
+
+fn main() {}

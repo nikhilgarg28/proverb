@@ -2,7 +2,7 @@
 //~ spec: layout.repr
 //~ rfc: 0111
 
-#[repr(C)] //~ error[P0294]: the type of the tag
+#[repr(C)] //~ error[P0296]: the type of the tag
 enum Color {
     Red,
     Green,

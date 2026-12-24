@@ -2,7 +2,7 @@
 //~ spec: layout.repr
 //~ rfc: 0111
 
-#[repr(C)] //~ error[P0294]: `extern struct`
+#[repr(C)] //~ error[P0296]: `extern struct`
 #[derive(Copy)]
 extern struct Point {
     x: u32,

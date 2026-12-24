@@ -2,7 +2,7 @@
 //~ spec: layout.repr.align, layout.repr, syntax.attr
 //~ rfc: 0111
 
-#[repr(C, packed)] //~ error[P0294]: `packed`
+#[repr(C, packed)] //~ error[P0296]: `packed`
 struct Record {
     flag: u8,
     count: u32,

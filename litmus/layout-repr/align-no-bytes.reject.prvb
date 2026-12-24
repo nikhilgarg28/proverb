@@ -2,7 +2,7 @@
 //~ spec: layout.repr.align, layout.repr
 //~ rfc: 0111
 
-#[repr(align(64))] //~ error[P0294]: `Marker` has no field with bytes
+#[repr(align(64))] //~ error[P0296]: `Marker` has no field with bytes
 struct Marker {}
 
 fn main() {}

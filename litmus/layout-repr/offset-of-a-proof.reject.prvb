@@ -9,5 +9,5 @@ struct Even {
 }
 
 fn main() -> usize {
-    offset_of!(Even, h) //~ error[P0296]: `h` has no bytes
+    offset_of!(Even, h) //~ error[P0329]: `h` has no bytes
 }

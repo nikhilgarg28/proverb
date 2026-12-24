@@ -2,7 +2,7 @@
 //~ spec: layout.repr, layout.repr.tag
 //~ rfc: 0111
 
-#[repr(u8)] //~ error[P0294]: `Line` has a payload
+#[repr(u8)] //~ error[P0296]: `Line` has a payload
 enum Shape {
     Dot,
     Line(u32),
