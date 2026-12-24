@@ -8693,6 +8693,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return None;
         };
         let written = qualifier.child(K::GenericArgs)?;
+        for term in written.children().filter(|c| c.kind() == K::Block) {
+            self.proposition(term);
+        }
         Some(
             self.type_lowerer()
                 .applied_data(id, Some(written), written.span()),
