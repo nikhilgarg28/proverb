@@ -155,6 +155,34 @@ logic fn holds_bool(h: Snap<Held<bool>>, n: Snap<bool>, e: @(held<bool>(h).value
     prove!(_) by |g: Goal| g.learn(names!(held)).check()
 }
 
+// A struct with a proof between its other fields.
+pub struct Even {
+    pub a: u32,
+    pub b: u32,
+    pub same: @(snap!(a) === snap!(b)),
+    pub at: Place,
+}
+
+logic fn even(e: Snap<Even>) -> Snap<Even> {
+    e
+}
+
+logic fn after_proof(e: Snap<Even>, n: Snap<u32>, h: @(e.at.line === n)) -> @(
+    even(e).at.line === n
+) {
+    prove!(_) by |g: Goal| g.open(names!(even)).check()
+}
+
+logic fn after_proof_known(e: Snap<Even>, n: Snap<u32>, h: @(even(e).at.line === n)) -> @(
+    e.at.line === n
+) {
+    prove!(_) by |g: Goal| g.learn(names!(even)).check()
+}
+
+logic fn after_proof_moved(e: Snap<Even>, f: Snap<Even>, h: @(e === f)) -> @(even(e).at === f.at) {
+    prove!(_) by |g: Goal| g.search(names!(even))
+}
+
 // In run-time code, of the values there.
 fn read(s: Span) -> (r: u32) gives(@(same(snap!(s)).from === snap!(r))) {
     let _line: @(same(snap!(s)).at.line === snap!(s.at.line)) = prove!(_)
@@ -162,6 +190,17 @@ fn read(s: Span) -> (r: u32) gives(@(same(snap!(s)).from === snap!(r))) {
     let r = s.from;
     let _from: @(same(snap!(s)).from === snap!(r)) = prove!(_)
         by |g: Goal| g.open(names!(same)).check();
+    r
+}
+
+logic fn line_back(a: Snap<Place>, b: Snap<Place>, h: @(a === b)) -> @(b.line === a.line) {
+    _
+}
+
+// A field of what a local holds, passed whole.
+fn passed(s: Span) -> (r: Span) gives(@(snap!(r) === snap!(s))) {
+    let r = s;
+    let _back = line_back(snap!(r).at, snap!(r).at, _);
     r
 }
 

@@ -2161,7 +2161,9 @@ impl Types<'_> {
             | T::SetField { .. }
             | T::Record { .. }
             | T::Cases { .. }
-            | T::Model { .. } => read(value),
+            | T::Model { .. }
+            // what the place holds is written here later
+            | T::Now { .. } => read(value),
             _ => T::LetE {
                 ty: Box::new(self.logical_type(base.node, base.ty)?),
                 value,

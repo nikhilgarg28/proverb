@@ -63,13 +63,30 @@ const PAIR: &str = "PSigma.mk";
 const FIRST: &str = "PSigma.fst";
 const SECOND: &str = "PSigma.snd";
 
-/// Whether the constant `t` is `which` of the pairs that structs are made of.
-/// A number of the machine is a pair as well, of its value and a proof.
+/// Whether the constant `t` is `which` of the pairs that structs are made of,
+/// each of a field and the fields after it. A number of the machine is a pair
+/// as well, of its value and a proof.
 fn is_of_pairs(st: &Store, t: Tm, which: &str) -> bool {
     match st.tm_view(t) {
-        View::Const { name, levels } => st.name(name) == which && st.items(levels) == [1, 1],
+        View::Const { name, levels } => {
+            st.name(name) == which && matches!(st.items(levels)[..], [_, 1])
+        }
         _ => false,
     }
+}
+
+/// How many arguments of the constant `f` say of which type a pair is.
+pub(super) fn types_of_pairs(st: &Store, f: Tm) -> usize {
+    let is = [PAIR, FIRST, SECOND]
+        .iter()
+        .any(|which| is_of_pairs(st, f, which));
+    if is { 2 } else { 0 }
+}
+
+/// What the projection `t` of a struct is of.
+pub(super) fn projected_from(st: &Store, t: Tm) -> Option<Tm> {
+    let [.., of] = of_pairs::<3>(st, t, FIRST).or_else(|| of_pairs(st, t, SECOND))?;
+    Some(of)
 }
 
 fn of_pairs<const N: usize>(st: &Store, t: Tm, which: &str) -> Option<[Tm; N]> {
