@@ -9387,67 +9387,71 @@ std/slice/slice.prvb:
   5976:19 k: Nat
   5991:9 n: usize
   5992:9 bound: @(..)
-  5993:9 old: List<Snap<T>>
-  5995:9 sorted: List<Snap<T>>
-  5996:9 size: @(..)
-  5997:9 len: @(..)
-  5998:9 h: @(..)
-  5999:9 perm: @(..)
-  6000:9 left_len: @(..)
-  6001:9 fit: @(..)
-  6002:9 fits: @(..)
-  6003:9 right_len: @(..)
-  6004:9 _apart: @(..)
-  6005:9 eq: @(..)
-  6010:9 order: @(..)
-  6011:17 j: Nat
-  6012:21 hj: @(..)
-  6013:25 k: Nat
-  6015:37 hk: @(..)
-  6021:9 count: usize
-  6022:9 pos: @(..)
-  6023:9 diff: @(..)
-  6028:29 ys: List<Snap<T>>
-  6030:18 pair: (Snap<T>, Snap<T>)
-  6041:18 pair: (Snap<T>, Snap<T>)
-  6054:14 a: Snap<[T]>
-  6054:28 x: Snap<T>
-  6054:40 b: Snap<[T]>
-  6075:5 s: [T], held by `&mut`
-  6076:5 i: usize
-  6077:5 cmp: F
-  6078:7 a: [T]
-  6078:20 x: T
-  6078:31 b: [T]
-  6103:9 n: usize
-  6104:9 bound: @(..)
-  6105:9 old: List<Snap<T>>
-  6106:13 compare: F
-  6108:9 sorted: List<Snap<T>>
-  6109:9 size: @(..)
-  6110:9 len: @(..)
-  6111:9 h: @(..)
-  6112:9 perm: @(..)
-  6113:9 left_len: @(..)
-  6114:9 fit: @(..)
-  6115:9 fits: @(..)
-  6116:9 right_len: @(..)
-  6117:9 _apart: @(..)
-  6118:9 eq: @(..)
-  6123:9 count: usize
-  6124:9 pos: @(..)
-  6125:9 diff: @(..)
-  6130:29 ys: List<Snap<T>>
-  6132:14 a: Snap<[T]>
-  6132:28 x: Snap<T>
-  6132:40 b: Snap<[T]>
-  6153:5 s: [T], held by `&mut`
-  6154:5 i: usize
-  6155:5 key: F
-  6156:7 a: [T]
-  6156:20 x: T
-  6156:31 b: [T]
-  6181:9 order: ByKey<T, K, F>
+  5993:9 count: usize
+  5994:9 pos: @(..)
+  5995:9 diff: @(..)
+  5996:9 old: List<Snap<T>>
+  5998:9 sorted: List<Snap<T>>
+  5999:9 size: @(..)
+  6001:9 head: @(..)
+  6002:9 tail: @(..)
+  6003:9 len: @(..)
+  6004:9 h: @(..)
+  6005:9 perm: @(..)
+  6006:9 left_len: @(..)
+  6007:9 fit: @(..)
+  6008:9 fits: @(..)
+  6009:9 right_len: @(..)
+  6010:9 _apart: @(..)
+  6011:9 eq: @(..)
+  6016:9 order: @(..)
+  6017:17 j: Nat
+  6018:21 hj: @(..)
+  6019:25 k: Nat
+  6021:37 hk: @(..)
+  6031:29 ys: List<Snap<T>>
+  6033:18 pair: (Snap<T>, Snap<T>)
+  6044:18 pair: (Snap<T>, Snap<T>)
+  6057:14 a: Snap<[T]>
+  6057:28 x: Snap<T>
+  6057:40 b: Snap<[T]>
+  6078:5 s: [T], held by `&mut`
+  6079:5 i: usize
+  6080:5 cmp: F
+  6081:7 a: [T]
+  6081:20 x: T
+  6081:31 b: [T]
+  6106:9 n: usize
+  6107:9 bound: @(..)
+  6108:9 count: usize
+  6109:9 pos: @(..)
+  6110:9 diff: @(..)
+  6111:9 old: List<Snap<T>>
+  6112:13 compare: F
+  6114:9 sorted: List<Snap<T>>
+  6115:9 size: @(..)
+  6117:9 head: @(..)
+  6118:9 tail: @(..)
+  6119:9 len: @(..)
+  6120:9 h: @(..)
+  6121:9 perm: @(..)
+  6122:9 left_len: @(..)
+  6123:9 fit: @(..)
+  6124:9 fits: @(..)
+  6125:9 right_len: @(..)
+  6126:9 _apart: @(..)
+  6127:9 eq: @(..)
+  6136:29 ys: List<Snap<T>>
+  6138:14 a: Snap<[T]>
+  6138:28 x: Snap<T>
+  6138:40 b: Snap<[T]>
+  6159:5 s: [T], held by `&mut`
+  6160:5 i: usize
+  6161:5 key: F
+  6162:7 a: [T]
+  6162:20 x: T
+  6162:31 b: [T]
+  6187:9 order: ByKey<T, K, F>
 std/slice/sort.prvb:
   45:21 a: Nat
   45:29 b: Nat
